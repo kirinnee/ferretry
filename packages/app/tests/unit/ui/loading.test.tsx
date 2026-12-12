@@ -123,6 +123,17 @@ describe('Loading', () => {
     expect(page?.textContent).toContain('Opening your machine…');
   });
 
+  test('a wait the person is held on can ask for a shorter threshold than the shared 300 ms', async () => {
+    view = await mount(<Loading kind="page" label="Opening…" />);
+    expect(
+      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
+    ).toBe('300ms');
+    await view.render(<Loading delayMs={120} kind="page" label="Opening…" />);
+    expect(
+      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
+    ).toBe('120ms');
+  });
+
   test('a compact page loader says so on its class, so a small container never gets the page height', async () => {
     view = await mount(<Loading compact kind="page" label="Reading the request…" />);
     const page = view.container.querySelector('[data-loading="page"]');
