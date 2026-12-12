@@ -42,6 +42,8 @@ interface Fake {
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
   failOn?: string;
+  /** How much sound `speak` makes for a text, when a test needs a length the 0.1 s per character cannot give. */
+  soundOf?: (text: string) => Float32Array;
 }
 
 async function rig(
@@ -97,7 +99,7 @@ async function rig(
             fake.spoken.push(text);
             await fake.gate;
             if (fake.failOn !== undefined && text.includes(fake.failOn)) throw new Error('speak crashed');
-            return { samples: sound(text), speakMs: 100 };
+            return { samples: (fake.soundOf ?? sound)(text), speakMs: 100 };
           },
         };
   let ended = 0;
@@ -756,5 +758,23 @@ describe('the voice stream: word timings in the line caption', () => {
     const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
     await r.run(400);
     expect(r.units().every(unit => unit.snapshot.line === undefined)).toBe(true);
+  });
+});
+
+describe('the voice stream: a piece too short for a whole frame', () => {
+  test('its caption waits and goes down joined with the next piece, offsets and word starts kept', async () => {
+    // The first piece (up to the comma) makes 100 samples, short of one 640-sample frame: it has no packet to ride.
+    const r = await rig({
+      fake: { soundOf: text => (text.includes('bug') ? new Float32Array(100).fill(0.5) : sound(text)) },
+    });
+    await r.run(400);
+    r.speak(0, 'I found the bug, and it was a missing await in the loader.');
+    await r.run(8_000);
+    const captions = r.units().flatMap(unit => (unit.snapshot.line === undefined ? [] : [unit.snapshot.line]));
+    expect(captions).toHaveLength(1);
+    expect(captions[0]?.offset).toBe(0);
+    expect(captions[0]?.text).toContain('bug');
+    expect(captions[0]?.text).toContain('loader');
+    expect(captions[0]?.wordsMs?.length).toBeGreaterThan(8);
   });
 });
