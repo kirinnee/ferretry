@@ -527,6 +527,18 @@ describe('SessionObserver.step: the model the provider served', () => {
     should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'gpt-5.6', at: NOW } }]);
   });
 
+  it('should record the model but no instant when the record carries a timestamp that does not parse', () => {
+    // Arrange
+    const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
+    const undated = { ...usage('MiniMax-M3'), timestamp: 'yesterday-ish' } as TranscriptEvent;
+
+    // Act
+    const actual = subject.step(INITIAL_OBSERVER_STATE, look([undated]));
+
+    // Assert
+    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'MiniMax-M3' } }]);
+  });
+
   it('should write nothing when the document already holds what the tail says, or the tail says nothing', () => {
     // Arrange
     const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
