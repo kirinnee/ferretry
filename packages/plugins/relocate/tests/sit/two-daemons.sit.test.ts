@@ -13,6 +13,7 @@ import { newIdentity, openOffer } from '../support/identity.ts';
 import { deviceClient } from '../support/device-client.ts';
 import { testPasskey } from '../support/passkey.ts';
 import { git, makeRepository, REMOTE_URL } from '../support/real-git.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 setDefaultTimeout(180_000);
 
@@ -155,15 +156,15 @@ async function sandbox(name: string): Promise<Sandbox> {
 }
 
 async function boot(m: Sandbox, extra: Record<string, string> = {}): Promise<void> {
-  m.child = Bun.spawn(
-    [
-      process.execPath,
-      '--preload',
-      path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts'),
-      path.join(ROOT, 'packages/core/kernel/host/fyd.ts'),
-    ],
-    { cwd: ROOT, env: { ...m.environment, ...extra }, stdout: 'pipe', stderr: 'pipe' },
-  );
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [
+    path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts'),
+  ]);
+  m.child = Bun.spawn([...launch.cmd], {
+    cwd: ROOT,
+    env: { ...m.environment, ...extra, ...launch.env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     for await (const chunk of stream) {
