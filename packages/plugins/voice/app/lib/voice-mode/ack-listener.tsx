@@ -24,7 +24,7 @@ interface PhoneAckVoice {
 }
 
 /** The real browser's voice: its own `speechSynthesis`, spoken through the same speaker voice mode and Read aloud use. */
-function browserAckVoice(): PhoneAckVoice {
+export function browserAckVoice(): PhoneAckVoice {
   let speaker: SpeakerPort | null = null;
   return {
     busy: () => {
@@ -48,7 +48,7 @@ export interface AckListenerOptions {
   readonly after?: AckDeps['after'];
 }
 
-const timeoutClock: AckDeps['after'] = (fn, ms) => {
+export const timeoutClock: AckDeps['after'] = (fn, ms) => {
   const timer = setTimeout(fn, ms);
   return () => clearTimeout(timer);
 };

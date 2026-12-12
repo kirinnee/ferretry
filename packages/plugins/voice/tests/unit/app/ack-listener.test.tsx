@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ACK_AFTER_MS, ACK_WORD } from '../../../app/lib/voice-mode/ack.ts';
-import { registerAck } from '../../../app/lib/voice-mode/ack-listener.tsx';
+import { browserAckVoice, registerAck, timeoutClock } from '../../../app/lib/voice-mode/ack-listener.tsx';
 import { type PanelSlotProps, voiceModeSlots } from '../../../app/lib/voice-mode/slots.tsx';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
 import type { StreamSnapshot } from '../../../contract/index.ts';
@@ -188,5 +188,68 @@ describe('the ack listener', () => {
     await r.emit(r.snap({ last: SENT }));
     await r.advance(ACK_AFTER_MS);
     expect(r.phoneSaid).toEqual([]);
+  });
+});
+
+describe('the browser’s own voice and the real clock', () => {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const keep = { synth: globals.speechSynthesis, utterance: globals.SpeechSynthesisUtterance };
+  afterEach(() => {
+    globals.speechSynthesis = keep.synth;
+    globals.SpeechSynthesisUtterance = keep.utterance;
+  });
+  const fakeSynth = (state: { speaking: boolean; pending: boolean }) => {
+    const spoken: string[] = [];
+    globals.SpeechSynthesisUtterance = class {
+      onstart = null;
+      onend = null;
+      onerror = null;
+      rate = 1;
+      volume = 1;
+      lang = '';
+      voice = null;
+      constructor(readonly text: string) {}
+    };
+    globals.speechSynthesis = {
+      get speaking() {
+        return state.speaking;
+      },
+      get pending() {
+        return state.pending;
+      },
+      getVoices: () => [{ voiceURI: 'local-en', name: 'Local', lang: 'en-US', localService: true, default: true }],
+      speak: (utterance: { text: string }) => void spoken.push(utterance.text),
+      cancel: () => undefined,
+    };
+    return spoken;
+  };
+
+  test('says the word through the browser when it is quiet, and not while it is speaking or has speech waiting', () => {
+    const state = { speaking: false, pending: false };
+    const spoken = fakeSynth(state);
+    const voice = browserAckVoice();
+    expect(voice.busy()).toBe(false);
+    expect(voice.say(ACK_WORD)).toBe(true);
+    expect(spoken).toEqual([ACK_WORD]);
+    state.speaking = true;
+    expect(voice.busy()).toBe(true);
+    state.speaking = false;
+    state.pending = true;
+    expect(voice.busy()).toBe(true);
+  });
+
+  test('a browser with no speech cannot say it, and counts as busy so nothing is guessed', () => {
+    globals.speechSynthesis = undefined;
+    const voice = browserAckVoice();
+    expect(voice.busy()).toBe(true);
+    expect(voice.say(ACK_WORD)).toBe(false);
+  });
+
+  test('the real clock runs the call after the time, and a cancelled one never runs', async () => {
+    const ran: string[] = [];
+    timeoutClock(() => ran.push('kept'), 5);
+    timeoutClock(() => ran.push('cancelled'), 5)();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(ran).toEqual(['kept']);
   });
 });
