@@ -1339,16 +1339,8 @@ function fixedLayerView(
   facts: CatalogFacts,
 ): { readonly view?: FixedLayerView; readonly refusal?: string } {
   const kit = facts.kits?.get(harness);
-  const result = fixedLayerOf(
-    harness,
-    {
-      agentPermissions: permissionModeOf(kit),
-      cwd: VIEW_FOLDER,
-      fyCommand: VIEW_FY_COMMAND,
-      acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode,
-    },
-    kit,
-  );
+  const shared = { agentPermissions: permissionModeOf(kit), cwd: VIEW_FOLDER, fyCommand: VIEW_FY_COMMAND };
+  const result = fixedLayerOf(harness, { ...shared, acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode }, kit);
   if (!result.ok) return { refusal: result.refusal.message };
   const fixed = result.layer;
   const overridden =
