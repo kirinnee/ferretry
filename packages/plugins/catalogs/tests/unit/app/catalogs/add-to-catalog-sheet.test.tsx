@@ -16,6 +16,7 @@ import {
 import { click, settle, typeInto } from '../support/dom-form.ts';
 import { mount, must } from '@ferretry/app/testing';
 import { choose as chooseOption } from '../support/select-box.ts';
+import { deferred } from '../support/shared-screens.ts';
 
 const connection = daemonConnection({ daemonId: 'alpha' });
 const source = { kind: 'skill', skill: '/home/k/.claude/skills/pdf-tools/SKILL.md' } as const;
@@ -118,6 +119,37 @@ describe('AddToCatalogSheet', () => {
     expect(q('[data-catalog-landed]')?.textContent).toContain('Saved to Team skills as version 3.');
     await click(q('[data-catalog-done]'));
     expect(closed).toEqual(['closed']);
+    await view.unmount();
+  });
+
+  it('Preview and Add each spin while they wait, once, and only the pressed one', async () => {
+    const reading = deferred<ReturnType<typeof itemPreview>>();
+    const saving = deferred<typeof published>();
+    saving.promise.catch(() => undefined);
+    const { fake, view } = await open({
+      'GET /v1/catalogs': list(ownedCatalog()),
+      [`POST /v1/catalogs/${CATALOG}/items/preview`]: () => reading.promise,
+      [`POST /v1/catalogs/${CATALOG}/items`]: () => saving.promise,
+    });
+    await click(q('[data-catalog-preview]'));
+    await click(q('[data-catalog-preview]'));
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-preview]')?.textContent).toContain('Reading…');
+    expect(fake.calls.filter(call => call.path.endsWith('/items/preview'))).toHaveLength(1);
+    reading.resolve(itemPreview());
+    await settle();
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBeNull();
+    await click(q('[data-catalog-add]'));
+    await click(q('[data-catalog-add]'));
+    expect(q('[data-catalog-add]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-add]')?.textContent).toContain('Saving…');
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBeNull();
+    expect(fake.calls.filter(call => call.method === 'POST' && call.path.endsWith('/items'))).toHaveLength(1);
+    saving.reject(new DaemonCallError(500, 'x', 'boom'));
+    await settle();
+    expect(q('[data-catalog-add]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-add]')?.textContent).toBe('Add to catalog');
+    expect(q('[data-catalog-failure]')).not.toBeNull();
     await view.unmount();
   });
 

@@ -10,7 +10,7 @@
  * reached says so in one line. Copied from today's `add-skills-page.tsx`, less its group of skills on this machine.
  */
 
-import { Button, ContextFilterChips, Spinner, usePullToSearch } from '@ferretry/app/ui';
+import { Button, ContextFilterChips, usePullToSearch } from '@ferretry/app/ui';
 import { ArrowLeft, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CatalogInstall } from '../../../contract/wire/index.ts';
@@ -312,12 +312,14 @@ export function AddSkillsPage({
           <Button
             type="button"
             size="sm"
-            disabled={refreshing || subs === null}
+            busy={refreshing}
+            busyLabel={REFRESHING}
+            icon={<RefreshCw size={16} aria-hidden />}
+            disabled={subs === null}
             onClick={() => void refresh()}
             data-add-skills-refresh=""
           >
-            {refreshing ? <Spinner size={14} wait /> : <RefreshCw size={14} aria-hidden />}
-            {refreshing ? REFRESHING : REFRESH_BUTTON}
+            {REFRESH_BUTTON}
           </Button>
         </div>
       </div>

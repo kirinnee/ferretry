@@ -1,7 +1,7 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
+import { PROJECT_SETTINGS_CONFIG, type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
@@ -35,7 +35,12 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         clock: kernel.clock,
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
-        removed: id => kernel.events.publish(ProjectRemoved, { id }),
+        removed: async id => {
+          kernel.events.publish(ProjectRemoved, { id });
+          // The project's settings file goes with it. An absent file is already removed, and a file that cannot be removed now
+          // (a held write, a changed disk) must not undo the removal the owner asked for: it is left for them to see.
+          await kernel.config.remove(PROJECT_SETTINGS_CONFIG, id).catch(() => undefined);
+        },
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
@@ -54,7 +59,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'DELETE /v1/projects/:id': removeRoute(registry),
           ...foldersRoutes(kernel, machine),
-          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id)),
+          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
           ...files.routes,
         },
         // No watcher (D5): a ferret that stops working in a project, a project registered again or removed refreshes its index.

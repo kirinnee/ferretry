@@ -5,8 +5,10 @@ import {
   type ProjectId,
   ProjectIdSchema,
   type ProjectInfo,
+  type ProjectReposAnswer,
   SetProjectAccountsRequestSchema,
 } from '../../../contract/index.ts';
+import type { ProjectJobs } from '../jobs/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
 import { parseBody } from '../../lib/body.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
@@ -45,7 +47,50 @@ export const reposRoute =
       decided ??= outsideHomeGate(call)();
       return decided;
     };
-    return await keepScan(registry, scan, listChanged, project, gate);
+    return jsonResponse(await keepScan(registry, scan, listChanged, project, gate));
+  };
+
+/**
+ * `POST /v1/projects/:id/repos/scan` (B5-19 S4): the same scan as `GET .../repos`, run in the daemon as a job, so the wizard
+ * can say "312 folders checked · 3 repos found" while it walks and the tab may close without stopping it. It answers 202 with
+ * the job; `GET /v1/projects/jobs/:id` reads the counts and, at the end, the very answer the plain route gives.
+ *
+ * The outside-home decision is asked HERE, in the request that has the caller's standing (a step-up is spent once, at the
+ * decision): a caller the gate refuses gets, as from the plain route, a job that ends `done` at once with what was saved,
+ * `truncated`, and nothing is looked at. A daemon that cannot decide (503) is refused here and no job starts. Where the scan
+ * itself needs the decision again (a spelling under the home that resolves outside it) it reads the same answer.
+ */
+export const scanJobRoute =
+  (
+    registry: ProjectRegistry,
+    scan: ScanDeps,
+    jobs: ProjectJobs,
+    listChanged: (id: ProjectId) => void = () => undefined,
+  ): RouteHandler =>
+  async call => {
+    const id = projectId(call.params.get('id'));
+    const project = await registry.find(id);
+    if (project === undefined) throw new ApiError(404, `no project ${id}`, 'not-found');
+    let decided: Promise<void> | undefined;
+    const gate = (): Promise<void> => {
+      decided ??= outsideHomeGate(call)();
+      return decided;
+    };
+    let refused: unknown;
+    if (belowHome(project.path, await scan.browser.home()) === undefined) {
+      try {
+        await gate();
+      } catch (refusal) {
+        if (!(refusal instanceof ApiError) || refusal.status !== 403) throw refusal;
+        refused = refusal;
+      }
+    }
+    const decision = (): Promise<void> => (refused === undefined ? gate() : Promise.reject(refused));
+    const started = jobs.startScan(report =>
+      keepScan(registry, { ...scan, progress: report }, listChanged, project, decision),
+    );
+    if (!started.ok) throw new ApiError(429, started.error.message, started.error.code);
+    return jsonResponse(started.value, 202);
   };
 
 /** Scans the project folder, keeps what it found on the record and answers it; the gate is the call's one outside-home decision. */
@@ -56,12 +101,12 @@ const keepScan = async (
   project: ProjectInfo,
   gate: () => Promise<void>,
   cloned?: string,
-) => {
+): Promise<ProjectReposAnswer> => {
   const id = project.id;
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
   const savedOnly = (refusal: unknown) => {
     if (!(refusal instanceof ApiError) || refusal.status !== 403) throw refusal;
-    return jsonResponse({ repos: project.repos ?? [], truncated: true, truncatedBy: 'refused' });
+    return { repos: project.repos ?? [], truncated: true, truncatedBy: 'refused' as const };
   };
   if (belowHome(project.path, await scan.browser.home()) === undefined) {
     try {
@@ -85,11 +130,11 @@ const keepScan = async (
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
   const kept = await registry.recordRepos(id, result.repos, !result.truncated, () => listChanged(id));
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
-  return jsonResponse({
+  return {
     repos: kept.value.repos ?? [],
     truncated: result.truncated,
     ...(result.truncatedBy === undefined ? {} : { truncatedBy: result.truncatedBy }),
-  });
+  };
 };
 
 /** `PUT /v1/projects/:id/accounts` `{accounts}`: the whole list, in order. Answers the project. */
@@ -170,5 +215,5 @@ export const cloneRoute =
       if (failure instanceof ApiError) throw failure;
       throw cloneRefused('git clone failed');
     }
-    return await keepScan(registry, scan, listChanged, project, gate, leaf);
+    return jsonResponse(await keepScan(registry, scan, listChanged, project, gate, leaf));
   };

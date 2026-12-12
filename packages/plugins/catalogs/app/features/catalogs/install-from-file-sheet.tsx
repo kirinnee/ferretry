@@ -417,6 +417,8 @@ function InstallSheetBody({
               type="button"
               size="sm"
               variant="outline"
+              busy={busy}
+              busyLabel="Reading…"
               onClick={() => {
                 setAllowOlder(true);
                 void runPreview(true);
@@ -534,11 +536,13 @@ function OpenedFile({
       <Button
         type="button"
         variant="primary"
-        disabled={busy || problem !== null}
+        busy={busy}
+        busyLabel="Reading…"
+        disabled={problem !== null}
         onClick={onPreview}
         data-catalog-preview=""
       >
-        {busy ? 'Reading…' : 'Review before installing'}
+        Review before installing
       </Button>
     </section>
   );
@@ -799,8 +803,16 @@ export function Confirm({
           {state.reason}
         </p>
       )}
-      <Button type="button" variant="primary" disabled={!state.enabled} onClick={onInstall} data-catalog-install="">
-        {busy ? busyLabel : label}
+      <Button
+        type="button"
+        variant="primary"
+        busy={busy}
+        busyLabel={busyLabel}
+        disabled={!state.enabled}
+        onClick={onInstall}
+        data-catalog-install=""
+      >
+        {label}
       </Button>
     </section>
   );
