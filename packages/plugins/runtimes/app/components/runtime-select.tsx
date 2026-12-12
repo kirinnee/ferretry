@@ -20,6 +20,7 @@
  * quota and health are also drawn under the box, in their tones, so they are seen without opening the list.
  */
 
+import { daemonSettingsHref } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
@@ -30,6 +31,7 @@ import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
+import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { Button, cn } from '../ui.ts';
@@ -139,6 +141,28 @@ const optionOf = (account: AccountPickerOption, now: number): SelectOption => {
     disabled: !account.available,
   };
 };
+
+/**
+ * Why a runtime is greyed, in ONE plain line with the way to fix it. The runtimes that cannot start are not choices; the
+ * first one's own reason is said (the daemon's: the same fact a start is judged by) and the rest are counted.
+ */
+function BlockedNote({ blocked }: { readonly blocked: readonly AccountPickerOption[] }): ReactNode {
+  const first = blocked[0];
+  if (first === undefined) return null;
+  const daemon = currentDaemon();
+  const more = blocked.length - 1;
+  return (
+    <p className="m-0 text-meta leading-base text-muted" data-runtime-blocked="">
+      {first.displayName}: {first.unavailableReason ?? 'it cannot start'}
+      {more > 0 ? ` (and ${more} more)` : ''}.{' '}
+      {daemon === null ? null : (
+        <a className="underline" href={daemonSettingsHref(daemon, 'runtimes', 'runtimes')} onClick={followInApp}>
+          Fix in Runtimes
+        </a>
+      )}
+    </p>
+  );
+}
 
 /** What the chosen runtime's login and quota say, in their tones, under the box. Draws nothing when neither fact is known. */
 function ChosenReadout({ account, now }: { readonly account: AccountPickerOption; readonly now: number }): ReactNode {
@@ -281,6 +305,7 @@ export function RuntimeSelect({
           value={selected?.wrapper ?? ''}
         />
         {selected === null ? null : <ChosenReadout account={selected} now={now} />}
+        <BlockedNote blocked={offered.filter(option => !option.available)} />
       </div>
       {offerHealthCheck ? (
         <div className="flex flex-wrap items-center gap-sm" data-picker-health={slice.healthStatus}>

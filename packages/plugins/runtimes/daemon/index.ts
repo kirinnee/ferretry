@@ -60,6 +60,7 @@ import { organizationTypeOfAccountDocument } from './lib/account-organization-ty
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { FleetPublication } from './lib/service/publication.ts';
+import { startableCatalog } from './lib/service/startable-catalog.ts';
 import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
 import { autoResumeAnswer, autoResumeSwitch, readAutoResume } from './lib/service/auto-resume-answer.ts';
@@ -577,6 +578,15 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         },
       };
 
+      // `GET /v1/runtimes` calls a runtime ready only when a start would take it (`startable-catalog.ts`).
+      const catalogForRoutes = new Proxy(assembly.catalog, {
+        get(target, property) {
+          if (property === 'runtimes') return async () => await startableCatalog(await target.runtimes(), api);
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+
       // The "Auto-resume after restart" switch, as the `auto-resume.decide` answer and `autoResume()` both read it.
       const autoResumeOn = (): boolean | undefined =>
         readAutoResume(assembly.autoResume, () =>
@@ -587,7 +597,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const facts: RuntimeFactsApi = {
         // The machine's one switch for unattended resumes: the Warden's auto-revive reads it (no per-ferret one exists).
         autoResume: async () => autoResumeOn(),
-        catalog: async () => (await assembly.catalog.runtimes()).runtimes,
+        catalog: async () => (await startableCatalog(await assembly.catalog.runtimes(), api)).runtimes,
         tools: async () => (await assembly.catalog.machine(undefined)).tools,
         // Two settings only, never the rest of the machine view: Browsers' loopback firewall and Logins' shared-ports fact.
         // They are `runtimes.yaml` keys, left out = `random` and `warn`, as a file that is not there. A file that cannot be
@@ -619,7 +629,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
 
       return {
         routes: {
-          ...fleetCatalogRoutes(assembly.catalog, ctx.kernel.log),
+          ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
           ...fleetSetupRoutes(assembly.setup, assembly.installProgress),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
