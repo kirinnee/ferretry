@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { snapshotTree, writeV4Home } from './fixtures/v4-home.ts';
+import { testDaemon } from '../../../testing/test-daemon.ts';
 
 const FYD = join(import.meta.dir, '../../../host/fyd.ts');
 const PROMPT = 'docs/migration/v4-to-v5-prompt.md';
@@ -52,8 +53,9 @@ for (const timings of [undefined, SHORTENED]) {
 test('started by launchd, a refused v4 home is said once and held idle until SIGTERM, then 78: no respawn loop', async () => {
   const home = fixture();
   const before = snapshotTree(home);
-  const child = Bun.spawn(['bun', FYD], {
-    env: envFor(home, { XPC_SERVICE_NAME: 'com.ferretry.fyd' }),
+  const launch = testDaemon(FYD);
+  const child = Bun.spawn([...launch.cmd], {
+    env: envFor(home, { XPC_SERVICE_NAME: 'com.ferretry.fyd', ...launch.env }),
     stdout: 'ignore',
     stderr: 'pipe',
   });
