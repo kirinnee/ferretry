@@ -5,6 +5,7 @@ import {
   ProjectPathMustBeAbsoluteMessage,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
+  RenameProjectRequestSchema,
 } from '../../contract/index.ts';
 import type { ProjectJobs } from '../features/jobs/index.ts';
 import { parseBody } from './body.ts';
@@ -56,6 +57,22 @@ export const registerRoute =
       throw new ApiError(422, message, 'project_registration_failed');
     }
     return jsonResponse(registered.value);
+  };
+
+/**
+ * `PATCH /v1/projects/:id` `{name}` (B5-19 S11): renames a project and answers the record. Only the name changes; the id,
+ * folder, board and history stay. A person's act (`filesystem.configure`), recorded in the audit log.
+ */
+export const renameRoute =
+  (registry: ProjectRegistry): RouteHandler =>
+  async call => {
+    const decoded = decodeParameter(call.params.get('id') ?? '');
+    const id = ProjectIdSchema.safeParse(decoded);
+    if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
+    const body = await parseBody(call.request, RenameProjectRequestSchema);
+    const renamed = await registry.rename(id.data, body.name);
+    if (!renamed.ok) throw new ApiError(404, renamed.error.message, 'not-found');
+    return jsonResponse(renamed.value);
   };
 
 /** `DELETE /v1/projects/:id`: forgets a project and answers the record it removed. The folder is left alone. */

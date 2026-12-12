@@ -46,8 +46,10 @@ const loadScreens = (): Promise<Record<string, unknown>> => import(`./views/${'s
 
 type ScreenFactory = (client: ProjectsClient) => AppComponent<ScreenProps>;
 
-const screen = (factory: 'createProjectsScreen' | 'createProjectScreen', client: ProjectsClient) =>
-  lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
+const screen = (
+  factory: 'createProjectsScreen' | 'createProjectScreen' | 'createProjectSettingsScreen',
+  client: ProjectsClient,
+) => lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
 
 /** The registered-projects picker for New ferret: its module loads when that page first draws the slot. */
 const loadPanels = (): Promise<Record<string, unknown>> => import(`./views/${'new-ferret-projects'}.tsx`);
@@ -87,6 +89,7 @@ export default provideToShell(
       screens: {
         projects: screen('createProjectsScreen', client),
         project: screen('createProjectScreen', client),
+        'project-settings': screen('createProjectSettingsScreen', client),
       },
       panels: {
         'new-ferret-projects': newFerretProjectsPanel(client),

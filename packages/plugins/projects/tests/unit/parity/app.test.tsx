@@ -47,7 +47,7 @@ const screen = async (id: 'projects' | 'project'): Promise<Mounted> => {
 
 describe('app parity', () => {
   test('S-0402 S-0351 S-0187 S-0188 the projects screen is the registry page', async () => {
-    expect(manifest.ui?.screens?.map(entry => entry.id)).toEqual(['projects', 'project']);
+    expect(manifest.ui?.screens?.map(entry => entry.id)).toEqual(['projects', 'project', 'project-settings']);
     // The built screen loads its view module and draws; the testing router names no daemon, so it asks for one.
     const built = await screen('projects');
     await settled(built, c => c.querySelector('[data-suspended]') === null, 'the screen module');

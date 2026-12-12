@@ -8,6 +8,7 @@ describe('projects manifest', () => {
       'GET /v1/projects',
       'POST /v1/projects',
       'GET /v1/projects/jobs/:id',
+      'PATCH /v1/projects/:id',
       'DELETE /v1/projects/:id',
       'GET /v1/projects/folders',
       'POST /v1/projects/folders',
@@ -21,6 +22,7 @@ describe('projects manifest', () => {
     ]);
     for (const route of routes) expect(route.minimum).toBe('operator');
     expect(routes[3]?.caller).toBe('person');
+    expect(routes[4]?.caller).toBe('person');
   });
   test('owns exactly one state file, format 1, and needs nothing', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([['projects.json', 1]]);
@@ -48,6 +50,25 @@ describe('projects launch roots', () => {
     expect(manifest.hooks.takes.map(take => [take.hook.name, 'key' in take ? take.key : undefined])).toEqual([
       ['launch.roots', 'projects'],
       ['ferret.started', undefined],
+    ]);
+  });
+});
+
+describe('projects rename route (B5-19 S11)', () => {
+  const rename = manifest.actions.routes.find(route => route.key === 'PATCH /v1/projects/:id');
+  test('is a person’s act that needs filesystem.configure and is audited, never skipped', () => {
+    expect(rename).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: { capability: 'filesystem', axis: 'configure' },
+      audit: { record: 'project.renamed' },
+    });
+  });
+  test('the Settings screen is its own screen beside the project page', () => {
+    expect(manifest.ui.screens.map(entry => [entry.id, entry.path])).toEqual([
+      ['projects', 'projects'],
+      ['project', 'projects/:id'],
+      ['project-settings', 'projects/:id/settings'],
     ]);
   });
 });

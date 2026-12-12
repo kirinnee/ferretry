@@ -14,6 +14,7 @@ import {
   PROJECT_REGISTERED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
   PROJECT_REMOVED_AUDIT,
+  PROJECT_RENAMED_AUDIT,
   ProjectRegistered,
   ProjectRemoved,
   ProjectsFileSchema,
@@ -85,6 +86,17 @@ export default definePlugin({
         guard: {
           none: "a phase, a percent, counts and the registered record or the repositories found (folder names and remote addresses, never with a password); the job id is the caller's own unguessable handle",
         },
+      }),
+      // NEW in B5-19 S11: rename a project (its name only; the id, board and history stay). A person's act, never a ferret's.
+      route('PATCH /v1/projects/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent:
+          'a rename sets the name to the one asked for, so a repeat after a lost answer leaves the same record',
+        audit: { record: PROJECT_RENAMED_AUDIT },
+        guard: { none: 'answers the project record: its id, name and folder; no pane, page or vault text' },
       }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
@@ -213,6 +225,7 @@ export default definePlugin({
     screens: [
       screen('projects', { path: 'projects', nav: { label: 'Projects', icon: 'folder', order: 35 } }),
       screen('project', { path: 'projects/:id' }),
+      screen('project-settings', { path: 'projects/:id/settings' }),
     ],
     // The registered-projects picker Ferrets' New ferret page offers as a slot above its Folder box: Projects contributes,
     // Ferrets imports nothing of it.

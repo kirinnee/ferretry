@@ -15,6 +15,8 @@ import {
   REMOVE_ROUTE,
   registerProject,
   removeProject,
+  RENAME_ROUTE,
+  renameProject,
   SCAN_ROUTE,
   scanProjectRepos,
 } from '../../../app/lib/projects-api.ts';
@@ -142,6 +144,28 @@ describe('the registry reads and the removal', () => {
 
     expect(calls[0]).toEqual({ route: REMOVE_ROUTE, init: { params: { id: record.id as string } } });
     expect(gone.id as string).toBe(record.id as string);
+  });
+});
+
+describe('renameProject (B5-19 S11)', () => {
+  test('PATCHes the new name to the project’s own path and answers the record it now holds', async () => {
+    const { fake, calls } = client(() => ({ ...record, name: 'Ferretry 5' }));
+
+    const renamed = await renameProject(fake, record.id as string, 'Ferretry 5');
+
+    expect(calls[0]).toEqual({
+      route: RENAME_ROUTE,
+      init: { params: { id: record.id as string }, body: { name: 'Ferretry 5' } },
+    });
+    expect(renamed).toMatchObject({ id: record.id, name: 'Ferretry 5', path: '/work/ferretry' });
+  });
+
+  test('a blank name never leaves the app, and the daemon’s refusal is thrown as it worded it', async () => {
+    const { fake, calls } = client(() => Object.assign(new Error('nope, from the daemon'), { status: 403 }));
+
+    await expect(renameProject(fake, record.id as string, '   ')).rejects.toThrow();
+    expect(calls).toEqual([]);
+    await expect(renameProject(fake, record.id as string, 'Beta')).rejects.toThrow('nope, from the daemon');
   });
 });
 
