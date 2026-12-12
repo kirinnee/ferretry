@@ -16,8 +16,8 @@ export const MAX_PROJECT_REPOS = 50;
 export const GIT_PROVIDERS = ['github'] as const;
 export type GitProvider = (typeof GIT_PROVIDERS)[number];
 
-/** Why a scan did not see everything: it hit its folder limit, it found more repositories than it keeps, or something was refused or unreadable. */
-export const REPO_TRUNCATIONS = ['folders', 'repos', 'refused'] as const;
+/** Why a scan did not see everything: it hit its folder limit, its time ran out, it found more repositories than it keeps, or something was refused or unreadable. */
+export const REPO_TRUNCATIONS = ['folders', 'time', 'repos', 'refused'] as const;
 export type RepoTruncation = (typeof REPO_TRUNCATIONS)[number];
 
 /** One account id: text, no control characters, no padding. It is an identity of someone else's plugin, never a secret. */

@@ -38,6 +38,9 @@ describe('repos model', () => {
     expect(scanLine({ foldersChecked: 312, reposFound: 3 })).toBe('312 folders checked · 3 repos found');
     expect(scanLine({ foldersChecked: 1, reposFound: 1 })).toBe('1 folder checked · 1 repo found');
     expect(truncationNote('folders')).toBe('Stopped after 4,000 folders. Repos deeper in may be missing.');
+    expect(truncationNote('time')).toBe(
+      'Stopped early because the scan ran out of time. Repos in folders not reached may be missing.',
+    );
     expect(truncationNote('repos')).toContain('first 50');
     expect(truncationNote('refused')).toContain('could not be read');
     expect(truncationNote(undefined)).toBeUndefined();

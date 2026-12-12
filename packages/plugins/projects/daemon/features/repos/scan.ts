@@ -45,7 +45,7 @@ export interface ScanDeps {
   readonly progress?: (counts: { readonly foldersChecked: number; readonly reposFound: number }) => void;
   /**
    * Whether the caller's time is spent, asked before each folder is opened: the walk then stops where it stands and says it
-   * did not see everything (`truncatedBy: 'folders'`, the same "there may be more" a reached folder bound says), keeping
+   * did not see everything (`truncatedBy: 'time'`, its own word beside the folder bound's `'folders'`), keeping
    * what it found. Without one the walk runs to its own bounds. The plain GET has one so it answers inside the server's
    * idle timeout; the job (the wizard's scan) has none, it reports counts while it walks.
    */
@@ -76,6 +76,12 @@ interface Group {
   rel: string;
   remote: { remote: string; provider?: ProjectRepo['provider'] } | undefined;
   checkouts: number;
+}
+
+/** What a checkout's `.git` says, read before the checkout is taken in so `take` does no disk read of its own. */
+interface GitReads {
+  readonly config: string | undefined;
+  readonly gitFile: string | undefined;
 }
 
 /** The text of a work tree's `.git` file, `gitdir: <path>`: the repository's common folder, whatever work tree it is. */
@@ -137,9 +143,8 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
   const checkoutPaths: string[] = [];
   const reasons = new Set<RepoTruncation>();
   /** Takes one checkout in: joins the group one of its names already belongs to, or starts one while there is room. */
-  const take = async (rel: string, abs: string, folder: HeldFolder, inside: string): Promise<void> => {
-    const config = await folder.readText(`${inside}.git/config`, CONFIG_READ_LIMIT);
-    const gitFile = await folder.readText(`${inside}.git`, GITFILE_READ_LIMIT);
+  const take = async (rel: string, abs: string, reads: GitReads): Promise<void> => {
+    const { config, gitFile } = reads;
     const url = config === undefined ? undefined : remoteUrlOfConfig(config);
     const remote = url === undefined ? undefined : await describeRemoteVia(url, hostOf);
     const common = gitFile === undefined ? `${abs}/.git` : (commonDirOfGitFile(gitFile, abs) ?? `${abs}/.git`);
@@ -174,6 +179,14 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     for (const name of mine) names.set(name, group);
     deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
   };
+  /** The two reads a checkout needs, side by side: its `.git/config` and its `.git` (a work tree's file). */
+  const readGit = async (folder: HeldFolder, inside: string): Promise<GitReads> => {
+    const [config, gitFile] = await Promise.all([
+      folder.readText(`${inside}.git/config`, CONFIG_READ_LIMIT),
+      folder.readText(`${inside}.git`, GITFILE_READ_LIMIT),
+    ]);
+    return { config, gitFile };
+  };
   /** The group is listed at its first checkout by path. */
   const first = (group: Group, rel: string): void => {
     if (rel >= group.rel) return;
@@ -192,8 +205,13 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     const next: { abs: string; rel: string }[] = [];
     for (const item of queue) {
       if (stop) break;
-      if (opened === MAX_SCAN_FOLDERS || deps.expired?.() === true) {
+      if (opened === MAX_SCAN_FOLDERS) {
         reasons.add('folders');
+        stop = true;
+        break;
+      }
+      if (deps.expired?.() === true) {
+        reasons.add('time');
         stop = true;
         break;
       }
@@ -218,7 +236,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
           }
         }
         if (depth === 0 && (await folder.lookup('.git')) === 'present') {
-          await take('.', folder.real, folder, '');
+          await take('.', folder.real, await readGit(folder, ''));
           break;
         }
         const read = await folder.entries(READ_LIMIT);
@@ -230,12 +248,24 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         const children = read.entries.filter(entry => entry.kind === 'directory' && isScannableRepoName(entry.name));
         // The disk reads of a wide folder's children run a few at a time (never more than `CHILD_BATCH`), then every
         // decision below is made one child at a time in listing order, exactly as before: only the waiting overlaps. Each
-        // child's own steps stay in order: its device first, and its names read for a sign-in file only if it is on this disk.
+        // child's own steps stay in order: its device first, its names read for a sign-in file only if it is on this disk,
+        // and its `.git` (and what is in it) read only once the policy has accepted it.
         const asked = new Map<
           string,
-          { device: string | undefined; look: Awaited<ReturnType<typeof childLook>> | undefined }
+          {
+            device: string | undefined;
+            look: Awaited<ReturnType<typeof childLook>> | undefined;
+            /** `undefined` when the child holds no `.git` (or was not accepted, so was never probed). */
+            git: GitReads | undefined;
+          }
         >();
         for (let at = 0; at < children.length; at += CHILD_BATCH) {
+          // A spent clock ends the batches: what was already read is still decided below, up to the clock's next look.
+          if (deps.expired?.() === true) {
+            reasons.add('time');
+            stop = true;
+            break;
+          }
           await Promise.all(
             children.slice(at, at + CHILD_BATCH).map(async entry => {
               const abs = `${folder.real === '/' ? '' : folder.real}/${entry.name}`;
@@ -243,13 +273,22 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
               // cloud drive) is not entered, not probed and its names are not read for a sign-in file (a dead mount can hang a read).
               const device = await folder.device(entry.name);
               // Then the policy: nothing is probed (not even for a `.git`) in a folder it does not accept.
-              asked.set(entry.name, { device, look: device === rootDevice ? await childLook(abs) : undefined });
+              const look = device === rootDevice ? await childLook(abs) : undefined;
+              const accepted = look !== undefined && look.verdict === undefined && look.complete;
+              const git =
+                accepted && (await folder.hasGit(entry.name)) ? await readGit(folder, `${entry.name}/`) : undefined;
+              asked.set(entry.name, { device, look, git });
             }),
           );
         }
         for (const entry of children) {
           const abs = `${folder.real === '/' ? '' : folder.real}/${entry.name}`;
-          const { device, look } = asked.get(entry.name) ?? { device: undefined, look: undefined };
+          if (deps.expired?.() === true) {
+            reasons.add('time');
+            stop = true;
+            break;
+          }
+          const { device, look, git } = asked.get(entry.name) ?? { device: undefined, look: undefined, git: undefined };
           if (device !== rootDevice || look === undefined) {
             reasons.add('refused');
             continue;
@@ -262,7 +301,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
             continue;
           }
           const rel = item.rel === '.' ? entry.name : `${item.rel}/${entry.name}`;
-          if (await folder.hasGit(entry.name)) await take(rel, abs, folder, `${entry.name}/`);
+          if (git !== undefined) await take(rel, abs, git);
           else if (depth + 1 < MAX_SCAN_DEPTH) next.push({ abs, rel });
         }
       } finally {
@@ -279,7 +318,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
       ...(group.remote ?? {}),
       ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
     }));
-  const truncatedBy = (['folders', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
+  const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
   return {
     repos,
     checkoutPaths: checkoutPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
