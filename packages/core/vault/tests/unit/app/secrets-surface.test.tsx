@@ -250,6 +250,36 @@ describe('the Secrets page', () => {
     }
   });
 
+  it('B5-24 the Delete box stays open and shows it is working while the daemon answers, and a second press sends once', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const { client, calls } = recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets') return list([{ name: 'ANTHROPIC_KEY', createdAt: CREATED, updatedAt: CHANGED }]);
+      if (route === 'DELETE /v1/secrets/:name') {
+        await gate;
+        return { name: init?.params?.name, removed: true };
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, 'Delete ANTHROPIC_KEY'));
+      const confirm = q<HTMLButtonElement>(document.body, '[data-secret-delete-confirm]');
+      await click(confirm);
+      expect(confirm.getAttribute('aria-busy')).toBe('true');
+      expect(confirm.disabled).toBe(true);
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+      await click(confirm);
+      release();
+      await settle();
+      expect(removals(calls)).toHaveLength(1);
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('S4 Cancel and Escape both keep the secret', async () => {
     const { client, calls } = daemon();
     const mounted = await mount(<SecretsSurface client={client} />);

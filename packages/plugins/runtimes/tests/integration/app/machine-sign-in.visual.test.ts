@@ -112,7 +112,7 @@ for (const look of looks)
             // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
             expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
             expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
-              'Signed in on this machine through agy',
+              'Signs in on this machine through agy',
             );
             expect(await page.locator('[data-add-runtime-intro]').textContent()).toContain('signs in once');
             expect(await page.locator('#add-runtime-login').textContent()).toContain('Antigravity');
