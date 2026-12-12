@@ -18,6 +18,10 @@ const NATIVE_WINDOW = seconds(8);
 const SLOW_DECODE_MS = 1000;
 /** The words of a window searched for in the words so far: how many are compared at the seam, and how many a seam must agree on. */
 const SEAM_WORDS = 4;
+/** How many words at the window's opening may be a revised wording of words already heard, before the words that agree. */
+const MAX_LEAD = 8;
+/** A seam behind more than one leading word is only believed when this many words agree (a short chance match must not cut the text). */
+const FAR_SEAM_WORDS = 3;
 
 /** Which engine decodes: native keeps live words the whole turn, WebAssembly only for a short one. */
 export type OfflineRuntime = 'native' | 'wasm';
@@ -39,7 +43,8 @@ const key = (word: string): string => word.toLowerCase().replace(/[^\p{L}\p{N}]/
 /**
  * Puts the words of a decoded WINDOW (the end of the turn) onto the words heard so far (`before`, which reach past where the window
  * begins). The window's first words are looked for among the last words of `before`; at the best agreement the old words from there
- * on are replaced by the window's. A window whose first word was cut by the window's edge may skip that one word. With no seam found
+ * on are replaced by the window's. A window whose opening was cut at its edge, or heard differently the second time, may skip up to `MAX_LEAD` words before the
+ * seam (the further it skips, the more words must agree). With no seam found
  * (the window starts after everything heard) it is joined like a Google slice, which drops a short repeat.
  */
 export function stitchWindow(before: string, window: string): string {
@@ -49,19 +54,19 @@ export function stitchWindow(before: string, window: string): string {
   const keys = old.map(key);
   let best: { at: number; lead: number; run: number } | undefined;
   const from = Math.max(0, old.length - next.length - SEAM_WORDS - 4);
-  for (let lead = 0; lead <= 1 && lead < next.length; lead += 1)
+  for (let lead = 0; lead <= MAX_LEAD && lead < next.length; lead += 1)
     for (let at = from; at < old.length; at += 1) {
       let run = 0;
       while (
-        run < SEAM_WORDS + 4 &&
         at + run < old.length &&
         lead + run < next.length &&
         keys[at + run] !== '' &&
         keys[at + run] === key(next[lead + run] ?? '')
       )
         run += 1;
-      // A seam needs two agreeing words (one when the window is a single word); the longest wins, the earliest on a tie.
-      const needed = Math.min(2, next.length - lead);
+      // A seam needs two agreeing words (one when the window is a single word), three behind a longer lead; the longest wins, the
+      // earliest on a tie.
+      const needed = Math.min(lead <= 1 ? 2 : FAR_SEAM_WORDS, next.length - lead);
       if (run >= needed && (best === undefined || run > best.run)) best = { at, lead, run };
     }
   if (best === undefined) return joinSlice(before, window);

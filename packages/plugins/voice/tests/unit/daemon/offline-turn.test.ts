@@ -116,6 +116,22 @@ describe('stitching a window onto the words so far', () => {
     );
   });
 
+  test('a long phrase after a revised opening is not repeated (the seam is found past the opening)', () => {
+    const before =
+      'We should move the configuration behind the proxy before restarting both services and checking incoming traffic';
+    const window =
+      'Some configurations get placed behind the proxy before restarting both services and checking incoming traffic tomorrow';
+    expect(stitchWindow(before, window)).toBe(
+      'We should move the configuration behind the proxy before restarting both services and checking incoming traffic tomorrow',
+    );
+  });
+
+  test('a long opening that agrees on nothing is still appended, not matched on a short chance', () => {
+    expect(stitchWindow('one two three the end', 'a b c d e f g h i the end')).toBe(
+      'one two three the end a b c d e f g h i the end',
+    );
+  });
+
   test('a window that starts after everything heard is appended', () => {
     expect(stitchWindow('hello there', 'general kenobi')).toBe('hello there general kenobi');
   });
