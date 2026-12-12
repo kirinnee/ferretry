@@ -158,6 +158,9 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-create-step="name"]');
           await shot('flow-name');
           await tab.getByRole('button', { name: 'Create project' }).click();
+          await tab.waitForSelector('[data-repos="ready"]');
+          await shot('flow-repos');
+          await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="accounts"]');
           await tab.waitForSelector('[data-create-account="gha_202"]');
           await tab.locator('[data-create-account="gha_101"] input').check();
@@ -173,6 +176,9 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-create-key-account] [role="status"]');
           await shot('flow-keys-done');
           await tab.getByRole('button', { name: 'Continue' }).click();
+          await tab.waitForSelector('[data-create-step="defaults"]');
+          await shot('flow-defaults');
+          await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="done"]');
           await shot('flow-done');
 
@@ -180,6 +186,24 @@ describe('create a project', () => {
           await open('stage=flow&view=list&source=clone');
           await tab.waitForSelector('[data-explorer-state="ready"]');
           await shot('flow-folder-clone');
+
+          // The Repos step on a project that already exists: rows that wrap, the cut sentence, an older project inside.
+          await open('stage=repos');
+          await tab.waitForSelector('[data-repos="ready"]');
+          expect(await tab.locator('[data-repo-row]').count()).toBe(4);
+          expect(await tab.innerText('[data-repos-summary]')).toBe('4 repos, 8 checkouts.');
+          await shot('repos-ready');
+          // The scan still running: after the 300 ms blank, the held loader says what it is doing.
+          await open('stage=repos-scanning');
+          await tab.waitForSelector('[data-step-wait]');
+          await tab.waitForTimeout(700);
+          expect(await tab.innerText('[data-step-wait]')).toContain('Looking for repos');
+          await shot('repos-scanning');
+          // A clone running: git's phase and percent, never a made-up number.
+          await open('stage=clone-progress');
+          await tab.waitForSelector('[data-create-clone="receiving"]');
+          expect(await tab.innerText('[data-create-clone]')).toContain('Receiving objects 45%');
+          await shot('clone-progress');
 
           // A link to an account that no longer exists.
           await open('stage=links');

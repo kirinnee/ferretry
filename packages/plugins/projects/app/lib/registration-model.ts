@@ -32,7 +32,14 @@
  * surfaced verbatim when it happens.
  */
 
-import { type ProjectInfo, type RegisterProjectRequest, RegisterProjectRequestSchema } from '../../contract/index.ts';
+import {
+  type ProjectInfo,
+  type ProjectJob,
+  type ProjectRef,
+  type ProjectRegistration,
+  type RegisterProjectRequest,
+  RegisterProjectRequestSchema,
+} from '../../contract/index.ts';
 
 /** The three arms a form can produce. The fourth is a confirmation, not a draft. */
 export type ProjectRegistrationMode = 'existing-folder' | 'new-folder' | 'clone';
@@ -215,12 +222,23 @@ export const confirmDiscoveryRequest = (path: string): RegisterProjectRequest =>
  * discovery list share it, because a reader can only press one of them.
  */
 export type ProjectRegistrationStatus =
-  | { readonly phase: 'submitting'; readonly request: RegisterProjectRequest }
-  | { readonly phase: 'refused'; readonly request: RegisterProjectRequest; readonly message: string }
+  | {
+      readonly phase: 'submitting';
+      readonly request: RegisterProjectRequest;
+      /** A clone's job as the daemon last reported it (git's phase and percent); absent for a folder, which is one quick write. */
+      readonly job?: ProjectJob;
+    }
+  | {
+      readonly phase: 'refused';
+      readonly request: RegisterProjectRequest;
+      readonly message: string;
+      /** The project this folder is inside, when that was the refusal: the screen offers to open it instead. */
+      readonly inside?: ProjectRef;
+    }
   | {
       readonly phase: 'registered';
       readonly request: RegisterProjectRequest;
-      readonly project: ProjectInfo;
+      readonly project: ProjectRegistration;
       /** The daemon answered with a record it already held; nothing was created. */
       readonly alreadyRegistered: boolean;
     };
