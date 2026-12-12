@@ -380,39 +380,34 @@ describe('the move page, convert side (Actions › Move to Codex…)', () => {
   });
 });
 
-describe('Info, a row in the ferret menu', () => {
-  it('S-0119 S-0120 S-0324 InfoPanel and InfoSection: the Info row opens Info with Overview and Runtime tabs and a titled section of label rows', async () => {
-    expect(manifest.ui?.panels?.map(panel => `${panel.slot}/${panel.id}`)).toContain('ferrets.menu/info');
-    expect(manifest.ui?.panels?.map(panel => `${panel.slot}/${panel.id}`)).not.toContain('ferret.toolbar/info');
-    const Panel = must(
-      halfOver({
-        'GET /v1/ferrets/:ferretId': ferretOf('f1', { name: 'hadi', title: 'Fix the login bug', runtime: 'nero' }),
-        'GET /v1/ferrets': [ferretOf('f1'), ferretOf('c1', { name: 'sol', parent: 'f1' })],
-        'GET /v1/worktrees': { worktrees: [] },
-      }).panels?.info,
-      'the info panel',
-    ) as FunctionComponent<PanelProps>;
+describe('Info, two tabs of the side panel and a row in the ferret menu', () => {
+  it('S-0119 S-0120 S-0324 InfoSection: Info and Runtime are Setup tabs on ferret.side, not an overlay, and Info is a titled section of label rows', async () => {
+    const places = manifest.ui?.panels?.map(panel => `${panel.slot}/${panel.id}`);
+    expect(places).toContain('ferrets.menu/info');
+    expect(places).toContain('ferret.side/ferret-info');
+    expect(places).toContain('ferret.side/ferret-runtime');
+    expect(places).not.toContain('ferret.toolbar/info');
+    const half = halfOver({
+      'GET /v1/ferrets/:ferretId': ferretOf('f1', { name: 'hadi', title: 'Fix the login bug', runtime: 'nero' }),
+      'GET /v1/ferrets': [ferretOf('f1'), ferretOf('c1', { name: 'sol', parent: 'f1' })],
+      'GET /v1/worktrees': { worktrees: [] },
+    });
+    const Panel = must(half.panels?.['ferret-info'], 'the Info tab') as FunctionComponent<PanelProps>;
     const root = await show(<Panel subject="f1" />);
-    expect(root.querySelector('[data-info-panel]')).toBeNull();
-    await click(root, '[data-info-toggle]');
-    const panel = must(root.querySelector('[data-info-panel]'), 'the Info panel');
-    expect(panel.querySelector('.fy-info__title')?.textContent).toBe('Info');
-    expect(panel.querySelector('.fy-info__name')?.textContent).toBe('Hadi');
-    expect([...panel.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(['Overview', 'Runtime']);
-    expect(panel.getAttribute('data-info-tab')).toBe('overview');
+    await settle();
+    const panel = must(root.querySelector('[data-info-panel]'), 'the Info tab');
+    expect(root.querySelector('.fy-info__head, [role="tablist"]'), 'no frame of its own').toBeNull();
     // InfoSection: a heading over a run of label rows.
     expect(panel.querySelector('.fy-info-section__title')?.textContent).toBe('About this ferret');
     expect(panel.querySelector('dl.fy-info-rows [data-info-row="Task"] dd')?.textContent).toBe('Fix the login bug');
     expect(panel.querySelector('[data-info-row="Ferret id"]')).not.toBeNull();
     // The Runtime tab is one more section of rows.
-    const runtime = [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === 'Runtime');
-    await interact(() => must(runtime, 'the Runtime tab').click());
+    const Runtime = must(half.panels?.['ferret-runtime'], 'the Runtime tab') as FunctionComponent<PanelProps>;
+    const runtime = await show(<Runtime subject="f1" />);
     await settle();
-    expect(must(root.querySelector('[data-info-panel]'), 'the Info panel').getAttribute('data-info-tab')).toBe(
+    expect(must(runtime.querySelector('[data-info-panel]'), 'the Runtime tab').getAttribute('data-info-tab')).toBe(
       'runtime',
     );
-    await click(root, '[data-info-close]');
-    expect(root.querySelector('[data-info-panel]')).toBeNull();
   });
 });
 

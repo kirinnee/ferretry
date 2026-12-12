@@ -33,6 +33,7 @@ import {
   tabOrChat,
 } from './ferret-workspace-model.ts';
 import { phoneChipId, PhoneTabRow } from './phone-tab-row.tsx';
+import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
 import { usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
@@ -142,6 +143,8 @@ export function FerretWorkspace({
     [panels],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
+  // The header's Options › Info (and any act outside the workspace) asks for a tab by id.
+  useSidePanelRequests(daemon, subject, reveal);
   // A panel that asks to be shown (the agent opened a browser page) opens the column on it and hands it the request.
   usePanelReveal({
     daemon,
@@ -252,6 +255,7 @@ function PhoneWorkspace({
     [panels],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
+  useSidePanelRequests(daemon, subject, showPanel);
   // A panel that asks to be shown moves to its chip, unless a sign-in card modal is open (`panel-reveal.ts`).
   usePanelReveal({
     daemon,

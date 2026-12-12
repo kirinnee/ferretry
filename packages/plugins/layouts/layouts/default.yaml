@@ -24,6 +24,8 @@ panels:
       helpers,
       skills,
       instructions,
+      ferret-info,
+      ferret-runtime,
       usage,
       insights,
     ]

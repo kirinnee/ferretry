@@ -634,7 +634,7 @@ describe('the ferret page on a phone (390)', () => {
       expect(labels.slice(0, 6), 'the chips that fit, then "More tabs", in v4’s order').toEqual(
         CHIPS.map(([label]) => label),
       );
-      expect(labels.length, 'one tab per panel the default layout places, and Chat').toBe(16);
+      expect(labels.length, 'one tab per panel the default layout places, and Chat').toBe(18);
       expect(more.length, 'what does not fit whole is in the menu, not cut').toBeGreaterThan(0);
       await tab.keyboard.press('Escape');
       await shotOf(tab, '390-ferret-chip-chat');
