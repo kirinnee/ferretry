@@ -45,6 +45,8 @@ import {
   RELAY_CONNECT_DEADLINE_MS,
   RELAY_KEEPALIVE_MS,
   RELAY_PONG_DEADLINE_MS,
+  RELAY_UPGRADE_RECHECK_MS,
+  RELAY_UPGRADE_SENTENCE,
   RELAY_SILENCE_LIMIT_MS,
   type RelayCarrierDecision,
   relayBandwidthRedialDelayMs,
@@ -138,8 +140,10 @@ export class BunRelayCarrier {
   #pongDeadline: RelayLinkTimer | undefined;
   #redial: RelayLinkTimer | undefined;
   #lastSeen = 0;
-  /** When this socket last asked the rendezvous about its claim: that ask wakes the object, so it keeps its own, slower cadence. */
-  #lastProbe = 0;
+  /** When this socket last had the claim confirmed — dialled, `held` heard, or a probe sent. A probe wakes the object, so it is asked only after a long silence. */
+  #confirmedAt = 0;
+  /** The link's `held` count when it was last read, so a new one is noticed at the next tick. */
+  #heldSeen = 0;
   /** Messages received on this socket, so "anything since the ping" is a comparison and not a clock. */
   #received = 0;
   /** Redials scheduled since the rendezvous last accepted a claim. */
@@ -219,7 +223,8 @@ export class BunRelayCarrier {
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     this.#lastSeen = this.#now();
-    this.#lastProbe = this.#now();
+    this.#confirmedAt = this.#now();
+    this.#heldSeen = 0;
     this.#received = 0;
     this.#dialledAt = this.#now();
     this.#inBand = undefined;
@@ -321,11 +326,17 @@ export class BunRelayCarrier {
     }
     link.heartbeat();
     // `fy-pong` proves the edge still holds the socket and nothing more: the auto-responder answers it
-    // without consulting the rendezvous. So where the rendezvous speaks it, the same tick also asks the
-    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that.
-    const probing = link.report().claimProbe && this.#now() - this.#lastProbe >= RELAY_CLAIM_PROBE_INTERVAL_MS;
+    // without consulting the rendezvous. So where the rendezvous speaks it, a tick also asks the
+    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that — but
+    // only when no `held` has arrived for RELAY_CLAIM_PROBE_INTERVAL_MS, because a probe wakes the object
+    // a ping does not, and a current rendezvous says `held` unasked on every sweep.
+    if (link.report().held !== this.#heldSeen) {
+      this.#heldSeen = link.report().held;
+      this.#confirmedAt = this.#now();
+    }
+    const probing = link.report().claimProbe && this.#now() - this.#confirmedAt >= RELAY_CLAIM_PROBE_INTERVAL_MS;
     if (probing) {
-      this.#lastProbe = this.#now();
+      this.#confirmedAt = this.#now();
       link.probeClaim();
     }
     const deadlineMs = probing ? RELAY_CLAIM_PROBE_DEADLINE_MS : RELAY_PONG_DEADLINE_MS;
@@ -424,14 +435,24 @@ export class BunRelayCarrier {
       closed.startsWith(`${SESSION_CLOSE_CODES.hostedCapacity} `) ||
       said?.startsWith(`error ${SESSION_CLOSE_CODES.hostedCapacity} `) === true;
     this.#capacityRefusals = capacity ? this.#capacityRefusals + 1 : 0;
-    const bandwidth = capacity ? null : bandwidthRefusal(closed, said, this.#now());
-    const delay = capacity
-      ? relayCapacityRedialDelayMs(this.#capacityRefusals, this.#random())
-      : bandwidth !== null
-        ? relayBandwidthRedialDelayMs(bandwidth.resetsAt - this.#now(), this.#random())
-        : relayRedialDelayMs(this.#attempts, this.#random(), this.#decision.reconnectMs);
+    const tooOld =
+      closed.startsWith(`${SESSION_CLOSE_CODES.upgradeRequired} `) ||
+      said?.startsWith(`error ${SESSION_CLOSE_CODES.upgradeRequired} `) === true;
+    const bandwidth = capacity || tooOld ? null : bandwidthRefusal(closed, said, this.#now());
+    const delay = tooOld
+      ? RELAY_UPGRADE_RECHECK_MS
+      : capacity
+        ? relayCapacityRedialDelayMs(this.#capacityRefusals, this.#random())
+        : bandwidth !== null
+          ? relayBandwidthRedialDelayMs(bandwidth.resetsAt - this.#now(), this.#random())
+          : relayRedialDelayMs(this.#attempts, this.#random(), this.#decision.reconnectMs);
     this.#attempts += 1;
-    if (bandwidth !== null) {
+    if (tooOld) {
+      // The relay's answer will be the same until this build changes, so there is no loop: one line, the sentence a
+      // person reads in `fy daemon status` and the Connection panel, and one question an hour.
+      this.#detail = `${RELAY_UPGRADE_SENTENCE} (${how})`;
+      this.#say(`refused: ${RELAY_UPGRADE_SENTENCE} (${how}) — asking again in ${formatDelay(delay)}`);
+    } else if (bandwidth !== null) {
       // An allowance is spent until a known instant, so the next try waits for it (or for the recheck
       // interval, in case the operator raises the ceiling first) instead of asking every few seconds.
       const whose = bandwidth.scope === 'daemon' ? 'this machine' : 'the whole relay';

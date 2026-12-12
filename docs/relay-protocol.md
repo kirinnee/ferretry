@@ -276,7 +276,7 @@ Every control message is a strict shape (an unknown `t` or key is refused, and t
 nothing beyond the messages above is ever **assumed** of a peer. A feature is asked for and echoed:
 
 1. The daemon names the features it speaks in its route's query string:
-   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover`. A rendezvous that does not
+   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover,hibernate-v1`. A rendezvous that does not
    know the parameter ignores it — the route is the path, and only the path.
 2. A rendezvous that speaks one echoes it in `claimed`, and adds the key **only** for a daemon that asked:
    `{ "t":"claimed", "protocol":"ferretry-relay/1", "limits":{ … }, "features":["claim-probe"] }`.
@@ -288,7 +288,20 @@ nothing beyond the messages above is ever **assumed** of a peer. A feature is as
 None of this changes `ferretry-relay/1`: an endpoint that never asks sees byte-for-byte the protocol it
 always saw, which is why it is a feature and not a version.
 
-There are two features so far, `claim-probe` and `claim-handover`.
+There are three features so far, `claim-probe`, `claim-handover` and `hibernate-v1`.
+
+**`hibernate-v1`** announces a daemon that lets its rendezvous sleep: it probes the claim only after five
+minutes without a `held`, and a current rendezvous sends `held` unasked on every sweep (below), so it never
+asks at all. It changes no frame. It exists so an operator can **require** it: a Worker whose
+`REQUIRE_DAEMON_CAPS` names it refuses a daemon route that did not announce it, with `4434`, **before**
+anything is reserved or woken — no control request, no Durable Object — so a refused daemon that redials
+costs one stateless Worker request and keeps nothing awake. The setting is **off by default**, takes
+spaces or commas, and counts only names this version knows (an unknown name would otherwise refuse every
+daemon). Clients never announce features and are never refused for it. A daemon refused `4434` does not
+retry on the ordinary schedule — redialling cannot change what its build announces — but asks again once
+an hour, in case the operator turned the requirement off, and says "This Ferretry is too old for the hosted
+relay: update it" in `fy daemon status` and its Connection panel until it connects. A new daemon on a
+Worker that has never heard of the feature just ignores it.
 
 **`claim-probe`**:
 
@@ -302,9 +315,13 @@ cannot: that the rendezvous still names this socket as the daemon. There is no "
 probe from a socket the rendezvous does not name is refused `4410` — the socket is plainly alive, it
 just spoke, so the slot is what was lost — and the daemon claims again on a new socket at once. A probe
 is hop-by-hop: it is never forwarded and never metered (§13).
+The rendezvous also sends `held` **unasked** to a
+daemon that offered `claim-probe`, on every sweep that leaves it holding the slot; it means exactly what
+an answer to a probe means, and a daemon that hears one has no reason to probe (§8). A daemon that
+predates this simply counts it.
 
 **`claim-handover`** lets a daemon take its OWN rendezvous back the moment it knows its socket is gone,
-instead of being refused `4409` until the sweep (§9) evicts a socket the rendezvous never heard close:
+instead of being refused `4409` until a sweep (§9) evicts a socket the rendezvous never heard close:
 
 ```
 relay  → daemon   { "t":"claimed", …, "features":[…,"claim-handover"], "handover": <32 bytes b64url> }
@@ -540,7 +557,9 @@ protocol defines; any other text message is a protocol error.
 They are text so that Cloudflare's WebSocket auto-responder can answer them without waking the
 Durable Object. A heartbeat that woke the object every thirty seconds would defeat hibernation, and
 an idle rendezvous would stop being free. A socket with no evidence of life for
-`heartbeatSeconds × 1.5` is evicted (`4408`) — _no evidence_ means evicted, not means fine.
+`heartbeatSeconds × 1.5` is evicted (`4408`) — _no evidence_ means evicted, not means fine — by the
+rendezvous's next sweep, which runs before every arrival and otherwise every `RENDEZVOUS_SWEEP_SECONDS`
+(240 s; §9, "An idle rendezvous sleeps").
 
 #### Endpoint keepalive (non-normative)
 
@@ -553,7 +572,7 @@ link is not a dead one" below — and the daemon's wait is unchanged.) Two reaso
 a minute, and a mapping that is forgotten never sends a close, so an endpoint waiting for the
 rendezvous's own `× 1.5` eviction would sit on a dead socket for most of a minute. And because the
 auto-responder answers `fy-ping` without waking the Durable Object, the faster cadence costs the
-rendezvous nothing. The daemon's `claim-probe` question (§5) is a separate, slower cadence — every **20 seconds** — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
+rendezvous nothing. The daemon's `claim-probe` question (§5) is a separate, much slower cadence — at most one every **5 minutes**, and none while the rendezvous keeps saying `held` — because it does wake the object. A browser also runs an immediate check — one ping, a **4-second** deadline — on
 every held session when the page comes back to the foreground, the device comes back online, or the
 network type changes, so a phone that wakes with a dead socket learns so in seconds. None of this
 changes the wire: a peer that pings only every thirty seconds is still conforming, and the
@@ -598,11 +617,19 @@ consults neither the stored state nor the object's code. So it proves the **sock
 nothing about the **claim**. On 2026-10-19 the hosted rendezvous stopped naming a daemon's socket as
 the holder while the runtime kept that socket open; the daemon's pings kept passing for sixteen
 minutes, and every phone was told `4404` until the daemon was restarted. A daemon whose rendezvous
-offered `claim-probe` (§5) therefore sends one `probe` with each keepalive ping and expects `held`
-within the same 10-second deadline. A socket that answers `fy-pong` but not `probe` is dropped with
-`4408` and the daemon claims again; a `4410` is the rendezvous saying the same thing first. The probe
-does wake the Durable Object, which the rendezvous's own 30-second sweep (§9) already does while a
-daemon holds the slot, so the marginal cost is small.
+offered `claim-probe` (§5) therefore makes sure it hears `held` at least every **5 minutes**
+(`RELAY_CLAIM_PROBE_INTERVAL_MS`): a current rendezvous sends `held` unasked to such a daemon on every sweep it
+survives (every 4 minutes, §9), and when none has arrived for that long — an older rendezvous, or one
+that stopped sweeping — the daemon sends one `probe` with its next keepalive ping and expects `held`
+within a 10-second deadline. A socket that answers `fy-pong` but not `probe` is dropped with
+`4408` and the daemon claims again; a `4410` is the rendezvous saying the same thing first. A probe
+**does** wake the Durable Object — it is a binary frame, and the auto-responder answers only `fy-ping` —
+which is why it is not sent with every ping: sent every twenty seconds, with the rendezvous's own sweep,
+it woke every idle rendezvous often enough that it never hibernated (§12). The unasked `held` rides a wake
+the sweep already pays for, so against a current rendezvous the daemon never probes at all; and five
+minutes is a fair bound against an older one because the rendezvous no longer needs the probe to find a
+lost claim: it reconciles before every handler (§9) and restores the claim from the socket's own marker,
+so the probe is the backstop for a rendezvous nothing arrives at.
 
 ### Credit
 
@@ -628,8 +655,9 @@ by anyone's good behaviour.
 ## 9. Rendezvous behaviour, stated exactly
 
 **One daemon. The incumbent wins.** While an authenticated daemon holds a rendezvous, a second
-claim is refused (`4409`). A daemon whose network dropped is therefore locked out until the sweep
-evicts its dead socket — at most `heartbeatSeconds × 1.5`. This is a deliberate trade: the other
+claim is refused (`4409`). A daemon whose network dropped is therefore locked out until a sweep
+evicts its dead socket — at most `heartbeatSeconds × 1.5`, because the rendezvous sweeps before it judges
+every arrival, so the redial that finds the old socket silent for that long evicts it itself. This is a deliberate trade: the other
 resolution, letting the newest socket win, hands the rendezvous to whoever connected most recently.
 
 **The one exception: a handover.** A claim from a socket that asked for `claim-handover` (§5) which
@@ -663,6 +691,32 @@ another's session.
 
 **No daemon, no session.** A client arriving at a rendezvous no daemon holds is closed with `4404`
 rather than parked. There is nothing to wait for that the client cannot retry.
+
+**An idle rendezvous sleeps.** On Cloudflare a Durable Object holding only hibernatable sockets is
+evicted from memory after a few seconds with nothing to do, and is billed wall-clock duration only while
+it is awake. Its sockets stay open, and `fy-ping` is answered by the edge without waking it (§8). So the
+rendezvous is careful about the three things that DO wake it, because any one of them at a heartbeat's
+cadence keeps it awake — and billed — around the clock:
+
+- **Its own alarm.** The sweep runs **before every arrival** (so whoever is arriving is judged against
+  sockets that are really alive), at an unclaimed socket's claim deadline, and otherwise every
+  `RENDEZVOUS_SWEEP_SECONDS` (**240 s**) while anything is live — never every `heartbeatSeconds`, as it
+  once did. What that slower cadence delays is housekeeping nobody is waiting on: a dead socket that
+  blocks nobody, the kill switch for a socket carrying nothing (one carrying traffic meets it at its next
+  meter report, §13), and the hosted reservation renewal, which fits two and a half times in its lease.
+  A pending alarm only ever moves **sooner**: an arrival that would push it later leaves it, so a phone
+  arriving more often than the sweep interval cannot starve the renewal past the lease.
+  An **orphan** — no socket and no live state, once the sweep that found it stale has run — does not wake
+  again: its alarm returns before asking the control object and arms nothing, so a daemon that connected once
+  does not cost a wake every sweep for ever.
+- **The daemon's probe.** None while the sweep keeps telling it `held`; at most one every five minutes
+  otherwise, never one per keepalive (§8).
+- **Traffic.** Every relayed frame wakes it, which is what it is for. That is why the tunnel carrier (§15)
+  is the better home for a session's bytes when the machine has one, and why the hosted meter is told about traffic in batches at
+  most every five seconds rather than once per round trip (§13).
+
+Until 2026-12 the sweep ran every 30 s and the daemon probed every 20 s; together they woke an
+idle rendezvous about four times a minute, so no connected daemon's rendezvous ever hibernated.
 
 **The sockets are the truth; the stored state is corrected against them.** A rendezvous keeps its
 state in storage and its sockets in the runtime, and a reset, a lost close event or a defect can make
@@ -748,6 +802,7 @@ post-handshake daemon decision.
 | `4431` | the hosted relay is disabled by its runtime kill switch                                         |
 | `4432` | a per-daemon or global hosted connection ceiling was reached                                    |
 | `4433` | a per-daemon or global hosted bandwidth ceiling was reached                                     |
+| `4434` | the relay requires a feature (`REQUIRE_DAEMON_CAPS`) this daemon does not announce: update it   |
 | `4440` | the session concluded; code and public reason are constant, while the outcome was sealed first  |
 | `4441` | the access lease ended (§14): open a new session — this is never a revocation                   |
 | `4500` | the rendezvous itself failed                                                                    |
@@ -875,10 +930,15 @@ the answers. It does **not** prove that Cloudflare behaves as those fakes do. In
 
 - **Hibernation is designed for, not measured here.** The adapter uses the hibernation API
   (`acceptWebSocket`, socket attachments, storage-backed state, and an auto-responder for the
-  heartbeat) so that nothing routine wakes the object, and it keeps no session state in instance
-  fields that could not survive an eviction. Whether an idle rendezvous actually bills nothing is a
-  claim only a real deployment can settle. Check your account's metrics after a day of idling — that
-  is the honest verification, and it has not been performed here.
+  heartbeat) and it keeps no session state in instance fields that could not survive an eviction. What
+  the suite does prove is the other half: what this code itself wakes the object with — an alarm at the
+  claim deadline and then every four minutes (which also answers the daemon's probe before it is asked),
+  and nothing else while no frame moves (§9, "An idle rendezvous sleeps"). Until 2026-12 it woke every idle
+  rendezvous about four times a minute (a 30 s alarm and a probe every 20 s), and the hosted bill showed
+  it: roughly 8.3 million GB-s of Durable Object duration in a month, which is about twenty-five objects
+  awake around the clock. Whether an idle rendezvous now bills nothing is still a claim only a real
+  deployment can settle: compare the account's Durable Objects duration (GB-s) and request counts for a
+  day before and after a deploy.
 - **Eviction is simulated, not run.** The suite evicts a rendezvous by building a fresh object over
   the same storage and the same attached sockets — what Cloudflare documents an eviction to leave — and
   proves a phone is served afterwards, including when the stored state had lost the claim. It cannot
@@ -922,8 +982,9 @@ the control Durable Object; they do not build, release or deploy the app or Work
 initialises an untouched control object to the Worker's real `workers.dev` origin, but preserves any
 existing address or disabled state, so a later deploy cannot undo an emergency stop.
 
-New sockets see the switch before a per-daemon object is allocated. Live sockets re-check it on the
-existing 30-second rendezvous sweep and receive `4431` before close. A control object that is absent,
+New sockets see the switch before a per-daemon object is allocated. Live sockets meet it at their
+rendezvous's next meter report (at most five seconds behind its traffic) or its next sweep (at most four
+minutes on an idle one, §9), whichever is first, and receive `4431` before close. A control object that is absent,
 unreadable, malformed or internally inconsistent fails closed with an explicit relay error; damaged
 state is never reinterpreted as an unused account.
 
@@ -1052,14 +1113,15 @@ every dial for the rest of the day — about fourteen thousand, across daemon re
 
 - **The rendezvous's socket list is the evidence.** The runtime lists every socket a rendezvous
   accepted, hibernating ones included, and drops the ones it lost; each socket carries its reservation
-  in its attachment. On its heartbeat sweep, at most once every **60 seconds**, a hosted rendezvous
-  reports the reservations its live sockets carry (`/internal/reconcile`). The control object stamps
+  in its attachment. On its sweep — every **4 minutes** on an idle rendezvous (§9), and never more than
+  once every **60 seconds** — a hosted rendezvous reports the reservations its live sockets carry
+  (`/internal/reconcile`). The control object stamps
   those `confirmedAt` — a **renewal** — and reclaims at once any of that daemon's reservations no socket
   carries, except one younger than the **30-second handoff grace**: the Worker reserves before the
   rendezvous accepts, so a fresh reservation may not be in any report yet. A lost report costs a
   renewal, never a slot.
 - **An unrenewed reservation expires.** A reservation whose last renewal (or, before any, its opening)
-  is **10 minutes** old is reclaimed without anyone's word. That is ten renewal intervals and five
+  is **10 minutes** old is reclaimed without anyone's word. That is two and a half idle sweeps and five
   control-outage graces, so neither a missed report nor a tolerated outage can expire a reservation a
   live socket holds, and it covers the case with nobody left to report: the rendezvous lost every
   socket and has no alarm, or the stateless Worker died between admission and handoff — the residual
@@ -1114,10 +1176,11 @@ storage — the next operator write persists whatever it is sent — and because
 inspection all read through that rule, a daemon refused `4433` under a superseded ceiling is admitted
 on its first dial after the deploy. The one thing an operator cannot express is a limits document
 identical to a superseded default set; changing any one value is enough. A connection ceiling is checked before routing. **A byte ceiling is
-checked within one meter round trip of the bytes that crossed it, never on a frame's path.** A
+checked within one meter interval of the bytes that crossed it, never on a frame's path.** A
 rendezvous forwards a frame first and then counts it; it keeps at most one report to the control
-object in flight, and every frame it forwards while that report travels goes into the next one, as
-one batch of `events` and `bytes`. The bytes a report names were relayed, so they are counted even
+object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`), and
+every frame it forwards in between goes into the next one, as one batch of `events` and `bytes`. A
+batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time, and a batch the control object could not take is asked for again by an alarm 30 seconds on (`HOSTED_METER_RETRY_MS`), so hibernation does not lose it. The bytes a report names were relayed, so they are counted even
 when they cross a ceiling — the refusal stops what follows, not what already crossed. A refusal sends
 a typed `error` control frame to every socket the rendezvous holds and then closes them with `4432`
 or `4433`, including the reason (and, for bandwidth, a reset timestamp in the control-plane
@@ -1135,7 +1198,7 @@ hosted-only refusal (`4431`–`4433`) also labels its carrier "Hosted relay" eve
 not discovered the hosted address. **An unreachable control object is not a refusal.** A missing or unusable answer to a
 meter report or to the periodic inspection is asked for once more, and then live sockets keep
 carrying for up to 120 seconds from the first failure: the unreported bytes are folded into the next
-report, the heartbeat sweep keeps running, and the next frame or sweep asks again. Before this, one
+report, the sweep keeps running, and the next frame or sweep asks again. Before this, one
 lost answer from the single global control object closed every socket on the rendezvous — the
 daemon and every client — with no ceiling crossed. An outage that outlasts the window is `4500` and a
 refusal, so nothing degrades into an unmetered path for longer than that window; a definitive answer
@@ -1148,11 +1211,14 @@ frame for a transactional round trip to it — the original design — put that 
 serially, because a rendezvous handles its frames in order: a rendezvous in Tokyo with the meter in
 North America paid a Pacific round trip per frame, a page load's hundred-odd frames took seconds, and a
 terminal redrawing ten times a second produced frames faster than the queue could drain them. Batching
-makes the meter cost one round trip per round trip instead. The price is a bounded overshoot: a
-ceiling can be exceeded by what one rendezvous forwards during one meter round trip — a fraction of a
-second of its traffic — before the refusal lands. The ceilings are cost guards, not
+made the meter cost one round trip per round trip; spacing the batches makes it cost at most one
+control request per five seconds per busy rendezvous — before that, a page polling its daemon kept a
+report in flight continuously, and those reports were most of the hosted relay's request bill. The
+price is a bounded overshoot: a ceiling can be exceeded by what one rendezvous forwards in about five
+seconds before the refusal lands. The ceilings are cost guards, not
 security boundaries, and the overshoot is counted, so the bill is never understated. A rendezvous
-evicted while a report is in flight loses at most that one batch of counts.
+evicted while a report is in flight, or while a batch waits for its flush, loses at most that one batch
+of counts.
 
 ### How long per-daemon rows are kept
 
