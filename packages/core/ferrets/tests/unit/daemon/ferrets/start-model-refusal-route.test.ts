@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { RUNTIME_START_KEY, RuntimeStart, type RuntimeStartSource } from '../../../../contract/index.ts';
+import {
+  RUNTIME_START_DEADLINE_MS,
+  RUNTIME_START_KEY,
+  RuntimeStart,
+  type RuntimeStartSource,
+} from '../../../../contract/index.ts';
 import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-control.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { fakeLogins, host } from './route-fixture.ts';
+import { deadlineOn } from '../../../../daemon/lib/ferrets/model-refusal.ts';
 
 /**
  * `POST /v1/ferrets` (which `fy new`, the app's New Ferret, packs and a lead ferret all use) refuses a model the runtime's
@@ -101,5 +107,37 @@ describe('POST /v1/ferrets with a model the runtime does not serve', () => {
   test('a runtime with no login catalogue but a profile model starts a model outside that set', async () => {
     const h = await boot();
     expect((await start(h, 'something-else', 'byhand-profile')).status).toBe(201);
+  });
+});
+
+describe('the answer deadline', () => {
+  /** A clock the test owns: the timer fires only when the test says so, and what it was asked for is on record. */
+  const clock = () => {
+    const timers: { delayMs: number; fire: () => void; cancelled: boolean }[] = [];
+    const after = (delayMs: number, fire: () => void) => {
+      const timer = { delayMs, fire, cancelled: false };
+      timers.push(timer);
+      return () => {
+        timer.cancelled = true;
+      };
+    };
+    return { timers, after };
+  };
+
+  test('an answer that has not settled when the timer fires is dropped for the late value', async () => {
+    const { timers, after } = clock();
+    const never = new Promise<string>(() => {});
+    const answer = deadlineOn(after)(never, 'late');
+    expect(timers).toHaveLength(1);
+    expect(timers[0]?.delayMs).toBe(RUNTIME_START_DEADLINE_MS);
+    timers[0]?.fire();
+    expect(await answer).toBe('late');
+    expect(timers[0]?.cancelled).toBe(true);
+  });
+
+  test('an answer that settles first is kept and the timer is cancelled', async () => {
+    const { timers, after } = clock();
+    expect(await deadlineOn(after)(Promise.resolve('answer'), 'late')).toBe('answer');
+    expect(timers[0]?.cancelled).toBe(true);
   });
 });
