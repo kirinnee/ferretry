@@ -589,6 +589,29 @@ describe('the relay carrier told to go away', () => {
     should(h.clock.delays.at(-1)).equal(120_000);
   });
 
+  it('should say it is too old for the relay, and ask again only once an hour, when the relay requires a feature it lacks', async () => {
+    // Arrange
+    const h = harness({ claimed: undefined });
+    h.carrier.start();
+    const peer = await h.peerAt(0);
+    await h.opened(0);
+
+    // Act — the Worker's refusal: explained in-band, then closed with the upgrade-required code.
+    peer.ws.close(SESSION_CLOSE_CODES.upgradeRequired, 'this relay requires a newer Ferretry: update the daemon');
+    await waitFor(() => h.lines.length > 0, 'the refusal to be reported');
+
+    // Assert — the sentence a person reads, one slow question, and no redial before it.
+    should(h.carrier.status().detail).match(/^This Ferretry is too old for the hosted relay: update it/u);
+    should(h.lines[0]).match(
+      /refused: This Ferretry is too old for the hosted relay: update it .* asking again in 3600\.0s/u,
+    );
+    should(h.clock.delays.at(-1)).equal(3_600_000);
+    h.clock.advance(3_599_999);
+    should(h.taps).have.length(1);
+    h.clock.advance(1);
+    should(h.taps).have.length(2);
+  });
+
   it('should wait for a spent relay data allowance to reset, naming whose it is and which window', async () => {
     // Arrange — the bottom of the jitter range, so each wait is exactly the schedule's.
     const h = harness({ claimed: undefined });
