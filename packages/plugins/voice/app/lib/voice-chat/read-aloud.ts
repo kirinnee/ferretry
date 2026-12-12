@@ -74,6 +74,12 @@ export interface ReadAloudController {
    * have been without it. A reading under way when this changes is stopped. `null` detaches.
    */
   attach(voice: SpeakerPort | null): void;
+  /**
+   * Voice mode's "Mute reply voice": while silent, a reading is accepted and finishes at once with no sound from ANY voice
+   * (the reply text is in the chat; nothing is spoken, and nothing is read again later). Turning it on stops a reading under way,
+   * with no word to the ferret (it is not a cut-off of something the person was hearing). Off by default.
+   */
+  setSilent(silent: boolean): void;
 }
 
 export const IDLE: ReadAloudState = {
@@ -91,6 +97,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
   let attached: SpeakerPort | null = null;
   /** The voice a reading is on right now (the machine's, or the device's after a fallback). */
   let voiceOn: SpeakerPort | null = null;
+  let silent = false;
   const speaking = (): SpeakerPort => voiceOn ?? attached ?? speaker;
   let state: ReadAloudState = IDLE;
   let token = 0;
@@ -144,6 +151,12 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       if (segments.length === 0) {
         speaking().stop();
         set({ ...IDLE, key });
+        return;
+      }
+      if (silent) {
+        // Muted reply voice: the message counts as read, with nothing said by anyone.
+        speaking().stop();
+        set({ ...IDLE, status: 'finished', key, segments, truncated: reading.truncated });
         return;
       }
       const { voice, language } = pickVoice(options.voiceId);
@@ -212,6 +225,17 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
         before?.stop();
         if (voice !== null) speaker.stop();
         voiceOn = null;
+      } finally {
+        if (state.status === 'reading') set({ ...state, status: 'stopped' });
+      }
+    },
+    setSilent: next => {
+      if (silent === next) return;
+      silent = next;
+      if (!next) return;
+      token += 1;
+      try {
+        speaking().stop();
       } finally {
         if (state.status === 'reading') set({ ...state, status: 'stopped' });
       }
