@@ -10,6 +10,7 @@ import { CircleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@ferretry/app/ui';
 import { FailureLine } from '../catalogs/catalog-parts.tsx';
+import { ownerRefusal } from '../catalogs/catalogs-model.ts';
 import type { Attempt } from './shared-controller.ts';
 import {
   FORGET_CATALOG,
@@ -54,26 +55,34 @@ export function AccessRefused({
   readonly onForget: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** Which press is working, so only that button shows the spinner. */
+  const [working, setWorking] = useState<'again' | 'forget' | null>(null);
+  const busy = working !== null;
   const [again, setAgain] = useState<string | null>(null);
+  const [forgetProblem, setForgetProblem] = useState<string | null>(null);
   const tryAgain = async (): Promise<void> => {
-    setBusy(true);
+    if (busy) return;
+    setWorking('again');
     setAgain(null);
     try {
       const attempt = await onTryAgain();
       if (attempt.kind === 'refused') setAgain(STILL_REFUSED_SENTENCE);
       else if (attempt.kind === 'failed') setAgain(attempt.problem.sentence);
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
   const Heading = level === 2 ? 'h2' : 'h3';
   const forget = async (): Promise<void> => {
-    setBusy(true);
+    if (busy) return;
+    setWorking('forget');
+    setForgetProblem(null);
     try {
       await onForget();
+    } catch (error) {
+      setForgetProblem(ownerRefusal(error).sentence);
     } finally {
-      setBusy(false);
+      setWorking(null);
     }
   };
   return (
@@ -91,11 +100,13 @@ export function AccessRefused({
         <Button
           type="button"
           variant="primary"
+          busy={working === 'again'}
+          busyLabel={WORKING}
           disabled={busy}
           onClick={() => void tryAgain()}
           data-refused-try-again=""
         >
-          {busy ? WORKING : TRY_AGAIN}
+          {TRY_AGAIN}
         </Button>
         {again === null ? null : <FailureLine sentence={again} />}
       </div>
@@ -109,6 +120,8 @@ export function AccessRefused({
               <Button
                 type="button"
                 variant="danger"
+                busy={working === 'forget'}
+                busyLabel={WORKING}
                 disabled={busy}
                 onClick={() => void forget()}
                 data-refused-forget-yes=""
@@ -119,6 +132,7 @@ export function AccessRefused({
                 {KEEP}
               </Button>
             </div>
+            {forgetProblem === null ? null : <FailureLine sentence={forgetProblem} />}
           </fieldset>
         ) : (
           <Button type="button" variant="danger" onClick={() => setConfirming(true)} data-refused-forget="">

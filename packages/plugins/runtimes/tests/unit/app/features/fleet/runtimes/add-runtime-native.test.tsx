@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { WithSlotPanels } from '@ferretry/app/testing';
 import { useState } from 'react';
 import { LayeredProfileCatalogSchema, type MachineView } from '../../../../../../contract/index.ts';
 import { AddRuntime } from '../../../../../../app/features/fleet/runtimes/add-runtime.tsx';
@@ -85,6 +86,17 @@ describe('Add runtime: a first runtime on a native login (the daemon’s own eli
   });
 });
 
+/** Antigravity's own sign-in panel, as its plugin places it in the settings slot (a stand-in: the page draws whatever is placed). */
+const FAKE_AGY_PANEL = {
+  plugin: 'antigravity',
+  id: 'sign-in',
+  view: () => (
+    <button type="button" data-fake-agy-sign-in="">
+      Sign in with Google
+    </button>
+  ),
+};
+
 describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the machine’s signIn fact, no login record)', () => {
   const NO_LOGINS: MachineData = { ...FRESH_LOGIN, credentials: credentialsOf() };
   const tools = (signIn: boolean) => [
@@ -100,7 +112,12 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
   const mountMachine = async (
     view: MachineView,
     data: MachineData = NO_LOGINS,
-    options: { readonly tool?: string; readonly after?: MachineData; readonly extra?: Record<string, unknown> } = {},
+    options: {
+      readonly tool?: string;
+      readonly after?: MachineData;
+      readonly extra?: Record<string, unknown>;
+      readonly panels?: boolean;
+    } = {},
   ) => {
     const calls: Call[] = [];
     const client = scripted(
@@ -130,7 +147,15 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
         />
       );
     }
-    const mountedView = await mountView(<Host />);
+    const mountedView = await mountView(
+      options.panels === true ? (
+        <WithSlotPanels slots={{ settings: [FAKE_AGY_PANEL] }}>
+          <Host />
+        </WithSlotPanels>
+      ) : (
+        <Host />
+      ),
+    );
     mounted.push(mountedView);
     await interact(async () => {
       for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -147,7 +172,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     );
     expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
     expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
-      'Signed in on this machine through agy',
+      'Signs in on this machine through agy',
     );
     expect(view.container.querySelector('[data-add-runtime-intro]')?.textContent).toContain('signs in once');
     await interact(async () => {
@@ -183,7 +208,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
   it('opens on the tool a link names, with its plain profile already ticked, so Create is one press', async () => {
     const { view } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { tool: 'antigravity' });
     expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
-      'Signed in on this machine through agy',
+      'Signs in on this machine through agy',
     );
     expect(view.container.querySelector<HTMLInputElement>('[data-create-plain-profile]')?.checked).toBe(true);
     // Not asked for: the same form opens on the first login.
@@ -228,5 +253,27 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
       'Antigravity signs in once for the whole machine, through its own program (agy)',
     );
     expect(note?.textContent).toContain('studio-mac');
+  });
+
+  describe('the tool’s own sign-in panel', () => {
+    beforeEach(() => window.history.pushState({}, '', '/d/box/settings/runtimes'));
+    afterEach(() => window.history.pushState({}, '', '/'));
+
+    it('is drawn when Antigravity is picked, and the page never says it is signed in', async () => {
+      const { view } = await mountMachine(machine({ tools: tools(true) }), NO_LOGINS, { panels: true });
+      const slot = view.container.querySelector('[data-add-runtime-machine-sign-in-panel="antigravity"]');
+      expect(slot?.querySelector('[data-fake-agy-sign-in]')).not.toBeNull();
+      expect(view.container.textContent?.toLowerCase()).not.toContain('signed in');
+    });
+
+    it('is not drawn for a login that is not a machine sign-in', async () => {
+      const { view } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { panels: true });
+      expect(view.container.querySelector('[data-add-runtime-machine-sign-in-panel]')).toBeNull();
+    });
+
+    it('draws nothing when no plugin places the panel', async () => {
+      const { view } = await mountMachine(machine({ tools: tools(true) }), NO_LOGINS);
+      expect(view.container.querySelector('[data-fake-agy-sign-in]')).toBeNull();
+    });
   });
 });
