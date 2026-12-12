@@ -10,6 +10,7 @@
 import {
   CONVERSATION_ENQUEUE_SEND_HOOK,
   CONVERSATION_PROVIDED_APP_HOOKS,
+  formatSpokenTurn,
   type EnqueueSendResult,
 } from '@ferretry/plugin-conversation/contract';
 import { useAppHook, useViewPlace } from '@ferretry/app';
@@ -23,7 +24,6 @@ import {
 } from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 
-const SPOKEN_PREFIX = '(voice) ';
 const ENTRY_ROUTE = 'POST /v1/voice/entry';
 
 /** The sentence when Conversation does not offer the outbox (not installed on this machine, or not loaded yet). */
@@ -49,7 +49,7 @@ export function joinNote(
   const allHeard = heard.length > 0 || before === undefined ? heard : before.heard;
   const allNotHeard = [...(before?.notHeard ?? []), ...notHeard].slice(0, NOTE_UNHEARD_WORDS + 1);
   const kept = allHeard.slice(-(NOTE_HEARD_WORDS + 1));
-  return { heard: kept, notHeard: allNotHeard, text: noteText(kept, allNotHeard) };
+  return { heard: kept, notHeard: allNotHeard, text: noteText(kept) };
 }
 
 /** The words of a text cut. */
@@ -94,7 +94,7 @@ export async function sendSpoken(
 ): Promise<PhoneSendResult> {
   if (enqueue === undefined) return { ok: false, sentence: NO_OUTBOX };
   try {
-    const result = await enqueue(ferretId, `${note === undefined ? '' : `${note} `}${SPOKEN_PREFIX}${text}`, sendId);
+    const result = await enqueue(ferretId, formatSpokenTurn(text, note), sendId);
     return 'queued' in result ? { ok: true } : { ok: false, sentence: result.refused };
   } catch {
     return { ok: false, sentence: 'This device could not keep that message.' };

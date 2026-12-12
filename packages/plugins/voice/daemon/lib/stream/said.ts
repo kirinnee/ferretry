@@ -122,7 +122,7 @@ export function createSaid(): Said {
     const allUnheard = [...(before?.unheard ?? []), ...unheard].slice(0, UNHEARD_WORDS + 1);
     return {
       n,
-      text: noteText(allHeard, allUnheard),
+      text: noteText(allHeard),
       heard: allHeard.slice(-(HEARD_WORDS + 1)),
       unheard: allUnheard,
     };

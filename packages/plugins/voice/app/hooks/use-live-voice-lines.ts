@@ -21,6 +21,10 @@ export interface LiveVoiceLinesInput {
   readonly visible: boolean;
   /** The voice-mode panel's machine voice, or `undefined` while there is none (the panel is not up yet, or it went to the phone). */
   readonly sink: () => LiveSink | undefined;
+  /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
+  readonly onCut?: (listener: () => void) => () => void;
+  /** A new turn began (the person sent a message) while the voice may still be saying the one before: whatever is playing or waiting is stopped. */
+  readonly onNewTurn?: () => void;
 }
 
 export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
@@ -42,6 +46,8 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     }
     const sink = latest.current.sink();
     const looked = current.observe(rows, { live, visible });
+    // The person typed or spoke a new message: the voice stops saying the turn before it (before this turn's own lines are handed on).
+    if (looked.newTurn === true) latest.current.onNewTurn?.();
     for (const line of looked.lines) {
       // A voice that cannot take the line leaves it to the reading at the end of the turn. One that can is told what became of it.
       const settled = current.accepted(line.id);
@@ -49,6 +55,12 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     }
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
   }, [active, rows, live, visible]);
+
+  // The person cut the voice off: the rest of this turn is never said (a line still being written is consumed, the end of the turn says nothing).
+  useEffect(() => {
+    if (!active) return undefined;
+    return latest.current.onCut?.(() => reader.current?.cut());
+  }, [active]);
 
   // The tab goes to the background: a line waiting or playing stops the way a reading does (a plain hush, no cut, no note).
   useEffect(() => {

@@ -4,6 +4,7 @@ import { CONVERSATION_EXCHANGE_COUNT } from '../../../contract/index.ts';
 
 type ConversationExchangeMessage = LinkPreview['messages'][number];
 import { parseHandoffPointer, parseMessageAttachments, readHandoffDocument } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
 
@@ -139,7 +140,10 @@ function spokenSource(text: string, documents: HandoffDocuments): string | undef
     if (document === undefined) return undefined;
     message = handoffDocumentMessage(document);
   }
-  const source = withoutDeliveryWrappers(message).trim();
+  const wrapped = withoutDeliveryWrappers(message).trim();
+  // Voice markers are typed parts, not words: a spoken turn is its words, and the entry message says nothing about the conversation.
+  const voice = readVoiceMessage(wrapped);
+  const source = voice === null ? wrapped : voice.words;
   const spoken = collapse(source);
   return spoken === '' || spoken.startsWith('<') || NOISE.has(spoken) ? undefined : source;
 }

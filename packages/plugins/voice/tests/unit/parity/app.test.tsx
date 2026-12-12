@@ -124,6 +124,7 @@ describe('the Voice app half', () => {
     expect(Object.keys(half.panels)).toEqual([
       'dictation',
       'read-aloud',
+      'voice-markers',
       'auto-read',
       'voice-mode-button',
       'voice-mode',

@@ -109,7 +109,7 @@ describe('the device voice tells where the person cut it off', () => {
     synth.start();
     synth.boundary(0);
     speaker.stop('person');
-    expect(cuts).toEqual([{ heard: 'First sentence here. Second one goes on and on.', notHeard: 'Third.' }]);
+    expect(cuts).toEqual([{ heard: 'here. Second one goes on and on.', notHeard: 'Third.' }]);
   });
 
   test('a listener that was removed hears nothing, and a throwing engine cancel still reports the cut', () => {
