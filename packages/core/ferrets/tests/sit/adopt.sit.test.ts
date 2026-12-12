@@ -6,6 +6,7 @@ import { RepoWorktreeListResponseSchema, MoveProjectWorktreeRequestSchema } from
 import { generateKeyPairSync } from 'node:crypto';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { WebCryptoSessionCrypto, toBase64Url } from '@ferretry/kernel/session';
+import { testDaemon } from '../../../kernel/testing/test-daemon.ts';
 import { deviceClient } from '../support/daemon/device-client.ts';
 import {
   cleanupTempDirectories,
@@ -129,9 +130,11 @@ beforeAll(async () => {
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
   };
-  child = Bun.spawn([process.execPath, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
+  // Offline, and gone when this test process is, even if it is killed before afterAll.
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'));
+  child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
-    env: environment,
+    env: { ...environment, ...launch.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });

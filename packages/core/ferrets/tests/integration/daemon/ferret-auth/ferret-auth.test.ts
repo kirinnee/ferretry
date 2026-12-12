@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
+import { testDaemon } from '../../../../../kernel/testing/test-daemon.ts';
 import { FAKE_REPLY, startFakeProvider, type FakeProvider } from './fake-provider.ts';
 import { writeStubBinaries } from './stub-binaries.ts';
 import { allowedCallHeaders } from '@ferretry/kernel/manifest';
@@ -124,8 +125,10 @@ async function boot(
     await writeFile(path, text, { mode: 0o600 });
   }
   const stderr: string[] = [];
+  // Offline, and gone when this test process is, even if it is killed before its cleanups.
+  const launch = testDaemon(FYD);
   const child: Subprocess<'ignore', 'pipe', 'pipe'> = spawn({
-    cmd: [process.execPath, FYD],
+    cmd: [...launch.cmd],
     cwd: REPO,
     env: {
       PATH: `${stubs.dir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
@@ -139,6 +142,7 @@ async function boot(
       FY_LOCAL_MODELS: 'off',
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
+      ...launch.env,
     },
     stdin: 'ignore',
     stdout: 'pipe',

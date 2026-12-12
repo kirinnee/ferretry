@@ -212,8 +212,10 @@ reads.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
-`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/daemon/tests/support/offline-environment.ts`,
-preloaded by each `bunfig.*.toml`), and refuses any in-process fetch to a Ferretry-hosted origin or GitHub's release API.
+`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/core/kernel/tests/support/offline-guard.ts`,
+preloaded by each `bunfig.*.toml`), and refuses any in-process fetch or socket to the hosted relay. A test that boots a real
+`fyd` starts it through `testDaemon` (`packages/core/kernel/testing/test-daemon.ts`), which preloads the same guard in the
+daemon and makes it exit once the test process is gone, even if that process was killed.
 
 ### How to update the model list
 
@@ -231,19 +233,34 @@ A model id changes in a picker without a release, and without anybody editing a 
 provider is seen to serve, and every daemon follows it. It is **ids only**. It carries no tier, default, effort, label or
 price, so the curated catalogs above stay the only place a model is described, and a feed id is never adopted as a default.
 
-**Publishing.** `.github/workflows/model-feed.yaml` runs at :23 past every hour on the default branch (and by hand with
-`workflow_dispatch`). It never runs on a pull request. Three jobs, so no secret meets code it should not:
+**Publishing.** `.github/workflows/model-feed.yaml` runs about once an hour from `rebuild/5.0-after` (and by hand with
+`workflow_dispatch`). It never runs on a pull request.
+
+**Why it keeps its own clock.** GitHub fires a `schedule` only from the default branch's copy of a workflow, and nothing changes
+on `main` until 4.x retires. So every run's `clock` job waits on the environment `model-feed-clock`, whose 60-minute wait timer
+holds it with no runner and no billed minutes (wait timers are free on a public repository), and then dispatches the next run
+on the same branch with the run's own token (`packages/plugins/feed/scripts/clock.sh`). A push to the branch registers the
+workflow and restarts a stopped clock. Nothing runs by itself before set-up has published once, so there are no red runs in
+between. Two clocks become one: a clock that finds another run still waiting, or another dispatched run created in the last
+5 minutes, stops. A floor stops a runaway: a clock whose run started under 50 minutes ago (the wait timer was lost) fails red
+instead of dispatching.
+
+Four jobs, so no secret meets code it should not:
 
 - `poll` reads models.dev's `api.json` and OpenRouter's public list, both keyless (`packages/plugins/feed/scripts/poll.ts`), and
   writes the **unsigned** feed as an artifact. It holds no secret and no provider key. A keyed list stays on the machine that
   owns the key (§ Live model list).
 - `sign` runs in the protected environment `model-feed` and **installs nothing** (plain `node`, a script that imports no
-  package: `scripts/sign.ts`), the same custody as the app release key ([pwa-release-signing.md](pwa-release-signing.md)).
+  package: `scripts/sign.ts`, run with `node --experimental-strip-types`, so any runner node from 22.6 works), the same custody as the app release key ([pwa-release-signing.md](pwa-release-signing.md)).
   It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's, an expiry of now + 7
   days) and signs RFC 8785 canonical JSON with Ed25519. It passes the site on only when the lists changed, or when the live
   feed has under three days left (an unchanged list is signed again so it never reads as old).
 - `deploy` holds the Cloudflare token in the environment `model-feed-deploy`, has no checkout, and uploads the two files to its
   own Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev), so a feed deploy cannot touch the app.
+- `clock` holds no secret. Its token may dispatch and read this repository's workflow runs, nothing else.
+
+All three environments admit `rebuild/5.0-after` and nothing else (`scripts/validate/release-guards.sh` § 4c holds the
+workflow to it). When 5.0 moves to `main`, the workflow, the guard and the script's `feed_branch` move together.
 
 **Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
 A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
@@ -262,15 +279,21 @@ A build without the Feed plugin behaves as it always did.
 
 ### Set up the key (owner, once)
 
-An agent never does this: the private key must never pass through one.
+An agent never does this: the private key must never pass through one. Three steps:
 
-1. Run `scripts/local/setup-model-feed.sh` in a terminal (`--dry-run` first prints every step and calls nothing). It asks for the
-   feed's own Cloudflare Pages credentials (a token with only "Account > Cloudflare Pages > Edit"), creates the environments
-   `model-feed` and `model-feed-deploy` restricted to the default branch, generates the Ed25519 pair in a temporary directory
-   that is shredded on exit, sets the private half straight into the `model-feed` secret `MODEL_FEED_SIGNING_KEY`, and sets the
-   repository variable `MODEL_FEED_ENABLED=true` that switches the schedule on. It prints **only the public half**.
-2. Put that one line in `FEED_KEYS.current` in `packages/plugins/feed/contract/rules.ts`, open a one-line pull request and merge it.
-3. Run Actions › Model feed by hand with `first_publish` ticked (the project does not exist yet); after that the schedule keeps it current.
+1. Make a Cloudflare API token with only **Account › Cloudflare Pages › Edit** (dash.cloudflare.com › My Profile › API Tokens).
+2. Run `scripts/local/setup-model-feed.sh` in a terminal and paste that token (`--dry-run` first prints every step and calls nothing).
+3. Merge the pull request it opens.
+
+The script does the rest. It finds the account id from the token (it asks only if the token reaches several accounts). It
+creates the three environments, each locked to `rebuild/5.0-after`, and gives `model-feed-clock` its 60-minute wait timer. It
+generates the Ed25519 pair in a temporary directory that is shredded on exit and sets the private half straight into
+`MODEL_FEED_SIGNING_KEY`. It sets the Cloudflare token and account id in `model-feed-deploy`. It dispatches the first publish,
+which creates the Pages project and starts the clock. Last, it opens the one-line pull request that puts the **public half**
+in `FEED_KEYS.current`. It needs `gh` signed in (`gh auth login` once, if it says so).
+
+A build with no compiled key signs with any key, so the first publish does not wait for that pull request; a daemon takes the
+feed once its build carries the key.
 
 ### Rotating the key
 
@@ -550,6 +573,9 @@ when a stored list differs from the one before it.
   Claude Code or Codex) still move only with a Ferretry release; the feed's `harnesses` field is carried and checked, and nothing reads it.
 - **The feed is only as good as models.dev and OpenRouter.** A provider whose ids neither lists (a sign-in only provider, Antigravity,
   Kiro) stays curated, and an id a source lists wrongly shows as "New, not reviewed" until it is dropped from the source.
+- **The feed's clock is a chain of runs.** If GitHub cannot take a dispatch three times in a row, the clock stops and that run is
+  red. A cancelled run, or a clock job that dies before it dispatches, stops it with no red run. Either way the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
+  feed, which reads as old after 7 days. The cadence drifts by about a minute an hour; it is "hourly", not ":23 past".
 
 - **The picker's "New from" rows carry no description yet.** The U5 `suggestions` (context, price, reasoning) stay in
   Logins and do not reach the wire, so a new row shows its id and "not reviewed" only; describing it needs Runtimes to carry

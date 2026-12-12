@@ -22,6 +22,8 @@ for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-ho
     [[ ${workflow} != .github/workflows/pwa-pages-v5.yaml ]] || ref="github.ref == 'refs/heads/rebuild/preview'"
     # The try app runs only from a dispatch on the base branch; its ref guard is the base ref AND the dispatch event.
     [[ ${workflow} != .github/workflows/pwa-pages-try.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
+    # The model feed runs from rebuild/5.0-after (its own hourly clock; a schedule fires only from the default branch).
+    [[ ${workflow} != .github/workflows/model-feed.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after'"
     # The opening ref is mandatory; a top-level OR after it would let another branch run a token job.
     if ! jq -e --arg job "${job}" --arg ref "${ref}" '
       .jobs[$job].if // "" | . as $condition

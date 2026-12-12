@@ -2,7 +2,7 @@
 root = "packages"
 # The DOM leak guard comes first, so it captures the NATIVE fetch/Response/WebSocket before any file registers happy-dom:
 # a file that leaves its DOM registered now fails loudly (naming it) instead of handing its fake `fetch` to every later file.
-preload = ["./packages/app/tests/support/int-dom-leak-guard.ts", "./packages/app/tests/support/browser/chromium.ts"]
+preload = ["./packages/core/kernel/tests/support/offline-guard.ts", "./packages/app/tests/support/int-dom-leak-guard.ts", "./packages/app/tests/support/browser/chromium.ts"]
 pathIgnorePatterns = ["**/tests/unit/**", "**/tests/sit/**", "**/tests/realworld/**", "**/tests/perf/**"]
 # THE PER-TEST TIMEOUT IS NOT SET HERE, and it is not an omission.
 #

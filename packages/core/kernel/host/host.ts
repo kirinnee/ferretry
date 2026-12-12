@@ -154,6 +154,7 @@ import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
 import { doctorReport } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
+import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
 import {
   allowDetachedSpawn,
@@ -365,6 +366,7 @@ export interface HostOptions {
   readonly worktrees?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
+  readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
   /** Called once, when the home has been decided and opened for this daemon: from here on the boot log may be written. */
@@ -1132,6 +1134,7 @@ async function bootLocked(
         adapters.processTable ?? NO_PROCESS_TABLE,
       ),
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
+      relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
       loop: {
         blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),

@@ -1,4 +1,9 @@
 {
-  "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.types.ts", "tests/**/fixtures/**/*.{ts,tsx}"],
+  "entry": [
+    "tests/**/*.test.{ts,tsx}",
+    "tests/types/*.types.ts",
+    "tests/**/fixtures/**/*.{ts,tsx}",
+    "tests/support/offline-guard.ts"
+  ],
   "project": ["**/*.{ts,tsx}"]
 }
