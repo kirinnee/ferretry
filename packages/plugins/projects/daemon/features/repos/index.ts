@@ -3,6 +3,7 @@ import type { ProjectId } from '../../../contract/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
+import { sshHostOf } from './ssh-alias.ts';
 import { accountsRoute, cloneRoute, reposRoute } from './routes.ts';
 import type { ScanDeps } from './scan.ts';
 
@@ -15,7 +16,7 @@ export function reposRoutes(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
   registry: ProjectRegistry,
   folders: ProjectFolders,
-  scan: ScanDeps = { browser: kernelBrowser(kernel) },
+  scan: ScanDeps = { browser: kernelBrowser(kernel), hostOf: sshHostOf(kernel.spawn) },
   listChanged?: (id: ProjectId) => void,
 ): Readonly<
   Record<'GET /v1/projects/:id/repos' | 'POST /v1/projects/:id/repos' | 'PUT /v1/projects/:id/accounts', RouteHandler>

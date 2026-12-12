@@ -10,7 +10,7 @@
  *
  * **One daemon, and the incumbent wins.** A live authenticated daemon holds the rendezvous. A
  * second claim is refused, not accepted and not raced. A daemon whose network dropped is therefore
- * locked out until the sweep evicts its dead socket — bounded by the heartbeat grace window, and
+ * locked out until a sweep evicts its dead socket — every arrival runs one first — bounded by the heartbeat grace window, and
  * chosen deliberately: the other resolution, letting the newer socket win, hands the rendezvous to
  * whoever connected most recently, which is the wrong answer whenever it matters.
  *
@@ -44,7 +44,7 @@ import {
   CONNECTION_RATE_LIMIT,
   CONNECTION_RATE_WINDOW_SECONDS,
   HEARTBEAT_GRACE_SECONDS,
-  HEARTBEAT_SECONDS,
+  RENDEZVOUS_SWEEP_SECONDS,
   MAX_PENDING_DAEMON_SOCKETS,
   MAX_SESSIONS_PER_RENDEZVOUS,
   SESSION_CLOSE_CODES,
@@ -240,9 +240,20 @@ function tellDaemon(
     : [sendControl(state.daemon.socketId, session.sessionId, { t: 'closed', code, reason })];
 }
 
+/**
+ * When this rendezvous next has to wake itself: at the earliest unclaimed socket's deadline, else after
+ * {@link RENDEZVOUS_SWEEP_SECONDS} while anything is live, else never.
+ *
+ * NEVER AT THE HEARTBEAT'S CADENCE. An alarm is the one thing the edge's auto-responder cannot answer,
+ * so an alarm every `HEARTBEAT_SECONDS` was what kept every idle rendezvous awake — and billed — around
+ * the clock. A dead socket somebody is waiting behind is evicted when they arrive (the adapter sweeps
+ * before every arrival), so the periodic sweep is housekeeping and can be slow.
+ */
 function nextAlarm(state: RendezvousState, at: number): readonly RendezvousEffect[] {
   const live = state.daemon !== null || state.pending.length > 0 || state.sessions.length > 0;
-  return live ? [{ kind: 'schedule-alarm', at: at + HEARTBEAT_SECONDS * 1000 }] : [];
+  if (!live) return [];
+  const deadlines = state.pending.map(entry => entry.deadlineAt);
+  return [{ kind: 'schedule-alarm', at: Math.min(at + RENDEZVOUS_SWEEP_SECONDS * 1000, ...deadlines) }];
 }
 
 /** Counts one arrival against its role's window — refused arrivals included, which is what bounds the cost. */
@@ -764,7 +775,16 @@ function onAlarm(state: RendezvousState, event: Extract<RendezvousEvent, { kind:
     );
   }
 
-  return { state: next, effects: [...effects, ...nextAlarm(next, event.at)] };
+  // THE SWEEP ANSWERS THE PROBE BEFORE IT IS ASKED. A daemon that speaks `claim-probe` is told `held` on
+  // every sweep that leaves it holding the slot, and needs to send a probe — a binary frame, which wakes
+  // this object as a ping never does — only when it has not heard one for a while (§5). The sweep was
+  // waking the object anyway; the answer costs nothing more.
+  const holder = next.daemon;
+  const confirmations: RendezvousEffect[] =
+    holder?.features?.includes('claim-probe') === true
+      ? [sendControl(holder.socketId, RENDEZVOUS_SESSION_ID, { t: 'held' })]
+      : [];
+  return { state: next, effects: [...effects, ...confirmations, ...nextAlarm(next, event.at)] };
 }
 
 // ─── reconciliation ───────────────────────────────────────────────────────────────────────────
