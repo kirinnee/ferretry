@@ -138,6 +138,12 @@
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock:has(.fy-voice-talk-group) {
   display: contents;
 }
+/* The real field's cell is `width: 100%`, which would be its flex-basis once the row may wrap and put it on a line of its own,
+   orphaning Send: give it back to the row's free room, so line 1 stays [start buttons][field][Send]. */
+.fy-composer[data-composer-layout='phone'] .fy-composer-row:has(.fy-voice-talk-group) .fy-composer-input-layer {
+  flex: 1 1 0;
+  width: auto;
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-row:has(.fy-voice-talk-group) .fy-composer-slot {
   display: none;
 }

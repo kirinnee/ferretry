@@ -301,7 +301,7 @@ const COMPOSER_STAND_IN = `
 .fy-composer-row { align-items: stretch; border: 1px solid var(--border-strong); border-radius: 12px; display: flex; gap: 4px; padding: 6px; }
 .fy-composer-dock { display: contents; }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock { display: flex; flex-direction: column; flex: 0 0 auto; gap: 2px; justify-content: flex-end; }
-.fy-composer-input-layer { align-self: center; flex: 1 1 auto; min-width: 0; }
+.fy-composer-input-layer { align-self: center; flex: 1 1 auto; min-width: 0; padding: 7px 4px; position: relative; width: 100%; }
 .fy-composer-input-layer textarea { background: transparent; border: 0; color: inherit; display: block; font: inherit; resize: none; width: 100%; }
 .fy-composer .fy-composer-row button { min-height: 36px; min-width: 36px; }
 @media (pointer: coarse) { .fy-composer .fy-composer-row button { min-height: 44px; min-width: 44px; } }

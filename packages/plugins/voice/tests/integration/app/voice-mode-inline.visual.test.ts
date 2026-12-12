@@ -128,11 +128,34 @@ describe('Voice mode inline: no overlay', () => {
       };
       const overflow = async (tab: Tab) =>
         await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      /**
+       * ON THE PHONE the box is two lines, never four: line 1 is [start buttons][field][Send] with Send to the RIGHT of the field and
+       * level with it, and the voice controls are line 2, under both (review of #3290: a field that took a whole line orphaned Send).
+       */
+      const oneLineThenControls = async (tab: Tab) => {
+        const field = await tab.locator('.fy-composer-input-layer').boundingBox();
+        const send = await tab.getByLabel('Send').boundingBox();
+        const attach = await tab.getByLabel('Attach').boundingBox();
+        const group = await tab.locator('[data-voice-mode-controls]').boundingBox();
+        const composer = await tab.locator('[data-fake-composer]').boundingBox();
+        if (!field || !send || !attach || !group || !composer) throw new Error('composer parts are not drawn');
+        // One line: Send overlaps the field's height, and sits to its right; the start buttons sit to its left.
+        expect(send.y).toBeLessThan(field.y + field.height);
+        expect(field.y).toBeLessThan(send.y + send.height);
+        expect(send.x).toBeGreaterThanOrEqual(field.x + field.width - 0.5);
+        expect(attach.x + attach.width).toBeLessThanOrEqual(field.x + 0.5);
+        expect(field.width).toBeGreaterThan(150);
+        // The voice controls are the second line, under the field and Send.
+        expect(group.y).toBeGreaterThanOrEqual(Math.max(field.y + field.height, send.y + send.height) - 0.5);
+        // Two lines, not four: the whole box is shorter than the field, Send and the group stacked with more between.
+        expect(composer.height).toBeLessThanOrEqual(field.height + group.height + 40);
+      };
       /** The composer row stays inside the screen, and every voice control is a 44 px target. */
       const fits = async (tab: Tab) => {
         expect(await overflow(tab)).toBeLessThanOrEqual(0);
         const row = await tab.locator('[data-fake-composer]').boundingBox();
         expect((row?.x ?? -1) + (row?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
+        if (viewport.phone) await oneLineThenControls(tab);
         for (const button of await tab.locator('[data-voice-mode-controls] button').all()) {
           const box = await button.boundingBox();
           // The composer's own floor: 44 px under a finger (the phone), 36 px for a mouse (every other control in its row).
