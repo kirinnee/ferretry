@@ -58,6 +58,8 @@ export interface ConnectionBindings {
   readonly port?: number;
   readonly publicUrl?: string;
   readonly directoryOrigin?: string;
+  /** `FY_RELAY_DIRECTORY_ORIGIN=off`: no directory is asked (relay discovery answers "no directory") and no tunnel service is. */
+  readonly noDirectory?: true;
   readonly directory?: RelayDirectoryPort;
   /** The browser origins this daemon answers (today's `corsOrigins`); the hosted app's by default. */
   readonly corsOrigins?: readonly string[];
@@ -229,9 +231,11 @@ export function buildConnections(
   const directory = (): RelayDirectoryPort =>
     (directoryPort ??=
       bindings?.directory ??
-      new HostedRelayDirectory(bindings?.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN, {
-        fetcher: (url, init) => ctx.kernel.fetch.request(url, init),
-      }));
+      (bindings?.noDirectory === true
+        ? { read: async () => NO_RELAY_DIRECTORY }
+        : new HostedRelayDirectory(bindings?.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN, {
+            fetcher: (url, init) => ctx.kernel.fetch.request(url, init),
+          })));
   /** Resolves `advertisement` into this boot's sources. A refusal changes nothing and is returned for the caller to say. */
   const adopt = (advertisement: RelayAdvertisement, announce: boolean) => {
     // Check ALL sources before adoption: even an undetermined answer could otherwise republish a configured sibling.
@@ -397,6 +401,7 @@ export function buildConnections(
           kernel: ctx.kernel,
           config,
           ...(bindings.directoryOrigin === undefined ? {} : { directoryOrigin: bindings.directoryOrigin }),
+          ...(bindings.noDirectory === true ? { noDirectory: true as const } : {}),
           host: tunnelHost ?? kernelTunnelHost(ctx.kernel),
           origins: allowedOrigins,
           publishTunnel,
@@ -587,7 +592,10 @@ export function buildConnections(
             allowedOrigins: allowedOrigins(),
             ...(() => {
               // The origin the one discovery read asks (`initialise`), so links and passkeys name the same directory.
-              const origin = directoryOriginOf(bindings?.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN);
+              const origin =
+                bindings?.noDirectory === true
+                  ? undefined
+                  : directoryOriginOf(bindings?.directoryOrigin ?? HOSTED_RELAY_DIRECTORY_ORIGIN);
               return origin === undefined ? {} : { directoryOrigin: origin };
             })(),
             ...(() => {
@@ -664,6 +672,8 @@ export function kernelConnectionBindings(kernel: KernelPorts): ConnectionBinding
     identity: { daemonId: kernel.identity.daemonId, sign: request => kernel.signer.sign(request) },
     openSession: openKernelSession,
     socketFactory: url => kernel.websocket.connect(url),
+    ...(kernel.relayDirectory.kind === 'off' ? { noDirectory: true as const } : {}),
+    ...(kernel.relayDirectory.kind === 'origin' ? { directoryOrigin: kernel.relayDirectory.origin } : {}),
     ...(config?.direct?.host === undefined ? {} : { host: config.direct.host }),
     ...(config?.direct?.port === undefined ? {} : { port: config.direct.port }),
   };

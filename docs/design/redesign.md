@@ -3091,6 +3091,8 @@ after its check or not read. One honest difference from a boot check: a member n
 answers. A member one format behind is upgraded by its first read or by that walk, so none is left behind for the next
 bump to make too old.
 
+**Two boot rules that keep the daemon answering at 10,000 ferrets** (CORE-70b): the plugins' `beforeListen` hooks start together and the boot waits for the slowest (each still bounded 5 s), because a hook only touches its own state or process and never waits for another hook; and the `ferrets.changed` announcements the registry makes while it fills from disk (one per ferret, heard by seven plugins) wait until the daemon has started and then go out 100 at a time with a turn for the event loop between slices, in the order the registry changed in, none dropped. The first 100 are not held, so a small boot behaves as it always did.
+
 **Damaged is not empty** ([secrets.md](../secrets.md), now a rule for every subsystem):
 
 - A damaged subsystem answers every call with `store_damaged`, naming the file; it never answers as if empty.

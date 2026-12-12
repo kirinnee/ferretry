@@ -37,9 +37,8 @@ export async function readFerretDocuments(state: Pick<StatePort, 'read'>, id: st
   if (!record.ok) return { kind: 'unreadable', file: record.error.file };
   if (record.value === undefined) return { kind: 'absent' };
   const unreadable: string[] = [];
-  const details = await state.read(FerretDetailsFile, id);
+  const [details, wait] = await Promise.all([state.read(FerretDetailsFile, id), state.read(FerretWaitFiles, id)]);
   if (!details.ok) unreadable.push(details.error.file);
-  const wait = await state.read(FerretWaitFiles, id);
   if (!wait.ok) unreadable.push(wait.error.file);
   return {
     kind: 'read',

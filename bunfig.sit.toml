@@ -1,6 +1,8 @@
 [test]
 # Every tier runs offline (scripts/ci/test.sh exports the switches).
 root = "packages"
+# The offline guard: a test (or a daemon it boots through testDaemon) that reaches the hosted relay fails loudly.
+preload = ["./packages/core/kernel/tests/support/offline-guard.ts"]
 pathIgnorePatterns = ["**/tests/unit/**", "**/tests/integration/**", "**/tests/realworld/**", "**/tests/perf/**"]
 # THE PER-TEST TIMEOUT IS NOT SET HERE: `timeout` under `[test]` is ignored by Bun 1.3.13, so it travels
 # on the command line from `scripts/ci/test.sh` (see bunfig.int.toml).

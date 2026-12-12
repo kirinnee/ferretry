@@ -10,7 +10,7 @@
  * title or attribute, and never stored: it lives in the props for as long as the store holds the snapshot.
  */
 
-import { Button, ConfirmToSee } from '@ferretry/app/ui';
+import { ActionButton, Button, ConfirmToSee } from '@ferretry/app/ui';
 import { ChevronDown, Copy, KeyRound, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BrowserLoginSnapshot } from '../../lib/browser-login.ts';
@@ -31,16 +31,8 @@ export function browserLoginRemaining(expiresAt: string | undefined, now = Date.
 }
 
 function CopyLine({ label, value }: { readonly label: string; readonly value: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-    } catch {
-      // Clipboard access is not guaranteed (a restrictive iframe, a denied permission): the action stays available.
-      setCopied(false);
-    }
-  };
+  // Clipboard access is not guaranteed (a restrictive iframe, a denied permission): a refusal is said beside the button.
+  const copy = (): Promise<void> => navigator.clipboard.writeText(value);
 
   // The value column is `minmax(0,1fr)` and the value itself breaks anywhere, so a long command wraps inside the box on
   // a phone instead of pushing the Copy button out of view. Copy never shrinks and never leaves the row.
@@ -50,16 +42,19 @@ function CopyLine({ label, value }: { readonly label: string; readonly value: st
       <code className="min-w-0 select-all break-words font-mono text-meta text-fg [overflow-wrap:anywhere]">
         {value}
       </code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={() => void copy()}
-        className="min-h-[32px] shrink-0 px-2"
-      >
-        <Copy size={13} aria-hidden="true" />
-        <span>{copied ? 'Copied' : 'Copy'}</span>
-      </Button>
+      <div className="flex min-w-0 flex-col items-end gap-1">
+        <ActionButton
+          variant="ghost"
+          size="sm"
+          icon={<Copy size={13} aria-hidden="true" />}
+          doneLabel="Copied"
+          describeError={() => 'Copy was blocked. Select the text instead.'}
+          onAction={copy}
+          className="min-h-[32px] shrink-0 px-2"
+        >
+          Copy
+        </ActionButton>
+      </div>
     </div>
   );
 }
@@ -77,7 +72,9 @@ export interface BrowserLoginBannerProps {
 
 export function BrowserLoginBanner({ status, onClose, onConfirm, now: fixedNow }: BrowserLoginBannerProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // Which Close is working (the person's "I signed in" or not), so only that button shows the spinner.
+  const [closing, setClosing] = useState<boolean | null>(null);
+  const busy = closing !== null;
   const [liveNow, setLiveNow] = useState(() => Date.now());
 
   // Only an OPEN window has a countdown to draw, so only then does a one-second timer run.
@@ -93,11 +90,11 @@ export function BrowserLoginBanner({ status, onClose, onConfirm, now: fixedNow }
   if (status === null || status.state === 'closed') return null;
 
   const close = async (primed: boolean): Promise<void> => {
-    setBusy(true);
+    setClosing(primed);
     try {
       await onClose(primed);
     } finally {
-      setBusy(false);
+      setClosing(null);
       setMenuOpen(false);
     }
   };
@@ -185,6 +182,8 @@ export function BrowserLoginBanner({ status, onClose, onConfirm, now: fixedNow }
           <Button
             type="button"
             variant="primary"
+            busy={closing === true}
+            busyLabel="Closing…"
             disabled={busy}
             onClick={() => void close(true)}
             className="min-h-[44px] justify-center"
@@ -194,6 +193,8 @@ export function BrowserLoginBanner({ status, onClose, onConfirm, now: fixedNow }
           <Button
             type="button"
             variant="outline"
+            busy={closing === false}
+            busyLabel="Closing…"
             disabled={busy}
             onClick={() => void close(false)}
             className="min-h-[44px] justify-center"

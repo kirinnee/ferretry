@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * A REAL 5.0 daemon for a CLI test: the production `fyd` (every real plugin, the real route spine, grants and Asks engine)
@@ -134,7 +135,9 @@ export async function bootRealDaemon(
   };
   // A restart is the CLI's, so the daemon it starts is its own process: one `fyd` wrapper it can launch by path.
   const wrapper = join(root, 'fyd-wrapper.sh');
-  const fyd = [process.execPath, ...(options.preload === undefined ? [] : ['--preload', options.preload]), FYD];
+  // Offline, and gone when this test process is (even if it is killed before its teardown): one recipe for every spawner.
+  const launch = testDaemon(FYD, options.preload === undefined ? [] : [options.preload]);
+  const fyd = [...launch.cmd];
   if (options.restartable === true) {
     await writeFile(wrapper, `#!/bin/sh\nexec ${fyd.map(word => `'${word}'`).join(' ')} "$@"\n`, { mode: 0o755 });
   }
@@ -144,7 +147,7 @@ export async function bootRealDaemon(
       // Restartable: a background job of a shell that exits, so the daemon is reparented and reaped by init, not by us.
       cmd: options.restartable === true ? ['sh', '-c', '"$0" &', wrapper] : fyd,
       cwd: ROOT,
-      env: { ...base, FY_PORT: '0' },
+      env: { ...base, ...launch.env, FY_PORT: '0' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -265,7 +268,7 @@ export async function bootRealDaemon(
         env: {
           ...base,
           // Restartable: no pinned address; `fy` follows the run record to wherever a restart put the daemon.
-          ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper } : { FY_URL: url }),
+          ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper, ...launch.env } : { FY_URL: url }),
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),
         },
         stdin: 'ignore',

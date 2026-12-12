@@ -311,8 +311,8 @@ describe('M: 10,000 ended ferrets on disk', () => {
 });
 
 describe('the reads overlap, the answers are applied in name order (CORE-70)', () => {
-  test('at most 16 ferrets are read at once, more than one at a time, and the panes come out in name order', async () => {
-    const records = Array.from({ length: 60 }, (_, n) =>
+  test('at most 64 ferrets are read at once, more than one at a time, and the panes come out in name order', async () => {
+    const records = Array.from({ length: 150 }, (_, n) =>
       record(`f${String(n).padStart(3, '0')}`, { state: 'working', handle: `%${String(n)}` }),
     );
     let flying = 0;
@@ -324,7 +324,7 @@ describe('the reads overlap, the answers are applied in name order (CORE-70)', (
         flying += 1;
         peak = Math.max(peak, flying);
         // Later names answer sooner, so an apply-on-arrival loop would come out in the wrong order.
-        await new Promise(resolve => setTimeout(resolve, 60 - Number((name as string).slice(1)) / 2));
+        await new Promise(resolve => setTimeout(resolve, 160 - Number((name as string).slice(1))));
         flying -= 1;
         return { ok: true, value: records.find(each => each.id === name) };
       },
@@ -338,8 +338,8 @@ describe('the reads overlap, the answers are applied in name order (CORE-70)', (
       log,
     });
     expect(peak).toBeGreaterThan(1);
-    expect(peak).toBeLessThanOrEqual(16);
-    expect(roster.recordsRead).toBe(60);
+    expect(peak).toBeLessThanOrEqual(64);
+    expect(roster.recordsRead).toBe(150);
     expect([...roster.panes.keys()]).toEqual(records.map(each => each.id));
   });
 });

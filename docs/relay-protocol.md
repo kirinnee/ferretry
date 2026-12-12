@@ -1601,7 +1601,7 @@ indistinguishable, from the owner's side, from pairing being broken. The daemon 
 document, from the same path, and dials whatever it names. Both ends import the same default origin
 from `@ferretry/relay`, so Nix, GoReleaser, local Bun builds and forks agree unless somebody explicitly
 overrides them. Those escape hatches are independent: `FY_RELAY_DIRECTORY_ORIGIN` is read at runtime
-by the daemon and at build time by the PWA's `vite.config.ts`, so setting only one can point the two
+by the daemon (once, by the kernel host, which hands it to Connections as `kernel.relayDirectory`) and at build time by the PWA's `vite.config.ts`, so setting only one can point the two
 ends at different directories. It is an ORIGIN, never a carrier: no relay address is compiled into
 either end.
 
@@ -1724,7 +1724,11 @@ outstanding:
    address: it identifies the directory, never a daemon, person, or carrier. This temporary default
    is Ferretry's personal `workers.dev` subdomain and forks use it too; moving to a product domain
    changes one source constant. `FY_RELAY_DIRECTORY_ORIGIN` overrides it at daemon runtime and at PWA
-   build time in `vite.config.ts`; an explicit daemon relay block still wins before discovery. Setting
+   build time in `vite.config.ts`: unset or blank is the hosted default, `off` asks NO directory and no tunnel service
+   (the daemon is direct-only and says so; every test tier and CI step sets it, and `offline-guard.ts` fails any
+   test that reaches the hosted relay anyway), and any other value is the directory origin. An explicit daemon
+   relay block still wins before discovery. The kernel only lets Connections reach the hosts its manifest declares,
+   so a stub origin (`http://127.0.0.1:9`) is refused rather than dialled. Setting
    only one override can make the two ends disagree, which has the fail-closed and metadata costs
    stated above. `scripts/validate/relay-config.sh` pins both shared-default imports, while the focused
    PWA build-contract guard covers the Vite override in CI.

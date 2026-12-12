@@ -1,41 +1,47 @@
 name: Model feed
 
-# THE HOURLY MODEL FEED (docs/model-catalog.md § The signed model feed; plan: model-feed slice 2). Reads the public model lists, signs one small
+# THE HOURLY MODEL FEED (docs/model-catalog.md § The signed model feed). Reads the public model lists, signs one small
 # document and publishes it to its OWN Cloudflare Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev),
 # which every daemon reads hourly (packages/plugins/feed). It never touches the app: another workflow, another signing
 # key, another environment, another Pages project.
 #
-# It runs on the default branch only (a schedule always does) and never on a pull request: there is no `pull_request`
-# trigger, and every job repeats the ref. `workflow_dispatch` is the manual button, and the first publish.
+# IT RUNS FROM `rebuild/5.0-after`, NOT THE DEFAULT BRANCH, so it cannot use `schedule` (GitHub fires a schedule only
+# from the default branch's copy of a workflow, and nothing changes on `main` until 4.x retires). It keeps its own time:
 #
-# THREE JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE NETWORK, AND THE CLOUDFLARE TOKEN MUST NEVER
+#   clock   every run's `clock` job waits on the environment `model-feed-clock`, whose 60-minute WAIT TIMER holds it with no
+#           runner and no billed minutes, then dispatches the next run on the same branch with the run's own token
+#           (packages/plugins/feed/scripts/clock.sh says why two clocks become one and how a stopped one restarts).
+#   push    a push to the branch registers this file with GitHub (a workflow GitHub never ran cannot be dispatched) and
+#           restarts a stopped clock, but only once a feed is live: before set-up has published, a push runs nothing.
+#
+# Every job repeats the ref, and there is no `pull_request` trigger: a pull request never runs it. The environments
+# `model-feed`, `model-feed-deploy` and `model-feed-clock` admit `rebuild/5.0-after` and nothing else.
+#
+# SEPARATE JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE NETWORK, AND THE CLOUDFLARE TOKEN MUST NEVER
 # SHARE ONE WITH CHECKOUT CODE (docs/pwa-release-signing.md is the same custody):
 #
+#   start   decides whether the run does anything (a dispatch always does; a push only revives a stopped clock). No secret.
 #   poll    reads models.dev and OpenRouter's public list (both keyless) and writes the UNSIGNED feed as an artifact. It holds
 #           no secret and no provider key. What it writes is untrusted: the next job re-checks everything.
-#   sign    holds the Ed25519 signing key and nothing else, and INSTALLS NOTHING: plain `node`, a script that imports no
-#           package. It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's,
-#           an expiry of now + 7 days), signs RFC 8785 canonical JSON, and hands the site on as an artifact only when
-#           the content changed (or the live feed nears its expiry).
+#   sign    holds the Ed25519 signing key and nothing else, and INSTALLS NOTHING: the runner's own `node`, a script that
+#           imports no package. It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the
+#           live feed's, an expiry of now + 7 days), signs RFC 8785 canonical JSON, and hands the site on as an artifact
+#           only when the content changed (or the live feed nears its expiry).
 #   deploy  holds the Cloudflare token and has NO checkout, no nix, no bun: it uploads the signed site with an
 #           exactly-pinned wrangler (scripts/validate/release-guards.sh holds that).
+#   clock   holds no secret; its token may dispatch and read this repository's workflow runs.
 #
-# Owner set-up, once, before the first run: scripts/local/setup-model-feed.sh (environments, key, Cloudflare credentials,
-# the variable that switches the schedule on). Until it ran, the schedule does nothing; a manual run says what is missing.
+# Owner set-up, once: scripts/local/setup-model-feed.sh. It makes the environments, sets the key and the Cloudflare token,
+# and dispatches the first publish, which starts the clock.
 on:
-  schedule:
-    - cron: '23 * * * *'
+  push:
+    branches: [rebuild/5.0-after]
   workflow_dispatch:
     inputs:
       first_publish:
         description: 'The very first publish: allow that no feed is live yet (the project does not exist)'
         type: boolean
         default: false
-
-# One run at a time, never cancelled midway: a deploy that is cut off would leave the sequence and the site apart.
-concurrency:
-  group: model-feed
-  cancel-in-progress: false
 
 env:
   # The ONE wrangler version the token-holding job installs (exact, never a range or a tag).
@@ -46,10 +52,36 @@ env:
 # Every action in this workflow is pinned to an exact SHA, because two of its jobs hold long-lived secrets
 # (docs/standards/ci-cd/index.md).
 jobs:
+  # Whether this run does anything: a dispatch always does; a push only restarts a stopped clock once a feed is live.
+  start:
+    timeout-minutes: 5
+    name: Decide whether to run
+    if: github.ref == 'refs/heads/rebuild/5.0-after'
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          WORKFLOW: model-feed.yaml
+          EVENT: ${{ github.event_name }}
+        run: packages/plugins/feed/scripts/clock.sh start "${EVENT}" | tee -a "${GITHUB_OUTPUT}"
+
   poll:
     timeout-minutes: 10
     name: Read the model lists
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.MODEL_FEED_ENABLED == 'true')
+    needs: start
+    if: github.ref == 'refs/heads/rebuild/5.0-after' && needs.start.outputs.run == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -58,11 +90,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # `--experimental-strip-types` runs the TypeScript on any node from 22.6; an older runner node refuses the flag, so
+      # the run stops here rather than publishing nothing quietly.
       - name: Poll
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/unsigned"
-          node packages/plugins/feed/scripts/poll.ts --out "${RUNNER_TEMP}/unsigned/unsigned-feed.json"
+          node --experimental-strip-types packages/plugins/feed/scripts/poll.ts --out "${RUNNER_TEMP}/unsigned/unsigned-feed.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: model-feed-unsigned-${{ github.run_attempt }}
@@ -70,14 +104,46 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # THE HOURLY CLOCK. It runs beside the publish, not after it, so a failed publish never stops the hours; the wait is the
+  # environment's 60-minute wait timer (no runner is held while it counts). `deployment: false` keeps 720 clock ticks a
+  # month out of the repository's deployments list; the timer still applies.
+  clock:
+    timeout-minutes: 10
+    name: Wait an hour, then start the next run
+    needs: start
+    if: github.ref == 'refs/heads/rebuild/5.0-after' && needs.start.outputs.run == 'true'
+    environment:
+      name: model-feed-clock
+      deployment: false
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Re-arm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+          WORKFLOW: model-feed.yaml
+        run: packages/plugins/feed/scripts/clock.sh rearm
+
   sign:
     timeout-minutes: 10
     name: Sign the feed
     needs: poll
-    if: github.ref == 'refs/heads/main'
-    # The signing key lives ONLY in this protected environment, whose deployment-branch rule allows the default branch and
+    if: github.ref == 'refs/heads/rebuild/5.0-after'
+    # The signing key lives ONLY in this protected environment, whose deployment-branch rule allows `rebuild/5.0-after` and
     # nothing else (scripts/local/setup-model-feed.sh creates it), so no other workflow or ref can read it.
     environment: model-feed
+    # One signer at a time, never cancelled midway: two at once would both read the same live sequence.
+    concurrency:
+      group: model-feed-sign
+      cancel-in-progress: false
     outputs:
       deploy: ${{ steps.sign.outputs.deploy }}
     permissions:
@@ -108,7 +174,7 @@ jobs:
             rm -f "${RUNNER_TEMP}/live-feed.json"
           else
             echo "❌ the live feed at ${FEED_ORIGIN} answered ${status}; refusing to guess its sequence." >&2
-            echo "   For the very first publish, run this workflow by hand with first_publish ticked." >&2
+            echo "   The first publish is set-up's (scripts/local/setup-model-feed.sh), or a run by hand with first_publish ticked." >&2
             exit 1
           fi
       # The key reaches the signer on STDIN: `printf` is a shell builtin, so no process's arguments carry it, and the
@@ -127,7 +193,7 @@ jobs:
           published=()
           if [[ -f "${RUNNER_TEMP}/live-feed.json" ]]; then published=(--published "${RUNNER_TEMP}/live-feed.json"); fi
           printf '%s\n' "${MODEL_FEED_SIGNING_KEY}" |
-            env -u MODEL_FEED_SIGNING_KEY node packages/plugins/feed/scripts/sign.ts \
+            env -u MODEL_FEED_SIGNING_KEY node --experimental-strip-types packages/plugins/feed/scripts/sign.ts \
               --unsigned "${RUNNER_TEMP}/unsigned/unsigned-feed.json" "${published[@]}" \
               --out-dir "${RUNNER_TEMP}/site" | tee -a "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -146,8 +212,12 @@ jobs:
     timeout-minutes: 10
     name: Publish the feed
     needs: sign
-    if: github.ref == 'refs/heads/main' && needs.sign.outputs.deploy == 'true'
-    # The Cloudflare credentials live in this environment, which only the default branch may deploy to. It is not the
+    if: github.ref == 'refs/heads/rebuild/5.0-after' && needs.sign.outputs.deploy == 'true'
+    # One upload at a time, never cancelled midway: a deploy that is cut off would leave the sequence and the site apart.
+    concurrency:
+      group: model-feed-deploy
+      cancel-in-progress: false
+    # The Cloudflare credentials live in this environment, which only `rebuild/5.0-after` may deploy to. It is not the
     # signing key's environment, so no job here holds that key. They are named CLOUDFLARE_MODEL_FEED_* and nothing at
     # repository level has those names, so this job can NEVER fall back to another project's account token.
     environment: model-feed-deploy

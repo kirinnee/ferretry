@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema, FerretTokensSchema } from '@ferretry/core-ferrets/contract';
+import { testDaemon } from '../../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * (A copy of the CLI's `real-daemon.ts` support, kept in this package because a package's tests reach another only through
@@ -135,12 +136,14 @@ export async function bootRealDaemon(
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
   };
+  // Offline, and gone when this test process is (even if it is killed before its teardown).
+  const launch = testDaemon(FYD, options.preload === undefined ? [] : [options.preload]);
   /** Starts `fyd` on this home and waits until it is ready: its process, and where and as whom to reach it. */
   const start = async (): Promise<{ child: ReturnType<typeof Bun.spawn>; url: string; admin: string }> => {
     const child = Bun.spawn({
-      cmd: [process.execPath, ...(options.preload === undefined ? [] : ['--preload', options.preload]), FYD],
+      cmd: [...launch.cmd],
       cwd: ROOT,
-      env: { ...base, FY_PORT: '0' },
+      env: { ...base, ...launch.env, FY_PORT: '0' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

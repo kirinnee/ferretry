@@ -171,6 +171,35 @@ describe('every ferret lifecycle path publishes its state', () => {
     await h.stop();
   });
 
+  test('CORE-70b a big boot announces the first slice at once and the rest, paced, once the daemon has started: none lost, in the order held', async () => {
+    const total = 250;
+    const records = Array.from({ length: total }, (_, n) => planted(`f${String(n).padStart(3, '0')}`, 'stopped'));
+    const h = await host(records);
+    await h.request('GET', '/v1/ferrets');
+    const before = changes(h).length;
+    expect(before).toBeGreaterThan(0);
+    expect(before).toBeLessThan(total);
+    expect(h.jobIds()).toContain('ferrets.announce-boot');
+    await h.runJob('ferrets.announce-boot');
+    const all = changes(h);
+    expect(all.length).toBeGreaterThanOrEqual(total);
+    const generations = all.map(change => change.generation);
+    expect(generations).toEqual([...generations].sort((a, b) => a - b));
+    expect(new Set(generations).size).toBe(generations.length);
+    for (const record of records) expect(states(h, record.id)).toContain('stopped');
+    await h.stop();
+  });
+
+  test('CORE-70b N4 the boot drain obeys the daemon stopping: a stopped host announces no more of the held boot events', async () => {
+    const records = Array.from({ length: 250 }, (_, n) => planted(`f${String(n).padStart(3, '0')}`, 'stopped'));
+    const h = await host(records);
+    await h.request('GET', '/v1/ferrets');
+    const before = changes(h).length;
+    await h.stop();
+    await h.runJob('ferrets.announce-boot');
+    expect(changes(h).length).toBe(before);
+  });
+
   test('I108 the event is published after the record is durable', async () => {
     const h = await host();
     const id = await start(h);
