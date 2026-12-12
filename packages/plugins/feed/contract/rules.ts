@@ -33,11 +33,15 @@ export const FEED_SIGNATURE_CONTEXT = 'ferretry-model-feed-v1\n';
  * The Ed25519 public keys a build trusts for the feed, as base64url SPKI DER: the key in use and the next one, so a
  * rotation ships before the old key is retired.
  *
- * EMPTY UNTIL THE OWNER RUNS `scripts/local/setup-model-feed.sh` and a one-line PR puts the printed public half in
- * `current`. An empty slot verifies nothing: with both empty a daemon says "model feed not set up on this build: no key
- * compiled in" and keeps the curated lists, and it never accepts an unsigned feed.
+ * EMPTY UNTIL THE OWNER RUNS `scripts/local/setup-model-feed.sh`, which opens the one-line PR that puts the printed
+ * public half in `current`. Keep each slot on its own line: that PR rewrites exactly one. An empty slot verifies nothing:
+ * with both empty a daemon says "model feed not set up on this build: no key compiled in" and keeps the curated lists,
+ * and it never accepts an unsigned feed.
  */
-export const FEED_KEYS: { readonly current: string; readonly next: string } = { current: '', next: '' };
+export const FEED_KEYS: { readonly current: string; readonly next: string } = {
+  current: '',
+  next: '',
+};
 
 export const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/u;
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+[\]-]{0,127}$/u;
