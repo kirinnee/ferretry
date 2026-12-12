@@ -291,7 +291,7 @@ describe('a hunk header section heading is part of the old and the new side (R-0
   it('R-0150 a value split with a digit-start line (git skips it as a heading) is the declared partial: nothing is claimed (control)', async () => {
     const digit = `9${HEAD_LINES[1]}`;
     const value = [HEAD_LINES[0], digit, HEAD_LINES[2], 'tail-line-0013'].join('\n');
-    const lines = ['a=1', `KEY=${HEAD_LINES[0]}`, digit, HEAD_LINES[2] ?? '', 'tail-line-0013', 'b=2'];
+    const lines = ['a=1', `ROW=${HEAD_LINES[0]}`, digit, HEAD_LINES[2] ?? '', 'tail-line-0013', 'b=2'];
     const raw = appendedDiff({ lines, eol: '\n', blankEmpty: false });
     const { covered } = await new FakeRedaction(new Map([['V' as never, value]])).read(scope =>
       redactedDiff(raw, scope),

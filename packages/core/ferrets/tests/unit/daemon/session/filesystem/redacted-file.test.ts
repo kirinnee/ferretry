@@ -147,7 +147,7 @@ describe('the outbound file projection, base64 (R-0151)', () => {
 
   it('R-0151 a prefix of a value is not matched', async () => {
     const out = await new FakeRedaction(new Map([['V' as never, SINGLE]])).read(scope =>
-      redactedFile(`KEY=${SINGLE.slice(0, -2)}\r\n`, scope),
+      redactedFile(`ROW=${SINGLE.slice(0, -2)}\r\n`, scope),
     );
     should(out.covered).be.false();
   });

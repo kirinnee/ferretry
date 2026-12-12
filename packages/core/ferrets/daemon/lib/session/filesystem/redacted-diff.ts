@@ -1,4 +1,5 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
+import { fileSecretRanges } from '@ferretry/std/credential-words';
 import { scopeLines } from './scope-lines.ts';
 
 /** Characters of diff a pass reads before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
@@ -150,7 +151,30 @@ export async function redactedDiff(
   }
   closeHunk();
   await flushGroup();
+  if (await maskShapes(diff, out, pace)) covered = true;
   return { text: out.join('\n'), covered };
+}
+
+/**
+ * The file body's own net ({@link fileSecretRanges}: a key shape, a credential-named key's value, a URL password, a long
+ * high-entropy run), over every line of the diff, whatever the vault holds — the same net `fs/file` casts, so a value the
+ * Files view stars in the file is starred in its diff too. A body line is read without its marker, so a `+` never joins a
+ * run and is never starred. Reads the ORIGINAL lines (`out` has the same lines, the same lengths) and stars onto `out`.
+ */
+async function maskShapes(diff: string, out: string[], pace: Pace): Promise<boolean> {
+  let covered = false;
+  for (const [at, line] of diff.split('\n').entries()) {
+    await pace(line.length + 1);
+    const from = /^[ +-]/u.test(line) ? 1 : 0;
+    const ranges = fileSecretRanges(line.slice(from));
+    if (ranges.length === 0) continue;
+    covered = true;
+    const row = new Array<boolean>(line.length).fill(false);
+    for (const { start, end } of ranges) row.fill(true, from + start, from + end);
+    out[at] = starred(out[at] ?? line, row);
+  }
+  forget();
+  return covered;
 }
 
 type Marker = ' ' | '+' | '-' | '\\';
