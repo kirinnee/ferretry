@@ -68,7 +68,8 @@ export function Drawer({
   const { entryKey } = useRouter();
   const [collapsed, setCollapsed] = useDrawerCollapsed(plan.nav.style === 'rail');
   const [open, setOpen] = useDrawerOpen();
-  const holds = useSideHolds(daemon, route, phone);
+  // The list is for the machine the places are for: the page's, else the selected one (the Daemons page and device Settings have none).
+  const holds = useSideHolds(navDaemon, route, phone);
   const panel = useRef<HTMLElement | null>(null);
   const shown = !phone || open;
   const { onKeyDown } = useDialogFocus(phone && open, panel, () => setOpen(false));
@@ -119,9 +120,9 @@ export function Drawer({
         </div>
         {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
-        {rail || plan.side.at !== 'left' || holds === undefined || daemon === undefined ? null : (
+        {rail || plan.side.at !== 'left' || holds === undefined || navDaemon === undefined ? null : (
           <div className="fy-drawer__list" data-slot="side">
-            <SideBody daemon={daemon} holds={holds} />
+            <SideBody daemon={navDaemon} holds={holds} />
           </div>
         )}
         {/* THE DOCK: the places at the foot of the drawer, under the ferret list (r11 S1). */}

@@ -649,7 +649,7 @@ describe('the device.settings slot', () => {
 });
 
 describe('the side column', () => {
-  test('shell S4: draws the side slot’s panels for the route’s daemon on a wide screen, and nothing without a daemon', async () => {
+  test('shell S4: draws the side slot’s panels for the route’s daemon on a wide screen, and on a page with no daemon for the selected machine', async () => {
     // The built-in default holds the ferret list in this column, which these fixtures do not install: ask for panels.
     const storage = deviceLayout({ side: 'left', style: 'list', items: ['inbox'] });
     const app = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/d/d2/inbox', storage });
@@ -660,7 +660,9 @@ describe('the side column', () => {
     await view.unmount();
     const home = await bootApp({ surfaces: [inbox], machines: ['d1', 'd2'], path: '/app/', arrived: true, storage });
     view = home.view;
-    expect(panels('inbox.side-note')).toBe(0);
+    // The Daemons page has no machine of its own: the drawer's list is the selected machine's, as its places are (the phone's
+    // drawer opened on that page showed no ferrets).
+    expect(panels('inbox.side-note')).toBe(1);
   });
 
   // U-L: v4 keeps its fleet column on the LEFT of every page. The built-in default says so (`side.at: left`); a layout that

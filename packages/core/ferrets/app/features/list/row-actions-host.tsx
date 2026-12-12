@@ -23,7 +23,7 @@ import { browserClipboardWriter, type MenuAnchor } from '../../ui.ts';
 import { ActionToast } from '../header/action-toast.tsx';
 import type { CoreActionContext } from '../header/core-actions.ts';
 import type { FerretActionContribution } from '../header/registry.ts';
-import { daemonOfRoute } from '../header/header-paths.ts';
+import { useListDaemon } from './use-list-daemon.ts';
 import { useFerretActions } from '../header/use-ferret-actions.tsx';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { ContextActionsMenu } from './context-actions-menu.tsx';
@@ -81,20 +81,20 @@ export function FerretRowActionsHost({
   focusRow,
 }: FerretRowActionsHostProps) {
   const router = useOptionalRouter();
+  const listDaemon = useListDaemon();
   const clipboard = useMemo(() => browserClipboardWriter(), []);
   const extra = useCallback(
     (fail: (sentence: string, detail?: string) => void) =>
       rowEntries(
         () => {
-          const daemon = router === null ? undefined : daemonOfRoute(router.route);
-          if (router === null || daemon === undefined) fail('This page has no daemon to open the ferret on.');
-          else router.navigate(ferretChatHref(daemon, ferret.id));
+          if (router === null || listDaemon === undefined) fail('This page has no daemon to open the ferret on.');
+          else router.navigate(ferretChatHref(listDaemon, ferret.id));
         },
         name => {
           void clipboard(name).catch(() => fail('Copying the name was blocked — select it instead.'));
         },
       ),
-    [clipboard, ferret.id, router],
+    [clipboard, ferret.id, listDaemon, router],
   );
   const actions = useFerretActions(client, ferret, settled, { extra });
   const { alert, daemon, name } = actions;
