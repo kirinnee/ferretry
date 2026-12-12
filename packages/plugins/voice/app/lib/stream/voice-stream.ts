@@ -86,6 +86,8 @@ export interface ReplyPlayer {
   remainingMs(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
+  /** How many pieces of sound were actually scheduled to play since this player was made; 0 means nothing was ever heard, whatever else was said. */
+  scheduled?(): number;
   close(): void;
 }
 

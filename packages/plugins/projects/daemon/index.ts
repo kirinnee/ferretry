@@ -7,6 +7,7 @@ import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
+import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { reposRoutes } from './features/repos/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
@@ -36,8 +37,11 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
+      const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
-        const summary = await uses.ferrets.current()?.get(ferret as FerretId);
+        // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
+        // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
+        const summary = await ferretsPort()?.get(ferret as FerretId);
         return summary?.folder;
       });
       return {

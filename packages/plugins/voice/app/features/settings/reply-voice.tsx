@@ -220,12 +220,14 @@ export function HearIt({
     const own = device ?? browserSpeaker();
     // Created here, inside the tap: a browser lets sound start only from one. A device that cannot decode the machine's sound
     // would hear nothing while the page said "Spoken by": it says so plainly, and its own voice reads the line.
-    player.current = createPlayer(() => {
+    /** The device cannot play the machine's sound (its decoder did not open, or opened and made none): say so, and read the line itself. */
+    const cannotPlay = (): void => {
       if (!current()) return;
       stop();
       own.speak({ segments: [SAMPLE_LINE], rate: 1 }, () => undefined);
       setHearing({ step: 'problem', sentence: cannotPlaySentence(machine) });
-    });
+    };
+    player.current = createPlayer(cannotPlay);
     own.unlock();
     let firstSoundMs: number | null = null;
     let reply: ReplyState | undefined;
@@ -306,6 +308,8 @@ export function HearIt({
             timers.current.push(
               clock.repeat(() => {
                 if ((player.current?.remainingMs() ?? 0) > 0) return;
+                // Nothing left to hear is only good news if something was scheduled: a decoder that opened but made no sound is not "Spoken by".
+                if (player.current?.scheduled?.() === 0) return cannotPlay();
                 stop();
                 setHearing({ step: 'done', voice: 'machine', firstSoundMs });
               }, 200),

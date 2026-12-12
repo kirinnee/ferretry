@@ -35,8 +35,13 @@ export async function listAccounts(client: GitAccountsClient, pressed = false): 
 export async function startFlow(
   client: GitAccountsClient,
   signingFormat: GitKeyFormat = 'ssh',
+  expectedLogin?: string,
 ): Promise<GitDeviceFlow> {
-  return GitDeviceFlowSchema.parse(await client.call(START_ROUTE, { body: { signingFormat } }));
+  return GitDeviceFlowSchema.parse(
+    await client.call(START_ROUTE, {
+      body: { signingFormat, ...(expectedLogin === undefined ? {} : { expectedLogin }) },
+    }),
+  );
 }
 
 export async function createSigningKey(

@@ -548,12 +548,10 @@ quiet)
     if [ -e "${f}" ]; then
       # agenda-changes.pending.json is v4's QUEUE of agenda-change notices for a ferret's next turn end. It is queued
       # state, not an in-flight write: a quiet window has no turns, so it can never drain, and starting v4 does not
-      # drain it. It is not "pending" here; convert carries it into v5's own queue (steps/agenda.ts).
+      # drain it. It is not "pending" here. Nothing of the agenda is carried to v5 (steps/agenda.ts), queue included.
       case "${f}" in
       */agenda-changes.pending.json)
-        # Say what convert will really do with each file (steps/agenda.ts carryChanges): a non-empty queue is carried, an
-        # empty `[]` one is skipped (nothing to carry, so it is NOT counted as carried), and one v5 cannot read is set aside
-        # byte for byte and named in convert's report. Listing all three as "carried" made quiet and convert disagree.
+        # Listed by kind (a non-empty queue, an empty `[]` one, one that is not a list) so the owner sees what is left in v4.
         fname="$(basename "$(dirname "${f}")")"
         qkind="$(jq -r 'if type == "array" then (if length == 0 then "empty" else "queue" end) else "odd" end' "${f}" 2>/dev/null)" || qkind=odd
         case "${qkind}" in
@@ -569,14 +567,14 @@ quiet)
     fi
   done
   if [ -n "${queued}" ]; then
-    say "📝 queued agenda changes (not in flight; convert carries each queue into v5) for:${queued}"
+    say "📝 queued agenda changes (not in flight; not carried: Asks start empty in 5.0) for:${queued}"
     note_set QUEUED_AGENDA_CHANGES "${queued# }"
   fi
   if [ -n "${emptyq}" ]; then
-    say "📝 empty agenda-change queue files (an empty list: nothing to carry; convert skips them and does not count them) for:${emptyq}"
+    say "📝 empty agenda-change queue files (an empty list; nothing to carry) for:${emptyq}"
   fi
   if [ -n "${oddq}" ]; then
-    say "📝 agenda-change queues that are not a readable list (convert cannot carry them: it sets each aside byte for byte and names it in its report) for:${oddq}"
+    say "📝 agenda-change queues that are not a readable list (not carried either) for:${oddq}"
   fi
   if [ "${found}" = 1 ]; then
     say "⚠️ pending files (names above). Starting v4 for a minute so it can finish, then stopping it again"
@@ -1080,31 +1078,30 @@ verify)
     else
       row "cards (Board is off in 5.0)" FAIL "carried card ids differ from the baseline (${cards_n} in v4, $(wc -l <"${work}/cards.v5" | tr -d ' ') in v5)"
     fi
-    # Agenda items, keyed by ferret and item id, from v4's own files: every one must be in the carried ledgers (v5 may add its own).
-    # v4 (and the converter) read a folder's agenda.json, and only when it has none its older name attention.json: never both.
-    : >"${work}/agenda.v4"
+    # Agenda: NOT carried. Asks start empty in 5.0 (no importer), so v4's items are counted from v4's own files only to
+    # say what was left in v4's home; none may appear in v5's ledgers (the converter writes none, and v5 reads none).
+    agenda_n=0
     for d in "$(note_get B)"/state/sessions/* "$(note_get B)"/state/machine-agenda; do
       f="${d}/agenda.json"
       [ -e "${f}" ] || f="${d}/attention.json"
       [ -e "${f}" ] || continue
-      jq -r --arg ferret "$(basename "$(dirname "${f}")")" '.entries[]? | "\($ferret)/\(.item.id // .id)"' "${f}" >>"${work}/agenda.v4" || fail "cannot read the v4 agenda ${f}"
+      n="$(jq -r '[.entries[]?] | length' "${f}")" || fail "cannot read the v4 agenda ${f}"
+      agenda_n=$((agenda_n + n))
     done
-    sort -o "${work}/agenda.v4" "${work}/agenda.v4"
-    : >"${work}/agenda.v5"
+    carried_n=0
     for f in "${H}"/state/asks/ferrets/*/agenda.json; do
       [ -e "${f}" ] || continue
-      jq -r --arg ferret "$(basename "$(dirname "${f}")")" '.entries[]? | "\($ferret)/\(.item.id // .id)"' "${f}" >>"${work}/agenda.v5" || fail "cannot read the carried agenda ${f}"
+      n="$(jq -r '[.entries[]?] | length' "${f}")" || fail "cannot read the agenda ledger ${f}"
+      carried_n=$((carried_n + n))
     done
-    sort -o "${work}/agenda.v5" "${work}/agenda.v5"
-    agenda_n="$(wc -l <"${work}/agenda.v4" | tr -d ' ')"
-    if [ -z "$(comm -23 "${work}/agenda.v4" "${work}/agenda.v5")" ]; then
+    if [ "${carried_n}" = 0 ]; then
       agenda_ok=1
-      row "agenda items (Agenda is off in 5.0)" OK "${agenda_n} items carried (id-list hash $(sha256_of "${work}/agenda.v4"))"
+      row "agenda items (Agenda is off in 5.0)" OK "not carried: Asks start empty in 5.0 (${agenda_n} items stay in v4's home)"
     else
-      row "agenda items (Agenda is off in 5.0)" FAIL "$(comm -23 "${work}/agenda.v4" "${work}/agenda.v5" | wc -l | tr -d ' ') of ${agenda_n} v4 agenda items are not in the carried ledgers"
+      row "agenda items (Agenda is off in 5.0)" FAIL "${carried_n} v4 agenda items are in the v5 home, but 5.0 carries none"
     fi
     [ "${cards_ok:-0}" = 1 ] && [ "${agenda_ok:-0}" = 1 ] &&
-      board_note="Your ${cards_n} cards and ${agenda_n} agenda items were kept. Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
+      board_note="Your ${cards_n} cards were kept. Your ${agenda_n} agenda items were not: Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you."
   else
     # Board: ids exactly (FAIL), lanes shown to the owner (REVIEW).
     for s in open closed dropped; do
@@ -1171,7 +1168,8 @@ verify)
   if fy5 ask >"${work}/ask.out"; then
     # Exactly the empty form (one line, "no asks are waiting"), else one header line and one line per ask.
     if [ "$(wc -l <"${work}/ask.out" | tr -d ' ')" = 1 ] && grep -qxE 'no asks are waiting.*' "${work}/ask.out"; then listed=0; else listed=$(($(wc -l <"${work}/ask.out") - 1)); fi
-    if [ "${listed}" = "$(note_get ASKS_OPEN)" ]; then row "asks" OK "${listed} open, as the owner counted"; else row "asks" REVIEW "v5 lists ${listed}, the owner counted $(note_get ASKS_OPEN): show the owner"; fi
+    # Asks start empty in 5.0: v4's open asks are not carried, so v5 lists none until a ferret raises a new one.
+    if [ "${listed}" = 0 ]; then row "asks" OK "0 open: Asks start empty in 5.0 (v4 had $(note_get ASKS_OPEN) open, not carried)"; else row "asks" REVIEW "v5 lists ${listed} open (new ones raised since the start): show the owner"; fi
   else
     row "asks" FAIL "v5 'fy ask' failed"
   fi

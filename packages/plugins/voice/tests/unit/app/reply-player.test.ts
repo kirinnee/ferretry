@@ -146,6 +146,26 @@ describe('the reply player', () => {
     expect(started).toHaveLength(0);
   });
 
+  test('scheduled() counts the pieces of sound that really reached the output: 0 when every decode fails', async () => {
+    const { context } = fakeContext();
+    const { player } = make(context);
+    expect(player.scheduled?.()).toBe(0);
+    player.play(sound(640), 640, 0);
+    player.play(sound(640), 640, 0);
+    await flush();
+    expect(player.scheduled?.()).toBe(2);
+    const broken = createReplyPlayer(fakeContext().context, async () => ({
+      engine: 'webcodecs',
+      decode: async () => {
+        throw new Error('errored on every frame');
+      },
+      close: () => undefined,
+    }));
+    broken.play(sound(640), 640, 0);
+    await flush();
+    expect(broken.scheduled?.()).toBe(0);
+  });
+
   test('a decoder that opens is not failed, and a decode that fails later never marks it failed', async () => {
     const { context } = fakeContext();
     let told = 0;

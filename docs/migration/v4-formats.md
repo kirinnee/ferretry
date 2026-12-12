@@ -103,8 +103,8 @@ one-time converter at `migration/v4-to-v5/` and of the runbook [`v4-to-v5-prompt
   (v5 Access declares it and writes both journals into it, apart by `kind`); `ids.json` `formerNames`
   → Ferrets `names.json` (open: Ferrets says `formerNames` are runtime ids owned by Runtimes/Logins; the converter
   carries them in the runtimes step unless the lead says otherwise).
-- **M6 changed:** the converter **renumbers** asks to v5 global ids, and rewrites every card and agenda link through
-  one old→new map.
+- **M6 superseded (2026-12-12):** v4's agenda is **not carried** at all (Asks v2 has no importer; "Not carried: Asks start empty in 5.0"), so there is
+  nothing to renumber. The converter's `asks` step reports `not-carried`; `docs/migration/v4-to-v5-prompt.md` says the same.
 - **M7 yes.** **M8 yes** (the kernel's carry-over prompt constant points at `v4-to-v5-prompt.md`).
 - The `nix/pre-commit.nix` hook entry stays, as that one entry only (build-ci owns `nix/**` and rebases over it).
 - Every test's throwaway repository lives under a temp folder, with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`
@@ -118,7 +118,7 @@ one-time converter at `migration/v4-to-v5/` and of the runbook [`v4-to-v5-prompt
 | Conversation               | queue, sends, answers, turns, drafts (shared drafts + agenda reply drafts), pins, renders, attachments, media, message-token key (sealed) | search and finder caches                                           | `question-asked.json` of ended ferrets, `last-snapshot.txt`                                       |
 | Harness folders            | the shared pool (transcripts, Codex sqlite) verbatim; user-owned harness state (`.claude.json`)                                           | generated settings, hooks, instructions, links, wrappers, manifest | leases, `.fy/` apply bookkeeping                                                                  |
 | Board, Projects            | cards, counters, lanes, links, dependencies, history, projects                                                                            | —                                                                  | import markers                                                                                    |
-| Asks, Agenda               | asks, answers, notices, history, seen                                                                                                     | —                                                                  | empty reply outboxes                                                                              |
+| Asks, Agenda               | **not carried** (Asks start empty in 5.0)                                                                                                 | —                                                                  | —                                                                                                 |
 | Lessons, Usage, Warden     | proposals, observations, tombstones, runs, budgets, holds, warden state and reports                                                       | `analytics.sqlite`, passive usage readings                         | —                                                                                                 |
 | Catalogs and shares        | catalogs, blobs, links, link keys (sealed), members, shares, member passkeys, installs                                                    | —                                                                  | `catalogs.v1/v2.json`, `members.before-unique-names.json`                                         |
 | Settings, runtimes, logins | `config/*.yaml` split per v5 owner; logins; harness sign-ins in `fleet/credentials/<login>/` moved whole, never opened                    | `config/.schema/`, accepted-config baseline                        | `fleet/config.yaml`, `cgroups/`, `daemon.json`/`routing.json` as files (their keys are split)     |

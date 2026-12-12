@@ -64,6 +64,8 @@ export function createReplyPlayer(
   /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
   let decoding: Promise<void> = Promise.resolve();
   let nextAt = 0;
+  /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
+  let scheduledPieces = 0;
   const playing = new Set<{ stop(): void }>();
   /** Sound scheduled and not yet wholly heard, in order, and the sound already heard of the line that came before them. */
   const queue: { readonly id: number; readonly at: number; readonly samples: number }[] = [];
@@ -95,6 +97,7 @@ export function createReplyPlayer(
     playing.add(source);
     source.start(at);
     queue.push({ id, at, samples: samples.length });
+    scheduledPieces += 1;
     nextAt = at + samples.length / STREAM_SAMPLE_RATE;
   };
   return {
@@ -141,6 +144,7 @@ export function createReplyPlayer(
     },
     remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000,
     failed: () => broken,
+    scheduled: () => scheduledPieces,
     close() {
       this.stop();
       void decoder.then(
