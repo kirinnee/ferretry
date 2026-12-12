@@ -13,6 +13,10 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
+  'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
+  'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/conversation/app/chat/ledger-message.tsx',
   'packages/plugins/conversation/app/chat/transcript-unbound-notice.tsx',
   'packages/plugins/conversation/app/compact-at/compact-at-form.tsx',
@@ -21,10 +25,6 @@ const MOVED: readonly string[] = [
   'packages/plugins/conversation/app/questions/question-form.tsx',
   'packages/plugins/conversation/app/queue/queue-page.tsx',
   'packages/plugins/conversation/app/toolbar/hypermedia-panel.tsx',
-  'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
-  'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
-  'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
-  'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',

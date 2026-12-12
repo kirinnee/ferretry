@@ -31,17 +31,17 @@ export const TRANSCRIPT_UNBOUND_RESTART_COPY =
 export function TranscriptUnboundNotice({ onCheckAgain, onRestart }: TranscriptUnboundNoticeProps) {
   const held = useRef(false);
   const [restarting, setRestarting] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const restart = async (): Promise<void> => {
     if (onRestart === undefined || held.current) return;
     held.current = true;
     setRestarting(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await onRestart();
-    } catch {
-      setFailed(true);
+    } catch (reason) {
+      setFailed(reason instanceof Error ? reason.message : String(reason));
     } finally {
       held.current = false;
       setRestarting(false);
@@ -83,9 +83,9 @@ export function TranscriptUnboundNotice({ onCheckAgain, onRestart }: TranscriptU
           </details>
         )}
       </div>
-      {failed ? (
+      {failed !== null ? (
         <p className="mb-0 mt-1.5 text-err" role="alert">
-          The restart did not go through — try again from Actions › Restart CLI.
+          The restart did not go through — {failed.trim() || 'try again from Actions › Restart CLI.'}
         </p>
       ) : null}
     </section>
