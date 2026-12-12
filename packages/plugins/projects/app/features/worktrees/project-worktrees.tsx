@@ -22,13 +22,13 @@ type Reading =
   | { readonly kind: 'ready'; readonly list: RepoWorktreeListResponse };
 
 /** A checkout Git lists that Ferretry holds no record of: the main checkout and a bare repository are never offered. */
-const isStray = (row: RepoWorktreeRow): boolean => row.tracked === 'none' && !row.main && !row.bare;
+export const isStray = (row: RepoWorktreeRow): boolean => row.tracked === 'none' && !row.main && !row.bare;
 
 /**
  * Why a stray checkout cannot be adopted, when the daemon would refuse it: a detached HEAD has no branch to keep a record
  * against, and a folder Git says is gone has nothing there to adopt. `undefined` is an offer the daemon will take.
  */
-const cannotAdopt = (row: RepoWorktreeRow): string | undefined => {
+export const cannotAdopt = (row: RepoWorktreeRow): string | undefined => {
   if (row.live.prunable !== undefined)
     return 'Its folder is missing on disk, so there is nothing to adopt. Run "git worktree prune" in the repository to forget it.';
   if (row.live.detached)
