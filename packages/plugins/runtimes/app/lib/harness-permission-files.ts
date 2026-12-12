@@ -35,12 +35,7 @@ function permissionModeOf(text: string): PermissionMode | null {
 
 /** The file with ONLY `permissionMode` set, or `null` when it cannot be edited. Pure: text in, text out. */
 function withPermissionMode(text: string, mode: PermissionMode): string | null {
-  if (permissionModeOf(text) === null) return null;
-  try {
-    return setConfigKey(text, 'permissionMode', mode);
-  } catch {
-    return null;
-  }
+  return permissionModeOf(text) === null ? null : setConfigKey(text, 'permissionMode', mode);
 }
 
 /**

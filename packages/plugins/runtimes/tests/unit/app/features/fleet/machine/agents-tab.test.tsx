@@ -200,6 +200,20 @@ describe('the Agents tab', () => {
     ]);
   });
 
+  it('offers no choice while neither harness file can be read', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: harnessFiles({
+          'harness-claude-code.yaml': 'permissionMode: yolo\n',
+          'harness-codex.yaml': 'permissionMode: yolo\n',
+        }),
+      },
+    });
+    const radios = view.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input');
+    expect([...radios].some(radio => radio.checked)).toBe(false);
+    expect([...radios].every(radio => radio.disabled)).toBe(true);
+  });
+
   it('says so when the daemon holds the change, and writes nothing to a file it cannot edit', async () => {
     const held = await open({
       routes: { [WRITE]: { path: 'harness-claude-code.yaml', etag: 'e', outcome: 'pending' } },
