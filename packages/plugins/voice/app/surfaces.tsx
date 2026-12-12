@@ -13,6 +13,7 @@ import type {
 import { AutoReadChip } from './components/auto-read-chip.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
+import { registerAck } from './lib/voice-mode/ack-listener.tsx';
 import { type PhoneSlotProps, VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { PhoneSession } from './components/voice-mode-phone.tsx';
 import { DictationControl } from './components/dictation-control.tsx';
@@ -72,6 +73,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
+  registerAck({ store: voiceMode });
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {
