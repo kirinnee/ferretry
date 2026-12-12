@@ -9,7 +9,7 @@
  */
 
 import { ActionButton } from '@ferretry/app/ui';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { type CarrierDrop, carrierDropsReport, describeCarrierDrop } from '../../lib/carrier-drops.ts';
 import { Button } from '../../shell/primitives.tsx';
 
@@ -63,6 +63,8 @@ export function CarrierDropsCard({
 }) {
   const all = useSyncExternalStore(log.subscribe, log.snapshot, log.snapshot);
   const drops = useMemo(() => all.filter(drop => drop.daemonId === daemonId), [all, daemonId]);
+  /** What a screen reader hears after a copy ("Copied." shows as a check on the button, which says nothing aloud). */
+  const [announced, setAnnounced] = useState('');
   const newest = drops.toReversed().slice(0, CARRIER_DROPS_SHOWN);
   return (
     <section
@@ -107,10 +109,17 @@ export function CarrierDropsCard({
               size="sm"
               doneLabel="Copied"
               describeError={reason => (reason instanceof Error ? reason.message : 'Could not copy.')}
-              onAction={() => copy(carrierDropsReport(drops))}
+              onAction={async () => {
+                setAnnounced('');
+                await copy(carrierDropsReport(drops));
+                setAnnounced('Copied.');
+              }}
             >
               Copy report
             </ActionButton>
+            <span role="status" className="sr-only">
+              {announced}
+            </span>
             <Button size="sm" variant="ghost" data-carrier-drops-clear="" onClick={() => log.clearDaemon(daemonId)}>
               Clear
             </Button>
