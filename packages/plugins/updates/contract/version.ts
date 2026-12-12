@@ -63,3 +63,13 @@ export function isNewerMajorVersion(current: string, target: string): boolean {
   const to = parseVersion(target);
   return from !== undefined && to !== undefined && to.core[0] > from.core[0];
 }
+
+/** Whether a release number carries a pre-release part (`5.0.0-rc.1`): a test build, which follows pre-releases. */
+export function isPrereleaseVersion(version: string): boolean {
+  return parseVersion(version)?.prerelease !== undefined;
+}
+
+/** The major of a release number, or `undefined` when it is not one. */
+export function majorOfVersion(version: string): bigint | undefined {
+  return parseVersion(version)?.core[0];
+}

@@ -11,10 +11,12 @@ import {
   type InstallFacts,
   type InstallMethod,
   isNewerMajorVersion,
+  isPrereleaseVersion,
   isUpdateAvailable,
   knownLatestRelease,
   latestReleaseApiUrl,
   parseGitHubLatestRelease,
+  parseGitHubNewestRelease,
   parseGitHubNewestTag,
   planUpdate,
   releaseDownloadBase,
@@ -22,6 +24,7 @@ import {
   RELEASE_REPO,
   RELEASE_SLUG,
   releaseFlakeReference,
+  releasesApiUrl,
   releaseTagsApiUrl,
   releaseTapName,
   releaseTapUrl,
@@ -572,5 +575,52 @@ describe('parseNixProfileList and the link chain', () => {
     should(loop).have.length(40);
     should(await update.symlinkHops('/x/y', async () => undefined)).deepEqual([]);
     should(await update.symlinkHops('/x/..', async () => undefined)).deepEqual([]);
+  });
+});
+
+describe('the preview channel (a pre-release build follows pre-releases)', () => {
+  const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+    tag_name: tag,
+    html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+    draft: false,
+    prerelease: tag.includes('-'),
+    published_at: '2026-12-12T08:00:00Z',
+    ...extra,
+  });
+
+  it('names the release list address and tells a pre-release build from a stable one', () => {
+    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(isPrereleaseVersion('5.0.0-rc.1')).be.true();
+    should(isPrereleaseVersion('4.296.2')).be.false();
+    should(isPrereleaseVersion('dev')).be.false();
+  });
+
+  it('picks the highest release of the running major, pre-releases included', () => {
+    const list = [entry('v4.296.2'), entry('v5.0.0-rc.1'), entry('v5.0.0-rc.3'), entry('v5.0.0-rc.2')];
+    should(parseGitHubNewestRelease(list, '5.0.0-rc.1')?.version).equal('5.0.0-rc.3');
+  });
+
+  it('never offers v4 to an rc, even when v4 is the only thing newer-looking in the list', () => {
+    const list = [entry('v4.999.0'), entry('v5.0.0-rc.1')];
+    const found = parseGitHubNewestRelease(list, '5.0.0-rc.1');
+    should(found?.version).equal('5.0.0-rc.1');
+    should(isUpdateAvailable('5.0.0-rc.1', found)).be.false();
+    should(parseGitHubNewestRelease([entry('v4.999.0')], '5.0.0-rc.1')).be.undefined();
+  });
+
+  it('offers the final release over its own rc, and skips drafts and non-versions', () => {
+    const list = [entry('v5.0.0', { draft: true }), entry('nightly'), entry('v5.0.0-rc.4')];
+    should(parseGitHubNewestRelease(list, '5.0.0-rc.1')?.version).equal('5.0.0-rc.4');
+    should(parseGitHubNewestRelease([...list, entry('v5.0.0')], '5.0.0-rc.1')?.version).equal('5.0.0');
+    should(parseGitHubNewestRelease([entry('v6.0.0-rc.1'), entry('v5.0.0-rc.2')], '5.0.0-rc.1')?.version).equal(
+      '5.0.0-rc.2',
+    );
+  });
+
+  it('refuses an answer that is not a list, and a page that is not https', () => {
+    should(parseGitHubNewestRelease('nope', '5.0.0-rc.1')).be.undefined();
+    should(
+      parseGitHubNewestRelease([entry('v5.0.0-rc.2', { html_url: 'http://x.test/' })], '5.0.0-rc.1'),
+    ).be.undefined();
   });
 });
