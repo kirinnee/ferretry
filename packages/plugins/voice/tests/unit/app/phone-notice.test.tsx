@@ -92,6 +92,22 @@ describe('the phone-speech notice is one small line', () => {
     }
   });
 
+  test('storage that throws when it is even looked up shows the notice again', async () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new Error('blocked');
+      },
+    });
+    try {
+      await draw(slowLinkBanner, 'browser', BROWSER_ACTIVE_NOTE);
+      expect(text('[data-voice-mode-line-label]')).toBe('Browser speech · slow link');
+    } finally {
+      if (real !== undefined) Object.defineProperty(globalThis, 'localStorage', real);
+    }
+  });
+
   test('the few words for each way onto the phone', () => {
     expect(reasonOf(slowLinkBanner)).toBe('slow link');
     expect(reasonOf('You chose to keep audio on this phone, so voice mode runs on its own speech.')).toBe(

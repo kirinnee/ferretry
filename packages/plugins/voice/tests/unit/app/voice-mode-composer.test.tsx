@@ -118,6 +118,23 @@ describe('a file attached while voice mode is on is sent at once', () => {
     expect(submits).toEqual([]);
   });
 
+  test('the attach control\u2019s file input is watched too, and a composer that leaves voice mode while it waits is let go', async () => {
+    const { form, send, submits, file, attach } = composer();
+    stop = sendFilesAtOnce(document);
+    const input = document.createElement('input');
+    input.type = 'file';
+    Object.defineProperty(input, 'files', { value: [file] });
+    form.append(input);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    attach('pending');
+    // Voice mode ends before the upload does: the composer is no longer in voice mode, so nothing is submitted for it.
+    form.querySelector('[data-voice-mode-controls]')?.remove();
+    await settle();
+    send.disabled = false;
+    await settle();
+    expect(submits).toEqual([]);
+  });
+
   test('stopping the watch (voice mode ended) lets a later file wait for Send as it always did', async () => {
     const { form, submits, file, attach } = composer();
     stop = sendFilesAtOnce(document);
