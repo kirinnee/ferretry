@@ -1,24 +1,93 @@
-/** STEP 5: DEFAULTS. The slot for the project's runtime and worktree choices (B5-19 S10); until then it says what applies. */
+/** STEP 5: DEFAULTS. The runtime, the machine's permission line and the worktrees. Next saves the runtime (once, and only when it changed). */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
+import { useHeldLoading } from '@ferretry/app/ui';
+import { TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import type { ProjectInfo } from '../../../contract/index.ts';
+import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
+import { saveProjectSettings } from '../../lib/settings-api.ts';
 import { nextLine } from './create-project-model.ts';
+import { DefaultsSection, type DefaultsSectionProps } from '../project-setup/sections/defaults-section.tsx';
+
+export interface DefaultsStepProps {
+  readonly client: ProjectsClient;
+  readonly project: DefaultsSectionProps['project'] & Pick<ProjectInfo, 'id'>;
+  readonly daemon?: string;
+  readonly progress: StepProgressProps;
+  /** The runtime picked, `''` for the machine's default. */
+  readonly runtime: string;
+  readonly onRuntimeChange: (runtime: string) => void;
+  /** The runtime the project's file names right now (what the step opened with). */
+  readonly saved: string;
+  readonly onLoaded: (saved: string) => void;
+  readonly onAdopted: (count: number) => void;
+  readonly onNext: () => void;
+}
 
 export function DefaultsStep({
+  client,
+  project,
+  daemon,
   progress,
+  runtime,
+  onRuntimeChange,
+  saved,
+  onLoaded,
+  onAdopted,
   onNext,
-}: {
-  readonly progress: StepProgressProps;
-  readonly onNext: () => void;
-}) {
+}: DefaultsStepProps) {
+  const [saving, setSaving] = useState(false);
+  const [adopting, setAdopting] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  // The label says "Saving…" only once the wait is long enough to show (the same hold as every other wait).
+  const shown = useHeldLoading(saving);
+  const next = (): void => {
+    if (runtime === saved) {
+      onNext();
+      return;
+    }
+    setSaving(true);
+    setRefused(null);
+    saveProjectSettings(client, project.id, ({ defaults, ...rest }) =>
+      runtime === '' ? rest : { ...rest, defaults: { ...defaults, runtime } },
+    ).then(
+      () => {
+        onLoaded(runtime);
+        onNext();
+      },
+      (cause: unknown) => {
+        setSaving(false);
+        setRefused(reasonOf(cause));
+      },
+    );
+  };
   return (
     <StepPageFrame
       title="Defaults for ferrets here"
       line={nextLine('defaults', 'folder')}
       progress={progress}
-      next={{ label: 'Next', onClick: onNext }}
+      next={{ label: shown ? 'Saving…' : 'Next', busy: saving, disabled: adopting, onClick: next }}
+      note={
+        refused === null ? undefined : (
+          <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert" data-defaults-save-error="">
+            <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+            {refused}
+          </p>
+        )
+      }
     >
-      <p className="m-0 text-ui text-muted" data-create-step="defaults">
-        Ferrets here use this machine's default runtime and permissions. You can change them later.
-      </p>
+      <div data-create-step="defaults">
+        <DefaultsSection
+          client={client}
+          project={project}
+          {...(daemon === undefined ? {} : { daemon })}
+          value={runtime}
+          onChange={onRuntimeChange}
+          onLoaded={onLoaded}
+          onAdopted={onAdopted}
+          onBusy={setAdopting}
+        />
+      </div>
     </StepPageFrame>
   );
 }

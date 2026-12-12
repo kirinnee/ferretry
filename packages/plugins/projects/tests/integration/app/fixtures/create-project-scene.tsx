@@ -3,6 +3,7 @@
  * explorer, the REAL create flow and the REAL account links, driven by a client that answers from a tiny fake home.
  *
  *   ?theme=<family>-<mode>&stage=<before|explorer|links|flow|repos|repos-scanning|clone-progress|hub-empty|hub-list>[&view=card|list][&at=<folder>][&source=clone]
+ *   stage=defaults-reading (the runtimes never answer) and stage=defaults-failed (they are refused) show the Defaults step's waits.
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -81,6 +82,7 @@ const project = ProjectInfoSchema.parse({
   path: `${HOME}/work/clients/acme`,
   source: 'existing-folder',
   createdAt: at,
+  git: { commonDirectory: `${HOME}/work/clients/acme/.git` },
 });
 const ACCOUNTS = [
   { id: 'gha_101', login: 'sam-dev', keys: {} },
@@ -119,8 +121,84 @@ const REPOS = {
   truncatedBy: 'folders',
 };
 
+const runtimeRow = (name: string, launch: object = { available: true }, disabled?: object) => ({
+  id: `rt-${name}`,
+  name,
+  wrapper: name,
+  harness: 'claude-code',
+  credential: { id: `login-${name}`, store: 'host', status: 'ready' },
+  profile: 'Default',
+  stack: {
+    harness: 'claude-code',
+    available: { available: true },
+    applied: [],
+    skipped: [],
+    conflicts: [],
+    partial: [],
+  },
+  modelSet: { source: 'harness-default' },
+  launch,
+  ...(disabled === undefined ? {} : { disabled }),
+  sameAs: [],
+});
+const RUNTIMES = {
+  format: 'present',
+  runtimes: [
+    runtimeRow('claude-opus'),
+    runtimeRow('claude-zai-glm'),
+    runtimeRow('dsh-deepseek', { available: false, reason: 'Not installed' }),
+    runtimeRow('opencode-glm', { available: false, reason: 'Sign in to launch' }),
+  ],
+};
+const worktree = (path: string, branch: string, extra: object = {}, detached = false) => ({
+  path,
+  main: false,
+  bare: false,
+  tracked: 'none',
+  live: {
+    branch,
+    detached,
+    status: {
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      ignored: false,
+      conflicted: false,
+      dirtySubmodule: false,
+      truncated: false,
+    },
+    undetermined: [],
+  },
+  ...extra,
+});
+const WORKTREES = [
+  worktree(`${HOME}/work/clients/acme`, 'main', { main: true }),
+  worktree(`${HOME}/old/acme-fix-login-with-a-long-folder-name`, 'fix/login'),
+  worktree(`${HOME}/old/acme-spike`, 'spike/search'),
+  worktree(`${HOME}/old/acme-detached`, 'HEAD', {}, true),
+];
+
 const client: ProjectsClient = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<Answer> => {
+    if (route === 'GET /v1/runtimes') {
+      if (stage === 'defaults-reading') return new Promise<Answer>(() => {});
+      if (stage === 'defaults-failed')
+        throw new Error('The daemon could not read its runtimes: the catalog is locked.');
+      return RUNTIMES as Answer;
+    }
+    if (route === 'GET /v1/runtimes/machine') return { defaultRuntime: 'claude-opus' } as Answer;
+    if (route === 'GET /v1/config/file')
+      return { path: init?.query?.path, exists: false, text: '', etag: 'absent' } as Answer;
+    if (route === 'PUT /v1/config/file') return { path: 'projects/x.yaml', etag: 'e1', outcome: 'applied' } as Answer;
+    if (route === 'GET /v1/worktrees') return { worktrees: [], managedRoot: `${HOME}/.ferretry-worktrees` } as Answer;
+    if (route === 'GET /v1/worktrees/repo')
+      return {
+        commonDirectory: `${HOME}/work/clients/acme/.git`,
+        worktrees: WORKTREES,
+        total: WORKTREES.length,
+        truncated: false,
+      } as Answer;
+    if (route === 'POST /v1/worktrees/adopt') return {} as Answer;
     if (route === 'GET /v1/projects/folders') {
       const path = init?.query?.path ?? HOME;
       return { path, crumbs: crumbsFor(path), entries: TREE[path] ?? [], truncated: false } as Answer;
@@ -156,7 +234,8 @@ function Flow() {
       client={client}
       connectAccount={connectProvider}
       initialSource={source}
-      {...(stage === 'repos' || stage === 'repos-scanning'
+      daemon="demo"
+      {...(stage === 'repos' || stage === 'repos-scanning' || stage.startsWith('defaults-')
         ? {
             existing: {
               ...project,
@@ -169,6 +248,7 @@ function Flow() {
       onRegister={onRegister}
       onClose={() => {}}
       projectHref={id => `/d/demo/projects/${id}`}
+      onNavigate={() => {}}
     />
   );
 }
