@@ -24,8 +24,23 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
   archived: both the index and the session store's archive record must say archived to skip one. With nothing archived (in the store AND in the database) the
   index is not read, and a ferret a purge began on is never held, whatever the store says. Where they disagree the safe side wins: the index says archived but the store does not (a revive
   that crashed) — the ferret is live; the store says archived but the index does not (an archive that crashed) — it is read
-  once and moved. An index that cannot be read is an empty one: every record is read, nothing is archived this run, and the
-  log says so in one sentence.
+  once and moved. **An index that cannot be read (CORE-79) never writes the database:**
+  every record on disk is read and held live this run (nothing can say which are archived), the log says so in one sentence,
+  and the durable mirror is **held, not attached**. While it is held, `flush` answers "not committed" (so no archive commit and
+  no purge tombstone is reported done), the archive and purge passes ask nothing (`due` and `dueDelete` answer a failure),
+  and an id the index does not know is touched by nobody. The index is read again **in the background** (1 s, doubling to a
+  60 s cap, forever; the daemon is up the whole time, and a read that fails part-way applies nothing). The first whole read
+  reconciles memory with the database **once**: a purge mark always wins (the row is kept; a record the daemon holds running is not evicted, and a `started` purge never removes
+  the files of a ferret the daemon holds: it answers `in_use` and leaves the tombstone for a later pass); an archived row wins over a ferret that is still
+  `stopped` in memory **and was not touched since the database archived it** (its record's `stateAt` is not after the row's
+  `archivedAtMs`; the record leaves memory, and the session store lets go of its index rows and each is announced as archived,
+  as the archive pass does); a stopped ferret whose record moved after that (a write started it and it ended again) is memory's,
+  written back like a revival; an archived row loses to a ferret that is running in memory (it was revived
+  meanwhile: the revival is written back and its `archive_info` cleared); a ferret started meanwhile is written back; a
+  database row whose ferret has no record is forgotten, a tombstone never. The declared residual: until that read, an archived
+  ferret whose files remain is held live in memory (and so is listed). A write that starts it revives it for real and wins the
+  reconcile; a write that moves no record (a pin, a mailbox note, a rename) leaves it `stopped` and untouched, so the reconcile
+  archives it again and the write is undone until the next one (no file is lost). The retry loop ends at once when the daemon stops.
 - **The pass** picks its ferrets from the index by end time — one indexed query, oldest end first, paged by a cursor kept
   between passes, at most five pages a pass — so its cost is the due items, never the history. A kept ferret (pinned, on a
   task, with an open agenda item) at the front never starves the ones behind it. The rule and the keep signals are

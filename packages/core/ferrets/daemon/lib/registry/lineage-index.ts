@@ -76,6 +76,10 @@ export function lineageRowOf(record: FerretRecord, mode: LineageMode | undefined
   };
 }
 
+/** Whether the held row's record moved after the database archived the ferret; no archive time means it did not. */
+const touchedAfter = (mine: LineageRow, archived: LineageRow): boolean =>
+  archived.archive !== undefined && (mine.endedAtMs ?? 0) > archived.archive.archivedAtMs;
+
 const sameRow = (a: LineageRow, b: LineageRow): boolean =>
   a.parent === b.parent &&
   a.mode === b.mode &&
@@ -277,6 +281,45 @@ export class LineageIndex {
   /** Rows read back from the durable mirror: held, never written again. */
   load(rows: readonly LineageRow[]): void {
     for (const row of rows) this.place(row);
+  }
+
+  /**
+   * The ONE reconcile after a boot that could not read the index (CORE-79), once the whole database is read. The memory then
+   * holds rows made from the records on disk (and any ferret started since); the database holds who is archived or purged.
+   * Per database row, against the memory row of the same id:
+   *   - not in memory: the database row is placed (never written back);
+   *   - a purge mark: the tombstone wins always (it is final);
+   *   - archived, and the memory row is still `stopped` AND was not touched after the database archived it (its end time is not
+   *     after `archive.archivedAtMs`): the database wins (the memory row was only read from an old record); a stopped record
+   *     that moved after that (a write started it and it ended again) is memory's, written back like a revival;
+   *   - anything else (live in the database, or archived there but running here: a revival): memory wins, and a row that
+   *     differs is written back (a revival clears the archived flag and its `archive_info` in the same transaction).
+   * A memory row the database lacks is written back too. Placing never calls the sink; the caller attaches it afterwards and
+   * writes `writeBack` through it, and evicts `evict` (the records that must leave memory).
+   */
+  reconcile(rows: readonly LineageRow[]): {
+    readonly evict: readonly FerretId[];
+    readonly writeBack: readonly LineageRow[];
+  } {
+    const evict: FerretId[] = [];
+    const writeBack: LineageRow[] = [];
+    const inDatabase = new Set<FerretId>();
+    for (const row of rows) {
+      inDatabase.add(row.id);
+      const mine = this.rows.get(row.id);
+      if (mine === undefined) {
+        this.place(row);
+        continue;
+      }
+      if (row.purge !== undefined || (row.archived && mine.state === 'stopped' && !touchedAfter(mine, row))) {
+        this.place(row);
+        evict.push(row.id);
+        continue;
+      }
+      if (!sameRow(mine, row)) writeBack.push(mine);
+    }
+    for (const mine of this.rows.values()) if (!inDatabase.has(mine.id)) writeBack.push(mine);
+    return { evict, writeBack };
   }
 
   /**

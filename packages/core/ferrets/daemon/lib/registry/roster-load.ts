@@ -15,6 +15,11 @@ export interface RosterLoadPorts {
   readonly store: Pick<LineageStore, 'page'>;
   /** Attaches the durable mirror once the index is loaded, so loaded rows are never written back. */
   readonly attach: (index: LineageIndex) => void;
+  /**
+   * The index could not be read (CORE-79): the mirror is NOT attached and is held instead, so nothing the boot holds from the
+   * records on disk is written over the database, and no archive or purge is committed. The caller reads the index again.
+   */
+  readonly hold: () => void;
   readonly log: Pick<Log, 'warn'>;
   /** Waits for a lineage store that is still building (CORE-78); absent, a store that answers `upgrading` is "cannot be read". */
   readonly sleep?: (ms: number) => Promise<void>;
@@ -29,6 +34,10 @@ export interface RosterLoad {
   readonly recordsRead: number;
   /** How many lineage rows came back from the index. */
   readonly indexed: number;
+  /** False when the index could not be read: the mirror is held until a background read succeeds (`retryLineage`). */
+  readonly lineageKnown: boolean;
+  /** The ferret names found on disk, for the reconcile that follows a failed read. */
+  readonly seen: ReadonlySet<string>;
 }
 
 /**
@@ -38,7 +47,9 @@ export interface RosterLoad {
  * history. The index is ALWAYS read (one page on a machine that has archived nothing): a purged ferret's tombstone lives only
  * there, and a boot must never hold a record the index says was purged, so no file or flag is asked first that a hand edit
  * could make say "nothing to read". An index that cannot be read at all is an index with nothing in it: every ferret is read
- * from its record.
+ * from its record, and NOTHING is written to the database that run: the mirror stays unattached (held) until a background read
+ * succeeds and reconciles memory with it once (CORE-79), because the database is the only record of who is archived or
+ * purged and a boot that wrote its own guess over it destroyed both.
  */
 export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const { registry, state, log } = ports;
@@ -49,14 +60,14 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   });
   if (!loaded.ok) {
     // A failure part-way leaves the pages already read in the index: they would still make the boot skip records. Cleared
-    // BEFORE the mirror attaches (nothing is written back), so "cannot load" is exactly "no eviction, every record read".
+    // with no mirror attached (nothing is written), so "cannot load" is exactly "no eviction, every record read".
     for (const ferret of registry.lineage.ids()) registry.lineage.delete(ferret);
     log.warn(
-      'the lineage index could not be read, so no ferret is archived this run and every ferret is read from its own record',
+      'the lineage index could not be read, so no ferret is archived or deleted and the database is not written until it is read; every ferret is read from its own record and the index is read again in the background',
       { error: loaded.error.kind },
     );
-  }
-  ports.attach(registry.lineage);
+    ports.hold();
+  } else ports.attach(registry.lineage);
   const panes = new Map<FerretId, string>();
   const seen = new Set<string>();
   let incomplete = false;
@@ -95,5 +106,12 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   if (loaded.ok)
     for (const id of registry.lineage.ids())
       if (!seen.has(id) && !registry.lineage.isPurged(id)) registry.lineage.delete(id);
-  return { incomplete, panes, recordsRead: toRead.length, indexed: loaded.ok ? loaded.value : 0 };
+  return {
+    incomplete,
+    panes,
+    recordsRead: toRead.length,
+    indexed: loaded.ok ? loaded.value : 0,
+    lineageKnown: loaded.ok,
+    seen,
+  };
 }

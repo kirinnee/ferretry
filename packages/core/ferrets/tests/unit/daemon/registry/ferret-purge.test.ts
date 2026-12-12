@@ -50,10 +50,14 @@ const ALL_FILES = [
 /** A sessions root that records what it was asked to remove and holds the ferrets' session folders. */
 function fakeRoots(folders: Set<string>, removed: string[]) {
   return {
-    root: () =>
+    // One handle per ferret, as the kernel hands it out: its own folder is `resolve('.')`.
+    root: (_name: string, scope?: { readonly subfolder?: string }) =>
       ({
-        resolve: (relative: string) => ({ ok: true as const, value: relative }),
-        lstat: async (path: string) => (folders.has(path) ? { kind: 'directory' } : undefined),
+        resolve: (relative: string) => ({
+          ok: true as const,
+          value: relative === '.' ? (scope?.subfolder ?? '') : relative,
+        }),
+        ensurePrivateDirectory: async (path: string) => void folders.add(path),
         remove: async (path: string) => {
           removed.push(path);
           folders.delete(path);
@@ -238,6 +242,30 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
     });
     expect(await retry('aa-1')).toEqual({ done: true });
     expect(w.filesOf('aa-1')).toEqual([]);
+    expect(w.lineage.get(fid('aa-1'))?.purge).toBe('done');
+  });
+
+  test('a `started` tombstone whose ferret is HELD (resumed during a lineage outage) removes nothing: in_use, the tombstone stays for a later pass (CORE-79)', async () => {
+    const w = await world(['aa-1']);
+    w.lineage.setPurge(fid('aa-1'), 'started');
+    let held = true;
+    const removed: string[] = [];
+    const remover = ferretRemover({
+      lineage: w.lineage,
+      flush: async () => true,
+      inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
+      held: () => held,
+      inUse: async () => 'must not be asked',
+      removeFiles: async id => void removed.push(id),
+      warn: () => undefined,
+    });
+    expect(await remover('aa-1')).toMatchObject({ done: false, why: 'in_use' });
+    expect(removed).toEqual([]);
+    expect(w.lineage.get(fid('aa-1'))?.purge).toBe('started');
+    // Once the ferret is no longer held, the same tombstone is finished.
+    held = false;
+    expect(await remover('aa-1')).toEqual({ done: true });
+    expect(removed).toEqual(['aa-1']);
     expect(w.lineage.get(fid('aa-1'))?.purge).toBe('done');
   });
 });
@@ -495,6 +523,7 @@ describe('B2: a crash part way through the files is finished after a reboot, and
       registry,
       store: w.database.store,
       attach: index => index.attach(w.database.sink),
+      hold: () => undefined,
       log: { warn: () => undefined },
     });
     return { registry, roster };

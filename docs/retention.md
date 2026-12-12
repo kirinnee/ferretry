@@ -55,7 +55,7 @@ A crash between (2) and (4) leaves `started`, which the runner finds by one inde
 stays** (who started whom never changes) and the tombstone is **final**: a put of the same id never clears it, a boot never
 reads or holds a purged ferret (even one whose `ferret.json` a crash left behind) and never forgets its row. **The boot always reads the index** (one page on a machine that never archived or purged): there is no
 purge mark file and no flag to delete by hand that could make a boot skip a tombstone, so a purged id always answers
-`410` and is never revived. (The state port's atomic write already fsyncs the folder after its rename, so the database file
+`410` and is never revived. **If the boot cannot read the index, no archive or purge runs and the database is not written** until a background read succeeds and reconciles memory with it once (CORE-79; docs/session-archive.md): the tombstone is only ever read, never guessed. (The state port's atomic write already fsyncs the folder after its rename, so the database file
 and every document survive a power loss together.) A write that revives an archived ferret while a
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
 own transcript lives outside every folder named here and is never touched.

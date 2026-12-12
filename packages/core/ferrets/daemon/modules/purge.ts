@@ -52,11 +52,17 @@ export function ferretFileRemover(deps: {
   readonly roots: Pick<RootsPort, 'root'>;
 }): (id: FerretId) => Promise<void> {
   return async id => {
-    // The session folder's own `remove` is a descriptor walk that never follows a link out of the root.
-    const sessions = deps.roots.root(FERRET_SESSIONS_ROOT);
-    const folder = sessions.resolve(id);
+    // A `sessions` handle is ONE minted ferret folder (the kernel's scope rule), so the handle is scoped to this ferret and
+    // its own folder is `resolve('.')`: an unscoped handle resolves nothing, and a purge that asked it was refused for every
+    // ferret. The folder's own `remove` is a descriptor walk that never follows a link out of the root, and only this ferret's.
+    const sessions = deps.roots.root(FERRET_SESSIONS_ROOT, { subfolder: id });
+    const folder = sessions.resolve('.');
     if (!folder.ok) throw new Error(`the session folder of ${id} is not a name the sessions root accepts`);
-    if ((await sessions.lstat(folder.value)) !== undefined) await sessions.remove(folder.value);
+    // A root's own folder that is not there answers `outside` to everything, `remove` included, and a purge must be repeatable
+    // (it is finished by the next pass after a crash): so the folder is made first (a no-op when it exists; a link or a
+    // wrong owner or mode there is still refused, never followed) and then removed whole.
+    await sessions.ensurePrivateDirectory(folder.value);
+    await sessions.remove(folder.value);
     // Order: the session folder, the other documents, then `ferret.json`. A crash anywhere leaves the
     // tombstone (`started`) and, until `ferret.json` goes, a record a boot refuses to hold (it is purged): the next pass finishes.
     for (const file of PER_FERRET_DOCUMENTS) await deps.state.remove(file, id);

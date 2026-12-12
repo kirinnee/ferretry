@@ -159,6 +159,16 @@ export interface LineageDurable {
   readonly pending: () => number;
   /** Runs `listener` every time a flush ends with everything committed (nothing pending). */
   onCommitted(listener: () => void): void;
+  /**
+   * The boot could not read the index (CORE-79): the database is UNKNOWN, so nothing may be written to it and nothing is
+   * committed. While held, {@link flush} answers `false`, which is what stops an archive commit and a purge tombstone from
+   * being reported done when they were never written.
+   */
+  hold(): void;
+  /** The index was read and reconciled: writes flow again. */
+  release(): void;
+  /** Whether the index is known (not held). */
+  known(): boolean;
 }
 
 /**
@@ -205,6 +215,7 @@ export function durableLineage(
   log: Pick<Log, 'warn'>,
 ): LineageDurable {
   const pending = new Map<FerretId, LineageChange>();
+  let held = false;
   const committed: (() => void)[] = [];
   let timer: (() => void) | undefined;
   let flushing: Promise<void> | undefined;
@@ -216,6 +227,7 @@ export function durableLineage(
     });
   };
   const flush = async (): Promise<boolean> => {
+    if (held) return false;
     const done = await write();
     if (done) for (const listener of committed) listener();
     return done;
@@ -265,6 +277,41 @@ export function durableLineage(
     flush,
     pending: () => pending.size,
     onCommitted: listener => void committed.push(listener),
+    hold: () => {
+      held = true;
+    },
+    release: () => {
+      held = false;
+      arm(FLUSH_DELAY_MS);
+    },
+    known: () => !held,
+  };
+}
+
+/**
+ * The index reads the archive and purge passes ask (`due`, `dueDelete`): what the memory holds is committed first, and while
+ * the index is unknown (CORE-79) they answer a typed failure, so no pass runs on a database nobody has read. The retention
+ * runner reads a failure as "nothing is due".
+ */
+export function gatedLineageReads(
+  store: Pick<LineageStore, 'due' | 'dueDelete'>,
+  durable: Pick<LineageDurable, 'flush' | 'known'>,
+): Pick<LineageStore, 'due' | 'dueDelete'> {
+  const unread = (): DbResult<readonly LineageRow[]> => ({
+    ok: false,
+    error: { kind: 'failed', message: 'the lineage index has not been read yet' },
+  });
+  return {
+    due: async (cutoffMs, limit, after) => {
+      if (!durable.known()) return unread();
+      await durable.flush();
+      return await store.due(cutoffMs, limit, after);
+    },
+    dueDelete: async (cutoffMs, limit) => {
+      if (!durable.known()) return unread();
+      await durable.flush();
+      return await store.dueDelete(cutoffMs, limit);
+    },
   };
 }
 
