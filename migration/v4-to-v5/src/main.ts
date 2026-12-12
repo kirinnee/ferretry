@@ -97,7 +97,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2;
   }
   console.log(`report: ${reportPath}`);
-  const wouldComplete = result.report.steps.every(step => step.status === 'converted');
+  const wouldComplete = result.report.steps.every(step => step.status === 'converted' || step.status === 'not-carried');
   return (dryRun ? wouldComplete : result.report.complete) ? 0 : 3;
 }
 

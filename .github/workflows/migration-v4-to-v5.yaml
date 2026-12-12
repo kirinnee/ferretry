@@ -25,10 +25,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides whether a `rebuild/**` push touched the converter OR a package its tsconfig imports (std and the core/plugin
-  # `contract/` folders): a settings-schema change broke its typecheck once while this job was skipped.
-  # Decides whether a `rebuild/**` push touched the converter. Everything else (main, a pull request, a dispatch, a new
-  # branch with no earlier commit to compare) always runs.
+  # Decides whether a `rebuild/**` push touched anything the job runs: the converter and its fixtures (`migration/`), and
+  # every package, because the boot step starts this repository's real v5 daemon from source on the converted home, so a
+  # change in ANY package can break it (Asks v2 did, and the job was red for a day behind runs where this filter had
+  # skipped it: 'green' meant 'skipped'). Only a change outside those inputs (docs, the site, other workflows) skips it.
+  # Everything else (main, a pull request, a dispatch, a new branch with no earlier commit to compare) always runs.
   scope:
     name: converter touched?
     runs-on: ubuntu-latest
@@ -49,7 +50,7 @@ jobs:
           run=true
           if [ "${EVENT}" = push ] && [ "${REF}" != refs/heads/main ] && [[ ${BEFORE} =~ [1-9a-f] ]]; then
             if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --paginate --jq '.files[].filename' 2>/dev/null)"; then
-              if ! grep -qE '^(migration/v4-to-v5/|packages/std/|packages/core/[^/]+/contract/|packages/plugins/[^/]+/contract/|\.github/workflows/migration-v4-to-v5\.yaml$)' <<<"${files}"; then run=false; fi
+              if ! grep -qE '^(migration/|packages/|scripts/ci/|nix/|flake\.(nix|lock)$|package\.json$|bun\.lock$|\.github/(actions/|workflows/migration-v4-to-v5\.yaml$))' <<<"${files}"; then run=false; fi
             fi
           fi
           echo "run=${run}" >>"${GITHUB_OUTPUT}"
