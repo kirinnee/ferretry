@@ -11,8 +11,9 @@ import { PanelSlot, ScreenView } from './views.tsx';
 
 /**
  * What the side column holds on this page, or `undefined` when the layout, the width or the page says it is not drawn. The
- * phone's overlay drawer (`overlay`) holds it too, whatever `wide-only` says of a column BESIDE the page: it is the list
- * the person opened the drawer for, and the page it covers is not shown beside it.
+ * left drawer (`overlay`: the phone's overlay and the wide drawer alike) holds it whatever `wide-only` says of a column BESIDE
+ * the page and even on the page that IS the held screen: it is the list the person looks for in the drawer. Only a column
+ * beside the page leaves the page's own copy to the page.
  */
 export function useSideHolds(daemon: string | undefined, route: Route, overlay = false): SideHolds | undefined {
   const { plan, viewport, offeredOn } = useShell();
