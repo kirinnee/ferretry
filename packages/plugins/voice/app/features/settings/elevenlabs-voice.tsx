@@ -43,7 +43,9 @@ import {
 } from '../../shell-voice.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { SpeedupKeyRow, type SpeedupClientFactory } from '../speedups/key-row.tsx';
+import { usePhoneListens } from './phone-listens.ts';
 import { PHONE_VOICE_NAME, PhoneVoiceHearIt } from './phone-voice.tsx';
+import { PHONE_LISTENING_BROWSER_NOTE } from './voice-engine-choice.tsx';
 import { HearIt, type HearItProps } from './reply-voice.tsx';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
 
@@ -209,6 +211,7 @@ export function ReplyVoiceSourceRow({
   const { choice, status, busy, error, pending } = state;
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const onPhone = device.settings.replyOnPhone;
+  const listens = usePhoneListens();
   const source: SourceId = onPhone ? 'phone' : choice.provider;
   const eleven = !onPhone && choice.provider === 'elevenlabs';
   const choose = (next: SourceId): void => {
@@ -259,6 +262,11 @@ export function ReplyVoiceSourceRow({
               device. Pick which voice in Settings › Read aloud.
             </p>
             <PhoneVoiceHearIt />
+            {listens === 'browser' && (
+              <p className="fy-vs-note" data-tone="warn" role="note" data-voice-phone-listen-note="">
+                {PHONE_LISTENING_BROWSER_NOTE}
+              </p>
+            )}
           </>
         )}
         {pending !== null && (

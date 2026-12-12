@@ -2,7 +2,7 @@
  * NEW MACHINE SETUP › "Voice on this machine" in a real browser over a fake machine (`fixtures/voice-step-scene.tsx` with
  * `?view=machine&machine=1`; the machine itself is `fixtures/fake-machine.ts`). B5-23 / B5-26. Proof on the DOM, the machine's
  * call log and geometry, at 390 and 1440 px, light and dark:
- *   - the step says voice mode listens on the machine, and draws the speech install, the reply voices (this
+ *   - the step says Talk already works with the phone's own voice, and draws the speech install, the reply voices (this
  *     machine's, the phone's own, ElevenLabs) and a test of each, with no heading of the optional section repeated;
  *   - Install shows the progress the machine reports; the phone's own voice needs no install and is this device's own choice;
  *   - the footer's primary is Done and its quiet action is Skip: Skip moves on and calls nothing on the machine;
@@ -113,11 +113,11 @@ describe('New machine setup › Voice on this machine', () => {
         await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${name}.png`), fullPage: true });
       };
 
-      it(`a new machine: it says voice mode listens on the machine, and offers the speech, the reply voices and a test (${label})`, async () => {
+      it(`a new machine: it already works with the phone, and offers the speech, the reply voices and a test (${label})`, async () => {
         const { context, tab, logs } = await open();
         try {
           const text = await tab.locator('[data-voice-machine-step]').innerText();
-          expect(text).toContain('Voice mode listens on this machine');
+          expect(text).toContain("It already works with this phone's own voice");
           expect(text).toContain('Install on Studio Mac (699 MB)');
           expect(await tab.locator('.fy-vm-setup-head').count()).toBe(0);
           const labels = await tab.locator('[data-voice-reply-source] [role="radiogroup"] label').allInnerTexts();

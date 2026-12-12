@@ -15,25 +15,25 @@ import {
 const FREE = { turnInFlight: false, backlogged: false } as const;
 
 describe('the slow-link mode', () => {
-  test('saver mode stays on the machine in class A whatever the link class reads (never the phone); otherwise the class decides', () => {
+  test('saver mode is the phone whatever the link class reads; otherwise the class decides', () => {
     let mode: LinkMode = 'saver';
     const withdraw = publishLinkMode({ linkMode: () => mode, subscribe: () => () => undefined });
     try {
-      expect(currentPlace()).toBe('a');
+      expect(currentPlace()).toBe('phone');
       mode = 'normal';
-      expect(['clean', 'a']).toContain(currentPlace());
+      expect(['clean', 'a', 'phone']).toContain(currentPlace());
     } finally {
       withdraw();
     }
   });
 
-  test('the backlog watch forgets what it saw on reset, and a stream already in class A cannot step down further', () => {
+  test('the backlog watch forgets what it saw on reset, and a phone-bound loop cannot step down further', () => {
     const watch = backlogWatch();
     const behind = { sent: BACKLOG_UNITS + 10, scanned: 0, idle: true } as const;
     watch.observe({ nowMs: 0, ...behind });
     watch.reset();
     expect(watch.observe({ nowMs: BACKLOG_FOR_MS, ...behind })).toBe(false);
-    const s = createLinkSwitch('a');
+    const s = createLinkSwitch('phone');
     expect(s.boundary(CLASS_SWITCH_MS, { turnInFlight: false, backlogged: true, reading: 'a' })).toEqual({
       kind: 'stay',
     });
@@ -41,13 +41,13 @@ describe('the slow-link mode', () => {
 });
 
 describe('which stream place a link class buys', () => {
-  test('clean is the clean unit sizes; A and B are the A sizes (B is never a hand-off to the phone)', () => {
+  test('clean is the clean unit sizes, A the A sizes, B has no machine stream', () => {
     expect(placeOf('clean')).toBe('clean');
     expect(placeOf('A')).toBe('a');
-    expect(placeOf('B')).toBe('a');
+    expect(placeOf('B')).toBe('phone');
   });
 
-  test('every stream (voice mode, Talk to test) takes the smallest unit on B', () => {
+  test('a stream with no phone behind it (Talk to test) takes the smallest unit on B', () => {
     expect(testClassOf('clean')).toBe('clean');
     expect(testClassOf('A')).toBe('a');
     expect(testClassOf('B')).toBe('a');
@@ -59,6 +59,8 @@ describe('the class changes only on the timer boundary, and quickly down but slo
     const s = createLinkSwitch('clean');
     expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
     expect(s.place()).toBe('a');
+    expect(s.boundary(CLASS_SWITCH_MS, { reading: 'phone', ...FREE })).toEqual({ kind: 'phone' });
+    expect(s.place()).toBe('phone');
   });
 
   test('a better link must hold for 60 s of boundaries before the stream goes up, and a dip resets the wait', () => {
@@ -84,6 +86,12 @@ describe('the class changes only on the timer boundary, and quickly down but slo
     });
   });
 
+  test('B to A after 60 s reopens the machine stream', () => {
+    const s = createLinkSwitch('phone');
+    expect(s.boundary(0, { reading: 'a', ...FREE }).kind).toBe('stay');
+    expect(s.boundary(REOPEN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'reopen', to: 'a' });
+  });
+
   test('a turn in flight settles first: nothing changes at that boundary, the next one asks again', () => {
     const s = createLinkSwitch('clean');
     expect(s.boundary(0, { reading: 'a', turnInFlight: true, backlogged: false })).toEqual({ kind: 'stay' });
@@ -91,13 +99,13 @@ describe('the class changes only on the timer boundary, and quickly down but slo
     expect(s.boundary(CLASS_SWITCH_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
   });
 
-  test('the backlog steps clean down to A, whatever the reading says, and A stays A (no phone to step to)', () => {
+  test('the backlog steps the class down one: clean to A, A to the phone, whatever the reading says', () => {
     const s = createLinkSwitch('clean');
     expect(s.boundary(0, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({
       kind: 'switch',
       to: 'a',
     });
-    expect(s.boundary(10_000, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({ kind: 'stay' });
+    expect(s.boundary(10_000, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({ kind: 'phone' });
   });
 
   test('a link that reads the same as the stream changes nothing', () => {

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
+import { KeepOnPhoneRow } from './keep-on-phone-row.tsx';
 import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
@@ -251,6 +252,7 @@ function VoiceModePanel({
         speechReady={view.state === 'ready'}
         hear={hear}
       />
+      <KeepOnPhoneRow />
       <PauseRow />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
     </SettingGroup>
@@ -344,6 +346,7 @@ export function VoiceModeSettings({
             {error}
           </p>
         </li>
+        <KeepOnPhoneRow />
         <PauseRow />
         <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
       </SettingGroup>

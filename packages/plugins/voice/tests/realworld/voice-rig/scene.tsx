@@ -35,14 +35,14 @@ export interface RigLog {
   audio: { kind: 'start' | 'stop'; at: number; heardAt?: number; seconds?: number }[];
   /** The phone's transcript polls: when it asked, when it answered, and the rows it was told. */
   polls: { at: number; doneAt: number; rows: number; lines: number; failed?: string }[];
-  /** Panel/store state edges (voice mode has one engine, the machine: a lost stream shows as a reopen, never a hand-off). */
-  store: { at: number; active: boolean; notice: string | null }[];
+  /** Panel/store state edges (a handoff to the phone's own engine shows here). */
+  store: { at: number; active: boolean; engine: string; banner: string | null; notice: string | null }[];
   /** Live lines: handed to the voice, and what became of each. */
   lines: { at: number; id: string; what: string }[];
   closed: { at: number; code: number; reason: string }[];
   /** Link-mode edges the rig's stand-in for Connections' detector published (it starts `normal`). */
   link: { at: number; mode: 'normal' | 'saver'; why: string }[];
-  /** Kept empty: voice mode has no phone engine to hand the loop to (r11 S3). */
+  /** The panel drew the phone's engine (the handoff happened): what it was told. */
   phone: { at: number; banner: string }[];
 }
 
@@ -203,7 +203,7 @@ const seeRoundTrip = (rttMs: number | undefined): void => {
 const store = createVoiceModeStore();
 store.subscribe(() => {
   const state = store.get(FERRET);
-  log.store.push({ at: now(), active: state.active, notice: state.notice });
+  log.store.push({ at: now(), active: state.active, engine: state.engine, banner: state.banner, notice: state.notice });
 });
 
 // The phone's reader of the ferret's reply, as it is today: sample the transcript, say each finished `<voice>` line.
@@ -264,6 +264,11 @@ if (root !== null)
           </div>
         }
         ferretId={FERRET}
+        // The phone's own engine is not run here (it needs the on-device model); the stub only records that the panel LEFT for it.
+        renderPhone={({ banner }) => {
+          if (log.phone.at(-1)?.banner !== banner) log.phone.push({ at: now(), banner });
+          return <div data-fake-phone-engine="">{banner}</div>;
+        }}
         store={store}
         turn={{ state: 'your-turn', live: true }}
       />

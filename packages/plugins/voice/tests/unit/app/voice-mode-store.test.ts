@@ -8,7 +8,9 @@ describe('which ferrets are in voice mode', () => {
     const store = createVoiceModeStore();
     expect(store.get('f1')).toEqual({
       active: false,
+      engine: 'machine',
       machine: '',
+      banner: null,
       notice: null,
       session: '',
       muted: false,
@@ -18,7 +20,9 @@ describe('which ferrets are in voice mode', () => {
     store.start('f1', 'desk');
     expect(store.get('f1')).toEqual({
       active: true,
+      engine: 'machine',
       machine: 'desk',
+      banner: null,
       notice: null,
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
       muted: false,
@@ -34,7 +38,9 @@ describe('which ferrets are in voice mode', () => {
     store.end('f1', 'Lost desk.');
     expect(store.get('f1')).toEqual({
       active: false,
+      engine: 'machine',
       machine: 'desk',
+      banner: null,
       notice: 'Lost desk.',
       session: '',
       muted: false,
@@ -89,7 +95,9 @@ describe('V1: a voice-mode session', () => {
     });
     store.start('f1', 'desk');
     expect(store.get('f1').session).toBe('vm-session-1');
-    // Nothing that happens inside the session renames it: not a re-render, not a reopened stream.
+    // Nothing that happens inside the session renames it: not a re-render, not the fall back to the phone.
+    expect(store.get('f1').session).toBe('vm-session-1');
+    store.fallBack('f1', 'Lost desk.');
     expect(store.get('f1').session).toBe('vm-session-1');
     store.end('f1');
     expect(store.get('f1').session).toBe('');
@@ -117,35 +125,82 @@ describe('V1: a voice-mode session', () => {
   });
 });
 
-describe('voice mode has one engine: the machine', () => {
-  test('the store has no phone engine to hand the loop to', () => {
+describe('the phone engine, the fallback', () => {
+  test('starting on the phone names why, and a start on the machine has no banner', () => {
     const store = createVoiceModeStore();
+    store.start('f1', 'desk', 'You chose to keep audio on this phone.');
+    expect(store.get('f1')).toEqual({
+      active: true,
+      engine: 'phone',
+      machine: 'desk',
+      banner: 'You chose to keep audio on this phone.',
+      notice: null,
+      session: expect.stringMatching(/^vm-/u),
+      muted: false,
+      status: STARTING,
+      replyMuted: false,
+    });
+    store.end('f1');
     store.start('f1', 'desk');
-    expect(Object.keys(store.get('f1')).sort()).toEqual(
-      ['active', 'machine', 'muted', 'notice', 'replyMuted', 'session', 'status'].sort(),
-    );
-    expect('fallBack' in store).toBe(false);
-    expect('reopen' in store).toBe(false);
+    expect(store.get('f1').banner).toBeNull();
   });
 
-  test('a notice can carry Retry (the machine could not be reached) and the next start clears it', () => {
+  test('a lost machine hands a running voice mode to the phone with the reason, once', () => {
     const store = createVoiceModeStore();
+    let woken = 0;
+    store.subscribe(() => {
+      woken += 1;
+    });
     store.start('f1', 'desk');
-    store.end('f1', 'Your machine cannot be reached.', undefined, true);
-    expect(store.get('f1')).toMatchObject({ active: false, notice: 'Your machine cannot be reached.', retry: true });
-    store.end('f1', 'No retry here.');
-    expect(store.get('f1').retry).toBeUndefined();
-    store.start('f1', 'desk');
-    expect(store.get('f1').retry).toBeUndefined();
+    store.fallBack('f1', 'Lost desk.');
+    expect(store.get('f1')).toEqual({
+      active: true,
+      engine: 'phone',
+      machine: 'desk',
+      banner: 'Lost desk.',
+      notice: null,
+      session: expect.stringMatching(/^vm-/u),
+      muted: false,
+      status: STARTING,
+      replyMuted: false,
+    });
+    store.fallBack('f1', 'Another reason.'); // already on the phone: the first reason stands
+    expect(store.get('f1').banner).toBe('Lost desk.');
+    expect(woken).toBe(2);
   });
 
-  test('ending a voice mode that is on leaves its sentence and forgets the rest', () => {
+  test('V-2: a loop that left for the phone because of the LINK may come back, keeping its session and Mute; any other may not', () => {
     const store = createVoiceModeStore();
     store.start('f1', 'desk');
+    store.setMuted('f1', true);
+    const session = store.get('f1').session;
+    store.reopen('f1'); // on the machine already: nothing to do
+    expect(store.get('f1').engine).toBe('machine');
+    store.fallBack('f1', 'Slow link.', true);
+    expect(store.get('f1')).toMatchObject({ engine: 'phone', viaLink: true, banner: 'Slow link.' });
+    store.reopen('f1');
+    expect(store.get('f1')).toMatchObject({ active: true, engine: 'machine', banner: null, session, muted: true });
+    expect(store.get('f1').viaLink).toBeUndefined();
+    // A phone that was chosen, or a machine that was lost, stays: there is no link to wait for.
+    store.fallBack('f1', 'Lost desk.');
+    store.reopen('f1');
+    expect(store.get('f1').engine).toBe('phone');
+    store.end('f1');
+    store.reopen('f1');
+    expect(store.get('f1').active).toBe(false);
+  });
+
+  test('a ferret that is not in voice mode has nothing to fall back from, and ending clears the banner', () => {
+    const store = createVoiceModeStore();
+    store.fallBack('f1', 'Lost desk.');
+    expect(store.get('f1').active).toBe(false);
+    store.start('f1', 'desk', 'why');
     store.end('f1', 'The microphone could not be opened.');
     expect(store.get('f1')).toEqual({
       active: false,
+      engine: 'machine',
       machine: 'desk',
+      banner: null,
       notice: 'The microphone could not be opened.',
       session: '',
       muted: false,
@@ -154,13 +209,15 @@ describe('voice mode has one engine: the machine', () => {
     });
   });
 
-  test("Mute is the person's and is kept for the whole voice mode (a reopened stream reads it); a new voice mode starts unmuted", () => {
+  test("Mute is the person's and is kept across a handoff to the phone; a new voice mode starts unmuted", () => {
     const store = createVoiceModeStore();
     store.setMuted('f1', true);
     expect(store.get('f1').muted).toBe(false); // not on: nothing to mute
     store.start('f1', 'desk');
     store.setMuted('f1', true);
     expect(store.get('f1').muted).toBe(true);
+    store.fallBack('f1', 'why');
+    expect(store.get('f1')).toMatchObject({ engine: 'phone', muted: true });
     let woken = 0;
     store.subscribe(() => {
       woken += 1;

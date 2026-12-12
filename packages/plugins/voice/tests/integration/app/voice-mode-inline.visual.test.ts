@@ -75,7 +75,6 @@ interface Fake {
   loudUnits: number;
   loudWhileMuted: number;
   reads: number;
-  installs: number;
   lines: string[];
   hushes: number;
   cuts: ({ id: number; samples: number } | null)[];
@@ -406,17 +405,16 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
-      it(`Talk on a machine without speech STARTS THE INSTALL, shows its progress above the composer, and never starts this phone's own speech (${viewport.name}, ${theme})`, async () => {
+      it(`a machine without speech leaves the composer and offers to install it (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('notinstalled');
         try {
           await tab.locator('[data-voice-mode-start]').click();
           const notice = tab.locator('[data-voice-mode-notice]');
           await notice.waitFor({ state: 'visible' });
-          expect(await notice.innerText()).toContain('Installing speech on Studio Mac');
-          expect(await notice.innerText()).toContain('699 MB');
-          await tab.locator('[data-voice-install-progress]').waitFor({ state: 'visible' });
-          expect((await fakeOf(tab)).installs).toBe(1);
-          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
+          expect(await notice.innerText()).toContain('Studio Mac has no speech installed');
+          const install = tab.locator('[data-voice-install]');
+          expect(await install.innerText()).toContain('Install speech (699 MB) on Studio Mac');
+          expect((await install.boundingBox())?.height).toBeGreaterThanOrEqual(44);
           expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(true);
           expect((await fakeOf(tab)).starts).toEqual([]);
           expect(await overflow(tab)).toBeLessThanOrEqual(0);
@@ -425,25 +423,31 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
-      it(`a machine lost mid-chat is reopened under the same session: "Reconnecting…", then listening again, with no phone engine and no line above the composer (${viewport.name}, ${theme})`, async () => {
+      it(`a machine lost mid-chat hands over to the phone's engine, says why in one line, and the controls and the loop carry on (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('lost');
         try {
           await tab.locator('[data-voice-mode-start]').click();
-          await tab.waitForFunction(
-            () => (window as unknown as { __fake: Fake }).__fake.starts.length === 2,
-            undefined,
-            {
-              timeout: 15_000,
-            },
-          );
-          const starts = (await fakeOf(tab)).starts.map(frame => JSON.parse(frame) as { session: string });
-          expect(starts[1]?.session).toBe(starts[0]?.session);
-          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
+          const banner = tab.locator('[data-voice-mode-banner]');
+          await banner.waitFor({ state: 'visible' });
+          expect(await banner.innerText()).toContain('Lost Studio Mac');
+          expect(await banner.innerText()).toContain("this phone's own speech");
           expect(await tab.locator('[data-voice-mode-notice]').count()).toBe(0);
           expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(true);
+          expect((await fakeOf(tab)).micStopped).toBe(1);
           expect(await tab.locator('[data-voice-mode-controls]').isVisible()).toBe(true);
           expect(await tab.locator('[data-voice-mode-start]').getAttribute('aria-label')).toBe('Stop voice mode');
           await fits(tab);
+          await shot(tab, 'phone');
+          await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.sent.length > 0, undefined, {
+            timeout: 15_000,
+          });
+          // The phone asks the machine to tell the ferret ONCE; what it sent to the ferret is the utterance alone.
+          expect((await fakeOf(tab)).sent).toEqual(['(voice) Please check the build']);
+          expect((await fakeOf(tab)).entries).toEqual([
+            { ferretId: 'ferret-1', session: expect.stringMatching(/^vm-/u) },
+          ]);
           await tab.locator('[data-voice-mode-start]').click();
           await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });
           expect(await tab.getByLabel('Message').inputValue()).toBe('half a thought');
@@ -452,40 +456,35 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
-      it(`a machine that cannot be reached says so with Retry, starts nothing on the phone (${viewport.name}, ${theme})`, async () => {
+      it(`a machine that cannot be reached starts voice mode on the phone with a banner (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('unreachable');
         try {
           await tab.locator('[data-voice-mode-start]').click();
-          const notice = tab.locator('[data-voice-mode-notice]');
-          await notice.waitFor({ state: 'visible' });
-          expect(await notice.innerText()).toContain('cannot be reached');
-          const retry = tab.locator('[data-voice-mode-retry]');
-          await retry.waitFor({ state: 'visible' });
-          expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(35.5);
-          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
+          await tab.locator('[data-voice-mode-banner]').waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-banner]').innerText()).toContain('cannot be reached');
           expect((await fakeOf(tab)).starts).toEqual([]);
           await fits(tab);
-          await shot(tab, 'unreachable');
+          await shot(tab, 'phone-unreachable');
         } finally {
           await context.close();
         }
       });
 
-      it(`a slow link stays on the machine: its stream opens in the smallest class, with no phone line (${viewport.name}, ${theme})`, async () => {
+      it(`a slow link starts voice mode on the phone with its banner, and the speech-engine probe and the stream are never made (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('slow');
         try {
           await tab.locator('[data-voice-mode-start]').click();
-          await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
-          await tab.waitForFunction(
-            () => (window as unknown as { __fake: Fake }).__fake.starts.length === 1,
-            undefined,
-            {
-              timeout: 15_000,
-            },
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
+          await tab.locator('[data-voice-mode-banner]').waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-banner]').innerText()).toContain(
+            "Slow connection: using this phone's speech",
           );
           const fake = await fakeOf(tab);
-          expect(JSON.parse(fake.starts[0] as string)).toMatchObject({ class: 'a', purpose: 'chat' });
-          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
+          expect(fake.starts).toEqual([]);
+          expect(fake.reads).toBe(0);
           await fits(tab);
         } finally {
           await context.close();
@@ -670,6 +669,65 @@ describe('Voice mode inline: no overlay', () => {
             await context.close();
           }
         });
+
+      it(`the two big banners are ONE small dismissible line with an (i): one line clear of the controls; \u00d7 hides it; a reload keeps the disclosure dismissed for the same engine and shows it again for a new one (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('slow');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          const line = tab.locator('[data-voice-mode-line]');
+          await line.waitFor({ state: 'visible' });
+          await shot(tab, 'notice-line');
+          // ONE line of a few words (not two stacked sentences): one 36 px row, the full sentences folded behind the (i).
+          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(1);
+          expect(await tab.locator('[data-voice-mode-note]').isVisible()).toBe(false);
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Browser speech · slow link');
+          const box = await line.boundingBox();
+          expect(box?.height ?? 99).toBeLessThanOrEqual(40);
+          // No overlap with the composer or its controls, and inside the screen.
+          const composer = await tab.locator('[data-fake-composer]').boundingBox();
+          expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual((composer?.y ?? 0) + 0.5);
+          expect((box?.x ?? -1) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
+          expect(await overflow(tab)).toBeLessThanOrEqual(0);
+          // The (i) opens the reason AND the vendor disclosure in full, and closes again.
+          await tab.locator('[data-voice-mode-line-info]').click();
+          const note = tab.locator('[data-voice-mode-note]');
+          await note.waitFor({ state: 'visible' });
+          expect(await note.innerText()).toContain("Slow connection: using this phone's speech");
+          expect(await note.innerText()).toContain('sends what you say to its vendor');
+          await shot(tab, 'notice-open');
+          await tab.locator('[data-voice-mode-line-info]').click();
+          await note.waitFor({ state: 'hidden' });
+          // × hides the line, and the controls and the composer are still there.
+          await tab.locator('[data-voice-mode-line-dismiss]').click();
+          await line.waitFor({ state: 'detached' });
+          expect(await tab.locator('[data-voice-mode-controls]').isVisible()).toBe(true);
+          await shot(tab, 'notice-dismissed');
+          // A reload, same engine: the reason alone (the slow link is for the visit), the disclosure stays dismissed.
+          await tab.reload();
+          await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Phone speech · slow link');
+          // The disclosure is still one tap away on the (i).
+          await tab.locator('[data-voice-mode-line-info]').click();
+          expect(await tab.locator('[data-voice-mode-note]').innerText()).toContain('sends what you say to its vendor');
+          // A new engine (an on-device one) says nothing of a vendor, and forgets the dismissal ...
+          await tab.goto(
+            `${new URL(tab.url()).origin}/?theme=${theme}&talk=slow&phone=${viewport.phone ? 1 : 0}&engine=ondevice`,
+          );
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Phone speech · slow link');
+          expect(await tab.locator('[data-voice-mode-browser-note]').count()).toBe(0);
+          // ... so the browser's speech shows the disclosure again when it comes back.
+          await tab.goto(`${new URL(tab.url()).origin}/?theme=${theme}&talk=slow&phone=${viewport.phone ? 1 : 0}`);
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Browser speech · slow link');
+        } finally {
+          await context.close();
+        }
+      });
     }
   }
 });

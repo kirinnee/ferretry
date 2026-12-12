@@ -94,7 +94,7 @@ describe('the machine voice step', () => {
     });
   });
 
-  it('says voice mode listens on the machine, and offers the install, the reply voices and no heading of the older section', async () => {
+  it('says it already works with the phone, and offers the install, the reply voices and no heading of the older section', async () => {
     const { h } = await view('not_installed');
     const text = mounted?.container.textContent ?? '';
     expect(text).toContain(MACHINE_VOICE_LINE);

@@ -3,7 +3,7 @@
  * the reply voice live on the machine, while the first-run "Voice" step configures this browser once).
  *
  * B5-23 and B5-26 (owner: "can the voice mode be setup too?", "make sure its at least default and setup on onboarding a new
- * machine!"). Voice mode listens on the MACHINE only (r11 S3), and Talk starts the speech install itself the first time; this step is where the person does it ahead of time and makes it better:
+ * machine!"). Talk already works with nothing set up, on this phone's own voice; this step is where the person makes it better:
  *
  *   - the speech engine on the machine: pick, install, and watch the download's progress;
  *   - the reply voice: this machine's (Kokoro, installed here with progress), the phone's own voice, or ElevenLabs;
@@ -21,9 +21,9 @@ import { VoiceModeSetup } from './voice-mode-setup.tsx';
 import { useStepReady } from './use-step-ready.ts';
 import './voice-step.css';
 
-/** What the step says first: voice mode listens on this machine, and this is how to set it up ahead of time. */
+/** What the step says first: it already works, and this is how to make it better. */
 export const MACHINE_VOICE_LINE =
-  'Talk to a ferret out loud. Voice mode listens on this machine: install its speech here, or Talk will start the install the first time. Pick a reply voice too, or skip.';
+  "Talk to a ferret out loud. It already works with this phone's own voice. Set up a better one here, or skip.";
 
 type SetupProps = ComponentProps<typeof VoiceModeSetup>;
 
