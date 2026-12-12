@@ -60,14 +60,16 @@ describe('the voice routes', () => {
     expect((await host.request('POST', '/v1/speedups/openai/test', { as: owner() })).status).toBe(404);
   });
 
-  test('the three of today’s routes keep today’s paths, and the machine engine and the reply voice add three each, ElevenLabs two more, a phone’s own voice mode one (the entry), and kept words two (V-0 declares them; they answer 501 until V-5)', () => {
+  test('the three of today’s routes keep today’s paths, and the machine engine and the reply voice add four each (Cancel stops an install), ElevenLabs two more, a phone’s own voice mode one (the entry), and kept words two (V-0 declares them; they answer 501 until V-5)', () => {
     expect(manifest.actions.routes.map(route => route.key)).toEqual([
       'POST /v1/stt/enhance',
       'GET /v1/voice/engine',
       'POST /v1/voice/engine/install',
+      'POST /v1/voice/engine/cancel',
       'DELETE /v1/voice/engine',
       'GET /v1/voice/reply-voice',
       'POST /v1/voice/reply-voice/install',
+      'POST /v1/voice/reply-voice/cancel',
       'DELETE /v1/voice/reply-voice',
       'GET /v1/voice/reply-voice/elevenlabs',
       'GET /v1/voice/reply-voice/elevenlabs/voices',

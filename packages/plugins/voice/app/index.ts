@@ -7,7 +7,7 @@ import { speedupKeyPanel } from './features/speedups/key-row.tsx';
 
 /**
  * Voice's app half (§2.3): the Audio settings tabs (Dictation, Read aloud, Voice mode, Voice clean-up) and the Speed-up keys tabs, the composer's dictation control, "Read aloud" in an
- * assistant message's footer, "Read replies aloud" above the composer, and the first run's two client steps: Voice ("How should this device hear you?", the engine cards) and Speed-ups
+ * assistant message's footer, "Read replies aloud" above the composer, the machine's own Voice step in New machine setup (speech, reply voice, a test of each), and the first run's two client steps: Voice ("How should this device hear you?", the engine cards) and Speed-ups
  * (the device-held keys, only after a local engine was picked), each drawn only for its own step.
  */
 export default implementApp(manifest, {
@@ -25,6 +25,7 @@ export default implementApp(manifest, {
       VoiceModeButtonPanel,
       VoiceModePanel,
       VoiceStepPanel,
+      MachineVoiceStepPanel,
       SpeedupsStepPanel,
     } = voiceSurfaces(client, {
       loadSpeechAssets: async () => (await import('./speech-assets.ts')).speechAssets,
@@ -49,6 +50,7 @@ export default implementApp(manifest, {
         'speedup-key': speedupKeyPanel(client),
         'onboarding-speedups': forSubject('voice.speedups', SpeedupsStepPanel),
         'onboarding-voice': forSubject('voice.voice', VoiceStepPanel),
+        'onboarding-machine-voice': forSubject('voice.machine', MachineVoiceStepPanel),
       },
     };
   },

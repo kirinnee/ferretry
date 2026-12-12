@@ -56,6 +56,8 @@ export interface ReplyVoiceApi {
   view(): Promise<ReplyVoiceView>;
   /** Starts the download in the background and answers at once; poll {@link view}. Idempotent while installing. */
   install(): Promise<ReplyVoiceView>;
+  /** Stops the running install (the person's Cancel) and answers once it has ended; what it saved is deleted and a working voice is kept. */
+  cancelInstall(): Promise<ReplyVoiceView>;
   /** Unloads, then deletes the downloaded files. */
   remove(): Promise<ReplyVoiceView>;
   /** Loads the voice into memory now, so the first line a person hears is not what pays for the load. */

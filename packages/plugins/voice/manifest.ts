@@ -70,6 +70,15 @@ export default definePlugin({
   onboarding: [
     { id: 'voice', title: 'Voice', order: 3, side: 'client', stepHost: true, asked: false },
     { id: 'speedups', title: 'Speed-ups', order: 4, side: 'client', stepHost: true, asked: false },
+    // New machine setup, this MACHINE's half (B5-23, B5-26): its speech engine and reply voice, a test of each, optional and skippable.
+    {
+      id: 'machine',
+      title: 'Voice on this machine',
+      order: 70,
+      side: 'daemon',
+      group: 'Voice',
+      stepHost: true,
+    },
   ],
 
   // What a ferret is told about voice mode (`instructions/voice.md`): Voice's own words, so with Voice off a ferret is told

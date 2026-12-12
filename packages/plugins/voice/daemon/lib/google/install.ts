@@ -17,6 +17,7 @@ export async function installLibrary(
   files: EngineFilesPort,
   onBytes: (received: number) => void,
   library: GoogleLibrary,
+  signal?: AbortSignal,
 ): Promise<void> {
   if ((await files.size(library)) === library.bytes) {
     onBytes(library.bytes);
@@ -32,6 +33,7 @@ export async function installLibrary(
       sha256: library.wheel.sha256,
     },
     onBytes,
+    signal,
   );
   let bytes: Uint8Array | undefined;
   try {

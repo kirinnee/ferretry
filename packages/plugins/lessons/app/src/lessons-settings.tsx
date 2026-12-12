@@ -95,31 +95,36 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
             </>
           }
           control={labelId => (
-            <button
+            <Button
               type="button"
               role="switch"
               aria-checked={on}
               aria-labelledby={labelId}
-              disabled={config === null || saving}
+              busy={saving}
+              disabled={config === null}
               onClick={() => void toggleDefault(!on)}
               className={cn(
-                'flex min-h-[44px] shrink-0 items-center gap-2 rounded-control border px-3 text-ui font-semibold disabled:opacity-60',
-                on ? 'border-accent bg-accent-soft text-accent' : 'border-border bg-surface-2 text-muted',
+                'flex min-h-[44px] min-w-[88px] shrink-0 items-center justify-center gap-2 rounded-control border px-3 text-ui font-semibold disabled:opacity-60',
+                // Important (!): .kt-btn loads after Tailwind and would otherwise paint On and Off the same.
+                on ? '!border-accent !bg-accent-soft !text-accent' : '!border-border !bg-surface-2 !text-muted',
               )}
             >
-              <span
-                aria-hidden="true"
-                className={cn('relative h-5 w-9 rounded-full transition-colors', on ? 'bg-accent' : 'bg-surface-3')}
-              >
+              {/* While the machine saves, the spinner (the button's own mark) stands where the switch was. */}
+              {saving ? null : (
                 <span
-                  className={cn(
-                    'absolute top-0.5 h-4 w-4 rounded-full bg-surface shadow transition-[left]',
-                    on ? 'left-[18px]' : 'left-0.5',
-                  )}
-                />
-              </span>
+                  aria-hidden="true"
+                  className={cn('relative h-5 w-9 rounded-full transition-colors', on ? 'bg-accent' : 'bg-surface-3')}
+                >
+                  <span
+                    className={cn(
+                      'absolute top-0.5 h-4 w-4 rounded-full bg-surface shadow transition-[left]',
+                      on ? 'left-[18px]' : 'left-0.5',
+                    )}
+                  />
+                </span>
+              )}
               {config === null ? '…' : on ? 'On' : 'Off'}
-            </button>
+            </Button>
           )}
         >
           {held.length === 0 && error === null ? null : (
@@ -178,6 +183,10 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
                     <Button
                       size="sm"
                       className="min-h-[44px] w-[70px] justify-center"
+                      // While it saves only the spinner shows (an empty busy label), so the button keeps its 70px and the row its line.
+                      aria-label={entry.passive ? 'Turn off' : 'Turn on'}
+                      busy={switching === entry.ferretId}
+                      busyLabel=""
                       disabled={switching !== null}
                       onClick={() => void toggleFerret(entry.ferretId, !entry.passive)}
                     >

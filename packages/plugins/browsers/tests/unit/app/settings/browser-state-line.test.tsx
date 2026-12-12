@@ -29,7 +29,7 @@ it('Refresh spins while the state is being read, and is a plain button again onc
   const refresh = () =>
     must(view?.container.querySelector<HTMLButtonElement>('[data-browser-state-refresh]'), 'the Refresh button');
   expect(refresh().getAttribute('aria-busy')).toBe('true');
-  expect(refresh().disabled).toBe(true);
+  expect(refresh().getAttribute('aria-disabled')).toBe('true');
   expect(refresh().querySelector('.kt-btn__lead')).not.toBeNull();
   expect(releases).toHaveLength(1);
   await interact(async () => releases[0]?.());

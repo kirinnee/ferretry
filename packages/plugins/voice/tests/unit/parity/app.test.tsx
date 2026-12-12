@@ -130,6 +130,7 @@ describe('the Voice app half', () => {
       'speedup-key',
       'onboarding-speedups',
       'onboarding-voice',
+      'onboarding-machine-voice',
     ]);
   });
 
