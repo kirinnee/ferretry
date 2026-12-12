@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { drawerState } from '../../../src/shell/drawer-state.ts';
 import { useAppHook } from '../../../src/shell/app-hooks.ts';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useViewPlace } from '../../../src/shell/view-place.tsx';
@@ -744,11 +745,39 @@ describe('a screen the side column holds', () => {
   };
   const drawn = (word: string): number => text().split(word).length - 1;
 
-  test('ferrets list: on the page that IS the held screen the drawer still holds it, as on every other page (the Fold bug: a bare wide drawer)', async () => {
+  test('ferrets list: on the page that IS the held screen the wide drawer holds it ALONE and the page points at it (one list)', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage: holdingInbox() });
     view = app.view;
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
-    expect(drawn('inbox page')).toBe(2);
+    expect(drawn('inbox page')).toBe(1);
+    expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
+    expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain(
+      'Your ferrets are in the side bar',
+    );
+  });
+
+  test('ferrets list: a collapsed rail draws no list, so the page keeps its own copy', async () => {
+    const storage = holdingInbox();
+    drawerState.setCollapsed(true);
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage });
+    view = app.view;
+    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+    expect(drawn('inbox page')).toBe(1);
+    expect(text()).not.toContain('Your ferrets are in the side bar');
+    drawerState.forget();
+  });
+
+  test('ferrets list: on a phone the page keeps its own copy (the overlay covers it)', async () => {
+    const app = await bootApp({
+      surfaces: [inbox],
+      machines: ['d1'],
+      path: '/d/d1/inbox',
+      storage: holdingInbox(),
+      viewport: 'phone',
+    });
+    view = app.view;
+    expect(drawn('inbox page')).toBe(1);
+    expect(text()).not.toContain('Your ferrets are in the side bar');
   });
 
   test('ferrets list: on any other page the column still holds it', async () => {
