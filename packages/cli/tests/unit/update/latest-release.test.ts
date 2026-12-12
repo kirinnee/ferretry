@@ -75,3 +75,42 @@ describe('GitHubLatestRelease', () => {
     });
   });
 });
+
+describe('GitHubLatestRelease — a test build follows its own pre-releases', () => {
+  const entry = (tag: string, prerelease: boolean) => ({
+    tag_name: tag,
+    html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+    draft: false,
+    prerelease,
+  });
+  const list = [entry('v4.296.2', false), entry('v5.0.0-rc.2', true), entry('v5.0.0-rc.1', true)];
+
+  it('reads the release list, not `latest`, so v4 is never offered to an rc', async () => {
+    const seen: string[] = [];
+    const answer = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => Response.json(list), seen),
+    }).latest('5.0.0-rc.1');
+    should(answer).deepEqual({
+      kind: 'found',
+      release: { version: '5.0.0-rc.2', url: 'https://github.com/kirinnee/ferretry/releases/tag/v5.0.0-rc.2' },
+    });
+    should(seen).deepEqual(['https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10']);
+  });
+
+  it('keeps reading `latest` for a stable build, or when the running version is not given', async () => {
+    for (const current of ['4.296.1', undefined]) {
+      const seen: string[] = [];
+      await new GitHubLatestRelease('ferretry', { fetcher: answering(() => Response.json(release), seen) }).latest(
+        current,
+      );
+      should(seen).deepEqual(['https://api.github.com/repos/kirinnee/ferretry/releases/latest']);
+    }
+  });
+
+  it('says so when the list names nothing of the rc major', async () => {
+    const answer = await new GitHubLatestRelease('ferretry', {
+      fetcher: answering(() => Response.json([list[0]])),
+    }).latest('5.0.0-rc.1');
+    should(answer).deepEqual({ kind: 'failed', reason: 'GitHub named no published release' });
+  });
+});

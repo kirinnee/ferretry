@@ -4,7 +4,8 @@
  * can never disagree about what a machine is. Reading a fact is an adapter's job.
  */
 import { z } from 'zod';
-import { releaseFlakeReference, releaseTapName } from './release.ts';
+import { releaseDownloadBase, releaseFlakeReference, releaseTapName } from './release.ts';
+import { isPrereleaseVersion } from './version.ts';
 
 export const SystemPackageManagerSchema = z.enum(['apt', 'dnf', 'yum']);
 export type SystemPackageManager = z.infer<typeof SystemPackageManagerSchema>;
@@ -259,6 +260,29 @@ export interface UpdatePlanContext {
   readonly product: string;
   /** The client binary name (`fy`): it is what a person types. */
   readonly clientName: string;
+  /**
+   * The release the update would install, when it is known. A pre-release (`5.0.0-rc.2`) is published UNSIGNED, so
+   * a standalone self-update — which refuses what no trusted key signed — can never install it; the plan then says
+   * "run the installer" instead of promising a one-click update that would be refused.
+   */
+  readonly target?: string | undefined;
+}
+
+/**
+ * What a standalone install does about a pre-release it cannot verify: the installer, pinned to that tag, which
+ * checks the archive's checksum and leaves the choice to run it with the person.
+ */
+function unsignedStandaloneUpdate(target: string): Extract<UpdatePlan, { kind: 'manual' }> {
+  return {
+    kind: 'manual',
+    explanation: `${target} is a test build, and test builds are not signed, so this daemon will not update itself to one. Updates stay off for test builds; run the installer to move to it yourself.`,
+    steps: [
+      {
+        command: `curl -fsSL ${releaseDownloadBase(target)}/install.sh | VERSION=v${target} bash`,
+        note: 'checks the download against its checksum list only; no signature exists for a test build',
+      },
+    ],
+  };
 }
 
 /**
@@ -314,6 +338,9 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
         ],
       };
     case 'standalone':
+      if (context.target !== undefined && isPrereleaseVersion(context.target)) {
+        return unsignedStandaloneUpdate(context.target);
+      }
       return {
         kind: 'self',
         steps: [

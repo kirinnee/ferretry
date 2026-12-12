@@ -624,3 +624,34 @@ describe('the preview channel (a pre-release build follows pre-releases)', () =>
     ).be.undefined();
   });
 });
+
+describe('a test build is unsigned, so a standalone install is never promised a one-click update to one', () => {
+  const standalone: InstallMethod = { kind: 'standalone', directory: '/opt/fy' };
+  const context = { product: 'ferretry', clientName: 'fy' };
+
+  it('turns a standalone update to a pre-release into the pinned installer, saying updates are off', () => {
+    const result = planUpdate(standalone, { ...context, target: '5.0.0-rc.2' });
+    should(result.kind).equal('manual');
+    should(result)
+      .have.property('explanation')
+      .match(/not signed/u)
+      .and.match(/Updates stay off/u);
+    should(result)
+      .have.property('steps')
+      .deepEqual([
+        {
+          command:
+            'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.0-rc.2/install.sh | VERSION=v5.0.0-rc.2 bash',
+          note: 'checks the download against its checksum list only; no signature exists for a test build',
+        },
+      ]);
+  });
+
+  it('keeps the self-update for a signed final release, an unknown target, and every other method', () => {
+    should(planUpdate(standalone, { ...context, target: '5.0.0' }).kind).equal('self');
+    should(planUpdate(standalone, context).kind).equal('self');
+    should(planUpdate({ kind: 'nix-profile', element: 'ferretry' }, { ...context, target: '5.0.0-rc.2' }).kind).equal(
+      'self',
+    );
+  });
+});
