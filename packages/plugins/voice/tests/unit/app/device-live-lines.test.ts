@@ -9,7 +9,7 @@ import { createReader } from '../../../contract/index.ts';
  * with the machine voice's queue policy, and tells whoever handed the line over what became of it.
  */
 
-function fake(options: { supported?: boolean; failSync?: boolean } = {}) {
+function fake(options: { supported?: boolean; failSync?: boolean; throwSpeak?: boolean; throwStop?: boolean } = {}) {
   const spoken: string[] = [];
   const requests: SpeakRequest[] = [];
   let stops = 0;
@@ -20,12 +20,14 @@ function fake(options: { supported?: boolean; failSync?: boolean } = {}) {
     speaker: {
       supported: options.supported ?? true,
       speak: (request, onEvent) => {
+        if (options.throwSpeak === true) throw new Error('the browser refused');
         spoken.push(request.segments.join(' '));
         requests.push(request);
         listener = onEvent;
         if (options.failSync === true) onEvent({ type: 'error', reason: 'failed' });
       },
       stop: () => {
+        if (options.throwStop === true) throw new Error('already quiet');
         stops += 1;
         listener = null;
       },
@@ -97,6 +99,23 @@ describe('the phone voice says a line the moment it is handed over', () => {
     f.say('a#0', 'One.', 'first');
     expect(f.outcomes.get('a#0')).toBe('failed');
     expect(f.active.at(-1)).toBe(false);
+  });
+
+  test('a voice that throws on speak fails that line and goes on to the next', () => {
+    const f = fake({ throwSpeak: true });
+    f.say('a#0', 'One.', 'first');
+    f.say('b#0', 'Two.');
+    expect(f.outcomes.get('a#0')).toBe('failed');
+    expect(f.outcomes.get('b#0')).toBe('failed');
+    expect(f.active.at(-1)).toBe(false);
+  });
+
+  test('a voice that throws on stop still tells every line what became of it', () => {
+    const f = fake({ throwStop: true });
+    f.say('a#0', 'One.', 'first');
+    f.lines.quiet();
+    expect(f.outcomes.get('a#0')).toBe('hushed');
+    expect(f.active).toEqual([true, false]);
   });
 });
 
