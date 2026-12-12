@@ -213,6 +213,8 @@ export interface FerretsPorts {
    * always binds it, and with no provider it answers a refusal, so a runtime-named start never launches signed out.
    */
   runtimeStart?(runtime: string, harness?: string, mode?: 'auto' | 'interactive'): Promise<RuntimeStartResolution>;
+  /** Why a start naming this model on this runtime is refused (the runtime does not serve it), or `undefined`. Unbound in a unit fixture. */
+  modelRefusal?(runtime: string | undefined, model: string | undefined): Promise<string | undefined>;
   /**
    * The machine's default runtime, or `undefined` when it has none (Runtimes' `runtime.start`, `defaultRuntime`). A start
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
@@ -1141,6 +1143,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       launchMode(request.options?.mode),
     );
     if (!resolved.ok) return resolved;
+    const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
+    if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
     const login = resolved.value?.login ?? request.login;
     const harnessKey = resolved.value?.harness ?? request.harness ?? defaultHarnessKey(this.ports.harnessKeys());
