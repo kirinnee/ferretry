@@ -1,8 +1,10 @@
-import { MAX_PROJECT_REPOS, type ProjectRepo } from '../../../contract/index.ts';
+import { resolve } from 'node:path';
+import { MAX_PROJECT_REPOS, type ProjectRepo, type RepoTruncation } from '../../../contract/index.ts';
 import { belowHome, isAtOrUnder } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
-import type { FolderBrowser, FolderVerdict } from '../folders/port.ts';
-import { describeRemote, remoteUrlOfConfig } from './remote.ts';
+import type { FolderBrowser, FolderVerdict, HeldFolder } from '../folders/port.ts';
+import { describeRemoteVia, remoteUrlOfConfig } from './remote.ts';
+import { type HostOf, onceEach } from './ssh-alias.ts';
 
 /** How far below the project folder a repository is looked for: a repository at most this many names down (the folder itself is 0). */
 const MAX_SCAN_DEPTH = 5;
@@ -12,6 +14,8 @@ export const MAX_SCAN_FOLDERS = 4000;
 const READ_LIMIT = 2000;
 /** The most of a `.git/config` that is read. */
 const CONFIG_READ_LIMIT = 64 * 1024;
+/** The most of a work tree's `.git` file (one `gitdir: <path>` line) that is read. */
+const GITFILE_READ_LIMIT = 4 * 1024;
 
 /** Folders never entered: a dependency tree holds repositories that are not the owner's. */
 const SKIPPED = new Set(['node_modules']);
@@ -27,27 +31,57 @@ export interface ScanDeps {
    * outside the home. Without one, a project folder anywhere is scanned (an owner-side caller that is already ungoverned).
    */
   readonly outsideHome?: () => Promise<void>;
+  /**
+   * Where an SSH host nickname (`github-atomi` in `git@github-atomi:Org/repo.git`) really goes. Asked once per distinct
+   * nickname per scan. Without one, a remote reads by the host as written, so a nickname is not recognised as GitHub.
+   */
+  readonly hostOf?: HostOf;
 }
 
 export interface ScanResult {
+  /** One entry per REPOSITORY (checkouts of one repository grouped; `path` is the first), sorted by path. */
   readonly repos: readonly Omit<ProjectRepo, 'account'>[];
+  /** Every checkout the scan found, as a path relative to the project folder, sorted: a repository grouped away still has its place here. */
+  readonly checkoutPaths: readonly string[];
   /**
    * The scan did not see everything: a bound was reached, the project folder was refused (the skip list, a private or
    * sign-in folder) or is not there, a folder could not be read, or a folder on another disk was left out. What it found is
    * true, but what it did not find is NOT known to be gone, so it must never be taken as the whole list.
    */
   readonly truncated: boolean;
+  /** Why, when `truncated`: a bound on folders, more repositories than are kept, or something refused or unreadable. */
+  readonly truncatedBy?: RepoTruncation;
 }
 
-/** A repository found and the text of its `.git/config`, read through the held folder it was found in. */
-interface Found {
-  readonly rel: string;
-  readonly config: string | undefined;
+/** What a scan that saw nothing answers. */
+const NOTHING: ScanResult = { repos: [], checkoutPaths: [], truncated: true, truncatedBy: 'refused' };
+
+/** One repository and the checkouts of it found so far. */
+interface Group {
+  /** The first checkout by path: where the repository is listed. */
+  rel: string;
+  remote: { remote: string; provider?: ProjectRepo['provider'] } | undefined;
+  checkouts: number;
 }
+
+/** The text of a work tree's `.git` file, `gitdir: <path>`: the repository's common folder, whatever work tree it is. */
+const commonDirOfGitFile = (text: string, checkout: string): string | undefined => {
+  const gitdir = /^gitdir:\s*(.+)$/mu.exec(text)?.[1]?.trim();
+  if (gitdir === undefined || gitdir === '') return undefined;
+  const absolute = resolve(checkout, gitdir);
+  const linked = absolute.lastIndexOf('/worktrees/');
+  return linked > 0 ? absolute.slice(0, linked) : absolute;
+};
 
 /**
  * Finds the git repositories inside a project folder: breadth first, at most {@link MAX_SCAN_DEPTH} levels down, at most
- * {@link MAX_SCAN_FOLDERS} folders opened and {@link MAX_PROJECT_REPOS} repositories kept.
+ * {@link MAX_SCAN_FOLDERS} folders opened and {@link MAX_PROJECT_REPOS} REPOSITORIES kept.
+ *
+ * Checkouts of one repository are ONE repository: clones of the same GitHub address (an SSH nickname such as
+ * `github-atomi` is looked up with `ssh -G`, once per nickname), or a repository and its linked work trees (by the common
+ * git folder, else by checkout). A repository past the cap is not listed and the answer says `repos`; the checkouts of one
+ * already listed keep being counted. The answer says `folders` when the folder bound cut the walk, and `refused` for
+ * anything else not seen.
  *
  * The privacy policy is B6's, the one the folder explorer uses (`folders/policy.ts`), applied to the project folder and to
  * EVERY child before anything of it is looked at (not even for a `.git`): a folder whose real place is outside the project,
@@ -60,7 +94,8 @@ interface Found {
  */
 export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResult> {
   const { browser } = deps;
-  const nothing: ScanResult = { repos: [], truncated: true };
+  const nothing = NOTHING;
+  const hostOf = onceEach(deps.hostOf ?? (async () => null));
   // The project folder itself must not be a link: what a link at the project folder reaches is not the project.
   if ((await browser.leaf(root)) !== 'present') return nothing;
   const [rootReal] = await browser.realPaths([root]);
@@ -82,11 +117,58 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
   const childLook = async (real: string) =>
     isAtOrUnder(real, rootReal) ? policy.childLook(real) : { verdict: 'outside' as const, complete: true };
 
-  const found: Found[] = [];
-  // TWO facts, kept apart: `truncated` is what the answer says (something was not seen), `stop` is what ends the walk (a bound
-  // was reached, or there is nothing to walk from). A skipped mount or an unreadable folder only sets the first: the rest
-  // of the same disk is still walked.
-  let truncated = false;
+  const groups = new Map<string, Group>();
+  /** Every name a checkout is known by (its GitHub address, its common git folder) to the group that holds it. */
+  const names = new Map<string, Group>();
+  const checkoutPaths: string[] = [];
+  const reasons = new Set<RepoTruncation>();
+  /** Takes one checkout in: joins the group one of its names already belongs to, or starts one while there is room. */
+  const take = async (rel: string, abs: string, folder: HeldFolder, inside: string): Promise<void> => {
+    const config = await folder.readText(`${inside}.git/config`, CONFIG_READ_LIMIT);
+    const gitFile = await folder.readText(`${inside}.git`, GITFILE_READ_LIMIT);
+    const url = config === undefined ? undefined : remoteUrlOfConfig(config);
+    const remote = url === undefined ? undefined : await describeRemoteVia(url, hostOf);
+    const common = gitFile === undefined ? `${abs}/.git` : (commonDirOfGitFile(gitFile, abs) ?? `${abs}/.git`);
+    const mine = [
+      ...(remote === undefined
+        ? []
+        : [`remote:${remote.provider === 'github' ? remote.remote.toLowerCase() : remote.remote}`]),
+      `dir:${common}`,
+    ];
+    checkoutPaths.push(rel);
+    // A checkout can bridge two groups started apart (a work tree seen before its repository has a remote): they are one.
+    const known = [...new Set(mine.map(name => names.get(name)).filter(group => group !== undefined))];
+    let group = known[0];
+    if (group === undefined) {
+      if (groups.size === MAX_PROJECT_REPOS) {
+        reasons.add('repos');
+        return;
+      }
+      group = { rel, remote, checkouts: 0 };
+      groups.set(rel, group);
+    }
+    for (const other of known.slice(1)) {
+      group.checkouts += other.checkouts;
+      group.remote ??= other.remote;
+      groups.delete(other.rel);
+      for (const [name, owner] of names) if (owner === other) names.set(name, group);
+      first(group, other.rel);
+    }
+    group.checkouts++;
+    group.remote ??= remote;
+    first(group, rel);
+    for (const name of mine) names.set(name, group);
+  };
+  /** The group is listed at its first checkout by path. */
+  const first = (group: Group, rel: string): void => {
+    if (rel >= group.rel) return;
+    groups.delete(group.rel);
+    group.rel = rel;
+    groups.set(rel, group);
+  };
+  // TWO facts, kept apart: `reasons` is what the answer says (something was not seen, and why), `stop` is what ends the walk
+  // (the folder bound was reached, or there is nothing to walk from). A skipped mount, an unreadable folder or a repository
+  // past the cap only adds a reason: the rest of the same disk is still walked.
   let stop = false;
   let opened = 0;
   let rootDevice: string | undefined;
@@ -96,7 +178,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     for (const item of queue) {
       if (stop) break;
       if (opened === MAX_SCAN_FOLDERS) {
-        truncated = true;
+        reasons.add('folders');
         stop = true;
         break;
       }
@@ -105,7 +187,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
       if (!held.ok) {
         // A child refused on principle (outside, private) is a decision; any other refusal is a folder that could not be
         // read. The PROJECT folder refused for any reason is a scan that saw nothing, never "an empty project".
-        if (depth === 0 || (held.reason !== 'outside' && held.reason !== 'private')) truncated = true;
+        if (depth === 0 || (held.reason !== 'outside' && held.reason !== 'private')) reasons.add('refused');
         if (depth === 0) stop = true;
         continue;
       }
@@ -114,21 +196,21 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         if (depth === 0) {
           rootDevice = await folder.device('');
           if (rootDevice === undefined) {
-            truncated = true;
+            reasons.add('refused');
             stop = true;
             continue;
           }
         }
         if (depth === 0 && (await folder.lookup('.git')) === 'present') {
-          found.push({ rel: '.', config: await folder.readText('.git/config', CONFIG_READ_LIMIT) });
+          await take('.', folder.real, folder, '');
           break;
         }
         const read = await folder.entries(READ_LIMIT);
         if (read === undefined) {
-          truncated = true;
+          reasons.add('refused');
           continue;
         }
-        if (read.more) truncated = true;
+        if (read.more) reasons.add('refused');
         for (const entry of read.entries) {
           if (entry.kind !== 'directory' || !isScannableRepoName(entry.name)) continue;
           const abs = `${folder.real === '/' ? '' : folder.real}/${entry.name}`;
@@ -136,7 +218,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
           // cloud drive) is not entered, not probed and its names are not read for a sign-in file (a dead mount can hang a read).
           const device = await folder.device(entry.name);
           if (device !== rootDevice) {
-            truncated = true;
+            reasons.add('refused');
             continue;
           }
           // Then the policy: nothing is probed (not even for a `.git`) in a folder it does not accept.
@@ -145,18 +227,12 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
           // A folder whose names the sign-in look could not read to the end is NOT proved safe: not indexed, not entered, and
           // the answer says it did not see everything (so stored repositories and account links are kept, never pruned).
           if (!look.complete) {
-            truncated = true;
+            reasons.add('refused');
             continue;
           }
           const rel = item.rel === '.' ? entry.name : `${item.rel}/${entry.name}`;
-          if (await folder.hasGit(entry.name)) {
-            if (found.length === MAX_PROJECT_REPOS) {
-              truncated = true;
-              stop = true;
-              break;
-            }
-            found.push({ rel, config: await folder.readText(`${entry.name}/.git/config`, CONFIG_READ_LIMIT) });
-          } else if (depth + 1 < MAX_SCAN_DEPTH) next.push({ abs, rel });
+          if (await folder.hasGit(entry.name)) await take(rel, abs, folder, `${entry.name}/`);
+          else if (depth + 1 < MAX_SCAN_DEPTH) next.push({ abs, rel });
         }
       } finally {
         await folder.close();
@@ -165,11 +241,18 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     queue = next;
   }
 
-  const repos: Omit<ProjectRepo, 'account'>[] = [];
-  for (const { rel, config } of [...found].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))) {
-    const url = config === undefined ? undefined : remoteUrlOfConfig(config);
-    const described = url === undefined ? undefined : describeRemote(url);
-    repos.push({ path: rel, ...(described ?? {}) });
-  }
-  return { repos, truncated };
+  const repos: Omit<ProjectRepo, 'account'>[] = [...groups.values()]
+    .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
+    .map(group => ({
+      path: group.rel,
+      ...(group.remote ?? {}),
+      ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
+    }));
+  const truncatedBy = (['folders', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
+  return {
+    repos,
+    checkoutPaths: checkoutPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    truncated: truncatedBy !== undefined,
+    ...(truncatedBy === undefined ? {} : { truncatedBy }),
+  };
 }
