@@ -165,13 +165,9 @@ const CHANGE = {
   kind: 'machine.settings',
   agentPermissions: 'skip',
   defaultRuntime: null,
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 } as const;
 
 const OWNER = { governed: false, decide: () => ({ allowed: true, refusal: 'granted' as const }) };

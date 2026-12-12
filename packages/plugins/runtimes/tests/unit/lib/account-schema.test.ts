@@ -44,13 +44,9 @@ describe('AccountModelSchema', () => {
 
     // Assert
     should(actual.machine).deepEqual({
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: true,
-      publicUsageFeed: false,
       attentionNudge: true,
       conversations: { listComputer: true },
     });
@@ -704,53 +700,15 @@ describe('resolveDefaultRuntime', () => {
   });
 });
 
-describe('the agent-control switches', () => {
-  it('should leave agents without the Ferretry settings switch until the owner turns it on', () => {
-    // Arrange
-    const input = documentWith({ machine: { agentControl: { terminals: false } } });
-
-    // Act
-    const actual = parseAccountModel(input).machine.agentControl;
-
-    // Assert — the three older switches default on; this one is a kill switch that defaults off.
-    should(actual).deepEqual({
-      terminals: false,
-      browsers: true,
-      files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+describe('the settings other plugins own', () => {
+  // What agents may control is limits.yaml's, the browser's mode and proxy browsers.yaml's, agenda mode agenda.yaml's and
+  // the public usage feed usage.yaml's: Runtimes' model holds no copy of any of them, so a machine document that names
+  // one is refused rather than read.
+  for (const key of ['agentControl', 'browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+    it(`should refuse a machine document that still names ${key}`, () => {
+      const actual = messagesOf(documentWith({ machine: { [key]: key === 'browserMode' ? 'window' : true } }));
+      should(actual.length).be.above(0);
     });
-  });
-
-  it('should keep the Ferretry settings switch when the owner sets it', () => {
-    // Arrange
-    const input = documentWith({ machine: { agentControl: { ferretrySettings: true, pageScripts: false } } });
-
-    // Act
-    const actual = parseAccountModel(input).machine.agentControl.ferretrySettings;
-
-    // Assert
-    should(actual).be.true();
-  });
-
-  it('should leave agents without Page scripts until the owner turns it on, and keep it when they do', () => {
-    // Act
-    const unset = parseAccountModel(documentWith({ machine: { agentControl: {} } })).machine.agentControl;
-    const set = parseAccountModel(documentWith({ machine: { agentControl: { pageScripts: true } } })).machine
-      .agentControl;
-
-    // Assert
-    should(unset.pageScripts).be.false();
-    should(set.pageScripts).be.true();
-  });
-
-  it('should refuse a switch that is not a boolean', () => {
-    // Act
-    const actual = messagesOf(documentWith({ machine: { agentControl: { ferretrySettings: 'yes' } } }));
-
-    // Assert
-    should(actual.some(message => message.startsWith('machine.agentControl.ferretrySettings'))).be.true();
-  });
 });
 
 describe('the conversations setting', () => {

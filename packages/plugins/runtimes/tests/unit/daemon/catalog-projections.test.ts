@@ -46,7 +46,7 @@ const FACTS: CatalogFacts = {
 /** A document with every kind of component, a stack of profiles and runtimes on different logins. */
 const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocument => ({
   version: 1,
-  machine: { defaultRuntime: 'claude-default', browserProxy: { url: 'http://proxy.example.invalid:8080' } },
+  machine: { defaultRuntime: 'claude-default' },
   credentials: {
     'claude-a': { harness: 'claude', store: 'ferretry', label: 'Work' },
     'claude-b': { harness: 'claude', store: 'ferretry' },
@@ -194,14 +194,16 @@ describe('machineView', () => {
       runningSessions: 2,
       authority: AUTHORITY,
     });
-    should(actual.browserProxy).match({ url: 'http://proxy.example.invalid:8080' });
+    // What the browser, the agenda and the usage feed do is each owner's file (browsers.yaml, agenda.yaml, usage.yaml): the view holds none of it.
+    for (const key of ['browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+      should(actual).not.have.property(key);
     should(actual.tools).eql([
       { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/bin/claude' },
       { harness: 'codex', label: 'Codex', installed: false },
     ]);
   });
 
-  it('should say an empty machine is not set up, with no proxy and the last auto-resume it was given', () => {
+  it('should say an empty machine is not set up, with the last auto-resume it was given', () => {
     // Arrange
     const empty = modelOf({ machine: {}, credentials: {}, runtimes: {}, profiles: {}, components: {} });
     const lastAutoResume = { at: instantFromEpochMs(NOW), resumed: 1, skipped: 0 } as never;
@@ -212,7 +214,6 @@ describe('machineView', () => {
     // Assert
     should(actual.setUp).be.false();
     should(actual.defaultRuntime).be.null();
-    should(actual.browserProxy).be.null();
     should(actual.runtimeCount).equal(0);
     should(actual.lastAutoResume).equal(lastAutoResume);
   });

@@ -25,6 +25,7 @@ const COMMITTED = {
 const FILE = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
 const LIMITS = 'limits.yaml';
+const AGENDA = 'agenda.yaml';
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -83,13 +84,9 @@ const open = async (options: Options = {}) => {
 const UNCHANGED = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 };
 
 /** `GET /v1/config/file` answered per file: the text it is given, else an empty file. */
@@ -104,6 +101,9 @@ const fileWrites = (calls: readonly Call[]): unknown[] =>
   calls
     .filter(call => call.route === WRITE && String((call.body as { path: string }).path).startsWith('harness-'))
     .map(call => call.body);
+
+const agendaWrites = (calls: readonly Call[]): unknown[] =>
+  calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === AGENDA).map(call => call.body);
 
 const limitsWrites = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === LIMITS).map(call => call.body);
@@ -363,13 +363,45 @@ describe('the Agents tab', () => {
     ]);
   });
 
-  it('agenda mode saves on its own', async () => {
+  it('agenda mode reads agenda.yaml: on when the file says nothing, off when it says so', async () => {
+    const agendaSwitch = (view: Mounted): string | null =>
+      must(
+        view.container.querySelector<HTMLElement>('[data-setting-row="Agenda mode for new ferrets"] [role="switch"]'),
+        'agenda mode',
+      ).getAttribute('aria-checked');
+    expect(agendaSwitch(await open())).toBe('true');
+    const off = await open({ routes: { [FILE]: harnessFiles({ [AGENDA]: 'agendaMode: false\n' }) } });
+    expect(agendaSwitch(off)).toBe('false');
+  });
+
+  it('agenda mode saves ONLY agendaMode in agenda.yaml, never a machine.settings change', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [AGENDA]: '# mine\nagendaNudge: false\n' }) } });
     await flip(view.container, 'Agenda mode for new ferrets');
     expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe('Save agenda mode');
     await click(view.container, '[data-change-submit]');
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agendaMode: true }]);
+    expect(agendaWrites(calls)).toEqual([
+      { path: AGENDA, text: '# mine\nagendaNudge: false\nagendaMode: false\n', etag: `e-${AGENDA}` },
+    ]);
+    expect(changes(calls)).toEqual([]);
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
+  });
+
+  it('agenda mode back on says so in the file, and a broken agenda.yaml offers no save', async () => {
+    const calls: Call[] = [];
+    const view = await open({ calls, routes: { [FILE]: harnessFiles({ [AGENDA]: '# mine\nagendaMode: false\n' }) } });
+    await flip(view.container, 'Agenda mode for new ferrets');
+    await click(view.container, '[data-change-submit]');
+    expect(agendaWrites(calls)).toEqual([{ path: AGENDA, text: '# mine\nagendaMode: true\n', etag: `e-${AGENDA}` }]);
+
+    const broken: Call[] = [];
+    const bad = await open({ calls: broken, routes: { [FILE]: harnessFiles({ [AGENDA]: 'agendaMode: maybe\n' }) } });
+    const switches = bad.container.querySelectorAll<HTMLElement>(
+      '[data-setting-row="Agenda mode for new ferrets"] [role="switch"]',
+    );
+    expect(switches[switches.length - 1]?.hasAttribute('disabled')).toBe(true);
+    expect(agendaWrites(broken)).toEqual([]);
   });
 
   it('a caller who may not change settings is told so and cannot save (loosening stays the owner’s)', async () => {
@@ -381,13 +413,21 @@ describe('the Agents tab', () => {
     await flip(view.container, 'Agenda mode for new ferrets');
     expect(view.container.querySelector('[data-change-grant-refused]')).not.toBeNull();
     expect(must(view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'save').disabled).toBe(true);
-    expect(changes(calls)).toEqual([]);
+    expect(agendaWrites(calls)).toEqual([]);
+  });
+
+  it('a caller the daemon refuses is told so as it is, and nothing else is changed', async () => {
+    const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
+    await flip(refused.container, 'Agenda mode for new ferrets');
+    await click(refused.container, '[data-change-submit]');
+    const alerts = refused.container.querySelectorAll('[data-change-refusal]');
+    expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
   });
 
   it('a refusal from the daemon shows where the change is made, and nothing refreshes', async () => {
     const refreshes: string[] = [];
     const view = await open({ refreshes, routes: { [PROPOSE]: new Error('The machine said no.') } });
-    await flip(view.container, 'Agenda mode for new ferrets');
+    await flip(view.container, 'Resume ferrets after a restart');
     await click(view.container, '[data-change-submit]');
     expect(must(view.container.querySelector('[data-change-refusal]'), 'alert').textContent).toContain('said no');
     expect(refreshes).toEqual([]);
