@@ -48,6 +48,7 @@ import {
   RECONNECTING_LABEL,
   stallCopy,
 } from '../connection/connection-copy.ts';
+import { ConnectionStatsBlock, type ConnectionStatsBlockProps } from './connection-stats-block.tsx';
 import { type CarrierPreferenceAvailability, CarrierPreferenceSelector } from './carrier-preference-selector.tsx';
 import { PairAgainOffer } from './pair-again-offer.tsx';
 import { RelayFallbackNotice, useConnectionCardOnScreen } from './relay-fallback-notice.tsx';
@@ -81,6 +82,8 @@ export interface ActiveCarrierCardProps {
   readonly preference?: CarrierPreferenceControl;
   /** Said while the paired direct address stands in for an unreachable relay (the default preference only). */
   readonly relayFallback?: string;
+  /** Where the live connection figures are read from; absent where nothing measures the link, which draws no block. */
+  readonly stats?: Pick<ConnectionStatsBlockProps, 'source' | 'loss'>;
   /** The machine's id: the frame's own status line for it stays quiet while this card says the fallback itself. */
   readonly daemon?: string;
 }
@@ -184,6 +187,7 @@ export function ActiveCarrierCard({
   machine = 'this machine',
   preference,
   relayFallback,
+  stats,
   daemon,
 }: ActiveCarrierCardProps) {
   // Collapsed by default: the card is one line until the person asks for the rest.
@@ -289,6 +293,14 @@ export function ActiveCarrierCard({
           <p className="mb-0 mt-1 text-cell leading-base text-muted">
             {choice === undefined ? CARRIER_UNMEASURED : choice.reason}
           </p>
+        )}
+        {/* What the link is doing now, from what the session already measured. Drawn only while open: it ticks. */}
+        {stats === undefined || !open ? null : (
+          <ConnectionStatsBlock
+            source={stats.source}
+            {...(daemon === undefined ? {} : { daemon })}
+            {...(stats.loss === undefined ? {} : { loss: stats.loss })}
+          />
         )}
         {/* A constraint the reader will otherwise discover as a screen that stops
           updating, or a daemon that stops answering from a café. `text-warn` because

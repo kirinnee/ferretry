@@ -18,14 +18,16 @@
  */
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../voice-chat/ports.ts';
-import type { ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
 
 export interface MachineSpeakerDeps {
   /** The open stream, once there is one. */
   readonly stream: () => Pick<VoiceStreamHandle, 'speak' | 'hush' | 'interrupt'> | undefined;
   /** Where the machine's reply voice is; `undefined` before the stream said. */
   readonly replyState: () => ReplyState | undefined;
-  readonly player: Pick<ReplyPlayer, 'remainingMs'>;
+  /** `position` is what tells which word is sounding; without it no word is ever named. */
+  readonly player: Pick<ReplyPlayer, 'remainingMs'> & Partial<Pick<ReplyPlayer, 'position'>>;
   /** Told when the machine's voice starts and stops being the one reading, so the panel knows whose sound is on. */
   readonly onActive?: (active: boolean) => void;
   /** Runs `tick` every `ms` until the returned function is called. A suite supplies its own clock. */
@@ -34,9 +36,31 @@ export interface MachineSpeakerDeps {
   readonly after?: (fn: () => void, ms: number) => () => void;
 }
 
+/** The word the person's ears are on, in a line the machine is speaking. */
+interface HeardWord {
+  /** The caption (the `segments` entry of the request) the line belongs to. */
+  readonly caption: number;
+  /** The stream's id for the line. */
+  readonly line: number;
+  /** Which word of the line is sounding (0 before the first word starts; the last word once the line is over). */
+  readonly word: number;
+  /** Where that word ends in the line's SPOKEN text (numbers are written out there, so it can differ from the caption's own text). */
+  readonly charEnd: number;
+}
+
 export interface MachineSpeaker extends SpeakerPort {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
+  /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being read. */
+  onWords(words: LineWordsEvent): void;
+  /** The word sounding now, or `undefined` when the machine is not reading, the sound's place is not known, or its line has no word timings. */
+  heardWord(): HeardWord | undefined;
+}
+
+/** One word of a line: where its sound starts and where its text ends in the line. */
+interface Timed {
+  readonly startMs: number;
+  readonly charEnd: number;
 }
 
 /**
@@ -55,6 +79,8 @@ interface Reading {
   readonly pending: Set<number>;
   heard: boolean;
   caption: number;
+  /** Stream line id → its words in order, as the pieces' captions arrive. */
+  readonly timed: Map<number, { readonly offsets: Set<number>; readonly words: Timed[] }>;
   stopDrain: (() => void) | null;
   stopFirstSound: (() => void) | null;
 }
@@ -110,6 +136,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         pending: new Set(captions.keys()),
         heard: false,
         caption: -1,
+        timed: new Map(),
         stopDrain: null,
         stopFirstSound: null,
       };
@@ -123,6 +150,31 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     },
     stop(reason) {
       if (current !== null) finish(current, { type: 'stopped' }, reason === 'person' ? 'person' : 'flush');
+    },
+    onWords(words) {
+      const reading = current;
+      if (reading === null || !reading.captions.has(words.id)) return;
+      const line = reading.timed.get(words.id) ?? { offsets: new Set<number>(), words: [] };
+      reading.timed.set(words.id, line);
+      // A piece's caption can repeat (a unit is sent again, or two pieces share one): each is counted once.
+      if (line.offsets.has(words.offset)) return;
+      line.offsets.add(words.offset);
+      const ends = [...words.text.matchAll(/\S+/gu)].map(match => (match.index ?? 0) + match[0].length);
+      words.wordsMs.forEach((startMs, index) => {
+        line.words.push({ startMs, charEnd: words.offset + (ends[index] ?? words.text.length) });
+      });
+    },
+    heardWord() {
+      const reading = current;
+      const at = reading === null ? undefined : deps.player.position?.();
+      if (reading === null || at === undefined) return undefined;
+      const caption = reading.captions.get(at.id);
+      const words = reading.timed.get(at.id)?.words;
+      if (caption === undefined || words === undefined || words.length === 0) return undefined;
+      const ms = (at.samples / STREAM_SAMPLE_RATE) * 1000;
+      let word = 0;
+      for (const [index, each] of words.entries()) if (each.startMs <= ms) word = index;
+      return { caption, line: at.id, word, charEnd: words[word]?.charEnd ?? 0 };
     },
     onSpeech(event) {
       const reading = current;

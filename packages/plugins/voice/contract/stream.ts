@@ -361,12 +361,28 @@ export type DownlinkPackets = z.infer<typeof DownlinkPacketsSchema>;
 /** The longest caption fragment one downlink unit carries for a line; a longer line arrives over consecutive units. */
 export const LINE_CAPTION_MAX_CHARS = 256;
 
+/** The most word starts one caption carries (a piece is a dozen words): a longer list is not sent. */
+export const LINE_CAPTION_WORDS_MAX = 48;
+
+/** The latest a word may start, in milliseconds into a line (10 minutes): the cap keeps a bad number a bad number. */
+export const LINE_CAPTION_MS_MAX = 600_000;
+
 /** The line the audio of this unit belongs to, and the next piece of what it says (a caption), so the words show as they are spoken. */
 export const LineCaptionSchema = z.strictObject({
   id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
   offset: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
   text: z.string().max(LINE_CAPTION_MAX_CHARS),
+  /**
+   * Where each word of `text` starts, in milliseconds from the first sound of the LINE (estimated on the machine: the voice
+   * returns no word timings). Absent when there is none. Longer than {@link LINE_CAPTION_WORDS_MAX}, or not a list of
+   * whole milliseconds, it reads as absent rather than failing the unit: a timing is never worth a stream.
+   */
+  wordsMs: z
+    .array(z.number().int().nonnegative().max(LINE_CAPTION_MS_MAX))
+    .max(LINE_CAPTION_WORDS_MAX)
+    .optional()
+    .catch(undefined),
 });
 export type LineCaption = z.infer<typeof LineCaptionSchema>;
 
