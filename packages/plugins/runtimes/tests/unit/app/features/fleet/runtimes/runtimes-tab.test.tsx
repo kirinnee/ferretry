@@ -127,7 +127,7 @@ describe('Runtimes tab list', () => {
     expect(word?.textContent).toBe('Needs sign-in');
     expect(word?.classList.contains('sr-only')).toBe(false);
     const ready = view.container.querySelector<HTMLElement>('[data-runtime-row="claude-default"] [data-status-shape]');
-    expect(ready?.querySelector('.sr-only')?.textContent).toBe('Uses your terminal sign-in');
+    expect(ready?.querySelector('.sr-only')?.textContent).toBe('Uses the sign-in on this machine');
     await view.unmount();
   });
 
@@ -299,8 +299,8 @@ describe('Add runtime from the tab', () => {
 describe('a runtime’s own page', () => {
   it('shows the login and profile as links, with the profile’s size', async () => {
     const view = await page('claude-default');
-    expect(text(view.container, 'h3')).toBe('Claude · your terminal sign-in (personal) — Default profile');
-    expect(text(view.container, '[data-runtime-page] p')).toContain('Uses your terminal sign-in');
+    expect(text(view.container, 'h3')).toBe('Claude · signed in on this machine (personal) — Default profile');
+    expect(text(view.container, '[data-runtime-page] p')).toContain('Uses the sign-in on this machine');
     expect(text(view.container, '[data-runtime-page] p')).not.toContain('Agent runtime');
     const login = must(view.container.querySelector('[data-runtime-credential]'), 'login link');
     expect(login.getAttribute('href')).toBe(
@@ -636,7 +636,7 @@ describe('Launch', () => {
     const calls: Call[] = [];
     const view = await page('claude-default', { calls });
     const launch = must(view.container.querySelector<HTMLAnchorElement>('a[data-runtime-launch]'), 'launch');
-    expect(launch.textContent).toBe('Launch Claude · your terminal sign-in (personal) — Default profile');
+    expect(launch.textContent).toBe('Launch Claude · signed in on this machine (personal) — Default profile');
     expect(launch.getAttribute('href')).toBe('/d/d1/new?agent=claude-default');
     expect(launchHref('d1', 'a b')).toBe('/d/d1/new?agent=a%20b');
     expect(calls.every(call => call.route.startsWith('GET '))).toBe(true);

@@ -3,13 +3,14 @@ import type { ProjectsClient } from '../../../app/lib/client.ts';
 import {
   alreadyRegistered,
   fetchProjects,
+  insideProjectOf,
   LIST_ROUTE,
   REGISTER_ROUTE,
   REMOVE_ROUTE,
   registerProject,
   removeProject,
 } from '../../../app/lib/projects-api.ts';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectId, ProjectInfo } from '../../../contract/index.ts';
 
 const record: Record<string, unknown> = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -138,5 +139,33 @@ describe('alreadyRegistered', () => {
     const known = [{ ...record, id: '33333333-3333-4333-8333-333333333333' } as unknown as ProjectInfo];
 
     expect(alreadyRegistered(known, record as unknown as ProjectInfo)).toBe(false);
+  });
+});
+
+describe('what a registration says about the folders around it (B5-19 S2)', () => {
+  const NITROSO = { id: '44444444-4444-4444-8444-444444444444' as ProjectId, name: 'nitroso' };
+
+  test('an answer that lists the projects inside the folder keeps them in `contains`', async () => {
+    const { fake } = client(() => ({ ...record, contains: [NITROSO] }));
+    const answer = await registerProject(fake, { kind: 'existing-folder', path: '/work/ferretry' });
+    expect(answer.contains).toEqual([NITROSO]);
+  });
+
+  test('insideProjectOf reads the project a 422 inside_project names, and nothing else', () => {
+    const refusal = Object.assign(new Error('zinc is inside nitroso, which is already a project.'), {
+      status: 422,
+      code: 'inside_project',
+      body: { error: 'x', code: 'inside_project', project: NITROSO },
+    });
+    expect(insideProjectOf(refusal)).toEqual(NITROSO);
+    expect(
+      insideProjectOf(Object.assign(new Error('x'), { code: 'project_registration_failed', body: {} })),
+    ).toBeUndefined();
+    expect(
+      insideProjectOf(Object.assign(new Error('x'), { code: 'inside_project', body: { project: { id: 'no' } } })),
+    ).toBeUndefined();
+    expect(insideProjectOf(Object.assign(new Error('x'), { code: 'inside_project' }))).toBeUndefined();
+    expect(insideProjectOf('boom')).toBeUndefined();
+    expect(insideProjectOf(undefined)).toBeUndefined();
   });
 });

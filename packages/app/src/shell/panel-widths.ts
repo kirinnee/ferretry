@@ -184,9 +184,9 @@ export function measureMax(panel: PanelId): number {
 }
 
 /**
- * Below this window width the settings list no longer stands BESIDE the settings panel: it sits above it (`shell.css`, the
- * same number in its media query). Beside the drawer, a list and a panel need about 1040px; at 768px that left the panel
- * ~212px wide, so the list gives its column up and the panel gets the window.
+ * Below this window width the drawer is fitted as if the settings list were above the panel (it only gives the panel more
+ * room). Whether the list REALLY stands above the panel is decided by the settings page's own width (a container query in
+ * `shell.css`), not by this number: the window's width is not the room the page has.
  */
 const SETTINGS_STACKED_BELOW = 1100;
 /** The settings panel keeps at least this much room once the list is above it (a settings pane is unusable below it). */

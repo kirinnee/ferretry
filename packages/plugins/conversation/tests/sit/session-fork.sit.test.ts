@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 setDefaultTimeout(120_000);
 
@@ -113,7 +114,8 @@ beforeAll(async () => {
   const port = probe.port;
   await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
-  child = Bun.spawn([process.execPath, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'));
+  child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
     env: {
       PATH: process.env.PATH ?? '',
@@ -128,6 +130,7 @@ beforeAll(async () => {
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
       FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      ...launch.env,
     },
     stdout: 'pipe',
     stderr: 'pipe',

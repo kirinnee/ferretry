@@ -107,6 +107,12 @@ export function checkSqlite(
   }
 }
 
+/** SQLite's own "busy" / "locked" answer: a held file, whatever else it holds. */
+const isHeld = (error: unknown): boolean => {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED';
+};
+
 export function openSqlite(
   def: StateFileDef,
   path: string,
@@ -120,6 +126,9 @@ export function openSqlite(
   try {
     opened = inspect(path, false);
   } catch (error) {
+    // A file another connection holds right now is not a damaged one (and a cache is never wiped for it): say so plainly,
+    // so the worker's supervisor reopens it with its backoff (CORE-80).
+    if (isHeld(error)) throw new Error(`${label}: the file is held by another connection right now`);
     if (!cache) throw new StoreDamagedError(damageOf(label, 'unparsable', describeFault(error)));
     files.removeDatabase(path);
     opened = inspect(path, false);

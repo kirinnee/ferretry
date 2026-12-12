@@ -104,7 +104,7 @@ function world(
         documents: next => [
           {
             path: '/fy/config/runtimes/claude-default.yaml',
-            content: `# ${JSON.stringify(next.machine.agentPermissions)}\n`,
+            content: `# ${JSON.stringify(next.machine.autoResume)}\n`,
             mode: 0o600,
             expect: 'absent',
           },

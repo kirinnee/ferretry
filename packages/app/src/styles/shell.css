@@ -590,7 +590,8 @@
 .fy-settings-body {
   display: grid;
   position: relative;
-  grid-template-columns: var(--fy-w-settings-nav, calc(var(--fy-text-scale, 1) * 220px)) minmax(0, 1fr);
+  /* The list never takes more than 40% of the room (a saved wide list cannot squeeze the panel on a narrow page). */
+  grid-template-columns: min(var(--fy-w-settings-nav, calc(var(--fy-text-scale, 1) * 220px)), 40%) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
 }
@@ -632,7 +633,7 @@
 .fy-tab-group[open] > .fy-tab-group__title .fy-tab-group__chevron {
   transform: rotate(90deg);
 }
-/* The mid-width picker is drawn only where the list gives way to it (see the 768–1099px block below). */
+/* The mid-width picker is drawn only where the list gives way to it (see the `data-list-stacked` block at the end of this file). */
 .fy-settings-picker {
   display: none;
 }
@@ -860,16 +861,16 @@
   color: var(--fg);
 }
 
-/* A MID-WIDTH WINDOW (768–1099px): the drawer, the settings list AND the panel cannot all fit (at 768 the panel was ~212px
-   wide, between two sidebars). The list gives its column up: ABOVE the panel it is ONE grouped select (every page, the same
-   titled groups, always fully visible: no scroller slicing rows at its edges) and the panel takes the whole row. The list's
-   links are not drawn there, so they are not in the tab order twice. The number is `SETTINGS_STACKED_BELOW` in
-   shell/panel-widths.ts, which fits saved widths to the same rule. */
-@media (min-width: 768px) and (max-width: 1099.98px) {
-  .fy-settings-body {
+/* A SETTINGS PAGE LESS THAN 600px WIDE (a window above the phone gate, where the drawer and the list leave the panel too little):
+   the list gives its column up: ABOVE the panel it is ONE grouped select (every page, the same titled groups, always fully
+   visible: no scroller slicing rows at its edges) and the panel takes the whole row. The list's links are not drawn there, so
+   they are not in the tab order twice. 600 = list 220 + gap 24 + a panel of at least 356. The page marks itself `data-list-stacked`
+   from ITS OWN width (`useListStacked`, shell/use-list-stacked.ts), so an unfolded Fold (884px, a rail beside it) and a tablet get the list beside the panel. */
+@media (min-width: 768px) {
+  .fy-settings[data-list-stacked] .fy-settings-body {
     display: block;
   }
-  .fy-settings-nav {
+  .fy-settings[data-list-stacked] .fy-settings-nav {
     position: static;
     display: block;
     max-height: none;
@@ -879,21 +880,21 @@
     border-bottom: var(--border-width, 1px) solid var(--border);
     background: none;
   }
-  .fy-settings-block {
+  .fy-settings[data-list-stacked] .fy-settings-block {
     display: none;
   }
-  .fy-settings-picker {
+  .fy-settings[data-list-stacked] .fy-settings-picker {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
   }
-  .fy-settings-picker__label {
+  .fy-settings[data-list-stacked] .fy-settings-picker__label {
     color: var(--fg-soft);
     font-size: 0.8125rem;
     font-weight: 600;
   }
-  .fy-settings-picker__select {
+  .fy-settings[data-list-stacked] .fy-settings-picker__select {
     flex: 0 1 28rem;
     min-width: 0;
     min-height: var(--control-h, 36px);

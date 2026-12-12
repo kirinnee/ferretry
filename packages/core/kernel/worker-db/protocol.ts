@@ -13,7 +13,7 @@ export const DB_LIMITS = {
   deadlineMs: 2_000,
   /** Opening a file (format check, WAL) may take longer than a call. A schema tail is NOT built inside it (CORE-78). */
   openDeadlineMs: 10_000,
-  /** One appended schema statement (a `CREATE INDEX` over a big table) may build this long; past it the worker is treated as stuck and restarted. A native sqlite call cannot be stopped, so the old thread may keep building and hold the file: the next worker may find it busy (declared GAP, docs/upgrade-step.md). */
+  /** One appended schema statement (a `CREATE INDEX` over a big table) may build this long; past it the worker is treated as stuck and restarted. A native sqlite call cannot be stopped, so the old thread may keep building and hold the file for longer than the restart's bounded wait for its exit (`exitDeadlineMs`): the next worker may find it busy and is retried with the normal backoff (declared GAP, docs/upgrade-step.md). */
   tailDeadlineMs: 30 * 60 * 1000,
   /** A point read's answer, in JSON bytes. */
   pointCapBytes: 1024 * 1024,
@@ -29,6 +29,13 @@ export const DB_LIMITS = {
   maxAttempts: 10,
   /** The oldest unanswered call this many deadlines old restarts the worker (it answers in order, so it is stuck). */
   watchdogDeadlines: 5,
+  /**
+   * How long `close()` waits for the worker to say `closed`, and then how long for the thread to really end (CORE-80);
+   * each bound is its own, and a miss stops waiting, never the close. A statement already inside sqlite cannot be
+   * interrupted, so a thread that outlasts it may still hold the file (declared GAP, docs/upgrade-step.md).
+   */
+  closeDeadlineMs: 2_000,
+  exitDeadlineMs: 2_000,
   /** The restart backoff: the first restart is at once, then 250 ms doubling up to this. */
   restartBackoffMaxMs: 30_000,
   /** Calls posted and not yet answered, per database; the next one answers `busy` at once. */
@@ -232,7 +239,18 @@ export type WireRequest = {
   readonly deadlineMs: number;
 } & DbRequest;
 
+/**
+ * Asks the worker to close its database and stop answering (CORE-80). It carries no id: it is not a call, it has no
+ * deadline of its own on the worker's side, and the worker answers it in the order it arrives, behind any call already
+ * queued. The client bounds the wait.
+ */
+export interface WireClose {
+  readonly op: 'close';
+}
+
 export type WireReply =
+  /** The database is closed: the file is released by this thread, which is about to be terminated. */
+  | { readonly kind: 'closed' }
   /**
    * `upgrading`: the file opened at its old format and a backfill is still to run (the client drives it). `tail`: appended
    * schema statements are still to be built (CORE-78); the client sends `tail` calls first, and nothing else is served.

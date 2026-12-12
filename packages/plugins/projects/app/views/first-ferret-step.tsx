@@ -19,8 +19,9 @@ import { Check } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { listFolder } from '../features/folder-explorer/folders-api.ts';
+import type { ProjectInfo } from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
-import { fetchProjects, registerProject } from '../lib/projects-api.ts';
+import { fetchProjects, insideProjectOf, registerProject } from '../lib/projects-api.ts';
 import { projectsStoreFor } from './context.ts';
 import {
   DEFAULT_JOB,
@@ -126,10 +127,19 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const noneReady = read.kind === 'read' && runtimes.length === 0;
   const words = refused ?? (noneReady ? NO_RUNTIME_WORDS : undefined);
 
-  /** The project the folder choice names: an existing folder is registered, "new" makes one under the home folder. */
+  /**
+   * The project the folder choice names: an existing folder is registered, "new" makes one under the home folder. A folder
+   * INSIDE a project is refused registration; the ferret then starts in the chosen folder and belongs to that project.
+   */
   const projectFor = useCallback(
-    async (choice: string) => {
-      if (choice !== NEW_PROJECT) return registerProject(client, { kind: 'existing-folder', path: choice });
+    async (choice: string): Promise<Pick<ProjectInfo, 'id' | 'name' | 'path'>> => {
+      if (choice !== NEW_PROJECT) {
+        return registerProject(client, { kind: 'existing-folder', path: choice }).catch((cause: unknown) => {
+          const holder = insideProjectOf(cause);
+          if (holder === undefined) throw cause;
+          return { id: holder.id, name: holder.name, path: choice };
+        });
+      }
       const home = (await listFolder(client, undefined, false)).path;
       const path = `${home.replace(/\/$/u, '')}/${NEW_PROJECT_FOLDER}`;
       try {

@@ -27,7 +27,7 @@ import { type AccountModel, type AccountModelDocument, parseAccountModel } from 
 import type { MachineAuthority } from '../../../contract/index.ts';
 import { shownWords, shownWordsEtag } from '../../../daemon/lib/service/command-line.ts';
 import { builtInModelCatalogs, builtInPresets } from '../lib/fixtures/built-ins.ts';
-import { REAL_KITS } from '../../support/real-kits.ts';
+import { REAL_KITS, realKitsAt } from '../../support/real-kits.ts';
 
 const DIGEST = `sha256:${'0'.repeat(64)}`;
 const AUTHORITY: MachineAuthority = { mayApply: true, applyRefusal: 'granted' };
@@ -727,10 +727,10 @@ describe('runtimeCatalog', () => {
 
   it('should refuse a runtime when the installed Claude does not accept Auto mode', () => {
     // Arrange
-    const model = modelOf({ machine: { agentPermissions: 'auto', defaultRuntime: 'claude-default' } });
+    const model = modelOf({ machine: { defaultRuntime: 'claude-default' } });
 
-    // Act
-    const refused = runtime('claude-default', { acceptsAutoPermissionMode: false }, model);
+    // Act — each harness's own file says `permissionMode: auto`
+    const refused = runtime('claude-default', { acceptsAutoPermissionMode: false, kits: realKitsAt('auto') }, model);
 
     // Assert
     should(refused.launch.available).be.false();
@@ -740,11 +740,25 @@ describe('runtimeCatalog', () => {
     should(refused.fixedLayer).be.undefined();
   });
 
+  it('should show the permission mode the harness files say, never a machine setting', () => {
+    // Arrange
+    const model = modelOf({ machine: { defaultRuntime: 'claude-default' } });
+
+    // Assert — a kit that says nothing is skip, like a file that says nothing
+    should(runtime('claude-default', { kits: realKitsAt('auto') }, model).fixedLayer?.agentPermissions).equal('auto');
+    should(runtime('claude-default', { kits: realKitsAt('skip') }, model).fixedLayer?.agentPermissions).equal('skip');
+    should(runtime('claude-default', {}, model).fixedLayer?.agentPermissions).equal('skip');
+  });
+
   it('should show a runtime’s fixed layer by purpose, once per thing switched off', () => {
     // Act
-    const skipping = modelOf({ machine: { agentPermissions: 'skip', defaultRuntime: 'claude-default' } });
-    const claude = runtime('claude-default', {}, skipping).fixedLayer;
-    const codex = runtime('codex-run', { tools: { claude: '/c', codex: '/x' } }, skipping).fixedLayer;
+    const skipping = modelOf({ machine: { defaultRuntime: 'claude-default' } });
+    const claude = runtime('claude-default', { kits: realKitsAt('skip') }, skipping).fixedLayer;
+    const codex = runtime(
+      'codex-run',
+      { tools: { claude: '/c', codex: '/x' }, kits: realKitsAt('skip') },
+      skipping,
+    ).fixedLayer;
 
     // Assert
     should(claude?.agentPermissions).equal('skip');

@@ -23,6 +23,7 @@ import { Loading } from '../ui/loading.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PanelSlot, PluginView, ShellLine } from './views.tsx';
 import { useEffect, useRef, type MouseEvent } from 'react';
+import { useListStacked } from './use-list-stacked.ts';
 
 export { Link };
 export { DeviceSettingsPage } from './device-settings-page.tsx';
@@ -210,6 +211,8 @@ export function DaemonSettingsPage({
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
   const pageRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLElement>(null);
+  const listStacked = useListStacked(settingsRef);
   const named =
     shellPage !== undefined
       ? shellPage
@@ -229,7 +232,12 @@ export function DaemonSettingsPage({
   }, [named, entryKey, scroll]);
   return (
     <UnsavedChangesGuard>
-      <section className="fy-page fy-settings" data-settings-open={named === undefined ? 'list' : 'panel'}>
+      <section
+        ref={settingsRef}
+        className="fy-page fy-settings"
+        data-settings-open={named === undefined ? 'list' : 'panel'}
+        data-list-stacked={listStacked ? '' : undefined}
+      >
         <header className="fy-settings-head">
           {/* A phone's way back from a panel to the list of them (hidden wherever the list is beside the panel). */}
           <SettingsBackLink to={daemonSettingsHref(daemon)} />

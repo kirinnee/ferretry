@@ -1,16 +1,16 @@
 /**
- * "PERMISSIONS": ONE page for every harness the person picked. A single tick-box, "Use Ferretry's autonomous defaults
- * (recommended)", is ticked by default and means every picked harness never asks before it runs a command. Under "Change" the
- * per-harness choice (Auto mode / Skip permissions) is offered for those who want one harness to ask; choosing Auto anywhere
- * unticks the box. A pick is NOT a write: only the footer's Next writes (`step.commit`, contract rule 8), once per file that
- * changed, against the etag it read; `Later` and Back never write. A file the page cannot read safely (its text is withheld, it
- * does not parse, or a change to it waits for the owner) shows its harness as unknown, writes nothing and says where to change it.
- * The dangerous-rm waiver is a separate Settings switch and is NOT offered here.
+ * "PERMISSIONS": ONE page, ONE question for every harness the person picked, asked once in plain words with two choices:
+ * "Let ferrets act without asking (recommended for your own machine)" (Skip: the harness's never-ask flag) or "Ask me before
+ * risky actions" (Auto). The default, with no answer in a file, is Skip. A pick is NOT a write: only the footer's Next writes
+ * (`step.commit`, contract rule 8), once per file that changed, against the etag it read; `Later` and Back never write. A file
+ * the page cannot read safely (its text is withheld, it does not parse, or a change to it waits for the owner) shows its harness
+ * as unknown, writes nothing and says where to change it. The dangerous-rm waiver is a separate Settings switch and is NOT
+ * offered here.
  */
 import { ChoiceList, type ChoiceListOption, StepDemo } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { PermissionDemo } from '@ferretry/plugin-runtimes/import-kit';
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import { type Mode, type PermissionHarness, allSetTo, isAutonomous, modeOf, withMode } from './permissions-model.ts';
 
@@ -33,8 +33,12 @@ export interface ReadFile {
 }
 
 const OPTIONS: readonly ChoiceListOption[] = [
-  { id: 'auto', title: 'Auto mode', value: 'Asks before risky things.' },
-  { id: 'skip', title: 'Skip permissions', value: 'Never asks.' },
+  {
+    id: 'skip',
+    title: 'Let ferrets act without asking (recommended for your own machine)',
+    value: 'They run commands and change files with no prompt.',
+  },
+  { id: 'auto', title: 'Ask me before risky actions', value: 'They stop and ask first.' },
 ];
 
 const HELD = 'Saved, but the owner has to confirm it before it takes effect. Press Next to go on.';
@@ -68,7 +72,6 @@ export function PermissionsPage({
 }): ReactNode {
   const [saved, setSaved] = useState<Readonly<Record<string, Saved>> | null>(null);
   const [picked, setPicked] = useState<Readonly<Record<string, Mode>>>({});
-  const [open, setOpen] = useState(false);
   /** Counts the presses of "Try again": each reads the files once more. */
   const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
@@ -93,8 +96,6 @@ export function PermissionsPage({
     void load().then(read => {
       if (!current) return;
       setSaved(read);
-      // The box is ticked when the files agree with the defaults; a harness already on Auto opens "Change" so it is seen.
-      setOpen(Object.values(read).some(entry => entry.kind === 'mode' && entry.mode === 'auto'));
       host.current?.ready();
     });
     return () => {
@@ -114,12 +115,8 @@ export function PermissionsPage({
   const writable = Object.keys(shown);
   const autonomous = isAutonomous(shown);
 
-  const pick = (key: string, mode: Mode): void => {
-    setPicked(before => ({ ...before, [key]: mode }));
-  };
-  const tick = (on: boolean): void => {
-    setPicked(allSetTo(writable, on ? 'skip' : 'auto'));
-    if (!on) setOpen(true);
+  const pick = (mode: Mode): void => {
+    setPicked(allSetTo(writable, mode));
   };
 
   // What Next saves follows the pick: nothing when every file already says what is shown.
@@ -156,31 +153,25 @@ export function PermissionsPage({
     });
   }, [harnesses, picked, saved, files, load]);
 
-  const detailsId = useId();
   if (saved === null)
     return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
   const first = harnesses.find(harness => shown[harness.key] !== undefined);
   const skipping = harnesses.filter(harness => shown[harness.key] === 'skip');
+  const unreadable = harnesses.filter(harness => saved[harness.key]?.kind !== 'mode');
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-onboarding-step="onboarding.permissions">
-      <label
-        className="kt-panel flex min-h-[44px] min-w-0 cursor-pointer items-start gap-3 p-panel hover:border-accent has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-focus"
-        data-permissions-defaults=""
-      >
-        <input
-          type="checkbox"
-          className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
-          checked={autonomous}
-          disabled={writable.length === 0}
-          onChange={event => tick(event.currentTarget.checked)}
-        />
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="text-row font-semibold text-fg">Use Ferretry’s autonomous defaults (recommended)</span>
-          <span className="text-cell text-muted">
-            {harnesses.map(harness => harness.label).join(' and ')} run commands without stopping to ask.
-          </span>
-        </span>
-      </label>
+    <div
+      className="flex min-w-0 flex-col gap-3"
+      data-onboarding-step="onboarding.permissions"
+      data-permissions-defaults=""
+    >
+      <ChoiceList
+        label="What should ferrets do before a risky action?"
+        mode="one"
+        disabled={writable.length === 0}
+        groups={[{ id: 'permissions', label: 'Permissions', options: OPTIONS }]}
+        value={writable.length === 0 ? null : autonomous ? 'skip' : 'auto'}
+        onChange={next => pick(next as Mode)}
+      />
       {skipping.length === 0 ? null : (
         <div
           className="flex min-w-0 flex-col gap-1 text-cell text-muted"
@@ -197,61 +188,34 @@ export function PermissionsPage({
           ))}
         </div>
       )}
-      <button
-        type="button"
-        className="inline-flex min-h-[44px] items-center self-start text-cell underline"
-        aria-expanded={open}
-        aria-controls={detailsId}
-        onClick={() => setOpen(!open)}
-        data-permissions-change=""
-      >
-        Change
-      </button>
-      {open ? (
-        <div id={detailsId} className="flex min-w-0 flex-col gap-3" data-permissions-details="">
-          {harnesses.map(harness => {
-            const entry = saved[harness.key];
-            return (
-              <section key={harness.key} className="flex min-w-0 flex-col gap-2" data-permissions-harness={harness.key}>
-                <h3 className="m-0 text-cell font-semibold text-fg">{harness.label}</h3>
-                {entry?.kind === 'mode' ? (
-                  <ChoiceList
-                    label={`${harness.label} permissions`}
-                    mode="one"
-                    groups={[{ id: harness.key, label: harness.label, options: OPTIONS }]}
-                    value={shown[harness.key] ?? entry.mode}
-                    onChange={next => pick(harness.key, next as Mode)}
-                  />
-                ) : (
-                  <p className="m-0 text-cell text-warn" role="alert" data-permissions-unknown={harness.key}>
-                    {entry?.kind === 'failed'
-                      ? entry.words
-                      : `The current mode is unknown: this page cannot read it safely. Change this at the machine: ${
-                          entry?.kind === 'unknown' ? entry.where : harness.file
-                        }`}
-                    {entry?.kind === 'failed' ? (
-                      <>
-                        {' '}
-                        <button
-                          type="button"
-                          className="fy-inline-action"
-                          data-permissions-retry={harness.key}
-                          onClick={() => {
-                            setSaved(null);
-                            setAttempt(count => count + 1);
-                          }}
-                        >
-                          Try again
-                        </button>
-                      </>
-                    ) : null}
-                  </p>
-                )}
-              </section>
-            );
-          })}
-        </div>
-      ) : null}
+      {unreadable.map(harness => {
+        const entry = saved[harness.key];
+        return (
+          <p key={harness.key} className="m-0 text-cell text-warn" role="alert" data-permissions-unknown={harness.key}>
+            {entry?.kind === 'failed'
+              ? entry.words
+              : `${harness.label}: the current mode is unknown: this page cannot read it safely. Change this at the machine: ${
+                  entry?.kind === 'unknown' ? entry.where : harness.file
+                }`}
+            {entry?.kind === 'failed' ? (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="fy-inline-action"
+                  data-permissions-retry={harness.key}
+                  onClick={() => {
+                    setSaved(null);
+                    setAttempt(count => count + 1);
+                  }}
+                >
+                  Try again
+                </button>
+              </>
+            ) : null}
+          </p>
+        );
+      })}
       {first === undefined ? null : (
         <StepDemo>
           <PermissionDemo tool={first.label} mode={shown[first.key] ?? 'skip'} />

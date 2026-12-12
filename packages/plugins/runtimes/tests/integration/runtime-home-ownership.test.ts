@@ -43,7 +43,6 @@ const isLink = async (target: string): Promise<boolean> => (await lstat(target))
 
 const documentWith = (layers: readonly string[]): AccountModelDocument => ({
   version: 1,
-  machine: { agentPermissions: 'skip' },
   credentials: {
     'claude-you': { harness: 'claude', store: 'host' },
     'codex-you': { harness: 'codex', store: 'host' },

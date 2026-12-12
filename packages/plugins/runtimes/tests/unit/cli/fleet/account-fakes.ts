@@ -37,7 +37,6 @@ export const machine = (overrides: Partial<MachineView> = {}): MachineView => ({
   name: 'studio',
   format: 'present',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

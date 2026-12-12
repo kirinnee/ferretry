@@ -95,7 +95,7 @@ function testAct(credential: Credential, preset: ProviderPreset | undefined): Lo
       available: false,
       reason:
         credential.preset === undefined
-          ? 'This login was not made from a preset, so Ferretry does not know a safe way to test it. Start an agent on it to check.'
+          ? 'Can’t test this one here. Start an agent with it to check.'
           : `Preset ${credential.preset} is not on this machine any more, so Ferretry does not know how to test this login.`,
     };
   }

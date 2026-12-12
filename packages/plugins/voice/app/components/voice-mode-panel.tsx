@@ -426,12 +426,14 @@ function VoiceModeSession({
     const detector = createBargeInDetector();
     // The reading and the live lines say through one stream view, so a stop both make together is one hush.
     const stream = shareStream(() => handle.current ?? undefined);
+    // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
+    const machineReply = (): ReplyState | undefined => (player?.failed?.() === true ? 'absent' : replyState.current);
     const speaker =
       player === undefined
         ? undefined
         : createMachineSpeaker({
             stream,
-            replyState: () => replyState.current,
+            replyState: machineReply,
             player,
             onActive: active => {
               voices.current.reading = active;
@@ -443,7 +445,7 @@ function VoiceModeSession({
         ? undefined
         : createLiveLines({
             stream,
-            replyState: () => replyState.current,
+            replyState: machineReply,
             player,
             onActive: active => {
               voices.current.lines = active;
@@ -621,6 +623,11 @@ function VoiceModeSession({
         <Button data-voice-mode-resume="" onClick={() => void micRef.current?.resume?.()} type="button">
           <Mic aria-hidden="true" size={16} /> Resume
         </Button>
+      ) : null}
+      {player?.failed?.() === true ? (
+        <p className="fy-voice-mode__note" data-voice-mode-player-note="" role="status">
+          This device cannot play {machine}&apos;s voice, so its own voice reads the replies.
+        </p>
       ) : null}
       {micNote === null ? null : (
         <p className="fy-voice-mode__note" data-voice-mode-mic-note="" role="status">

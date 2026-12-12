@@ -53,6 +53,8 @@ const STATES = [
 ] as const;
 
 const VIEWPORTS = [
+  // 344 is the Galaxy Fold's folded cover screen: its row stacks each side (chat.css) so the field still shows its placeholder.
+  { width: 344, height: 760, phone: true },
   { width: 390, height: 844, phone: true },
   { width: 1_440, height: 900, phone: false },
 ] as const;

@@ -43,7 +43,10 @@ function rig() {
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
   let stops = 0;
+  /** This device's sound decoder could not open (B5-7). */
+  const decoder = { broken: false };
   const fakePlayer: ReplyPlayer = {
+    failed: () => decoder.broken,
     // The person has heard half of what was played, all of it line 0.
     position: () =>
       played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },
@@ -88,6 +91,7 @@ function rig() {
     sent,
     starts,
     played,
+    decoder,
     stops: () => stops,
     client,
     mic,
@@ -221,6 +225,33 @@ describe('V4: voice mode speaks while the ferret works', () => {
         ?.say({ id: 'Nobody can say this.', text: 'Nobody can say this.', kind: 'first' }, () => undefined),
     ).toBe(false);
     expect(r.lineFrames()).toEqual([]);
+  });
+
+  test('RED→GREEN B5-7 (before: the machine spoke into a decoder that never opened, so nothing was heard): a device that cannot play the machine’s sound sends it no line and says why', async () => {
+    const r = rig();
+    r.decoder.broken = true;
+    mounted = await mount(tree(r));
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+    expect(
+      r.store
+        .live('ferret-1')
+        ?.say({ id: 'Heard on the phone.', text: 'Heard on the phone.', kind: 'first' }, () => undefined),
+    ).toBe(false);
+    expect(r.lineFrames()).toEqual([]);
+    expect(q('[data-voice-mode-player-note]')?.textContent).toBe(
+      "This device cannot play desk's voice, so its own voice reads the replies.",
+    );
+  });
+
+  test('a device whose decoder opened shows no such note and gives the machine its lines', async () => {
+    const r = rig();
+    await begin(r);
+    expect(q('[data-voice-mode-player-note]')).toBeNull();
+    expect(
+      r.store.live('ferret-1')?.say({ id: 'Said by desk.', text: 'Said by desk.', kind: 'first' }, () => undefined),
+    ).toBe(true);
   });
 
   test('ending voice mode takes the voice back from live lines', async () => {

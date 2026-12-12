@@ -99,7 +99,6 @@ const runtime = {
 
 const MACHINE_SETTINGS = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: null,
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
@@ -165,7 +164,6 @@ const cases: readonly SchemaCase[] = [
       name: 'studio',
       format: 'none',
       setUp: false,
-      agentPermissions: 'skip',
       defaultRuntime: null,
       agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
       browserMode: 'headless',

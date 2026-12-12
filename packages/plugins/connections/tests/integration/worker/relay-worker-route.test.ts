@@ -511,6 +511,77 @@ describe('hosted relay worker routes', () => {
   });
 });
 
+describe('a relay that requires daemons able to hibernate', () => {
+  const OLD = '';
+  const NEW = '?features=claim-probe,claim-handover,hibernate-v1';
+  const withGate = <T extends RelayEnvironment>(value: T, setting = 'hibernate-v1'): T => ({
+    ...value,
+    REQUIRE_DAEMON_CAPS: setting,
+  });
+
+  it('should serve an old daemon exactly as before while the requirement is off (the default)', async () => {
+    const hosted = hostedEnvironment();
+    const response = await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon${OLD}`), hosted.value);
+    should(response.status).equal(101);
+    should(hosted.rendezvousRequests).have.length(1);
+
+    const selfHosted = environment(daemonId);
+    should(
+      (await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon`), withGate(selfHosted.value, ''))).status,
+    ).equal(101);
+  });
+
+  it('should refuse an old daemon with 4434 and its reason, before any control request or object is touched', async () => {
+    const hosted = hostedEnvironment();
+    const runtime = testRuntime();
+    await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon${OLD}`), withGate(hosted.value), runtime);
+
+    should(refusal(runtime)).match({
+      control: { t: 'error', code: SESSION_CLOSE_CODES.upgradeRequired, reason: /requires a newer Ferretry/u },
+      code: SESSION_CLOSE_CODES.upgradeRequired,
+    });
+    // Nothing was reserved and nothing woken: a daemon that keeps redialling keeps no object awake.
+    should(hosted.controlRequests).have.length(0);
+    should(hosted.routed).deepEqual([]);
+    should(hosted.rendezvousRequests).have.length(0);
+
+    // A daemon that announced some other feature but not this one is still too old.
+    const other = testRuntime();
+    await relayFetch(
+      upgrade(`/v1/rendezvous/${daemonId}/daemon?features=claim-probe,claim-handover`),
+      withGate(hosted.value),
+      other,
+    );
+    should(refusal(other).code).equal(SESSION_CLOSE_CODES.upgradeRequired);
+  });
+
+  it('should refuse the same on a self-hosted relay that turned the requirement on', async () => {
+    const { value, routed } = environment(daemonId);
+    const runtime = testRuntime();
+    await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon`), withGate(value), runtime);
+    should(refusal(runtime).code).equal(SESSION_CLOSE_CODES.upgradeRequired);
+    should(routed).deepEqual([]);
+  });
+
+  it('should serve an updated daemon, and every client, normally — a new device can still pair', async () => {
+    const hosted = hostedEnvironment();
+    const gated = withGate(hosted.value);
+    const daemon = await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon${NEW}`), gated);
+    should(daemon.status).equal(101);
+    // A phone announces no features and is never refused for it; pairing is a session carried over that arrival.
+    const client = await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/client`), gated);
+    should(client.status).equal(101);
+    should(hosted.rendezvousRequests).have.length(2);
+  });
+
+  it('should leave an updated daemon alone on a Worker that never heard of the requirement (mixed versions)', async () => {
+    // The setting is just not there: today's Worker ignores both the variable and the feature name.
+    const hosted = hostedEnvironment();
+    const response = await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/daemon${NEW}`), hosted.value);
+    should(response.status).equal(101);
+  });
+});
+
 describe('hosted relay reservations whose answer is lost', () => {
   /**
    * A real control object behind a stub that commits and *then* loses the reply.
