@@ -16,7 +16,7 @@ import { Floating, useDialogFocus } from '@ferretry/app/ui';
 import { cn } from '@ferretry/app/ui';
 import type { LessonsConnection } from './api.ts';
 import { estimateLessonsScan, lessonsErrorMessage } from './api.ts';
-import { Button } from '@ferretry/app/ui';
+import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   basename,
   estimateNotes,
@@ -178,13 +178,14 @@ function ScanProgressBody({
         <Button className="min-h-[44px]" onClick={onHide}>
           Hide
         </Button>
-        <Button
+        <ActionButton
           variant="danger"
           className="min-h-[44px]"
-          onClick={() => void onCancel().catch((reason: unknown) => setError(lessonsErrorMessage(reason)))}
+          busyLabel="Cancelling…"
+          onAction={() => onCancel().catch((reason: unknown) => setError(lessonsErrorMessage(reason)))}
         >
           Cancel scan
-        </Button>
+        </ActionButton>
       </footer>
     </>
   );
@@ -399,11 +400,13 @@ function ScanForm({
         <Button
           variant="primary"
           className="min-h-[44px] items-center gap-1.5"
-          disabled={!ready || starting}
+          busy={starting}
+          busyLabel="Starting…"
+          icon={<ScanSearch size={14} aria-hidden="true" />}
+          disabled={!ready}
           onClick={() => void start()}
         >
-          <ScanSearch size={14} aria-hidden="true" />
-          {starting ? 'Starting…' : 'Start scan'}
+          Start scan
         </Button>
       </footer>
     </>
