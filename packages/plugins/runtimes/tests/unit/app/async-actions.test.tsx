@@ -36,7 +36,8 @@ const press = async (target: HTMLButtonElement): Promise<void> => {
     target.click();
     target.click();
   });
-  expect(target.disabled).toBe(true);
+  // The shared busy Button keeps focus (aria-disabled); a control of its own may still be natively disabled.
+  expect(target.disabled || target.getAttribute('aria-disabled') === 'true').toBe(true);
   expect(target.getAttribute('aria-busy')).toBe('true');
   await interact(() => new Promise(resolve => setTimeout(resolve, 175)));
   expect(target.querySelector('[data-spinner]') !== null).toBe(true);
