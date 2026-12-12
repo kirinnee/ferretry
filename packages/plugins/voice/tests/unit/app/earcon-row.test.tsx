@@ -101,11 +101,11 @@ describe('the panel listener', () => {
     );
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
-    expect(mounted.container.querySelector('[data-voice-mode="on"]')).not.toBeNull();
+    expect(r.store.get('f1').active).toBe(true);
     // The listener draws nothing of its own.
     expect(mounted.container.querySelector('[data-voice-earcons]')).toBeNull();
     await interact(() => r.store.end('f1'));
-    expect(mounted.container.querySelector('[data-voice-mode="on"]')).toBeNull();
+    expect(r.store.get('f1').active).toBe(false);
   });
 
   test("V-11: the earcon sounds through the page's one output (the audio element's stream node)", async () => {

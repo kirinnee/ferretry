@@ -1,12 +1,12 @@
 /**
- * Voice mode's panel (`VoiceModeSlot` and the Voice mode button) in front of a stand-in composer, over a fake machine.
+ * Voice mode's runner (`VoiceModeSlot`) and the Talk controls (`VoiceModeButton`: waveform, two mutes, Stop) beside a stand-in
+ * composer, over a fake machine. There is no panel: the composer is always shown.
  * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow`. `slow`: the link is in high
  * performance mode (what Connections publishes), so pressing starts on the phone with its banner and no stream opens. `lost`: the machine drops the stream
  * mid-chat and the panel carries on with the phone's own engine; `unreachable`: the machine cannot be reached on press. The
  * phone's engine is a scripted recognition (it "hears" one sentence, then a pause) and its send is a stand-in for
  * Conversation's outbox (`enqueueSend`) that records the messages in `window.__fake.sent`. The stand-in composer is a text box holding the draft
- * "half a thought" and a Send button, so the page can prove the composer is hidden while voice mode is on and that the SAME
- * box (draft intact) is back after End. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
+ * "half a thought" and a Send button, so the page can prove the SAME box (draft intact) is there the whole time. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
  * talking); nothing here records audio. `speaking`: `window.__read()` hands a reply to the page's read-aloud controller and the
  * fake machine answers each line it is sent with a quiet tone, at the speed it plays, until it is hushed.
  * `window.__fake` records what the machine was sent.
@@ -37,6 +37,8 @@ import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const talk = params.get('talk') ?? 'hearing';
+/** The drawer-width composer (what a phone gets), as the app stamps it; the desktop's is the plain row. */
+const phone = params.get('phone') === '1';
 if (talk === 'slow') publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
 
 const fake = {
@@ -44,6 +46,11 @@ const fake = {
   units: 0,
   closed: [] as unknown[],
   micStopped: 0,
+  /** Whether the microphone was told to mute (the person's Mute microphone). */
+  micMuted: false,
+  /** Loud units the fake microphone made while unmuted, and while muted (the second must stay 0: a muted microphone makes silence). */
+  loudUnits: 0,
+  loudWhileMuted: 0,
   reads: 0,
   lines: [] as string[],
   hushes: 0,
@@ -113,14 +120,22 @@ const mic: MicSource = {
   start: async onUnit => {
     const timer = setInterval(() => {
       fake.units += 1;
-      onUnit(unitOf(new Int16Array(640).fill(flags.__loud === true ? 7_000 : 0), flags.__loud !== true));
+      // Like the real microphone: a muted one makes silence whatever is said in the room.
+      const loud = flags.__loud === true && !fake.micMuted;
+      if (flags.__loud === true) {
+        if (fake.micMuted) fake.loudWhileMuted += 1;
+        else fake.loudUnits += 1;
+      }
+      onUnit(unitOf(new Int16Array(640).fill(loud ? 7_000 : 0), !loud));
     }, 40);
     mic.stop = () => {
       fake.micStopped += 1;
       clearInterval(timer);
     };
   },
-  setMuted: () => undefined,
+  setMuted: muted => {
+    fake.micMuted = muted;
+  },
   stop: () => undefined,
 };
 
@@ -277,11 +292,29 @@ const controller = createReadAloud({
 flags.__read = () => controller.read('reply', '<voice>Let me check the build.</voice>');
 flags.__reading = () => controller.getState().status;
 
+/**
+ * A stand-in for the chat composer's own layout rules (Conversation's `chat.css`: another package, reached only through its
+ * contract, so it is copied here in small): the row, the docks (a column on the phone layout, no box on a desktop), a 36 px
+ * button that is 44 px under a finger. Voice's own rules in `voice-mode.css` are written against these same class names.
+ */
+const COMPOSER_STAND_IN = `
+.fy-composer-row { align-items: stretch; border: 1px solid var(--border-strong); border-radius: 12px; display: flex; gap: 4px; padding: 6px; }
+.fy-composer-dock { display: contents; }
+.fy-composer[data-composer-layout='phone'] .fy-composer-dock { display: flex; flex-direction: column; flex: 0 0 auto; gap: 2px; justify-content: flex-end; }
+.fy-composer-input-layer { align-self: center; flex: 1 1 auto; min-width: 0; padding: 7px 4px; position: relative; width: 100%; }
+.fy-composer-input-layer textarea { background: transparent; border: 0; color: inherit; display: block; font: inherit; resize: none; width: 100%; }
+.fy-composer .fy-composer-row button { min-height: 36px; min-width: 36px; }
+@media (pointer: coarse) { .fy-composer .fy-composer-row button { min-height: 44px; min-width: 44px; } }
+.fy-composer-slot { display: block; height: 36px; width: 36px; }
+.fy-composer-row { container: fy-composer-row / inline-size; }
+`;
+
 function Scene() {
   const [draft, setDraft] = useState('half a thought');
   const working = talk === 'working';
   return (
     <ReadAloudProvider controller={controller}>
+      <style>{COMPOSER_STAND_IN}</style>
       <main
         className="fy-vs"
         style={{
@@ -302,22 +335,43 @@ function Scene() {
             createMic={() => mic}
             createPlayer={() => createVoiceModePlayer(() => createPacketDecoder(browserOpusEnvironment(), PROBE_MS))}
             fallback={
-              <div data-fake-composer="" style={{ alignItems: 'center', display: 'flex', gap: 8 }}>
-                <textarea
-                  aria-label="Message"
-                  onChange={event => setDraft(event.target.value)}
-                  style={{ flex: 1, minHeight: 44 }}
-                  value={draft}
-                />
-                <VoiceModeButton
-                  client={client as never}
-                  ferretId="ferret-1"
-                  phoneListens={() => (talk === 'notinstalled' ? 'none' : 'own')}
-                  store={store}
-                />
-                <button className="kt-btn" type="button">
-                  Send
-                </button>
+              <div
+                className="fy-composer"
+                data-composer-dock-layout="stacked"
+                data-composer-layout={phone ? 'phone' : undefined}
+                data-fake-composer=""
+              >
+                <div className="fy-composer-row">
+                  <div className={phone ? 'fy-composer-dock' : undefined} data-composer-dock="start">
+                    <button aria-label="Attach" className="fy-composer-icon" type="button">
+                      +
+                    </button>
+                    <button aria-label="Dictate" className="fy-composer-icon" type="button">
+                      🎙
+                    </button>
+                  </div>
+                  <div className="fy-composer-input-layer">
+                    <textarea
+                      aria-label="Message"
+                      onChange={event => setDraft(event.target.value)}
+                      rows={1}
+                      value={draft}
+                    />
+                  </div>
+                  <div className="fy-composer-dock" data-composer-dock="">
+                    <VoiceModeButton
+                      client={client as never}
+                      ferretId="ferret-1"
+                      // Nothing on this phone can listen when the machine has no speech: the notice with the install button.
+                      {...(talk === 'notinstalled' ? { phoneListens: () => 'none' as const } : {})}
+                      store={store}
+                    />
+                    {phone ? <span aria-hidden="true" className="fy-composer-slot" /> : null}
+                    <button aria-label="Send" className="fy-composer-send" type="submit">
+                      ↑
+                    </button>
+                  </div>
+                </div>
               </div>
             }
             ferretId="ferret-1"

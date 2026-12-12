@@ -2,11 +2,12 @@
  * Which ferrets this page is in voice mode with, which engine each is on, and the one sentence left behind when a voice
  * mode ended on its own.
  *
- * Voice mode is drawn in two places that cannot see each other: the Voice button in the composer's tools (which starts it)
- * and the panel that stands in front of the composer (which runs it). This store is the one fact they share, held per page
- * by `voiceSurfaces`. It holds no audio, no words and no secret: only "on or off", which engine, the machine's name,
- * sentences, and the sound output the button opened inside the tap (a browser lets sound start only from one, so the panel
- * that runs later takes it from here instead of making its own).
+ * Voice mode is drawn in two places that cannot see each other: the Talk button in the composer's tools (which starts it,
+ * shows what it is doing and stops it) and the runner beside the composer (which runs it and draws nothing of its own: the
+ * chat itself shows what was heard, as the person's message, and what is said back). This store is the one fact they share,
+ * held per page by `voiceSurfaces`. It holds no audio, no words and no secret: only "on or off", which engine, the machine's
+ * name, sentences, what the runner is doing right now (`status`), and the sound output the button opened inside the tap (a
+ * browser lets sound start only from one, so the runner that starts later takes it from here instead of making its own).
  *
  * TWO ENGINES. `machine` (the default) is the machine's speech over the voice stream. `phone` is this device's own
  * dictation engine and voice: it is only ever a fallback, and `banner` is the sentence that says why (the machine could not
@@ -14,6 +15,7 @@
  * cannot exist, so the person is never on it without being told.
  */
 import { useSyncExternalStore } from 'react';
+import type { StreamState } from '../../../contract/index.ts';
 import type { ReplyPlayer } from '../stream/voice-stream.ts';
 import type { LiveSink } from './live-lines.ts';
 import type { SettingsTarget } from './phone-listener.ts';
@@ -26,6 +28,19 @@ export interface SpeechOffer {
 }
 
 type VoiceModeEngine = 'machine' | 'phone';
+
+/** What the runner is doing while voice mode is on: what the Talk button shows and says. */
+export interface VoiceModeStatus {
+  /** What the machine (or this phone's engine) is doing: loading, listening, hearing, working, or muted (the mic sends nothing). */
+  readonly state: StreamState;
+  /** Whose voice is being heard right now: the machine's, this device's own, or no one's. */
+  readonly voice: 'machine' | 'device' | 'none';
+  /** The same, in one sentence: the Talk button's tooltip and its screen-reader announcement. */
+  readonly sentence: string;
+}
+
+/** Before the runner has said anything. */
+const STARTING_STATUS: VoiceModeStatus = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' };
 
 export interface VoiceModeState {
   readonly active: boolean;
@@ -53,6 +68,14 @@ export interface VoiceModeState {
    * to the phone's, in either direction) keeps it: the engine that takes over honours it before it opens a microphone.
    */
   readonly muted: boolean;
+  /** What the runner is doing now. Starts as "loading"; replaced by `setStatus`. */
+  readonly status: VoiceModeStatus;
+  /**
+   * Whether the PERSON pressed "Mute reply voice": the reply text still arrives in the chat, and nothing is spoken (neither the
+   * machine's voice nor this device's). Like `muted` it lives here so a handoff between engines keeps it; a new voice mode starts
+   * with the voice on.
+   */
+  readonly replyMuted: boolean;
   /** The loop is on the phone because the LINK could not carry the machine's stream (not by choice, not because the machine was lost): only then may it go back. */
   readonly viaLink?: boolean;
 }
@@ -65,6 +88,8 @@ const OFF: VoiceModeState = {
   notice: null,
   session: '',
   muted: false,
+  status: STARTING_STATUS,
+  replyMuted: false,
 };
 
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
@@ -80,6 +105,16 @@ export interface VoiceModeStore {
   reopen(ferretId: string): void;
   /** The person's Mute / Unmute. Kept across a handoff between engines; a new voice mode starts unmuted. */
   setMuted(ferretId: string, muted: boolean): void;
+  /** The person's Mute reply voice / Unmute reply voice. Kept across a handoff between engines; a new voice mode starts with the voice on. */
+  setReplyMuted(ferretId: string, replyMuted: boolean): void;
+  /**
+   * The microphone's level right now, 0 (silence) to 1, as the runner measures it: what the waveform in the composer draws. It is
+   * NOT state (it changes ~20 times a second and re-renders nothing): whoever draws it reads the latest with `level` on its own clock.
+   */
+  setLevel(ferretId: string, level: number): void;
+  level(ferretId: string): number;
+  /** The runner says what it is doing; the Talk button shows it. A change only: the same status again re-renders nothing. */
+  setStatus(ferretId: string, status: VoiceModeStatus): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
   end(ferretId: string, notice?: string, offer?: SpeechOffer, toSettings?: SettingsTarget): void;
   dismiss(ferretId: string): void;
@@ -93,6 +128,7 @@ export interface VoiceModeStore {
 export function createVoiceModeStore(mint: () => string = newVoiceSession): VoiceModeStore {
   let states: ReadonlyMap<string, VoiceModeState> = new Map();
   const sinks = new Map<string, LiveSink>();
+  const levels = new Map<string, number>();
   const listeners = new Set<() => void>();
   const set = (ferretId: string, next: VoiceModeState): void => {
     const copy = new Map(states);
@@ -112,6 +148,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         notice: null,
         session: mint(),
         muted: false,
+        status: STARTING_STATUS,
+        replyMuted: false,
         ...(player === undefined ? {} : { player }),
       }),
     fallBack: (ferretId, why, viaLink = false) => {
@@ -131,8 +169,26 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       if (current === undefined || !current.active || current.muted === muted) return;
       set(ferretId, { ...current, muted });
     },
+    setReplyMuted: (ferretId, replyMuted) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active || current.replyMuted === replyMuted) return;
+      set(ferretId, { ...current, replyMuted });
+    },
+    setLevel: (ferretId, level) => {
+      const next = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+      levels.set(ferretId, next);
+    },
+    level: ferretId => levels.get(ferretId) ?? 0,
+    setStatus: (ferretId, status) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.status;
+      if (was.state === status.state && was.voice === status.voice && was.sentence === status.sentence) return;
+      set(ferretId, { ...current, status });
+    },
     end: (ferretId, notice, offer, toSettings) => {
       const current = states.get(ferretId);
+      levels.delete(ferretId);
       if (current === undefined && notice === undefined) return;
       if (current !== undefined && !current.active && notice === undefined) return;
       set(
@@ -147,6 +203,8 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
               notice,
               session: '',
               muted: false,
+              status: STARTING_STATUS,
+              replyMuted: false,
               ...(offer === undefined ? {} : { offer }),
               ...(toSettings === undefined ? {} : { toSettings }),
             },

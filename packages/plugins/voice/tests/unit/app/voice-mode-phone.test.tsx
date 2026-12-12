@@ -174,8 +174,10 @@ const phone = () => {
   };
   let reading: ReadAloudState = IDLE;
   const heard = new Set<() => void>();
+  const silences: boolean[] = [];
   const reader = {
     supported: true,
+    setSilent: (on: boolean) => void silences.push(on),
     getState: () => reading,
     subscribe: (listener: () => void) => {
       heard.add(listener);
@@ -189,6 +191,7 @@ const phone = () => {
     client,
     enqueueSend,
     refusals,
+    silences,
     reader,
     dictation: { recognition: provider, meter: port },
     now: () => clock,
@@ -217,6 +220,8 @@ const until = async (condition: () => boolean, what: string): Promise<void> => {
 };
 const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const text = (selector: string): string => q(selector)?.textContent ?? '';
+/** What the Talk button is told: the runner's one output (besides the banner line) while voice mode is on. */
+const said = (store: ReturnType<typeof createVoiceModeStore>) => store.get('ferret-1').status;
 
 const phoneTree = (
   p: ReturnType<typeof phone>,
@@ -340,7 +345,8 @@ describe('the panel on the phone’s own engine', () => {
     expect(call?.ferretId).toBe('ferret-1');
     expect(call?.message).toBe('(voice) fix the login redirect');
     expect(call?.sendId).toMatch(/^phone-[0-9a-f-]{36}:1$/u);
-    await until(() => text('[data-voice-mode-outcome]') === 'Sent.', 'the Sent note');
+    // A send that went through needs no sentence: the chat shows the message.
+    expect(said(store).sentence).not.toContain('Not sent');
     // The loop carries on: a second utterance is a second message under the next id of the same session.
     await say(p, 'and run the tests');
     await until(() => p.calls.length === 2, 'the second utterance');
@@ -354,21 +360,25 @@ describe('the panel on the phone’s own engine', () => {
   test('a refused send says so and keeps listening; the phone has no retry of its own (the outbox is the one that retries)', async () => {
     const p = phone();
     p.refusals.count = 1;
-    mounted = await mount(phoneTree(p));
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
     await say(p, 'first words');
-    await until(() => text('[data-voice-mode-outcome]').startsWith('Not sent'), 'the Not sent note');
-    expect(text('[data-voice-mode-outcome]')).toBe('Not sent: The machine is not answering.');
+    await until(() => said(store).sentence.includes('Not sent'), 'the Not sent note');
+    expect(said(store).sentence).toContain('Not sent: The machine is not answering.');
     expect(p.calls).toHaveLength(1);
     expect(q('[data-engine="phone"]')).not.toBeNull();
     // The next turn is a new message under the next id of the same loop.
     await say(p, 'second words');
-    await until(() => text('[data-voice-mode-outcome]') === 'Sent.', 'the Sent note');
-    expect(p.calls).toHaveLength(2);
+    await until(() => p.calls.length === 2, 'the second send');
+    await until(() => !said(store).sentence.includes('Not sent'), 'the note to clear after a send that went through');
     expect(p.calls[1]?.sendId).toBe(sendIdOf((p.calls[0]?.sendId ?? '').replace(/:1$/u, ''), 2));
   }, 20_000);
 
   test('a phone with no Conversation outbox says so, and sends nothing', async () => {
     const p = phone();
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
     mounted = await mount(
       <ReadAloudProvider controller={p.reader}>
         <PhoneSession
@@ -380,34 +390,35 @@ describe('the panel on the phone’s own engine', () => {
           machine="desk"
           now={p.now}
           settings={settings()}
-          store={createVoiceModeStore()}
+          store={store}
           turn={{ state: 'your-turn', live: true }}
         />
       </ReadAloudProvider>,
     );
     await say(p, 'first words');
-    await until(() => text('[data-voice-mode-outcome]').startsWith('Not sent'), 'the Not sent note');
-    expect(text('[data-voice-mode-outcome]')).toContain('Conversation');
+    await until(() => said(store).sentence.includes('Not sent'), 'the Not sent note');
+    expect(said(store).sentence).toContain('Conversation');
     expect(p.calls).toEqual([]);
   }, 20_000);
 
-  test('Mute stops the take; while a reply is read aloud nothing is heard; both give the microphone back after', async () => {
+  test('A Mute (from the lock screen: there is no Mute button) stops the take; while a reply is read aloud nothing is heard; both give the microphone back after', async () => {
     const p = phone();
     const store = createVoiceModeStore();
     store.start('ferret-1', 'desk', keptOnPhoneBanner);
     mounted = await mount(phoneTree(p, store));
     await until(() => p.provider.created === 1, 'the first take');
     await interact(() => p.provider.begin());
-    await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
-    expect(text('[data-voice-mode-status]')).toContain('Muted');
+    await interact(() => store.setMuted('ferret-1', true));
+    expect(said(store).sentence).toContain('Muted');
     expect(p.provider.recognition.aborts).toBe(1);
     await wait(400);
     expect(p.provider.created).toBe(1); // muted: no new take starts
-    await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
+    await interact(() => store.setMuted('ferret-1', false));
     await until(() => p.provider.created === 2, 'listening again after Unmute');
     await interact(() => p.provider.begin());
     await p.setReading(true);
-    expect(text('[data-voice-mode-status]')).toContain('Reading the reply');
+    expect(said(store).sentence).toContain('Reading the reply');
+    expect(said(store).voice).toBe('device');
     expect(p.provider.recognition.aborts).toBe(1);
     await wait(400);
     expect(p.provider.created).toBe(2);
@@ -415,12 +426,42 @@ describe('the panel on the phone’s own engine', () => {
     await until(() => p.provider.created === 3, 'listening again after the reading');
   }, 20_000);
 
-  test('End gives the composer back, and an engine that cannot listen ends voice mode in its own sentence', async () => {
+  test('Mute reply voice silences the reader, and the phone still listens and sends', async () => {
     const p = phone();
     const store = createVoiceModeStore();
     store.start('ferret-1', 'desk', keptOnPhoneBanner);
     mounted = await mount(phoneTree(p, store));
-    await interact(() => (q('[data-voice-mode-end]') as HTMLButtonElement).click());
+    await interact(() => store.setReplyMuted('ferret-1', true));
+    expect(p.silences).toEqual([true]);
+    await say(p, 'still listening');
+    await until(() => p.calls.length === 1, 'the utterance to be sent');
+    await interact(() => store.setReplyMuted('ferret-1', false));
+    expect(p.silences).toEqual([true, false]);
+  }, 20_000);
+
+  test('the waveform level follows the microphone while a take is open, and is flat when none is', async () => {
+    const p = phone();
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
+    await until(() => p.provider.created === 1, 'the first take');
+    await interact(() => p.provider.begin());
+    await interact(() => p.setLevel(0.5));
+    await until(() => store.level('ferret-1') > 0.2, 'the level to follow the microphone');
+    await interact(() => p.setLevel(0));
+    await until(() => store.level('ferret-1') === 0, 'the level to fall back to flat');
+  }, 20_000);
+
+  test('Stop ends it, and an engine that cannot listen ends voice mode in its own sentence', async () => {
+    const p = phone();
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
+    // There is no panel: the phone engine draws the banner and nothing else, and the Talk button stops it.
+    expect(
+      mounted.container.querySelector('[data-voice-mode-end], [data-voice-mode-mute], [data-voice-mode-words]'),
+    ).toBeNull();
+    await interact(() => store.end('ferret-1'));
     expect(store.get('ferret-1').active).toBe(false);
 
     const broken = phone();
@@ -434,10 +475,12 @@ describe('the panel on the phone’s own engine', () => {
 
   test('Working is told from the chat’s own reading of the ferret', async () => {
     const p = phone();
-    mounted = await mount(phoneTree(p, createVoiceModeStore(), {}, { state: 'working', live: true }));
-    expect(text('[data-voice-mode-status]')).toContain('Working');
-    await mounted.render(phoneTree(p, createVoiceModeStore(), {}, { state: 'working', live: false }));
-    expect(text('[data-voice-mode-status]')).not.toContain('Working');
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store, {}, { state: 'working', live: true }));
+    expect(said(store).sentence).toContain('Working');
+    await mounted.render(phoneTree(p, store, {}, { state: 'working', live: false }));
+    expect(said(store).sentence).not.toContain('Working');
   });
 });
 
@@ -500,7 +543,7 @@ describe('a machine lost in the middle of a voice chat', () => {
     await interact(() => r.listeners().onOpen?.());
     await interact(() => r.listeners().onFrame(unit()));
     expect(q('[data-engine="phone"]')).toBeNull();
-    expect(text('[data-voice-mode-status]')).toContain('Listening');
+    expect(said(r.store).sentence).toContain('Listening');
 
     // The machine's route dies mid-chat (the socket drops with no close code a person pressed).
     await interact(() => r.listeners().onClose('lost', 1006));
@@ -510,7 +553,8 @@ describe('a machine lost in the middle of a voice chat', () => {
     expect(text('[data-voice-mode-banner]')).toBe(lostBanner('desk', 1006, undefined));
     expect(r.micStops()).toBeGreaterThanOrEqual(1);
     expect(q('[data-voice-mode-notice]')).toBeNull();
-    expect((q('[data-voice-mode-composer]') as HTMLElement).style.display).toBe('none');
+    // The composer stays where it was, whichever engine runs the loop.
+    expect(q('[data-composer]')).not.toBeNull();
 
     // The loop continues on the phone.
     await say(r.p, 'are you still there');
@@ -560,7 +604,7 @@ describe('a machine lost in the middle of a voice chat', () => {
     expect(r.store.get('ferret-1').active).toBe(false);
     expect(q('[data-engine="phone"]')).toBeNull();
     expect(text('[data-voice-mode-notice]')).toContain('permission');
-    expect((q('[data-voice-mode-composer]') as HTMLElement).style.display).toBe('contents');
+    expect(q('[data-composer]')).not.toBeNull();
   });
 
   test('pressing End on the machine is not a loss', async () => {
@@ -568,7 +612,7 @@ describe('a machine lost in the middle of a voice chat', () => {
     mounted = await mount(r.tree());
     await interact(() => r.store.start('ferret-1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
-    await interact(() => (q('[data-voice-mode-end]') as HTMLButtonElement).click());
+    await interact(() => r.store.end('ferret-1'));
     expect(r.store.get('ferret-1').active).toBe(false);
     expect(q('[data-engine="phone"]')).toBeNull();
   });
@@ -606,6 +650,8 @@ describe('B5-26 review: the browser speech discloses where the audio goes, on ev
       );
       expect(text('[data-voice-mode-banner]')).toBe(banner);
       expect(text(NOTE)).toContain('sends what you say to its vendor');
+      // It is a line above the composer, not a panel: nothing else is drawn.
+      expect(mounted.container.querySelector('section')).toBeNull();
     });
   }
 

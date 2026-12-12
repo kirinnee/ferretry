@@ -17,7 +17,7 @@ import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
  * The red/green proof of voice mode (unit 5) with the real engine and a real browser: Chrome's fake microphone plays a
  * recorded clip ("please fix the login redirect and run the tests again") into the SHIPPED `browserMic`, the page's
  * `VoiceModeSlot` carries it over a WebSocket to the daemon's real `VoiceStream` and the real Parakeet + Silero, and the
- * panel shows the words. The ferret is a recorder: it is handed what the machine would send, so the proof is when it is sent
+ * chat shows the message. The ferret is a recorder: it is handed what the machine would send, so the proof is when it is sent
  * after the person stops (the pause → sent time) and that it is sent ONCE (false sends: none), with the nonce proof the
  * stream needs coming back from the page. A real ferret needs a harness login and spends a subscription turn; the send
  * recorder is the same function the daemon hands the stream.
@@ -223,15 +223,20 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
         await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
         await tab.getByLabel('Message').fill('half a thought');
         await tab.locator('[data-voice-mode-start]').click();
-        await tab.locator('[data-voice-mode="on"]').waitFor({ state: 'visible' });
-        expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(false);
+        await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+        // No overlay: the composer is shown the whole time.
+        expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(true);
         const micOpened = performance.now();
-        // The chat is sent once, the panel says Sent, and the words are the clip's.
+        // The chat is sent once (the person's message arrives in the chat), and the words are the clip's.
         try {
-          await tab.locator('[data-voice-mode-outcome]').filter({ hasText: 'Sent.' }).waitFor({ timeout: 40_000 });
+          const sentBy = Date.now() + 40_000;
+          while (!sent.some(item => item.sendId === 'real:1')) {
+            if (Date.now() > sentBy) throw new Error('the utterance was not sent within 40 s');
+            await tab.waitForTimeout(100);
+          }
         } catch (failure) {
           const seen = await tab.evaluate(() => ({
-            panel: document.querySelector('[data-voice-mode]')?.textContent ?? null,
+            controls: document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? null,
             notice: document.querySelector('[data-voice-mode-notice]')?.textContent ?? null,
             log: (globalThis as unknown as { __log: { what: string }[] }).__log.map(entry => entry.what),
           }));
@@ -257,7 +262,6 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
           at: number;
           what: string;
         }[];
-        const interim = log.filter(entry => entry.what.startsWith('words interim'));
         console.log('mic opened → Sent shown (ms)', Math.round(doneAt - micOpened));
         console.log('page log', JSON.stringify(log.map(entry => entry.what)));
         console.log('sent', JSON.stringify(sent.map(item => ({ sendId: item.sendId, message: item.message }))));
@@ -280,10 +284,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
             reply: 'machine',
           },
         ]);
-        expect(interim.length).toBeGreaterThan(0);
         console.log('outcomes', JSON.stringify([...new Set(outcomes)]));
-        // The machine's final words are firm in the panel (the greyed interim style is gone).
-        expect(await tab.locator('[data-voice-mode-words]').getAttribute('data-final')).toBe('true');
         expect(entry).toHaveLength(1);
         expect(entry[0]?.sendId).toMatch(/^voice-on:vm-/u);
         expect(utterance).toHaveLength(1);
@@ -292,8 +293,8 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
           'voice please fix the login redirect and run the tests again',
         );
 
-        await tab.locator('[data-voice-mode-end]').click();
-        await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+        await tab.locator('[data-voice-mode-start]').click();
+        await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });
         expect(await tab.getByLabel('Message').inputValue()).toBe('half a thought');
         await tab.waitForTimeout(500);
         expect(sent).toHaveLength(2);

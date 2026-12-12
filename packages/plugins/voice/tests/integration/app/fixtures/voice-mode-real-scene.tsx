@@ -55,24 +55,15 @@ const client = {
 const store = createVoiceModeStore();
 store.subscribe(() => mark(`voice mode ${store.get('real-ferret').active ? 'on' : 'off'}`));
 
-let lastWords = '';
-let lastOutcome = '';
-const observer = new MutationObserver(() => {
-  const words = document.querySelector('[data-voice-mode-words]');
-  const text = words?.textContent ?? '';
-  const final = words?.getAttribute('data-final') === 'true';
-  const key = `${final}:${text}`;
-  if (text !== '' && key !== lastWords) {
-    lastWords = key;
-    mark(`words ${final ? 'final' : 'interim'}: ${text}`);
-  }
-  const outcome = document.querySelector('[data-voice-mode-outcome]')?.textContent ?? '';
-  if (outcome !== '' && outcome !== lastOutcome) {
-    lastOutcome = outcome;
-    mark(`outcome: ${outcome}`);
+// There is no panel to read: what voice mode is doing is the store's status sentence (the Talk button's tooltip).
+let lastSentence = '';
+store.subscribe(() => {
+  const sentence = store.get('real-ferret').status.sentence;
+  if (store.get('real-ferret').active && sentence !== lastSentence) {
+    lastSentence = sentence;
+    mark(`status: ${sentence}`);
   }
 });
-observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
 
 const root = document.getElementById('root');
 if (root !== null)

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 
+const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' } as const;
+
 describe('which ferrets are in voice mode', () => {
   test('a ferret starts off, and starting names the machine', () => {
     const store = createVoiceModeStore();
@@ -12,6 +14,8 @@ describe('which ferrets are in voice mode', () => {
       notice: null,
       session: '',
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
     store.start('f1', 'desk');
     expect(store.get('f1')).toEqual({
@@ -22,6 +26,8 @@ describe('which ferrets are in voice mode', () => {
       notice: null,
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
     expect(store.get('f2').active).toBe(false);
   });
@@ -38,6 +44,8 @@ describe('which ferrets are in voice mode', () => {
       notice: 'Lost desk.',
       session: '',
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
     store.dismiss('f1');
     expect(store.get('f1').notice).toBeNull();
@@ -129,6 +137,8 @@ describe('the phone engine, the fallback', () => {
       notice: null,
       session: expect.stringMatching(/^vm-/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
     store.end('f1');
     store.start('f1', 'desk');
@@ -151,6 +161,8 @@ describe('the phone engine, the fallback', () => {
       notice: null,
       session: expect.stringMatching(/^vm-/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
     store.fallBack('f1', 'Another reason.'); // already on the phone: the first reason stands
     expect(store.get('f1').banner).toBe('Lost desk.');
@@ -192,6 +204,8 @@ describe('the phone engine, the fallback', () => {
       notice: 'The microphone could not be opened.',
       session: '',
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
   });
 
@@ -213,5 +227,26 @@ describe('the phone engine, the fallback', () => {
     store.end('f1');
     store.start('f1', 'desk');
     expect(store.get('f1').muted).toBe(false);
+  });
+});
+
+describe('what the runner says it is doing', () => {
+  test('a new voice mode starts as loading; the runner replaces it; a change only wakes listeners; ending forgets it', () => {
+    const store = createVoiceModeStore();
+    store.setStatus('f1', { state: 'listening', voice: 'none', sentence: 'x' });
+    expect(store.get('f1').status).toEqual(STARTING); // not on: nothing to say
+    store.start('f1', 'desk');
+    expect(store.get('f1').status).toEqual(STARTING);
+    store.setStatus('f1', { state: 'listening', voice: 'machine', sentence: 'Speaking.' });
+    expect(store.get('f1').status).toEqual({ state: 'listening', voice: 'machine', sentence: 'Speaking.' });
+    let woken = 0;
+    store.subscribe(() => {
+      woken += 1;
+    });
+    store.setStatus('f1', { state: 'listening', voice: 'machine', sentence: 'Speaking.' });
+    expect(woken).toBe(0);
+    store.end('f1');
+    store.start('f1', 'desk');
+    expect(store.get('f1').status).toEqual(STARTING);
   });
 });
