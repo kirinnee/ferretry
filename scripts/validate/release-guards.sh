@@ -42,6 +42,10 @@ set -euo pipefail
 #      with that ref and a `workflow_dispatch` event, ONLY its `build` job checks out PR code (and holds no secret and no
 #      environment), `sign` names the RESOLVED merge commit, the never-backwards decision is per branch (a higher run number,
 #      no ancestry rule), and a stale PR or a branch that moved refuses the upload.
+#   4c. The model feed (`model-feed.yaml`) runs from `rebuild/5.0-after` and keeps its own hourly clock (a schedule fires only
+#      from the default branch): triggered only by a push to that branch and `workflow_dispatch`, every job opens with that
+#      ref, exactly the jobs start, poll, sign, deploy and clock, each environment used by exactly its one job, and only the
+#      clock may write (`actions: write`, to dispatch the next run).
 #   5. The Cloudflare token never meets checkout code: a deploy job (the PWA workflows AND the hosted relay and
 #      link-store workflows) that reads a CLOUDFLARE secret (spelled any way: any case, `secrets[...]`, `toJSON(secrets)`,
 #      `secrets: inherit`) has no checkout, no action but the SHA-pinned download/upload-artifact, no reusable workflow, no
@@ -78,6 +82,8 @@ main_ref="github.ref == 'refs/heads/main'"
 preview_ref_guard="github.ref == 'refs/heads/rebuild/preview'"
 try_app=.github/workflows/pwa-pages-try.yaml
 try_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
+feed_workflow=.github/workflows/model-feed.yaml
+feed_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after'"
 
 # 1. Release
 if [[ -f ${release} ]]; then
@@ -145,7 +151,7 @@ fi
 
 # 3. Everything else that can write, use an environment or read a secret
 for workflow in "${workflows[@]}"; do
-  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" || ${workflow} == "${try_app}" ]] && continue
+  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" || ${workflow} == "${try_app}" || ${workflow} == "${feed_workflow}" ]] && continue
   if triggers "${workflow}" | jq -e '(.push // {}) | has("tags")' >/dev/null; then
     fail "${workflow} is triggered by a tag; only CD may be"
   fi
@@ -370,6 +376,39 @@ if [[ -f ${try_app} ]]; then
     fail "${try_app}: wrangler's output must go to a file and be shown with the per-deployment address hidden (only the branch alias is printed)"
 fi
 
+# 4c. The model feed (`model-feed.yaml`): the hourly signed model list, run from `rebuild/5.0-after` because nothing changes
+# on main until 4.x retires, and a `schedule` fires only from the default branch. Its `clock` job waits on an environment
+# wait timer and dispatches the next run (packages/plugins/feed/scripts/clock.sh); the push trigger registers the file
+# and restarts a stopped clock. The token jobs (`sign`, `deploy`) are pinned by token-jobs.sh as well.
+if [[ -f ${feed_workflow} ]]; then
+  triggers "${feed_workflow}" | jq -e 'keys == ["push","workflow_dispatch"] and .push.branches == ["rebuild/5.0-after"] and ((.push | has("tags")) | not) and ((.push | has("paths")) | not) and ((.push | has("branches-ignore")) | not)' >/dev/null ||
+    fail "${feed_workflow} must be triggered only by workflow_dispatch and a push to rebuild/5.0-after (no schedule: it fires only from the default branch)"
+  json "${feed_workflow}" | jq -e --arg g "${feed_ref_guard}" '
+    def top_level_or($s):
+      ($s | gsub("'"'"'[^'"'"']*'"'"'"; "'"''"'")) as $t
+      | (reduce ($t | explode[]) as $c ({d: 0, p: 0, bad: false};
+          if $c == 40 then .d += 1 | .p = $c
+          elif $c == 41 then .d -= 1 | .p = $c
+          elif $c == 124 and .p == 124 and .d == 0 then .bad = true | .p = 0
+          else .p = $c end)) | .bad;
+    [.jobs[] | .if // ""] | length > 0 and all(startswith($g) and (.[($g | length):] | top_level_or(.) | not))' >/dev/null ||
+    fail "every job of ${feed_workflow} must open its if with ${feed_ref_guard}, followed only by && conditions (no top-level ||)"
+  json "${feed_workflow}" | jq -e '.jobs | keys == ["clock","deploy","poll","sign","start"]' >/dev/null ||
+    fail "${feed_workflow} must have exactly the jobs start, poll, sign, deploy and clock"
+  json "${feed_workflow}" | jq -e '
+    [.jobs | to_entries[] | select(.value.environment != null) | {key, env: (.value.environment | if type == "object" then .name else . end)}]
+    | sort_by(.key) == [{key: "clock", env: "model-feed-clock"}, {key: "deploy", env: "model-feed-deploy"}, {key: "sign", env: "model-feed"}]' >/dev/null ||
+    fail "${feed_workflow}: only sign (model-feed), deploy (model-feed-deploy) and clock (model-feed-clock) may use an environment, one each"
+  json "${feed_workflow}" | jq -e '
+    (.permissions // {} | tostring | test("write") | not)
+    and ([.jobs | to_entries[] | select(.value.permissions | tostring | test("write")) | .key] == ["clock"])
+    and (.jobs.clock.permissions == {"actions": "write", "contents": "read"})
+    and ([.jobs[] | .permissions // "missing" | tostring | test("contents\":\"write")] | any | not)' >/dev/null ||
+    fail "${feed_workflow}: only the clock may write, and only actions (to dispatch the next run); every job names its permissions"
+  json "${feed_workflow}" | jq -e '.jobs.clock | (tostring | test("secrets") | not)' >/dev/null ||
+    fail "${feed_workflow}: the clock job holds no secret"
+fi
+
 # 5. THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE. A job of a PWA deploy workflow that can read a CLOUDFLARE secret
 # has no `actions/checkout`, no action but the SHA-pinned `actions/download-artifact` and `actions/upload-artifact` (an
 # allow-list: no local, remote-composite or third-party action), no reusable workflow (a job that passes `secrets: inherit`
@@ -538,4 +577,4 @@ done
 
 bash "${script_dir}/release-guards/token-jobs.sh" || status=1
 ((status == 0)) || exit 1
-echo "✅ every job of cd.yaml sits behind main-only, so a tag off main publishes nothing for commits made after this guard lands (a v* tag on a 5.0 commit made before this guard would still publish; no agent ever creates or pushes a tag); the preview deploys from rebuild/preview alone, and a try app only from a dispatch on rebuild/5.0-after"
+echo "✅ every job of cd.yaml sits behind main-only, so a tag off main publishes nothing for commits made after this guard lands (a v* tag on a 5.0 commit made before this guard would still publish; no agent ever creates or pushes a tag); the preview deploys from rebuild/preview alone, a try app only from a dispatch on rebuild/5.0-after, and the model feed only from rebuild/5.0-after"
