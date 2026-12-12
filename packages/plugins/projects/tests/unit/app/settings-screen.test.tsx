@@ -270,6 +270,64 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await mounted.unmount();
   });
 
+  /** A scan job answering at once, and the registry that keeps what it found (as the daemon's scan does). */
+  const scanning = (found: readonly { path: string; remote: string; provider: string }[], calls: Call[]) => {
+    const kept = { current: PROJECT as Record<string, unknown> };
+    const job = {
+      id: '44444444-4444-4444-8444-444444444444',
+      kind: 'scan',
+      phase: 'done',
+      startedAt: '2026-12-12T10:00:00.000Z',
+      endedAt: '2026-12-12T10:00:01.000Z',
+      foldersChecked: 7,
+      reposFound: found.length,
+      repos: { repos: found, truncated: false },
+    };
+    return daemon(
+      {
+        [LIST]: () => [kept.current],
+        'POST /v1/projects/:id/repos/scan': () => {
+          if (found.length > 0) kept.current = { ...PROJECT, repos: found };
+          return job;
+        },
+      },
+      calls,
+    );
+  };
+
+  it('a project whose record holds no repos is scanned when Settings opens, and the registry keeps what was found', async () => {
+    const calls: Call[] = [];
+    const found = [
+      { path: 'argon', remote: 'https://github.com/o/argon', provider: 'github' },
+      { path: 'helium', remote: 'https://github.com/o/helium', provider: 'github' },
+    ];
+    const { client } = scanning(found, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => (c.textContent ?? '').includes('o/helium'), 'the scanned repos', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    expect(c.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos.');
+    expect(c.textContent ?? '').not.toContain('No repos found in this folder.');
+    // The scan kept them on the record, so the registry is read again (the project page then shows them too).
+    await settleUntil(() => sent(calls, LIST).length >= 2, 'the registry read again', interact);
+    await mounted.unmount();
+  });
+
+  it('a folder that really holds no repos is scanned once, not in a loop, and says so', async () => {
+    const calls: Call[] = [];
+    const { client } = scanning([], calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => (c.textContent ?? '').includes('No repos found in this folder.'),
+      'the empty answer',
+      interact,
+    );
+    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    await mounted.unmount();
+  });
+
   it('Scan again walks the folder and Back goes to the project page', async () => {
     const calls: Call[] = [];
     const job = {
@@ -280,7 +338,8 @@ describe('ProjectSettings (B5-19 S11)', () => {
       endedAt: '2026-12-12T10:00:01.000Z',
       repos: { repos: [{ path: 'zinc', remote: 'https://github.com/o/zinc', provider: 'github' }], truncated: false },
     };
-    const { client } = daemon({ 'POST /v1/projects/:id/repos/scan': job }, calls);
+    const known = { ...PROJECT, repos: [{ path: 'old', remote: 'https://github.com/o/old', provider: 'github' }] };
+    const { client } = daemon({ [LIST]: () => [known], 'POST /v1/projects/:id/repos/scan': job }, calls);
     const went: string[] = [];
     const mounted = await mount(screen(client, to => went.push(to)));
     const c = mounted.container;

@@ -90,6 +90,45 @@ describe('the project page: Repositories (F-101)', () => {
     await none.unmount();
   });
 
+  it('a record with no repos is scanned when the page opens, shows the scan, then the repos the daemon kept', async () => {
+    const calls: Call[] = [];
+    let held: ProjectInfo = PROJECT;
+    const found = withRepos('argon', 'helium').repos ?? [];
+    const client = page(
+      {
+        'POST /v1/projects/:id/repos/scan': () => {
+          held = withRepos('argon', 'helium');
+          return {
+            id: '44444444-4444-4444-8444-444444444444',
+            kind: 'scan',
+            phase: 'done',
+            startedAt: '2026-12-12T10:00:00.000Z',
+            endedAt: '2026-12-12T10:00:01.000Z',
+            repos: { repos: found, truncated: false },
+          };
+        },
+      },
+      calls,
+      () => held,
+    );
+    const mounted = await open(client);
+    await settleUntil(
+      () => mounted.container.querySelectorAll('[data-project-repo]').length === 2,
+      'the scanned repositories',
+      interact,
+    );
+    expect(calls.filter(call => call.route === 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    expect(mounted.container.querySelector('[data-project-repos="some"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a project that holds repos is not scanned just by opening its page', async () => {
+    const calls: Call[] = [];
+    const mounted = await open(page({}, calls, () => withRepos('app')));
+    expect(calls.filter(call => call.route === 'POST /v1/projects/:id/repos/scan')).toHaveLength(0);
+    await mounted.unmount();
+  });
+
   it('clones another repository into the project, then shows the registry’s new list and clears the address', async () => {
     const calls: Call[] = [];
     let held = withRepos('app');

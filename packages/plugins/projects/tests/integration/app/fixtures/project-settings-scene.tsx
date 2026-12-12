@@ -5,6 +5,7 @@
  *   ?view=settings|detail   the Settings screen (default) or the project page
  *   ?setup=none|done        whether the project's settings file says the setup was finished (default: none)
  *   ?rename=ok|refused      how the daemon answers a rename
+ *   ?repos=unscanned|scanning  the record holds no repos (registered, never scanned): the scan finds three / is still walking
  *   ?theme=<palette>-<mode>
  */
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -23,16 +24,28 @@ const view = params.get('view') ?? 'settings';
 const done = params.get('setup') === 'done';
 const refuseRename = params.get('rename') === 'refused';
 
+const unscanned = params.get('repos');
+const repoRecords = ['zinc', 'docs', 'infra'].map(path => ({
+  path,
+  remote: `https://github.com/fake-org/nitroso.${path}`,
+  provider: 'github' as const,
+  ...(path === 'zinc' ? { checkouts: 3 } : {}),
+}));
 let held: ProjectInfo = ProjectInfoSchema.parse({
   ...PROJECT,
   name: 'nitroso',
   accounts: ['gha_1'],
-  repos: ['zinc', 'docs', 'infra'].map(path => ({
-    path,
-    remote: `https://github.com/fake-org/nitroso.${path}`,
-    provider: 'github',
-    ...(path === 'zinc' ? { checkouts: 3 } : {}),
-  })),
+  ...(unscanned === null ? { repos: repoRecords } : {}),
+});
+/** The scan job the daemon would run: it keeps what it finds on the record, or (`scanning`) is still walking. */
+const scanJob = (phase: 'scanning' | 'done') => ({
+  id: '44444444-4444-4444-8444-444444444444',
+  kind: 'scan',
+  phase,
+  startedAt: '2026-12-12T10:00:00.000Z',
+  foldersChecked: 312,
+  reposFound: 3,
+  ...(phase === 'done' ? { endedAt: '2026-12-12T10:00:01.000Z', repos: { repos: repoRecords, truncated: false } } : {}),
 });
 
 const runtime = (name: string) => ({
@@ -65,6 +78,12 @@ const client = scripted({
     if (refuseRename) throw Object.assign(new Error('This device may not rename projects.'), { status: 403 });
     held = { ...held, name: (call.body as { name: string }).name };
     return held;
+  },
+  'POST /v1/projects/:id/repos/scan': () => scanJob('scanning'),
+  'GET /v1/projects/jobs/:id': () => {
+    if (unscanned === 'scanning') return scanJob('scanning');
+    held = ProjectInfoSchema.parse({ ...held, repos: repoRecords });
+    return scanJob('done');
   },
   'GET /v1/ferrets': [],
   'GET /v1/board/projects/:projectId/switch': { projectId: PROJECT.id, on: false, setBy: 'default', setAt: null },
