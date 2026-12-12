@@ -85,7 +85,7 @@ const FOLD: readonly Viewport[] = [
 }));
 
 /** Opens the scene on a machine's page, then moves to `path` the way a tap in the app does (no reload). */
-const open = async (viewport: Viewport, path: string, mode: 'light' | 'dark' = 'light') => {
+const open = async (viewport: Viewport, path: string, mode: 'light' | 'dark' = 'light', menu = viewport.phone) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: mode,
@@ -108,7 +108,7 @@ const open = async (viewport: Viewport, path: string, mode: 'light' | 'dark' = '
     }, path);
     await tab.waitForFunction(to => location.pathname === to, path);
   }
-  if (viewport.phone) {
+  if (menu) {
     await tab.click('button[aria-label^="Menu"]');
     await tab.waitForSelector('.fy-drawer--overlay');
   }
@@ -140,6 +140,59 @@ const measure = async (tab: Page) =>
 
 const ACTIVE = ['zoe-1', 'kai-1', 'hadi-1', 'piper-1'];
 const ENDED = ['ora-1', 'juno-1'];
+
+describe('exactly ONE ferret list is on screen at every width, the Ferrets page included', () => {
+  // The owner dislikes the mess of the same list twice: at 768 and up the wide drawer holds the list on every page, so the
+  // Ferrets page points at it instead of drawing its own. Below 768 the drawer is shut and the page keeps its own list.
+  const WIDTHS = [344, 673, 768, 884, 1_280].map(
+    (width): Viewport => ({ name: String(width), width, height: 900, phone: width < 768 }),
+  );
+  const visibleLists = async (tab: Page) =>
+    await tab.evaluate(
+      () =>
+        [...document.querySelectorAll('[data-ferret-list]')].filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden';
+        }).length,
+    );
+  for (const viewport of WIDTHS)
+    for (const path of ['/d/ws/ferrets', '/d/ws/board'])
+      it(`${viewport.name}: on ${path} one list is visible`, async () => {
+        // A phone's other pages have the list only inside the opened menu; the Ferrets page draws its own list under a shut one.
+        const { tab, close } = await open(viewport, path, 'light', viewport.phone && path === '/d/ws/board');
+        try {
+          await tab.waitForSelector('[data-ferret-list]', { timeout: 3_000 }).catch(() => undefined);
+          await shotOf(tab, `one-list-${viewport.name}-${path.split('/').at(-1)}`);
+          expect(await visibleLists(tab), 'one ferret list').toBe(1);
+        } finally {
+          await close();
+        }
+      });
+  it('1280: the Ferrets page says where the list is, in light and dark', async () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { tab, close } = await open(WIDE, '/d/ws/ferrets', mode);
+      try {
+        await tab.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 3_000 }).catch(() => undefined);
+        await shotOf(tab, `one-list-1280-ferrets-${mode}`);
+        expect(await tab.locator('.fy-main').innerText()).toContain('Your ferrets are in the side bar');
+      } finally {
+        await close();
+      }
+    }
+  });
+  it('390: the Ferrets page keeps its own list under a shut menu, in light and dark', async () => {
+    for (const mode of ['light', 'dark'] as const) {
+      const { tab, close } = await open(PHONE, '/d/ws/ferrets', mode, false);
+      try {
+        await tab.waitForSelector('[data-ferret-list]', { timeout: 3_000 }).catch(() => undefined);
+        await shotOf(tab, `one-list-390-ferrets-${mode}`);
+        expect(await visibleLists(tab)).toBe(1);
+      } finally {
+        await close();
+      }
+    }
+  });
+});
 
 describe('the drawer lists the ferrets at every Fold width, on every page, the Ferrets page included', () => {
   // The owner's Fold: "the ferrets still dont appear on the <== bar". The <== bar is the WIDE drawer (an unfolded Fold is 841 to 884
