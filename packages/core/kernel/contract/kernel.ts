@@ -86,6 +86,12 @@ export const HealthSchema = z.strictObject({
   build: z.number().int().nonnegative().optional(),
   /** The pull request a TRY build (a fy-try test instance) belongs to; absent from every other build. */
   tryInstance: z.number().int().positive().optional(),
+  /**
+   * That this daemon is a TEST instance and which kind (`try`: a fy-try pull-request instance; `preview`: the owner's 5.0 preview).
+   * Absent from every other build. An app reads it PER MACHINE to skip the passkey prompts for THIS machine alone and to draw the
+   * red banner; the daemon is the only one that enforces its own passkey gate, so a daemon saying it waives nothing but its own.
+   */
+  testInstance: z.enum(['try', 'preview']).optional(),
   features: z.array(z.string()).optional(),
 });
 export type Health = z.infer<typeof HealthSchema>;

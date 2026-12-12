@@ -401,4 +401,21 @@ describe('a daemon that says it is a try build', () => {
     await client.start();
     expect(client.daemonTryInstance).toBeUndefined();
   });
+
+  test('its health names the kind of test instance, and the client keeps it per daemon for the passkey and the banner', async () => {
+    for (const kind of ['try', 'preview'] as const) {
+      const client = answering({ protocol: 1, version: '5.0.0', testInstance: kind });
+      await client.start();
+      expect(client.daemonTestInstance).toBe(kind);
+    }
+  });
+
+  test('an ordinary daemon is not a test instance, and an unknown kind is dropped with the rest of that health', async () => {
+    const ordinary = answering({ protocol: 1, version: '5.0.0' });
+    await ordinary.start();
+    expect(ordinary.daemonTestInstance).toBeUndefined();
+    const odd = answering({ protocol: 1, version: '5.0.0', testInstance: 'real' });
+    await odd.start();
+    expect(odd.daemonTestInstance).toBeUndefined();
+  });
 });

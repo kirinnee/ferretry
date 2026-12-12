@@ -1078,12 +1078,22 @@ owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install
 the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
 variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
-needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and its app shows "TEST INSTANCE · PREVIEW · no passkey".
+needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and an app connected to it shows "TEST INSTANCE · PREVIEW · no passkey".
 A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
 deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
 act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
-(`FailClosedStepUps.skipsPasskey`) is the one place it lives; the app's passkey prompt, its "Add a passkey / Not now" screen after
-pairing, the onboarding Passkey step and the "no passkey yet" line are all quiet under the same fact.
+(`FailClosedStepUps.skipsPasskey`) is the one place it lives.
+
+**The app learns it PER MACHINE, from the daemon, never from its own build** (owner decision, 2026-12-12). The hosted apps (`ferretry-v5.pages.dev`,
+the try apps) are one bundle for every machine, and a real 5.0 release candidate pairs to the same app as the owner's try-build preview, so no app
+build sets the switch (`scripts/validate/try-instance.sh` fails if one does). A test daemon says `testInstance: "try" | "preview"` on
+`GET /v1/health` (`HealthSchema`, with `tryInstance` for the pull request); the shell reads it per daemon (`ShellRuntime.testInstanceOf`) and hands it
+to Access as `skipsPasskey(daemon)`. The app's passkey prompt, its "Add a passkey / Not now" screen after pairing, the onboarding Passkey step, the
+"no passkey yet" line and the red banner are all quiet or drawn for THAT machine alone, so a real daemon beside a test one in the same app still
+gets its unlock prompt on `401 unlock_required`, its step-up prompt and its passkey enrolment. Until a machine's health is read it counts as
+**not** a test instance, so an unread machine asks as a real one does. **This waives nothing**: a daemon that claims to be a test instance can only
+stop THIS app from asking ITS OWN passkey, and the daemon alone enforces its own gate, so a lying daemon already controlled what it
+waived.
 
 What does **not** change: grants still narrow exactly as before (a `--limited` device stays limited, a daemon-wide grant that is off
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness

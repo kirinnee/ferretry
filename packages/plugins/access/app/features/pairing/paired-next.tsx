@@ -11,7 +11,7 @@
 import { StepPageFrame } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { passkeysSkipped } from '../../lib/passkey-skipped.ts';
+import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
 import type { DaemonConnection } from '../../shell-grants.ts';
 import {
   FirstPasskeyOffer,
@@ -32,7 +32,7 @@ export interface PairedNextProps {
   >;
   /** Moves on (the host's navigation). Called at most once. */
   readonly onContinue: () => void;
-  /** Test seam: whether this is a test build that asks no passkey (the compiled fact otherwise). Then nothing is offered. */
+  /** Test seam: whether this machine is a test instance that asks no passkey (its own health answer otherwise). Then nothing is offered. */
   readonly passkeysSkipped?: boolean;
 }
 
@@ -43,8 +43,10 @@ export function PairedNext({
   createClient,
   offer,
   onContinue,
-  passkeysSkipped: skipped = passkeysSkipped(),
+  passkeysSkipped: skippedOverride,
 }: PairedNextProps) {
+  const machineSkips = usePasskeysSkipped(connection?.daemonId);
+  const skipped = skippedOverride ?? machineSkips;
   const [phase, setPhase] = useState<'checking' | 'offered' | 'added'>('checking');
   // An unlock is the next step on the card: it is the one way on, and "Continue" stands back from it (a quiet answer, not a second primary).
   const [unlockNext, setUnlockNext] = useState(false);
@@ -57,7 +59,7 @@ export function PairedNext({
     moved.current = true;
     next.current();
   }, []);
-  // A TEST BUILD HAS NO PASSKEY: the "Add a passkey / Not now" screen is never drawn, the page moves on at once.
+  // A TEST MACHINE HAS NO PASSKEY: the "Add a passkey / Not now" screen is never drawn, the page moves on at once.
   const offerable = !skipped && connection !== undefined && createClient !== undefined;
   useEffect(() => {
     if (!offerable) move();

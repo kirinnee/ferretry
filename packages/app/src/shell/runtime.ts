@@ -17,7 +17,7 @@ import {
 } from '../client/sentences.ts';
 import type { DaemonTransport } from '../client/transport.ts';
 import { type DaemonList, daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
-import { BUILD_TIME } from '@ferretry/kernel/contract';
+import { BUILD_TIME, type TestInstanceKind } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
@@ -372,6 +372,12 @@ export class ShellRuntime {
   tryInstanceOf(daemon: string): number | undefined {
     const connection = this.#connections.get(daemon);
     return connection?.kind === 'connected' ? connection.client.daemonTryInstance : undefined;
+  }
+
+  /** The kind of TEST instance `daemon` says it is (`GET /v1/health`), or `undefined` for an ordinary daemon or one not read yet. */
+  testInstanceOf(daemon: string): TestInstanceKind | undefined {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' ? connection.client.daemonTestInstance : undefined;
   }
 
   remedy(daemon: string): Remedy {

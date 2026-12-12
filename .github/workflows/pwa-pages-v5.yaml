@@ -216,10 +216,9 @@ jobs:
           PWA_RELEASE_SEQUENCE: ${{ github.run_number }}
           # A shallow checkout here would publish one catalog version forever; fail instead.
           MODEL_CATALOG_REQUIRE_HISTORY: '1'
-          # THE TEST SWITCH (owner order, 2026-12-11): the 5.0 preview is a TEST build, so its app asks no passkey and shows the red
-          # "TEST INSTANCE · PREVIEW" banner. Only this build step (never the sign or deploy jobs) sets it, and scripts/ci/hosted-app-origin.sh
-          # honours it only for exactly the preview origin set above; scripts/validate/try-instance.sh fails if any release route can.
-          FY_TRY_INSTANCE: '1'
+          # NO TEST SWITCH (owner change, 2026-12-12): this app is one bundle for every machine, the owner's try-build preview and a real
+          # 5.0 release candidate alike. Whether a machine asks no passkey and shows the red "TEST INSTANCE" banner is that DAEMON's own
+          # answer on `GET /v1/health` (`testInstance`), read per machine; scripts/validate/try-instance.sh fails if this job sets the switch.
         run: nix develop .#ci -c ./scripts/ci/build-pwa.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

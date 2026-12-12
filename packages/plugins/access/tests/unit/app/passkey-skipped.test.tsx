@@ -1,10 +1,10 @@
 /**
- * A TEST BUILD ASKS NO PASSKEY (docs/grants.md, "Test builds"), app side: no prompt for a refusal, no confirmation, no
- * "Add a passkey / Not now" screen after pairing, no onboarding Passkey step, no "no passkey yet" line. The same surfaces in an
- * ordinary build (the flag off, which is what a build without the compile-time fact reads) are unchanged.
+ * A TEST MACHINE ASKS NO PASSKEY (docs/grants.md, "Test builds"), app side, PER MACHINE (the app is one bundle for every machine): no prompt for a refusal, no confirmation, no
+ * "Add a passkey / Not now" screen after pairing, no onboarding Passkey step, no "no passkey yet" line. The same surfaces for an
+ * ordinary machine (one whose health says nothing about a test instance) are unchanged, in the same app, beside a test one.
  */
 import { describe, expect, it } from 'bun:test';
-import { passkeysSkipped } from '../../../app/lib/passkey-skipped.ts';
+import { holdPasskeySkips, passkeysSkipped } from '../../../app/lib/passkey-skipped.ts';
 import { PasskeyNudge } from '../../../app/features/settings/passkey-nudge.tsx';
 import { PairedNext } from '../../../app/features/pairing/paired-next.tsx';
 import { PasskeyStep } from '../../../app/features/onboarding/passkey-step.tsx';
@@ -33,10 +33,132 @@ const machine = () => {
   return { paths, create: async () => client };
 };
 
-describe('the compiled fact', () => {
-  it('is off in this (ordinary) build, and a suite may say either answer', () => {
-    expect(passkeysSkipped()).toBe(false);
-    expect(passkeysSkipped(true)).toBe(true);
+/** The shell's reading of each machine's health, as the passkey provision leaves it. */
+const health = (testMachines: readonly string[]) => {
+  const listeners = new Set<() => void>();
+  const state = { machines: new Set(testMachines) };
+  holdPasskeySkips({
+    skips: daemon => state.machines.has(daemon),
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  return {
+    learn: (daemon: string) => {
+      state.machines = new Set([...state.machines, daemon]);
+      for (const listener of listeners) listener();
+    },
+  };
+};
+
+describe('the per-machine fact', () => {
+  it('is off for every machine until its health says so, and for a machine nobody knows', () => {
+    holdPasskeySkips(undefined);
+    expect(passkeysSkipped('daemon-a')).toBe(false);
+    expect(passkeysSkipped(undefined)).toBe(false);
+    health([]);
+    expect(passkeysSkipped('daemon-a')).toBe(false);
+  });
+
+  it("is each machine's own: a test machine skips, its neighbour in the same app does not", () => {
+    health(['daemon-try']);
+    expect(passkeysSkipped('daemon-try')).toBe(true);
+    expect(passkeysSkipped('daemon-real')).toBe(false);
+  });
+});
+
+describe('two machines in one app, each its own', () => {
+  const unlock = { status: 401, body: { error: 'x', code: 'unlock_required' } };
+  it('the test machine raises no unlock prompt and the real one does', () => {
+    health(['daemon-try']);
+    expect(passkeyNeed(unlock, 'daemon-try')).toBeUndefined();
+    expect(passkeyNeed(unlock, 'daemon-real')).toEqual({ kind: 'unlock' });
+  });
+
+  it('a machine that says it is a test instance AFTER the page drew changes what the page shows', async () => {
+    const source = health([]);
+    const world = machine();
+    let moved = 0;
+    const screen = await mount(
+      <PairedNext
+        connection={connection}
+        createClient={world.create}
+        offer={{ supported: () => true, now: () => Date.parse('2026-11-17T10:00:00.000Z') }}
+        onContinue={() => (moved += 1)}
+      />,
+    );
+    try {
+      await interact(async () => await Promise.resolve());
+      expect(moved).toBe(0);
+      await interact(async () => source.learn('daemon-a'));
+      expect(moved).toBe(1);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it('the pairing offer and the nudge follow THEIR machine: shown for a real one, absent for the test one', async () => {
+    health(['daemon-try']);
+    const test = daemonConnection({
+      daemonId: 'daemon-try',
+      baseUrl: 'https://t.example.test',
+      deviceId: 'device-one',
+    });
+    for (const [machineConnection, shown] of [
+      [connection, true],
+      [test, false],
+    ] as const) {
+      const world = machine();
+      const screen = await mount(
+        <PasskeyNudge
+          connection={machineConnection}
+          onOpenSecurity={() => undefined}
+          createClient={world.create}
+          storage={() => ({ getItem: () => null, setItem: () => undefined })}
+        />,
+      );
+      await interact(async () => await Promise.resolve());
+      await interact(async () => await Promise.resolve());
+      try {
+        expect(screen.container.querySelector('[data-passkey-nudge]') !== null).toBe(shown);
+        if (!shown) expect(world.paths).toEqual([]);
+      } finally {
+        await screen.unmount();
+      }
+    }
+  });
+
+  it('the onboarding step is offered for a real machine and skipped for the test one', async () => {
+    health(['daemon-try']);
+    const test = daemonConnection({
+      daemonId: 'daemon-try',
+      baseUrl: 'https://t.example.test',
+      deviceId: 'device-one',
+    });
+    for (const [machineConnection, decision] of [
+      [connection, 'shown'],
+      [test, 'skipped'],
+    ] as const) {
+      const world = machine();
+      const harness = stepHostRecorder('client');
+      const screen = await mount(
+        <PasskeyStep
+          step={harness.host}
+          connection={machineConnection}
+          createClient={world.create}
+          supported={() => true}
+          now={() => Date.parse('2026-11-17T10:00:00.000Z')}
+        />,
+      );
+      await interact(async () => await Promise.resolve());
+      await interact(async () => await Promise.resolve());
+      try {
+        expect(harness.decision).toBe(decision);
+      } finally {
+        await screen.unmount();
+      }
+    }
   });
 });
 
@@ -47,12 +169,12 @@ describe('a refusal raises no prompt in a test build', () => {
     body: { error: 'x', code: 'grant_step_up_required', demand: { capability: 'fleet', axis: 'configure' } },
   };
   it('ordinary build: both refusals are a passkey need (unchanged)', () => {
-    expect(passkeyNeed(unlock, false)).toEqual({ kind: 'unlock' });
-    expect(passkeyNeed(stepUp, false)?.kind).toBe('step-up');
+    expect(passkeyNeed(unlock, undefined, false)).toEqual({ kind: 'unlock' });
+    expect(passkeyNeed(stepUp, undefined, false)?.kind).toBe('step-up');
   });
   it('test build: neither is, so the person reads the refusal instead of a ceremony', () => {
-    expect(passkeyNeed(unlock, true)).toBeUndefined();
-    expect(passkeyNeed(stepUp, true)).toBeUndefined();
+    expect(passkeyNeed(unlock, undefined, true)).toBeUndefined();
+    expect(passkeyNeed(stepUp, undefined, true)).toBeUndefined();
   });
 });
 

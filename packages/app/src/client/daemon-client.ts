@@ -1,5 +1,5 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
-import type { EventDef } from '@ferretry/kernel/contract';
+import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
   type HeldStore,
@@ -69,6 +69,7 @@ const HealthEnvelopeSchema = z.object({
   version: z.string().max(64),
   build: z.number().int().nonnegative().optional(),
   tryInstance: z.number().int().positive().optional(),
+  testInstance: z.enum(['try', 'preview']).optional(),
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
@@ -292,6 +293,7 @@ export class DaemonClient {
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
   #daemonTryInstance: number | undefined;
+  #daemonTestInstance: TestInstanceKind | undefined;
   /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
   #readCount = 0;
   #ready: Promise<void>;
@@ -490,6 +492,11 @@ export class DaemonClient {
     return this.#daemonTryInstance;
   }
 
+  /** Which kind of TEST instance the daemon says it is (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTestInstance(): TestInstanceKind | undefined {
+    return this.#daemonTestInstance;
+  }
+
   standing(id: string): Standing {
     return this.#standings.get(id) ?? { state: 'blocked', reason: 'missing' };
   }
@@ -658,6 +665,7 @@ export class DaemonClient {
     let version: string | undefined;
     let build: number | undefined;
     let tryInstance: number | undefined;
+    let testInstance: TestInstanceKind | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
@@ -667,16 +675,23 @@ export class DaemonClient {
       version = parsed.success ? parsed.data.version : undefined;
       build = parsed.success ? parsed.data.build : undefined;
       tryInstance = parsed.success ? parsed.data.tryInstance : undefined;
+      testInstance = parsed.success ? parsed.data.testInstance : undefined;
     } catch {
       // no version is told: the sentence for which side is newer simply is not said
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
     if (this.#stopped || read !== this.#readCount) return;
-    if (version === this.#daemonVersion && build === this.#daemonBuild && tryInstance === this.#daemonTryInstance)
+    if (
+      version === this.#daemonVersion &&
+      build === this.#daemonBuild &&
+      tryInstance === this.#daemonTryInstance &&
+      testInstance === this.#daemonTestInstance
+    )
       return;
     this.#daemonVersion = version;
     this.#daemonBuild = build;
     this.#daemonTryInstance = tryInstance;
+    this.#daemonTestInstance = testInstance;
     for (const listener of [...this.#versionListeners]) listener();
   }
 
@@ -983,7 +998,7 @@ export class DaemonClient {
   /** The handler's reading of a refusal; a handler that throws reads it as no passkey need at all. */
   #need(answer: TransportAnswer): PasskeyNeed | undefined {
     try {
-      return this.#passkey?.handler.need({ status: answer.status, body: answer.body });
+      return this.#passkey?.handler.need({ status: answer.status, body: answer.body }, this.#passkey.daemon.daemon);
     } catch {
       return undefined;
     }

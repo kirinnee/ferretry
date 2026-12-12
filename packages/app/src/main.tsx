@@ -109,6 +109,7 @@ const passkey = registeredPasskey(generated.surfaces, {
   clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
   daemons,
   origin: window.location.origin,
+  testMachines: { skips: daemon => runtime.testInstanceOf(daemon) !== undefined, subscribe: l => runtime.subscribe(l) },
   credentials: {
     create: options => navigator.credentials.create(options),
     get: options => navigator.credentials.get(options),
@@ -116,7 +117,6 @@ const passkey = registeredPasskey(generated.surfaces, {
 });
 for (const failure of passkey.failures)
   console.warn(`${failure.plugin} could not set up its passkey prompt: ${failure.reason}`);
-
 const runtime = new ShellRuntime({
   appVersion: generated.appVersion,
   surfaces: generated.surfaces,
