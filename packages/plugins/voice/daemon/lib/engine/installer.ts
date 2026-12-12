@@ -5,11 +5,79 @@ import type { EngineFilesPort, HttpPort } from './ports.ts';
 
 const MAX_REDIRECTS = 5;
 
+/** What a person is told when they stop an Install themselves. */
+export const CANCELLED_SENTENCE = 'You cancelled the install. Nothing half-downloaded was kept.';
+
+/** The refusal an Install ends on when it was cancelled: its own code, so it is never read as a fault. */
+const cancelledError = (): VoiceEngineError => new VoiceEngineError('cancelled', CANCELLED_SENTENCE);
+
+/** Ends the step it is called from when the Install was cancelled (a step boundary is where a cancel is seen). */
+export function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw cancelledError();
+}
+
+/**
+ * The chunks of a download, ended AT ONCE when `signal` aborts: a read that is waiting on a slow server does not hold a Cancel up
+ * (the wait is raced against the abort, and the connection is let go without being waited for).
+ */
+async function* until(body: ReadableStream, signal: AbortSignal | undefined): AsyncGenerator<Uint8Array> {
+  const source = (body as unknown as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+  if (signal === undefined) {
+    for (;;) {
+      const next = await source.next();
+      if (next.done === true) return;
+      yield next.value;
+    }
+  }
+  const aborted = new Promise<never>((_, reject) => {
+    if (signal.aborted) reject(cancelledError());
+    signal.addEventListener('abort', () => reject(cancelledError()), { once: true });
+  });
+  aborted.catch(() => undefined);
+  try {
+    for (;;) {
+      const next = await Promise.race([source.next(), aborted]);
+      if (next.done === true) return;
+      yield next.value;
+    }
+  } finally {
+    // Never awaited: a read still waiting on the server would hold the Cancel up for as long as the server stays quiet.
+    void Promise.resolve(source.return?.()).catch(() => undefined);
+  }
+}
+
+/** The roles of the files already whole on disk: what an Install that is cancelled must leave exactly as it found it. */
+export async function wholeRoles(files: EngineFilesPort, list: readonly EngineFile[]): Promise<ReadonlySet<string>> {
+  const whole = new Set<string>();
+  for (const file of list) if ((await files.size(file)) === file.bytes) whole.add(file.role);
+  return whole;
+}
+
+/** Deletes every file of `list` that was NOT whole before the Install began: its own leftovers, never a working engine's files. */
+export async function removeAdded(
+  files: EngineFilesPort,
+  list: readonly EngineFile[],
+  before: ReadonlySet<string>,
+): Promise<void> {
+  for (const file of list) if (!before.has(file.role)) await files.remove(file);
+}
+
+/** `work`, or the Cancel if it comes first (a request still waiting for the server's answer does not hold a Cancel up). */
+async function orCancelled<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return await work;
+  const aborted = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(cancelledError()), { once: true });
+  });
+  aborted.catch(() => undefined);
+  return await Promise.race([work, aborted]);
+}
+
 /** GET `url`, following redirects by hand (the port never follows one), each hop through the same declared-hosts guard. */
-async function get(http: HttpPort, url: string): Promise<Response> {
+async function get(http: HttpPort, url: string, signal?: AbortSignal): Promise<Response> {
   let target = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const response = await http.request(target);
+    throwIfCancelled(signal);
+    const response = await orCancelled(http.request(target, signal === undefined ? undefined : { signal }), signal);
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (location === null) break;
@@ -22,12 +90,17 @@ async function get(http: HttpPort, url: string): Promise<Response> {
 }
 
 /** The response for one pinned file, or the sentence that says why there is none. */
-async function open(http: HttpPort, file: EngineFile): Promise<Response & { readonly body: ReadableStream }> {
+async function open(
+  http: HttpPort,
+  file: EngineFile,
+  signal?: AbortSignal,
+): Promise<Response & { readonly body: ReadableStream }> {
   let response: Response;
   try {
-    response = await get(http, file.url);
+    response = await get(http, file.url, signal);
   } catch (error) {
     if (error instanceof VoiceEngineError) throw error;
+    throwIfCancelled(signal);
     throw new VoiceEngineError('download_failed', `${file.label} could not be downloaded.`, { cause: error });
   }
   if (!response.ok || response.body === null)
@@ -47,13 +120,15 @@ async function chunksOf(
   http: HttpPort,
   file: EngineFile,
   onBytes: (received: number) => void,
+  signal?: AbortSignal,
 ): Promise<AsyncIterable<Uint8Array>> {
   // The connection is made BEFORE anything is saved: a server that is down or refuses is a failed download, said as one.
-  const response = await open(http, file);
+  const response = await open(http, file, signal);
   return (async function* () {
     let received = 0;
     try {
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      for await (const chunk of until(response.body, signal)) {
+        throwIfCancelled(signal);
         if (received + chunk.byteLength > file.bytes)
           throw new VoiceEngineError(
             'hash_mismatch',
@@ -63,8 +138,10 @@ async function chunksOf(
         onBytes(chunk.byteLength);
         yield chunk;
       }
+      throwIfCancelled(signal);
     } catch (error) {
       if (error instanceof VoiceEngineError) throw error;
+      throwIfCancelled(signal);
       throw new VoiceEngineError('download_failed', `${file.label} stopped downloading part way.`, { cause: error });
     }
   })();
@@ -80,13 +157,15 @@ export async function download(
   http: HttpPort,
   file: EngineFile,
   onBytes: (received: number) => void,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const response = await open(http, file);
+  const response = await open(http, file, signal);
   const bytes = new Uint8Array(file.bytes);
   const hash = createHash('sha256');
   let received = 0;
   try {
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    for await (const chunk of until(response.body, signal)) {
+      throwIfCancelled(signal);
       if (received + chunk.byteLength > file.bytes)
         throw new VoiceEngineError(
           'hash_mismatch',
@@ -97,8 +176,10 @@ export async function download(
       received += chunk.byteLength;
       onBytes(chunk.byteLength);
     }
+    throwIfCancelled(signal);
   } catch (error) {
     if (error instanceof VoiceEngineError) throw error;
+    throwIfCancelled(signal);
     throw new VoiceEngineError('download_failed', `${file.label} stopped downloading part way.`, { cause: error });
   }
   if (received !== file.bytes || hash.digest('hex') !== file.sha256)
@@ -152,12 +233,14 @@ export async function installFiles(
   files: EngineFilesPort,
   onBytes: (received: number) => void,
   catalog: readonly EngineFile[] = ENGINE_FILES,
+  signal?: AbortSignal,
 ): Promise<void> {
   const missing = await missingOf(files, catalog);
   for (const file of catalog) if (!missing.includes(file)) onBytes(file.bytes);
   if (missing.length === 0) return;
   await ensureRoom(files, missing);
   for (const file of missing) {
-    await files.put(file, await chunksOf(http, file, onBytes));
+    throwIfCancelled(signal);
+    await files.put(file, await chunksOf(http, file, onBytes, signal));
   }
 }

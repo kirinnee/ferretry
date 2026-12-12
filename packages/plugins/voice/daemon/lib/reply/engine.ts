@@ -11,7 +11,15 @@ import {
   type VoiceRuntime,
 } from '../../../contract/index.ts';
 import type { EngineFile } from '../engine/catalog.ts';
-import { ensureRoom, installFiles, missingOf } from '../engine/installer.ts';
+import {
+  CANCELLED_SENTENCE,
+  ensureRoom,
+  installFiles,
+  missingOf,
+  removeAdded,
+  throwIfCancelled,
+  wholeRoles,
+} from '../engine/installer.ts';
 import type { EnginePathsPort, HttpPort, ReplyThread } from '../engine/ports.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
@@ -55,6 +63,7 @@ const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   write_failed: 'The reply voice could not be saved on this machine. Check its free disk space and try again.',
   no_disk: 'This machine does not have enough free disk space for the reply voice.',
   no_memory: 'This machine does not have enough free memory to load the reply voice right now.',
+  cancelled: CANCELLED_SENTENCE,
   load_failed: 'The reply voice is saved but could not start with these files.',
 };
 
@@ -77,6 +86,10 @@ interface Loaded {
  */
 export class ReplyVoiceEngine implements ReplyVoiceApi {
   private installing: Promise<void> | undefined;
+  /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
+  private installAbort: AbortController | undefined;
+  /** Said beside a working voice after an Install of it was cancelled (cleared by the next Install). */
+  private cancelNote: string | undefined;
   private doneBytes = 0;
   private failure: { code: VoiceEngineFailureCode; sentence: string } | undefined;
   private selfTest: ReplyVoiceSelfTest | undefined;
@@ -207,17 +220,29 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       loaded: this.loaded !== undefined && this.loading === undefined,
       ...(this.failure !== undefined && state === 'failed' ? { failure: this.failure } : {}),
       ...(this.selfTest !== undefined && state === 'ready' ? { selfTest: this.selfTest } : {}),
-      ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
+      ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
     };
+  }
+
+  private noted(runtime: VoiceRuntime): VoiceRuntime {
+    return this.cancelNote === undefined ? runtime : { ...runtime, sentence: `${runtime.sentence} ${this.cancelNote}` };
   }
 
   async install(): Promise<ReplyVoiceView> {
     if (this.installing === undefined) {
       this.failure = undefined;
+      this.cancelNote = undefined;
       this.doneBytes = 0;
       this.installKind = this.parts.native?.target === undefined ? 'wasm' : 'native';
-      const run = this.runInstall()
-        .catch((error: unknown) => {
+      const abort = new AbortController();
+      this.installAbort = abort;
+      const before: { whole?: ReadonlySet<string> } = {};
+      const run = this.runInstall(abort.signal, before)
+        .catch(async (error: unknown) => {
+          if (error instanceof VoiceEngineError && error.code === 'cancelled') {
+            await this.settleCancelled(before.whole);
+            return;
+          }
           const code = error instanceof VoiceEngineError && error.code !== 'not_ready' ? error.code : 'download_failed';
           this.failure = {
             code,
@@ -228,20 +253,47 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         .finally(() => {
           this.installing = undefined;
           this.installKind = undefined;
+          this.installAbort = undefined;
         });
       this.installing = run;
     }
     return await this.view();
   }
 
-  private async runInstall(): Promise<void> {
+  /**
+   * The person's Cancel: stops the download where it is, WAITS until the Install has really ended (the file being written is
+   * dropped, not left half saved), and answers the machine's state then. With no Install running it changes nothing.
+   */
+  async cancelInstall(): Promise<ReplyVoiceView> {
+    this.installAbort?.abort();
+    await this.installing;
+    return await this.view();
+  }
+
+  /**
+   * Ends an Install the person cancelled: the files it saved are deleted (only those: what was whole before it began stays). A
+   * working voice stays READY and says so; with none, the Install ends as the one sentence that says it was cancelled.
+   */
+  private async settleCancelled(before: ReadonlySet<string> | undefined): Promise<void> {
+    this.parts.log.info('voice.reply.install_cancelled', {});
+    await this.unload();
+    await removeAdded(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])], before ?? new Set());
+    if ((await this.installedKind()) === undefined) this.failure = { code: 'cancelled', sentence: CANCELLED_SENTENCE };
+    else this.cancelNote = 'You cancelled it. The voice you already had was kept.';
+  }
+
+  private async runInstall(signal: AbortSignal, before: { whole?: ReadonlySet<string> }): Promise<void> {
+    before.whole = await wholeRoles(this.parts.files, [...new Set([...this.catalog, ...this.nativeOnly])]);
+    throwIfCancelled(signal);
     const { files, http } = this.parts;
     const count = (received: number): void => {
       this.doneBytes += received;
     };
-    const fetchSet = async (set: readonly EngineFile[]): Promise<void> => await installFiles(http, files, count, set);
+    const fetchSet = async (set: readonly EngineFile[]): Promise<void> =>
+      await installFiles(http, files, count, set, signal);
     if (this.parts.native?.target === undefined) {
       await fetchSet(this.catalog);
+      throwIfCancelled(signal);
       await this.proveItSpeaks('wasm');
       return;
     }
@@ -257,8 +309,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         // The library (and the unrelated bytes already there) count toward the bar; the model follows.
         await fetchSet(this.nativeAddonFiles);
       },
-      probe: async () => await this.probeNative(),
+      probe: async () => {
+        throwIfCancelled(signal);
+        await this.probeNative();
+      },
       fetchRest: async kind => {
+        throwIfCancelled(signal);
         this.installKind = kind;
         if (kind === 'native') await fetchSet(this.nativeSet);
         else {
@@ -267,7 +323,10 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
           await fetchSet(this.catalog);
         }
       },
-      prove: async kind => await this.proveItSpeaks(kind),
+      prove: async kind => {
+        throwIfCancelled(signal);
+        await this.proveItSpeaks(kind);
+      },
       dropNative: async () => {
         await this.unload();
         for (const file of this.nativeOnly) await files.remove(file);

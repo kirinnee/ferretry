@@ -140,6 +140,11 @@
   background: var(--surface);
   color: var(--fg);
   min-height: 2.75rem;
+  /* These are the design-system Button (B5-24), which does not wrap and has a fixed height; an answer is the ferret's own
+     option text, often a whole sentence, so it wraps and the button grows with it. */
+  white-space: normal;
+  height: auto;
+  max-width: 100%;
 }
 .fy-ask-page__answers button[data-primary] {
   background: var(--accent);
