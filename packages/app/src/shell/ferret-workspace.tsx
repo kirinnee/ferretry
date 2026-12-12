@@ -33,7 +33,7 @@ import {
   tabOrChat,
 } from './ferret-workspace-model.ts';
 import { phoneChipId, PhoneTabRow } from './phone-tab-row.tsx';
-import { SideTabRow } from './side-tab-row.tsx';
+import { rememberedSideTab, rememberSideTab, SideTabRow } from './side-tab-row.tsx';
 import { usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
@@ -119,7 +119,12 @@ export function FerretWorkspace({
   // Beside the chat the open column shows ONE panel at a time behind a row of tabs (Console, Terminals, Browser…).
   const rowId = useId();
   const tabs = useMemo(() => sideTabs(panels, paneless), [panels, paneless]);
-  const [chosenTab, setChosenTab] = useState<string | undefined>(undefined);
+  // The column opens on the tab last chosen (for the visit, on any ferret), else the first.
+  const [chosenTab, setChosen] = useState<string | undefined>(rememberedSideTab);
+  const setChosenTab = useCallback((key: string | undefined): void => {
+    if (key !== undefined) rememberSideTab(key);
+    setChosen(key);
+  }, []);
   const activeTab = sideTabOrFirst(tabs, chosenTab);
   const { intent, choose, ask } = usePanelIntent(setChosenTab);
   useEffect(() => {
@@ -139,7 +144,7 @@ export function FerretWorkspace({
       sidePaneOpen.set(true);
       setWanted(panelId);
     },
-    [panels],
+    [panels, setChosenTab],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   // A panel that asks to be shown (the agent opened a browser page) opens the column on it and hands it the request.
