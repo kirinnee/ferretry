@@ -6,9 +6,9 @@
  * daemon refuses if the machine changed between the look and the press. The answer is one sentence, never the manager's raw output.
  */
 import { useState } from 'react';
+import { useBusyAction } from '@ferretry/app/ui';
 import { SetupScanSchema, ToolInstallResultSchema } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
-import { Spinner } from '@ferretry/app/ui';
 import { Button } from '../../../ui.ts';
 import { changeRefusalSentence } from '../shell/apply-change.ts';
 import { installSentence } from '../../import-wizard/use-import-wizard.ts';
@@ -21,7 +21,7 @@ type Step =
   | { readonly kind: 'reading' }
   | { readonly kind: 'plan'; readonly command: string }
   | { readonly kind: 'by-hand'; readonly sentence: string }
-  | { readonly kind: 'installing' }
+  | { readonly kind: 'installing'; readonly command: string }
   | { readonly kind: 'done'; readonly sentence: string };
 
 export interface InstallHarnessProps {
@@ -57,7 +57,7 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
   };
 
   const run = async (command: string): Promise<void> => {
-    setStep({ kind: 'installing' });
+    setStep({ kind: 'installing', command });
     try {
       const result = ToolInstallResultSchema.parse(
         await client.call(INSTALL_ROUTE, { body: { harnesses: [harness], shown: [{ harness, command }] } }),
@@ -70,44 +70,51 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
     }
   };
 
-  if (step.kind === 'closed')
+  const looking = useBusyAction(look);
+  const installing = useBusyAction(run);
+
+  if (step.kind === 'closed' || step.kind === 'reading')
     return (
-      <button
+      <Button
         type="button"
-        onClick={() => void look()}
+        busy={looking.spinner}
+        busyLabel="Checking…"
+        disabled={looking.pending}
+        aria-busy={looking.pending || undefined}
+        onClick={() => void looking.run()}
         className={
           className ?? 'cursor-pointer border-0 bg-transparent p-0 text-cell font-semibold text-accent underline'
         }
         data-install-harness={harness}
       >
         Install
-      </button>
+      </Button>
     );
   return (
     <div role="status" className="kt-panel flex min-w-0 flex-col gap-2 p-panel" data-install-panel={harness}>
       <p className="m-0 text-row font-semibold text-fg">{`Install ${label}`}</p>
-      {step.kind === 'reading' ? (
-        <p className="m-0 flex items-center gap-2 text-cell text-muted">
-          <Spinner />
-          Checking what this takes…
-        </p>
-      ) : null}
-      {step.kind === 'plan' ? (
+      {step.kind === 'plan' || step.kind === 'installing' ? (
         <>
           <p className="m-0 text-cell text-muted">It will be installed with:</p>
           <pre className="m-0 whitespace-pre-wrap break-words font-mono text-cell text-fg" data-install-command="">
             {step.command}
           </pre>
-          <Button type="button" variant="primary" onClick={() => void run(step.command)} data-install-run={harness}>
+          <Button
+            type="button"
+            variant="primary"
+            busy={installing.spinner}
+            busyLabel="Installing…"
+            disabled={installing.pending}
+            aria-busy={installing.pending || undefined}
+            onClick={() => void installing.run(step.command)}
+            data-install-run={harness}
+          >
             {`Install ${label}`}
           </Button>
         </>
       ) : null}
       {step.kind === 'installing' ? (
-        <p className="m-0 flex items-center gap-2 text-cell text-muted">
-          <Spinner />
-          Installing… this can take a few minutes.
-        </p>
+        <p className="m-0 text-cell text-muted">Installing… this can take a few minutes.</p>
       ) : null}
       {step.kind === 'by-hand' || step.kind === 'done' ? (
         <p className="m-0 whitespace-pre-wrap text-cell text-muted" data-install-note="">
