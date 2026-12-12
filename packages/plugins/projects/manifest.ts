@@ -17,6 +17,7 @@ import {
   ProjectRegistered,
   ProjectRemoved,
   ProjectsFileSchema,
+  PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -216,6 +217,8 @@ export default definePlugin({
 
   data: {
     state: [PROJECTS_STATE],
+    // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
+    config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
     publishes: [ProjectRegistered, ProjectRemoved],
     // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.
