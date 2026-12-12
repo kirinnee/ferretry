@@ -9,13 +9,14 @@
 import {
   type LinkClass,
   type ReplyState,
-  type SpeechCut,
+  type SampleCut,
   STREAM_CLOSES,
   StreamProtocolError,
   type StreamControl,
   type StreamSnapshot,
   type StreamStart,
   type StreamState,
+  type TextCut,
   UnitAssembler,
   WordsAssembler,
   decodeDownlinkUnit,
@@ -79,7 +80,7 @@ export interface ReplyPlayer {
    * Where the person's ears are in what was played since the last `stop`: the line sounding now and how many of its samples
    * were heard (every line before it whole), or the newest line wholly heard, or `undefined` when nothing has played.
    */
-  position(): SpeechCut | undefined;
+  position(): SampleCut | undefined;
   /** Silences everything queued at once. */
   stop(): void;
   /** How much sound is still waiting to be heard, in milliseconds. */
@@ -178,8 +179,10 @@ export interface VoiceStreamHandle {
   /**
    * The PERSON stops the reply (they talked over it, or said stop): a hush that also tells the machine where their ears were,
    * so it can tell the ferret what was heard and what was not. Where nothing had played yet, that is "nothing heard".
+   * `said` is given when the DEVICE's own voice was speaking (the machine made no sound to count): the words it got through
+   * and the words it did not, and the machine builds the same note from them.
    */
-  interrupt(): void;
+  interrupt(said?: TextCut): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
@@ -361,9 +364,9 @@ export function openVoiceStream(
     },
   );
 
-  const hush = (person: boolean): void => {
+  const hush = (person: boolean, said?: TextCut): void => {
     if (ended) return;
-    const cut = person ? (options.player?.position() ?? { id: 0, samples: 0 }) : undefined;
+    const cut = person ? (said ?? options.player?.position() ?? { id: 0, samples: 0 }) : undefined;
     options.player?.stop();
     hushedBelow = nextLine;
     sentAt.clear();
@@ -407,7 +410,7 @@ export function openVoiceStream(
     },
     unitsSent: () => unitsSent,
     hush: () => hush(false),
-    interrupt: () => hush(true),
+    interrupt: said => hush(true, said),
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.

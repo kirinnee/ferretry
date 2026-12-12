@@ -13,6 +13,7 @@ export class FakeUtterance implements UtteranceLike {
   onstart: (() => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((event: { readonly error?: string }) => void) | null = null;
+  onboundary: ((event: { readonly charIndex: number; readonly name?: string }) => void) | null = null;
   constructor(public text: string) {}
 }
 
@@ -48,6 +49,11 @@ export class FakeSynth implements SynthLike {
     const head = this.queue[0] as FakeUtterance;
     head.onstart?.();
     return head;
+  }
+
+  /** The engine says the head utterance reached the word that starts at `charIndex` of its text. */
+  boundary(charIndex: number, name = 'word'): void {
+    (this.queue[0] as FakeUtterance).onboundary?.({ charIndex, name });
   }
 
   /** The head utterance finishes and leaves the queue. */
