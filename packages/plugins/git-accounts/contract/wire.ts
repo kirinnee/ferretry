@@ -143,6 +143,8 @@ export const GIT_ACCOUNT_CODES = {
   keyCleanupManual: 'key_cleanup_manual',
   /** The daemon's scratch folder sits where `git` cannot be fenced into it (a `:` in its parent's path). */
   scratchUnusable: 'scratch_unusable',
+  unknownProposal: 'unknown_proposal',
+  tooManyProposals: 'too_many_proposals',
 } as const;
 
 /** Where a person ends an OAuth app's access to their account. Shown, never opened for them. */
