@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * COMPOSED: the real `fy` drives the real `fyd` on a temp FY_HOME whose configuration names a free, non-default port.
@@ -84,9 +85,11 @@ beforeAll(async () => {
   const bin = join(root, 'bin');
   await mkdir(bin, { recursive: true });
   const wrapper = join(bin, 'fyd');
+  // Offline, and gone when this test process is: the wrapper names the parent and preloads the guard.
+  const launch = testDaemon(FYD);
   await writeFile(
     wrapper,
-    `#!/bin/sh\nexport FY_RELAY_DIRECTORY_ORIGIN=off FY_UPDATE_CHECK=off FY_MODEL_CATALOG=off FY_LOCAL_MODELS=off FYD_BACKGROUND_DELAY_SECONDS=3600\nexec '${process.execPath}' '${FYD}' "$@"\n`,
+    `#!/bin/sh\nexport FY_RELAY_DIRECTORY_ORIGIN=off FY_UPDATE_CHECK=off FY_MODEL_CATALOG=off FY_LOCAL_MODELS=off FYD_BACKGROUND_DELAY_SECONDS=3600\nexport FY_TEST_PARENT_PID=${launch.env.FY_TEST_PARENT_PID}\nexec ${launch.cmd.map(word => `'${word}'`).join(' ')} "$@"\n`,
     { mode: 0o755 },
   );
   env = {

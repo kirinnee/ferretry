@@ -50,12 +50,14 @@ const UserAnswer = z.object({
   avatar_url: z.url().max(500).nullish(),
 });
 
-type Final = Extract<GitDeviceFlowStatus, { status: 'done' | 'expired' | 'denied' }>;
+type Final = Extract<GitDeviceFlowStatus, { status: 'done' | 'expired' | 'denied' | 'wrong_login' }>;
 
 interface Flow {
   /** Gone (`undefined`) as soon as the flow is terminal or past its expiry. */
   deviceCode: string | undefined;
   readonly expiresAtMs: number;
+  /** The login this flow is for, when it names one: a different approval is refused and not stored. */
+  readonly expectedLogin: string | undefined;
   interval: number;
   nextPollMs: number;
   final?: Final;
@@ -80,7 +82,7 @@ export class GithubDeviceFlows {
   readonly #flows = new Map<string, Flow>();
   constructor(private readonly deps: DeviceFlowDeps) {}
 
-  async start(signingFormat: GitKeyFormat = 'ssh'): Promise<GitDeviceFlow> {
+  async start(signingFormat: GitKeyFormat = 'ssh', expectedLogin?: string): Promise<GitDeviceFlow> {
     const clientId = this.deps.clientId();
     if (clientId === '')
       throw new ApiError(
@@ -112,6 +114,7 @@ export class GithubDeviceFlows {
     const flow: Flow = {
       deviceCode: parsed.data.device_code,
       expiresAtMs,
+      expectedLogin,
       interval: parsed.data.interval,
       nextPollMs: now + parsed.data.interval * 1000,
     };
@@ -205,6 +208,13 @@ export class GithubDeviceFlows {
     const user = UserAnswer.safeParse(who.body);
     if (who.status !== 200 || !user.success)
       throw new ApiError(502, 'GitHub did not say who signed in; nothing was saved', GIT_ACCOUNT_CODES.providerRefused);
+    // The person approved as someone else than this step needs: the token is dropped here, never stored.
+    if (flow.expectedLogin !== undefined && flow.expectedLogin.toLowerCase() !== user.data.login.toLowerCase())
+      return this.#settle(flow, {
+        status: 'wrong_login',
+        expectedLogin: flow.expectedLogin,
+        signedInAs: user.data.login,
+      });
     const id = `gha_${String(user.data.id)}` as GitAccountId;
     const scopes = (scope ?? '')
       .split(/[,\s]+/u)

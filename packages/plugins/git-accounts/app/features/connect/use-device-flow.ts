@@ -35,12 +35,16 @@ export type ConnectState =
   | { readonly step: 'done'; readonly login: string }
   | { readonly step: 'expired' }
   | { readonly step: 'denied' }
+  /** GitHub approved someone else than this step needs. Nothing was connected. */
+  | { readonly step: 'wrong-login'; readonly expectedLogin: string; readonly signedInAs: string }
   | { readonly step: 'error'; readonly message: string };
 
 export interface DeviceFlowOptions {
   readonly client: GitAccountsClient;
   /** Called once, with the account's id, when GitHub has approved the code and the daemon holds the account. */
   readonly onConnected: (accountId: string) => void;
+  /** The one login this sign-in is for. A different login is refused by the daemon and nothing is stored. */
+  readonly expectedLogin?: string;
   /** Milliseconds to wait before the next poll, from the seconds the daemon asked for. Tests shorten it. */
   readonly pollDelay?: (seconds: number) => number;
   /** The clock. Tests and screenshots pin it. */
@@ -49,7 +53,13 @@ export interface DeviceFlowOptions {
 
 const SECOND = 1000;
 
-export function useDeviceFlow({ client, onConnected, pollDelay = s => s * SECOND, now = Date.now }: DeviceFlowOptions) {
+export function useDeviceFlow({
+  client,
+  onConnected,
+  expectedLogin,
+  pollDelay = s => s * SECOND,
+  now = Date.now,
+}: DeviceFlowOptions) {
   const [state, setState] = useState<ConnectState>({ step: 'idle' });
   const visible = useDocumentVisible();
   const connected = useRef(onConnected);
@@ -66,6 +76,8 @@ export function useDeviceFlow({ client, onConnected, pollDelay = s => s * SECOND
       connected.current(status.accountId);
     } else if (status.status === 'expired') setState({ step: 'expired' });
     else if (status.status === 'denied') setState({ step: 'denied' });
+    else if (status.status === 'wrong_login')
+      setState({ step: 'wrong-login', expectedLogin: status.expectedLogin, signedInAs: status.signedInAs });
     else
       setState({
         step: 'waiting',
@@ -120,13 +132,13 @@ export function useDeviceFlow({ client, onConnected, pollDelay = s => s * SECOND
     async (format: GitKeyFormat = 'ssh') => {
       setState({ step: 'starting' });
       try {
-        const flow = await startFlow(client, format);
+        const flow = await startFlow(client, format, expectedLogin);
         setState({ step: 'waiting', flow, interval: flow.interval, slow: false, needsStepUp: false });
       } catch (cause) {
         setState({ step: 'error', message: explainFailure(cause) });
       }
     },
-    [client],
+    [client, expectedLogin],
   );
 
   /** The person's press: runs the step-up with one pressed poll of the SAME flow, then carries on from its answer. */
