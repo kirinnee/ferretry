@@ -105,7 +105,8 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
               onClick={() => void toggleDefault(!on)}
               className={cn(
                 'flex min-h-[44px] min-w-[88px] shrink-0 items-center justify-center gap-2 rounded-control border px-3 text-ui font-semibold disabled:opacity-60',
-                on ? 'border-accent bg-accent-soft text-accent' : 'border-border bg-surface-2 text-muted',
+                // Important (!): .kt-btn loads after Tailwind and would otherwise paint On and Off the same.
+                on ? '!border-accent !bg-accent-soft !text-accent' : '!border-border !bg-surface-2 !text-muted',
               )}
             >
               {/* While the machine saves, the spinner (the button's own mark) stands where the switch was. */}
@@ -181,8 +182,11 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
                     </Badge>
                     <Button
                       size="sm"
-                      className="min-h-[44px] w-[96px] justify-center"
+                      className="min-h-[44px] w-[70px] justify-center"
+                      // While it saves only the spinner shows (an empty busy label), so the button keeps its 70px and the row its line.
+                      aria-label={entry.passive ? 'Turn off' : 'Turn on'}
                       busy={switching === entry.ferretId}
+                      busyLabel=""
                       disabled={switching !== null}
                       onClick={() => void toggleFerret(entry.ferretId, !entry.passive)}
                     >

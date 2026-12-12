@@ -53,7 +53,8 @@ export interface RegistryDeps {
   readonly newId: () => string;
   /** Said after the write landed (§7.4). */
   readonly registered: (id: ProjectId) => void;
-  readonly removed: (id: ProjectId) => void;
+  /** Said after the record is gone; awaited, so what is kept about the project (its settings file) goes with it before `remove` answers. */
+  readonly removed: (id: ProjectId) => void | Promise<void>;
   /**
    * Said when a registration answered a record that was already there. It is NOT a `registered` event (that stays one per
    * record, so an idempotent repeat announces nothing new); it only lets what is held about the folder know it was named again.
@@ -160,7 +161,7 @@ export class ProjectRegistry {
       return { ...current, projects: current.projects.filter(project => project.id !== id) };
     });
     if (gone === undefined) return err({ code: 'not_found', message: `no project ${id}` });
-    this.deps.removed(id);
+    await this.deps.removed(id);
     return ok(gone);
   }
 

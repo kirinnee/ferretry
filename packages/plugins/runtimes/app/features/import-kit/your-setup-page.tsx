@@ -10,6 +10,7 @@
  *   - "Copy from <machine>" is the first row, only when a paired machine has runtimes; the copy is its own reviewed change.
  */
 import { ChoiceList, type ChoiceListOption, daemonOfClient, type DaemonReach, useEveryDaemon } from '@ferretry/app';
+import { useBusyAction } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type ImportItemId, PAST_CONVERSATIONS_LINE } from '../../../contract/index.ts';
@@ -148,7 +149,13 @@ export interface YourSetupProps {
 }
 
 export function YourSetup({ client, machineName, hasSetup, step, reaches }: YourSetupProps) {
-  const { read, models, look } = useScan(client, { run: SETUP_RUN });
+  const { read: currentRead, models, look } = useScan(client, { run: SETUP_RUN });
+  const beforeLook = useRef(currentRead);
+  const looking = useBusyAction(() => {
+    beforeLook.current = currentRead;
+    return look();
+  });
+  const read = looking.pending ? beforeLook.current : currentRead;
   const copySources = useCopySources(client, reaches);
   const changes: AccountChanges = useAccountChanges({ client });
   const imports = useApplyImport(client);
@@ -214,7 +221,15 @@ export function YourSetup({ client, machineName, hasSetup, step, reaches }: Your
             : 'Ferretry needs your OK before it reads what your AI tools keep on this computer.'}
         </p>
         <div>
-          <Button type="button" variant={read.kind === 'confirm' ? 'primary' : undefined} onClick={() => void look()}>
+          <Button
+            type="button"
+            variant={read.kind === 'confirm' ? 'primary' : undefined}
+            busy={looking.spinner}
+            busyLabel="Reading…"
+            disabled={looking.pending}
+            aria-busy={looking.pending || undefined}
+            onClick={() => void looking.run()}
+          >
             {read.kind === 'confirm' ? 'Show what is there' : 'Try again'}
           </Button>
         </div>

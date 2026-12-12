@@ -9,9 +9,11 @@
  * The registration itself is the page's (`onRegister`, with its status): the page fences a write to the daemon it was
  * issued against, and this flow does not reimplement that. The flow advances when the page reports the project registered.
  */
+import { InstantSchema } from '@ferretry/std';
 import { useEffect, useState } from 'react';
 import type { ProjectInfo, ProjectsConnectAccount, RegisterProjectRequest } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { saveProjectSettings } from '../../lib/settings-api.ts';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
 import { AccountsStep } from './accounts-step.tsx';
 import { CreateSheet } from './create-sheet.tsx';
@@ -69,6 +71,18 @@ export function CreateProjectFlow({
     setRegistering(null);
     setStep('accounts');
   }, [registering, status]);
+
+  // Reaching Done is the setup being finished: the project's settings file says so, which is what takes the "finish setting up"
+  // banner away. Bookkeeping, not part of the person's work: a daemon that refuses it leaves the banner, and the project is as usable.
+  const finished = step === 'done' ? project?.id : undefined;
+  useEffect(() => {
+    if (finished === undefined) return;
+    const completedAt = InstantSchema.parse(new Date().toISOString());
+    saveProjectSettings(client, finished, settings => ({
+      ...settings,
+      setup: { ...settings.setup, completedAt },
+    })).catch(() => undefined);
+  }, [client, finished]);
 
   const create = (): void => {
     const { request } = createVerdict(draft);

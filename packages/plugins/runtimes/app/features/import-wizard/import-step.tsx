@@ -3,7 +3,8 @@
  * setup over again after the first run. It is drawn from the import kit (`../import-kit`), the same pieces Claude Code's
  * and Codex's own first-run pages use. A copy from another machine is `setup-transfer`'s Start page.
  */
-import { Loading } from '@ferretry/app/ui';
+import { Loading, useBusyAction } from '@ferretry/app/ui';
+import { useRef } from 'react';
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, SettingsProps } from '@ferretry/kernel/manifest';
 import type { LiveRuntimesClient } from '../../lib/client.ts';
@@ -64,8 +65,15 @@ export function ImportStep({
   const at = wizard.tool;
   const setAt = wizard.setTool;
   const { finished, setFinished } = wizard;
+  const beforeLook = useRef(wizard.read);
+  const looking = useBusyAction(() => {
+    beforeLook.current = wizard.read;
+    return wizard.look();
+  });
+  // Keep the pressed control on screen until its read answers, including a refused read.
+  const read = looking.pending ? beforeLook.current : wizard.read;
 
-  if (wizard.read.kind === 'confirm')
+  if (read.kind === 'confirm')
     return (
       <div className="kt-panel flex min-w-0 flex-col gap-2 p-panel" data-import-confirm="" data-import-wizard="">
         <p className="m-0 text-row font-semibold text-fg">Looking at your setup needs your OK</p>
@@ -73,20 +81,37 @@ export function ImportStep({
           {`${machineName} asks you to confirm with your passkey before it shows what Claude Code and Codex hold here. Nothing is read until you press the button.`}
         </p>
         <div>
-          <Button type="button" variant="primary" data-import-look="" onClick={() => void wizard.look()}>
+          <Button
+            type="button"
+            variant="primary"
+            data-import-look=""
+            busy={looking.spinner}
+            busyLabel="Reading…"
+            disabled={looking.pending}
+            aria-busy={looking.pending || undefined}
+            onClick={() => void looking.run()}
+          >
             Look at my setup
           </Button>
         </div>
       </div>
     );
 
-  if (wizard.read.kind === 'reading' || wizard.models === null)
-    return wizard.read.kind === 'failed' ? (
+  if (read.kind === 'reading' || wizard.models === null)
+    return read.kind === 'failed' ? (
       <div className="flex flex-wrap items-center gap-2" data-import-unreadable="">
         <p role="alert" className="m-0 text-cell leading-base text-warn">
-          {wizard.read.sentence}
+          {read.sentence}
         </p>
-        <Button type="button" size="sm" onClick={() => void wizard.look()}>
+        <Button
+          type="button"
+          size="sm"
+          busy={looking.spinner}
+          busyLabel="Reading…"
+          disabled={looking.pending}
+          aria-busy={looking.pending || undefined}
+          onClick={() => void looking.run()}
+        >
           Try again
         </Button>
       </div>
