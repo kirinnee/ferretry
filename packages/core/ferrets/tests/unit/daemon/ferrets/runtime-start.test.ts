@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
-import { PERSON_ORIGIN, RUNTIME_START_DEADLINE_MS, type RuntimeStartResolution } from '../../../../contract/index.ts';
+import {
+  PERSON_ORIGIN,
+  RUNTIME_START_DEADLINE_MS,
+  type RuntimeModelCatalog,
+  type RuntimeStartResolution,
+} from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
   FakeHarness,
@@ -67,6 +72,7 @@ function fixture(
   runtimeStart: Resolve | undefined = rt,
   after?: (delayMs: number, fire: () => void) => () => void,
   defaultRuntime?: () => Promise<string | undefined>,
+  runtimeCatalog?: (runtime: string) => Promise<RuntimeModelCatalog | undefined>,
 ) {
   const registry = new FerretRegistry([]);
   const harness = new FakeHarness('claude-code');
@@ -116,6 +122,7 @@ function fixture(
     },
     ...(runtimeStart === undefined ? {} : { runtimeStart }),
     ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
+    ...(runtimeCatalog === undefined ? {} : { runtimeCatalog }),
     ...(after === undefined ? {} : { after }),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: NO_ASKS,
@@ -804,5 +811,68 @@ describe('startable: whether a running ferret could start again now, touching no
     expect(f.harness.launched).toHaveLength(1);
     const missing = await f.service.startable('nobody' as never);
     expect(missing.ok).toBe(false);
+  });
+});
+
+/** A model chosen for one provider is never launched on another's login (`glm-5.3` on `claude-minimax`). */
+describe('a start whose model the runtime does not serve is refused', () => {
+  const minimax = {
+    harness: 'claude-code',
+    source: 'wrapper-inventory',
+    choices: [
+      { value: 'MiniMax-M4', label: 'MiniMax M4', isDefault: true },
+      { value: 'MiniMax-M3', label: 'MiniMax M3' },
+      { value: 'MiniMax-M3.1-Flash-Preview[1m]', label: 'MiniMax M3.1 Flash' },
+    ],
+  } as RuntimeModelCatalog;
+  const withModel = (model: string) => ({ folder: '/work', by: 'owner' as const, runtime: 'rt', options: { model } });
+
+  test('a model of another provider is refused with the plain sentence; nothing is written or launched', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    const started = await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN);
+    expect(started.ok ? '' : started.error.code).toBe('unservable_model');
+    expect(started.ok ? '' : started.error.reason).toBe(
+      'runtime rt does not serve glm-5.3. It serves: MiniMax-M4, MiniMax-M3, MiniMax-M3.1-Flash-Preview[1m]. Pick one of those, or leave the model out to use its default.',
+    );
+    expect(f.registry.list()).toEqual([]);
+    expect(f.harness.launched).toEqual([]);
+    expect(f.decided).toEqual([]);
+  });
+
+  test('a model the runtime serves starts', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start(withModel('MiniMax-M3'), PERSON_ORIGIN));
+    expect(f.decided.map(entry => entry.model)).toEqual(['MiniMax-M3']);
+  });
+
+  test('a listed model without its [1m] selector starts', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start(withModel('MiniMax-M3.1-Flash-Preview'), PERSON_ORIGIN));
+  });
+
+  test('a runtime that takes any typed id refuses nothing', async () => {
+    const custom = { ...minimax, catalog: { id: 'c', label: 'C', customIds: true } } as RuntimeModelCatalog;
+    const f = fixture(rt, undefined, undefined, async () => custom);
+    startedId(await f.service.start(withModel('anything-at-all'), PERSON_ORIGIN));
+  });
+
+  test('a runtime that cannot say what it serves starts as it always did', async () => {
+    const silent = fixture(rt, undefined, undefined, async () => undefined);
+    startedId(await silent.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+    const thrown = fixture(rt, undefined, undefined, async () => {
+      throw new Error('catalog unreadable');
+    });
+    startedId(await thrown.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+  });
+
+  test('a start that names no model is never judged', async () => {
+    const f = fixture(rt, undefined, undefined, async () => minimax);
+    startedId(await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt' }, PERSON_ORIGIN));
+  });
+
+  test('a runtime that names no models of its own refuses a named model in its own words', async () => {
+    const f = fixture(rt, undefined, undefined, async () => ({ ...minimax, choices: [] }));
+    const started = await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN);
+    expect(started.ok ? '' : started.error.reason).toContain('names no models of its own');
   });
 });

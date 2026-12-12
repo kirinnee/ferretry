@@ -664,6 +664,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }
         : await found.resolve(runtime, harness, mode);
     },
+    // What the runtime serves, so a start naming a model it does not serve is refused: Runtimes alone answers; with no
+    // provider (or none that reads a catalog) the runtime cannot say, and the start goes on as it was.
+    runtimeCatalog: async runtime => {
+      const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
+      return found === 'unavailable' ? undefined : await found.catalog?.(runtime);
+    },
     // The machine's default runtime, for a start that chose nothing: Runtimes alone answers; with no provider there is none.
     defaultRuntime: async () => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
