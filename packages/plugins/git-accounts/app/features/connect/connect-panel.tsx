@@ -3,6 +3,7 @@
  * allowed, so the button is always there when nothing is in flight.
  */
 import type { ReactNode } from 'react';
+import { wrongLoginWords } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { CodeCard } from './code-card.tsx';
 import { ConsentCard } from './consent-card.tsx';
@@ -15,14 +16,25 @@ export interface ConnectPanelProps {
   readonly now?: () => number;
   /** How many accounts are connected, to say "another". */
   readonly connected: number;
+  /** The one GitHub login this card is for: it is named, and a different one is refused (nothing is connected). */
+  readonly expectedLogin?: string;
   /** Shown above the button while no flow is open (hidden while the consent words or the code are on screen). */
   readonly idleNote?: ReactNode;
 }
 
-export function ConnectPanel({ client, onConnected, pollDelay, now, connected, idleNote }: ConnectPanelProps) {
+export function ConnectPanel({
+  client,
+  onConnected,
+  pollDelay,
+  now,
+  connected,
+  idleNote,
+  expectedLogin,
+}: ConnectPanelProps) {
   const { state, ask, cancel, proceed, confirmStepUp } = useDeviceFlow({
     client,
     onConnected,
+    ...(expectedLogin === undefined ? {} : { expectedLogin }),
     ...(pollDelay === undefined ? {} : { pollDelay }),
     ...(now === undefined ? {} : { now }),
   });
@@ -36,19 +48,25 @@ export function ConnectPanel({ client, onConnected, pollDelay, now, connected, i
     );
   if (state.step === 'waiting')
     return (
-      <CodeCard
-        flow={state.flow}
-        slow={state.slow}
-        needsStepUp={state.needsStepUp}
-        onConfirmStepUp={() => void confirmStepUp(state)}
-        onCancel={cancel}
-        {...(now === undefined ? {} : { now })}
-      />
+      <>
+        {expectedLogin === undefined ? null : <NeedsLogin login={expectedLogin} />}
+        <CodeCard
+          flow={state.flow}
+          slow={state.slow}
+          needsStepUp={state.needsStepUp}
+          onConfirmStepUp={() => void confirmStepUp(state)}
+          onCancel={cancel}
+          {...(now === undefined ? {} : { now })}
+        />
+      </>
     );
 
   return (
     <div className="flex flex-col gap-2">
       {idleNote}
+      {expectedLogin !== undefined && state.step !== 'wrong-login' && state.step !== 'done' ? (
+        <NeedsLogin login={expectedLogin} />
+      ) : null}
       {state.step === 'done' ? (
         <p role="status" className="m-0 text-ui text-ok" data-testid="git-done">
           Connected @{state.login}.
@@ -64,6 +82,11 @@ export function ConnectPanel({ client, onConnected, pollDelay, now, connected, i
           GitHub said no, so nothing was connected.
         </p>
       ) : null}
+      {state.step === 'wrong-login' ? (
+        <p role="alert" className="m-0 text-ui text-warn" data-testid="git-wrong-login">
+          {wrongLoginWords(state.expectedLogin, state.signedInAs)}
+        </p>
+      ) : null}
       {state.step === 'error' ? (
         <p role="alert" className="m-0 text-ui text-err" data-testid="git-error">
           {state.message}
@@ -76,7 +99,7 @@ export function ConnectPanel({ client, onConnected, pollDelay, now, connected, i
           {...(connected === 0 || state.step !== 'idle' ? { 'data-variant': 'primary' } : {})}
           onClick={ask}
         >
-          {state.step === 'expired' || state.step === 'denied' || state.step === 'error'
+          {state.step === 'expired' || state.step === 'denied' || state.step === 'wrong-login' || state.step === 'error'
             ? 'Try again'
             : connected === 0
               ? 'Connect a GitHub account'
@@ -84,5 +107,14 @@ export function ConnectPanel({ client, onConnected, pollDelay, now, connected, i
         </button>
       </div>
     </div>
+  );
+}
+
+/** The login this card is for, said before and while the person signs in to GitHub. */
+function NeedsLogin({ login }: { readonly login: string }) {
+  return (
+    <p className="m-0 text-ui text-fg" data-testid="git-needs-login">
+      Sign in to GitHub as <strong>@{login}</strong>.
+    </p>
   );
 }
