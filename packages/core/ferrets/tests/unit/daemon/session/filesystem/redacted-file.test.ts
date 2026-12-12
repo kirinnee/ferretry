@@ -412,3 +412,86 @@ describe('camelCase path words do not open a hole for mixed-case noise', () => {
       });
     });
 });
+
+describe('long code identifiers stay readable in the Files view (round 3)', () => {
+  const GO_LINE_227 = [
+    'package main',
+    '',
+    'func call(ctx context.Context, client *zinc.Client, id string, body io.Reader) error {',
+    '\tresp, err := client.PostApiVVersionBookingCompleteIdWithBody(ctx, id, "application/json", body)',
+    '\tr, err := zinc.PostApiVVersionBookingCompleteIdWithResponse(ctx, &zinc.PostApiVVersionBookingCompleteIdParams{})',
+    '\treturn err',
+    '}',
+  ].join('\n');
+
+  const IDENTIFIERS = [
+    'PostApiVVersionBookingCompleteIdWithBody',
+    'PostApiVVersionBookingCompleteIdWithResponse',
+    'PostApiVVersionBookingCompleteIdParams',
+    'useGetApiV1OrganizationsOrganizationIdMembersQuery',
+    'AbstractSingletonProxyFactoryBeanDefinitionRegistry',
+    'HTTPServerResponseWriterInterfaceFactory',
+    'XMLHttpRequestEventTargetListenerOptions',
+    'getElementsByTagNameNSAndLocalNameFilter',
+    'MAX_CONCURRENT_STREAMS_PER_CONNECTION',
+    'max_concurrent_streams_per_connection_limit',
+    'Oauth2TokenExchangeV1Beta2RequestPayload',
+    'S3PutObjectInputV2WithServerSideEncryption',
+  ] as const;
+
+  it('shows a Go file with line-227-style generated client calls unmasked', async () => {
+    await new FakeRedaction(new Map()).read(async scope => {
+      const text = await redactedFile(GO_LINE_227, scope);
+      should(text.covered).be.false();
+      should(text.text === GO_LINE_227).be.true();
+    });
+  });
+
+  for (const identifier of IDENTIFIERS)
+    it(`shows ${identifier.length}-character identifier ${identifier.slice(0, 18)}… unmasked`, async () => {
+      const line = `const x = ${identifier}(ctx, id)`;
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(line, scope);
+        should(text.covered).be.false();
+        should(text.text === line).be.true();
+      });
+    });
+
+  // Fake, random-looking values that are shaped like an identifier or sit where one would: all must stay masked.
+  const FAKE_ALNUM = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5';
+  for (const [name, value] of [
+    ['random mixed-case letters', 'aBcDeFgHiJkLmNoPqRsTuVwXyZaBcDeF'],
+    ['random mixed-case with digits', 'xK9mPq2RtY7wZ3nB8vC4xL6hJ1dF5gS0'],
+    ['a base64 string', 'QmFzZTY0RW5jb2RlZFRoaXNJc0FMb25nU3RyaW5n'],
+    ['an AWS-secret-shaped 40-character value', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'],
+    ['a github_pat_ token', `github_pat_${FAKE_ALNUM}`],
+    ['a ghp_ token', `ghp_${FAKE_ALNUM}`],
+    ['an sk_live_ key', `sk_live_${FAKE_ALNUM}`],
+    ['an rk_live_ key', `rk_live_${FAKE_ALNUM}`],
+    ['an xoxb- token', `xoxb-${FAKE_ALNUM}`],
+    ['random snake-cased letters', 'qzx_brtk_vwpl_mnbv_cxzk_ghjf_ytrq'],
+    ['upper-case random letters', 'QZXBRTKVWPLMNBVCXZKGHJFYTRQWPSDF'],
+  ] as const) {
+    it(`still masks ${name} on its own`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(`x = ${value}`, scope);
+        should(text.covered).be.true();
+        should(text.text.includes(value)).be.false();
+      });
+    });
+    it(`still masks ${name} assigned to an identifier`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(`token := "${value}"`, scope);
+        should(text.covered).be.true();
+        should(text.text.includes(value)).be.false();
+      });
+    });
+    it(`still masks ${name} glued onto a long identifier`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(`PostApiVVersionBooking${value}`, scope);
+        should(text.covered).be.true();
+        should(text.text.includes(value)).be.false();
+      });
+    });
+  }
+});
