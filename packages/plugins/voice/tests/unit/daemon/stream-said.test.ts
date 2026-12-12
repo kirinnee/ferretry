@@ -345,9 +345,9 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     r.speak(0, 'Almost there now.');
     await r.talk(400);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
-    await r.talk(1_000);
+    await r.talk(600);
     expect(r.sent).toEqual([]);
-    await r.talk(1_500);
+    await r.talk(1_500); // voice mode's pause is 1.0 s (V6)
     expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
     await r.talk(6_000);
     expect(r.sent).toHaveLength(1);

@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { absoluteTime, clockOfInstant, useOptionalRouter, useScreenHref } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { Button, Loading, useBusyAction } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
@@ -34,7 +34,6 @@ import {
 import {
   extendQueueHistory,
   olderRequest,
-  QueueActionError,
   type QueueHistory,
   type QueuePageRead,
   queueActions,
@@ -134,17 +133,17 @@ function QueueRowView({
   const send = rowSend(row, now);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(row.text);
-  const [note, setNote] = useState<string | null>(null);
-  const act = async (run: () => Promise<void>): Promise<boolean> => {
-    setNote(null);
-    try {
+  const {
+    run: act,
+    pending,
+    spinner,
+    error: note,
+  } = useBusyAction(
+    async (run: () => Promise<void>) => {
       await run();
-      return true;
-    } catch (cause) {
-      setNote(cause instanceof QueueActionError || cause instanceof Error ? cause.message : 'That did not work.');
-      return false;
-    }
-  };
+    },
+    { describeError: cause => (cause instanceof Error ? cause.message : 'That did not work.') },
+  );
   return (
     <li
       className="fy-queue-row"
@@ -178,23 +177,28 @@ function QueueRowView({
       {editing ? (
         <div className="fy-queue-edit">
           <textarea
+            disabled={pending}
             aria-label="Message text"
             className="fy-queue-textarea"
             onChange={event => setText(event.target.value)}
             value={text}
           />
           <div className="fy-queue-actions">
-            <button
+            <Button
+              aria-busy={pending ? true : undefined}
+              busy={spinner}
+              busyLabel="Saving…"
               className="kt-btn"
               data-variant="primary"
-              disabled={text.trim().length === 0}
+              disabled={pending || text.trim().length === 0}
               onClick={() => void act(() => handlers.edit(row, text.trim())).then(done => done && setEditing(false))}
               type="button"
             >
               Save
-            </button>
+            </Button>
             <button
               className="kt-btn"
+              disabled={pending}
               onClick={() => {
                 setText(row.text);
                 setEditing(false);
@@ -217,6 +221,7 @@ function QueueRowView({
         <div className="fy-queue-actions">
           <button
             className="fy-queue-action"
+            disabled={pending}
             onClick={() => {
               setText(row.text);
               setEditing(true);
@@ -225,14 +230,20 @@ function QueueRowView({
           >
             Edit
           </button>
-          <button
+          <Button
+            busy={spinner}
+            busyLabel="Cancelling…"
+            aria-busy={pending ? true : undefined}
+            size="sm"
+            variant="ghost"
+            disabled={pending}
             className="fy-queue-action"
             data-tone="danger"
             onClick={() => void act(() => handlers.cancel(row))}
             type="button"
           >
             Cancel message
-          </button>
+          </Button>
         </div>
       ) : null}
     </li>

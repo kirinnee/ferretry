@@ -61,8 +61,9 @@ export function ActionButton({
         icon={showDone ? <Check size={16} aria-hidden="true" /> : icon}
         busy={spinner}
         {...(busyLabel === undefined || showDone ? {} : { busyLabel })}
-        disabled={disabled === true || pending}
+        disabled={disabled === true}
         aria-busy={pending ? true : undefined}
+        aria-disabled={pending ? true : undefined}
         onClick={() => void run()}
       >
         {label}

@@ -105,7 +105,13 @@ export function CompactAtForm({
   ];
 
   return (
-    <form className="fy-action-form__body" data-compact-at="" noValidate onSubmit={event => void submit(event)}>
+    <form
+      aria-busy={submitting ? true : undefined}
+      className="fy-action-form__body"
+      data-compact-at=""
+      noValidate
+      onSubmit={event => void submit(event)}
+    >
       <fieldset className="fy-action-form__fieldset">
         <legend className="fy-action-form__label">Compact memory at</legend>
         <div className="fy-segmented">

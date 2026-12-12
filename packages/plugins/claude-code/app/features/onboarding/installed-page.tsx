@@ -5,7 +5,7 @@
  * back scrubbed). The command is read from the installer's own plan, never made up here, and nothing installs until the
  * person presses the button.
  */
-import { Button, StepDemo } from '@ferretry/app';
+import { StepDemo } from '@ferretry/app';
 import { ActionButton, isStepUpRefusal } from '@ferretry/app/ui';
 import { SetupToolSchema, type ToolInstallPlan, ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -188,7 +188,9 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       <p className="cc-step__line">Claude Code runs the ferrets that use your Claude account.</p>
       {read.kind === 'confirm' ? (
         <div className="cc-actions">
-          <ActionButton onAction={() => readPlan(false)}>Show the install command</ActionButton>
+          <ActionButton onAction={() => readPlan(false)} busyLabel="Reading…">
+            Show the install command
+          </ActionButton>
         </div>
       ) : null}
       {read.kind === 'failed' ? (
@@ -203,15 +205,15 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
             {read.plan.command}
           </pre>
           <div className="cc-actions cc-actions--stretch">
-            <Button
+            <ActionButton
               variant="primary"
-              busy={working}
+              disabled={working}
               busyLabel="Installing…"
               data-install-run=""
-              onClick={() => void install(shownCommand)}
+              onAction={() => install(shownCommand)}
             >
               Install Claude Code
-            </Button>
+            </ActionButton>
           </div>
         </>
       ) : null}
@@ -241,9 +243,9 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       )}
       {canCheckAgain ? (
         <div className="cc-actions">
-          <Button busy={working} busyLabel="Checking…" onClick={() => void checkAgain()}>
+          <ActionButton disabled={working} busyLabel="Checking…" onAction={checkAgain}>
             Check again
-          </Button>
+          </ActionButton>
         </div>
       ) : null}
       {demoCommand === '' ? null : (

@@ -308,8 +308,8 @@ The sounds come from one audio context made inside the tap that starts voice mod
 **Dropped by the owner (!A525).** v4 built a turn endpointer (_has this person finished their turn?_) and
 a scoring helper for it, but never mounted either on a screen. Both files, their tests and the noise harness are
 deleted. The shared loudness math in `lib/stt/energy.ts` stays, used by `near-live.ts`. Voice mode (built) does not use an
-endpointer of that kind: **the machine ends a turn after a fixed pause** (1.5 s by default; quick 1.0 s, thinker 2.5 s;
-`PAUSE_STYLES` in `contract/stream.ts`), found by the voice detector in the machine's engine ([the stream](stream.md)).
+endpointer of that kind: **the machine ends a turn after a fixed pause** (1.0 s in voice mode, 1.5 s in Talk to test; quick 1.0 s, normal 1.5 s, thinker 2.5 s;
+`PAUSE_STYLES` and `defaultPauseStyle` in `contract/stream.ts`), found by the voice detector in the machine's engine ([the stream](stream.md)).
 The measurements below are of the deleted endpointer and are kept as history.
 
 ### Archived measurements (the deleted endpointer)

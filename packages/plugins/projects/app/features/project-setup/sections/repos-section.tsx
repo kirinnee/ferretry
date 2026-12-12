@@ -1,0 +1,109 @@
+/**
+ * THE REPOS BODY (wizard step 3, and a setup section later): reads the project's folder for repos and lists them, one row
+ * per repo. It writes nothing. The read is injected (`read`), so the screen follows a daemon scan and a test hands a fake;
+ * `onState` tells the step around it whether Next may be pressed.
+ */
+import { TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ProjectRef, ProjectReposAnswer } from '../../../../contract/index.ts';
+import { reasonOf } from '../../../lib/client.ts';
+import { containedNote, repoRows, reposSummary, type ScanProgress, scanLine, truncationNote } from '../repos-model.ts';
+import { StepWait, type StepWaitProps } from '../step-wait.tsx';
+
+export type ReposState = 'scanning' | 'ready' | 'failed';
+
+export interface ReposSectionProps {
+  readonly read: (onProgress: (progress: ScanProgress) => void) => Promise<ProjectReposAnswer>;
+  /** Registered projects found inside this folder (`contains` of the registration). */
+  readonly contains?: readonly ProjectRef[];
+  readonly onState?: (state: ReposState) => void;
+  /** Passed to the wait (a test's clock). */
+  readonly wait?: Pick<StepWaitProps, 'now' | 'tickMs' | 'gate'>;
+}
+
+type Read =
+  | { readonly phase: 'scanning'; readonly progress: ScanProgress }
+  | { readonly phase: 'ready'; readonly answer: ProjectReposAnswer }
+  | { readonly phase: 'failed'; readonly message: string };
+
+const START: Read = { phase: 'scanning', progress: { foldersChecked: 0, reposFound: 0 } };
+
+export function ReposSection({ read, contains = [], onState, wait }: ReposSectionProps) {
+  const [state, setState] = useState<Read>(START);
+  // Each read holds a ticket; a newer read (Try again) or leaving the page makes the older one's answer stale.
+  const ticket = useRef(0);
+  const run = useCallback(() => {
+    const mine = ++ticket.current;
+    const live = (): boolean => ticket.current === mine;
+    setState(START);
+    read(progress => live() && setState({ phase: 'scanning', progress })).then(
+      answer => live() && setState({ phase: 'ready', answer }),
+      (cause: unknown) => live() && setState({ phase: 'failed', message: reasonOf(cause) }),
+    );
+  }, [read]);
+  useEffect(() => {
+    run();
+    return () => {
+      ticket.current += 1;
+    };
+  }, [run]);
+  useEffect(() => {
+    onState?.(state.phase);
+  }, [state.phase, onState]);
+
+  if (state.phase === 'scanning')
+    return (
+      <div data-repos="scanning">
+        <StepWait active label="Looking for repos…" detail={scanLine(state.progress)} {...wait} />
+      </div>
+    );
+  if (state.phase === 'failed')
+    return (
+      <div className="grid gap-sm" data-repos="failed" role="alert">
+        <p className="m-0 flex items-start gap-xs text-meta text-err">
+          <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+          Could not look for repos: {state.message}
+        </p>
+        <button type="button" className="kt-btn min-h-control justify-self-start" onClick={run}>
+          Try again
+        </button>
+      </div>
+    );
+  const { repos, truncatedBy } = state.answer;
+  const note = truncationNote(truncatedBy);
+  return (
+    <div className="grid min-w-0 gap-sm" data-repos="ready">
+      {repos.length === 0 ? (
+        <p className="m-0 text-ui text-muted">No repos found in this folder.</p>
+      ) : (
+        <>
+          <p className="m-0 text-ui font-semibold text-fg" data-repos-summary="">
+            {reposSummary(repos)}
+          </p>
+          <ul className="m-0 grid list-none gap-xs p-0">
+            {repoRows(repos).map(row => (
+              <li
+                key={row.key}
+                className="grid min-w-0 gap-0.5 rounded-control bg-surface-2 px-sm py-xs"
+                data-repo-row=""
+              >
+                <span className="mono break-all text-ui text-fg">{row.address}</span>
+                <span className="text-meta text-muted">{row.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {note === undefined ? null : (
+        <p className="m-0 text-meta text-warn" data-repos-note="">
+          {note}
+        </p>
+      )}
+      {contains.map(each => (
+        <p key={each.id} className="m-0 text-meta text-muted" data-repos-contains="">
+          {containedNote(each)}
+        </p>
+      ))}
+    </div>
+  );
+}

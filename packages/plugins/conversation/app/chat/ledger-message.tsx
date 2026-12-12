@@ -34,7 +34,7 @@
 
 import { Ban, ChevronUp, Copy, CornerDownLeft, Ellipsis, Paperclip, Pencil, RotateCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
+import { Button, browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
 import { useInputModality } from '@ferretry/app/ui';
 import { UPLOAD_DEFERRED_COPY } from '../composer/attachments.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
@@ -560,15 +560,18 @@ function useLedgerActions({
         >
           <p>{openRetry ? OPEN_RESEND_RISK_COPY : RESEND_RISK_COPY}</p>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <button
+            <Button
+              busy={busy === 'retry'}
+              busyLabel="Sending…"
+              icon={<RotateCw size={16} aria-hidden="true" />}
               className="kt-btn kt-btn--sm shrink-0"
               data-variant="danger"
               disabled={busy !== null}
               onClick={() => void retry(true)}
               type="button"
             >
-              {busy === 'retry' ? 'sending…' : 'Send again anyway'}
-            </button>
+              Send again anyway
+            </Button>
             <button className="kt-btn kt-btn--sm shrink-0" onClick={closeConfirm} ref={keepRef} type="button">
               {openRetry ? 'Keep waiting' : 'Not now'}
             </button>
@@ -593,7 +596,9 @@ function useLedgerActions({
             value={draft}
           />
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <button
+            <Button
+              busy={busy === 'edit'}
+              busyLabel="Saving…"
               className="kt-btn kt-btn--sm shrink-0"
               data-ledger-edit-save=""
               disabled={busy !== null || draft.trim().length === 0}
@@ -601,7 +606,7 @@ function useLedgerActions({
               type="button"
             >
               Save
-            </button>
+            </Button>
             <button className="kt-btn kt-btn--sm shrink-0" onClick={() => setEditing(false)} type="button">
               Keep as it was
             </button>

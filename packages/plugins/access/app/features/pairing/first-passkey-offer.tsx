@@ -15,7 +15,7 @@ import { Fingerprint } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, withDeadline } from '@ferretry/app';
-import { ActionRow } from '@ferretry/app/ui';
+import { ActionRow, Button } from '@ferretry/app/ui';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { passkeyFailureSentence, registrationMinutes, webAuthnSupported } from '../../lib/passkey-panel.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
@@ -166,17 +166,18 @@ export function FirstPasskeyOffer({
       <ActionRow
         className="mt-3"
         primary={
-          <button
+          <Button
             type="button"
-            disabled={busy}
+            busy={busy}
+            busyLabel="Waiting for your passkey…"
+            icon={<Fingerprint size={16} aria-hidden="true" />}
             data-first-passkey-add=""
             onClick={() => void add()}
-            data-variant="primary"
-            className="kt-btn disabled:cursor-not-allowed disabled:opacity-60"
+            variant="primary"
+            className="disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Fingerprint size={16} aria-hidden="true" />
             Add a passkey now
-          </button>
+          </Button>
         }
       />
       {failure === null ? null : (

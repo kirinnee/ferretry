@@ -1,6 +1,7 @@
 /** STEP 5: DONE. What was made, and the way into the project. */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import type { ProjectInfo } from '../../../contract/index.ts';
+import { nextLine } from './create-project-model.ts';
 import { AccountLinksView } from './account-links.tsx';
 import type { GitAccountsState } from './use-git-accounts.ts';
 
@@ -18,6 +19,7 @@ export function DoneStep({ project, accounts, progress, projectHref, onNavigate,
   return (
     <StepPageFrame
       title={`${project.name} is ready`}
+      line={nextLine('done', 'folder')}
       progress={progress}
       next={{
         label: href === undefined ? 'Close' : 'Open the project',

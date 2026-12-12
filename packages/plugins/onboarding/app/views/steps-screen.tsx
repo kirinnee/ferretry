@@ -10,6 +10,8 @@ import type { PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type OnboardingView, sideOf, type StepState } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
+import { ONBOARDING_WAIT_MS } from '../features/setup-flow/page-frame.tsx';
+import { WaitLine } from '../features/setup-flow/wait-line.tsx';
 import { onboardingScreen } from '../onboarding-screen.ts';
 
 type Reading =
@@ -113,7 +115,7 @@ export function createStepsScreen(client: PluginClient) {
       sent.current = true;
       router.navigate(setupFlowHref(daemon), { replace: true });
     }, [daemon, router]);
-    return <Loading kind="page" label="Opening the setup…" />;
+    return <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Opening the setup…" />;
   };
 }
 
@@ -126,12 +128,7 @@ export function createSetupTab(client: PluginClient) {
     const daemon = daemonOfClient(client);
     const { reading, retry } = useOnboardingView(client);
     if (daemon === undefined) return null;
-    if (reading.kind === 'loading')
-      return (
-        <p role="status" className="m-0 text-cell text-muted">
-          Looking at the setup steps…
-        </p>
-      );
+    if (reading.kind === 'loading') return <WaitLine mark="data-setup-reading">Looking at the setup steps…</WaitLine>;
     if (reading.kind === 'failed')
       return (
         <div className="flex flex-col items-start gap-2" data-onboarding-read-failed="">

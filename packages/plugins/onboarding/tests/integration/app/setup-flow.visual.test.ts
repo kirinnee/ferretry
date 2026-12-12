@@ -372,7 +372,7 @@ describe('C59 O8-4 the silent loading cover', () => {
       });
 });
 
-// ─── r11 O1: Next saves the choice, and the loading cover waits 300 ms (owner items 4 and 5) ────────────────────────────
+// ─── r11 O1: Next saves the choice, and the loading cover waits 120 ms (owner items 4 and 5; B5-9 cut it from 300) ────────────────────────────
 // The proof of the owner's lines is in the browser, on the real `FlowPage`: (a) a page that registers `commit` is saved by
 // Next, once, and only then does the next page come up; a save that rejects keeps the page, says why, and runs again on the
 // next press; (b) a page that answers inside 300 ms never has a loader put into it, and one that answers later has it from
@@ -423,7 +423,7 @@ const mountedAt = async (tab: import('playwright-core').Page): Promise<number> =
   return tab.evaluate(() => (window as unknown as { __pageMountedAt: number }).__pageMountedAt);
 };
 
-describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
+describe('r11 O1: Next saves the choice and the loader waits 120 ms', () => {
   const open = async (scheme: 'light' | 'dark', width: number, height: number) => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
     const origin = server?.url.origin ?? '';
@@ -582,7 +582,8 @@ describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
       console.info(`discovery cover loader animation-delay: ${delay}`);
       expect(delay, 'the machine-discovery loader keeps its threshold (not reset to 0s)').not.toBe('0s');
       const ms = Number.parseFloat(delay) * 1_000;
-      expect(ms, 'a real, non-zero threshold').toBeGreaterThanOrEqual(150);
+      expect(ms, 'a real, non-zero threshold').toBeGreaterThanOrEqual(100);
+      expect(ms, 'B5-9: under 150 ms, so the wait is never blank for long').toBeLessThanOrEqual(150);
       await tab.goto(`${origin}/?theme=studio-light&case=late&ms=900`);
       await tab.waitForSelector('[data-flow-cover] .fy-loading--page');
       const stepDelay = await tab.$eval(
@@ -600,16 +601,16 @@ describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
     for (const viewport of VIEWPORTS) {
       // Both run on the page's paused clock: a wall-clock read ("first frame with a visible loader <= 460 ms") failed on a loaded
       // runner whose frames landed late (473 ms), or whose loader came up in the same task as the answer (0 frames).
-      it(`a page that answers in 250 ms never has a loader (${viewport.name}, ${scheme})`, async () => {
+      it(`a page that answers in 60 ms never has a loader (${viewport.name}, ${scheme})`, async () => {
         const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
         try {
           await pausedClock(tab);
           await tab.addInitScript(LOADER_WATCH);
-          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=250`);
+          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=60`);
           await mountedAt(tab);
-          await tab.clock.runFor(250);
+          await tab.clock.runFor(60);
           await tab.waitForSelector('[data-flow-page][data-ready]', { state: 'attached' });
-          // Well past the cover's 300 ms: its timer was cleared when the page answered.
+          // Well past the cover's 120 ms: its timer was cleared when the page answered.
           await tab.clock.runFor(700);
           expect(await loaderIn(tab), 'no loader was ever put into the page').toBe(-1);
           expect(await tab.$('[data-flow-cover]'), 'the cover is gone once the page is ready').toBeNull();
@@ -617,21 +618,21 @@ describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
           await context.close();
         }
       });
-      it(`a page that answers in 600 ms has the loader from 300 ms on, not before (${viewport.name}, ${scheme})`, async () => {
+      it(`a page that answers in 300 ms has the loader from 120 ms on, not before (${viewport.name}, ${scheme})`, async () => {
         const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
         try {
           await pausedClock(tab);
           await tab.addInitScript(LOADER_WATCH);
-          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=600`);
+          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=300`);
           const mounted = await mountedAt(tab);
-          await tab.clock.runFor(299);
-          expect(await loaderIn(tab), 'no loader at 299 ms').toBe(-1);
+          await tab.clock.runFor(119);
+          expect(await loaderIn(tab), 'no loader at 119 ms').toBe(-1);
           await tab.clock.runFor(1);
           await tab.waitForSelector('[data-flow-cover] [data-loading]', { state: 'visible' });
           const from = (await loaderIn(tab)) - mounted;
           console.info(`loader in the page ${from.toFixed(0)} ms after the page mounted (${viewport.name}, ${scheme})`);
-          expect(from, 'the loader comes at the 300 ms threshold').toBe(300);
-          await tab.clock.runFor(300);
+          expect(from, 'the loader comes at the 120 ms threshold').toBe(120);
+          await tab.clock.runFor(180);
           await tab.waitForFunction(() => (window as unknown as { __readyAt?: number }).__readyAt !== undefined);
           expect(await tab.$('[data-flow-cover] [data-loading]'), 'the loader holds for its minimum').not.toBeNull();
           await tab.clock.runFor(1_000);
@@ -718,11 +719,11 @@ describe('r11-1b G6: no cover blink, no first-draw hold', () => {
   // loader was visible for ~130 ms (440 ms in normal motion). Counted by what is on screen (opacity, every frame), not by DOM presence.
   for (const scheme of ['light', 'dark'] as const)
     for (const viewport of VIEWPORTS) {
-      it(`in reduced motion a 340 ms answer still has its loader on screen for its minimum, from 300 ms on (${viewport.name}, ${scheme})`, async () => {
+      it(`in reduced motion a 160 ms answer still has its loader on screen for its minimum, from 120 ms on (${viewport.name}, ${scheme})`, async () => {
         const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
         try {
           await tab.addInitScript(LOADER_SAMPLER);
-          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=340&motion=reduced`);
+          await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=160&motion=reduced`);
           await tab.waitForFunction(() => (window as unknown as { __readyAt?: number }).__readyAt !== undefined);
           await tab.waitForSelector('[data-flow-cover]', { state: 'detached' });
           const seen = await tab.evaluate(() => {
@@ -738,11 +739,11 @@ describe('r11-1b G6: no cover blink, no first-draw hold', () => {
           console.info(
             `G6 reduced motion: loader visible from ${from.toFixed(0)} ms for ${shown.toFixed(0)} ms (${viewport.name}, ${scheme})`,
           );
-          expect(from, `the loader shows at ${from.toFixed(0)} ms: not before 300`).toBeGreaterThanOrEqual(295);
+          expect(from, `the loader shows at ${from.toFixed(0)} ms: not before 120`).toBeGreaterThanOrEqual(115);
           expect(
             from,
-            `and at once after the cover's own wait, not a second 300 ms (${from.toFixed(0)} ms)`,
-          ).toBeLessThanOrEqual(420);
+            `and at once after the cover's own wait, not a second 120 ms (${from.toFixed(0)} ms)`,
+          ).toBeLessThanOrEqual(260);
           expect(shown, `the loader was on screen ${shown.toFixed(0)} ms: not a blink`).toBeGreaterThanOrEqual(
             HELD_AT_LEAST_MS - 100,
           );

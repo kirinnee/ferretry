@@ -6,6 +6,7 @@ import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { ConfirmToSee, Spinner } from '@ferretry/app/ui';
 import { Check, KeyRound, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
+import { nextLine } from './create-project-model.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
 import { accountHasKeys, setUpKeys } from './accounts-api.ts';
@@ -46,7 +47,7 @@ export function KeysStep({ client, accounts: read, linked, progress, onNext }: K
   return (
     <StepPageFrame
       title="Push and signing"
-      line="So ferrets in this project can push and sign commits as the accounts you linked."
+      line={nextLine('github', 'folder')}
       progress={progress}
       next={{ label: needing.length === 0 ? 'Next' : 'Continue', disabled: busy, onClick: onNext }}
     >

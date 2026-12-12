@@ -3,6 +3,7 @@
  * what the browser's drop log kept, says so plainly when nothing was lost, and sits in this device's Connection panel.
  */
 import { expect, test } from 'bun:test';
+import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -155,4 +156,67 @@ test('Clear forgets the drops of this machine and leaves those of another', () =
   expect(html).toContain('data-carrier-drops-clear=""');
   log.clearDaemon(MACHINE);
   expect(log.snapshot().map(drop => drop.daemonId)).toEqual(['fy_daemon_machineTwo']);
+});
+
+test('Copy report waits on the clipboard, says Copied after, and shows a refusal as its own words, never "Copied" (B5-24)', async () => {
+  const wait = (ms: number): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const find = (mounted: Mounted): HTMLElement =>
+    must(
+      [...mounted.container.querySelectorAll<HTMLElement>('button')].find(each =>
+        each.textContent?.includes('Copy report'),
+      ),
+      'Copy report',
+    );
+  const press = async (element: Element): Promise<void> => {
+    await interact(() =>
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })),
+    );
+  };
+  let finish: () => void = () => undefined;
+  let written = 0;
+  const slow = await mount(
+    createElement(CarrierDropsCard, {
+      log: logWith(1),
+      daemonId: MACHINE,
+      machine: 'studio',
+      copy: () => {
+        written += 1;
+        return new Promise<void>(resolve => {
+          finish = resolve;
+        });
+      },
+    }),
+  );
+  const button = find(slow);
+  await press(button);
+  await press(button);
+  expect(written).toBe(1);
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  await wait(250);
+  expect(button.querySelector('.kt-btn__lead')).not.toBeNull();
+  await interact(() => finish());
+  await wait(20);
+  expect(button.textContent).toContain('Copied');
+  // A screen reader hears it too.
+  expect(slow.container.querySelector('[role="status"]')?.textContent).toBe('Copied.');
+  await slow.unmount();
+
+  const refused = await mount(
+    createElement(CarrierDropsCard, {
+      log: logWith(1),
+      daemonId: MACHINE,
+      machine: 'studio',
+      copy: async () => {
+        throw new Error('this browser will not give the page clipboard access');
+      },
+    }),
+  );
+  await press(find(refused));
+  await wait(20);
+  expect(refused.container.textContent).not.toContain('Copied');
+  expect(refused.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'this browser will not give the page clipboard access',
+  );
+  expect(find(refused).getAttribute('aria-busy')).toBeNull();
+  await refused.unmount();
 });

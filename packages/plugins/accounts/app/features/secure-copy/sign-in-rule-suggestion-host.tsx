@@ -12,6 +12,7 @@ import type {
   SignInRuleSuggestionView,
   SignInSummary,
 } from '../../../contract/routes/index.ts';
+import { ActionButton } from '@ferretry/app/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readAccounts } from '../accounts/accounts-api.ts';
 import {
@@ -199,24 +200,25 @@ export function SignInRuleSuggestionHost({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2" data-rule-actions="">
-        <button
-          className="kt-btn min-h-[44px]"
+        <ActionButton
+          busyLabel="Dismissing…"
+          className="min-h-[44px]"
           data-rule-suggestion-dismiss=""
           disabled={busy}
-          onClick={() => {
+          onAction={async () => {
             setBusy(true);
-            void dismissSuggestion(client, suggestion.id).then(
-              () => onDone?.(),
-              cause => {
-                setBusy(false);
-                setFailure(failureWords(cause));
-              },
-            );
+            try {
+              await dismissSuggestion(client, suggestion.id);
+              onDone?.();
+            } catch (cause) {
+              // The failure line above says why; nothing is left to show beside the button.
+              setBusy(false);
+              setFailure(failureWords(cause));
+            }
           }}
-          type="button"
         >
           Dismiss
-        </button>
+        </ActionButton>
         <button
           className="kt-btn min-h-[44px]"
           data-rule-suggestion-review=""

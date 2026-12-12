@@ -32,7 +32,8 @@ describe('Button busy (C59 O5 item 1: the loader never resizes a button)', () =>
       </Button>,
     );
     expect(button.getAttribute('aria-busy')).toBe('true');
-    expect(button.disabled).toBe(true);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     // One slot, one mark: the spinner took the icon's place, it was not added beside it.
     expect(button.querySelectorAll('.kt-btn__lead')).toHaveLength(1);
     expect(button.querySelector('[data-icon]')).toBeNull();
@@ -59,7 +60,7 @@ describe('Button busy (C59 O5 item 1: the loader never resizes a button)', () =>
     await view.unmount();
   });
 
-  it('a busy button cannot be pressed, and an idle one still can', async () => {
+  it('a busy button ignores presses but is not `disabled` (so focus stays), and an idle one still can', async () => {
     let presses = 0;
     const view = await mount(
       <Button busy={false} onClick={() => (presses += 1)}>

@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, test } from 'bun:test';
+import type { ReactTestInstance } from 'react-test-renderer';
 
 import { RECONNECTING_GRACE_MS } from '@ferretry/app';
 import type { PluginClient, PluginSocketListeners } from '@ferretry/kernel/manifest';
@@ -54,10 +55,14 @@ const buttonNamed = (page: Rendered, label: string) => {
 };
 
 const clickNamed = (page: Rendered, label: string): void => {
-  run(() => (buttonNamed(page, label).props as { onClick: () => void }).onClick());
+  run(() => {
+    (buttonNamed(page, label).props as { onClick: () => unknown }).onClick();
+  });
 };
 
 const json = (page: Rendered): string => JSON.stringify(page.toJSON());
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
 
 /**
  * A measurable host node for the canvas ref.
@@ -1356,14 +1361,137 @@ describe('SessionTerminalDeck on screen', () => {
   });
 });
 
+describe('SessionTerminalDeck waiting actions (B5-24)', () => {
+  for (const kind of ['create', 'empty-create', 'retry', 'rename', 'copy', 'close', 'end'] as const) {
+    for (const fails of [false, true]) {
+      test(`${kind} sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
+        const held = Promise.withResolvers<void>();
+        const spy = xtermSpy({ selection: 'selected output' });
+        let sent = 0;
+        let reads = 0;
+        const wait = async (): Promise<void> => {
+          sent += 1;
+          await held.promise;
+        };
+        const listing = () => terminalListing(kind === 'empty-create' ? [] : [terminalView(FIRST)]);
+        const deck = fakeDeck(
+          async () => {
+            if (kind === 'retry') {
+              if (reads++ === 0) throw new Error('The first listing failed.');
+              await wait();
+            }
+            return listing();
+          },
+          {
+            loadXterm: async () => spy.modules,
+            create: async () => {
+              await wait();
+              return terminalView(SECOND);
+            },
+            rename: async (_daemon, _scope, id, title) => {
+              await wait();
+              return terminalView(id, { title });
+            },
+            close: async () => {
+              await wait();
+              return { closed: true, id: FIRST };
+            },
+            writeClipboard: wait,
+            ...(kind === 'end'
+              ? {
+                  quarantines: async () => ({
+                    quarantines: [{ key: FIRST, until: '2027-01-01T00:00:00.000Z' as Instant }],
+                  }),
+                  endQuarantine: async () => {
+                    await wait();
+                    return { ended: true };
+                  },
+                }
+              : {}),
+          },
+        );
+        const page = mount(
+          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />,
+        );
+        try {
+          await settle();
+          if (kind === 'copy') {
+            const pane = spy.instances[0];
+            if (pane === undefined) throw new Error('the pane did not mount');
+            run(() => pane.select('selected output'));
+          }
+          if (kind === 'rename') {
+            clickNamed(page, 'Rename terminal');
+            const input = page.root.findByType('input');
+            run(() => input.props.onChange({ target: { value: 'watch' } }));
+          }
+          const label =
+            kind === 'create'
+              ? 'Create terminal'
+              : kind === 'retry'
+                ? 'Retry loading terminals'
+                : kind === 'rename'
+                  ? 'Save name'
+                  : kind === 'copy'
+                    ? 'Copy selection'
+                    : 'Close terminal process';
+          const control =
+            kind === 'empty-create' || kind === 'end'
+              ? page.root
+                  .findAll(node => node.type === 'button')
+                  .find(node => textOf(node) === (kind === 'end' ? 'End quarantine' : 'New terminal'))
+              : buttonNamed(page, label);
+          if (control === undefined) throw new Error(`missing ${kind} control`);
+          let prevented = 0;
+          const send =
+            kind === 'rename'
+              ? () =>
+                  page.root.findByType('form').props.onSubmit({
+                    preventDefault: () => {
+                      prevented += 1;
+                    },
+                  })
+              : () => control.props.onClick();
+          run(() => {
+            send();
+            send();
+          });
+          await settle();
+          expect(sent).toBe(1);
+          if (kind === 'rename') expect(prevented).toBe(2);
+          expect(control.props.disabled).toBe(true);
+          expect(control.props['aria-busy']).toBe(true);
+          await runAsync(async () => {
+            await new Promise(resolve => setTimeout(resolve, 175));
+          });
+          expect(control.findAll(node => node.type === 'svg' && node.props['data-spinner'] === '')).toHaveLength(1);
+          await runAsync(async () => {
+            if (fails) held.reject(new Error('The machine refused this action.'));
+            else held.resolve();
+          });
+          await settle();
+          expect(page.root.findAll(node => node.type === 'svg' && node.props['data-spinner'] === '')).toHaveLength(0);
+          if (fails) {
+            expect(json(page)).toContain(
+              kind === 'copy' ? 'Clipboard access was denied' : 'The machine refused this action.',
+            );
+            expect(control.props.disabled).toBe(false);
+            expect(json(page)).not.toContain('Copied');
+          }
+        } finally {
+          run(() => page.unmount());
+        }
+      });
+    }
+  }
+});
+
 describe('SessionTerminalDeck quarantine', () => {
   const until = '2026-10-30T10:02:00.000Z' as Instant;
 
   /** The button whose visible text is `label` — these two are worded, not icon buttons. */
   const textButton = (page: Rendered, label: string) =>
-    page.root
-      .findAll(node => node.type === 'button')
-      .find(node => (node.props as { children?: unknown }).children === label);
+    page.root.findAll(node => node.type === 'button').find(node => textOf(node) === label);
 
   const pressText = (page: Rendered, label: string): void => {
     const button = textButton(page, label);

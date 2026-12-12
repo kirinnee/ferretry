@@ -84,16 +84,24 @@ export interface LoadingProps {
    * a page) that must not jump tall while it waits. A page-sized wait leaves this off.
    */
   readonly compact?: boolean;
+  /** `page` only: how long the loader stays invisible before it fades in, in ms (default: the one 300 ms threshold). A wait the person is HELD on (a setup step) asks for less. */
+  readonly delayMs?: number;
   /** `data-*` attributes a test or another feature reads off the loader (the marker the inline line used to carry). */
   readonly marks?: Readonly<Record<`data-${string}`, string>>;
 }
 
-export function Loading({ kind, label, className, compact = false, marks }: LoadingProps) {
+export function Loading({ kind, label, className, compact = false, delayMs, marks }: LoadingProps) {
   if (kind === 'bar') return <BackgroundLoading label={label} marks={marks} />;
-  return <PageLoading className={className} compact={compact} label={label} marks={marks} />;
+  return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
 }
 
-function PageLoading({ label, className, compact, marks }: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
+function PageLoading({
+  label,
+  className,
+  compact,
+  delayMs,
+  marks,
+}: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
   useEffect(() => {
     pages += 1;
     for (const listener of [...listeners]) listener();
@@ -109,7 +117,7 @@ function PageLoading({ label, className, compact, marks }: Omit<LoadingProps, 'k
       className={`fy-loading fy-loading--page${extra}`}
       data-loading="page"
       role="status"
-      style={delayStyle}
+      style={delayMs === undefined ? delayStyle : loadingGateStyle(delayMs)}
       {...marks}
     >
       <span aria-hidden="true" className="fy-loading__orb">

@@ -13,7 +13,8 @@
  *     no conversation the daemon can name to resume: the agent comes back in a new one.
  */
 
-import { useState } from 'react';
+import { Button } from '@ferretry/app/ui';
+import { useRef, useState } from 'react';
 
 export interface TranscriptUnboundNoticeProps {
   readonly onCheckAgain: () => void;
@@ -28,18 +29,21 @@ export const TRANSCRIPT_UNBOUND_RESTART_COPY =
   'Restarting starts the CLI with a transcript Ferretry can read. Its current conversation can’t be resumed, because Ferretry can’t prove which one it was.';
 
 export function TranscriptUnboundNotice({ onCheckAgain, onRestart }: TranscriptUnboundNoticeProps) {
+  const held = useRef(false);
   const [restarting, setRestarting] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const restart = async (): Promise<void> => {
-    if (onRestart === undefined || restarting) return;
+    if (onRestart === undefined || held.current) return;
+    held.current = true;
     setRestarting(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await onRestart();
-    } catch {
-      setFailed(true);
+    } catch (reason) {
+      setFailed(reason instanceof Error ? reason.message : String(reason));
     } finally {
+      held.current = false;
       setRestarting(false);
     }
   };
@@ -65,20 +69,23 @@ export function TranscriptUnboundNotice({ onCheckAgain, onRestart }: TranscriptU
               Restart CLI…
             </summary>
             <p className="mb-0 mt-1">{TRANSCRIPT_UNBOUND_RESTART_COPY}</p>
-            <button
+            <Button
+              busy={restarting}
+              busyLabel="restarting…"
+              size="sm"
               className="mt-1.5 rounded-sm border border-warn-border px-2 py-1 font-semibold hover:bg-surface disabled:cursor-wait disabled:opacity-60"
               disabled={restarting}
               onClick={() => void restart()}
               type="button"
             >
-              {restarting ? 'restarting…' : 'Restart'}
-            </button>
+              Restart
+            </Button>
           </details>
         )}
       </div>
-      {failed ? (
+      {failed !== null ? (
         <p className="mb-0 mt-1.5 text-err" role="alert">
-          The restart did not go through — try again from Actions › Restart CLI.
+          The restart did not go through — {failed.trim() || 'try again from Actions › Restart CLI.'}
         </p>
       ) : null}
     </section>
