@@ -239,9 +239,15 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     </Boundary>
   );
 
+  /** While voice mode is on with this ferret the dictation mic is not drawn: the whole composer is voice's (the Talk controls say what is left). */
+  function DictationGate(props: { readonly subject?: string }) {
+    const voiceModeOn = useVoiceMode(voiceMode, props.subject ?? '').active;
+    return voiceModeOn ? null : <DictationPanelBody {...props} />;
+  }
+
   const DictationPanel = (props: { readonly subject?: string }) => (
     <Boundary>
-      <DictationPanelBody {...props} />
+      <DictationGate {...props} />
     </Boundary>
   );
 
