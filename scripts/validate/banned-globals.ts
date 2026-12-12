@@ -156,6 +156,18 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'a developer-run generator that writes daemon/lib/built-ins.json from the shipped YAML (and its --check); it never runs inside a daemon',
     },
     {
+      pkg: 'feed',
+      folder: 'scripts/poll.ts',
+      reason:
+        "the model-feed poller the hourly workflow's keyless `poll` job runs with plain node (it reads models.dev and OpenRouter and writes a file); it never runs inside a daemon",
+    },
+    {
+      pkg: 'feed',
+      folder: 'scripts/sign.ts',
+      reason:
+        "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
+    },
+    {
       pkg: 'connections',
       folder: 'daemon/adapters/webrtc/node-datachannel-engine.ts',
       reason: 'the WebRTC native engine (node-datachannel), loaded below the carrier rather than through a port',

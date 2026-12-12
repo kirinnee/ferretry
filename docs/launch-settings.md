@@ -385,7 +385,9 @@ a handover freezes the provenance with the resolved model in its plan, so a fork
 - The comparison covers each harness's own launch settings only. An MCP server, skill or instruction file
   Ferretry hands the launch, or one changed inside the project, is not detected; restart the ferret to load it.
 - The `arguments` reason is never answered in 5.0, and a new harness binary or version is not a setting, so
-  neither shows as "Running with older settings".
+  neither shows as "Running with older settings". The signed model feed (docs/model-catalog.md § The signed model feed) adds
+  only model ids to a picker and never touches a running ferret, so it is no setting either; a harness version in the feed is
+  not read yet.
 - A change of the runtime, the profile or the credential's environment since the launch is not detected either:
   today's wrapper digest covered them, but in 5.0 nothing Runtimes or the Vault supply is compared. Restart the
   ferret to apply it.

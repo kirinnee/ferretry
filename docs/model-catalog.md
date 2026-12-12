@@ -202,9 +202,9 @@ either curated catalogs or discovery. Missing or invalid proof is refused with a
 available. The daemon then republishes the fleet, so every runtime's models, default and
 tier pins move with it.
 
-**When it checks.** At boot, and whenever something reads the catalogs (a picker, the runtime list, an
-apply) and the last check is older than six hours — never on an idle timer. `fy models refresh` checks
-now. A check is plain GETs with no credential and no inference.
+**When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
+check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
+no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
 `fy models list` shows which is in effect for each, and `fy models list --login <id>` the one a login
@@ -222,8 +222,60 @@ preloaded by each `bunfig.*.toml`), and refuses any in-process fetch to a Ferret
 2. `bun test packages/fleet/tests/unit/models.test.ts` — every preset must still have a catalog with
    models, exactly one default per CLI, and tier pins that name its models.
 3. Merge to `main`. The Pages deploy publishes the new version within minutes; each daemon takes it at
-   its next check (at most six hours, or now with `fy models refresh`). The next release also builds it
+   its next check (at most an hour, or now with `fy models refresh`). The next release also builds it
    in.
+
+## The signed model feed
+
+A model id changes in a picker without a release, and without anybody editing a file: one hourly job publishes what each
+provider is seen to serve, and every daemon follows it. It is **ids only**. It carries no tier, default, effort, label or
+price, so the curated catalogs above stay the only place a model is described, and a feed id is never adopted as a default.
+
+**Publishing.** `.github/workflows/model-feed.yaml` runs at :23 past every hour on the default branch (and by hand with
+`workflow_dispatch`). It never runs on a pull request. Three jobs, so no secret meets code it should not:
+
+- `poll` reads models.dev's `api.json` and OpenRouter's public list, both keyless (`packages/plugins/feed/scripts/poll.ts`), and
+  writes the **unsigned** feed as an artifact. It holds no secret and no provider key. A keyed list stays on the machine that
+  owns the key (§ Live model list).
+- `sign` runs in the protected environment `model-feed` and **installs nothing** (plain `node`, a script that imports no
+  package: `scripts/sign.ts`), the same custody as the app release key ([pwa-release-signing.md](pwa-release-signing.md)).
+  It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's, an expiry of now + 7
+  days) and signs RFC 8785 canonical JSON with Ed25519. It passes the site on only when the lists changed, or when the live
+  feed has under three days left (an unchanged list is signed again so it never reads as old).
+- `deploy` holds the Cloudflare token in the environment `model-feed-deploy`, has no checkout, and uploads the two files to its
+  own Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev), so a feed deploy cannot touch the app.
+
+**Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
+A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
+it has not expired. Anything else keeps the feed already held and says why in one sentence ("model feed unverified: …; kept
+the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Updates & models**
+shows the last read, its age and that sentence beside a **Refresh** button. Refresh also checks the published catalog, and
+where the caller may configure the machine it reads each login's own keyed list again (the existing forced read).
+
+**In a picker.** Logins reads `feed.models(<catalog id>)` for any login with no list of its own (a sign-in, or a key whose
+provider lists nothing), so the picker's existing "New from <provider>, not reviewed" rows work for every login, keyless. A
+feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
+A build without the Feed plugin behaves as it always did.
+
+**A build with no key.** Until the owner has run the script below and the printed public key is compiled in, the daemon says
+"model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.
+
+### Set up the key (owner, once)
+
+An agent never does this: the private key must never pass through one.
+
+1. Run `scripts/local/setup-model-feed.sh` in a terminal (`--dry-run` first prints every step and calls nothing). It asks for the
+   feed's own Cloudflare Pages credentials (a token with only "Account > Cloudflare Pages > Edit"), creates the environments
+   `model-feed` and `model-feed-deploy` restricted to the default branch, generates the Ed25519 pair in a temporary directory
+   that is shredded on exit, sets the private half straight into the `model-feed` secret `MODEL_FEED_SIGNING_KEY`, and sets the
+   repository variable `MODEL_FEED_ENABLED=true` that switches the schedule on. It prints **only the public half**.
+2. Put that one line in `FEED_KEYS.current` in `packages/plugins/feed/contract/rules.ts`, open a one-line pull request and merge it.
+3. Run Actions › Model feed by hand with `first_publish` ticked (the project does not exist yet); after that the schedule keeps it current.
+
+### Rotating the key
+
+Run the script with `--slot next --force`, put the printed key in `FEED_KEYS.next`, and ship that release. Once the new build is
+what daemons run, swap `next` into `current` and run the workflow. Until a daemon holds the new key it refuses a feed signed by it.
 
 ## The newer halves and the published document
 
@@ -493,6 +545,11 @@ names the catalog's default, whatever the list holds.
 when a stored list differs from the one before it.
 
 ## Declared gaps
+
+- **The model feed carries ids only, and no harness version.** Slice 2 of the model feed polls model lists. Harness pins (a newer
+  Claude Code or Codex) still move only with a Ferretry release; the feed's `harnesses` field is carried and checked, and nothing reads it.
+- **The feed is only as good as models.dev and OpenRouter.** A provider whose ids neither lists (a sign-in only provider, Antigravity,
+  Kiro) stays curated, and an id a source lists wrongly shows as "New, not reviewed" until it is dropped from the source.
 
 - **The picker's "New from" rows carry no description yet.** The U5 `suggestions` (context, price, reasoning) stay in
   Logins and do not reach the wire, so a new row shows its id and "not reviewed" only; describing it needs Runtimes to carry

@@ -1,4 +1,5 @@
 import type { FetchPort } from '@ferretry/kernel/contract';
+import { readCappedText } from '@ferretry/std';
 import { latestReleaseApiUrl, parseGitHubLatestRelease } from '../../contract/index.ts';
 import type { LatestReleaseAnswer, LatestReleaseSource } from '../lib/ports.ts';
 
@@ -61,25 +62,6 @@ export class GitHubLatestRelease implements LatestReleaseSource {
 
 /** The release answer is a few hundred bytes; anything past this is refused unread-to-the-end. */
 const MAX_ANSWER_BYTES = 64 * 1024;
-
-/** Reads the body as text up to `limit` bytes; `undefined` when it is larger (the rest is cancelled). */
-async function readCappedText(response: Response, limit: number): Promise<string | undefined> {
-  if (response.body === null) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    total += part.value.byteLength;
-    if (total > limit) {
-      await reader.cancel().catch(() => undefined);
-      return undefined;
-    }
-    chunks.push(part.value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks));
-}
 
 function parseJson(text: string): unknown {
   try {

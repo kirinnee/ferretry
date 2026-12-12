@@ -1,0 +1,8 @@
+{
+  "entry": ["app/views/*.tsx", "scripts/poll.ts", "scripts/sign.ts"],
+  "project": ["**/*.{ts,tsx}", "!tests/**"],
+  "allowed": {
+    "entry:scripts/poll.ts": "the model-feed poller the hourly workflow's `poll` job runs with plain node (`node scripts/poll.ts`); nothing in the product imports it, its unit test does.",
+    "entry:scripts/sign.ts": "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (`node scripts/sign.ts`); nothing in the product imports it, its unit test does."
+  }
+}

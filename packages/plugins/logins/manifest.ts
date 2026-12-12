@@ -5,6 +5,7 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
+import { FeedPort } from '@ferretry/plugin-feed/contract';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
 import {
   ENDPOINTS_CONFIG,
@@ -49,7 +50,8 @@ export default definePlugin({
   needs: { vault: VaultPort, gate: GatePort },
   // `asks` (P5's "a login ended" notice) and `ferrets` (`markLoginEnded`, which P1 calls) are `uses`, not `needs`: a hard need
   // would make every host that boots Logins supply both, and the one-time notice and mark must never stop a boot.
-  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2 },
+  // `feed`: the signed model feed's ids, read for a login's picker; a build without Feed behaves as before.
+  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2, feed: FeedPort },
   provides: { logins: LoginsPort, loginChanges: LoginChangesPort, loginEnvImport: LoginEnvImportPort },
 
   actions: { ...actions },

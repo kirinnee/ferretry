@@ -56,6 +56,23 @@ const limits = {
 
 // ─── updates ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+// The model feed (Settings › This machine › Updates & models): fresh, last read 25 minutes ago, nothing refused.
+// Times are relative to the page's clock, because the panel says how long ago the last read was.
+const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+const feed = {
+  status: {
+    state: 'fresh',
+    sequence: 9,
+    issuedAt: ago(90),
+    expires: new Date(Date.now() + 6 * 86_400_000).toISOString(),
+    readAt: ago(25),
+    modelCount: 412,
+    last: { at: ago(25), outcome: 'unchanged', sentence: 'model feed is up to date (sequence 9)' },
+    sentence: 'model feed from 1 h ago, 412 model ids',
+  },
+  models: { anthropic: ['claude-fable-5-2'], openai: ['gpt-6.2-sol'] },
+};
+
 const standalone = { kind: 'standalone', directory: '/opt/ferretry' };
 const update = {
   current: '4.28.0',
@@ -405,6 +422,7 @@ const READS: Readonly<Record<string, unknown>> = {
   '/v1/terminals': holders,
   '/v1/cgroups/config': limits,
   '/v1/daemon/update': update,
+  '/v1/feed': feed,
   '/v1/browser/state': browserState,
   '/v1/pack': pack,
   '/v1/gc': tidy,
