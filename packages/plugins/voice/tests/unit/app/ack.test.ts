@@ -92,6 +92,23 @@ describe('the spoken ack', () => {
     expect(r.said).toHaveLength(2);
   });
 
+  test("a line handed over WHILE the ack is being said (the voice announces it first) is the ack's own and cancels nothing", () => {
+    let hand: (id: number) => void = () => undefined;
+    const r = rig({
+      say: word => {
+        r.said.push(word);
+        hand(7);
+        return { lineId: 7 };
+      },
+    });
+    hand = id => r.ack.lineStarted(id);
+    r.ack.sent('s:1');
+    r.advance(ACK_AFTER_MS);
+    r.ack.sent('s:2');
+    r.advance(ACK_AFTER_MS);
+    expect(r.said).toEqual([ACK_WORD, ACK_WORD]);
+  });
+
   test('the person talking again takes the wait back; so does leaving', () => {
     const r = rig();
     r.ack.sent('s:1');

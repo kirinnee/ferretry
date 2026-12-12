@@ -149,6 +149,12 @@ export interface VoiceStreamHandle {
   onTurnState(listener: (turn: number, state: StreamState) => void): Unlisten;
   /** The first sound of a reply line reached this device: called once per line with the machine's id for it. */
   onFirstLine(listener: (lineId: number) => void): Unlisten;
+  /**
+   * A reply line was HANDED to the machine to be spoken (sent, or held until the stream opens): called once per piece `speak`
+   * makes, with its id, before any sound of it exists. The machine speaks lines in the order they were handed over, so whatever
+   * is said after this comes after that line.
+   */
+  onLineSent(listener: (lineId: number) => void): Unlisten;
   /** Bytes this stream has handed to the socket so far (text and binary frames; the shell's own sealing and framing are not counted). */
   bytesSent(): number;
   /** Bytes of frames this stream has received from the socket so far (same measure). */
@@ -222,6 +228,7 @@ export function openVoiceStream(
   const snapshotListeners = new Set<(snapshot: StreamSnapshot) => void>();
   const turnStateListeners = new Set<(turn: number, state: StreamState) => void>();
   const firstLineListeners = new Set<(lineId: number) => void>();
+  const lineSentListeners = new Set<(lineId: number) => void>();
   let ended = false;
   let sentence: string | undefined;
 
@@ -370,6 +377,7 @@ export function openVoiceStream(
     onSnapshot: listener => listen(snapshotListeners, listener),
     onTurnState: listener => listen(turnStateListeners, listener),
     onFirstLine: listener => listen(firstLineListeners, listener),
+    onLineSent: listener => listen(lineSentListeners, listener),
     bytesSent: () => sentBytes,
     bytesReceived: () => receivedBytes,
     speak: text => {
@@ -381,6 +389,7 @@ export function openVoiceStream(
         if (opened) sendLine(id, piece);
         else held.push({ id, text: piece });
         lines.push({ id, text: piece });
+        notify(lineSentListeners, id);
       }
       return lines;
     },

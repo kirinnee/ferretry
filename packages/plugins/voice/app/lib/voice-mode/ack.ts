@@ -35,7 +35,11 @@ export interface AckDeps {
 export interface Ack {
   /** The machine says turn `sendId` was sent: the wait starts (once per `sendId`). */
   sent(sendId: string): void;
-  /** The first sound of a line reached this device. The ack's own line is told apart and does not count. */
+  /**
+   * A line of the reply voice was HANDED to it (or its first sound arrived): the wait is over. The machine speaks lines in the
+   * order it was handed them, so an ack said after a handed-over line would play behind it. The ack's own line is told apart
+   * and does not count.
+   */
   lineStarted(lineId: number): void;
   /** The person began to talk again: the wait is over. */
   personSpeaking(): void;
@@ -47,6 +51,8 @@ export function createAck(deps: AckDeps): Ack {
   const done = new Set<string>();
   let cancel: (() => void) | null = null;
   let ackLine: number | undefined;
+  /** True while the ack's own word is being handed over: the voice tells us of that line before it returns its id. */
+  let saying = false;
   const stop = (): void => {
     cancel?.();
     cancel = null;
@@ -59,12 +65,16 @@ export function createAck(deps: AckDeps): Ack {
       cancel = deps.after(() => {
         cancel = null;
         if (deps.busy()) return;
-        const spoken = deps.say(ACK_WORD);
-        ackLine = spoken?.lineId;
+        saying = true;
+        try {
+          ackLine = deps.say(ACK_WORD)?.lineId;
+        } finally {
+          saying = false;
+        }
       }, ACK_AFTER_MS);
     },
     lineStarted(lineId) {
-      if (lineId === ackLine) return;
+      if (saying || lineId === ackLine) return;
       stop();
     },
     personSpeaking: stop,

@@ -32,6 +32,7 @@ const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
   const phoneSaid: string[] = [];
   const snapshotListeners = new Set<(snapshot: StreamSnapshot) => void>();
   const lineListeners = new Set<(id: number) => void>();
+  const sentListeners = new Set<(id: number) => void>();
   const stream = {
     onSnapshot: (fn: (snapshot: StreamSnapshot) => void) => {
       snapshotListeners.add(fn);
@@ -41,9 +42,16 @@ const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
       lineListeners.add(fn);
       return () => lineListeners.delete(fn);
     },
+    onLineSent: (fn: (id: number) => void) => {
+      sentListeners.add(fn);
+      return () => sentListeners.delete(fn);
+    },
+    // Like the real stream: the line is announced as handed over before `speak` returns its id.
     speak: (text: string) => {
       sent.push(text);
-      return [{ id: 40 + sent.length, text }];
+      const id = 40 + sent.length;
+      for (const fn of sentListeners) fn(id);
+      return [{ id, text }];
     },
   };
   undo.push(
@@ -89,6 +97,10 @@ const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
         <LiveVoiceSettingsProvider store={settings}>{ackEntry().render(props)}</LiveVoiceSettingsProvider>,
       );
     },
+    handOver: async (id: number) =>
+      interact(() => {
+        for (const fn of sentListeners) fn(id);
+      }),
     line: async (id: number) =>
       interact(() => {
         for (const fn of lineListeners) fn(id);
@@ -133,6 +145,29 @@ describe('the ack listener', () => {
     await r.line(3);
     await r.advance(1_000);
     expect(r.sent).toEqual([]);
+  });
+
+  test('machine voice: a line HANDED to the machine at 1.2 s (no sound yet) cancels it, so "Okay." never queues behind it', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(1_200);
+    await r.handOver(3);
+    await r.advance(1_000);
+    expect(r.sent).toEqual([]);
+  });
+
+  test("machine voice: the ack's own line being handed over does not cancel the next turn's wait", async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([ACK_WORD]);
+    await r.emit(r.snap({ last: { turn: 2, outcome: 'sent', sendId: 's:2' } }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([ACK_WORD, ACK_WORD]);
   });
 
   test('a send the stream already showed when it opened is old: no ack', async () => {

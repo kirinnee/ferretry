@@ -92,10 +92,14 @@ function AckListener({ stream, options }: PanelSlotProps & { readonly options: A
       }
       if (snapshot.state === 'hearing') ack.personSpeaking();
     });
+    // A line HANDED to the machine ends the wait, not its sound: the machine says lines in the order it is handed them, so an
+    // ack sent while the ferret's first line is still being made would be said after it.
     const offLine = stream.onFirstLine(ack.lineStarted);
+    const offSent = stream.onLineSent(ack.lineStarted);
     return () => {
       offSnapshot();
       offLine();
+      offSent();
       ack.dispose();
     };
   }, [stream, options]);
