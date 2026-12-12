@@ -8,6 +8,7 @@
  *   ?compact=1       the phone's composer layout
  *   ?discovery=0     a daemon whose runtime discovery is not connected (the catalog read fails)
  *   ?model=<id>      the model the ferret was LAUNCHED on (default: Opus 5.5; Sonnet and Haiku have no fast mode); `none` is an unpinned ferret
+ *   ?gone=1          the ferret runs on a runtime the machine's roster no longer has (`claude-minimax`)
  *   ?observed=<id>   the model the harness REPORTED running (the summary's `observedModel`)
  *   ?theme=<family>-<mode>
  *
@@ -28,6 +29,7 @@ const discovery = params.get('discovery') !== '0';
 const launched = params.get('model') ?? 'claude-opus-5-5';
 const model = launched === 'none' ? undefined : launched;
 const observed = params.get('observed') ?? undefined;
+const runtimeName = params.get('gone') === '1' ? 'claude-minimax' : 'claude-you';
 
 const FERRET = 'mvzoe001-5e7d0b1e';
 const asked: string[] = [];
@@ -77,7 +79,7 @@ const client = {
         name: 'zoe',
         role: 'lead',
         harness: 'claude-code',
-        runtime: 'claude-you',
+        runtime: runtimeName,
         runner: 'tmux',
         folder: '/work/project',
         state: 'idle',
