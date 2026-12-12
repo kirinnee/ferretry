@@ -362,9 +362,12 @@ export function summaryOf(
   flow: Flow,
   { hidden, outcomes, answered, unaskedAnswered }: SummaryInput,
 ): readonly SummaryStep[] {
+  // A step the machine recorded `skipped` (a page's own "not needed here", e.g. Claude Code already installed) was passed over,
+  // exactly like one hidden in this run: a device that never walked it must not read it as left undone.
+  const passedOnMachine = (step: FlowStep): boolean => outcomes[step.key] === undefined && step.state === 'skipped';
   const daemon = flow.daemon.flatMap(segment =>
     segment.steps
-      .filter(step => !hidden.has(step.key))
+      .filter(step => !hidden.has(step.key) && !passedOnMachine(step))
       .map(step => ({
         plugin: step.plugin,
         id: step.id,
