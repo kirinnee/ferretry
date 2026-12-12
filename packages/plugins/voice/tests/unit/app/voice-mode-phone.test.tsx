@@ -17,9 +17,11 @@ import {
   PauseWatcher,
   RESTART_SENTENCE,
   shouldFallBack,
+  slowLinkBanner,
   SPEECH_LEVEL,
   unreachableBanner,
 } from '../../../app/lib/voice-mode/phone-loop.ts';
+import { noMachineSpeechBanner } from '../../../app/lib/voice-mode/phone-listener.ts';
 import { type EnqueueSend, sendIdOf } from '../../../app/lib/voice-mode/phone-send.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -569,5 +571,47 @@ describe('a machine lost in the middle of a voice chat', () => {
     await interact(() => (q('[data-voice-mode-end]') as HTMLButtonElement).click());
     expect(r.store.get('ferret-1').active).toBe(false);
     expect(q('[data-engine="phone"]')).toBeNull();
+  });
+});
+
+describe('B5-26 review: the browser speech discloses where the audio goes, on every way into the phone', () => {
+  const NOTE = '[data-voice-mode-browser-note]';
+  const paths: readonly [string, string][] = [
+    ['kept on the phone', keptOnPhoneBanner],
+    ['a slow link', slowLinkBanner],
+    ['the machine cannot be reached on press', unreachableBanner('desk')],
+    ['the machine lost mid-call (handoff)', lostBanner('desk', 1006, undefined)],
+    ['no speech on the machine', noMachineSpeechBanner('desk')],
+  ];
+
+  for (const [way, banner] of paths) {
+    test(`RED→GREEN: ${way}: the browser's speech says it sends what is said to its vendor, under the banner`, async () => {
+      const p = phone();
+      mounted = await mount(
+        <ReadAloudProvider controller={p.reader}>
+          <PhoneSession
+            banner={banner}
+            client={p.client}
+            daemon={daemon}
+            dictation={p.dictation}
+            enqueueSend={p.enqueueSend}
+            ferretId="ferret-1"
+            machine="desk"
+            now={p.now}
+            settings={settings({ engine: 'browser' })}
+            store={createVoiceModeStore()}
+            turn={{ state: 'your-turn', live: true }}
+          />
+        </ReadAloudProvider>,
+      );
+      expect(text('[data-voice-mode-banner]')).toBe(banner);
+      expect(text(NOTE)).toContain('sends what you say to its vendor');
+    });
+  }
+
+  test('an on-device engine says nothing of a vendor: the audio stays on the phone', async () => {
+    const p = phone();
+    mounted = await mount(phoneTree(p, createVoiceModeStore(), { engine: 'parakeet-tdt-110m' }));
+    expect(q(NOTE)).toBeNull();
   });
 });

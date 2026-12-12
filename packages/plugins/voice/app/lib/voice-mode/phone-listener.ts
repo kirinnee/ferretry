@@ -30,12 +30,28 @@ export function phoneListenerSettings(settings: SttSettings, facts: PhoneListene
 export const usesBrowserDefault = (own: SttSettings, used: SttSettings): boolean =>
   used.engine === 'browser' && !(own.enabled && own.engine === 'browser');
 
-/** Said when the machine has no speech installed and this phone listens instead. */
-export const noMachineSpeechBanner = (machine: string, browserDefault: boolean): string =>
-  `${machine} has no speech installed, so voice mode uses this phone's own speech.${
-    browserDefault ? " Your browser's speech may send what you say to its maker." : ''
-  } Install speech on ${machine} in Settings › Voice mode for a private voice.`;
+/**
+ * Said when the machine has no speech installed and this phone listens instead. Where the audio may go when the browser's own
+ * speech listens is said by the phone panel itself on EVERY path into it (`voice-mode-phone.tsx`), not here.
+ */
+export const noMachineSpeechBanner = (machine: string): string =>
+  `${machine} has no speech installed, so voice mode uses this phone's own speech. Install speech on ${machine} in Settings › Voice mode for a private voice.`;
 
-/** Said when nothing can listen, here or on the machine. */
+/** Where a "nothing can listen" notice sends the person: the machine's speech row, the dictation engines, or the Keep audio row. */
+export type SettingsTarget = 'speech' | 'dictation' | 'keep';
+
+/** Said when the machine has no speech installed and nothing on this phone can listen either. */
 export const nothingCanListenSentence = (machine: string): string =>
   `Voice mode cannot listen yet: ${machine} has no speech installed, and this browser has none of its own.`;
+
+/** Said when the machine cannot be reached and nothing on this phone can listen. */
+export const unreachableNothingSentence = (machine: string): string =>
+  `${machine} cannot be reached, and this browser cannot listen on its own. Install an on-device dictation engine in Settings › Voice, or try again when the machine is back.`;
+
+/** Said when the person chose to keep audio on this phone and it has nothing to listen with. */
+export const keptNothingSentence =
+  'You chose to keep audio on this phone, and it has nothing to listen with. Install an on-device dictation engine in Settings › Voice, or turn Keep audio on this phone off.';
+
+/** Said on a slow link when nothing on this phone can listen. */
+export const slowNothingSentence =
+  'Slow connection, and this phone has nothing to listen with. Install an on-device dictation engine in Settings › Voice, or try again on a faster link.';

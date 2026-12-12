@@ -201,12 +201,12 @@ export function VoiceModeSlot({
           offer={state.offer}
           onDismiss={() => store.dismiss(ferretId)}
           sentence={state.notice}
-          {...(state.toSettings === true ? { extra: <VoiceSettingsJump /> } : {})}
+          {...(state.toSettings === undefined ? {} : { extra: <VoiceSettingsJump target={state.toSettings} /> })}
         />
       ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
-          {state.toSettings === true ? <VoiceSettingsJump /> : null}
+          {state.toSettings === undefined ? null : <VoiceSettingsJump target={state.toSettings} />}
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
             Dismiss
           </button>
