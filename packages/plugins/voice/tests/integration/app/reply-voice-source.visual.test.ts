@@ -140,6 +140,71 @@ describe('the reply voice source', () => {
         }
       });
 
+      it(`B5-12: the Phone's own voice is the third choice; choosing it writes nothing to the machine, says nothing is downloaded, and Hear it speaks in this device's voice (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('&source=kokoro');
+        try {
+          // A device with a voice: headless Chromium has none, so the page's own `speechSynthesis` is replaced by one that
+          // records what it was asked to say and ends each utterance at once.
+          await tab.evaluate(() => {
+            const spoken: string[] = [];
+            (window as unknown as { __spoken: string[] }).__spoken = spoken;
+            const voice = { voiceURI: 'phone', name: 'Phone voice', lang: 'en-US', localService: true, default: true };
+            // A real utterance refuses a voice that is not one of the browser's own, so the page's is replaced with it.
+            Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+              configurable: true,
+              value: class {
+                rate = 1;
+                volume = 1;
+                lang = '';
+                voice: unknown = null;
+                onstart: (() => void) | null = null;
+                onend: (() => void) | null = null;
+                onerror: (() => void) | null = null;
+                constructor(public text: string) {}
+              },
+            });
+            Object.defineProperty(window, 'speechSynthesis', {
+              configurable: true,
+              value: {
+                getVoices: () => [voice],
+                cancel: () => undefined,
+                speak: (utterance: { text: string; onstart?: () => void; onend?: () => void }) => {
+                  spoken.push(utterance.text);
+                  setTimeout(() => {
+                    utterance.onstart?.();
+                    utterance.onend?.();
+                  }, 30);
+                },
+              },
+            });
+          });
+          const labels = await tab.locator('[data-voice-reply-source] [role="radiogroup"] label').allInnerTexts();
+          expect(labels.map(label => label.trim())).toEqual(['On this machine', "Phone's own voice", 'ElevenLabs']);
+          await fits(tab);
+          await shot(tab, 'source-three-choices');
+          await tab.getByRole('radio', { name: "Phone's own voice" }).check({ force: true });
+          await tab.locator('[data-voice-reply-source="phone"]').waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-phone-note]').innerText()).toContain('Nothing is downloaded');
+          // This device's choice only: the machine's voice.yaml is not touched, and none of ElevenLabs is drawn.
+          expect((await eleven(tab)).writes).toEqual([]);
+          expect(await tab.locator('[data-voice-eleven-picker]').count()).toBe(0);
+          await tab.locator('[data-voice-phone-hear-it]').click();
+          // The silent unlock inside the tap comes first (a browser allows speech only from one), then the sentence itself.
+          await tab.waitForFunction(() => (window as unknown as { __spoken: string[] }).__spoken.length === 2);
+          expect(await tab.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).toEqual([
+            ' ',
+            'Let me check the failing test.',
+          ]);
+          await fits(tab);
+          await shot(tab, 'source-phone-voice');
+          // It is kept on this device: a reload finds it chosen.
+          const kept = await tab.evaluate(() => localStorage.getItem('fy:voice:live-settings'));
+          expect(JSON.parse(kept ?? '{}')).toMatchObject({ replyOnPhone: true });
+        } finally {
+          await context.close();
+        }
+      });
+
       it(`choosing ElevenLabs is one write that names the provider and no key, then the key row and voice picker appear (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('&source=kokoro&key=unset');
         try {

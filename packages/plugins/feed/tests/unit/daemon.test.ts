@@ -228,9 +228,9 @@ describe('with no key compiled in', () => {
     await host.stop();
   });
 
-  test('the product build compiles none in, so it never even asks its own origin until a key is compiled', async () => {
-    const { FEED_KEYS } = await import('../../contract/index.ts');
-    expect(FEED_KEYS).toEqual({ current: '', next: '' });
+  test('the product build asks its own origin only once a key is compiled in', async () => {
+    const { FEED_KEYS, FEED_ORIGIN } = await import('../../contract/index.ts');
+    const compiled = FEED_KEYS.current !== '' || FEED_KEYS.next !== '';
     const asked: string[] = [];
     const host = await testHost({
       plugins: [feedDaemon()],
@@ -240,7 +240,10 @@ describe('with no key compiled in', () => {
       },
     });
     await host.runJob(FEED_READ_JOB);
-    expect(asked).toEqual([]);
+    // Before the key pull request merges nothing could be accepted, so nothing is asked; after it, the read goes out.
+    if (compiled) expect(asked.length).toBeGreaterThan(0);
+    else expect(asked).toEqual([]);
+    for (const url of asked) expect(url.startsWith(FEED_ORIGIN)).toBe(true);
     expect(host.jobIds()).toEqual([FEED_READ_JOB]);
     await host.stop();
   });
