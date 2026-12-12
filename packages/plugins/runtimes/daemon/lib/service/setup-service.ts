@@ -41,7 +41,6 @@ import {
   type CloneSettingsAnalysis,
   type CloneSettingsInput,
   type CloneSettingsPlan,
-  controlsDocument,
   EMPTY_CLONE_SETTINGS_PLAN,
   planCloneSettings,
   reviewCloneSettings,
@@ -106,11 +105,9 @@ import { type MaterialiseBodies, materialiseFleet } from '../account/materialise
 import { parseSettings, settingsFormatOf, type SettingsObject } from '../settings.ts';
 import { skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
 import {
-  agentControlOf,
   CLONE_BUNDLE_KEYS_LIMIT,
   CLONE_REVIEW_STALE,
   LIMITS_FILE,
-  withAgentControl,
   type CloneSettingsDoc,
   type CloneSettingsText,
   type AccountChange,
@@ -135,6 +132,7 @@ import { CREDENTIALS_DIRECTORY, harnessKey, harnessKind } from './foreign.ts';
 import { type ModelCatalogSources, starterModelsOf } from '../models/catalog.ts';
 import { expandAssetPath } from '../paths.ts';
 import { configFileWriteRefusal } from './ports.ts';
+import { type LimitsReading, limitsWriteOf, readControls } from './clone-limits.ts';
 import {
   type AccountChangeExecutor,
   type AccountDocumentReading,
@@ -166,7 +164,7 @@ interface UpdateAnalysis {
     /** The version of each file the comparison read: what the write is made against. */
     readonly etags: ReadonlyMap<CloneSettingsDoc, string>;
     /** `limits.yaml` as the comparison read it, when the controls were sent: where the switches taken are written. */
-    readonly limits?: { readonly text: string; readonly etag: string };
+    readonly limits?: LimitsReading;
   };
 }
 
@@ -1085,31 +1083,14 @@ export class FleetSetupService {
   ): Promise<NonNullable<UpdateAnalysis['settings']>> {
     const inputs: CloneSettingsInput[] = [];
     const etags = new Map<CloneSettingsDoc, string>();
-    let limits: { readonly text: string; readonly etag: string } | undefined;
+    let limits: LimitsReading | undefined;
     let effective: Awaited<ReturnType<CloneConfigFiles['effective']>> | undefined;
     for (const document of sent) {
       const files = this.deps.configFiles;
       if (document.path === 'controls') {
-        // The switches are `limits.yaml`'s (Ferrets' file); the model holds no copy, so this machine's are read from the file.
-        if (files === undefined) {
-          throw new CloneRefusal(
-            `This machine cannot read ${LIMITS_FILE} yet. Leave the controls out and copy the rest.`,
-          );
-        }
-        const here = await files.file(LIMITS_FILE);
-        const switches = agentControlOf(here.text);
-        if (switches === null) {
-          throw new CloneRefusal(
-            `${LIMITS_FILE} on this machine has a problem; fix it first, or leave the controls out.`,
-          );
-        }
-        limits = { text: here.text, etag: here.etag };
-        inputs.push({
-          path: 'controls',
-          theirs: document.text,
-          mine: controlsDocument(model.machine, switches),
-          mineExists: true,
-        });
+        const read = await readControls(files, model.machine);
+        limits = read.limits;
+        inputs.push({ path: 'controls', theirs: document.text, mine: read.mine, mineExists: true });
         continue;
       }
       if (files === undefined) {
@@ -1225,17 +1206,13 @@ export class FleetSetupService {
     const settingsFiles = this.deps.configFiles;
     // The switches taken are `limits.yaml`'s: edited as text (its comments and other keys stay) and written through the
     // config door like any settings file, so a widening is held for the owner by that file's own rule.
-    const limitsWrite = this.#limitsWrite(found, controls, found.machine);
+    const limitsWrite = limitsWriteOf(found.settings?.limits, controls?.taken.agentControl, found.machine);
     const writes = [
-      ...settingsPlan.files.map(file => ({
-        path: file.path as string,
-        text: file.text,
-        etag: found.settings?.etags.get(file.path),
-      })),
+      ...settingsPlan.files.map(file => ({ ...file, etag: found.settings?.etags.get(file.path) })),
       ...(limitsWrite === undefined ? [] : [limitsWrite]),
     ];
     for (const file of writes) {
-      const etag = file.etag;
+      const { etag } = file;
       // A file with an etag was read through the port, so the port is there.
       if (etag === undefined || settingsFiles === undefined) continue;
       const issues = await settingsFiles.validate(file.path, file.text);
@@ -1291,29 +1268,6 @@ export class FleetSetupService {
       fingerprint: this.#fingerprint(documents, [], record === undefined ? [] : [record.path], configWrites),
       configWrites,
     };
-  }
-
-  /**
-   * `limits.yaml` with the switches a copy took, or nothing when it took none or they already read that way. The
-   * file is the one the comparison read; the write is made against that version.
-   */
-  #limitsWrite(
-    found: UpdateAnalysis,
-    controls: CloneSettingsPlan['controls'],
-    machine: string,
-  ): { readonly path: string; readonly text: string; readonly etag: string | undefined } | undefined {
-    const taken = controls?.taken.agentControl;
-    const limits = found.settings?.limits;
-    if (taken === undefined || limits === undefined || Object.keys(taken).length === 0) return undefined;
-    const current = agentControlOf(limits.text);
-    const next = current === null ? null : withAgentControl(limits.text, { ...current, ...taken });
-    if (next === null) {
-      throw new FleetCatalogRefusal(
-        'fleet_change_refused',
-        `${LIMITS_FILE} on ${machine} has a problem; fix it first. Nothing was changed.`,
-      );
-    }
-    return next === limits.text ? undefined : { path: LIMITS_FILE, text: next, etag: limits.etag };
   }
 
   /**
