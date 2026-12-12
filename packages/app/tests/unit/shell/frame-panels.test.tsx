@@ -744,10 +744,11 @@ describe('a screen the side column holds', () => {
   };
   const drawn = (word: string): number => text().split(word).length - 1;
 
-  test('ferrets list: on the page that IS the held screen it is drawn once, not in the page and again beside it', async () => {
+  test('ferrets list: on the page that IS the held screen the drawer still holds it, as on every other page (the Fold bug: a bare wide drawer)', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', storage: holdingInbox() });
     view = app.view;
-    expect(drawn('inbox page')).toBe(1);
+    expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
+    expect(drawn('inbox page')).toBe(2);
   });
 
   test('ferrets list: on any other page the column still holds it', async () => {
