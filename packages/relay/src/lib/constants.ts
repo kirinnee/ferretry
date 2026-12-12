@@ -198,8 +198,12 @@ export const RELAY_FEATURES_PARAM = 'features' as const;
  * until the sweep evicts the dead socket — up to the heartbeat grace window. With it, `claimed` carries a
  * `handover` token, and a verified claim that names it in `replaces` supersedes the socket it was issued
  * to. The token travels only over the holder's own TLS socket, so a second copy of the key never holds it.
+ *
+ * `hibernate-v1`: the daemon promises not to keep an idle rendezvous awake. It probes at most once every
+ * five minutes, where an older daemon probed with every 20 s ping and so billed the rendezvous around the
+ * clock. It changes no message: it is only a statement a rendezvous can require (`REQUIRE_DAEMON_CAPS`, §5).
  */
-export const RELAY_FEATURES = ['claim-probe', 'claim-handover'] as const;
+export const RELAY_FEATURES = ['claim-probe', 'claim-handover', 'hibernate-v1'] as const;
 export type RelayFeature = (typeof RELAY_FEATURES)[number];
 
 /** Random bytes in a `claim-handover` token: unguessable, and only ever sent over the holder's own socket. */
@@ -250,6 +254,11 @@ export const RELAY_CLOSE_CODES = {
   hostedCapacity: 4432,
   /** A per-daemon or account-wide hosted bandwidth ceiling was reached. */
   hostedBandwidth: 4433,
+  /**
+   * The operator requires a capability this daemon did not announce (`REQUIRE_DAEMON_CAPS`, §5): it is too
+   * old for this relay. Refused by the stateless Worker, so no rendezvous is woken or allocated.
+   */
+  upgradeRequired: 4434,
   /** The rendezvous itself failed. */
   relayInternal: 4500,
 } as const;

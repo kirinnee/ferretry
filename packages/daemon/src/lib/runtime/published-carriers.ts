@@ -30,6 +30,8 @@ export type { PublishedCarrierView } from '../pairing/index.ts';
 export class PublishedCarrierSet implements PublishedCarrierView {
   #current: readonly DaemonCarrier[];
   #tunnelUrl: string | undefined;
+  /** The sentence each relay that refused this daemon for its age gave, by relay address. */
+  readonly #refusals = new Map<string, string>();
 
   constructor(
     private readonly directUrl: string | undefined,
@@ -41,6 +43,17 @@ export class PublishedCarrierSet implements PublishedCarrierView {
 
   current(): readonly DaemonCarrier[] {
     return this.#current;
+  }
+
+  /** Records, or with `undefined` clears, a relay's refusal of this daemon as too old (`4434`, §5). */
+  relayRefused(relayUrl: string, sentence: string | undefined): void {
+    if (sentence === undefined) this.#refusals.delete(relayUrl);
+    else this.#refusals.set(relayUrl, sentence);
+  }
+
+  /** The refusal a person should read, or nothing while every relay this daemon dials accepts it. */
+  relayRefusal(): string | undefined {
+    return this.#refusals.values().next().value;
   }
 
   /** Publishes the tunnel at `url`, or withdraws it when `undefined`. The whole set is replaced. */

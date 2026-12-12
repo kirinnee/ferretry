@@ -77,6 +77,8 @@ export interface DaemonHealthSubsystem {
   readonly duplicateAsks?: () => readonly DuplicateAsk[];
   /** How many finished sessions have left the live count (docs/session-archive.md); absent where none are archived. */
   readonly archivedSessions?: () => number;
+  /** Why a relay refuses this daemon as too old (§5); absent where none does. */
+  readonly relayRefusal?: () => string | undefined;
 }
 
 /**
@@ -97,6 +99,7 @@ function view(
   io: IoPressureView | undefined,
   duplicateAsks: readonly DuplicateAsk[] | undefined,
   archivedSessions: number | undefined,
+  relayRefusal: string | undefined,
   sessionBearerResolves: boolean,
 ): HealthView {
   return {
@@ -111,6 +114,7 @@ function view(
     monitors: report.monitors,
     unmonitoredRunning: report.unmonitoredRunning,
     ...(archivedSessions === undefined ? {} : { archivedSessions }),
+    ...(relayRefusal === undefined ? {} : { relayRefusal }),
     wardenLastSweepSeconds: report.wardenSweepAgeSeconds,
     wardenTimerArmed: report.supervisesWarden,
     eventLoopLagMs: report.eventLoopLagMs,
@@ -152,6 +156,7 @@ async function health(subsystem: DaemonHealthSubsystem, request: ApiRequest): Pr
       subsystem.io?.(),
       subsystem.duplicateAsks?.(),
       subsystem.archivedSessions?.(),
+      subsystem.relayRefusal?.(),
       // The very test the boundary uses before it looks a session bearer up (`presentedSession`).
       request.privilegedLoopback === true,
     ),

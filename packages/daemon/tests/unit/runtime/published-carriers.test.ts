@@ -55,3 +55,19 @@ describe('the published carrier set', () => {
     should(published.current()).deepEqual([]);
   });
 });
+
+describe('the relay refusal the published carrier set remembers', () => {
+  it('should hold a refusal until the relay that gave it accepts the daemon, and never touch the published set', () => {
+    // Arrange
+    const published = new PublishedCarrierSet('https://workstation.example', [RELAY]);
+    const before = published.current();
+
+    // Act / Assert
+    should(published.relayRefusal()).be.undefined();
+    published.relayRefused('wss://rendezvous.example/fy', 'This Ferretry is too old for the hosted relay: update it');
+    should(published.relayRefusal()).equal('This Ferretry is too old for the hosted relay: update it');
+    should(published.current()).equal(before);
+    published.relayRefused('wss://rendezvous.example/fy', undefined);
+    should(published.relayRefusal()).be.undefined();
+  });
+});

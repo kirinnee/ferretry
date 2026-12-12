@@ -109,6 +109,15 @@ export function requestedRelayFeatures(search: URLSearchParams): readonly RelayF
   return RELAY_FEATURES.filter(feature => asked.includes(feature));
 }
 
+/**
+ * The features an operator requires of every daemon (`REQUIRE_DAEMON_CAPS`: names separated by commas or
+ * whitespace), ignoring any this version does not speak. Unset or empty requires nothing — the gate is off.
+ */
+export function requiredDaemonFeatures(setting: string | undefined): readonly RelayFeature[] {
+  const named = (setting ?? '').split(/[\s,]+/u);
+  return RELAY_FEATURES.filter(feature => named.includes(feature));
+}
+
 export function encodeControlMessage(message: ControlMessage): Uint8Array {
   return utf8Bytes(JSON.stringify(message));
 }

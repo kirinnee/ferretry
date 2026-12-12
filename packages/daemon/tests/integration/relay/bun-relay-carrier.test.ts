@@ -770,7 +770,11 @@ const CLAIMED = {
   limits: { maxFrameBytes: 65_536, creditWindowFrames: 32, maxSessions: 8, heartbeatSeconds: 30 },
 } as const;
 
-function redialingCarrier(patch: Record<string, unknown> = {}, random = 1) {
+function redialingCarrier(
+  patch: Record<string, unknown> = {},
+  random = 1,
+  onRefused?: (sentence: string | undefined) => void,
+) {
   const fake = fakeSockets();
   const clock = fakeClock();
   const lines: string[] = [];
@@ -788,6 +792,7 @@ function redialingCarrier(patch: Record<string, unknown> = {}, random = 1) {
     now: clock.now,
     random: () => random,
     log: line => lines.push(line),
+    ...(onRefused === undefined ? {} : { onRefused }),
   });
   const socketAt = (index: number): FakeSocket => {
     const socket = fake.sockets[index];
@@ -1116,6 +1121,116 @@ describe('a carrier that survives a dropped rendezvous', () => {
   });
 });
 
+/**
+ * THE RELAY REFUSES A DAEMON TOO OLD FOR IT (`4434`, §13).
+ *
+ * The one thing that must not happen is a redial loop: a daemon does not become newer by asking again, and
+ * every ask is a request the relay answers. So it waits an hour between asks, says why where a person looks,
+ * and a relay that accepts it afterwards clears the refusal.
+ */
+describe('a carrier a relay refuses for being too old', () => {
+  const SENTENCE = 'This Ferretry is too old for the hosted relay: update it';
+  const REASON = 'this relay requires a newer Ferretry: update the daemon';
+
+  it('should stop dialling, say why, and ask again only once an hour — never in a loop', async () => {
+    // Arrange
+    const told: (string | undefined)[] = [];
+    const { carrier, fake, clock, lines, socketAt, claimOn } = redialingCarrier({}, 0, sentence => told.push(sentence));
+    carrier.start();
+    socketAt(0).onopen?.(undefined);
+    socketAt(0).onmessage?.({ data: controlFrame({ t: 'error', code: 4434, reason: REASON }) });
+
+    // Act — the Worker explains and closes.
+    socketAt(0).onclose?.({ code: 4434, reason: REASON });
+
+    // Assert — refused, the reason surfaced three ways, and exactly one hour-long timer, not a redial.
+    should(carrier.status().phase).equal('refused');
+    should(carrier.status().detail).startWith(SENTENCE);
+    should(told).deepEqual([SENTENCE]);
+    should(lines.at(-1)).match(/refused: This Ferretry is too old for the hosted relay: update it .* not redialling/u);
+    should(clock.delays.at(-1)).equal(3_600_000);
+    should(clock.pending()).equal(1);
+    should(fake.sockets).have.length(1);
+    clock.advance(3_599_999);
+    should(fake.sockets).have.length(1);
+
+    // Act — the hour passes, the one more try is refused too.
+    clock.advance(1);
+    should(fake.sockets).have.length(2);
+    should(carrier.status().detail).startWith(SENTENCE);
+    socketAt(1).onclose?.({ code: 4434, reason: REASON });
+
+    // Assert — another full hour, not a backoff that shortens or an attempt counter that grows.
+    should(clock.delays.at(-1)).equal(3_600_000);
+    clock.advance(3_599_999);
+    should(fake.sockets).have.length(2);
+    should(carrier.status().phase).equal('refused');
+
+    // Act — the relay accepts it at last (an operator lowered the requirement).
+    clock.advance(1);
+    socketAt(2).onopen?.(undefined);
+    await claimOn(socketAt(2));
+
+    // Assert — the refusal is withdrawn everywhere it was surfaced.
+    should(carrier.status().phase).equal('carrying');
+    should(carrier.status().detail).be.undefined();
+    should(told.at(-1)).be.undefined();
+    carrier.stop();
+  });
+
+  it('should read the refusal from the relay’s own words when the close carries no code', () => {
+    // Arrange — the shape a browser-style socket gives: the explanation, then a bare 1006.
+    const told: (string | undefined)[] = [];
+    const { carrier, fake, clock, socketAt } = redialingCarrier({}, 0, sentence => told.push(sentence));
+    carrier.start();
+    socketAt(0).onopen?.(undefined);
+    socketAt(0).onmessage?.({ data: controlFrame({ t: 'error', code: 4434, reason: REASON }) });
+
+    // Act
+    socketAt(0).onclose?.({ code: 1006, reason: '' });
+
+    // Assert
+    should(carrier.status().phase).equal('refused');
+    should(told).deepEqual([SENTENCE]);
+    should(clock.delays.at(-1)).equal(3_600_000);
+    should(fake.sockets).have.length(1);
+    carrier.stop();
+  });
+
+  it('should keep a stopped carrier from asking again once the daemon is going away', () => {
+    // Arrange
+    const { carrier, fake, clock, socketAt } = redialingCarrier();
+    carrier.start();
+    socketAt(0).onclose?.({ code: 4434, reason: REASON });
+
+    // Act
+    carrier.stop();
+    clock.advance(7_200_000);
+
+    // Assert
+    should(clock.pending()).equal(0);
+    should(fake.sockets).have.length(1);
+  });
+
+  it('should carry normally on a relay that predates the capability and echoes only the features it knows', async () => {
+    // Arrange — an older Worker ignores `hibernate-v1` in the query and echoes the two it speaks.
+    const told: (string | undefined)[] = [];
+    const { carrier, socketAt, claimOn } = redialingCarrier({}, 1, sentence => told.push(sentence));
+    carrier.start();
+    socketAt(0).onopen?.(undefined);
+
+    // Act
+    await claimOn(socketAt(0), { ...CLAIMED, features: ['claim-probe', 'claim-handover'] });
+
+    // Assert — it asked for the capability, was not refused, and surfaces nothing.
+    should(new URL(socketAt(0).url).searchParams.get('features')).containEql('hibernate-v1');
+    should(carrier.status().phase).equal('carrying');
+    should(carrier.status().detail).be.undefined();
+    should(told).deepEqual([]);
+    carrier.stop();
+  });
+});
+
 describe('a carrier that notices a dead path in seconds', () => {
   it('should drop a socket that stays silent after a ping, and redial', () => {
     // Arrange
@@ -1223,7 +1338,7 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     const { carrier, socketAt, lines } = redialingCarrier({ url: 'wss://relay.example/hosted/path' });
     carrier.start();
     const url = new URL(socketAt(0).url);
-    should(url.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(url.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
     should(url.pathname).match(/^\/hosted\/path\/v1\/rendezvous\/fy_daemon_[A-Za-z0-9_-]{43}\/daemon$/u);
     should(carrier.status().relayUrl).not.match(/features/u);
     should(lines.join('\n')).not.match(/features/u);

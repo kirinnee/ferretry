@@ -1205,6 +1205,25 @@ describe('rendezvous durable object: a claim the stored state lost', () => {
     should((older.deserializeAttachment() as { claim: object }).claim).not.have.property('handover');
   });
 
+  it('should echo `hibernate-v1` only to a daemon that announced it, so an older daemon sees the claimed it always saw', async () => {
+    const announced = makeObject();
+    const { daemonSocket } = await claimRendezvous(
+      announced,
+      undefined,
+      '?features=claim-probe,claim-handover,hibernate-v1',
+    );
+    should(controlOf(daemonSocket.drain()[0])).match({
+      t: 'claimed',
+      features: ['claim-probe', 'claim-handover', 'hibernate-v1'],
+    });
+
+    const older = makeObject();
+    const { daemonSocket: oldSocket } = await claimRendezvous(older, undefined, handing);
+    const claimed = controlOf(oldSocket.drain()[0]);
+    should(claimed).match({ t: 'claimed', features: ['claim-probe', 'claim-handover'] });
+    should((claimed as { features: readonly string[] }).features).not.containEql('hibernate-v1');
+  });
+
   it('should let the same daemon reclaim at once with the token, closing the old socket 4410', async () => {
     const harness = makeObject();
     const first = await claimRendezvous(harness, undefined, handing);

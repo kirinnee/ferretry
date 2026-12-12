@@ -98,7 +98,7 @@ describe('the relay carrier decision', () => {
     const route = 'wss://relay.example/hosted/v1/rendezvous/fy_daemon_x/daemon';
     const dialled = new URL(relayDialUrl(route));
     should(`${dialled.origin}${dialled.pathname}`).equal(route);
-    should(dialled.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(dialled.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
   });
 
   it('should read silence as death rather than waiting for a close that never comes', () => {

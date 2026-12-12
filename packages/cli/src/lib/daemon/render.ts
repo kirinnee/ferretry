@@ -179,6 +179,7 @@ function healthLines(health: HealthView): string[] {
     ...(health.sessionWorkers === undefined
       ? []
       : [`  session workers ${describeSessionWorkerPool(health.sessionWorkers)}`]),
+    ...(health.relayRefusal === undefined ? [] : [`  relay: ${health.relayRefusal}`]),
   ];
 }
 

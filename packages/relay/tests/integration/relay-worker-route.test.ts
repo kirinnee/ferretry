@@ -451,3 +451,90 @@ describe('hosted relay reservations whose answer is lost', () => {
     });
   });
 });
+
+/**
+ * THE CAPABILITY GATE (`REQUIRE_DAEMON_CAPS`, §5): a Worker setting that refuses a daemon too old to hibernate.
+ *
+ * It is answered in the stateless front door, so what these cases prove is both halves of the claim: the
+ * refusal says why, and it allocated nothing — no reservation, no rendezvous, nothing for a redial to wake.
+ */
+describe('a relay that requires daemons to announce a capability', () => {
+  const OLD_QUERY = 'features=claim-probe,claim-handover';
+  const NEW_QUERY = 'features=claim-probe,claim-handover,hibernate-v1';
+  const daemonUrl = (query: string) => `/v1/rendezvous/${daemonId}/daemon${query === '' ? '' : `?${query}`}`;
+
+  it('should serve an old daemon exactly as before while the gate is off, unset or empty', async () => {
+    for (const setting of [undefined, '']) {
+      const { value, routed } = environment(daemonId);
+      const gated = { ...value, REQUIRE_DAEMON_CAPS: setting };
+      for (const query of ['', OLD_QUERY]) {
+        should((await relayFetch(upgrade(daemonUrl(query)), gated)).status).equal(101);
+      }
+      should(routed).have.length(2);
+    }
+  });
+
+  it('should refuse a daemon that announced nothing, with the reason, and allocate nothing', async () => {
+    const { value, routed } = environment(daemonId);
+    for (const query of ['', OLD_QUERY, 'features=hibernate-v2']) {
+      const runtime = testRuntime();
+      const response = await relayFetch(
+        upgrade(daemonUrl(query)),
+        { ...value, REQUIRE_DAEMON_CAPS: 'hibernate-v1' },
+        runtime,
+      );
+      should(response.status).equal(200);
+      const said = refusal(runtime);
+      should(said.code).equal(RELAY_CLOSE_CODES.upgradeRequired);
+      should(said.control).match({
+        t: 'error',
+        code: RELAY_CLOSE_CODES.upgradeRequired,
+        reason: /^this relay requires a newer Ferretry: update the daemon$/u,
+      });
+    }
+    should(routed).deepEqual([]);
+  });
+
+  it('should refuse a hosted old daemon before any reservation, meter report or rendezvous', async () => {
+    const harness = hostedEnvironment();
+    const runtime = testRuntime();
+    await relayFetch(upgrade(daemonUrl(OLD_QUERY)), { ...harness.value, REQUIRE_DAEMON_CAPS: 'hibernate-v1' }, runtime);
+    should(refusal(runtime).code).equal(RELAY_CLOSE_CODES.upgradeRequired);
+    should(harness.controlRequests).have.length(0);
+    should(harness.rendezvousRequests).have.length(0);
+    should(harness.routed).deepEqual([]);
+  });
+
+  it('should admit a daemon that announced the capability, hosted or not', async () => {
+    const plain = environment(daemonId);
+    should(
+      (await relayFetch(upgrade(daemonUrl(NEW_QUERY)), { ...plain.value, REQUIRE_DAEMON_CAPS: 'hibernate-v1' })).status,
+    ).equal(101);
+    should(plain.routed).have.length(1);
+
+    const hosted = hostedEnvironment();
+    const response = await relayFetch(
+      upgrade(daemonUrl(NEW_QUERY)),
+      { ...hosted.value, REQUIRE_DAEMON_CAPS: ' hibernate-v1, ' },
+      testRuntime(),
+    );
+    should(response.status).equal(101);
+    should(hosted.rendezvousRequests).have.length(1);
+  });
+
+  it('should never refuse a phone, whatever the gate requires', async () => {
+    const { value, routed } = environment(daemonId);
+    const response = await relayFetch(upgrade(`/v1/rendezvous/${daemonId}/client`), {
+      ...value,
+      REQUIRE_DAEMON_CAPS: 'hibernate-v1',
+    });
+    should(response.status).equal(101);
+    should(routed).have.length(1);
+  });
+
+  it('should ignore a requirement this version does not know, rather than lock every daemon out of a typo', async () => {
+    const { value } = environment(daemonId);
+    const response = await relayFetch(upgrade(daemonUrl(OLD_QUERY)), { ...value, REQUIRE_DAEMON_CAPS: 'hibernate-v9' });
+    should(response.status).equal(101);
+  });
+});

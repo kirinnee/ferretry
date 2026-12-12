@@ -34,6 +34,7 @@ import type {
   ViewerAttachment,
 } from '../../../daemon/src/lib/browser/transport/viewer-contracts.ts';
 import { BrowserViewerStream } from '../../../daemon/src/lib/browser/transport/viewer-stream.ts';
+import { relayDialUrl } from '../../../daemon/src/lib/relay/carrier.ts';
 import {
   RelayLink,
   type RelayLinkDependencies,
@@ -41,6 +42,7 @@ import {
 } from '../../../daemon/src/lib/relay/link.ts';
 import {
   type RelayEnvironment,
+  relayFetch,
   RendezvousDurableObject,
   WebCryptoRelayCrypto,
 } from '../../../relay/src/adapters/index.ts';
@@ -187,6 +189,8 @@ class RelayBridge {
    * @param pairing how it answers a §14 pairing session. Refuses by default, because a redemption
    *   that succeeded by accident is exactly the thing these cases are here to catch.
    * @param sockets how it answers a §14 stream session's protocol switch.
+   * @param front how the daemon reaches the rendezvous: straight at the object (the default), or through the
+   *   Worker's own front door with a capability requirement, dialled with the query the daemon really sends.
    */
   async admitDaemon(
     identity: Awaited<ReturnType<typeof newDaemonIdentity>>,
@@ -196,10 +200,27 @@ class RelayBridge {
       upgrade: async () => ({ outcome: 'unclaimed' }),
       reauthorize: () => true,
     },
+    front?: { readonly require: string; readonly dialQuery: string },
   ): Promise<void> {
-    await this.rendezvous.fetch(
-      new Request(`${RELAY_URL}/v1/rendezvous/${identity.daemonId}/daemon`, { headers: { Upgrade: 'websocket' } }),
-    );
+    const route = `${RELAY_URL}/v1/rendezvous/${identity.daemonId}/daemon`;
+    if (front === undefined) {
+      await this.rendezvous.fetch(new Request(route, { headers: { Upgrade: 'websocket' } }));
+    } else {
+      // The Worker's own front door, gate on: what the daemon dials is exactly what `relayDialUrl` builds.
+      const worker: RelayEnvironment = {
+        RELAY_DAEMON_IDS: identity.daemonId,
+        REQUIRE_DAEMON_CAPS: front.require,
+        RENDEZVOUS: {
+          idFromName: name => name,
+          get: () => ({ fetch: async request => await this.rendezvous.fetch(request) }),
+        },
+      };
+      await relayFetch(
+        new Request(`${route}${front.dialQuery}`, { headers: { Upgrade: 'websocket' } }),
+        worker,
+        testRuntime(),
+      );
+    }
     const socket = this.objectState.sockets.at(-1);
     if (socket === undefined) throw new Error('the rendezvous accepted no daemon socket');
     this.#daemonSocket = socket;
@@ -773,6 +794,92 @@ describe('first pairing and live streams, through the real rendezvous', () => {
         mode: { kind: 'auth', device: thief.claim },
       }),
     ).be.rejected();
+  });
+});
+
+/**
+ * THE CAPABILITY GATE, END TO END (`REQUIRE_DAEMON_CAPS`, §5).
+ *
+ * The daemon dials with the query `relayDialUrl` really builds, through the Worker's own front door. What this
+ * has to prove is the sentence the owner asked: refusing old daemons must leave relay working for updated ones —
+ * above all FIRST PAIRING, because a phone that cannot pair a new machine over the relay has nothing else to try.
+ */
+describe('a relay that requires the hibernate capability, through the real rendezvous', () => {
+  const route = `${RELAY_URL}/v1/rendezvous/x/daemon`;
+  const newQuery = new URL(relayDialUrl(route)).search;
+  const oldQuery = '?features=claim-probe,claim-handover';
+
+  const pair = async (bridge: RelayBridge, daemonId: string) => {
+    const fresh = await mintDevice(MINTED_DEVICE_ID);
+    const paired = await redeemPairingInSession({
+      crypto,
+      seed: { daemonUrl: DAEMON_URL, daemonId, code: PAIRING_CODE },
+      deviceName: DEVICE_NAME,
+      method: { kind: 'relay', relayUrl: RELAY_URL, operator: 'hosted' },
+      publicKey: fresh.publicKey,
+      key: fresh.claim.key,
+      dial: () => bridge.dial(daemonId),
+      heartbeat: () => () => undefined,
+    });
+    await bridge.settle();
+    return { paired, fresh };
+  };
+
+  it('should pair a new device through an updated daemon, then carry that device’s own session', async () => {
+    const identity = await newDaemonIdentity();
+    const bridge = new RelayBridge();
+    await bridge.admitDaemon(
+      identity,
+      answered(SECRET_ANSWER),
+      pairingThatRegisters(bridge, identity.daemonId),
+      undefined,
+      { require: 'hibernate-v1', dialQuery: newQuery },
+    );
+
+    const { paired, fresh } = await pair(bridge, identity.daemonId);
+
+    should(paired.deviceId).equal(MINTED_DEVICE_ID);
+    const session = await openRelaySession({
+      crypto,
+      dial: () => bridge.dial(identity.daemonId),
+      daemon: daemonConnection({ daemonId: identity.daemonId, baseUrl: DAEMON_URL, deviceId: paired.deviceId }),
+      method: { kind: 'relay', relayUrl: RELAY_URL, operator: 'hosted' },
+      heartbeat: () => () => undefined,
+      mode: { kind: 'auth', device: fresh.claim },
+    });
+    should(session.live()).be.true();
+  });
+
+  it('should still pair through an updated daemon when the gate is off, the way a relay that predates it behaves', async () => {
+    const identity = await newDaemonIdentity();
+    const bridge = new RelayBridge();
+    await bridge.admitDaemon(identity, answered('{}'), pairingThatRegisters(bridge, identity.daemonId), undefined, {
+      require: '',
+      dialQuery: newQuery,
+    });
+
+    should((await pair(bridge, identity.daemonId)).paired.deviceId).equal(MINTED_DEVICE_ID);
+  });
+
+  it('should hold an old daemon out entirely, so a phone is told nobody is there rather than reaching it', async () => {
+    const identity = await newDaemonIdentity();
+    const bridge = new RelayBridge();
+
+    await should(
+      bridge.admitDaemon(identity, answered('{}'), undefined, undefined, {
+        require: 'hibernate-v1',
+        dialQuery: oldQuery,
+      }),
+    ).be.rejectedWith(/accepted no daemon socket/u);
+    const refusal = await openRelaySession({
+      crypto,
+      dial: () => bridge.dial(identity.daemonId),
+      daemon: daemonConnection({ daemonId: identity.daemonId, baseUrl: DAEMON_URL, deviceId: DEVICE_ID }),
+      method: { kind: 'relay', relayUrl: RELAY_URL, operator: 'hosted' },
+      heartbeat: () => () => undefined,
+      mode: AUTH,
+    }).catch((error: unknown) => error);
+    should((refusal as RelaySessionError).code).equal(RELAY_CLOSE_CODES.daemonAbsent);
   });
 });
 

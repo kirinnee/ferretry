@@ -56,6 +56,11 @@ export const HealthViewSchema = z.object({
   duplicateAsks: z.array(DuplicateAskSchema).optional(),
   /** How many possible duplicate asks there are: all an unauthenticated caller is told. Absent from an older daemon. */
   duplicateAskCount: z.number().int().nonnegative().optional(),
+  /**
+   * Why the hosted relay refuses this daemon, in one sentence — it is too old for the relay and needs an update
+   * (docs/relay-protocol.md §5). Absent while no relay refuses it, and from an older daemon.
+   */
+  relayRefusal: z.string().min(1).max(300).optional(),
   time: InstantSchema,
 });
 export type HealthView = z.infer<typeof HealthViewSchema>;

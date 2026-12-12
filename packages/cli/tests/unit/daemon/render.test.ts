@@ -99,6 +99,25 @@ describe('human status rendering', () => {
     should(actual).containEql('sessions 3 live (2 running, 0 unmonitored), 40 archived');
   });
 
+  it('should say that a relay refuses this daemon as too old, and name the fix', () => {
+    // Act
+    const actual = renderDaemonStatus(
+      decideDaemonStatus(
+        'fyd',
+        runningReport,
+        health({ relayRefusal: 'This Ferretry is too old for the hosted relay: update it' }),
+      ),
+      'fy',
+    );
+
+    // Assert
+    should(actual).containEql('relay: This Ferretry is too old for the hosted relay: update it');
+  });
+
+  it('should print no relay line while none refuses it', () => {
+    should(renderDaemonStatus(decideDaemonStatus('fyd', runningReport, health()), 'fy')).not.containEql('relay:');
+  });
+
   it('should mark a degraded bootstrap, because "complete" alone would hide it', () => {
     // Act
     const actual = renderDaemonStatus(

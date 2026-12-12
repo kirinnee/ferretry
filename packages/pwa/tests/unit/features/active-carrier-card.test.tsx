@@ -308,3 +308,21 @@ describe('the machine’s tunnel line (tunnels are opt-in, §15)', () => {
     ).have.length(0);
   });
 });
+
+describe('the active carrier card, when the daemon says a relay refuses it', () => {
+  const REFUSAL = 'This Ferretry is too old for the hosted relay: update it';
+
+  it('should say so in the daemon’s own words, beside whatever carried the session', () => {
+    const choice = chooseConnection([{ method: DIRECT, reachable: true }]);
+    const card = render(<ActiveCarrierCard choice={choice} relayAdvertised relayRefusal={REFUSAL} />);
+
+    should(text(card)).containEql(REFUSAL);
+    should(text(card)).containEql('data-relay-refusal');
+  });
+
+  it('should show nothing about it while no relay refuses the daemon', () => {
+    const choice = chooseConnection([{ method: DIRECT, reachable: true }]);
+
+    should(text(render(<ActiveCarrierCard choice={choice} relayAdvertised />))).not.containEql('data-relay-refusal');
+  });
+});

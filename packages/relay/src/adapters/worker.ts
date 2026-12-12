@@ -51,6 +51,7 @@ import {
   reconcileRendezvous,
   reduceRendezvous,
   requestedRelayFeatures,
+  requiredDaemonFeatures,
   SESSION_ID_BYTES,
   servesDaemon,
   sessionIdFromBytes,
@@ -129,6 +130,12 @@ export interface RelayEnvironment {
   readonly RELAY_CONTROL?: HostedRelayControlNamespace;
   /** Secret binding provisioned by the hosted deployment workflow; never committed or bundled. */
   readonly RELAY_OPERATOR_TOKEN?: string;
+  /**
+   * Features every daemon must announce in its route's query (`features=…`), or it is refused `4434`: names
+   * separated by commas or spaces, e.g. `hibernate-v1`. OFF by default — unset or empty requires nothing, so a
+   * daemon that announces nothing is served exactly as before (§13, "Refusing a daemon too old to hibernate").
+   */
+  readonly REQUIRE_DAEMON_CAPS?: string;
   /**
    * The hosted tunnel provisioner (§15): one control object holding every tunnel row, separate from the
    * relay meter. Absent, the tunnel service advertises `available: false` and refuses the rest.
@@ -264,6 +271,20 @@ export async function relayFetch(
   if (route === null) return new Response(NOT_FOUND, { status: 404 });
   if ((request.headers.get('Upgrade') ?? '').toLowerCase() !== 'websocket') {
     return new Response('expected a websocket upgrade', { status: 426 });
+  }
+  // BEFORE ANYTHING IS RESERVED OR WOKEN (§5, `hibernate-v1`): a refusal here touches neither the control object nor
+  // the rendezvous, so an old daemon that keeps redialling costs one stateless Worker request each time and keeps
+  // no object awake. Only a daemon is ever refused for this; a phone or any other client never announces features.
+  if (route.role === 'daemon') {
+    const required = requiredDaemonFeatures(environment.REQUIRE_DAEMON_CAPS);
+    const announced = requestedRelayFeatures(url.searchParams);
+    if (required.some(feature => !announced.includes(feature))) {
+      return refusalUpgrade(runtime, {
+        ok: false,
+        code: RELAY_CLOSE_CODES.upgradeRequired,
+        reason: 'this relay requires a newer Ferretry: update the daemon',
+      });
+    }
   }
   if (mode === 'hosted') {
     const control = environment.RELAY_CONTROL;

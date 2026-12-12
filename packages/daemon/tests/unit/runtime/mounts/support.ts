@@ -1195,6 +1195,8 @@ export interface HealthWorld {
   readonly duplicateAsks?: readonly DuplicateAsk[];
   /** How many finished sessions the daemon has archived, where it archives. */
   readonly archivedSessions?: number;
+  /** Why a relay refuses this daemon as too old, where one does. */
+  readonly relayRefusal?: string;
 }
 
 /**
@@ -1277,6 +1279,7 @@ export function healthSubsystem(world: HealthWorld = {}): DaemonHealthSubsystem 
     ...(world.io === undefined ? {} : { io: () => world.io }),
     ...(world.duplicateAsks === undefined ? {} : { duplicateAsks: () => world.duplicateAsks ?? [] }),
     ...(world.archivedSessions === undefined ? {} : { archivedSessions: () => world.archivedSessions ?? 0 }),
+    ...(world.relayRefusal === undefined ? {} : { relayRefusal: () => world.relayRefusal }),
   };
 }
 

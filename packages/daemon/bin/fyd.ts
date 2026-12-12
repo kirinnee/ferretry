@@ -1797,6 +1797,8 @@ export interface DaemonWorld {
     sockets: RelayStreamDispatch,
     devices: RelayDeviceDirectory,
     pairing: RelayPairingRedeemer,
+    /** Told why a relay refuses this daemon as too old, and told `undefined` when it stops (§5). */
+    onRefused?: (source: RelayCarrierSource, sentence: string | undefined) => void,
   ) => Promise<
     | {
         readonly carriers: readonly {
@@ -6382,10 +6384,12 @@ function createHealthSubsystem(
   ioPressure: IoPressurePort,
   duplicateAsks: () => readonly DuplicateAsk[],
   archivedSessions: () => number,
+  relayRefusal: () => string | undefined,
 ): DaemonHealthSubsystem {
   return {
     duplicateAsks,
     archivedSessions,
+    relayRefusal,
     report: async () => await health.report(),
     pid: process.pid,
     scratch,
@@ -8908,7 +8912,7 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
           new DirectSession(sessionDependencies, arrival, downstream, release),
       };
     },
-    createRelayCarriers: async (sources, dispatch, sockets, devices, pairing) => {
+    createRelayCarriers: async (sources, dispatch, sockets, devices, pairing, onRefused) => {
       const dialledSources = sources.filter(
         (source): source is Exclude<RelayCarrierSource, { readonly kind: 'direct-only' }> =>
           source.kind !== 'direct-only' && source.config.enabled,
@@ -8938,6 +8942,7 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
             connections: deviceConnections,
             lease: timings.lease,
             log: line => bootNotices.state(line),
+            ...(onRefused === undefined ? {} : { onRefused: sentence => onRefused(source, sentence) }),
           }),
         })),
       };
@@ -12008,6 +12013,7 @@ export function buildWorld(overrides: RunOverrides, seams: WorldSeams): DaemonWo
           ioPressure,
           () => duplicateSweep.possible(),
           () => storage.archivedCount(),
+          () => carriers.relayRefusal?.(),
         ),
         sessionArchive: sessionArchive.subsystem,
         performance: {
@@ -13744,6 +13750,7 @@ export async function start(world: DaemonWorld, cleanups: Array<() => void | Pro
       // through this port and constructs no request at all, which is what keeps `POST /v1/pair` —
       // public on the route table — unreachable over a relay.
       pairing.subsystem,
+      (source, sentence) => carriers.relayRefused(dialledRelayUrl(source) ?? 'relay', sentence),
     );
   let relay = await createRelays(relaySources);
   // THE ONE GATE a discovered relay passes after its LAST await: still running, configuration read cleanly,
