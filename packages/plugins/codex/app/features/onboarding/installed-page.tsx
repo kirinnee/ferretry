@@ -4,7 +4,8 @@
  * passkey). The page is `busy` while it installs, and a failure says why and what to run by hand.
  */
 import type { StepHost } from './onboarding-api.ts';
-import { Button, StepDemo } from '@ferretry/app';
+import { StepDemo } from '@ferretry/app';
+import { ActionButton } from '@ferretry/app/ui';
 import { InstalledDemo, StepActions, StepBody, StepCommand, StepLine } from '@ferretry/plugin-runtimes/import-kit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -32,6 +33,7 @@ type View =
 export function InstalledPage({ client, step }: { readonly client: OnboardingClient; readonly step: StepHost }) {
   const [view, setView] = useState<View>({ kind: 'reading' });
   const [installing, setInstalling] = useState(false);
+  const [checking, setChecking] = useState(false);
   /** Codex turned up after the page opened (installed here, or by hand): the hold on Next is over. */
   const installed = useRef(false);
 
@@ -96,6 +98,15 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
     }
   };
 
+  const checkAgain = async (): Promise<void> => {
+    setChecking(true);
+    try {
+      await look(false);
+    } finally {
+      setChecking(false);
+    }
+  };
+
   if (view.kind === 'reading') return null;
   if (view.kind === 'found')
     return (
@@ -120,15 +131,15 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
       <StepCommand>{plan.command}</StepCommand>
       {plan.kind === 'runnable' ? (
         <div className="ob-actions cx-actions--stretch">
-          <Button
+          <ActionButton
             variant="primary"
-            busy={installing}
+            disabled={installing || checking}
             busyLabel="Installing…"
             data-install-run=""
-            onClick={() => void install()}
+            onAction={install}
           >
             Install Codex
-          </Button>
+          </ActionButton>
         </div>
       ) : null}
       {view.note === undefined ? null : (
@@ -138,9 +149,14 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
       )}
       {canCheckAgain ? (
         <StepActions>
-          <Button busy={installing} busyLabel="Checking…" data-install-recheck="" onClick={() => void look(false)}>
+          <ActionButton
+            disabled={installing || checking}
+            busyLabel="Checking…"
+            data-install-recheck=""
+            onAction={checkAgain}
+          >
             Check again
-          </Button>
+          </ActionButton>
         </StepActions>
       ) : null}
       <StepDemo>

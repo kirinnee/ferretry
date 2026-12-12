@@ -13,7 +13,7 @@ import {
   MAX_GATE_OPTIONS,
   type Workflow,
 } from '../../contract/index.ts';
-import { Loading, readPress, SelectBox } from '@ferretry/app/ui';
+import { ActionButton, Button, Loading, readPress, SelectBox } from '@ferretry/app/ui';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useBoardActions, useBoardProjects } from '../hooks/use-board.ts';
@@ -511,7 +511,9 @@ function LaneSetEditor({
 }) {
   const [draft, setDraft] = useState<LaneDraft>(() => draftFromLaneSet(laneSet));
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Which write is running, so only the button that was pressed shows the spinner while every control stays off.
+  const [running, setRunning] = useState<'accept-proposed' | 'accept-change' | 'save' | null>(null);
+  const busy = running !== null;
   const [failure, setFailure] = useState<{ readonly message: string; readonly code: string | null } | null>(null);
   const problems = useMemo(() => draftProblems(laneSet, draft), [laneSet, draft]);
   const changed = draftChanged(laneSet, draft);
@@ -527,12 +529,15 @@ function LaneSetEditor({
     setFailure(null);
     setDraft(next);
   };
-  const run = async (write: () => ReturnType<LaneEditorActions['saveLanes']>) => {
-    setBusy(true);
+  const run = async (kind: NonNullable<typeof running>, write: () => ReturnType<LaneEditorActions['saveLanes']>) => {
+    setRunning(kind);
     setFailure(null);
-    const result = await write();
-    setBusy(false);
-    if (!result.ok) setFailure({ message: laneWriteMessage(result.error), code: result.error.code });
+    try {
+      const result = await write();
+      if (!result.ok) setFailure({ message: laneWriteMessage(result.error), code: result.error.code });
+    } finally {
+      setRunning(null);
+    }
   };
 
   return (
@@ -544,16 +549,20 @@ function LaneSetEditor({
           data-lane-banner="unconfirmed"
         >
           <span className="text-ui text-fg">Proposed by {names(laneSet.proposedBy)} · not confirmed yet</span>
-          <button
-            className="kt-btn kt-btn--sm"
-            data-variant="primary"
+          <Button
+            size="sm"
+            variant="primary"
             type="button"
+            busy={running === 'accept-proposed'}
+            busyLabel="Accepting…"
             disabled={busy || changed}
             title={changed ? 'Save or discard your edits first' : undefined}
-            onClick={() => void run(() => actions.acceptLanes(daemonId, project.id, laneSet.version))}
+            onClick={() =>
+              void run('accept-proposed', () => actions.acceptLanes(daemonId, project.id, laneSet.version))
+            }
           >
             Accept
-          </button>
+          </Button>
         </section>
       )}
 
@@ -587,20 +596,22 @@ function LaneSetEditor({
                 Cancel
               </button>
             )}
-            <button
-              className="kt-btn kt-btn--sm"
-              data-variant="primary"
+            <Button
+              size="sm"
+              variant="primary"
               type="button"
+              busy={running === 'accept-change'}
+              busyLabel="Accepting…"
               disabled={busy || changed}
               title={changed ? 'Save or discard your edits first' : undefined}
               onClick={() =>
                 warnings.length > 0 && !confirming
                   ? setConfirming(true)
-                  : void run(() => actions.acceptLanes(daemonId, project.id, pending.version))
+                  : void run('accept-change', () => actions.acceptLanes(daemonId, project.id, pending.version))
               }
             >
               {confirming ? 'Accept these changes' : 'Accept'}
-            </button>
+            </Button>
           </span>
         </section>
       )}
@@ -662,15 +673,16 @@ function LaneSetEditor({
       )}
 
       <div className="flex flex-wrap items-center gap-xs">
-        <button
-          className="kt-btn"
-          data-variant="primary"
+        <Button
+          variant="primary"
           type="button"
+          busy={running === 'save'}
+          busyLabel="Saving…"
           disabled={busy || !changed || problems.length > 0}
-          onClick={() => void run(() => actions.saveLanes(daemonId, project.id, draftToEdit(laneSet, draft)))}
+          onClick={() => void run('save', () => actions.saveLanes(daemonId, project.id, draftToEdit(laneSet, draft)))}
         >
           Save lanes
-        </button>
+        </Button>
         <button
           className="kt-btn"
           type="button"
@@ -786,14 +798,13 @@ export function LaneEditorPage({
         state?.status === 'error' ? (
           <p className="m-0 flex flex-wrap items-center gap-xs text-ui text-err" role="alert" data-lane-read-failed="">
             Could not read this machine’s lanes: {state.error ?? 'the read failed'}
-            <button
-              className="kt-btn kt-btn--sm"
+            <ActionButton
+              size="sm"
               data-lane-read-again=""
-              type="button"
-              onClick={() => void store.refreshProjects(connection, readPress(true))}
+              onAction={() => store.refreshProjects(connection, readPress(true))}
             >
               Try again
-            </button>
+            </ActionButton>
           </p>
         ) : (
           <Loading kind="page" label="Loading lanes…" />

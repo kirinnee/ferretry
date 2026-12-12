@@ -14,6 +14,7 @@
  */
 
 import { isInputSettledSlotProps } from '@ferretry/core-vault/contract';
+import { Button } from '@ferretry/app/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AlwaysUseWords,
@@ -127,6 +128,7 @@ export function AlwaysUseLine({ client, slot }: AlwaysUseLineProps) {
   if (always === undefined) return null;
 
   const write = async (): Promise<void> => {
+    if (phase === 'writing') return;
     setPhase('writing');
     setFailure(null);
     try {
@@ -146,17 +148,17 @@ export function AlwaysUseLine({ client, slot }: AlwaysUseLineProps) {
         </p>
       ) : (
         <>
-          <button
-            className="kt-btn min-h-[44px] self-start"
+          <Button
+            busy={phase === 'writing'}
+            className="min-h-[44px] self-start"
             data-input-always-button=""
-            disabled={phase === 'writing'}
             onClick={() => void write()}
             type="button"
           >
             <span>
               Always use for <ProjectName name={always.project} />
             </span>
-          </button>
+          </Button>
           <p className="m-0 text-meta text-muted">
             <Sentence words={alwaysUseExplainParts(always)} />
           </p>

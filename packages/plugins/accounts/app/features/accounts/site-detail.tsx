@@ -15,7 +15,8 @@ import {
   type SignInSummary,
 } from '../../../contract/routes/index.ts';
 import { Check, Pencil, Plus, Trash2, X } from '../../shell.tsx';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
+import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   accountTitle,
   DEFAULT_ONLY_ORDERS,
@@ -28,7 +29,7 @@ import {
 } from '../../lib/accounts-screen.ts';
 import { RECIPE_CARD_WORDS } from '../../lib/recipe-proposal-card.ts';
 import { methodOfDraft, type SignInDraft, signInProblem } from '../../lib/login-form.ts';
-import { type AccountOps, INPUT, Refusal, Tabs } from './accounts-parts.tsx';
+import { type AccountOps, INPUT, Refusal, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { MethodFields } from './method-fields.tsx';
 import { RecipeDiff } from './recipe-diff.tsx';
 import { RuleEditWarning, SignInRulePanel } from './sign-in-rule-panel.tsx';
@@ -106,14 +107,14 @@ function MethodTab({ signIn, account, accounts, ops, busy, error, onClosed, rule
     (method.name ?? '') !== (signIn.method.name ?? '') ||
     (method.via ?? '') !== (signIn.method.via ?? '');
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (): Promise<void> => {
     if (!changed || problem !== undefined || busy) return;
     await ops.putSignIn(signIn.id, { method });
   };
+  const saving = useSubmitAction(submit);
 
   return (
-    <form className="flex min-w-0 flex-col gap-3" data-accounts-panel="method" onSubmit={event => void submit(event)}>
+    <form className="flex min-w-0 flex-col gap-3" data-accounts-panel="method" onSubmit={saving.onSubmit}>
       <p className="m-0 break-words text-cell text-muted">
         {signIn.place.kind === 'site' ? 'Site' : 'Machine'}:{' '}
         {signIn.place.kind === 'site'
@@ -136,27 +137,31 @@ function MethodTab({ signIn, account, accounts, ops, busy, error, onClosed, rule
       {rules === undefined ? null : <RuleEditWarning rules={rules} signIn={signIn.id} />}
       <Refusal error={error} />
       <div className="flex flex-wrap gap-2">
-        <button
-          className="kt-btn min-h-[44px]"
+        <Button
+          busy={saving.spinner}
+          busyLabel="Saving…"
+          className="min-h-[44px]"
           data-accounts-method-save=""
-          data-variant="primary"
-          disabled={busy || !changed || problem !== undefined}
+          disabled={busy || !changed || problem !== undefined || saving.pending}
+          icon={<Check aria-hidden="true" size={14} />}
           type="submit"
+          variant="primary"
         >
           Save method
-        </button>
+        </Button>
         {confirming ? (
           <>
-            <button
-              className="kt-btn min-h-[44px]"
+            <ActionButton
+              busyLabel="Removing…"
+              className="min-h-[44px]"
               data-accounts-site-confirm-remove=""
-              data-variant="danger"
               disabled={busy}
-              onClick={() => void ops.removeSignIn(signIn.id).then(took => took && onClosed())}
-              type="button"
+              icon={<Trash2 aria-hidden="true" size={14} />}
+              onAction={() => ops.removeSignIn(signIn.id).then(took => took && onClosed())}
+              variant="danger"
             >
               Stop signing in here
-            </button>
+            </ActionButton>
             <button className="kt-btn min-h-[44px]" onClick={() => setConfirming(false)} type="button">
               Keep it
             </button>
@@ -186,16 +191,16 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
   const [text, setText] = useState(signIn.recipe ?? '');
   const proposals = signIn.proposals ?? [];
 
-  const save = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const save = async (): Promise<void> => {
     if (text.trim() === '' || busy) return;
     if (await ops.putSignIn(signIn.id, { recipe: text })) setEditing(false);
   };
+  const saving = useSubmitAction(save);
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-accounts-panel="recipe">
       {editing ? (
-        <form className="flex min-w-0 flex-col gap-2" onSubmit={event => void save(event)}>
+        <form className="flex min-w-0 flex-col gap-2" onSubmit={saving.onSubmit}>
           <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg">
             Recipe
             <textarea
@@ -209,15 +214,18 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
           </label>
           {rules === undefined ? null : <RuleEditWarning rules={rules} signIn={signIn.id} />}
           <div className="flex flex-wrap gap-2">
-            <button
-              className="kt-btn min-h-[44px]"
+            <Button
+              busy={saving.spinner}
+              busyLabel="Saving…"
+              className="min-h-[44px]"
               data-accounts-recipe-save=""
-              data-variant="primary"
-              disabled={busy || text.trim() === ''}
+              disabled={busy || text.trim() === '' || saving.pending}
+              icon={<Check aria-hidden="true" size={14} />}
               type="submit"
+              variant="primary"
             >
-              <Check aria-hidden="true" size={14} /> Save recipe
-            </button>
+              Save recipe
+            </Button>
             <button className="kt-btn min-h-[44px]" onClick={() => setEditing(false)} type="button">
               Cancel
             </button>
@@ -260,16 +268,17 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
               {signIn.recipe === undefined ? 'Add recipe' : 'Edit recipe'}
             </button>
             {signIn.recipe === undefined ? null : (
-              <button
-                className="kt-btn min-h-[44px]"
+              <ActionButton
+                busyLabel="Removing…"
+                className="min-h-[44px]"
                 data-accounts-recipe-remove=""
-                data-variant="danger"
                 disabled={busy}
-                onClick={() => void ops.putSignIn(signIn.id, { recipe: null })}
-                type="button"
+                icon={<Trash2 aria-hidden="true" size={14} />}
+                onAction={() => ops.putSignIn(signIn.id, { recipe: null })}
+                variant="danger"
               >
-                <Trash2 aria-hidden="true" size={14} /> Remove recipe
-              </button>
+                Remove recipe
+              </ActionButton>
             )}
           </div>
         </>
@@ -300,26 +309,28 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
                 )}
                 <div className="flex flex-wrap gap-2">
                   {proposal.unreadable === true ? null : (
-                    <button
-                      className="kt-btn min-h-[44px]"
+                    <ActionButton
+                      busyLabel="Approving…"
+                      className="min-h-[44px]"
                       data-accounts-proposal-approve=""
-                      data-variant="primary"
                       disabled={busy}
-                      onClick={() => void ops.decide(signIn.id, proposal.id, 'approve')}
-                      type="button"
+                      icon={<Check aria-hidden="true" size={14} />}
+                      onAction={() => ops.decide(signIn.id, proposal.id, 'approve')}
+                      variant="primary"
                     >
-                      <Check aria-hidden="true" size={14} /> Approve
-                    </button>
+                      Approve
+                    </ActionButton>
                   )}
-                  <button
-                    className="kt-btn min-h-[44px]"
+                  <ActionButton
+                    busyLabel="Declining…"
+                    className="min-h-[44px]"
                     data-accounts-proposal-decline=""
                     disabled={busy}
-                    onClick={() => void ops.decide(signIn.id, proposal.id, 'decline')}
-                    type="button"
+                    icon={<X aria-hidden="true" size={14} />}
+                    onAction={() => ops.decide(signIn.id, proposal.id, 'decline')}
                   >
-                    <X aria-hidden="true" size={14} /> Decline
-                  </button>
+                    Decline
+                  </ActionButton>
                 </div>
               </li>
             ))}
@@ -409,28 +420,27 @@ function DefaultsTab({ signIn, account, accounts, defaults, ops, busy, error }: 
                 </p>
                 <div>
                   {mine ? (
-                    <button
+                    <ActionButton
                       aria-label={`Stop ${account.label} being the default on ${key}`}
-                      className="kt-btn min-h-[44px]"
+                      busyLabel="Saving…"
+                      className="min-h-[44px]"
                       data-accounts-default-clear=""
                       disabled={busy}
-                      onClick={() => void ops.setDefault({ scope: 'sites', key, account: null })}
-                      type="button"
+                      onAction={() => ops.setDefault({ scope: 'sites', key, account: null })}
                     >
                       Stop listing it first
-                    </button>
+                    </ActionButton>
                   ) : (
-                    <button
+                    <ActionButton
                       aria-label={`Make ${account.label} the default on ${key}`}
-                      className="kt-btn min-h-[44px]"
+                      className="min-h-[44px]"
                       data-accounts-default-set=""
-                      data-variant="primary"
                       disabled={busy}
-                      onClick={() => void ops.setDefault({ scope: 'sites', key, account: account.id })}
-                      type="button"
+                      onAction={() => ops.setDefault({ scope: 'sites', key, account: account.id })}
+                      variant="primary"
                     >
                       List {account.label} first
-                    </button>
+                    </ActionButton>
                   )}
                 </div>
               </li>
@@ -450,22 +460,22 @@ function DefaultsTab({ signIn, account, accounts, defaults, ops, busy, error }: 
                 <span className="min-w-0 break-words">
                   {line.key} · {accountDefaultScopeWords(line)}
                 </span>
-                <button
+                <ActionButton
                   aria-label={`Remove the ${line.key} default for ${accountDefaultScopeWords(line)}`}
-                  className="kt-btn min-h-[44px]"
+                  busyLabel="Removing…"
+                  className="min-h-[44px]"
                   disabled={busy}
-                  onClick={() =>
-                    void ops.setDefault({
+                  onAction={() =>
+                    ops.setDefault({
                       scope: line.scope,
                       ...(line.within === undefined ? {} : { within: line.within }),
                       key: line.key,
                       account: null,
                     })
                   }
-                  type="button"
                 >
                   Remove
-                </button>
+                </ActionButton>
               </li>
             ))}
           </ul>

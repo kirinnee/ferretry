@@ -4,6 +4,7 @@
  * "Approve" is offered only while the recipe is still the one the ferret changed; "Decline" always is.
  */
 
+import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import { Check, X } from '../../shell.tsx';
 import { RECIPE_CARD_WORDS, type RecipeCardModel } from '../../lib/recipe-proposal-card.ts';
@@ -19,7 +20,8 @@ export interface RecipeProposalCardProps {
 
 export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps) {
   const [settled, setSettled] = useState<'approve' | 'decline' | null>(null);
-  const [sending, setSending] = useState(false);
+  /** Which answer is on its way; only that button shows the spinner, and both wait. */
+  const [sending, setSending] = useState<'approve' | 'decline' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   if (model.kind === 'gone' || model.kind === 'unreadable')
@@ -36,7 +38,8 @@ export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps)
     );
 
   const answer = async (decision: 'approve' | 'decline'): Promise<void> => {
-    setSending(true);
+    if (sending !== null) return;
+    setSending(decision);
     setFailure(null);
     try {
       await onDecide(model, decision);
@@ -44,7 +47,7 @@ export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps)
     } catch (cause) {
       setFailure(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
@@ -68,26 +71,32 @@ export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps)
       ) : null}
       <div className="flex flex-wrap gap-2">
         {model.kind === 'ready' ? (
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={sending === 'approve'}
+            busyLabel="Approving…"
+            className="min-h-[44px]"
             data-recipe-proposal-approve=""
-            data-variant="primary"
-            disabled={sending}
+            disabled={sending !== null}
+            icon={<Check aria-hidden="true" size={14} />}
             onClick={() => void answer('approve')}
             type="button"
+            variant="primary"
           >
-            <Check aria-hidden="true" size={14} /> Approve
-          </button>
+            Approve
+          </Button>
         ) : null}
-        <button
-          className="kt-btn min-h-[44px]"
+        <Button
+          busy={sending === 'decline'}
+          busyLabel="Declining…"
+          className="min-h-[44px]"
           data-recipe-proposal-decline=""
-          disabled={sending}
+          disabled={sending !== null}
+          icon={<X aria-hidden="true" size={14} />}
           onClick={() => void answer('decline')}
           type="button"
         >
-          <X aria-hidden="true" size={14} /> Decline
-        </button>
+          Decline
+        </Button>
       </div>
       {failure === null ? null : (
         <p className="m-0 min-w-0 break-words text-cell text-err" data-recipe-proposal-refused="" role="alert">
