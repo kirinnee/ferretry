@@ -81,3 +81,58 @@ export function createBargeInDetector(): BargeInDetector {
     },
   };
 }
+
+/** How much of the phone's own voice the echo check listens to before it decides: two seconds of 40 ms units. */
+export const ECHO_CHECK_MS = 2_000;
+
+/** What the echo check found, as COUNTS ONLY (never audio, never words): one try on a phone tells which way it went. */
+export interface EchoCheckResult {
+  readonly verdict: 'passed' | 'failed';
+  /** How many 40 ms units were listened to. */
+  readonly units: number;
+  /** How many of them were at or above the speech bar. */
+  readonly loudUnits: number;
+}
+
+export interface PhoneBargeIn {
+  /**
+   * One unit of what the microphone really hears, while or not the phone's own voice is speaking. True at the unit that
+   * completes {@link BARGE_IN_MS} of speech over the phone's voice, and only once the echo check has passed.
+   */
+  push(samples: Int16Array, speaking: boolean): boolean;
+  /** `checking` until the first {@link ECHO_CHECK_MS} of the phone's voice has been heard; then the verdict, for the session. */
+  verdict(): 'checking' | 'passed' | 'failed';
+}
+
+/**
+ * TALKING OVER THE PHONE'S OWN VOICE. The browser cannot hand the page its own voice to cancel from the microphone, so what
+ * the microphone hears under it may be echo. Nothing here ever sends audio: the caller keeps zeros going upstream until this
+ * says fire. FAIL CLOSED: the first {@link ECHO_CHECK_MS} of the phone's voice is listened to with the same detector; if it
+ * would have fired (the room's echo is as loud as speech), barge-in stays OFF for the session and the person taps Mute
+ * reply voice instead. Until the check has passed nothing fires, so a phone is never cut off by its own voice.
+ */
+export function createPhoneBargeIn(onResult?: (result: EchoCheckResult) => void): PhoneBargeIn {
+  const detector = createBargeInDetector();
+  let verdict: 'checking' | 'passed' | 'failed' = 'checking';
+  let units = 0;
+  let loudUnits = 0;
+  const settle = (next: 'passed' | 'failed'): void => {
+    verdict = next;
+    onResult?.({ verdict: next, units, loudUnits });
+  };
+  return {
+    verdict: () => verdict,
+    push(samples, speaking) {
+      if (!speaking || verdict === 'failed') {
+        detector.push(samples, false);
+        return false;
+      }
+      if (verdict === 'passed') return detector.push(samples, true);
+      units += 1;
+      if (levelOf(samples) >= MIN_SPEECH_RMS) loudUnits += 1;
+      if (detector.push(samples, true)) settle('failed');
+      else if (units * UNIT_MS >= ECHO_CHECK_MS) settle('passed');
+      return false;
+    },
+  };
+}

@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { BARGE_IN_MS, createBargeInDetector, MIN_SPEECH_RMS } from '../../../app/lib/voice-mode/barge-in.ts';
+import {
+  BARGE_IN_MS,
+  createBargeInDetector,
+  createPhoneBargeIn,
+  type EchoCheckResult,
+  MIN_SPEECH_RMS,
+} from '../../../app/lib/voice-mode/barge-in.ts';
 
 /** A unit at a steady loudness: `level` is the RMS as a fraction of full scale (a square wave has RMS = amplitude). */
 const unit = (level: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(level * 32768));
@@ -127,5 +133,47 @@ describe('barge-in detector on real speech', () => {
           true,
         ) || fired;
     expect(fired).toBe(false);
+  });
+});
+
+describe("echo check for talking over the phone's own voice (V3)", () => {
+  const quiet = (): Int16Array => unit(0.002);
+  const loud = (): Int16Array => unit(0.1);
+
+  test('nothing fires before the check has passed, whatever is heard; the check passes after 2 s of the voice', () => {
+    const results: EchoCheckResult[] = [];
+    const p = createPhoneBargeIn(result => results.push(result));
+    for (let index = 0; index < 49; index += 1) expect(p.push(quiet(), true)).toBe(false);
+    expect(p.verdict()).toBe('checking');
+    expect(p.push(quiet(), true)).toBe(false);
+    expect(p.verdict()).toBe('passed');
+    expect(results).toEqual([{ verdict: 'passed', units: 50, loudUnits: 0 }]);
+  });
+
+  test('after a pass, 300 ms of speech over the voice fires once', () => {
+    const p = createPhoneBargeIn();
+    for (let index = 0; index < 50; index += 1) p.push(quiet(), true);
+    const fired: number[] = [];
+    const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    for (let index = 0; index < needed; index += 1) if (p.push(loud(), true)) fired.push(index);
+    expect(fired).toEqual([needed - 1]);
+  });
+
+  test('speech while the voice is NOT speaking never fires, and does not count toward the check', () => {
+    const p = createPhoneBargeIn();
+    for (let index = 0; index < 100; index += 1) expect(p.push(loud(), false)).toBe(false);
+    expect(p.verdict()).toBe('checking');
+  });
+
+  test('an echo as loud as speech fails the check closed: barge-in stays off for good, with counts logged', () => {
+    const results: EchoCheckResult[] = [];
+    const p = createPhoneBargeIn(result => results.push(result));
+    // The room's own level is learned first (the voice is not speaking yet), as the panel does.
+    for (let index = 0; index < 50; index += 1) p.push(quiet(), false);
+    for (let index = 0; index < 8; index += 1) expect(p.push(loud(), true)).toBe(false);
+    expect(p.verdict()).toBe('failed');
+    expect(results).toEqual([{ verdict: 'failed', units: 8, loudUnits: 8 }]);
+    for (let index = 0; index < 200; index += 1) expect(p.push(loud(), true)).toBe(false);
+    expect(results).toHaveLength(1);
   });
 });

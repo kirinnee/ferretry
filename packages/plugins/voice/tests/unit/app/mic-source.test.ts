@@ -710,3 +710,78 @@ describe('a microphone that is paused, not ended (V-11, B-3)', () => {
     expect(f.constraints).toHaveLength(2);
   });
 });
+
+describe('local only: the page hears the microphone, the machine is sent silence, and 600 ms is kept (V3)', () => {
+  const heard = (units: MicUnit[]): number[] => units.map(unit => unit.local?.[0] ?? -1);
+  /** One unit of a constant level, marked by its level so the order of a burst can be read back. */
+  const block = (level: number): Float32Array => new Float32Array(UNIT_SAMPLES).fill(level);
+  const rig = async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    return { f, units, mic };
+  };
+
+  test('every unit carries the real sound in local and silence upstream: not one real sample or packet is sent', async () => {
+    const { f, units, mic } = await rig();
+    mic.setLocalOnly?.(true);
+    for (let index = 1; index <= 5; index += 1) f.process(block(index / 10));
+    await flush();
+    expect(units).toHaveLength(5);
+    for (const unit of units) {
+      expect(unit.samples.every(sample => sample === 0)).toBe(true);
+      expect(peakOf(unit)).toBe(0);
+    }
+    expect(heard(units)).toEqual([3_277, 6_554, 9_830, 13_107, 16_384]);
+  });
+
+  test('release sends the kept units, oldest first and only the last 15, then live audio follows', async () => {
+    const { f, units, mic } = await rig();
+    mic.setLocalOnly?.(true);
+    for (let index = 1; index <= 20; index += 1) f.process(block(index / 100));
+    await flush();
+    const before = units.length;
+    mic.release?.();
+    f.process(block(0.5));
+    await flush();
+    const after = units.slice(before);
+    expect(after).toHaveLength(16);
+    // Units 6..20 (the last 15), in the order they were heard, each with its own real packet; then the live one.
+    expect(after.slice(0, 15).map(unit => unit.samples[0])).toEqual(
+      Array.from({ length: 15 }, (_, index) => Math.round(((index + 6) / 100) * 32768)),
+    );
+    expect(after.every(unit => !unit.samples.every(sample => sample === 0))).toBe(true);
+    expect(after[15]?.samples[0]).toBe(16_384);
+    expect(after.every(unit => unit.local === undefined)).toBe(true);
+  });
+
+  test('without a release nothing kept ever leaves: leaving local only drops it', async () => {
+    const { f, units, mic } = await rig();
+    mic.setLocalOnly?.(true);
+    for (let index = 0; index < 5; index += 1) f.process(block(0.4));
+    await flush();
+    mic.setLocalOnly?.(false);
+    mic.release?.();
+    f.process(block(0.2));
+    await flush();
+    expect(units).toHaveLength(6);
+    expect(units.slice(0, 5).every(unit => peakOf(unit) === 0)).toBe(true);
+    expect(units[5]?.samples[0]).toBe(6_554);
+  });
+
+  test('Mute drops what was kept: a release after it sends nothing of the muted time', async () => {
+    const { f, units, mic } = await rig();
+    mic.setLocalOnly?.(true);
+    for (let index = 0; index < 5; index += 1) f.process(block(0.4));
+    await flush();
+    mic.setMuted(true);
+    mic.release?.();
+    f.process(block(0.4));
+    await flush();
+    // Five units heard before the Mute, one after: the release sent none of the five, and the muted one is plain silence.
+    expect(units).toHaveLength(6);
+    expect(units.every(unit => unit.samples.every(sample => sample === 0))).toBe(true);
+    expect(units[5]?.local).toBeUndefined();
+  });
+});

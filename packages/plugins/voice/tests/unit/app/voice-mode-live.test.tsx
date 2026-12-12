@@ -349,15 +349,15 @@ describe('V4: voice mode speaks while the ferret works', () => {
       expect(said(r).voice).toBe('device');
     });
 
-    test('the microphone is muted (zero samples) while the phone voice says a line', async () => {
+    test("the microphone is not muted under the phone's voice (it is local only, V3); only the person's Mute mutes", async () => {
       const r = rig();
       await onPhone(r);
       await talk(r, QUIET, 3);
       await interact(
         () => void r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Working.', kind: 'first' }, () => undefined),
       );
-      expect(said(r).state).toBe('muted');
-      expect(r.micIsMuted()).toBe(true);
+      expect(said(r).state).not.toBe('muted');
+      expect(r.micIsMuted()).toBe(false);
     });
 
     test('Mute reply voice stops a phone line that is being said and refuses the next one', async () => {

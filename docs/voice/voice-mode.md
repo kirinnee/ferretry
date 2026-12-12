@@ -268,8 +268,21 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   untouched. The same speech at a tenth of the volume (a faint echo) does not fire.
 - **Declared gaps.** Echo is the risk: with the reply on speakers, whether the browser's echo cancellation leaves the
   reply under the bar can only be proved on the owner's laptop and phone (a headless browser has no echo); the two numbers to
-  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply. The device's own voice
-  is not talked over (see above).
+  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply.
+- **Talking over the phone's own voice (V3).** The browser gives the page no handle on `speechSynthesis` to cancel from the
+  microphone, so nothing proves what the microphone hears under it is not that voice. The microphone is therefore **local only**
+  while the phone speaks: the page's detector hears the real sound, the machine is sent **zero samples** (the same silence a
+  Mute makes, so nothing echoed can become a message), and the waveform keeps moving. The last 600 ms of real sound (15 units, in
+  memory only, never stored) is kept. When 300 ms of speech is heard, `speechSynthesis.cancel()` runs in that unit, the kept
+  600 ms goes upstream in order, then live audio. **Echo check, per stream:** the first 2 s of the phone's voice are listened to
+  with the same detector; if it would already have fired, talking over the phone's voice stays **off for that stream** (fails
+  closed) and **Mute reply voice** stops the reading at once (nothing the microphone heard is sent). Until the check has passed
+  nothing fires, so the first 2 s of the phone's voice cannot be talked over. The person's Mute still means zero samples and no
+  barge-in. The check's result is logged as counts only (`[voice-mode] echo check passed|failed {units, loudUnits}` in the
+  browser console), never audio or words, so one try on a phone says which way it went. Declared gaps: a person who talks over
+  the voice inside the first 2 s fails the check for the stream; the first block of a gated unit may be captured a render
+  before the gate lands (the voice has not begun sounding then); and telling the ferret where the phone's voice was cut (V4)
+  is not wired here: the call to `interrupt()` is added by whichever of V3 and V4 lands second.
 
 ### Setting voice mode up in New machine setup (the machine's Voice step)
 

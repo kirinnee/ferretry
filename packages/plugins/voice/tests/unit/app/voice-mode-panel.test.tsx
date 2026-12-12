@@ -40,6 +40,8 @@ const rig = () => {
   let listeners!: PluginSocketListeners;
   let onUnit: ((unit: MicUnit) => void) | undefined;
   let micMuted = false;
+  /** Whether the microphone is local only (the phone's voice speaks): the page hears it, zeros are sent. */
+  let localOnly = false;
   let micStops = 0;
   let micResumes = 0;
   let tellMic: ((state: MicState) => void) | undefined;
@@ -67,6 +69,9 @@ const rig = () => {
     // The real microphone makes the silence of a mute itself: so does this one.
     setMuted: muted => {
       micMuted = muted;
+    },
+    setLocalOnly: on => {
+      localOnly = on;
     },
     stop: () => {
       micStops += 1;
@@ -100,6 +105,7 @@ const rig = () => {
     micStops: () => micStops,
     micResumes: () => micResumes,
     micMuted: () => micMuted,
+    localOnly: () => localOnly,
     tellMic: (state: MicState) => interact(() => tellMic?.(state)),
     pcm: (value: number) => onUnit?.(micUnit(micMuted ? 0 : value)),
     setReading: async (on: boolean) => {
@@ -250,20 +256,26 @@ describe('voice mode in front of the composer', () => {
     expect(unitValue(back[1]?.packet ?? new Uint8Array(2))).toBe(900);
   });
 
-  test('while a reply is read aloud the microphone is muted (zero samples), and it returns when the reading ends', async () => {
+  test('while a reply is read aloud the microphone is local only (the page listens, the machine is not told Mute), and it returns when the reading ends', async () => {
     const r = rig();
     mounted = await mount(tree(r));
     await start(r);
     await r.setReading(true);
+    expect(r.localOnly()).toBe(true);
+    expect(r.micMuted()).toBe(false);
     r.pcm(700);
     r.pcm(700);
-    expect(r.uplinks().slice(-2)[0]?.control).toBe('muted');
-    expect(unitValue(r.uplinks().at(-1)?.packet ?? micUnit(1).packet)).toBe(0);
+    expect(
+      r
+        .uplinks()
+        .slice(-2)
+        .every(sent => sent.control !== 'muted'),
+    ).toBe(true);
     expect(said(r).sentence).toContain('Reading the reply');
     expect(said(r).voice).toBe('device');
     await r.setReading(false);
+    expect(r.localOnly()).toBe(false);
     r.pcm(700);
-    expect(r.uplinks().at(-1)?.control).toBe('unmuted');
     expect(unitValue(r.uplinks().at(-1)?.packet ?? new Uint8Array(2))).toBe(700);
   });
 
