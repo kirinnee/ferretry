@@ -16,6 +16,10 @@
  *   ?theme=<family>-<mode>
  */
 import { StepPageFrame } from '@ferretry/app';
+import type { StepAct } from '@ferretry/kernel/contract';
+import { LiveVoiceSettingsProvider } from '../../../../app/hooks/use-live-voice-settings.ts';
+import { LiveVoiceSettingsStore } from '../../../../app/lib/voice-chat/live-settings.ts';
+import { MachineVoiceStep } from '../../../../app/features/onboarding/machine-voice-step.tsx';
 import {
   MIC_DENIED_MESSAGE,
   MIC_INSECURE_MESSAGE,
@@ -229,6 +233,47 @@ const keys = new DeviceSpeedupKeys(records, globalThis.crypto.subtle, () => {
   throw new Error('no network in a shot');
 });
 
+/** `?view=machine`: New machine setup's voice step (a daemon step) in the frame, its Done and Skip drawn where the shell draws them. */
+function MachineHost() {
+  const [act, setAct] = useState<StepAct | null>(null);
+  const [left, setLeft] = useState<'done' | 'skipped' | null>(null);
+  const host = useRef<StepHost | null>(null);
+  host.current ??= {
+    phase: 'daemon',
+    appliesTo: [],
+    segment: {},
+    remember: () => undefined,
+    ready: () => undefined,
+    skip: () => undefined,
+    notNeeded: () => undefined,
+    commit: () => undefined,
+    done: () => setLeft('done'),
+    busy: () => undefined,
+    next: () => setLeft('skipped'),
+    back: () => undefined,
+    act: next => setAct(next),
+  };
+  if (left !== null) return <main data-next-page={left}>The next page</main>;
+  return (
+    <div style={{ height: '100vh', overflow: 'auto' }}>
+      <StepPageFrame
+        title="Voice on this machine"
+        back={{ onClick: () => undefined }}
+        next={{ label: act?.label ?? 'Next', onClick: act?.onClick ?? (() => undefined) }}
+        {...(act?.quiet === undefined ? {} : { quiet: act.quiet })}
+      >
+        <div className="fy-sf-slot" data-flow-slot="">
+          <MachineVoiceStep
+            connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'd' })}
+            step={host.current}
+            {...(studio === null ? {} : { createClient: studio.createClient, talk: studio.talk, hear: studio.hear })}
+          />
+        </div>
+      </StepPageFrame>
+    </div>
+  );
+}
+
 function Host() {
   const save = useRef<(() => Promise<void>) | null>(null);
   const [ready, setReady] = useState(false);
@@ -331,6 +376,13 @@ const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <ReadAloudProvider controller={readAloud}>
-      <Host />
+      {view === 'machine' ? (
+        // This device's voice settings, kept in this page's own storage as the app keeps them (the phone's own reply voice).
+        <LiveVoiceSettingsProvider store={new LiveVoiceSettingsStore(window.localStorage)}>
+          <MachineHost />
+        </LiveVoiceSettingsProvider>
+      ) : (
+        <Host />
+      )}
     </ReadAloudProvider>,
   );

@@ -23,7 +23,11 @@ import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
 import { SpeedupKeysSettings } from './features/settings/speedup-keys-settings.tsx';
 import { VoiceCleanupSettings } from './features/settings/voice-cleanup-settings.tsx';
 import { TranscriptionLogSettings } from './features/settings/transcription-log-settings.tsx';
-import { SpeedupsStepContainer, VoiceStepContainer } from './features/onboarding/step-panels.tsx';
+import {
+  MachineVoiceStepContainer,
+  SpeedupsStepContainer,
+  VoiceStepContainer,
+} from './features/onboarding/step-panels.tsx';
 import { SpeedupsSurface } from './features/speedups/speedups-surface.tsx';
 import { useAutoRead } from './hooks/use-auto-read.ts';
 import { useLiveVoiceLines } from './hooks/use-live-voice-lines.ts';
@@ -215,10 +219,16 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
   }
 
-  // First run's two client steps (Onboarding's steps screen hands each its host as `props.step`).
+  // First run's two client steps and the machine's own voice step (Onboarding's steps screen hands each its host as `props.step`).
+  // The client Voice step is this device's dictation alone: the machine's speech and reply voice are the machine step's.
   const VoiceStepPanel = (props: PanelProps) => (
     <Boundary>
-      <VoiceStepContainer step={props.step} daemon={THIS_DAEMON} />
+      <VoiceStepContainer step={props.step} />
+    </Boundary>
+  );
+  const MachineVoiceStepPanel = (props: PanelProps) => (
+    <Boundary>
+      <MachineVoiceStepContainer step={props.step} daemon={THIS_DAEMON} />
     </Boundary>
   );
   const SpeedupsStepPanel = (props: PanelProps) => (
@@ -399,6 +409,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     /** Which ferrets this page is in voice mode with (a suite starts one without the button). */
     voiceMode,
     VoiceStepPanel,
+    MachineVoiceStepPanel,
     SpeedupsStepPanel,
   };
 }

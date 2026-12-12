@@ -11,6 +11,7 @@ import { type DeviceClassGlobalLike, deviceClassOf } from '../../lib/stt/engine-
 import type { SttSettingsStore } from '../../lib/stt/stt-settings.ts';
 import { useOnDeviceVoices, useSttSettingsStore } from '../../lib/voice-store.tsx';
 import type { DaemonConnection } from '../../shell-voice.ts';
+import { MachineVoiceStep } from './machine-voice-step.tsx';
 import { VoiceModeSetup } from './voice-mode-setup.tsx';
 import { SpeedupsStep } from './speedups-step.tsx';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -70,4 +71,15 @@ function SpeedupsStepWithStore({
 export function SpeedupsStepContainer({ step }: { readonly step?: StepHost | undefined }) {
   const store = useSttSettingsStore();
   return store === null ? null : <SpeedupsStepWithStore store={store} step={step} />;
+}
+
+/** The machine's own voice step: `daemon` is the machine it sets up (the one the shell's client is for). */
+export function MachineVoiceStepContainer({
+  step,
+  daemon,
+}: {
+  readonly step?: StepHost | undefined;
+  readonly daemon: DaemonConnection;
+}) {
+  return <MachineVoiceStep connection={daemon} step={step} />;
 }

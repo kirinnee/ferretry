@@ -276,28 +276,36 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply. The device's own voice
   is not talked over (see above).
 
-### Setting voice mode up on first run (the Voice step)
+### Setting voice mode up in New machine setup (the machine's Voice step)
 
-First-run onboarding's **Voice** step (a client step: it configures this browser) carries a **Voice mode** section under
-"Test your audio", so a fresh install walks the whole of it: **install** the machine's speech engine, **pick the reply
-voice** (Kokoro on the machine is the default; ElevenLabs shows only with the person's own key) and a **Talk to test that
-stops by itself after 10 seconds**. It is not a second implementation: it is Settings › Voice › Voice mode drawn inside the
-step (`features/onboarding/voice-mode-setup.tsx`, handed to the step as its `voiceMode` slot), so what Install calls is the
-engine's own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to
-WebAssembly needs nothing different here.
+**Built (B5-23, B5-26; owner: "can the voice mode be setup too?", "at least default and setup on onboarding a new machine").**
+New machine setup has a **Voice on this machine** step (`voice.machine`: a daemon step in the Voice group, asked once for EACH
+machine, because the speech engine and the reply voice live on the machine; the first-run **Voice** step stays this browser's
+dictation alone). It opens by saying Talk already works with the phone's own voice, then draws, in plain words:
 
-The same Voice mode section also offers the **reply voice**, including **Phone's own voice** (nothing to download), and a
-**Hear it** for it, so the person hears each choice before leaving the step.
+- **the speech engine** on the machine: pick it, **Install** it and watch the **progress** the machine reports;
+- **the reply voice**: this machine's (Kokoro, installed here with its own progress), **Phone's own voice** (nothing to
+  download) or ElevenLabs with the person's own key;
+- **a test of each**: **Talk to test** (stops by itself after 10 seconds) and **Hear it** (the machine's voice, or the
+  device's for the phone's own voice).
 
-It is **optional and skippable**. The section says so ("Finish later in Settings › Voice"); the step's Next never waits for
-it (the machine downloads on its own, and the step is not held busy), and the frame's **Later** leaves the whole step for
-Settings. It writes nothing to this device: each press is the machine's own install or setting, and what Next saves
-(this device's dictation engine) is exactly what it was without the section. Talk to test takes `limitMs` (10 s here, and
-none in Settings): at the limit it ends the stream, tells the machine, and says "Stopped after 10 s."
+It is not a second implementation: it is Settings › Voice › Voice mode drawn inside the step
+(`features/onboarding/voice-mode-setup.tsx`, `bare`, inside `machine-voice-step.tsx`), so what Install calls is the engine's
+own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to WebAssembly
+needs nothing different here.
 
-Proof: `tests/integration/app/voice-mode-setup.visual.test.ts` over a fake machine (`fixtures/fake-machine.ts`) at 390 and
-1440 px, light and dark: install is one call and ends Ready, the reply voice installs and Hear it speaks, the device is
-written nothing and Next's commit is unchanged, the test stops itself in about 10 s, no sideways scroll, 44 px controls.
+It is **optional and skippable**: the footer's primary is **Done** and its quiet action is **Skip**, which moves on leaving
+everything as it is (the frame's own Back and Later stay).
+
+Nothing here is saved by Next, and the step never waits for an install (the machine downloads on its own). Each press is the
+machine's own install or setting; choosing the phone's own reply voice is the one thing written to this device, in the browser's
+live-voice settings. Talk to test takes `limitMs` (10 s here, and none in Settings): at the limit it ends the stream, tells the
+machine, and says "Stopped after 10 s."
+
+Proof: `tests/integration/app/machine-voice-step.visual.test.ts` over a fake machine (`fixtures/fake-machine.ts`) at 390 and
+1440 px, light and dark: the intro, the install's progress, the three reply voices, the phone's own voice needing no install,
+Done and Skip in the footer (Skip calls nothing on the machine), no sideways scroll, 44 px controls. The embedded set-up itself is
+proved by `voice-mode-setup.visual.test.ts`.
 
 ### Sounds: "I heard you" and "it is speaking"
 

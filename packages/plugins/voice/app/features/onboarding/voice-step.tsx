@@ -16,8 +16,8 @@
  *     Next waits for it.
  *   - "Test your audio" (`voice-test.tsx`) is the step that asks for the microphone and lets the person record a line, see it
  *     transcribed by the pick, and hear a sample read aloud. It changes nothing and is never needed to go on.
- *   - "Voice mode" (`voiceMode`, `voice-mode-setup.tsx`) is the optional set-up of hands-free chat on the machine: its speech
- *     engine, the reply voice, a 10 s test. The person can leave it for Settings › Voice; Next never waits for it.
+ *   - "Voice mode" (`voiceMode`, `voice-mode-setup.tsx`) can be handed in as a slot, but the page draws it no longer: the machine's
+ *     speech engine and reply voice are New machine setup's own step (`machine-voice-step.tsx`), asked once per machine.
  *   - The list is the three engines (Parakeet 110M, Parakeet 0.6B · live, the browser's own) and Off.
  */
 
