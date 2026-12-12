@@ -8,7 +8,7 @@
  */
 
 import { ChoiceCards, daemonOfClient, type DaemonReach, useEveryDaemon } from '@ferretry/app';
-import { Loading, RadioChoices, SetupNote, SetupSection } from '@ferretry/app/ui';
+import { Loading, RadioChoices, SetupNote, SetupSection, useBusyAction } from '@ferretry/app/ui';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   type AccountChangeView,
@@ -78,7 +78,6 @@ export interface CopySettingsProps {
 
 type Phase =
   | { readonly kind: 'source' }
-  | { readonly kind: 'reading'; readonly source: string }
   | {
       readonly kind: 'review';
       readonly source: { readonly daemonId: string; readonly name: string };
@@ -179,7 +178,6 @@ export function CopySettings({
     async (reach: DaemonReach): Promise<void> => {
       setProblem(null);
       lastReach.current = reach;
-      setPhase({ kind: 'reading', source: reach.machine });
       try {
         const { bundle, machine, files, stamps } = await readSource(reach);
         const { settings, leftOut } = settingsTexts(files, machine);
@@ -206,6 +204,8 @@ export function CopySettings({
     },
     [client, machineName],
   );
+
+  const reading = useBusyAction(read);
 
   if (phase.kind === 'done')
     return (
@@ -518,14 +518,18 @@ export function CopySettings({
             {changes.refusal}
           </p>
         )}
-        {changes.refusal === CLONE_REVIEW_STALE && lastReach.current !== null ? (
+        {(changes.refusal === CLONE_REVIEW_STALE || reading.pending) && lastReach.current !== null ? (
           <div>
             <Button
               type="button"
               data-copy-review-again=""
+              busy={reading.spinner}
+              busyLabel="Reading…"
+              disabled={reading.pending}
+              aria-busy={reading.pending || undefined}
               onClick={() => {
                 changes.clear();
-                if (lastReach.current !== null) void read(lastReach.current);
+                if (lastReach.current !== null) void reading.run(lastReach.current);
               }}
             >
               Review again
@@ -545,10 +549,12 @@ export function CopySettings({
               variant="primary"
               className="disabled:!border-dashed disabled:!opacity-60"
               data-copy-stage=""
-              disabled={changes.busy || nothing || undecided.length > 0}
+              busy={changes.busy}
+              busyLabel="Checking…"
+              disabled={changes.busy || reading.pending || nothing || undecided.length > 0}
               onClick={stage}
             >
-              {changes.busy ? 'Checking…' : 'Preview the copy'}
+              Preview the copy
             </Button>
           }
         />
@@ -600,13 +606,16 @@ export function CopySettings({
             type="button"
             variant="primary"
             data-copy-read=""
-            disabled={picked === null || phase.kind === 'reading'}
+            busy={reading.spinner}
+            busyLabel="Reading…"
+            disabled={picked === null || reading.pending}
+            aria-busy={reading.pending || undefined}
             onClick={() => {
               const row = sources.find(candidate => candidate.daemon === picked);
-              if (row !== undefined) void read(row);
+              if (row !== undefined) void reading.run(row);
             }}
           >
-            {phase.kind === 'reading' ? `Reading ${phase.source}…` : 'Review the copy'}
+            Review the copy
           </Button>
         </div>
       )}
