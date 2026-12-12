@@ -5,7 +5,8 @@
  * `pricing-editor.tsx` the manual-rate form, `pricing-sources.tsx` what insights applies and the feeds,
  * `pricing-sync-preview.tsx` the review of a feed), the pure words and parsing in `pricing-model.ts`.
  */
-import { Button, Loading, PanelPath, readPress } from '@ferretry/app/ui';
+import { ActionButton, Button, Loading, PanelPath, readPress } from '@ferretry/app/ui';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type {
   AnalyticsPricingRate,
@@ -274,11 +275,14 @@ export function PricingSettings({
           <Button
             type="button"
             className="min-h-[44px]"
-            disabled={refreshing || state.status !== 'ready'}
+            busy={refreshing}
+            busyLabel="Refreshing…"
+            icon={<RefreshCw size={16} aria-hidden="true" />}
+            disabled={state.status !== 'ready'}
             data-pricing-refresh=""
             onClick={() => void refresh(true)}
           >
-            {refreshing ? 'Refreshing…' : 'Refresh'}
+            Refresh
           </Button>
           <Button
             type="button"
@@ -310,7 +314,14 @@ export function PricingSettings({
         >
           <p className="m-0 text-ui font-semibold">Showing stale pricing data</p>
           <p className="m-0 text-meta leading-base">{staleMessage}</p>
-          <Button type="button" className="min-h-[44px]" disabled={refreshing} onClick={() => void refresh(true)}>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            busy={refreshing}
+            busyLabel="Refreshing…"
+            icon={<RefreshCw size={16} aria-hidden="true" />}
+            onClick={() => void refresh(true)}
+          >
             Refresh catalog
           </Button>
         </div>
@@ -326,9 +337,9 @@ export function PricingSettings({
         >
           <h4 className="m-0 text-ui font-semibold text-err">Model pricing unavailable</h4>
           <p className="m-0 text-meta leading-base text-err">{state.message}</p>
-          <Button type="button" className="min-h-[44px]" onClick={() => void refresh(false, true)}>
+          <ActionButton className="min-h-[44px]" onAction={() => refresh(false, true)}>
             Retry
-          </Button>
+          </ActionButton>
         </section>
       ) : (
         <>
