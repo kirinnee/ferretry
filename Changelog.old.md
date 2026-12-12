@@ -1,3 +1,9 @@
+## [4.296.3](https://github.com/kirinnee/ferretry/compare/v4.296.2...v4.296.3) (2026-12-11)
+
+### Fixes
+
+* **relay:** turn off Workers observability logs (cost) ([#3172](https://github.com/kirinnee/ferretry/issues/3172)) ([054f8e2](https://github.com/kirinnee/ferretry/commit/054f8e2bc4eeb97384e2311b77d0c511a3a76b92))
+
 ## [4.296.2](https://github.com/kirinnee/ferretry/compare/v4.296.1...v4.296.2) (2026-12-05)
 
 ### Fixes
