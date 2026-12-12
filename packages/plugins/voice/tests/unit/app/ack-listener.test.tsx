@@ -1,0 +1,192 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
+import { ACK_AFTER_MS, ACK_WORD } from '../../../app/lib/voice-mode/ack.ts';
+import { registerAck } from '../../../app/lib/voice-mode/ack-listener.tsx';
+import { type PanelSlotProps, voiceModeSlots } from '../../../app/lib/voice-mode/slots.tsx';
+import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
+import type { StreamSnapshot } from '../../../contract/index.ts';
+import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+
+/** V5's wiring: the stream's snapshots and first lines in, the ack word out, through the panel's banner slot. */
+
+let mounted: Mounted | null = null;
+const undo: (() => void)[] = [];
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  for (const off of undo.splice(0)) off();
+});
+
+const memory = () => {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+  };
+};
+
+const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
+  let now = 0;
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  const sent: string[] = [];
+  const phoneSaid: string[] = [];
+  const snapshotListeners = new Set<(snapshot: StreamSnapshot) => void>();
+  const lineListeners = new Set<(id: number) => void>();
+  const stream = {
+    onSnapshot: (fn: (snapshot: StreamSnapshot) => void) => {
+      snapshotListeners.add(fn);
+      return () => snapshotListeners.delete(fn);
+    },
+    onFirstLine: (fn: (id: number) => void) => {
+      lineListeners.add(fn);
+      return () => lineListeners.delete(fn);
+    },
+    speak: (text: string) => {
+      sent.push(text);
+      return [{ id: 40 + sent.length, text }];
+    },
+  };
+  undo.push(
+    registerAck({
+      after: (fn, ms) => {
+        const timer = { at: now + ms, fn, live: true };
+        timers.push(timer);
+        return () => {
+          timer.live = false;
+        };
+      },
+      phone: () => ({
+        busy: () => opts.phoneBusy === true,
+        say: word => {
+          phoneSaid.push(word);
+          return true;
+        },
+      }),
+    }),
+  );
+  const settings = new LiveVoiceSettingsStore(memory());
+  if (opts.phone === true) settings.update({ replyOnPhone: true });
+  const props: PanelSlotProps = {
+    ferretId: 'f1',
+    machine: 'desk',
+    state: 'listening',
+    stream: stream as unknown as PanelSlotProps['stream'],
+    end: () => undefined,
+  };
+  const snap = (over: Partial<StreamSnapshot>): StreamSnapshot =>
+    ({ v: 2, state: 'listening', nonce: '0'.repeat(16), turn: 1, reply: 'ready', ...over }) as StreamSnapshot;
+  const emit = async (snapshot: StreamSnapshot) =>
+    interact(() => {
+      for (const fn of snapshotListeners) fn(snapshot);
+    });
+  return {
+    sent,
+    phoneSaid,
+    snap,
+    emit,
+    async mountIt() {
+      mounted = await mount(
+        <LiveVoiceSettingsProvider store={settings}>{ackEntry().render(props)}</LiveVoiceSettingsProvider>,
+      );
+    },
+    line: async (id: number) =>
+      interact(() => {
+        for (const fn of lineListeners) fn(id);
+      }),
+    advance: async (ms: number) => {
+      now += ms;
+      await interact(() => {
+        for (const timer of timers) {
+          if (timer.live && timer.at <= now) {
+            timer.live = false;
+            timer.fn();
+          }
+        }
+      });
+    },
+  };
+};
+/** Only the ack's own entry: other suites leave their slot entries (the earcons) registered on the page-wide registry. */
+const ackEntry = () => {
+  const entry = voiceModeSlots.banner.entries().find(each => each.id === 'ack');
+  if (entry === undefined) throw new Error('the ack is not registered');
+  return entry;
+};
+const SENT = { turn: 1, outcome: 'sent' as const, sendId: 's:1' };
+
+describe('the ack listener', () => {
+  test('machine voice: a send with no line by 1.5 s sends one ack line down the stream', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([ACK_WORD]);
+  });
+
+  test('machine voice: a line that starts first cancels it', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(1_200);
+    await r.line(3);
+    await r.advance(1_000);
+    expect(r.sent).toEqual([]);
+  });
+
+  test('a send the stream already showed when it opened is old: no ack', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS * 2);
+    expect(r.sent).toEqual([]);
+  });
+
+  test('machine voice not ready: nothing is sent', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({ reply: 'loading' }));
+    await r.emit(r.snap({ reply: 'loading', last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([]);
+  });
+
+  test('machine voice: sound still arriving means a reading is going: no ack', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT, audio: { id: 2, samples: 100, last: false } }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([]);
+  });
+
+  test('the person talking again cancels it', async () => {
+    const r = rig();
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.emit(r.snap({ state: 'hearing', last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([]);
+  });
+
+  test("phone's own voice: the word is said by the phone, not sent to the machine", async () => {
+    const r = rig({ phone: true });
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.phoneSaid).toEqual([ACK_WORD]);
+    expect(r.sent).toEqual([]);
+  });
+
+  test("phone's own voice: if the phone is already speaking, no ack", async () => {
+    const r = rig({ phone: true, phoneBusy: true });
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS);
+    expect(r.phoneSaid).toEqual([]);
+  });
+});
