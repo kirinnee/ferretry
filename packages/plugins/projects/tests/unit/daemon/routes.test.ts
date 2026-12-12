@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
-import { listRoute, registerRoute, removeRoute } from '../../../daemon/lib/routes.ts';
+import { listRoute, registerRoute, removeRoute, renameRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
 const callWith = (body: unknown, params: Record<string, string> = {}): CallContext =>
@@ -192,5 +192,57 @@ describe('DELETE /v1/projects/:id', () => {
     expect(
       await failure(() => removeRoute(registry)(callWith(undefined, { id: '00000000-0000-4000-8000-0000000000ff' }))),
     ).toMatchObject({ status: 404, code: 'not-found', message: 'no project 00000000-0000-4000-8000-0000000000ff' });
+  });
+});
+
+describe('PATCH /v1/projects/:id (B5-19 S11)', () => {
+  const setup = async () => {
+    const { registry, store, said } = over();
+    const added = await registry.register({ kind: 'existing-folder', path: '/work/alpha' });
+    if (!added.ok) throw new Error('setup');
+    return { registry, store, said, added: added.value, params: { id: encodeURIComponent(added.value.id) } };
+  };
+
+  test('renames the project and answers the record: the id, folder, source and time are the same', async () => {
+    const { registry, store, added, params } = await setup();
+    const renamed = answer(await renameRoute(registry)(callWith({ name: '  Alpha two  ' }, params)));
+    expect(renamed.status).toBe(200);
+    expect(renamed.json).toEqual({ ...added, name: 'Alpha two' });
+    expect(store.file.projects).toEqual([{ ...added, name: 'Alpha two' }]);
+  });
+
+  test('announces nothing: a rename is not a new project and not a gone one', async () => {
+    const { registry, said, params } = await setup();
+    const before = said.length;
+    await renameRoute(registry)(callWith({ name: 'Other' }, params));
+    expect(said.length).toBe(before);
+  });
+
+  test('a blank name, a missing name and an extra field are 400, and nothing is written', async () => {
+    const { registry, store, added, params } = await setup();
+    const route = renameRoute(registry);
+    for (const body of [{ name: '   ' }, { name: '' }, {}, { name: 7 }, { name: 'ok', path: '/elsewhere' }])
+      expect(await failure(() => route(callWith(body, params)))).toMatchObject({
+        status: 400,
+        code: 'invalid_request',
+      });
+    expect(store.file.projects).toEqual([added]);
+  });
+
+  test('an id that is not a project id is 400 before the body is read', async () => {
+    const { registry } = over();
+    expect(await failure(() => renameRoute(registry)(callWith({ name: 'x' }, { id: 'not-an-id' })))).toMatchObject({
+      status: 400,
+      code: 'invalid_project_id',
+    });
+  });
+
+  test('a well-formed id nobody holds is 404 not-found', async () => {
+    const { registry } = over();
+    expect(
+      await failure(() =>
+        renameRoute(registry)(callWith({ name: 'x' }, { id: '00000000-0000-4000-8000-0000000000ff' })),
+      ),
+    ).toMatchObject({ status: 404, code: 'not-found' });
   });
 });

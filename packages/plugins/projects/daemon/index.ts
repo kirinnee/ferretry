@@ -16,7 +16,7 @@ import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { discoverProject } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { listRoute, registerRoute, removeRoute } from './lib/routes.ts';
+import { listRoute, registerRoute, removeRoute, renameRoute } from './lib/routes.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -57,6 +57,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
           'GET /v1/projects': listRoute(registry),
           'POST /v1/projects': registerRoute(registry, jobs),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
+          'PATCH /v1/projects/:id': renameRoute(registry),
           'DELETE /v1/projects/:id': removeRoute(registry),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),

@@ -9,13 +9,14 @@
 import {
   type LinkClass,
   type ReplyState,
-  type SpeechCut,
+  type SampleCut,
   STREAM_CLOSES,
   StreamProtocolError,
   type StreamControl,
   type StreamSnapshot,
   type StreamStart,
   type StreamState,
+  type TextCut,
   UnitAssembler,
   WordsAssembler,
   decodeDownlinkUnit,
@@ -37,6 +38,8 @@ export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 export interface MicUnit {
   readonly samples: Int16Array;
   readonly packet: Uint8Array;
+  /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
+  readonly local?: Int16Array;
 }
 
 /**
@@ -65,6 +68,13 @@ export interface MicSource {
    * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
    */
   setMuted(muted: boolean): void;
+  /**
+   * LOCAL ONLY (V3, under the phone's own voice): units still come every 40 ms with the real sound in `local`, but what is sent is
+   * silence, and the last 600 ms of real units are kept. Leaving it without `release` drops what was kept.
+   */
+  setLocalOnly?(on: boolean): void;
+  /** Ends local-only and sends the kept real units in order, then live audio (barge-in fired). Nothing is sent unless it is called. */
+  release?(): void;
   stop(): void;
 }
 
@@ -79,7 +89,7 @@ export interface ReplyPlayer {
    * Where the person's ears are in what was played since the last `stop`: the line sounding now and how many of its samples
    * were heard (every line before it whole), or the newest line wholly heard, or `undefined` when nothing has played.
    */
-  position(): SpeechCut | undefined;
+  position(): SampleCut | undefined;
   /** Silences everything queued at once. */
   stop(): void;
   /** How much sound is still waiting to be heard, in milliseconds. */
@@ -129,9 +139,10 @@ export interface VoiceStreamOptions {
   readonly now?: () => number;
   /**
    * Told every unit of the microphone as it is SENT (silence while muted), so barge-in hears exactly what the machine hears
-   * and nothing a muted person said. It must not keep the samples: they are the same buffer the microphone made.
+   * and nothing a muted person said. `local` is the real sound under the phone's own voice, where `samples` is silence (it is
+   * never sent). It must not keep either: they are the same buffer the microphone made.
    */
-  readonly onMicUnit?: (samples: Int16Array) => void;
+  readonly onMicUnit?: (samples: Int16Array, local?: Int16Array) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -178,13 +189,19 @@ export interface VoiceStreamHandle {
   /**
    * The PERSON stops the reply (they talked over it, or said stop): a hush that also tells the machine where their ears were,
    * so it can tell the ferret what was heard and what was not. Where nothing had played yet, that is "nothing heard".
+   * `said` is given when the DEVICE's own voice was speaking (the machine made no sound to count): the words it got through
+   * and the words it did not, and the machine builds the same note from them.
    */
-  interrupt(): void;
+  interrupt(said?: TextCut): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
   stop(): void;
   setMuted(muted: boolean): void;
+  /** Under the phone's own voice: the microphone is heard by this page only, zeros go upstream (see {@link MicSource.setLocalOnly}). */
+  setLocalOnly(on: boolean): void;
+  /** Barge-in fired: the kept 600 ms of real sound goes upstream in order, then live audio. */
+  release(): void;
 }
 
 type SocketClient = Pick<PluginClient, 'socket'>;
@@ -315,7 +332,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples);
+              options.onMicUnit?.(unit.samples, unit.local);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },
@@ -361,9 +378,9 @@ export function openVoiceStream(
     },
   );
 
-  const hush = (person: boolean): void => {
+  const hush = (person: boolean, said?: TextCut): void => {
     if (ended) return;
-    const cut = person ? (options.player?.position() ?? { id: 0, samples: 0 }) : undefined;
+    const cut = person ? (said ?? options.player?.position() ?? { id: 0, samples: 0 }) : undefined;
     options.player?.stop();
     hushedBelow = nextLine;
     sentAt.clear();
@@ -407,7 +424,7 @@ export function openVoiceStream(
     },
     unitsSent: () => unitsSent,
     hush: () => hush(false),
-    interrupt: () => hush(true),
+    interrupt: said => hush(true, said),
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.
@@ -423,6 +440,8 @@ export function openVoiceStream(
       control = next ? 'muted' : 'unmuted';
       mic.setMuted(next);
     },
+    setLocalOnly: on => mic.setLocalOnly?.(on),
+    release: () => mic.release?.(),
   };
   return handle;
 }

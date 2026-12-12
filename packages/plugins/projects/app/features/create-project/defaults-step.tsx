@@ -5,7 +5,7 @@ import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
-import { saveProjectSettings } from '../../lib/settings-api.ts';
+import { saveDefaultRuntime } from '../../lib/settings-api.ts';
 import { nextLine } from './create-project-model.ts';
 import { DefaultsSection, type DefaultsSectionProps } from '../project-setup/sections/defaults-section.tsx';
 
@@ -48,9 +48,7 @@ export function DefaultsStep({
     }
     setSaving(true);
     setRefused(null);
-    saveProjectSettings(client, project.id, ({ defaults, ...rest }) =>
-      runtime === '' ? rest : { ...rest, defaults: { ...defaults, runtime } },
-    ).then(
+    saveDefaultRuntime(client, project.id, runtime).then(
       () => {
         onLoaded(runtime);
         onNext();

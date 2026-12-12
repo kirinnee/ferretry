@@ -3,6 +3,7 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import type { ReactElement } from 'react';
 import {
   type StreamSnapshot,
+  type TextCut,
   UNIT_MS,
   UNIT_SAMPLES,
   SPEAK_FRAME_BYTES,
@@ -82,12 +83,18 @@ function rig() {
     },
     stop: () => undefined,
   };
+  /** Where the device's own voice says the person cut it off (it speaks the words itself, so it tells them in words). */
+  const cutListeners = new Set<(cut: TextCut) => void>();
   const device: SpeakerPort = {
     supported: true,
     voices: () => [],
     unlock: () => undefined,
     speak: () => undefined,
     stop: () => undefined,
+    onCut: listener => {
+      cutListeners.add(listener);
+      return () => void cutListeners.delete(listener);
+    },
   };
   /** This phone's own voice for the live lines (V1): what it was handed, and what stopped it. */
   const said: string[] = [];
@@ -104,6 +111,10 @@ function rig() {
     },
   };
   return {
+    cut: (cut: TextCut) => {
+      for (const listener of [...cutListeners]) listener(cut);
+    },
+    cutListeners: () => cutListeners.size,
     sent,
     starts,
     micIsMuted: () => micMuted,
@@ -251,6 +262,23 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(said(r).sentence).toContain('Stopped');
   });
 
+  test("V4: the person stopping the device's own voice tells the machine, in words, where they were cut off; closing the panel stops listening", async () => {
+    const r = rig();
+    await begin(r);
+    expect(r.cutListeners()).toBe(1);
+    const stopsBefore = r.stops();
+    await interact(() => r.cut({ heard: 'First sentence.', notHeard: 'Second one.' }));
+    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { heard: 'First sentence.', notHeard: 'Second one.' } });
+    // The machine's player was stopped too: nothing of the machine's sound plays on.
+    expect(r.stops()).toBeGreaterThan(stopsBefore);
+    const frames = r.lineFrames().length;
+    await mounted?.unmount();
+    mounted = null;
+    expect(r.cutListeners()).toBe(0);
+    r.cut({ heard: '', notHeard: 'Too late.' });
+    expect(r.lineFrames()).toHaveLength(frames);
+  });
+
   test("a machine without the reply voice is sent no live line: this phone's own voice says it, and with no voice at all the end-of-turn reading keeps it", async () => {
     const r = rig();
     mounted = await mount(tree(r));
@@ -349,15 +377,15 @@ describe('V4: voice mode speaks while the ferret works', () => {
       expect(said(r).voice).toBe('device');
     });
 
-    test('the microphone is muted (zero samples) while the phone voice says a line', async () => {
+    test("the microphone is not muted under the phone's voice (it is local only, V3); only the person's Mute mutes", async () => {
       const r = rig();
       await onPhone(r);
       await talk(r, QUIET, 3);
       await interact(
         () => void r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Working.', kind: 'first' }, () => undefined),
       );
-      expect(said(r).state).toBe('muted');
-      expect(r.micIsMuted()).toBe(true);
+      expect(said(r).state).not.toBe('muted');
+      expect(r.micIsMuted()).toBe(false);
     });
 
     test('Mute reply voice stops a phone line that is being said and refuses the next one', async () => {

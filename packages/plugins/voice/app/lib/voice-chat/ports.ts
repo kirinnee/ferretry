@@ -6,6 +6,7 @@
  * Slice 1 (Read aloud) defines the speaker. The listening ports of the Live loop (`TakePort`,
  * `SendPort`, …) join this file in their own slices.
  */
+import type { TextCut } from '../../../contract/index.ts';
 
 /** One voice the device can speak with. `local` is the browser's own `localService`: it stays on the device. */
 export interface SpeakerVoice {
@@ -67,4 +68,10 @@ export interface SpeakerPort {
    * setting changing, a reading replaced) is no one's choice, and the voice stops without a word to the ferret. Absent: automatic.
    */
   stop(reason?: StopReason): void;
+  /**
+   * A voice that says the words itself (the device's) reports where the person's ears were when THEY stopped it mid-reply
+   * (`stop('person')`), in words: what it had said and what it had not. Never told for any other stop, nor when every word was
+   * said. A voice whose sound is made elsewhere (the machine's) has none: its position is counted in sound.
+   */
+  onCut?(listener: (cut: TextCut) => void): () => void;
 }

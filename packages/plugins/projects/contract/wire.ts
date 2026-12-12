@@ -172,3 +172,10 @@ export const ProjectRefusalSchema = z.strictObject({
   project: ProjectRefSchema.optional(),
 });
 export type ProjectRefusal = z.infer<typeof ProjectRefusalSchema>;
+
+/**
+ * `PATCH /v1/projects/:id` (B5-19 S11): a project's name, and only that. The id, the board and the history stay; the folder
+ * is never moved by a rename. Trimmed and never blank, as a name is at registration.
+ */
+export const RenameProjectRequestSchema = z.strictObject({ name: z.string().trim().min(1) });
+export type RenameProjectRequest = z.infer<typeof RenameProjectRequestSchema>;

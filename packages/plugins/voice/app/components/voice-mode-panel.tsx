@@ -31,16 +31,20 @@
  * the piece that is playing, and a progress line that a newer one outdates while it still waits is dropped. The reading at the
  * end of the turn then says only what was not already said. When the reply voice is this phone's own (or the machine has none),
  * the same lines are said by the device's `speechSynthesis` instead ({@link createDeviceLiveLines}), one at a time, with the same
- * queue rule; the microphone is muted for as long as one is being said.
+ * queue rule; the microphone is local only for as long as one is being said (below).
  *
  * BARGE-IN. The microphone stays open while the MACHINE's voice speaks (echo cancellation is on in the browser's own
  * capture). Talking over it, for `BARGE_IN_MS` (300 ms), stops the sound at once and tells the machine to drop the rest; the
  * machine hears the same words and sends them after the pause as usual, so the person just carries on talking.
  *
- * THE MICROPHONE IS MUTED WHILE THE DEVICE'S OWN VOICE READS. A speech-synthesis voice is not part of the page's audio
+ * THE MICROPHONE IS LOCAL ONLY WHILE THE DEVICE'S OWN VOICE READS (V3). A speech-synthesis voice is not part of the page's audio
  * graph, so nothing proves the browser can take it out of the microphone, and an open microphone under it would send the
- * reply back as the person's own words. Muted is zero samples on the wire (the stream's contract), not a flag the machine
- * is trusted to honour.
+ * reply back as the person's own words. So the page listens and the machine is sent ZERO samples (the stream's contract, not a
+ * flag the machine is trusted to honour) until the page's own detector hears 300 ms of speech and fires: the voice is
+ * cancelled in that unit, the last 600 ms kept on the device goes up in order, then live audio. A per-stream ECHO CHECK
+ * (`createPhoneBargeIn`) listens to the first 2 s of the phone's voice first; if that would already have fired, talking over it
+ * stays off for the stream and "Mute reply voice" stops the reading at once instead (and counts as a cut). The waveform keeps
+ * moving; the person's Mute still means zero samples and no barge-in.
  */
 import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
@@ -64,7 +68,7 @@ import {
   type ReplyPlayer,
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
-import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
+import { createBargeInDetector, createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
@@ -320,8 +324,12 @@ function VoiceModeSession({
   // "Mute reply voice": nothing is spoken by anyone (the reply text still arrives in the chat), and a reading under way stops.
   const replyMutedNow = useRef(replyMuted);
   replyMutedNow.current = replyMuted;
+  /** Stops this device's own voice at once for the person (set by the open stream's effect). `talked`: they talked over it. */
+  const cutPhone = useRef<((talked: boolean) => void) | null>(null);
   useEffect(() => {
     if (!replyMuted) return undefined;
+    // Mute reply voice while the phone is speaking is a cut like talking over it, but nothing the microphone heard is sent.
+    if (live.current.deviceVoice) cutPhone.current?.(false);
     reader.setSilent(true);
     store.live(ferretId)?.quiet();
     return () => reader.setSilent(false);
@@ -332,12 +340,15 @@ function VoiceModeSession({
   const [machineVoice, setMachineVoice] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
   // A paused microphone is muted the way the person's Mute is: zero samples on the wire, the stream open, the machine told.
-  /** This device's own voice is saying a line the ferret finished while it works (V1): the microphone is off for that long. */
+  /** This device's own voice is saying a line the ferret finished while it works (V1). */
   const [deviceLines, setDeviceLines] = useState(false);
+  /** The phone's own voice is speaking: the microphone is heard by this page only (zeros go upstream) until talking over it fires (V3). */
   const deviceVoice = (reading && !machineVoice) || deviceLines;
-  const muted = userMuted || micPaused || deviceVoice;
-  const live = useRef({ reading, machineVoice });
-  live.current = { reading, machineVoice };
+  const muted = userMuted || micPaused;
+  /** The echo check of this stream: barge-in over the phone's voice is on only once it has passed. */
+  const [echo, setEcho] = useState<'checking' | 'passed' | 'failed'>('checking');
+  const live = useRef({ reading, machineVoice, deviceVoice });
+  live.current = { reading, machineVoice, deviceVoice };
   /** Who is making the machine's voice heard: the reading of a whole reply, and the lines said while the ferret works. */
   const voices = useRef({ reading: false, lines: false });
 
@@ -457,6 +468,12 @@ function VoiceModeSession({
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
     const detector = createBargeInDetector();
+    // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
+    setEcho('checking');
+    const phoneBarge = createPhoneBargeIn(result => {
+      setEcho(result.verdict);
+      console.info('[voice-mode] echo check', result.verdict, { units: result.units, loudUnits: result.loudUnits });
+    });
     // The reading and the live lines say through one stream view, so a stop both make together is one hush.
     const stream = shareStream(() => handle.current ?? undefined);
     // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
@@ -590,21 +607,40 @@ function VoiceModeSession({
       },
       {
         ...(player === undefined ? {} : { player }),
-        // Talking over the machine's voice stops it; the device's own voice is never talked over (the microphone is muted).
-        onMicUnit: samples => {
-          // The waveform in the composer: the level of what this unit carries (a muted unit is zeros, so it draws flat).
-          store.setLevel(ferretId, displayLevel(unitRms(samples)));
+        // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
+        // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
+        onMicUnit: (samples, local) => {
+          const heard = local ?? samples;
+          // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
+          store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
-          if (!detector.push(samples, live.current.machineVoice)) return;
-          reader.stop('person');
-          lines?.hush();
-          setInterrupted(true);
+          if (detector.push(samples, live.current.machineVoice)) {
+            reader.stop('person');
+            lines?.hush();
+            setInterrupted(true);
+          }
+          if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
     );
     handle.current = opened;
     setStream(opened);
+    // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
+    // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
+    cutPhone.current = talked => {
+      reader.stop('person');
+      // A tap on Mute reply voice quiets the lines itself (told as hushed, never read again): only talking over them hushes here.
+      if (!talked) return;
+      deviceLive.hush();
+      opened.release();
+      setInterrupted(true);
+    };
+    // The device's own voice made the sound, so only the device knows where the person cut it off: it says, in words, and the
+    // machine tells the ferret as it does for its own voice.
+    const unlistenCut = reader.onCut(cut => opened.interrupt(cut));
     return () => {
+      unlistenCut();
+      cutPhone.current = null;
       disposed = true;
       handle.current = null;
       micRef.current = null;
@@ -652,6 +688,9 @@ function VoiceModeSession({
     handle.current?.setMuted(muted);
   }, [muted]);
 
+  // Under the phone's own voice the microphone is heard here only; zeros go upstream until talking over it fires.
+  useEffect(() => stream?.setLocalOnly(deviceVoice), [stream, deviceVoice]);
+
   const working = turn?.live === true && turn.state === 'working' && !muted;
   const shown: StreamState = muted ? 'muted' : state;
   const speaking = reading || machineVoice || deviceLines;
@@ -663,9 +702,9 @@ function VoiceModeSession({
           ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
           : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.'))
       : speaking
-        ? machineVoice
+        ? machineVoice || echo === 'passed'
           ? 'Speaking. Talk any time to interrupt.'
-          : 'Reading the reply. Your microphone is off until it is done.'
+          : 'Reading the reply. Tap Mute reply voice to stop it.'
         : interrupted
           ? 'Stopped. Go ahead, I am listening.'
           : working && (state === 'listening' || state === 'hearing')
@@ -677,7 +716,7 @@ function VoiceModeSession({
       : '';
   const sentence = `${status}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${playerNote}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
-  const shownState: StreamState = deviceVoice ? 'muted' : working ? 'working' : shown;
+  const shownState: StreamState = working ? 'working' : shown;
 
   // The Talk button shows this; it is the whole of what voice mode draws.
   useEffect(() => {

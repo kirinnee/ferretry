@@ -247,8 +247,17 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   (`[heard …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
   (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
-  heard and keeps the newer place. Declared gap: the phone's own voice (no machine stream) reports no position, so it tells the
-  ferret nothing; and a reply the person talked over softly enough that barge-in never fired is not noted either.
+  heard and keeps the newer place. **The phone's own voice tells it too (V4).** The machine made no sound to count, so the
+  device (`createSpeechSynthesisSpeaker`) follows its own reading: each piece that finished, and, inside the piece being said,
+  the word the engine last reported (`onboundary`; an engine that never reports one gives a **sentence-exact** cut: the sentence
+  in progress counts as not heard, so the ferret says it again). When the PERSON stops that reading (the tap, "stop": never a
+  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 13 and first 31 words, trimmed to fit one
+  frame (`speechCutOfWords`). On the machine's stream the hush frame carries that text form of the cut instead of samples and
+  `said.ts` builds the same note from it, sent exactly as above. On the phone's own engine (no stream) the app puts the same
+  note (`noteText`) in front of the person's next `(voice)` message itself, and a refused send gives it back. Declared gaps:
+  on the phone's own engine a cut with nothing spoken after it is not sent on its own (the next message carries it); a reply the
+  person talked over softly enough that barge-in never fired is not noted either; and a reading the phone voice says as live
+  lines (V1) reports its position when that slice adopts `speechCutOfWords`.
 - **Speaking while the ferret works (V4).** A `<voice>` line the ferret finishes mid-turn is handed to the machine's voice at
   once, behind the piece that is playing, and never waits for the turn to end (`useLiveVoiceLines` reads the closed lines of
   the rows; `createLiveLines` is the machine voice). Progress lines can arrive faster than they are spoken, so a waiting line is dropped only when it is **known to be progress**: the ferret used a
@@ -268,8 +277,21 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   untouched. The same speech at a tenth of the volume (a faint echo) does not fire.
 - **Declared gaps.** Echo is the risk: with the reply on speakers, whether the browser's echo cancellation leaves the
   reply under the bar can only be proved on the owner's laptop and phone (a headless browser has no echo); the two numbers to
-  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply. The device's own voice
-  is not talked over (see above).
+  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply.
+- **Talking over the phone's own voice (V3).** The browser gives the page no handle on `speechSynthesis` to cancel from the
+  microphone, so nothing proves what the microphone hears under it is not that voice. The microphone is therefore **local only**
+  while the phone speaks: the page's detector hears the real sound, the machine is sent **zero samples** (the same silence a
+  Mute makes, so nothing echoed can become a message), and the waveform keeps moving. The last 600 ms of real sound (15 units, in
+  memory only, never stored) is kept. When 300 ms of speech is heard, `speechSynthesis.cancel()` runs in that unit, the kept
+  600 ms goes upstream in order, then live audio. **Echo check, per stream:** the first 2 s of the phone's voice are listened to
+  with the same detector; if it would already have fired, talking over the phone's voice stays **off for that stream** (fails
+  closed) and **Mute reply voice** stops the reading at once (nothing the microphone heard is sent). Until the check has passed
+  nothing fires, so the first 2 s of the phone's voice cannot be talked over. The person's Mute still means zero samples and no
+  barge-in. The check's result is logged as counts only (`[voice-mode] echo check passed|failed {units, loudUnits}` in the
+  browser console), never audio or words, so one try on a phone says which way it went. Declared gaps: a person who talks over
+  the voice inside the first 2 s fails the check for the stream; the first block of a gated unit may be captured a render
+  before the gate lands (the voice has not begun sounding then). The cut is told to the ferret by V4's own path: the reader's
+  `stop('person')` (talking over it, or a tap on Mute reply voice) says what was and was not heard through `onCut`.
 
 ### Setting voice mode up in New machine setup (the machine's Voice step)
 

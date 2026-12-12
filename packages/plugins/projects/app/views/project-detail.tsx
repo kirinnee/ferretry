@@ -13,17 +13,23 @@ import {
 } from 'lucide-react';
 import { createElement, type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  isProjectsConnectAccount,
   isProjectsInsights,
   type ProjectInfo,
   ProjectInfoSchema,
+  PROJECTS_CONNECT_ACCOUNT_HOOK,
   PROJECTS_INSIGHTS_HOOK,
 } from '../../contract/index.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import { reasonOf } from '../lib/client.ts';
 import { activeProjectFerrets, type FerretRow, projectFerrets, readFerrets } from '../lib/ferrets.ts';
-import { ferretPath, projectLanesPath, projectsPath } from '../lib/paths.ts';
+import { ferretPath, projectLanesPath, projectPath, projectSettingsScreenPath, projectsPath } from '../lib/paths.ts';
 import { startFerretHref } from '../lib/start-href.ts';
 import { ProjectAccountLinks } from '../features/create-project/account-links.tsx';
+import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
+import { SetupBanner } from '../features/project-setup/setup-banner.tsx';
+import { needsSetup } from '../features/project-setup/settings-model.ts';
+import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
@@ -90,6 +96,13 @@ function ProjectDetailView({
   const boardOffered = usePluginOffered(daemon, 'board');
   const provided = useAppHook(daemon, PROJECTS_INSIGHTS_HOOK);
   const insights = isProjectsInsights(provided) ? provided : undefined;
+  // The project's settings file: whether its setup was finished (the banner) and the runtime a start begins with. Read
+  // once; closing the steps reads it again, so the banner goes as soon as the setup is done.
+  const settings = useProjectSettings(client, project.id);
+  const [finishing, setFinishing] = useState(false);
+  const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
+  const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
+  const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
   // A saved link or a clone changes the project record, so the registry is read again and the list re-renders from the daemon's word.
   const onAccountsSaved = (): void => {
     void projectsStoreFor(client)
@@ -116,6 +129,14 @@ function ProjectDetailView({
           <button
             className="kt-btn kt-btn--sm"
             type="button"
+            data-project-settings-link={project.id}
+            onClick={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
+          >
+            Settings
+          </button>
+          <button
+            className="kt-btn kt-btn--sm"
+            type="button"
             data-project-lanes-link={project.id}
             onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
           >
@@ -128,7 +149,7 @@ function ProjectDetailView({
               data-project-start=""
               data-variant="primary"
               type="button"
-              onClick={() => onNavigate(startFerretHref(daemon, project.path))}
+              onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
             >
               Start a ferret here
             </button>
@@ -136,6 +157,30 @@ function ProjectDetailView({
           </div>
         </div>
       </div>
+
+      {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
+        <SetupBanner
+          name={project.name}
+          onOpenSteps={() => setFinishing(true)}
+          onOpenSettings={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
+        />
+      )}
+      {finishing && (
+        <CreateProjectFlow
+          client={client}
+          existing={project}
+          status={null}
+          onRegister={() => Promise.resolve(false)}
+          onClose={() => {
+            setFinishing(false);
+            settings.reload();
+          }}
+          daemon={daemon}
+          projectHref={id => projectPath(daemon, id)}
+          onNavigate={onNavigate}
+          {...(connectAccount === undefined ? {} : { connectAccount })}
+        />
+      )}
 
       <div className="grid gap-panel lg:grid-cols-[minmax(16rem,0.72fr)_minmax(0,1.5fr)]">
         <div className="grid content-start gap-panel">

@@ -108,6 +108,7 @@ const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
     supported: true,
     getState: () => IDLE,
     subscribe: () => () => undefined,
+    onCut: () => () => undefined,
   } as unknown as ReadAloudController;
   const store = createVoiceModeStore();
   const tree = (): ReactElement => (

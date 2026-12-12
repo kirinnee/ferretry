@@ -12,12 +12,15 @@
  * line that was dropped, or that the machine could not speak (the device reads it itself), is not counted, because
  * what the person heard of it is not known here. Pure, with no clock.
  */
-import type { SpeechCut } from '../../../contract/index.ts';
+import {
+  NOTE_HEARD_WORDS as HEARD_WORDS,
+  NOTE_UNHEARD_WORDS as UNHEARD_WORDS,
+  noteText,
+  type SampleCut,
+  type SpeechCut,
+} from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
 
-/** The note quotes this many of the last words heard, and this many of the first words not heard. */
-const HEARD_WORDS = 12;
-const UNHEARD_WORDS = 30;
 /** The most lines kept at once (a reply is one to a few lines): the oldest is forgotten past this. */
 const LINES_KEPT = 64;
 
@@ -55,7 +58,7 @@ export interface Said {
   made(id: number, samples: number): void;
   /** The line is not counted (taken back, or the machine could not speak it): what was heard of it is not known. */
   skip(id: number): void;
-  /** The person cut the reply off here. Returns whether a note is now waiting. Forgets the lines. */
+  /** The person cut the reply off here (in samples of the machine's sound, or in the words the device said). Returns whether a note is now waiting. Forgets the lines. */
   cut(at: SpeechCut): boolean;
   /** The lines are forgotten (the reply was replaced, or the person's next message answered it). */
   clear(): void;
@@ -75,17 +78,6 @@ export interface Said {
 }
 
 const wordsOf = (text: string): string[] => text.split(/\s+/u).filter(word => word.length > 0);
-const quoted = (words: readonly string[]): string => words.join(' ').replaceAll('"', "'");
-
-/** The note's own text: the shape `instructions/voice.md` teaches. */
-export function noteText(heard: readonly string[], unheard: readonly string[]): string {
-  const tail = heard.slice(-HEARD_WORDS);
-  const head = unheard.slice(0, UNHEARD_WORDS);
-  const before = heard.length > HEARD_WORDS ? '… ' : '';
-  const after = unheard.length > UNHEARD_WORDS ? ' …' : '';
-  const said = tail.length === 0 ? 'nothing' : `"${before}${quoted(tail)}"`;
-  return `[heard up to: ${said}; not heard: "${quoted(head)}${after}"]`;
-}
 
 /**
  * Walks the lines in order, spending the heard sound: every line before the cut whole, the cut line up to its samples,
@@ -94,7 +86,7 @@ export function noteText(heard: readonly string[], unheard: readonly string[]): 
  */
 export function splitHeard(
   lines: Iterable<readonly [number, Pick<Line, 'pieces' | 'made'>]>,
-  at: SpeechCut,
+  at: SampleCut,
 ): { readonly heard: string[]; readonly unheard: string[] } {
   const heard: string[] = [];
   const unheard: string[] = [];
@@ -148,7 +140,9 @@ export function createSaid(): Said {
       lines.delete(id);
     },
     cut(at) {
-      const { heard, unheard } = splitHeard(lines, at);
+      // The device's own voice says its position in words (the machine never made that sound); the machine's is counted in samples.
+      const { heard, unheard } =
+        'samples' in at ? splitHeard(lines, at) : { heard: wordsOf(at.heard), unheard: wordsOf(at.notHeard) };
       lines.clear();
       if (unheard.length === 0) return false;
       cuts += 1;

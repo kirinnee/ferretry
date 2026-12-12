@@ -13,7 +13,14 @@ import {
   type EnqueueSendResult,
 } from '@ferretry/plugin-conversation/contract';
 import { useAppHook, useViewPlace } from '@ferretry/app';
-import { ENTRY_RENEW_MS, type VoiceEntryRequest } from '../../../contract/index.ts';
+import {
+  ENTRY_RENEW_MS,
+  NOTE_HEARD_WORDS,
+  NOTE_UNHEARD_WORDS,
+  noteText,
+  type TextCut,
+  type VoiceEntryRequest,
+} from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 
 const SPOKEN_PREFIX = '(voice) ';
@@ -21,6 +28,35 @@ const ENTRY_ROUTE = 'POST /v1/voice/entry';
 
 /** The sentence when Conversation does not offer the outbox (not installed on this machine, or not loaded yet). */
 const NO_OUTBOX = 'Voice mode needs Conversation on this machine to send what you say.';
+
+/** Where a cut-off reply was left, waiting to go in front of the person's next words. */
+export interface HeardNote {
+  readonly heard: readonly string[];
+  readonly notHeard: readonly string[];
+  /** The note as the ferret reads it (`noteText`). */
+  readonly text: string;
+}
+
+/**
+ * The note for a cut at (`heard`, `notHeard`), joined with one that was still waiting (a second cut before the person spoke
+ * again): what was not heard adds up, and the newer place wins when there is one. The machine does the same on its engine.
+ */
+export function joinNote(
+  before: HeardNote | undefined,
+  heard: readonly string[],
+  notHeard: readonly string[],
+): HeardNote {
+  const allHeard = heard.length > 0 || before === undefined ? heard : before.heard;
+  const allNotHeard = [...(before?.notHeard ?? []), ...notHeard].slice(0, NOTE_UNHEARD_WORDS + 1);
+  const kept = allHeard.slice(-(NOTE_HEARD_WORDS + 1));
+  return { heard: kept, notHeard: allNotHeard, text: noteText(kept, allNotHeard) };
+}
+
+/** The words of a text cut. */
+export const wordsOfCut = (cut: TextCut): { readonly heard: string[]; readonly notHeard: string[] } => ({
+  heard: cut.heard.split(/\s+/u).filter(word => word.length > 0),
+  notHeard: cut.notHeard.split(/\s+/u).filter(word => word.length > 0),
+});
 
 /** One id for this voice loop, so no two loops (or devices) ever share a send id. */
 export const newSessionKey = (): string => `phone-${globalThis.crypto.randomUUID()}`;
@@ -53,10 +89,12 @@ export async function sendSpoken(
   ferretId: string,
   text: string,
   sendId: string,
+  /** Where the person cut the reply off (`noteText`): goes in front of their words, as the machine's own send puts it. */
+  note?: string,
 ): Promise<PhoneSendResult> {
   if (enqueue === undefined) return { ok: false, sentence: NO_OUTBOX };
   try {
-    const result = await enqueue(ferretId, `${SPOKEN_PREFIX}${text}`, sendId);
+    const result = await enqueue(ferretId, `${note === undefined ? '' : `${note} `}${SPOKEN_PREFIX}${text}`, sendId);
     return 'queued' in result ? { ok: true } : { ok: false, sentence: result.refused };
   } catch {
     return { ok: false, sentence: 'This device could not keep that message.' };

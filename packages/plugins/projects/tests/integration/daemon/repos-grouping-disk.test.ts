@@ -101,9 +101,21 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
     const found = await scanRepos(w.project, w.deps);
     expect(found.truncated).toBe(false);
     expect(found.repos).toEqual([
-      { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github', checkouts: 3 },
+      {
+        path: 'durian',
+        remote: 'https://github.com/ProtoDurian/app',
+        provider: 'github',
+        via: 'github-durian',
+        checkouts: 3,
+      },
       { path: 'misc/tool', remote: 'https://work-git/team/tool' },
-      { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 2 },
+      {
+        path: 'zinc',
+        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        provider: 'github',
+        via: 'github-atomi',
+        checkouts: 2,
+      },
     ]);
     expect(found.checkoutPaths).toHaveLength(6);
     const asked = (await Bun.file(w.log).text()).trim().split('\n').sort();

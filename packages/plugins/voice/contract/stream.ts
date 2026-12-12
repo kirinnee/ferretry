@@ -623,11 +623,67 @@ export function decodeSpeakFrame(text: string): SpeakFrame {
  * every line before it had played whole. The device is the only one that knows, so it says; the machine, which knows each
  * line's words and how long each piece of it is, turns that into the words heard. Numbers only, never audio, never words.
  */
-export const SpeechCutSchema = z.strictObject({
+export const SampleCutSchema = z.strictObject({
   id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
   samples: z.number().int().nonnegative(),
 });
+export type SampleCut = z.infer<typeof SampleCutSchema>;
+
+/** The note quotes this many of the last words heard, and this many of the first words not heard (one more of each is sent, so the note can say there was more). */
+export const NOTE_HEARD_WORDS = 12;
+export const NOTE_UNHEARD_WORDS = 30;
+
+/**
+ * THE SAME POSITION IN WORDS (V4), for a reply the DEVICE spoke in its own voice: the machine never made that sound, so it
+ * cannot count samples; the device knows which words it said before the cut and says them. `heard` is the last words said,
+ * `notHeard` the first words that were not. Words only, capped to the wire frame by {@link speechCutOfWords}.
+ */
+export const TextCutSchema = z.strictObject({
+  heard: z.string().max(SPEAK_FRAME_BYTES),
+  notHeard: z.string().max(SPEAK_FRAME_BYTES),
+});
+export type TextCut = z.infer<typeof TextCutSchema>;
+
+/** Where the person's ears were: in samples of the machine's own sound, or in the words the device itself said. */
+export const SpeechCutSchema = z.union([SampleCutSchema, TextCutSchema]);
 export type SpeechCut = z.infer<typeof SpeechCutSchema>;
+
+const quoted = (words: readonly string[]): string => words.join(' ').replaceAll('"', "'");
+
+/**
+ * The note that tells the ferret where its reply was cut off: the shape `instructions/voice.md` teaches. The machine builds it
+ * from either kind of cut, and a device that sends the person's words itself (the phone's own engine) builds the same note.
+ */
+export function noteText(heard: readonly string[], unheard: readonly string[]): string {
+  const tail = heard.slice(-NOTE_HEARD_WORDS);
+  const head = unheard.slice(0, NOTE_UNHEARD_WORDS);
+  const before = heard.length > NOTE_HEARD_WORDS ? '… ' : '';
+  const after = unheard.length > NOTE_UNHEARD_WORDS ? ' …' : '';
+  const said = tail.length === 0 ? 'nothing' : `"${before}${quoted(tail)}"`;
+  return `[heard up to: ${said}; not heard: "${quoted(head)}${after}"]`;
+}
+
+/** The bytes the two quoted strings of a text cut may use inside a frame (the rest is the frame's own JSON). */
+const CUT_TEXT_BYTES = SPEAK_FRAME_BYTES - 80;
+/** One word is never longer than this, so a run of long words cannot leave a frame with nothing quotable. */
+const clipWord = (word: string): string => word.slice(0, 48);
+
+/**
+ * The text cut for the words said (`heard`, in order) and the words not said (`notHeard`): the newest words heard and the
+ * first words not heard, as many as the note quotes and as fit one frame (the far ends are dropped first). `undefined` when
+ * every word was said, because then the person was not cut off.
+ */
+export function speechCutOfWords(heard: readonly string[], notHeard: readonly string[]): TextCut | undefined {
+  if (notHeard.length === 0) return undefined;
+  let said = heard.slice(-(NOTE_HEARD_WORDS + 1)).map(clipWord);
+  let unsaid = notHeard.slice(0, NOTE_UNHEARD_WORDS + 1).map(clipWord);
+  const size = (): number => byteLength(JSON.stringify(said.join(' '))) + byteLength(JSON.stringify(unsaid.join(' ')));
+  while (size() > CUT_TEXT_BYTES && (said.length > 0 || unsaid.length > 1)) {
+    if (unsaid.length > 1 && unsaid.length >= said.length) unsaid = unsaid.slice(0, -1);
+    else if (said.length > 0) said = said.slice(1);
+  }
+  return { heard: said.join(' '), notHeard: unsaid.join(' ') };
+}
 
 /**
  * BARGE-IN (unit 7): the person talked over the reply. The browser stops its own sound at once, and this tells the machine
@@ -643,7 +699,9 @@ export type HushFrame = z.infer<typeof HushFrameSchema>;
 
 export function encodeHushFrame(cut?: SpeechCut): string {
   const json = JSON.stringify(HushFrameSchema.parse(cut === undefined ? { t: 'hush' } : { t: 'hush', cut }));
-  return json + ' '.repeat(SPEAK_FRAME_BYTES - byteLength(json));
+  const used = byteLength(json);
+  if (used > SPEAK_FRAME_BYTES) throw new StreamProtocolError('a hush frame does not fit its size');
+  return json + ' '.repeat(SPEAK_FRAME_BYTES - used);
 }
 
 /**

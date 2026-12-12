@@ -17,6 +17,10 @@ export const projectPath = (daemon: string, projectId: string): string => {
   return `${projectsPath(daemon)}/${encodeURIComponent(value)}`;
 };
 
+/** A project's Settings screen (B5-19 S11): the setup wizard's answers, changeable later. */
+export const projectSettingsScreenPath = (daemon: string, projectId: string): string =>
+  `${projectPath(daemon, projectId)}/settings`;
+
 /**
  * A ferret's page, for the "Open" a project's ferret list offers. The Ferrets screen is that plugin's to name; this is
  * the one address Projects needs from it: its chat (`/d/<daemon>/ferrets/<id>/chat`). `/ferrets/<id>` alone is no

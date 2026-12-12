@@ -219,3 +219,16 @@ export const saveProjectSettings = async (
   );
   return result.outcome === 'pending' ? 'held' : 'applied';
 };
+
+/**
+ * Names the runtime a ferret started from this project begins with, or (`''`) takes the name away so the machine's default
+ * applies. One write. The wizard's Defaults step and the Settings screen both save through this.
+ */
+export const saveDefaultRuntime = async (
+  client: ProjectsClient,
+  projectId: string,
+  runtime: string,
+): Promise<SettingsWrite> =>
+  await saveProjectSettings(client, projectId, ({ defaults, ...rest }) =>
+    runtime === '' ? rest : { ...rest, defaults: { ...defaults, runtime } },
+  );

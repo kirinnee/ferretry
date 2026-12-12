@@ -192,6 +192,30 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
+  it('opens the setup steps at Repos once a discovery is confirmed (B5-19 S11), and not for a folder already held', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      {
+        [LIST]: [PROJECT],
+        [FERRETS]: [ferret('f-1', '/home/k/scratch')],
+        [REGISTER]: ANSWERED,
+        'POST /v1/projects/:id/repos/scan': new Error('not scripted for this test'),
+      },
+      calls,
+    );
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-discovery] button') !== null, 'the confirm button');
+    expect(mounted.container.querySelector('[data-create-project]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-discovery] button'), 'the confirm button'));
+    await settled(mounted, c => c.querySelector('[data-create-project="repos"]') !== null, 'the steps at Repos');
+    // The project already exists: the steps joined at Repos, never at Where, and no second registration was sent.
+    expect(mounted.container.querySelector('[data-create-project="where"]')).toBeNull();
+    expect(calls.filter(call => call.route === REGISTER)).toHaveLength(1);
+    await press(must(mounted.container.querySelector('[data-create-close]'), 'Close'));
+    expect(mounted.container.querySelector('[data-create-project]')).toBeNull();
+    await mounted.unmount();
+  });
+
   it('reports that a folder was already registered rather than claiming it created one', async () => {
     const client = scripted({
       [LIST]: [ANSWERED],

@@ -26,12 +26,14 @@ import {
   type ProjectReposAnswer,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
+  RenameProjectRequestSchema,
 } from '../../contract/index.ts';
 import type { ProjectsClient } from './client.ts';
 
 export const LIST_ROUTE = 'GET /v1/projects';
 export const REGISTER_ROUTE = 'POST /v1/projects';
 export const REMOVE_ROUTE = 'DELETE /v1/projects/:id';
+export const RENAME_ROUTE = 'PATCH /v1/projects/:id';
 export const JOB_ROUTE = 'GET /v1/projects/jobs/:id';
 export const SCAN_ROUTE = 'POST /v1/projects/:id/repos/scan';
 
@@ -178,6 +180,12 @@ export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
 /** Forgets one project (the folder is left alone) and answers the record removed. */
 export const removeProject = async (client: ProjectsClient, id: string): Promise<ProjectInfo> =>
   ProjectInfoSchema.parse(await client.call(REMOVE_ROUTE, { params: { id } }));
+
+/** Renames one project (B5-19 S11) and answers the record the daemon now holds. Only the name moves: the id stays. */
+export const renameProject = async (client: ProjectsClient, id: string, name: string): Promise<ProjectInfo> =>
+  ProjectInfoSchema.parse(
+    await client.call(RENAME_ROUTE, { params: { id }, body: RenameProjectRequestSchema.parse({ name }) }),
+  );
 
 /**
  * Whether the daemon's answer is a folder it had already registered, decided by record `id` against the rows already

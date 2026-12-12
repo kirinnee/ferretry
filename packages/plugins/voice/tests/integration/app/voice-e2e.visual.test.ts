@@ -37,6 +37,7 @@ import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import {
   type DropFrame,
   type HushFrame,
+  type SampleCut,
   type SpeakFrame,
   VOICE_ENTRY_MESSAGE,
   decodeLineFrame,
@@ -542,7 +543,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
 
       const hushes = lineFrames.filter(item => item.frame.t === 'hush');
       expect(hushes).toHaveLength(1);
-      const cut = (hushes[0]?.frame as HushFrame | undefined)?.cut;
+      const cut = (hushes[0]?.frame as HushFrame | undefined)?.cut as SampleCut | undefined;
       expect(cut?.id).toBe(long2Id);
       const samples = cut?.samples ?? Number.NaN;
       // Where the person's ears were agrees with the wall clock: the player's own answer, taken when it was stopped.
