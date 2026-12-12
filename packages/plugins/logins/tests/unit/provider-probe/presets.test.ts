@@ -138,8 +138,8 @@ describe('ProviderPresetService', () => {
     const actual = ProviderPresetCatalogSchema.parse(await service.catalog());
 
     // Assert
-    should(actual.presets[0]?.models).deepEqual(['glm-5.3', 'glm-5.3-flash']);
-    should(actual.presets[0]?.halves?.[0]?.models).deepEqual(['glm-5.3', 'glm-5.3-flash']);
+    should(actual.presets[0]?.models).deepEqual(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
+    should(actual.presets[0]?.halves?.[0]?.models).deepEqual(['glm-5.4', 'glm-5.3', 'glm-5.3-flash']);
     should(actual.presets[1]?.models).deepEqual(['my-model']);
   });
 });

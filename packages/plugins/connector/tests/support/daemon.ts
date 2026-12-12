@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * A REAL 5.0 daemon for the connector's end-to-end test: the production `fyd` (every real plugin, the real route spine,
@@ -163,12 +164,14 @@ export async function bootRealDaemon(
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
   };
   const log: string[] = [];
+  // Offline, and gone when this test process is (even if it is killed before its teardown).
+  const launch = testDaemon(FYD);
   /** Starts `fyd` on this home and waits until it is ready. */
   const start = async (): Promise<{ child: ReturnType<typeof Bun.spawn>; url: string; admin: string }> => {
     const spawned = Bun.spawn({
-      cmd: [process.execPath, FYD],
+      cmd: [...launch.cmd],
       cwd: ROOT,
-      env: { ...base, FY_PORT: '0' },
+      env: { ...base, ...launch.env, FY_PORT: '0' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

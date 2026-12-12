@@ -43,7 +43,7 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { CORE_IDS, type PluginId } from '../contract/ids.ts';
-import { beforeListen } from './before-listen.ts';
+import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
 import {
@@ -154,6 +154,7 @@ import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
 import { doctorReport } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
+import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
 import {
   allowDetachedSpawn,
@@ -365,6 +366,7 @@ export interface HostOptions {
   readonly worktrees?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
+  readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
   /** Called once, when the home has been decided and opened for this daemon: from here on the boot log may be written. */
@@ -1132,6 +1134,7 @@ async function bootLocked(
         adapters.processTable ?? NO_PROCESS_TABLE,
       ),
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
+      relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
       loop: {
         blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
@@ -1791,13 +1794,7 @@ async function bootLocked(
     stop: () => stopHost(),
   };
 
-  for (const [id, ctx] of bootContexts) {
-    const record = records.get(id);
-    const run = record?.half?.beforeListen;
-    if (record?.status !== 'serving' || run === undefined) continue;
-    phases.mark(`beforeListen:${id}`);
-    await beforeListen(() => run(ctx), id, clock, log);
-  }
+  await runBeforeListenHooks(bootContexts, records, name => phases.mark(name), clock, log); // overlapped, CORE-70b
 
   // 7. Listen: the local listener and every carrier.
   phases.mark('listen');

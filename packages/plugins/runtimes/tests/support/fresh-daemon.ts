@@ -9,6 +9,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
 const FAKE_CLAUDE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-claude-tui.sh');
@@ -118,29 +119,29 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
   const port = await claimPort();
   const url = `http://127.0.0.1:${port}`;
   let logs = '';
-  const child = Bun.spawn(
-    [daemonExecutable, '--preload', LOOPBACK_ONLY, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')],
-    {
-      cwd: ROOT,
-      env: {
-        PATH: `${bin}:/usr/bin:/bin`,
-        HOME: userHome,
-        FERRETRY_TEST: process.env.FERRETRY_TEST ?? '1',
-        FY_HOME: home,
-        FY_PORT: String(port),
-        FY_URL: url,
-        LANG: 'C.UTF-8',
-        ...(options.withoutClaude === true ? {} : { FY_CLAUDE_BIN: path.join(bin, 'claude') }),
-        FY_MODEL_CATALOG: 'off',
-        FY_LOCAL_MODELS: 'off',
-        FY_RELAY_DIRECTORY_ORIGIN: 'off',
-        FY_UPDATE_CHECK: 'off',
-        FYD_BACKGROUND_DELAY_SECONDS: '3600',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
+  // Offline, and gone when this test process is, even if it is killed before its teardown.
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [LOOPBACK_ONLY]);
+  const child = Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
+    cwd: ROOT,
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: userHome,
+      FERRETRY_TEST: process.env.FERRETRY_TEST ?? '1',
+      FY_HOME: home,
+      FY_PORT: String(port),
+      FY_URL: url,
+      LANG: 'C.UTF-8',
+      ...(options.withoutClaude === true ? {} : { FY_CLAUDE_BIN: path.join(bin, 'claude') }),
+      FY_MODEL_CATALOG: 'off',
+      FY_LOCAL_MODELS: 'off',
+      FY_RELAY_DIRECTORY_ORIGIN: 'off',
+      FY_UPDATE_CHECK: 'off',
+      FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      ...launch.env,
     },
-  );
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
     for await (const chunk of stream) {

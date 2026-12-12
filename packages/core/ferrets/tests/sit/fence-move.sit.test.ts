@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { WebCryptoSessionCrypto, toBase64Url } from '@ferretry/kernel/session';
 import { FerretRecordSchema } from '../../contract/ids.ts';
+import { testDaemon } from '../../../kernel/testing/test-daemon.ts';
 import { deviceClient } from '../support/daemon/device-client.ts';
 
 // Real daemon + governed paired device. Every path, identity and byte belongs to this synthetic 0700 box.
@@ -34,9 +35,11 @@ async function stop() {
 }
 
 async function boot() {
-  child = Bun.spawn([process.execPath, `${ROOT}/packages/core/kernel/host/fyd.ts`], {
+  // Offline, and gone when this test process is, even if it is killed before afterAll.
+  const launch = testDaemon(`${ROOT}/packages/core/kernel/host/fyd.ts`);
+  child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
-    env,
+    env: { ...env, ...launch.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
