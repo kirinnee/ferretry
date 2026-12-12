@@ -1,3 +1,4 @@
+import { namesCredential } from './words.ts';
 import { shannonEntropy } from './write-rule.ts';
 
 /**
@@ -9,12 +10,25 @@ import { shannonEntropy } from './write-rule.ts';
 export function unnamedSecretRanges(text: string): readonly { readonly start: number; readonly end: number }[] {
   const ranges: { start: number; end: number }[] = [];
   for (const match of text.matchAll(/[A-Za-z0-9+/_-]{32,}={0,2}/gu))
-    if (!isPathLike(match[0]) && !isCodeIdentifier(match[0]) && shannonEntropy(match[0]) >= 3.5)
+    if (
+      !isPathLike(match[0]) &&
+      !(isCodeIdentifier(match[0]) && !assignedToCredential(text, match.index)) &&
+      shannonEntropy(match[0]) >= 3.5
+    )
       ranges.push({ start: match.index, end: match.index + match[0].length });
   // A match leaves its whole input in `RegExp.input` (and `leftContext`) until another regex replaces it, and this text is
   // not masked yet (a file body next to the value it holds): a match of nothing against nothing resets those.
   /(?:)/u.exec('');
   return ranges;
+}
+
+/** The key a run is the value of (`DB_PASSWORD=`, `password = "`, `apiKey: '`, `cfg.secret := `), read from at most 64 characters before it. */
+const ASSIGNED_KEY = /([A-Za-z0-9_.-]+)["'`]?\s*(?::=|=>|[=:])\s*["'`]?$/u;
+
+/** A value assigned to a credential-named key is judged as a secret even when it reads as words: a passphrase is words. */
+function assignedToCredential(text: string, at: number): boolean {
+  const key = ASSIGNED_KEY.exec(text.slice(Math.max(0, at - 64), at))?.[1];
+  return key !== undefined && namesCredential(key.split('.').at(-1) ?? key);
 }
 
 /** Spelled-out acronyms that carry no vowel; any other all-caps token must look like a word. */

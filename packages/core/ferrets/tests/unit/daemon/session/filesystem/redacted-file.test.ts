@@ -495,3 +495,53 @@ describe('long code identifiers stay readable in the Files view (round 3)', () =
     });
   }
 });
+
+describe('a word passphrase assigned to a credential name stays masked (round 3 fix 1)', () => {
+  // Fake passphrases of 32+ characters that read as words: identifier-shaped, but the key says they are secrets.
+  const PASSPHRASES = [
+    'CorrectHorseBatteryStapleSunrise',
+    'correct_horse_battery_staple_sunrise',
+    'CORRECT_HORSE_BATTERY_STAPLE_SUNRISE',
+    'MySuperSecretPasswordForProduction',
+    'TroubadourElephantMarmaladeCanyon',
+    'quartz_jumbo_flask_vexing_nymph_dog',
+  ] as const;
+
+  const LINES: readonly (readonly [string, (value: string) => string])[] = [
+    ['an assignment with spaces', value => `password = "${value}"`],
+    ['password="…" without spaces', value => `password="${value}"`],
+    ['an upper-case .env key', value => `DB_PASSWORD=${value}`],
+    ['an exported .env key', value => `export SECRET_KEY=${value}`],
+    ['a YAML key', value => `password: ${value}`],
+    ['a quoted YAML key', value => `password: "${value}"`],
+    ['a JSON key', value => `{ "apiKey": "${value}" }`],
+    ['a Go struct field', value => `\tPassword: "${value}",`],
+    ['a dotted key', value => `cfg.secret := "${value}"`],
+  ];
+
+  for (const [shape, line] of LINES)
+    for (const value of PASSPHRASES)
+      it(`masks ${value.slice(0, 14)}… in ${shape}`, async () => {
+        await new FakeRedaction(new Map()).read(async scope => {
+          const text = await redactedFile(line(value), scope);
+          should(text.covered).be.true();
+          should(text.text.includes(value)).be.false();
+        });
+      });
+
+  // The same words under a name that is no credential's stay readable: only the key decides.
+  for (const line of [
+    'const x = CorrectHorseBatteryStapleSunrise(ctx)',
+    'MAX_CONCURRENT_STREAMS_PER_CONNECTION = 100',
+    'x := MAX_CONCURRENT_STREAMS_PER_CONNECTION',
+    'handler = useGetApiV1OrganizationsOrganizationIdMembersQuery()',
+    'client.PostApiVVersionBookingCompleteIdWithBody(',
+  ])
+    it(`keeps ${line.slice(0, 32)}… readable`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(line, scope);
+        should(text.covered).be.false();
+        should(text.text === line).be.true();
+      });
+    });
+});
