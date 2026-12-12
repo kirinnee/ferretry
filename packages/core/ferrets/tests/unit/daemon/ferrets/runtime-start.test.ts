@@ -14,6 +14,7 @@ import {
   ferretId,
   T0,
 } from '../../../../contract/testing/index.ts';
+import { startModelRefusal } from '../../../../daemon/lib/ferrets/model-refusal.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
@@ -122,7 +123,9 @@ function fixture(
     },
     ...(runtimeStart === undefined ? {} : { runtimeStart }),
     ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
-    ...(runtimeCatalog === undefined ? {} : { runtimeCatalog }),
+    ...(runtimeCatalog === undefined
+      ? {}
+      : { modelRefusal: startModelRefusal(runtimeCatalog, async answer => await answer) }),
     ...(after === undefined ? {} : { after }),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: NO_ASKS,

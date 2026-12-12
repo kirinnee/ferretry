@@ -64,6 +64,7 @@ import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
+import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
 import { stopUnconfirmedIn } from './lib/ferrets/restart-guards.ts';
@@ -664,12 +665,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }
         : await found.resolve(runtime, harness, mode);
     },
-    // What the runtime serves, so a start naming a model it does not serve is refused: Runtimes alone answers; with no
-    // provider (or none that reads a catalog) the runtime cannot say, and the start goes on as it was.
-    runtimeCatalog: async runtime => {
-      const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
-      return found === 'unavailable' ? undefined : await found.catalog?.(runtime);
-    },
+    // Whether the model a start names is one its runtime serves: Runtimes alone answers (its catalogue), bounded on the
+    // kernel clock like its other answers; with no provider the runtime cannot say, and the start goes on as it was.
+    modelRefusal: startModelRefusal(
+      async runtime => {
+        const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
+        return found === 'unavailable' ? undefined : await found.catalog?.(runtime);
+      },
+      deadlineOn((delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire)),
+    ),
     // The machine's default runtime, for a start that chose nothing: Runtimes alone answers; with no provider there is none.
     defaultRuntime: async () => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);

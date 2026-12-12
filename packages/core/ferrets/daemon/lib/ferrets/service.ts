@@ -95,8 +95,6 @@ import type {
   StartRequest,
 } from '../../../contract/index.ts';
 import type { CompactAt } from '../../../contract/view/compact-at.ts';
-import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
-import { served } from '../moves/served.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import type { NameAllocationErrorCode } from '../names/types.ts';
@@ -215,11 +213,8 @@ export interface FerretsPorts {
    * always binds it, and with no provider it answers a refusal, so a runtime-named start never launches signed out.
    */
   runtimeStart?(runtime: string, harness?: string, mode?: 'auto' | 'interactive'): Promise<RuntimeStartResolution>;
-  /**
-   * The models the runtime NAMED serves (Runtimes' `runtime.start`, `catalog`), or `undefined` when it cannot say. A start
-   * that names a model is refused when the runtime does not serve it. Unbound only in a unit fixture: such a start is then as it was.
-   */
-  runtimeCatalog?(runtime: string): Promise<RuntimeModelCatalog | undefined>;
+  /** Why a start naming this model on this runtime is refused (the runtime does not serve it), or `undefined`. Unbound in a unit fixture. */
+  modelRefusal?(runtime: string | undefined, model: string | undefined): Promise<string | undefined>;
   /**
    * The machine's default runtime, or `undefined` when it has none (Runtimes' `runtime.start`, `defaultRuntime`). A start
    * that names no runtime, login or harness starts on it. Unbound in a unit fixture: such a start is then as it was.
@@ -1148,8 +1143,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       launchMode(request.options?.mode),
     );
     if (!resolved.ok) return resolved;
-    const unservable = await this.unservableModel(runtimeName, request.options?.model);
-    if (unservable !== undefined) return unservable;
+    const unserved = await this.ports.modelRefusal?.(runtimeName, request.options?.model);
+    if (unserved !== undefined) return failed('unservable_model', unserved);
     request = withRuntimeModel(request, resolved.value?.model);
     const login = resolved.value?.login ?? request.login;
     const harnessKey = resolved.value?.harness ?? request.harness ?? defaultHarnessKey(this.ports.harnessKeys());
@@ -2853,31 +2848,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       }
     }
     return accountOf(answer, stored, reason => failed('refused', reason));
-  }
-
-  /**
-   * Refuses a start whose model the runtime NAMED does not serve: a model chosen for one provider must never be launched
-   * on another (`glm-5.3` on a MiniMax login). The rule is the one a move uses (`served`); a runtime that takes any typed id
-   * (`customIds`) refuses nothing. When the runtime cannot say what it serves (no catalog, none in time) the start goes on as
-   * it always did: unlike a move, a start has no live conversation to lose, so it does not fail closed.
-   */
-  private async unservableModel(
-    runtime: string | undefined,
-    model: string | undefined,
-  ): Promise<Result<never, StartFailure> | undefined> {
-    if (model === undefined || runtime === undefined || this.ports.runtimeCatalog === undefined) return undefined;
-    const catalog = await this.withinDeadline(
-      this.ports.runtimeCatalog(runtime).catch(() => undefined),
-      undefined,
-    );
-    if (catalog === undefined || catalog.catalog?.customIds === true || served(catalog, model) !== undefined)
-      return undefined;
-    return failed(
-      'unservable_model',
-      catalog.choices.length === 0
-        ? `runtime ${runtime} names no models of its own, so ${model} cannot be asked of it. Leave the model out to use its default.`
-        : `runtime ${runtime} does not serve ${model}. It serves: ${catalog.choices.map(entry => entry.value).join(', ')}. Pick one of those, or leave the model out to use its default.`,
-    );
   }
 
   /** The ferret's login's environment for its harness, minus the names a login may never set. Empty with no login. */
