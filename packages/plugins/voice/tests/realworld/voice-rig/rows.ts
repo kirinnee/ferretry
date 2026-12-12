@@ -64,18 +64,15 @@ export interface RunRows {
   };
   /** The steps inside rows 2 and 3, for the README's breakdown. */
   readonly steps: Readonly<Record<string, Value>>;
-  /** When (seconds into the run) the loop went to the phone's own engine, or the machine stream ended; undefined if neither. */
+  /** When (seconds into the run) the machine stream ended; undefined if it did not. */
   readonly handoffAtS: number | undefined;
 }
 
 const why = (reason: string): { why: string } => ({ why: reason });
 
-/** What happened to the stream: a handoff to the phone's engine, or the socket closing, as seconds after the first unit. */
+/** What happened to the stream: the socket closing (voice mode has no phone engine to hand over to), as seconds after the first unit. */
 function endOfMachineStream(capture: Capture): { at: number; how: string } | undefined {
   const t0 = capture.page.uplink[0]?.at;
-  const handoff = capture.page.store.find(entry => entry.engine === 'phone' || (entry.banner !== null && entry.active));
-  if (handoff !== undefined)
-    return { at: handoff.at, how: `handed to the phone's engine: ${handoff.banner ?? 'no banner'}` };
   const closed = capture.page.closed.find(entry => t0 === undefined || entry.at > t0);
   return closed === undefined
     ? undefined

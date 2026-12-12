@@ -6,7 +6,8 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
  * Talk on a machine with no speech: the sentence above the composer OFFERS the install (the same route Settings uses), shows
- * the machine's progress, and says when it is ready. It never installs by itself.
+ * the machine's progress, and — when speech is ready — STARTS VOICE MODE by itself (r11 D2: Talk started the install and
+ * "starts listening when it is ready"). Talk's own press starts the install; this notice never installs without a press.
  */
 
 let mounted: Mounted | null = null;
@@ -34,7 +35,8 @@ const rig = (answers: (route: string) => unknown) => {
       calls.push(route);
       return answers(route);
     },
-    socket: undefined,
+    // A stream that opens and says nothing: voice mode, once started, stays on.
+    socket: () => ({ send: () => undefined, close: () => undefined }),
   };
   const store = createVoiceModeStore();
   return { calls, client, store };
@@ -42,7 +44,14 @@ const rig = (answers: (route: string) => unknown) => {
 
 const show = async (r: ReturnType<typeof rig>, installing = false) => {
   mounted = await mount(
-    <VoiceModeSlot client={r.client as never} fallback={<i />} ferretId="f1" store={r.store} turn={undefined} />,
+    <VoiceModeSlot
+      client={r.client as never}
+      createMic={() => ({ start: async () => undefined, setMuted: () => undefined, stop: () => undefined })}
+      fallback={<i />}
+      ferretId="f1"
+      store={r.store}
+      turn={undefined}
+    />,
   );
   await interact(() =>
     r.store.end('f1', 'Voice mode needs speech installed on desk.', {
@@ -67,7 +76,7 @@ describe('the install offer above the composer', () => {
     expect(r.calls).toEqual([]);
   });
 
-  test('pressing it is ONE install call, then progress, then "Press Talk"', async () => {
+  test('pressing it is ONE install call, then progress, then voice mode STARTS BY ITSELF', async () => {
     let reads = 0;
     const r = rig(route => {
       if (route === 'POST /v1/voice/engine/install') return view({ state: 'installing', doneBytes: 100_000_000 });
@@ -85,8 +94,10 @@ describe('the install offer above the composer', () => {
     await settle(1_200);
     await settle(1_200);
     await settle(1_200);
-    expect(text()).toContain('Speech is ready on desk. Press Talk to start.');
+    // Ready: no one has to press Talk again. Voice mode is on, on the machine the offer named, and the notice is gone.
+    expect(r.store.get('f1')).toMatchObject({ active: true, machine: 'desk', notice: null });
     expect(mounted?.container.querySelector('[data-voice-install]')).toBeNull();
+    expect(mounted?.container.querySelector('[data-voice-mode-notice]')).toBeNull();
   });
 
   test('an install that is already going shows its progress at once', async () => {
