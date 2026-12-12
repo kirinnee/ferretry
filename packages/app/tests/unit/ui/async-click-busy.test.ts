@@ -13,6 +13,8 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/core/vault/app/features/input/input-card.tsx',
+  'packages/core/vault/app/features/secrets/secrets-card.tsx',
   'packages/plugins/accounts/app/features/accounts/account-detail.tsx',
   'packages/plugins/accounts/app/features/accounts/accounts-screen.tsx',
   'packages/plugins/accounts/app/features/accounts/always-use-line.tsx',
@@ -28,6 +30,13 @@ const MOVED: readonly string[] = [
   'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
+  'packages/plugins/runtimes/app/components/runtime-controls.tsx',
+  'packages/plugins/runtimes/app/features/fleet/runtimes/install-harness.tsx',
+  'packages/plugins/runtimes/app/features/fleet/setup/copy-settings.tsx',
+  'packages/plugins/runtimes/app/features/fleet/shell/disable-switch.tsx',
+  'packages/plugins/runtimes/app/features/import-kit/your-setup-page.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/import-step.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/tool-page.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',
 ];
 
