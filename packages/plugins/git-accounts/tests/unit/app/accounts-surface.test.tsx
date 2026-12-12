@@ -56,6 +56,40 @@ describe('the accounts list', () => {
       expect(root.textContent).toContain(`Create ${format.toUpperCase()} signing key`);
     });
 
+  it('spins the Create button while the key is being made, presses once, and stops on a refusal (B5-24)', async () => {
+    const script = scriptedGithub({ accounts: [{ ...hubot, scopes: ['admin:gpg_key'] }] });
+    const real = script.client.call.bind(script.client);
+    let fail: (reason: Error) => void = () => undefined;
+    let creates = 0;
+    (script.client as { call: unknown }).call = (route: string, init?: unknown) => {
+      if (route !== 'POST /v1/git-accounts/:id/keys') return (real as (r: string, i?: unknown) => unknown)(route, init);
+      creates += 1;
+      return new Promise((_resolve, reject) => {
+        fail = reject;
+      });
+    };
+    const mounted = await mount(<AccountsSurface client={script.client} pollDelay={() => 5} now={() => NOW} />);
+    mounts.push(mounted);
+    await settle();
+    const root = mounted.container;
+    const create = () => buttonNamed(root, 'Create SSH signing key');
+    expect(create().getAttribute('aria-busy')).toBeNull();
+    await interact(() => {
+      create().click();
+      create().click();
+    });
+    await settle();
+    expect(creates).toBe(1);
+    expect(create().getAttribute('aria-busy')).toBe('true');
+    expect(create().disabled).toBe(true);
+    expect(create().querySelector('.kt-btn__lead')).not.toBeNull();
+    await interact(() => fail(new Error('GitHub did not take the key.')));
+    await settle();
+    expect(create().getAttribute('aria-busy')).toBeNull();
+    expect(create().disabled).toBe(false);
+    expect(root.textContent).toContain('GitHub did not take the key.');
+  });
+
   it('requires a new GPG consent before allowing an SSH-only account to create a GPG key', async () => {
     const { root, calls } = await open({ accounts: [hubot] });
     await click(q(root, 'input[value="gpg"]'));
