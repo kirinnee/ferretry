@@ -14,8 +14,8 @@ import {
   type SignInSummary,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
-import { ArrowLeft, ChevronRight, Plus } from '../../shell.tsx';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, Plus } from '../../shell.tsx';
+import { type ReactNode, useId, useState } from 'react';
 import {
   accountsBySite,
   accountTitle,
@@ -29,9 +29,9 @@ import {
 import type { AccountsClient as InputClient } from './accounts-api.ts';
 import { handleFromLabel, parseDomains, passwordLengthProblem } from '../../lib/login-form.ts';
 import { SettingGroup } from '@ferretry/app';
-import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AccountDetail, type AccountTab } from './account-detail.tsx';
-import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField } from './accounts-parts.tsx';
+import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAction } from './accounts-parts.tsx';
 import { SiteDetail, type SiteTab } from './site-detail.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
 
@@ -296,16 +296,17 @@ function LookAlikeBanner({
           </SelectField>
           <p className="m-0 text-meta text-muted">The others' sites and 2FA keys move onto it, and they are removed.</p>
           <div className="flex flex-wrap gap-2">
-            <button
-              className="kt-btn min-h-[44px]"
+            <ActionButton
+              busyLabel="Merging…"
+              className="min-h-[44px]"
               data-accounts-merge-confirm=""
-              data-variant="primary"
               disabled={busy}
-              onClick={() => void merge()}
-              type="button"
+              icon={<Check aria-hidden="true" size={14} />}
+              onAction={merge}
+              variant="primary"
             >
               Merge into one
-            </button>
+            </ActionButton>
             <button className="kt-btn min-h-[44px]" onClick={() => setMerging(false)} type="button">
               Not now
             </button>
@@ -323,15 +324,15 @@ function LookAlikeBanner({
           >
             Merge
           </button>
-          <button
-            className="kt-btn min-h-[44px]"
+          <ActionButton
+            busyLabel="Saving…"
+            className="min-h-[44px]"
             data-accounts-apart=""
             disabled={busy}
-            onClick={() => void apart()}
-            type="button"
+            onAction={apart}
           >
             Keep apart
-          </button>
+          </ActionButton>
         </div>
       )}
     </section>
@@ -369,17 +370,7 @@ function AddAccountForm({
   const problem = passwordLengthProblem(password.length) ?? siteProblem;
   const ready = label.trim() !== '' && id.success && !taken && password.filled && problem === undefined;
 
-  if (!open)
-    return (
-      <div className="mt-2">
-        <button className="kt-btn min-h-[44px]" data-accounts-add-open="" onClick={() => setOpen(true)} type="button">
-          <Plus aria-hidden="true" size={14} /> Add an account
-        </button>
-      </div>
-    );
-
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (): Promise<void> => {
     if (!ready || !id.success || busy) return;
     const made = await ops.putAccount(id.data, {
       label: label.trim(),
@@ -392,13 +383,23 @@ function AddAccountForm({
     setOpen(false);
     onOpen({ kind: 'account', id: id.data, tab: 'details' });
   };
+  const saving = useSubmitAction(submit);
+
+  if (!open)
+    return (
+      <div className="mt-2">
+        <button className="kt-btn min-h-[44px]" data-accounts-add-open="" onClick={() => setOpen(true)} type="button">
+          <Plus aria-hidden="true" size={14} /> Add an account
+        </button>
+      </div>
+    );
 
   return (
     <form
       aria-label="Add an account"
       className="flex min-w-0 flex-col gap-3 border-t border-border pt-4"
       data-accounts-add=""
-      onSubmit={event => void submit(event)}
+      onSubmit={saving.onSubmit}
     >
       <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg">
         Name
@@ -478,15 +479,18 @@ function AddAccountForm({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="kt-btn min-h-[44px]"
+        <Button
+          busy={saving.spinner}
+          busyLabel="Saving…"
+          className="min-h-[44px]"
           data-accounts-new-save=""
-          data-variant="primary"
-          disabled={busy || !ready}
+          disabled={busy || !ready || saving.pending}
+          icon={<Check aria-hidden="true" size={14} />}
           type="submit"
+          variant="primary"
         >
           Save account
-        </button>
+        </Button>
         <button className="kt-btn min-h-[44px]" onClick={() => setOpen(false)} type="button">
           Cancel
         </button>

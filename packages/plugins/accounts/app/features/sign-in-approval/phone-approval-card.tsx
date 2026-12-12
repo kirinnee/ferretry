@@ -6,6 +6,7 @@
  */
 
 import { Smartphone, TriangleAlert } from '../../shell.tsx';
+import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { PhoneApproval } from '../../../contract/routes/index.ts';
 import {
@@ -31,6 +32,7 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
   const [failure, setFailure] = useState<string | null>(null);
 
   const refuse = async (): Promise<void> => {
+    if (sending) return;
     setSending(true);
     setFailure(null);
     try {
@@ -110,15 +112,16 @@ export function PhoneApprovalCard({ approval, now, onRefuse, onViewPage }: Phone
       )}
       {model.canRefuse ? (
         <div className="flex justify-end">
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={sending}
+            busyLabel="Stopping…"
+            className="min-h-[44px]"
             data-phone-approval-refuse=""
-            disabled={sending}
             onClick={() => void refuse()}
             type="button"
           >
-            {sending ? 'Stopping…' : PHONE_APPROVAL_REFUSE_WORDS}
-          </button>
+            {PHONE_APPROVAL_REFUSE_WORDS}
+          </Button>
         </div>
       ) : null}
     </div>

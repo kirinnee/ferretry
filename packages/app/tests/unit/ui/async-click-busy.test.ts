@@ -13,6 +13,15 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/plugins/accounts/app/features/accounts/account-detail.tsx',
+  'packages/plugins/accounts/app/features/accounts/accounts-screen.tsx',
+  'packages/plugins/accounts/app/features/accounts/always-use-line.tsx',
+  'packages/plugins/accounts/app/features/accounts/site-detail.tsx',
+  'packages/plugins/accounts/app/features/secure-copy/copy-rules-card.tsx',
+  'packages/plugins/accounts/app/features/secure-copy/sign-in-rule-suggestion-host.tsx',
+  'packages/plugins/accounts/app/features/sign-in-approval/phone-approval-card.tsx',
+  'packages/plugins/accounts/app/features/sign-in-approval/recipe-proposal-card.tsx',
+  'packages/plugins/accounts/app/features/two-factor/automatic-codes.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
