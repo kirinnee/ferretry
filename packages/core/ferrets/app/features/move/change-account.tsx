@@ -19,7 +19,7 @@ import {
   harnessProductName,
   type InflightItem,
 } from '../../../contract/index.ts';
-import { Button } from '../../ui.ts';
+import { ActionButton, Button } from '../../ui.ts';
 import { AccountSlot, type RenderAccountSlot } from './account-slot.tsx';
 import { moveCallFailure } from './call-failure.ts';
 import {
@@ -510,11 +510,10 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
           >
             Back
           </Button>
-          <Button
+          <ActionButton
             className="min-h-[44px]"
             disabled={phase === 'downgrade' && !downgradeAcknowledged}
-            onClick={() => void performMove(phase === 'downgrade')}
-            type="button"
+            onAction={() => performMove(phase === 'downgrade')}
             variant="danger"
           >
             {phase === 'downgrade'
@@ -524,7 +523,7 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
                 : terminal
                   ? 'Relaunch on selected runtime'
                   : 'Move and relaunch'}
-          </Button>
+          </ActionButton>
         </div>
       </div>
     </div>

@@ -228,7 +228,8 @@ describe('Voice mode panel', () => {
           await tab.locator('[data-voice-mode-start]').click();
           const notice = tab.locator('[data-voice-mode-notice]');
           await notice.waitFor({ state: 'visible' });
-          expect(await notice.innerText()).toContain('Voice mode needs speech installed on Studio Mac');
+          // #3254: with a phone that can listen, Talk starts there; this is the case where nothing on the phone can.
+          expect(await notice.innerText()).toContain('Studio Mac has no speech installed');
           const install = tab.locator('[data-voice-install]');
           expect(await install.innerText()).toContain('Install speech (699 MB) on Studio Mac');
           expect((await install.boundingBox())?.height).toBeGreaterThanOrEqual(44);

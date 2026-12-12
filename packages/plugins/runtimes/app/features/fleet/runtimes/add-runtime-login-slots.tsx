@@ -114,3 +114,19 @@ export function SignInSlot({
     </div>
   );
 }
+
+/**
+ * A tool whose own CLI holds the machine's one sign-in: that tool's own sign-in panel (its plugin fills the `settings`
+ * slot with a panel named `sign-in`, found by the tool's key; nothing is imported from it). Drawn where Ferretry cannot
+ * read whether the tool is signed in, so the page never claims it: the panel says what the daemon knows. No panel
+ * placed, nothing drawn.
+ */
+export function MachineSignInSlot({ tool }: { readonly tool: string }) {
+  const daemon = currentDaemon();
+  if (daemon === null) return null;
+  return (
+    <div className="w-full min-w-0" data-add-runtime-machine-sign-in-panel={tool}>
+      <PanelSlot daemon={daemon} slot="settings" include={ref => ref.plugin === tool && ref.id === 'sign-in'} />
+    </div>
+  );
+}
