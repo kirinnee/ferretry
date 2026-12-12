@@ -209,7 +209,7 @@ describe('McpSignInSheet — coming back by itself', () => {
     expect(phase(opened.root)).toBe('waiting');
   });
 
-  it('cancels the flow on Cancel, and shows a refusal when dismissing cannot cancel it', async () => {
+  it('cancels the flow on Cancel and closes even when the machine does not answer', async () => {
     const opened = await open({ [CANCEL]: { flowId: 'mcp-flow-one', cancelled: true } });
     await click(opened.root, '[data-mcp-sign-in-cancel]');
     expect(opened.calls).toEqual([{ route: CANCEL, params: FLOW_PARAMS, body: undefined }]);
@@ -219,10 +219,8 @@ describe('McpSignInSheet — coming back by itself', () => {
     const dead = await open({});
     await click(dead.root, 'button[aria-label="Close sign-in"]');
     expect(methods(dead.calls)).toEqual(['DELETE']);
-    expect(dead.closed).toBe(0);
-    expect(dead.root.querySelector('[role="alert"]')?.textContent).toContain('no route');
-    await click(dead.root, '[data-mcp-sign-in-close]');
     expect(dead.closed).toBe(1);
+    expect(dead.root.querySelector('[data-mcp-sign-in-close]')).toBeNull();
   });
 });
 
@@ -375,8 +373,8 @@ for (const fail of [false, true]) {
     await interact(() => release());
     await settle();
     expect(button.querySelector('[data-spinner]')).toBeNull();
-    expect(opened.closed).toBe(fail ? 0 : 1);
-    if (fail) expect(opened.root.querySelector('[role="alert"]')?.textContent).toContain('Cancel refused');
+    expect(opened.closed).toBe(1);
+    expect(opened.root.querySelector('[role="alert"]')).toBeNull();
   });
 }
 
@@ -401,3 +399,22 @@ it('can close while finishing is still waiting on the machine', async () => {
   await interact(() => release());
   expect(opened.signedIn).toEqual([]);
 });
+
+for (const way of ['Cancel', 'X', 'Escape'] as const) {
+  it(`closes through ${way} when the daemon refuses cancellation`, async () => {
+    const opened = await open({ [CANCEL]: new Error('Machine is offline') });
+    if (way === 'Escape') {
+      await interact(() =>
+        must(opened.root.querySelector('[role="dialog"]'), 'sheet').dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        ),
+      );
+      await settle();
+    } else {
+      await click(opened.root, way === 'X' ? 'button[aria-label="Close sign-in"]' : '[data-mcp-sign-in-cancel]');
+    }
+    expect(opened.calls.filter(call => call.route === CANCEL)).toHaveLength(1);
+    expect(opened.closed).toBe(1);
+    expect(opened.root.querySelector('[role="alert"]')).toBeNull();
+  });
+}

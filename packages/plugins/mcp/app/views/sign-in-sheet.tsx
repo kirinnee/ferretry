@@ -162,10 +162,15 @@ export function McpSignInSheet({
   };
 
   const cancel = async (): Promise<void> => {
-    if (phaseRef.current !== 'done') await cancelMcpSignIn(client, flow.flowId);
+    if (phaseRef.current !== 'done')
+      try {
+        await cancelMcpSignIn(client, flow.flowId);
+      } catch {
+        // The flow expires on its own; dismissing the sheet still closes it when the machine is offline.
+      }
     onClose();
   };
-  const cancellation = useBusyAction(cancel, { describeError: changeRefusalSentence });
+  const cancellation = useBusyAction(cancel);
 
   const startAgain = async (paste: boolean): Promise<void> => {
     if (operationHeld.current) return;
@@ -260,18 +265,6 @@ export function McpSignInSheet({
         data-mcp-sign-in-mode={flow.mode}
       >
         <div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 py-3">
-          {cancellation.error === null ? null : (
-            <div className="flex flex-col gap-2">
-              <p role="alert" className="m-0 text-err">
-                {cancellation.error}
-              </p>
-              <div>
-                <Button type="button" variant="ghost" onClick={onClose} data-mcp-sign-in-close="">
-                  Close anyway
-                </Button>
-              </div>
-            </div>
-          )}
           {phase === 'done' ? (
             <>
               <div
