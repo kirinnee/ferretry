@@ -39,7 +39,6 @@ function RestartRow({ ferret, overlayKey, onRestart }: Pick<InfoAboutProps, 'fer
       <Button
         busy={busy}
         busyLabel="Restarting…"
-        className="fy-info-inline-action"
         data-info-restart=""
         onClick={() => {
           setBusy(true);
@@ -51,7 +50,7 @@ function RestartRow({ ferret, overlayKey, onRestart }: Pick<InfoAboutProps, 'fer
         size="sm"
         title="Restart this ferret’s CLI, keeping its conversation"
         type="button"
-        variant="quiet"
+        variant="secondary"
       >
         Restart
       </Button>

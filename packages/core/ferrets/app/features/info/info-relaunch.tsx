@@ -11,7 +11,7 @@
 import type { RelaunchDrift, RelaunchSettings } from './info-wire.ts';
 import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { Loading } from '../../ui.ts';
+import { Button, Loading } from '../../ui.ts';
 import { InfoChip, InfoRow } from './info-parts.tsx';
 
 /** The read behind the row: unread, read, or failed with a reason. */
@@ -87,15 +87,17 @@ export function InfoRelaunchRow({
           ))}
           {onRestart === undefined ? null : (
             <span className="fy-info-line">
-              <button
-                className="fy-info-inline-action"
+              <Button
+                busy={restart.kind === 'busy'}
+                busyLabel="Restarting…"
                 data-info-restart=""
-                disabled={restart.kind === 'busy'}
                 onClick={run}
+                size="sm"
                 type="button"
+                variant="secondary"
               >
-                {restart.kind === 'busy' ? 'Restarting…' : 'Restart'}
-              </button>
+                Restart
+              </Button>
               {restart.kind === 'failed' ? (
                 <span className="fy-info-muted" role="alert">
                   Couldn’t restart: {restart.reason}
