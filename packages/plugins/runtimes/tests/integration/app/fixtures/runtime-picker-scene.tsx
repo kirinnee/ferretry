@@ -62,7 +62,7 @@ const CATALOG = {
   ],
 };
 
-// The runtime the ferret runs on, so the popover can say "Runs on Claude · your terminal sign-in" instead of a stored name.
+// The runtime the ferret runs on, so the popover can say "Runs on Claude · signed in on this machine" instead of a stored name.
 const ROSTER = RuntimeCatalogSchema.parse({
   format: 'present',
   runtimes: [runtime({ name: 'claude-you', credential: { id: 'claude-you', store: 'host', status: 'ready' } })],

@@ -4,6 +4,7 @@ import { HEAR_IT_LIMITS, HearIt, type HearItClock } from '../../../app/features/
 import { testClassOf } from '../../../app/lib/voice-mode/link-switch.ts';
 import type { MicSource, ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
+import { createReplyPlayer, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -71,9 +72,17 @@ function rig(options: { remainingMs?: number; micFails?: boolean } = {}) {
       };
     },
   };
-  const state = { remaining: options.remainingMs ?? 0, spoken: [] as string[], players: 0, playerClosed: 0 };
-  const createPlayer = (): ReplyPlayer => {
+  const state = {
+    remaining: options.remainingMs ?? 0,
+    spoken: [] as string[],
+    players: 0,
+    playerClosed: 0,
+    /** What the player was told to call when this device's sound decoder cannot open. */
+    decoderFailed: undefined as (() => void) | undefined,
+  };
+  const createPlayer = (onFailed: () => void): ReplyPlayer => {
     state.players += 1;
+    state.decoderFailed = onFailed;
     return {
       position: () => undefined,
       play: () => undefined,
@@ -137,6 +146,96 @@ async function show(r: ReturnType<typeof rig>) {
     hasTryAgain: () => container.querySelector('[data-voice-try-again]') !== null,
   };
 }
+
+describe('Hear it on a device that cannot play the machine’s sound (B5-7)', () => {
+  test('RED→GREEN (before: it said "Spoken by" while nothing played): a decoder that cannot open says so plainly, stops the stream, and the device reads the line', async () => {
+    const r = rig();
+    const page = await show(r);
+    await page.tap();
+    await r.open();
+    await r.reply('ready');
+    await interact(() => r.state.decoderFailed?.());
+    expect(page.text()).toContain(
+      "This device cannot play PR3049's voice: its sound decoder did not start. This device's own voice read the line instead.",
+    );
+    expect(page.text()).not.toContain('Spoken by');
+    expect(r.state.spoken).toEqual(['Let me check the failing test.']);
+    expect(r.sockets.at(-1)?.closed).toBe(true);
+    expect(page.hasTryAgain()).toBe(true);
+    expect(r.clock.running()).toBe(0);
+  });
+
+  test('RED→GREEN (before: "Spoken by" over silence): a decoder that opens and then errors on every frame schedules no sound, so the problem is shown and the device voice reads the line', async () => {
+    const r = rig();
+    const silent: PlayerContext = {
+      currentTime: 0,
+      state: 'running',
+      destination: {},
+      resume: async () => undefined,
+      close: async () => undefined,
+      createBuffer: () => {
+        throw new Error('nothing should be scheduled');
+      },
+      createBufferSource: () => {
+        throw new Error('nothing should be scheduled');
+      },
+    };
+    const real: { scheduled?: () => number; remainingMs: () => number } = { remainingMs: () => 0 };
+    mounted = await mount(
+      <HearIt
+        machine="PR3049"
+        client={r.client}
+        createPlayer={onFailed => {
+          const player = createReplyPlayer(
+            silent,
+            async () => ({
+              engine: 'webcodecs',
+              decode: async () => {
+                throw new Error('EncodingError: the decoder errored on this frame');
+              },
+              close: () => undefined,
+            }),
+            onFailed,
+          );
+          real.scheduled = player.scheduled;
+          return player;
+        }}
+        createMic={r.createMic}
+        device={r.device}
+        clock={r.clock.clock}
+      />,
+    );
+    const container = mounted.container;
+    await interact(() => container.querySelector<HTMLButtonElement>('[data-voice-hear-it]')?.click());
+    await r.open();
+    await r.reply('ready');
+    await r.started();
+    await r.finished();
+    // Let the failing decodes settle, then let the drain check run.
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(real.scheduled?.()).toBe(0);
+    await r.clock.advance(200);
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('Spoken by');
+    expect(text).toContain("This device cannot play PR3049's voice");
+    expect(r.state.spoken).toEqual(['Let me check the failing test.']);
+    expect(r.sockets.at(-1)?.closed).toBe(true);
+    expect(container.querySelector('[data-voice-try-again]')).not.toBeNull();
+    expect(r.clock.running()).toBe(0);
+  });
+
+  test('a decoder failure from an earlier test that was stopped changes nothing', async () => {
+    const r = rig();
+    const page = await show(r);
+    await page.tap();
+    const old = r.state.decoderFailed;
+    await r.close(1006);
+    await page.again();
+    await interact(() => old?.());
+    expect(page.text()).toContain('Asking PR3049 to speak a sentence');
+    expect(r.state.spoken).toEqual([]);
+  });
+});
 
 describe('Hear it never hangs', () => {
   test('a close with no sentence while waiting says so and offers Try again (it used to stay on "Asking…")', async () => {

@@ -4,10 +4,10 @@ import {
   isFinishedPhase,
   MAX_PROJECT_JOBS,
   PROJECT_JOB_KEPT_MS,
-  type ProjectInfo,
   type ProjectJob,
   type ProjectRefusal,
   type ProjectReposAnswer,
+  type ProjectRegistration,
 } from '../../../contract/index.ts';
 import type { RegistryClock } from '../../lib/ports.ts';
 import type { CloneProgress } from './progress-parse.ts';
@@ -51,7 +51,7 @@ export class ProjectJobs {
    * the registration (or why it was refused); a throw is a failed job with a plain sentence, never an unhandled rejection.
    */
   startClone(
-    run: (report: ReportProgress) => Promise<Result<ProjectInfo, ProjectRefusal>>,
+    run: (report: ReportProgress) => Promise<Result<ProjectRegistration, ProjectRefusal>>,
   ): Result<ProjectJob, JobsFull> {
     return this.begin('clone', 'connecting', id => this.drive(id, run));
   }
@@ -108,7 +108,7 @@ export class ProjectJobs {
 
   private async drive(
     id: string,
-    run: (report: ReportProgress) => Promise<Result<ProjectInfo, ProjectRefusal>>,
+    run: (report: ReportProgress) => Promise<Result<ProjectRegistration, ProjectRefusal>>,
   ): Promise<void> {
     const report: ReportProgress = progress => {
       const current = this.jobs.get(id);

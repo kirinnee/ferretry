@@ -337,6 +337,33 @@ describe('the install-as-app banner on a ferret’s chat covers none of its chro
       });
 });
 
+describe('the test-instance banner covers nothing in the phone drawer (B5-2)', () => {
+  // 344 is the Galaxy Fold's folded cover screen, where the owner saw the banner over the drawer's search bar.
+  for (const viewport of [
+    { name: '344', width: 344, height: 760, phone: true },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    it(`at ${viewport.name}: the drawer's search starts below the red strip`, async () => {
+      const { tab, close } = await open(viewport, '/d/ws/agenda', '.fy-try-banner', '&relay=0&try=1');
+      try {
+        await tab.click('button[aria-label="Menu"]');
+        await tab.waitForSelector('.fy-drawer--overlay .fy-search');
+        await shotOf(tab, `${viewport.name}-try-banner-drawer`);
+        const boxes = await tab.evaluate(() => {
+          const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+          return {
+            banner: box('.fy-try-banner')?.bottom ?? -1,
+            search: box('.fy-drawer--overlay .fy-search')?.top ?? -1,
+          };
+        });
+        expect(boxes.banner, 'the banner is drawn').toBeGreaterThan(0);
+        expect(boxes.search, 'the search bar is not under the banner').toBeGreaterThanOrEqual(boxes.banner);
+      } finally {
+        await close();
+      }
+    });
+});
+
 describe('the ferrets page (the screen the side column holds)', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const)
@@ -391,14 +418,13 @@ describe('the ferret page', () => {
     try {
       await tab.click('[data-side-toggle]');
       await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
-      const tabs = await tab.locator('[data-ferret-side] [role="tab"]').count();
-      expect(tabs, 'one tab per panel the default layout lists, all in the one row').toBe(15);
+      const groups = await tab.locator('[data-ferret-side] [data-tab-groups] [data-tab-group]').count();
+      expect(groups, 'the first row names the groups').toBeGreaterThan(1);
+      expect(
+        await tab.locator('[data-ferret-side] [role="tab"]').count(),
+        'the second row holds ONE group, not all 15',
+      ).toBeLessThan(15);
       expect(await tab.locator('[data-ferret-side] [data-phone-more]').count(), 'no More menu').toBe(0);
-      const rowHeight = await tab.evaluate(
-        () =>
-          (document.querySelector('[data-ferret-side] [role="tablist"]') as HTMLElement).getBoundingClientRect().height,
-      );
-      expect(rowHeight, 'the row never wraps').toBeLessThanOrEqual(40);
       expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel on screen at a time').toBe(1);
       const column = await tab.evaluate(() => {
         const element = document.querySelector('[data-ferret-side]') as HTMLElement;
@@ -409,8 +435,8 @@ describe('the ferret page', () => {
       expect(column.height, 'the column is never taller than the window').toBeLessThanOrEqual(VIEWPORTS[0].height);
       expect(await width(tab, '[data-chat]'), 'the chat keeps the row').toBeGreaterThanOrEqual(400);
       if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, '1280-ferret-side-panels.png') });
-      // The last panel is reachable: its tab scrolled into the row is pressed and the panel is on screen.
-      await tab.locator('[data-ferret-side] [data-phone-chip="stubs.insights"]').scrollIntoViewIfNeeded();
+      // The last panel is reachable: its group is opened, its tab pressed, and the panel is on screen.
+      await tab.click('[data-ferret-side] [data-tab-group="Stats"]');
       await tab.click('[data-ferret-side] [data-phone-chip="stubs.insights"]');
       expect((await hitsItself(tab, '[data-side-panel="insights"]')).hit, 'the last panel can be reached').toBe(true);
       expect(await tab.locator('[data-side-panel]:visible').count(), 'still one panel').toBe(1);

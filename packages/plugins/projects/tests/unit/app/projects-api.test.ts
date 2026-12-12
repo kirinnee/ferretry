@@ -6,6 +6,7 @@ import {
   CLONE_STOPPED,
   fetchJob,
   fetchProjects,
+  insideProjectOf,
   JOB_POLL_MS,
   JOB_ROUTE,
   startClone,
@@ -17,7 +18,7 @@ import {
   SCAN_ROUTE,
   scanProjectRepos,
 } from '../../../app/lib/projects-api.ts';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectId, ProjectInfo } from '../../../contract/index.ts';
 
 const record: Record<string, unknown> = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -245,6 +246,81 @@ describe('a clone is followed to its end (B5-19 S3)', () => {
     const { fake } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'resolving', percent: 5 }));
     expect((await startClone(fake, POST)).phase).toBe('connecting');
     expect(await fetchJob(fake, String(JOB.id))).toMatchObject({ phase: 'resolving', percent: 5 });
+  });
+
+  const NITROSO_INSIDE = { id: '44444444-4444-4444-8444-444444444444' as ProjectId, name: 'nitroso' };
+
+  test('a clone into a folder inside a project is refused up front, and insideProjectOf still names that project', async () => {
+    const refusal = Object.assign(new Error('zinc is inside nitroso, which is already a project.'), {
+      status: 422,
+      code: 'inside_project',
+      body: { error: 'x', code: 'inside_project', project: NITROSO_INSIDE },
+    });
+    const { fake, calls } = client(() => refusal);
+    const caught = await registerProject(fake, POST, { wait: noWait }).catch((cause: unknown) => cause);
+    expect(insideProjectOf(caught)).toEqual(NITROSO_INSIDE);
+    expect(calls.map(call => call.route)).toEqual([REGISTER_ROUTE]);
+  });
+  test('a clone job that failed as inside_project (the race) throws an error insideProjectOf can read', async () => {
+    const { fake } = client(route =>
+      route === REGISTER_ROUTE
+        ? JOB
+        : {
+            ...JOB,
+            phase: 'failed',
+            message: 'p is inside nitroso, which is already a project.',
+            refusal: {
+              code: 'inside_project',
+              message: 'p is inside nitroso, which is already a project.',
+              project: NITROSO_INSIDE,
+            },
+          },
+    );
+    const caught = await registerProject(fake, POST, { wait: noWait }).catch((cause: unknown) => cause);
+    expect((caught as Error).message).toBe('p is inside nitroso, which is already a project.');
+    expect(insideProjectOf(caught)).toEqual(NITROSO_INSIDE);
+  });
+  test('a clone job that failed for any other reason is not read as inside a project', async () => {
+    const { fake } = client(route =>
+      route === REGISTER_ROUTE
+        ? JOB
+        : {
+            ...JOB,
+            phase: 'failed',
+            message: 'fatal: repository not found',
+            refusal: { code: 'registration_failed', message: 'fatal: repository not found' },
+          },
+    );
+    const caught = await registerProject(fake, POST, { wait: noWait }).catch((cause: unknown) => cause);
+    expect(insideProjectOf(caught)).toBeUndefined();
+  });
+});
+
+describe('what a registration says about the folders around it (B5-19 S2)', () => {
+  const NITROSO = { id: '44444444-4444-4444-8444-444444444444' as ProjectId, name: 'nitroso' };
+
+  test('an answer that lists the projects inside the folder keeps them in `contains`', async () => {
+    const { fake } = client(() => ({ ...record, contains: [NITROSO] }));
+    const answer = await registerProject(fake, { kind: 'existing-folder', path: '/work/ferretry' });
+    expect(answer.contains).toEqual([NITROSO]);
+  });
+
+  test('insideProjectOf reads the project a 422 inside_project names, and nothing else', () => {
+    const refusal = Object.assign(new Error('zinc is inside nitroso, which is already a project.'), {
+      status: 422,
+      code: 'inside_project',
+      body: { error: 'x', code: 'inside_project', project: NITROSO },
+    });
+    expect(insideProjectOf(refusal)).toEqual(NITROSO);
+    expect(
+      insideProjectOf(Object.assign(new Error('x'), { code: 'project_registration_failed', body: {} })),
+    ).toBeUndefined();
+    expect(
+      insideProjectOf(Object.assign(new Error('x'), { code: 'inside_project', body: { project: { id: 'no' } } })),
+    ).toBeUndefined();
+    expect(insideProjectOf(Object.assign(new Error('x'), { code: 'inside_project' }))).toBeUndefined();
+    expect(insideProjectOf('boom')).toBeUndefined();
+    expect(insideProjectOf(undefined)).toBeUndefined();
   });
 });
 

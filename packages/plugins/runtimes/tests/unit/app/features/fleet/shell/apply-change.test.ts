@@ -28,7 +28,6 @@ import {
 
 const CHANGE = {
   kind: 'machine.settings',
-  agentPermissions: 'skip',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

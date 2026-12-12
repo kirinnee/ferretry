@@ -43,6 +43,7 @@ import {
 import { voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../lib/voice-mode/voice-mode-store.ts';
 import { formatDataUsed, stateWord, useDataUsed, usePocket, useScreenAwake } from '../lib/voice-mode/wake.ts';
+import { BROWSER_ACTIVE_NOTE } from '../features/settings/voice-engine-choice.tsx';
 import { Button, type DaemonConnection, type VoicePluginClient } from '../shell-voice.ts';
 import { inputRms, waveformAnalyser } from './input-waveform.tsx';
 
@@ -240,6 +241,12 @@ export function PhoneSession({
       <p className="fy-voice-mode__banner" data-voice-mode-banner="" role="status">
         {banner}
       </p>
+      {/* Whichever way voice mode came to the phone (kept on it, a slow link, a lost machine, no speech on the machine), the browser's own speech sends what is said to its vendor: said every time it listens. */}
+      {settings.engine === 'browser' ? (
+        <p className="fy-voice-mode__note" data-voice-mode-browser-note="" role="status">
+          {BROWSER_ACTIVE_NOTE}
+        </p>
+      ) : null}
       <p aria-live="polite" className="fy-voice-mode__status" data-voice-mode-status="" role="status">
         <span aria-hidden="true" className="fy-voice-mode__dot" />
         {status}

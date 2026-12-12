@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { LoginQuota, QuotaReadout, quotaOf } from '../../../app/features/quota-readout.tsx';
+import { noteClientDaemon } from '@ferretry/app/testing';
+import { QuotaReadout } from '../../../app/features/quota-readout.tsx';
+import { attentionRank, chipNames, fitCount, loginGlance, quotaOf } from '../../../app/lib/login-glance.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount } from '../support/dom.ts';
 import { scripted } from './support/client.ts';
@@ -11,50 +13,64 @@ const word = (word: string, extra: Record<string, unknown> = {}) =>
     status: { word, label: word, reason: 'access_current', explanation: 'x', lastCheckInconclusive: false },
     ...extra,
   });
+const used = (fiveHour: number | undefined, weekly?: number, extra: Record<string, unknown> = {}) =>
+  login({
+    usage: {
+      fiveHour: fiveHour === undefined ? {} : { usedPercent: fiveHour },
+      weekly: weekly === undefined ? {} : { usedPercent: weekly },
+    },
+    ...extra,
+  });
 
 const settle = async (): Promise<void> => {
   await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
 };
 
-const render = async (element: React.ReactElement) => {
-  const view = await mount(element);
-  return { view, text: () => view.container.textContent ?? '' };
-};
+describe('loginGlance: one plain thing per login', () => {
+  it('says percent LEFT, for the tighter window', () => {
+    expect(loginGlance(used(38), NOW)).toMatchObject({ text: '62% left in 5 h', tone: 'ok' });
+    expect(loginGlance(used(10, 40), NOW)).toMatchObject({ text: '60% left this week', tone: 'ok' });
+    expect(loginGlance(used(80), NOW)).toMatchObject({ tone: 'warn' });
+    expect(loginGlance(used(95), NOW)).toMatchObject({ text: '5% left in 5 h', tone: 'err' });
+  });
 
-describe('LoginQuota', () => {
-  it('shows percent USED for each window, with the time to reset in the title', async () => {
-    const { view, text } = await render(
-      <LoginQuota now={NOW} quota={{ fiveHourPercent: 12, weeklyPercent: 80, fiveHourResetAt: NOW + 90 * 60_000 }} />,
+  it('puts both windows and the time to reset in the detail, never in the chip', () => {
+    const glance = loginGlance(
+      used(12, 80, {
+        usage: { fiveHour: { usedPercent: 12, resetsAt: '2026-11-01T11:30:00.000Z' }, weekly: { usedPercent: 80 } },
+      }),
+      NOW,
     );
-    expect(text()).toBe('5h 12%·wk 80%');
-    expect(view.container.querySelector('span[title]')?.getAttribute('title')).toContain(
-      '5-hour window 12% used · resets in 1h 30m',
-    );
-    await view.unmount();
+    expect(glance.text).toBe('20% left this week');
+    expect(glance.detail).toContain('5-hour window: 88% left, resets in 1h 30m');
+    expect(glance.detail).toContain('Weekly window: 20% left');
   });
 
-  it('says "quota —" for unknown, never 0%, and nothing at all when the caller does not want the dash', async () => {
-    const dash = await render(<LoginQuota quota={null} showUnknown />);
-    expect(dash.text()).toBe('quota —');
-    await dash.view.unmount();
-    const none = await render(<LoginQuota quota={null} />);
-    expect(none.text()).toBe('');
-    await none.view.unmount();
+  it('says "needs sign-in" for an auth problem, not a quota word', () => {
+    expect(loginGlance(word('needs_sign_in'), NOW)).toMatchObject({ text: 'needs sign-in', tone: 'err' });
   });
 
-  it('says a login needing sign-in is an auth problem, not a quota', async () => {
-    const { view, text } = await render(<LoginQuota quota={{ authOk: false }} />);
-    expect(text()).toBe('quota auth!');
-    await view.unmount();
+  it('says "no usage data" for unknown, never 100% left, and never calls an unchecked login ready', () => {
+    expect(loginGlance(used(undefined), NOW)).toMatchObject({ text: 'no usage data', tone: 'quiet' });
+    expect(loginGlance(word('checking'), NOW).text).toBe('checking…');
+    expect(loginGlance(word('refresh_due'), NOW).text).toBe('refresh due');
   });
 
-  it('marks AT LIMIT even with no percentages, and shows money for a credit-billed login', async () => {
-    const limit = await render(<LoginQuota quota={{ atLimit: true }} />);
-    expect(limit.text()).toBe('at limit');
-    await limit.view.unmount();
-    const money = await render(<LoginQuota quota={{ balance: { amount: 12.34, currency: 'USD' } }} />);
-    expect(money.text()).toBe('$12.34 left');
-    await money.view.unmount();
+  it('marks AT LIMIT even with no percentages, and shows money for a credit-billed login', () => {
+    const provider = (extra: Record<string, unknown>) => ({
+      source: 'x',
+      via: 'endpoint',
+      windows: [],
+      unverified: false,
+      at: '2026-11-01T10:00:00.000Z',
+      ...extra,
+    });
+    const limit = login({ usage: { fiveHour: {}, weekly: {}, provider: provider({ exhausted: true }) } });
+    expect(loginGlance(limit, NOW)).toMatchObject({ text: 'at limit', tone: 'err' });
+    const money = login({
+      usage: { fiveHour: {}, weekly: {}, provider: provider({ balance: { amount: 102.87, currency: 'USD' } }) },
+    });
+    expect(loginGlance(money, NOW)).toMatchObject({ text: '$102.87 left', tone: 'quiet' });
   });
 });
 
@@ -83,19 +99,80 @@ describe('quotaOf', () => {
   });
 });
 
-describe('the status-area readout', () => {
-  it('draws one line per login and never calls a login that nobody checked ready', async () => {
+describe('chipNames', () => {
+  it('names a login by its own label, else its harness or provider, and never by its email', () => {
+    const names = chipNames([
+      login({ email: 'kirinnee97@gmail.com' }),
+      login({ label: 'studio', email: 'a@b.c' }),
+      login({ store: 'environment', environment: { preset: { label: 'DeepSeek' } } }),
+      login({ store: 'host', email: undefined }),
+      login({ store: 'environment', label: 'work key', environment: { preset: { label: 'DeepSeek' } } }),
+    ]);
+    expect(names).toEqual(['Claude', 'Claude · studio', 'DeepSeek', 'Claude 2', 'work key']);
+    expect(names.join(' ')).not.toContain('@');
+  });
+});
+
+describe('fitCount and attentionRank', () => {
+  it('shows every chip when they fit, and keeps room for "+N" when they do not', () => {
+    expect(fitCount([100, 100, 100], 400, 6, 44)).toBe(3);
+    expect(fitCount([100, 100, 100], 300, 6, 44)).toBe(2);
+    expect(fitCount([100, 100, 100], 120, 6, 44)).toBe(1);
+    expect(fitCount([100, 100, 100], 0, 6, 44)).toBe(3);
+  });
+
+  it('puts what needs the person first', () => {
+    expect(attentionRank('err')).toBeLessThan(attentionRank('warn'));
+    expect(attentionRank('warn')).toBeLessThan(attentionRank('ok'));
+    expect(attentionRank('ok')).toBeLessThan(attentionRank('quiet'));
+  });
+});
+
+describe('the status-area strip', () => {
+  it('draws one chip per login, the ones that need you first, with one plain thing each', async () => {
     const client = scripted({
-      'GET /v1/logins': loginList(word('checking'), word('refresh_due'), word('needs_sign_in'), login({ id: 'ok' })),
+      'GET /v1/logins': loginList(
+        word('checking'),
+        word('refresh_due'),
+        word('needs_sign_in'),
+        login({ id: 'ok', usage: { fiveHour: { usedPercent: 38 }, weekly: {} } }),
+      ),
     });
     const view = await mount(<QuotaReadout client={client} now={NOW} />);
     await settle();
     const root = view.container;
+    const chips = [...root.querySelectorAll('[data-quota-login]')].map(chip => chip.getAttribute('data-quota-login'));
+    expect(chips[0]).toBe('needs-sign-in');
     expect(root.querySelector('[data-quota-login="checking"]')?.textContent).toContain('checking');
     expect(root.querySelector('[data-quota-login="refresh-due"]')?.textContent).toContain('refresh due');
-    expect(root.querySelector('[data-quota-login="needs-sign-in"]')?.textContent).toContain('quota auth!');
-    expect(root.querySelector('[data-quota-login="ok"]')?.textContent).toContain('5h 12%');
-    expect(root.textContent).not.toContain('0 logins ready');
+    expect(root.querySelector('[data-quota-login="needs-sign-in"]')?.textContent).toContain('needs sign-in');
+    expect(root.querySelector('[data-quota-login="ok"]')?.textContent).toContain('62% left in 5 h');
+    // The old script is gone.
+    expect(root.textContent).not.toContain('quota');
+    expect(root.textContent).not.toContain('@');
+    await view.unmount();
+  });
+
+  it('makes the needs-sign-in chip a link to Settings › Logins, with a name that says what to do', async () => {
+    const client = scripted({
+      'GET /v1/logins': loginList(
+        word('needs_sign_in'),
+        login({ id: 'ok', usage: { fiveHour: { usedPercent: 38 }, weekly: {} } }),
+      ),
+    });
+    noteClientDaemon(client, 'alpha');
+    const view = await mount(<QuotaReadout client={client} now={NOW} />);
+    await settle();
+    const links = view.container.querySelectorAll('a[data-quota-sign-in]');
+    expect(links).toHaveLength(1);
+    const link = links[0] as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toEndWith('/settings/logins/logins');
+    expect(link.getAttribute('href')).toContain('alpha');
+    expect(link.getAttribute('aria-label')).toContain('needs sign-in');
+    expect(link.getAttribute('aria-label')).toContain('open Logins to sign in');
+    expect(link.closest('[data-quota-login="needs-sign-in"]')).not.toBeNull();
+    // A login that is fine stays a plain chip.
+    expect(view.container.querySelector('[data-quota-login="ok"] a')).toBeNull();
     await view.unmount();
   });
 

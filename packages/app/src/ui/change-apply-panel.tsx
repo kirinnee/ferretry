@@ -41,6 +41,10 @@ export interface ChangeApplyPanelProps {
   readonly hideSubmit?: boolean;
 }
 
+/** The machine's name where a sentence starts with it: only the stand-in "this machine" is a phrase, a real name is left as it is. */
+const startOfSentence = (machineName: string): string =>
+  machineName === 'this machine' ? 'This machine' : machineName;
+
 export function ChangeApplyPanel({
   machineName,
   authority,
@@ -72,7 +76,7 @@ export function ChangeApplyPanel({
       ) : null}
       {authority?.kind === 'step-up' ? (
         <p className="m-0 text-meta leading-base text-muted" data-change-step-up="">
-          {machineName} will ask you to confirm with your passkey when you save.
+          {startOfSentence(machineName)} will ask you to confirm with your passkey when you save.
         </p>
       ) : null}
       {refusal === null ? null : (

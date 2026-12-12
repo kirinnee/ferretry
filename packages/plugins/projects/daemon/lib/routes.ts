@@ -1,5 +1,6 @@
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import {
+  INSIDE_PROJECT_CODE,
   ProjectIdSchema,
   ProjectPathMustBeAbsoluteMessage,
   type RegisterProjectRequest,
@@ -40,12 +41,20 @@ export const registerRoute =
       throw error;
     }
     if (request.kind === 'clone') {
+      // Refused BEFORE a job starts, the same 422 as any other kind: a clone must never make a second project inside one.
+      const inside = await registry.refuseInside(request);
+      if (inside !== undefined)
+        throw new ApiError(422, inside.message, INSIDE_PROJECT_CODE, undefined, { project: inside.project });
       const started = jobs.startClone(report => registry.register(request, report));
       if (!started.ok) throw new ApiError(429, started.error.message, started.error.code);
       return jsonResponse(started.value, 202);
     }
     const registered = await registry.register(request);
-    if (!registered.ok) throw new ApiError(422, registered.error.message, 'project_registration_failed');
+    if (!registered.ok) {
+      const { code, message, project } = registered.error;
+      if (code === INSIDE_PROJECT_CODE) throw new ApiError(422, message, INSIDE_PROJECT_CODE, undefined, { project });
+      throw new ApiError(422, message, 'project_registration_failed');
+    }
     return jsonResponse(registered.value);
   };
 

@@ -1,13 +1,11 @@
 /**
  * The Voice mode button in the composer's tools (`composer.tools`): starts hands-free chat with THIS ferret.
  *
- * A phone's row hides the word, so the icon carries ONE more cue: a small bubble "Talk to this ferret" over it the first time,
- * drawn only in that narrow row (voice-mode.css), gone for good on this device after the first tap (`fy:voice:voice-mode-hint`;
- * a device that refuses storage sees it once per page load).
- *
- * It shows the icon AND the word "Talk", except in a composer row <= 420px wide (a phone): there the word is hidden (voice-mode.css)
- * because it cut off the reply field's "Message this ferret" placeholder, and the icon stays. The button is found because it is in
- * every layout's composer tools, and keeps its own accessible name at every width.
+ * It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
+ * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
+ * carries ONE more cue: a small bubble "Talk to this ferret" over it the first time, drawn in a narrow phone row (voice-mode.css),
+ * gone for good on this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it once per
+ * page load).
  *
  * It asks the machine whether its speech is installed before it hides anything, so a machine without speech installed
  * leaves the composer where it is and says why in one sentence above it, with a button that installs it (speech-install-offer.tsx).
@@ -30,6 +28,13 @@ import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
+import {
+  keptNothingSentence,
+  noMachineSpeechBanner,
+  nothingCanListenSentence,
+  slowNothingSentence,
+  unreachableNothingSentence,
+} from '../lib/voice-mode/phone-listener.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -39,6 +44,12 @@ export interface VoiceModeButtonProps {
   readonly client: VoicePluginClient;
   /** This device's choice to keep audio on the phone: voice mode then never asks the machine. */
   readonly keepOnPhone?: boolean;
+  /**
+   * What the phone can listen with right now: `none` (nothing: no dictation engine that runs here and no browser speech),
+   * `browser` (only the browser's own speech, the default that needs no download) or `own` (the person's chosen engine).
+   * Read at the press, never at a render: an install can finish between the two. Left out, the phone is taken to listen with the person's own engine.
+   */
+  readonly phoneListens?: () => 'none' | 'browser' | 'own';
   /** A suite supplies its own sound output; the page uses the browser's. */
   readonly createPlayer?: () => ReplyPlayer;
 }
@@ -74,6 +85,7 @@ export function VoiceModeButton({
   store,
   client,
   keepOnPhone = false,
+  phoneListens = () => 'own',
   createPlayer = createVoiceModePlayer,
 }: VoiceModeButtonProps) {
   const state = useVoiceMode(store, ferretId);
@@ -89,8 +101,17 @@ export function VoiceModeButton({
     // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
     unlockVoiceOutput(undefined, code => console.warn(`voice: the sound output could not play (${code})`));
     // Read now, not from a render: the mode may have turned on since the last one.
+    const listens = phoneListens();
     if (keepOnPhone || linkModePort().linkMode() === 'saver') {
-      store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
+      // Talk never starts something silent: with nothing on the phone to listen, the person is sent to the set-up instead.
+      if (listens === 'none')
+        store.end(
+          ferretId,
+          keepOnPhone ? keptNothingSentence : slowNothingSentence,
+          undefined,
+          keepOnPhone ? 'keep' : 'dictation',
+        );
+      else store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
       return;
     }
     setChecking(true);
@@ -101,14 +122,21 @@ export function VoiceModeButton({
       if (view.state === 'ready') {
         store.start(ferretId, view.machine, undefined, player);
         taken = true;
+      } else if (listens !== 'none' && view.state !== 'installing') {
+        // The default that works with nothing to download: this phone's own speech, until the machine's is installed.
+        store.start(ferretId, view.machine, noMachineSpeechBanner(view.machine));
       } else
-        store.end(ferretId, `Voice mode needs speech installed on ${view.machine}.`, {
-          machine: view.machine,
-          sizeBytes: view.sizeBytes,
-          installing: view.state === 'installing',
-        });
+        store.end(
+          ferretId,
+          listens === 'none'
+            ? nothingCanListenSentence(view.machine)
+            : `Voice mode needs speech installed on ${view.machine}. It is installing now.`,
+          { machine: view.machine, sizeBytes: view.sizeBytes, installing: view.state === 'installing' },
+          listens === 'none' ? 'speech' : undefined,
+        );
     } catch {
-      store.start(ferretId, '', unreachableBanner('Your machine'));
+      if (listens === 'none') store.end(ferretId, unreachableNothingSentence('Your machine'), undefined, 'dictation');
+      else store.start(ferretId, '', unreachableBanner('Your machine'));
     } finally {
       if (!taken) player?.close();
       setChecking(false);
@@ -117,7 +145,7 @@ export function VoiceModeButton({
   return (
     <Button
       aria-label="Start voice mode"
-      className="min-h-[44px] min-w-[44px] relative shrink-0 select-none gap-1 whitespace-nowrap px-2"
+      className="min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
       data-voice-mode-start=""
       disabled={state.active || checking}
       onClick={() => void press()}
@@ -127,7 +155,6 @@ export function VoiceModeButton({
       variant="ghost"
     >
       <AudioLines aria-hidden="true" className="shrink-0" size={18} />
-      <span className="fy-voice-talk-word">Talk</span>
       {hint && !state.active ? (
         <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
           Talk to this ferret

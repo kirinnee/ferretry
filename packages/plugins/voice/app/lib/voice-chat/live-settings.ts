@@ -78,6 +78,11 @@ export interface LiveVoiceSettings {
    * starts. ON by default, and per device.
    */
   readonly voiceModeSounds: boolean;
+  /**
+   * Voice mode reads its replies in THIS device's own voice (the phone's default, nothing to download) and never in the machine's
+   * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
+   */
+  readonly replyOnPhone: boolean;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -90,6 +95,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   whatToRead: 'last',
   voiceModeOnPhone: false,
   voiceModeSounds: true,
+  replyOnPhone: false,
 });
 
 const fieldsSchema = z.object({
@@ -112,6 +118,7 @@ const fieldsSchema = z.object({
   whatToRead: z.enum(['last', 'every']).catch(DEFAULT_LIVE_VOICE_SETTINGS.whatToRead),
   voiceModeOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeOnPhone),
   voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
+  replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

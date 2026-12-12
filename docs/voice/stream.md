@@ -120,8 +120,13 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
 - **Declared gaps.** The browser cannot yet see the socket's back-pressure (`PluginSocket` has no credit signal), so it
   does not stop at "2 s of audio it has no credit to send" (the machine side does: above). **Opus on a real iPhone or Android
   phone was not measured** (G): WebCodecs `AudioEncoder`/`AudioDecoder` is the first choice, checked when it is made, within 500 ms (the encoder must
-  answer exactly the class's packet size, and the decoder must turn one known packet into 640 samples, or the WebAssembly worker is used), and desktop Chromium 154 was measured to pass
-  that check end to end; Safari on iOS before 26 has no WebCodecs Opus and takes the worker. The nonce proof is stricter than the design's text (an echo issued after the pause, not any echo within
+  answer exactly the class's packet size, and the decoder must turn one known packet into 40 ms of sound, or the WebAssembly worker is used), and desktop Chromium 154 was measured to pass
+  that check end to end; Safari on iOS before 26 has no WebCodecs Opus and takes the worker. **A decoder that answers at 32 or
+  48 kHz is kept** and brought to 16 kHz by keeping every 2nd or 3rd sample (B5-7: Android's own Opus decoder answers at 48 kHz,
+  G, read not measured on a device). **The WebAssembly worker cannot run under the app's CSP** (measured in Chromium: opusscript's
+  glue builds functions from strings, an `EvalError` without `unsafe-eval`), so a browser with no usable WebCodecs Opus cannot play
+  the machine's voice: the player opens its decoder inside the tap and says so (`failed()`), Hear it says it in words and voice mode
+  reads replies in the device's own voice. Before, that browser played nothing while Hear it said "Spoken by". The nonce proof is stricter than the design's text (an echo issued after the pause, not any echo within
   1 s), so a phone dying within the last second can no longer send.
 
 **Measured here (2026-11-24; 32-core Linux x64, load average about 8, run under `nice`; one WebAssembly thread):**

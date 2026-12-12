@@ -78,12 +78,18 @@ import {
   sameSettingsValue,
   settingsKey,
 } from './layering.ts';
-import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
+import type { KitAgentPermissions, RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
 import { FERRETRY_MCP_SERVER, tomlString } from '../../../contract/tools-server.ts';
 import { unsupportedHarnessSentence } from '../../../contract/harness-words.ts';
 import { harnessKeyOfKind, kindOf } from '../harness-kind.ts';
-import type { AgentPermissions } from './schema.ts';
 import { AGENDA_ENV, HYPERMEDIA_ENV, PACK_ENV, PASSIVE_LEARNING_ENV, SESSION_MODE_ENV } from './pane-contract.ts';
+
+/** The permission mode a fixed layer is built for: the harness's own file says it, never the machine. */
+export type AgentPermissions = KitAgentPermissions;
+
+/** The mode a harness's own config file says now (`permissionMode`), `skip` when its kit says none. One reading for every launch fact. */
+export const permissionModeOf = (kit: Pick<RuntimesHarnessKit, 'permissionMode'> | undefined): AgentPermissions =>
+  kit?.permissionMode?.() ?? 'skip';
 
 /** What one fixed-layer entry is for, as the read-only lock shows it. */
 type FixedEntryPurpose =

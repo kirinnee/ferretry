@@ -44,7 +44,7 @@ import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.
 import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
-import { isStatusPanel } from './composer-status-panels.ts';
+import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -1395,8 +1395,9 @@ export function Composer({
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );
-  // ONE SLOT, TWO PLACES: controls in the row, readouts on the status line (composer-status-panels.ts).
-  const tools = slotted ? placeTools(panel => !isStatusPanel(panel)) : attachButton;
+  // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
+  const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
+  const endTools = slotted ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
@@ -1604,6 +1605,7 @@ export function Composer({
         {/* The controls after the field: inline in the row on a desktop (`display: contents`), on a phone
             Interrupt & send's slot then Send — side by side while empty, stacked with a draft. */}
         <div className="fy-composer-dock" data-composer-dock="">
+          {endTools}
           {busy ? (
             <button
               aria-label="Interrupt & send"

@@ -4,7 +4,7 @@
  * installed and their two config files, which `PUT` writes back so the page can be seen after Next.
  *
  *   ?theme=<family>-<mode>   the first look (the mode is read from it)
- *   ?claude=auto             Claude Code's file says Auto mode (the box starts unticked, "Change" open)
+ *   ?claude=auto             Claude Code's file says Auto mode ("Ask me before risky actions" starts chosen)
  *   ?only=codex              only Codex was picked in "Which AI"
  */
 import { LivingBackground } from '@ferretry/app/ui';

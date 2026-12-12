@@ -38,7 +38,7 @@ const openTest = async (act: LoginTestAct, answer: unknown) => {
 describe('LoginTest', () => {
   it('says why there is no Test when the login cannot be tested', async () => {
     const { view } = await openTest({ available: false, reason: 'Bedrock needs signing.' }, passed());
-    expect(view.container.textContent).toBe('No Test: Bedrock needs signing.');
+    expect(view.container.textContent).toBe('Bedrock needs signing.');
     await view.unmount();
   });
 
@@ -180,7 +180,7 @@ describe('LoginEnvironmentSection', () => {
     expect(c.querySelector('[data-login-cloud]')).toBeNull();
     expect(c.querySelector('[data-login-codex-provider]')?.textContent).toBe('Codex model provider: ollama');
     expect(c.querySelector('[data-login-needs]')?.textContent).toContain('add them');
-    expect(c.textContent).toContain('No Test: No preset.');
+    expect(c.textContent).toContain('No preset.');
     await view.unmount();
   });
 });

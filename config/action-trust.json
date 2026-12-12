@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "actions": {
     "DeterminateSystems/nix-installer-action": "non-trusted",
+    "actions/attest-build-provenance": "trusted",
     "actions/checkout": "trusted",
     "actions/create-github-app-token": "non-trusted",
     "actions/download-artifact": "trusted",

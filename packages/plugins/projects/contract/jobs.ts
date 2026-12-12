@@ -1,7 +1,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ProjectReposAnswerSchema } from './repos.ts';
-import { ProjectInfoSchema, ProjectRefusalSchema } from './wire.ts';
+import { ProjectRefusalSchema, ProjectRegistrationSchema } from './wire.ts';
 
 /**
  * A clone or a repo scan that runs in the daemon, so the tab may close without stopping it (B5-19 S3, S4). `POST /v1/projects`
@@ -48,7 +48,7 @@ export const ProjectJobSchema = z.strictObject({
   /** With `done`, for a `scan`: what `GET /v1/projects/:id/repos` answers for the same walk. */
   repos: ProjectReposAnswerSchema.optional(),
   /** With `done`, for a `clone`: the project that was made. */
-  project: ProjectInfoSchema.optional(),
+  project: ProjectRegistrationSchema.optional(),
   /** With `failed`: the refusal, so a screen can tell a folder that is taken from a clone that broke. */
   refusal: ProjectRefusalSchema.optional(),
   startedAt: InstantSchema,

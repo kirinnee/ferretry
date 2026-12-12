@@ -78,3 +78,13 @@ describe('a ferret starting in a repository nobody registered registers it (W-42
     expect((await list()).map(project => project.path)).toEqual(['/work/alpha', '/work/other']);
   });
 });
+
+describe('a ferret starting inside a registered project lands on it (B5-19 S2)', () => {
+  test('a repository inside the project registers no second project; the project still holds the folder', async () => {
+    const { list, started } = await start(['/work/alpha']);
+    const before = await list();
+    await started('/work/alpha/src');
+    expect(await list()).toEqual(before);
+    expect(before.map(project => project.path)).toEqual(['/work/alpha']);
+  });
+});

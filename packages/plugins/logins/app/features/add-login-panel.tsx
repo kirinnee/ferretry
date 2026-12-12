@@ -218,7 +218,7 @@ function PresetForm({
           </label>
         )}
         <label className="fy-lg-field text-cell text-fg">
-          <span>Label (optional)</span>
+          <span>Nickname (optional)</span>
           <input
             className="kt-input"
             autoComplete="off"
@@ -275,7 +275,7 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
       <HarnessChoice label="Tool" harnesses={HARNESSES} value={harness} onChange={setHarness} />
       <div className="fy-lg-fields">
         <label className="fy-lg-field text-cell text-fg">
-          <span>Label (optional)</span>
+          <span>Nickname (optional)</span>
           <input
             className="kt-input"
             autoComplete="off"
@@ -382,6 +382,8 @@ function AddAnyLogin({
   const [only, setOnly] = useState<string | null>(null);
   // The provider whose full form was asked for from its quick form (More fields…).
   const [more, setMore] = useState<string | null>(null);
+  // The fold around the other tools and the provider list (full page only).
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -483,6 +485,32 @@ function AddAnyLogin({
     );
   }
 
+  // Other tools and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
+  // so the two big buttons are not followed by a wall of 25 providers.
+  const providers = (
+    <>
+      {lock === undefined && catalog !== null && only === null ? (
+        <OtherTools
+          catalog={catalog}
+          onPick={key => {
+            const list = providersOfTool(catalog, key);
+            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
+            else setOnly(key);
+          }}
+        />
+      ) : null}
+      {catalog === null ? (
+        failure === null && <Loading kind="bar" label="Reading the providers…" />
+      ) : (
+        <ProviderGrid
+          presets={only === null ? catalog.presets : providersOfTool(catalog, only)}
+          onPick={setChoosing}
+          onPaste={() => setChoosing('paste')}
+        />
+      )}
+    </>
+  );
+
   return (
     <section className="fy-lg-groups min-w-0" data-add-login="">
       {added === null ? null : (
@@ -497,29 +525,23 @@ function AddAnyLogin({
         </p>
       ) : null}
       {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
-      {lock === undefined && catalog !== null && only === null ? (
-        <OtherTools
-          catalog={catalog}
-          onPick={key => {
-            const providers = providersOfTool(catalog, key);
-            if (providers.length === 1 && providers[0] !== undefined) setChoosing(providers[0].id);
-            else setOnly(key);
-          }}
-        />
-      ) : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}
         </p>
       )}
-      {catalog === null ? (
-        failure === null && <Loading kind="bar" label="Reading the providers…" />
+      {lock === undefined ? (
+        <details
+          className="min-w-0"
+          data-add-login-more=""
+          open={moreOpen || only !== null}
+          onToggle={event => setMoreOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer text-row font-semibold text-fg">Other tools and API keys</summary>
+          <div className="fy-lg-groups mt-3">{providers}</div>
+        </details>
       ) : (
-        <ProviderGrid
-          presets={only === null ? catalog.presets : providersOfTool(catalog, only)}
-          onPick={setChoosing}
-          onPaste={() => setChoosing('paste')}
-        />
+        providers
       )}
     </section>
   );

@@ -73,7 +73,16 @@ export function serveWorkerDb(options: ServeOptions): void {
     self.postMessage({ kind: 'ready', failure: failureOf(error) });
     return;
   }
-  self.onmessage = event => self.postMessage(answerRequest(db, event.data, sharedClockMs(), upgrade, tail));
+  self.onmessage = event => {
+    if ((event.data as { op?: unknown }).op === 'close') {
+      // CORE-80: the file is released HERE, before `closed`, not when the thread is later found gone.
+      self.onmessage = null;
+      db.close(); // a handle that will not close ends this thread by its error; the client then sees the exit
+      self.postMessage({ kind: 'closed' });
+      return;
+    }
+    self.postMessage(answerRequest(db, event.data as WireRequest, sharedClockMs(), upgrade, tail));
+  };
   self.postMessage({
     kind: 'ready',
     ...(upgrade?.active === true ? { upgrading: true, percent: upgradeProgress(db, upgrade) } : {}),
