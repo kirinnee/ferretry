@@ -13,12 +13,16 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
-  'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
-  'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
+  'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
+  'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
+  'packages/plugins/mcp/app/views/add-mcp-form.tsx',
+  'packages/plugins/mcp/app/views/server-row.tsx',
+  'packages/plugins/mcp/app/views/sign-in-section.tsx',
+  'packages/plugins/mcp/app/views/sign-in-sheet.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',
 ];
 

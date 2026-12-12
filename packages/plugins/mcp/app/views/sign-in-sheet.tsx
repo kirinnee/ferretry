@@ -14,7 +14,7 @@
  * sent — on success and on a refusal alike — and no answer this sheet posts on the channel repeats it.
  */
 
-import { BottomSheet, Button } from '@ferretry/app/ui';
+import { BottomSheet, Button, useBusyAction } from '@ferretry/app/ui';
 import { CheckCircle2, Clock3, ExternalLink, KeyRound, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { McpOAuthConnection, McpOAuthFlow } from '../../contract/index.ts';
@@ -83,6 +83,7 @@ export function McpSignInSheet({
   const [pasteOpen, setPasteOpen] = useState(false);
   /** Start any new sign-in without a return address, once the person asked for the paste way. */
   const [preferPaste, setPreferPaste] = useState(false);
+  const operationHeld = useRef(false);
   const live = useRef(true);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -97,6 +98,8 @@ export function McpSignInSheet({
 
   const submit = useCallback(
     async (callback: string, handOver?: string): Promise<void> => {
+      if (operationHeld.current) return;
+      operationHeld.current = true;
       setPhase('sending');
       setRefusal(null);
       let ok = false;
@@ -112,6 +115,7 @@ export function McpSignInSheet({
         setRefusal(changeRefusalSentence(error));
         setPhase('waiting');
       } finally {
+        operationHeld.current = false;
         if (handOver !== undefined) channelRef.current?.postMessage(finishedMessage(handOver, ok));
       }
     },
@@ -158,35 +162,35 @@ export function McpSignInSheet({
   };
 
   const cancel = async (): Promise<void> => {
-    if (phaseRef.current !== 'done')
-      try {
-        await cancelMcpSignIn(client, flow.flowId);
-      } catch {
-        // A sign-in ends by itself ten minutes after it started; closing never waits on the machine.
-      }
+    if (phaseRef.current !== 'done') await cancelMcpSignIn(client, flow.flowId);
     onClose();
   };
+  const cancellation = useBusyAction(cancel, { describeError: changeRefusalSentence });
 
   const startAgain = async (paste: boolean): Promise<void> => {
-    setPhase('sending');
-    setRefusal(null);
+    if (operationHeld.current) return;
+    operationHeld.current = true;
     try {
       await cancelMcpSignIn(client, flow.flowId).catch(() => undefined);
       const next = await startMcpSignIn(client, component, paste ? {} : { redirectUri });
       if (!live.current) return;
       setPreferPaste(paste);
       setPasteOpen(false);
+      setRefusal(null);
       setFlow(next);
       setPhase('waiting');
     } catch (error) {
       if (!live.current) return;
       setRefusal(changeRefusalSentence(error));
       setPhase('waiting');
+    } finally {
+      operationHeld.current = false;
     }
   };
+  const restart = useBusyAction(startAgain);
 
   const issuer = issuerHost(flow.issuer);
-  const sending = phase === 'sending';
+  const sending = phase === 'sending' || restart.pending || cancellation.pending;
   const pasteForm = (
     <form className="flex flex-col gap-2" onSubmit={pasted} data-mcp-sign-in-paste="">
       <label htmlFor={`${headingId}-address`} className="text-ui font-semibold text-fg">
@@ -205,9 +209,15 @@ export function McpSignInSheet({
         disabled={sending}
       />
       <div>
-        <Button type="submit" variant="primary" disabled={sending || address.trim() === ''}>
-          <ShieldCheck size={16} aria-hidden="true" />
-          {sending ? 'Finishing…' : 'Finish sign-in'}
+        <Button
+          busy={phase === 'sending'}
+          busyLabel="Finishing…"
+          icon={<ShieldCheck size={16} aria-hidden="true" />}
+          type="submit"
+          variant="primary"
+          disabled={sending || address.trim() === ''}
+        >
+          Finish sign-in
         </Button>
       </div>
       <p className="m-0 text-meta leading-base text-muted">
@@ -221,7 +231,7 @@ export function McpSignInSheet({
     <BottomSheet
       id={`mcp-sign-in-${flow.flowId}`}
       open
-      onClose={() => void cancel()}
+      onClose={() => void cancellation.run()}
       labelledBy={headingId}
       closeLabel="Close sign-in"
       panelClassName="kt-details bg-surface"
@@ -250,6 +260,18 @@ export function McpSignInSheet({
         data-mcp-sign-in-mode={flow.mode}
       >
         <div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 py-3">
+          {cancellation.error === null ? null : (
+            <div className="flex flex-col gap-2">
+              <p role="alert" className="m-0 text-err">
+                {cancellation.error}
+              </p>
+              <div>
+                <Button type="button" variant="ghost" onClick={onClose} data-mcp-sign-in-close="">
+                  Close anyway
+                </Button>
+              </div>
+            </div>
+          )}
           {phase === 'done' ? (
             <>
               <div
@@ -283,12 +305,24 @@ export function McpSignInSheet({
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => void startAgain(preferPaste)}
+                  onClick={() => void restart.run(preferPaste)}
+                  aria-busy={restart.pending ? true : undefined}
+                  busy={restart.spinner}
+                  busyLabel="Starting…"
+                  disabled={sending}
                   data-mcp-sign-in-restart=""
                 >
                   Start again
                 </Button>
-                <Button type="button" onClick={() => void cancel()} data-mcp-sign-in-cancel="">
+                <Button
+                  type="button"
+                  onClick={() => void cancellation.run()}
+                  aria-busy={cancellation.pending ? true : undefined}
+                  busy={cancellation.spinner}
+                  busyLabel="Cancelling…"
+                  disabled={sending}
+                  data-mcp-sign-in-cancel=""
+                >
                   Cancel
                 </Button>
               </div>
@@ -334,7 +368,13 @@ export function McpSignInSheet({
               {flow.mode === 'pwa' ? (
                 <>
                   <p className="m-0 text-ui leading-base text-muted" role="status" data-mcp-sign-in-waiting="">
-                    {sending ? 'Finishing sign-in…' : 'After you sign in you’ll come back here automatically.'}
+                    {phase === 'sending'
+                      ? 'Finishing sign-in…'
+                      : restart.pending
+                        ? 'Opening sign-in…'
+                        : cancellation.pending
+                          ? 'Cancelling sign-in…'
+                          : 'After you sign in you’ll come back here automatically.'}
                   </p>
                   <details
                     open={pasteOpen}
@@ -362,7 +402,10 @@ export function McpSignInSheet({
                         type="button"
                         variant="ghost"
                         disabled={sending}
-                        onClick={() => void startAgain(true)}
+                        onClick={() => void restart.run(true)}
+                        aria-busy={restart.pending ? true : undefined}
+                        busy={restart.spinner}
+                        busyLabel="Starting…"
                         data-mcp-sign-in-use-paste=""
                       >
                         Use the paste method instead
@@ -387,14 +430,25 @@ export function McpSignInSheet({
                 {refusal === null ? null : (
                   <Button
                     type="button"
+                    onClick={() => void restart.run(preferPaste)}
+                    aria-busy={restart.pending ? true : undefined}
+                    busy={restart.spinner}
+                    busyLabel="Starting…"
                     disabled={sending}
-                    onClick={() => void startAgain(preferPaste)}
                     data-mcp-sign-in-restart=""
                   >
                     Start again
                   </Button>
                 )}
-                <Button type="button" disabled={sending} onClick={() => void cancel()} data-mcp-sign-in-cancel="">
+                <Button
+                  type="button"
+                  onClick={() => void cancellation.run()}
+                  aria-busy={cancellation.pending ? true : undefined}
+                  busy={cancellation.spinner}
+                  busyLabel="Cancelling…"
+                  disabled={sending}
+                  data-mcp-sign-in-cancel=""
+                >
                   Cancel
                 </Button>
               </div>
