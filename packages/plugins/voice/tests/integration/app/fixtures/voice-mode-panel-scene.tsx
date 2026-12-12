@@ -309,7 +309,12 @@ function Scene() {
                   style={{ flex: 1, minHeight: 44 }}
                   value={draft}
                 />
-                <VoiceModeButton client={client as never} ferretId="ferret-1" store={store} />
+                <VoiceModeButton
+                  client={client as never}
+                  ferretId="ferret-1"
+                  phoneListens={() => (talk === 'notinstalled' ? 'none' : 'own')}
+                  store={store}
+                />
                 <button className="kt-btn" type="button">
                   Send
                 </button>
