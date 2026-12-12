@@ -20,6 +20,8 @@ import { join } from 'node:path';
 
 const SCRIPT = join(import.meta.dir, '..', 'install.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
+/** Debian's /bin/sh. The documented one-liner is `curl … | sh`, so this is the interpreter that matters. */
+const DASH = Bun.which('dash') ?? '/bin/sh';
 /** The real tools install.sh calls, linked into the case's private PATH. */
 const REAL_TOOLS = [
   'curl',
@@ -70,6 +72,12 @@ interface Case {
   readonly stdoutIsTerminal?: boolean;
   /** Overwrite the release's checksum file with a digest that cannot match. */
   readonly corruptChecksum?: boolean;
+  /** Cut the archive in half AFTER its checksum was taken: an interrupted archive download. */
+  readonly truncateArchive?: boolean;
+  /** The interpreter; dash (Debian's `sh`) unless a case asks for bash. */
+  readonly shell?: string;
+  /** Feed the script on stdin, the way `curl … | sh` does, optionally cut off after this many characters. */
+  readonly pipe?: { readonly cutAt?: number };
 }
 
 interface Outcome {
@@ -119,6 +127,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
     expect(made.exitCode).toBe(0);
     const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
     writeFileSync(join(folder, 'checksums.txt'), `${spec.corruptChecksum ? '0'.repeat(64) : digest}  ${archiveName}\n`);
+    if (spec.truncateArchive) writeFileSync(archive, readFileSync(archive).subarray(0, 40));
   }
   const releaseList = (spec.releases ?? [['v5.0.0-rc.1', true]])
     .map(
@@ -129,15 +138,19 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const listing = join(root, 'releases.json');
   writeFileSync(listing, `[\n${releaseList}\n]\n`);
 
+  const shell = spec.shell ?? DASH;
   const command = spec.stdoutIsTerminal
     ? // `script` gives the child a pseudo-terminal for stdout; used only by the case that needs one.
-      [Bun.which('script') ?? 'script', '-qec', `${BASH} ${SCRIPT}`, '/dev/null']
-    : [BASH, SCRIPT];
+      [Bun.which('script') ?? 'script', '-qec', `${shell} ${SCRIPT}`, '/dev/null']
+    : spec.pipe
+      ? [shell]
+      : [shell, SCRIPT];
+  const piped = spec.pipe ? readFileSync(SCRIPT, 'utf8').slice(0, spec.pipe.cutAt) : '';
   const env = Object.fromEntries(Object.entries(spec.env ?? {}).map(([k, v]) => [k, v.replaceAll('__TOOLS__', tools)]));
   const binDir = env.BIN_DIR ?? join(root, 'home', '.local', 'bin');
   const proc = Bun.spawn(command, {
     cwd: root,
-    stdin: 'ignore',
+    stdin: spec.pipe ? new Blob([piped]) : 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
     env: {
@@ -336,5 +349,105 @@ describe('install.sh hints', () => {
   test('says nothing about lingering on a Mac', async () => {
     const result = await run({ os: 'Darwin', arch: 'arm64', stubs: { loginctl: 'echo Linger=no' } });
     expect(result.out).not.toContain('enable-linger');
+  });
+});
+
+describe('install.sh under dash, the interpreter of `curl | sh`', () => {
+  test('is POSIX sh: dash parses it and runs the whole install, from a pipe', async () => {
+    const result = await run({ shell: DASH, pipe: {} });
+    expect(result.err).not.toContain('Illegal option');
+    expect(result.code).toBe(0);
+    expect(result.calls).toEqual([
+      'daemon install | FY_DAEMON_BIN=' + join(result.binDir, 'fyd') + ' | PATH=' + result.binDir,
+      'pair --no-wait | FY_DAEMON_BIN= | PATH=' + (result.calls[1]?.split('PATH=')[1] ?? ''),
+    ]);
+  });
+
+  test('has no bashisms: the shebang is sh and dash accepts a syntax-only parse', () => {
+    const text = readFileSync(SCRIPT, 'utf8');
+    expect(text.startsWith('#!/bin/sh\n')).toBe(true);
+    const code = text
+      .split('\n')
+      .filter(line => !line.trimStart().startsWith('#'))
+      .join('\n');
+    expect(code).not.toMatch(/\[\[ |pipefail|^\s*local\s|\)=\(|\$\{[A-Za-z_]+\[@\]/m);
+    expect(Bun.spawnSync([DASH, '-n', SCRIPT]).exitCode).toBe(0);
+  });
+
+  test('also runs under bash, so `| bash` keeps working', async () => {
+    const result = await run({ shell: BASH, pipe: {} });
+    expect(result.code).toBe(0);
+    expect(result.calls).toHaveLength(2);
+  });
+
+  test('ends by telling a person to pair the phone and then set up a passkey', async () => {
+    const result = await run();
+    expect(result.out).toContain('pair your phone, then set up a passkey');
+    expect(result.out).not.toMatch(/no passkey/i);
+    // Said last: after the pairing call, not before it.
+    expect(result.out.lastIndexOf('pair your phone, then set up a passkey')).toBeGreaterThan(
+      result.out.indexOf('pairing your phone'),
+    );
+  });
+});
+
+describe('install.sh when the download is cut short', () => {
+  const total = readFileSync(SCRIPT, 'utf8').length;
+  const text = readFileSync(SCRIPT, 'utf8');
+  const lines = text.split('\n');
+  /** Character offsets of the end of line n (1-based), for cutting on a line boundary. */
+  const lineEnd = (n: number): number => lines.slice(0, n).join('\n').length + 1;
+  const trapLine = lines.findIndex(line => line.startsWith('trap ')) + 1;
+  const lastLine = lines.filter(line => line !== '').length;
+
+  const expectNothingHappened = (result: Outcome, at: number): void => {
+    const why = `cut at ${at} of ${total}`;
+    expect([why, result.code !== 0]).toEqual([why, true]);
+    expect([why, result.calls]).toEqual([why, []]);
+    expect([why, existsSync(join(result.binDir, 'fy'))]).toEqual([why, false]);
+    expect([why, existsSync(join(result.binDir, 'fyd'))]).toEqual([why, false]);
+  };
+
+  test('the script ends with a single call to main, and nothing after it', () => {
+    expect(text.trimEnd().split('\n').at(-1)).toBe('main "$@"');
+    expect(text.match(/^main "\$@"$/gm)).toHaveLength(1);
+  });
+
+  test('a script cut at any line boundary never installs, starts the service or exits 0', async () => {
+    const cuts = new Set<number>();
+    // From the trap (line 4) on: before the first statement the stream is an empty script, which nothing can tell from no script.
+    for (let n = trapLine; n < lastLine; n += 7) cuts.add(lineEnd(n));
+    cuts.add(lineEnd(trapLine));
+    for (let n = lastLine - 12; n < lastLine; n++) cuts.add(lineEnd(n));
+    for (const at of [...cuts].sort((a, b) => a - b)) expectNothingHappened(await run({ pipe: { cutAt: at } }), at);
+  }, 120_000);
+
+  test('a script cut in the middle of the final call line never exits 0 or installs', async () => {
+    const start = text.lastIndexOf('main "$@"');
+    for (const at of [start, start + 1, start + 2, start + 3, start + 6, start + 7, start + 8]) {
+      expectNothingHappened(await run({ pipe: { cutAt: at } }), at);
+    }
+  });
+
+  test('a script cut inside the body of main runs nothing, because the function never finished parsing', async () => {
+    const at = text.indexOf('echo "⬇️  downloading');
+    expectNothingHappened(await run({ pipe: { cutAt: at } }), at);
+    const late = text.indexOf('"${cli}" pair');
+    expectNothingHappened(await run({ pipe: { cutAt: late } }), late);
+  });
+
+  test('says why when the stream ended before main was called', async () => {
+    const at = lineEnd(lastLine - 1);
+    const result = await run({ pipe: { cutAt: at } });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('download was cut short');
+  });
+
+  test('an interrupted archive download is a different failure: the checksum stops it before anything is copied', async () => {
+    const result = await run({ env: { VERSION: 'v5.0.0-rc.1' }, truncateArchive: true });
+    expect(result.code).not.toBe(0);
+    expect(result.err).not.toContain('download was cut short');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(result.calls).toEqual([]);
   });
 });
