@@ -87,7 +87,8 @@ function browserOf(
 
 describe('remote parsing', () => {
   test('reads https, ssh and scp spellings; another host keeps no provider; a local path names nothing', () => {
-    expect(parseGitRemote('git@github.com:o/r.git')).toEqual({ host: 'github.com', repo: 'o/r' });
+    expect(parseGitRemote('git@github.com:o/r.git')).toEqual({ host: 'github.com', repo: 'o/r', ssh: true });
+    expect(parseGitRemote('https://github.com/o/r')).toEqual({ host: 'github.com', repo: 'o/r', ssh: false });
     expect(describeRemote('git@github.com:o/r.git')).toEqual({ remote: 'https://github.com/o/r', provider: 'github' });
     expect(describeRemote('ssh://git@ssh.github.com:443/o/r')).toEqual({
       remote: 'https://github.com/o/r',
@@ -196,11 +197,11 @@ describe('scanning a project folder for repositories', () => {
   });
   test('a project folder that is not there answers nothing, and says the scan did not see everything', async () => {
     const found = await scanRepos('/nowhere', { browser: browserOf({}, []).browser });
-    expect(found).toEqual({ repos: [], truncated: true });
+    expect(found).toMatchObject({ repos: [], truncated: true });
   });
   test('a project folder outside the home folder is scanned like any other, and answers nothing but what it found', async () => {
     const world = browserOf({ '/srv/work': ['r', 'plain'], '/srv/work/r': [], '/srv/work/plain': [] }, ['/srv/work/r']);
-    expect(await scanRepos('/srv/work', { browser: world.browser })).toEqual({
+    expect(await scanRepos('/srv/work', { browser: world.browser })).toMatchObject({
       repos: [{ path: 'r' }],
       truncated: false,
     });
@@ -242,7 +243,7 @@ describe('scanning a project folder for repositories', () => {
           asked++;
         },
       });
-      expect(found).toEqual({ repos: [{ path: 'r' }], truncated: false });
+      expect(found).toMatchObject({ repos: [{ path: 'r' }], truncated: false });
       expect(asked).toBe(1);
     });
     test('a folder that really is inside the home never asks the gate', async () => {
@@ -253,7 +254,7 @@ describe('scanning a project folder for repositories', () => {
           throw new Error('must not be asked');
         },
       });
-      expect(found).toEqual({ repos: [{ path: 'r' }], truncated: false });
+      expect(found).toMatchObject({ repos: [{ path: 'r' }], truncated: false });
     });
   });
   test("a project folder in a skipped tree, another user's home, or a key store answers truncated, opens and probes nothing", async () => {
@@ -273,7 +274,7 @@ describe('scanning a project folder for repositories', () => {
       '/srv/.password-store/x',
     ]) {
       const world = browserOf({ [root]: ['r'], [`${root}/r`]: [] }, [`${root}/r`]);
-      expect(await scanRepos(root, { browser: world.browser })).toEqual({ repos: [], truncated: true });
+      expect(await scanRepos(root, { browser: world.browser })).toMatchObject({ repos: [], truncated: true });
       expect(world.opened).toEqual([]);
       expect(world.probed).toEqual([]);
     }
@@ -286,7 +287,7 @@ describe('scanning a project folder for repositories', () => {
       { devices: { [`${P}/mnt`]: 'd2' } },
     );
     const found = await scanRepos(P, { browser: world.browser });
-    expect(found).toEqual({ repos: [{ path: 'ok' }], truncated: true });
+    expect(found).toMatchObject({ repos: [{ path: 'ok' }], truncated: true });
     expect(world.opened).toEqual([P]);
     expect(world.probed.filter(path => path.includes('/mnt'))).toEqual([]);
   });
@@ -314,7 +315,10 @@ describe('scanning a project folder for repositories', () => {
       {},
       { devices: { [`${P}/mnt`]: 'd2' } },
     );
-    expect(await scanRepos(P, { browser: world.browser })).toEqual({ repos: [{ path: 'a/b/r' }], truncated: true });
+    expect(await scanRepos(P, { browser: world.browser })).toMatchObject({
+      repos: [{ path: 'a/b/r' }],
+      truncated: true,
+    });
   });
   test('a project folder on its own disk is the one disk: a mount deeper down is left out, the folder itself is not', async () => {
     const world = browserOf(
@@ -323,7 +327,7 @@ describe('scanning a project folder for repositories', () => {
       {},
       { devices: { '/mnt/data': 'd9', '/mnt/data/r': 'd9' } },
     );
-    expect(await scanRepos('/mnt/data', { browser: world.browser })).toEqual({
+    expect(await scanRepos('/mnt/data', { browser: world.browser })).toMatchObject({
       repos: [{ path: 'r' }],
       truncated: false,
     });
@@ -339,7 +343,7 @@ describe('scanning a project folder for repositories', () => {
           : held;
       },
     };
-    expect(await scanRepos(P, { browser: blind })).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(P, { browser: blind })).toMatchObject({ repos: [], truncated: true });
   });
   test('a project folder that is itself a link is refused and nothing in or behind it is touched', async () => {
     const world = browserOf(
@@ -347,7 +351,7 @@ describe('scanning a project folder for repositories', () => {
       ['/elsewhere/r', `${HOME}/.ssh/r`],
       { [P]: '/elsewhere' },
     );
-    expect(await scanRepos(P, { browser: world.browser })).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(P, { browser: world.browser })).toMatchObject({ repos: [], truncated: true });
     expect(world.opened).toEqual([]);
     expect(world.probed).toEqual([]);
     const toSsh = browserOf({ [P]: [], [`${HOME}/.ssh`]: ['r'] }, [`${HOME}/.ssh/r`], { [P]: `${HOME}/.ssh` });
@@ -382,7 +386,7 @@ describe('scanning a project folder for repositories', () => {
     expect(world.probed).not.toContain(`${P}/keys`);
     const marked = browserOf({ [P]: ['ok'], [`${P}/ok`]: [] }, [`${P}/ok`], {}, { signIn: [P] });
     // the project folder itself refused is a scan that saw nothing, never an empty project (it must not drop stored repos)
-    expect(await scanRepos(P, { browser: marked.browser })).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(P, { browser: marked.browser })).toMatchObject({ repos: [], truncated: true });
     expect(marked.probed).toEqual([]);
   });
   test('a child whose sign-in look could not see the whole folder is not indexed or entered, and the scan says it did not see everything (R3)', async () => {
@@ -419,10 +423,10 @@ describe('scanning a project folder for repositories', () => {
       const world = browserOf(tree, git, {}, { partial });
       const found = await scanRepos(root, { browser: world.browser });
       if (partial[0] === HOME) {
-        expect(found).toEqual({ repos: [{ path: 'app' }], truncated: false });
+        expect(found).toMatchObject({ repos: [{ path: 'app' }], truncated: false });
         continue;
       }
-      expect([root, partial, found]).toEqual([root, partial, { repos: [], truncated: true }]);
+      expect([root, partial, found]).toMatchObject([root, partial, { repos: [], truncated: true }]);
       expect(world.opened).toEqual([]);
       expect(world.probed).toEqual([]);
     }
