@@ -131,7 +131,11 @@ export function createPhoneBargeIn(onResult?: (result: EchoCheckResult) => void)
       units += 1;
       if (levelOf(samples) >= MIN_SPEECH_RMS) loudUnits += 1;
       if (detector.push(samples, true)) settle('failed');
-      else if (units * UNIT_MS >= ECHO_CHECK_MS) settle('passed');
+      else if (units * UNIT_MS >= ECHO_CHECK_MS) {
+        // The speech counted while checking is the check's, not barge-in's: a run of echo at the 2 s mark must not carry over.
+        detector.reset();
+        settle('passed');
+      }
       return false;
     },
   };

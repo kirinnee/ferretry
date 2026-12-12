@@ -159,6 +159,17 @@ describe("echo check for talking over the phone's own voice (V3)", () => {
     expect(fired).toEqual([needed - 1]);
   });
 
+  test('loud echo for 280 ms right at the 2 s mark passes, and the run does not carry over: the next loud unit does not fire', () => {
+    const p = createPhoneBargeIn();
+    for (let index = 0; index < 43; index += 1) p.push(quiet(), true);
+    for (let index = 0; index < 7; index += 1) expect(p.push(loud(), true)).toBe(false);
+    expect(p.verdict()).toBe('passed');
+    // A full 300 ms of speech is needed after the pass, not one more unit.
+    const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    for (let index = 0; index < needed - 1; index += 1) expect(p.push(loud(), true)).toBe(false);
+    expect(p.push(loud(), true)).toBe(true);
+  });
+
   test('speech while the voice is NOT speaking never fires, and does not count toward the check', () => {
     const p = createPhoneBargeIn();
     for (let index = 0; index < 100; index += 1) expect(p.push(loud(), false)).toBe(false);
