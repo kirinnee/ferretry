@@ -577,6 +577,35 @@ describe('the WebRTC carrier, browser side', () => {
     },
   );
 
+  it('should read the path’s own loss from its connectivity checks, and say nothing without enough of them', async () => {
+    // Arrange
+    const built = harness();
+    const none = await built.subject.lossPercent();
+    await connected(built);
+    const peer = built.peers[0] as FakePeer;
+
+    // Act
+    peer.stats = [
+      ['p', { type: 'candidate-pair', state: 'succeeded', nominated: true, requestsSent: 3, responsesReceived: 3 }],
+    ];
+    const tooFew = await built.subject.lossPercent();
+    // 41 sent, one possibly still in flight, 36 answered: 4 lost of 41.
+    peer.stats = [
+      ['p0', { type: 'candidate-pair', state: 'succeeded', requestsSent: 50, responsesReceived: 50 }],
+      ['p1', { type: 'candidate-pair', state: 'succeeded', nominated: true, requestsSent: 41, responsesReceived: 36 }],
+    ];
+    const nominated = await built.subject.lossPercent();
+    peer.stats = [
+      ['p', { type: 'candidate-pair', state: 'succeeded', nominated: true, requestsSent: 20, responsesReceived: 20 }],
+    ];
+    const clean = await built.subject.lossPercent();
+    peer.stats = [['p', { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.02 }]];
+    const noCounters = await built.subject.lossPercent();
+
+    // Assert
+    should([none, tooFew, nominated, clean, noCounters]).deepEqual([undefined, undefined, 10, 0, undefined]);
+  });
+
   it('should close its connection when asked, and do nothing when it holds none', async () => {
     // Arrange
     const built = harness();

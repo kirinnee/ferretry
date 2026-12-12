@@ -40,6 +40,7 @@ import {
 import { type BrowserSocket, createBrowserRelayDial } from '../adapters/browser-relay-dial.ts';
 import type { IntroducerRequest } from '../lib/introducers.ts';
 import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
+import type { ConnectionStatsLog } from '../lib/connection-stats.ts';
 import type { MachineRtt } from '../lib/machine-rtt.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
@@ -153,6 +154,8 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
   readonly drops?: Pick<CarrierDropLog, 'dropped' | 'reconnected'>;
   /** Told the round trip (ms) of every answered ping on any held session: the link-quality signal's one measurement. */
   readonly rtt?: (ms: number) => void;
+  /** Told every ping a held session sends and every byte count it carries: the live connection stats' inputs. */
+  readonly stats?: Pick<ConnectionStatsLog, 'pinged' | 'ponged' | 'carried'>;
   /**
    * The last round trip measured to each machine, kept across reloads. It sets how long a direct leg may take to be
    * accepted (a slow link needs several round trips) and what a new session's keepalive assumes. Absent: nothing is
@@ -998,10 +1001,14 @@ export class CarrierRouter {
         method: ConnectionMethod,
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
-      rtt: (_method: ConnectionMethod, ms: number) => {
+      rtt: (method: ConnectionMethod, ms: number) => {
         this.deps.rtt?.(ms);
+        this.deps.stats?.ponged(daemonId, method.kind, ms);
         this.deps.machineRtt?.record(daemonId, ms);
       },
+      pinged: (method: ConnectionMethod) => this.deps.stats?.pinged(daemonId, method.kind),
+      carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) =>
+        this.deps.stats?.carried(daemonId, method.kind, direction, bytes),
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
       // A handshake slower than the remembered round trip says that number came from another link (a clean LAN, then a
       // 2 s mobile one): the next session's direct deadline and keepalive start from it instead of the 4 s floor. A

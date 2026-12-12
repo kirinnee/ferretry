@@ -16,6 +16,8 @@ import { Snail } from 'lucide-react';
 import { createElement, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { LinkModePort } from '../../../contract/index.ts';
+import type { ConnectionStatsLog } from '../../lib/connection-stats.ts';
+import { ConnectionStatsBlock } from '../carrier/connection-stats-block.tsx';
 import { DROPS_WINDOW_MS, type LinkReason } from './detector.ts';
 
 /** What the mode does, the first line of the panel. */
@@ -46,6 +48,8 @@ interface LinkIndicatorSource extends LinkModePort {
 
 export interface LinkIndicatorPorts {
   readonly mode: LinkIndicatorSource;
+  /** What the link is doing now, for the whole device; absent, the panel shows only the reason. */
+  readonly stats?: Pick<ConnectionStatsLog, 'read'>;
 }
 
 /* ---------- hidden for this visit: one value for every copy, gone on reload ---------- */
@@ -167,6 +171,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
               { className: 'm-0 text-muted', 'data-link-indicator-why': '' },
               linkIndicatorWhy(held.mode.reason()),
             ),
+            held.stats === undefined ? null : createElement(ConnectionStatsBlock, { source: held.stats }),
             createElement(
               'button',
               {
