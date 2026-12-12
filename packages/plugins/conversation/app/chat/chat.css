@@ -1515,11 +1515,13 @@ button.fy-receipt {
 }
 /* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
    attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this ferret" (156px)
-   is cut off. When the ROW is <= 360px (its own width, a container query, never the screen's) each side is a column instead —
+   is cut off. When the ROW's content is <= 340px (its own width, a container query, never the screen's; a container query reads the
+   content box, which is the screen less the composer's 32px of padding: a 344px cover is 312, a 390px phone is 358) each side is a column instead —
    attach over the mic on the start, Talk over Send on the end (Talk, Interrupt & send, Send while a turn runs) — which hands the
-   field about 90px back. A 390px phone or wider keeps its one clean row. */
-@container fy-composer-row (max-width: 360px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-dock {
+   field about 90px back. A 390px phone or wider keeps its one clean row, and so does the Button layout sample in Settings (a small
+   picture of a row, which must show a row whatever size its picture box is). */
+@container fy-composer-row (max-width: 340px) {
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(.fy-dls__composer) .fy-composer-dock {
     align-items: center;
     flex-direction: column;
   }
