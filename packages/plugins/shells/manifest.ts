@@ -173,5 +173,6 @@ export default definePlugin({
   doctor: ['shells-nix'],
 
   // nix fetches flake inputs itself, so no host is reachable through `kernel.fetch`; the build runs under `nix`.
-  permissions: { roots: [], network: [], spawn: ['nix'], secrets: [] },
+  // `which` and `printenv`: `nix` is looked for by absolute folder (`daemon/lib/nix-locations.ts`) and then run by that path.
+  permissions: { roots: [], network: [], spawn: ['nix', 'printenv'], secrets: [], which: true },
 });

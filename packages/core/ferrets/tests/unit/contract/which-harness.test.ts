@@ -80,14 +80,18 @@ describe('whichHarness', () => {
   test('a machine fact that cannot be read never throws: the folders that need no home are still searched', async () => {
     const w = world({ factsThrow: true, home: '', fallback: '/usr/local/bin/agy' });
     expect(await whichHarness(w.kernel, 'agy')).toBe('/usr/local/bin/agy');
-    expect(w.whichCalls[1]?.directories).toEqual(['/usr/local/bin']);
+    expect(w.whichCalls[1]?.directories).toEqual(['/nix/var/nix/profiles/default/bin', '/usr/local/bin']);
   });
 });
 
 describe('harnessFallbackDirectories (the one list, now owned by Ferrets)', () => {
   test('a relative or empty home leaves the folders under it out', () => {
-    expect(harnessFallbackDirectories({ home: 'relative', platform: 'linux' })).toEqual(['/usr/local/bin']);
+    expect(harnessFallbackDirectories({ home: 'relative', platform: 'linux' })).toEqual([
+      '/nix/var/nix/profiles/default/bin',
+      '/usr/local/bin',
+    ]);
     expect(harnessFallbackDirectories({ home: '', platform: 'darwin' })).toEqual([
+      '/nix/var/nix/profiles/default/bin',
       '/usr/local/bin',
       '/opt/homebrew/bin',
     ]);
@@ -96,5 +100,6 @@ describe('harnessFallbackDirectories (the one list, now owned by Ferrets)', () =
     const list = harnessFallbackDirectories({ home: '/home/me/', platform: 'linux' });
     expect(new Set(list).size).toBe(list.length);
     expect(list.slice(0, 3)).toEqual(['/home/me/.local/bin', '/home/me/.npm-global/bin', '/home/me/.bun/bin']);
+    expect(list).toContain('/nix/var/nix/profiles/default/bin');
   });
 });
