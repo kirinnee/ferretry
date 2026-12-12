@@ -206,6 +206,23 @@ const restoreWidth = (): void => {
   if (widthDescriptor.saved) Object.defineProperty(window, 'innerWidth', widthDescriptor.saved);
 };
 
+describe('the Options button on a phone', () => {
+  it('shows the word "Options" at phone widths too, not just an icon', async () => {
+    for (const width of [344, 412]) {
+      setWidth(width);
+      try {
+        const root = await draw([mode('agenda', 'Agenda mode On')]);
+        expect(trigger(root)?.textContent).toContain('Options');
+        expect(trigger(root)?.getAttribute('aria-label')).toBeNull();
+        await mounted?.unmount();
+        mounted = undefined;
+      } finally {
+        restoreWidth();
+      }
+    }
+  });
+});
+
 describe('a row that opens a dialog as it puts the menu away', () => {
   it('leaves focus in the dialog on a desktop, not on the Modes button behind it', async () => {
     const root = await draw([], [dialogRow(false)]);

@@ -83,7 +83,6 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         aria-controls={open ? id : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={phone ? 'Options' : undefined}
         className="kt-btn kt-btn--sm"
         data-modes-trigger=""
         onClick={() => {
@@ -95,7 +94,7 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         type="button"
       >
         <SlidersHorizontal aria-hidden="true" size={14} />
-        {phone ? null : <span>Options</span>}
+        <span>Options</span>
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {open && !phone ? <div aria-hidden="true" className="fy-modes__scrim" {...scrim} /> : null}
