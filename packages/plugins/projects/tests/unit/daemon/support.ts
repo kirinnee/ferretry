@@ -104,7 +104,7 @@ export function registryOver(machine: FakeMachine = fakeMachine(), store = memor
     clock: { now: () => '2026-11-07T09:00:00.000Z' as Instant },
     newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
     registered: id => said.push(`registered ${id}`),
-    removed: id => said.push(`removed ${id}`),
+    removed: id => void said.push(`removed ${id}`),
   });
   return { registry, store, said, machine };
 }

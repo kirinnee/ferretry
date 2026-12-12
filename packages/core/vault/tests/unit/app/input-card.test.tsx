@@ -140,6 +140,27 @@ describe('the input card holds a typed value only in its field', () => {
     }
   });
 
+  it('B5-24 Send shows it is working (aria-busy, Sending…) while the daemon answers, and is free to read after', async () => {
+    const hold = held();
+    const { mounted, calls } = await card(terminalRequest(), async () => {
+      await hold.gate;
+      return DELIVERED;
+    });
+    try {
+      await typeInto(field(mounted.container), FAKE_VALUE);
+      const send = q<HTMLButtonElement>(mounted.container, '[data-input-send]');
+      await click(send);
+      expect(send.getAttribute('aria-busy')).toBe('true');
+      expect(send.textContent).toBe('Sending…');
+      expect(send.disabled).toBe(true);
+      expect(calls).toHaveLength(1);
+      hold.release();
+      await settle();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('I6 clears the field when a refused send leaves the card open, so a retry asks for the value again', async () => {
     const { mounted } = await card(terminalRequest(), async () => {
       throw Object.assign(new Error('the daemon refused'), { status: 409, code: 'target_changed' });

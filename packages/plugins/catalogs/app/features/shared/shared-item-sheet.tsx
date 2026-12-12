@@ -16,7 +16,7 @@ import {
 import { createContext, useContext, useId, useMemo, useState } from 'react';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import type { OpenedItemValue } from './shared-controller.ts';
-import { Button, SelectBox } from '@ferretry/app/ui';
+import { ActionButton, Button, SelectBox } from '@ferretry/app/ui';
 import { CatalogSheet } from '../catalogs/catalog-parts.tsx';
 import type { TargetDraft } from '../catalogs/catalog-install-model.ts';
 import { MarkedText, ReviewBody, WarningList } from '../catalogs/catalog-review-view.tsx';
@@ -110,9 +110,9 @@ export function SharedItemSheet({
       <ReviewBody entries={entries} warnings={warnings} audience="installer" />
       {target === undefined && choose !== undefined ? (
         <div className="flex min-w-0 flex-col gap-xs" data-shared-install="">
-          <Button type="button" variant="primary" onClick={() => void ask()} data-shared-install-button="">
+          <ActionButton variant="primary" onAction={ask} data-shared-install-button="">
             {INSTALL_ON_MACHINE}
-          </Button>
+          </ActionButton>
         </div>
       ) : target === undefined ? (
         <p className="m-0 text-cell text-muted" data-shared-not-paired="">
