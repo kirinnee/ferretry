@@ -140,3 +140,94 @@
     width: 12rem;
   }
 }
+
+/* THE LOGINS STRIP under the composer (quota-readout.tsx): ONE row of compact chips in the shell's own font — never wrapping onto a
+   second row. The chips that do not fit are measured, then hidden here (they stay in the DOM so their width can be read) and
+   listed behind "+N". Muted by default; only a login that needs the person (needs sign-in, at limit, running out) takes colour. */
+.fy-login-strip {
+  align-items: center;
+  display: flex;
+  font: inherit;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+.fy-login-strip__row {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  position: relative;
+}
+.fy-login-chip {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  font-size: 12px;
+  gap: 6px;
+  line-height: 1.3;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.fy-login-chip[data-hidden] {
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  visibility: hidden;
+}
+.fy-login-chip__name {
+  color: var(--fg);
+}
+.fy-login-chip[data-tone='warn'] .fy-login-chip__text {
+  color: var(--warn);
+}
+.fy-login-chip[data-tone='err'] {
+  border-color: var(--err);
+}
+.fy-login-chip[data-tone='err'] .fy-login-chip__text {
+  color: var(--err);
+}
+.fy-login-more {
+  flex: none;
+  position: relative;
+}
+/* "+N" is a chip, not a 44px touch square (the global coarse-pointer button floor would make it a big circle in a one-chip row). */
+:root .fy-login-more__button {
+  cursor: pointer;
+  height: auto;
+  justify-content: center;
+  min-height: 28px;
+  min-width: 36px;
+  width: auto;
+}
+.fy-login-more__list {
+  background: var(--surface);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-control, 8px);
+  bottom: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  max-width: min(22rem, calc(100vw - 32px));
+  width: max-content;
+  padding: 8px;
+  position: absolute;
+  right: 0;
+  z-index: var(--z-popover, 45);
+}
+.fy-login-more__list .fy-login-chip {
+  max-width: 100%;
+}
