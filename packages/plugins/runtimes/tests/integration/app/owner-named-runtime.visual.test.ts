@@ -93,8 +93,8 @@ for (const look of LOOKS)
             const owned = (await tab.locator('[data-runtime-card="claude-work"]').textContent()) ?? '';
             const made = (await tab.locator('[data-runtime-card="claude-default"]').textContent()) ?? '';
             expect(owned).toContain('claude-work');
-            expect(owned).not.toContain('Claude · your terminal sign-in');
-            expect(made).toContain('Claude · your terminal sign-in');
+            expect(owned).not.toContain('Claude · signed in on this machine');
+            expect(made).toContain('Claude · signed in on this machine');
             expect(made).not.toContain('claude-default');
             const widths = await tab.evaluate(() => ({
               scroll: document.documentElement.scrollWidth,

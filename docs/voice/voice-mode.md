@@ -59,7 +59,7 @@ under an agenda item's reply box). Voice's own code is `app/components/voice-mod
 
 **Built (voice mode unit 8).** Voice mode runs on the machine; the phone's own engine is only ever the fallback (owner
 decision 2026-11-23). The same panel, the same two buttons and the same hidden composer carry on, with a banner at the top
-of the panel (`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are three ways in, and
+of the panel (`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are four ways in, and
 nothing else starts it:
 
 1. **The machine cannot be reached when Voice mode is pressed** (`GET /v1/voice/engine` fails): "Your machine cannot be
@@ -71,6 +71,22 @@ nothing else starts it:
    anyway.
 3. **The person chose "Keep audio on this phone"** (Settings › Voice › Voice mode; `voiceModeOnPhone` in this browser's
    live-voice settings, off by default). The machine is then not asked at all, and the banner says that is why.
+4. **The machine has no speech installed** (B5-26, owner 2026-12-12: "when users click talk, have a default that works"). Talk
+   never dead-ends and never makes the person download first: it starts on this phone and the banner says the machine has no
+   speech and where to install it (Settings › Voice mode). The person's own dictation engine listens when it can run here
+   (its model installed); otherwise the **browser's own speech** listens, which needs no download (`lib/voice-mode/phone-listener.ts`,
+   `phoneListenerSettings`). Because that engine can send what is said to the browser's vendor, **the phone panel says so on every
+   way in** (`data-voice-mode-browser-note`, under the banner: kept on the phone, a slow link, an unreachable or lost machine, no
+   speech on the machine), never only on this one.
+   The phone speaks replies in its own voice ([reply-voice.md](reply-voice.md#the-phones-own-voice-b5-12)).
+
+**When nothing can listen** (no dictation engine that runs here, no browser speech, and no speech on the machine, or a phone
+told to keep audio but with nothing to listen with) Talk starts nothing. The notice above the composer says so and carries
+**Open voice settings**, which opens that machine's settings at the control that fixes the reason given: no speech on the
+machine → Settings › Voice mode, the **Speech on this machine** row (`#settings-voice-mode-speech`), with the install button
+beside it; machine unreachable or a slow link → Settings › Voice (the dictation engines); the person chose to keep audio on the
+phone → the **Keep audio on this phone** row (`#settings-voice-mode-on-phone`). Each reason is said in its own words (an
+unreachable machine is never called "no speech installed").
 
 What the phone's engine is: the dictation engine the person already chose (Settings › Voice: Parakeet on this device, the
 browser's voice, the others), driven by `useDictation` as a person would drive it, into an empty draft that is never shown
@@ -275,9 +291,12 @@ step (`features/onboarding/voice-mode-setup.tsx`, handed to the step as its `voi
 engine's own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to
 WebAssembly needs nothing different here.
 
+The same Voice mode section also offers the **reply voice**, including **Phone's own voice** (nothing to download), and a
+**Hear it** for it, so the person hears each choice before leaving the step.
+
 It is **optional and skippable**. The section says so ("Finish later in Settings › Voice"); the step's Next never waits for
 it (the machine downloads on its own, and the step is not held busy), and the frame's **Later** leaves the whole step for
-Settings. It writes nothing to this device: each press is the machine's own install or setting, and what Next saves
+Settings. Each press is the machine's own install or setting (choosing the phone's own reply voice is the one thing it writes to this device, in the browser's live-voice settings), and what Next saves
 (this device's dictation engine) is exactly what it was without the section. Talk to test takes `limitMs` (10 s here, and
 none in Settings): at the limit it ends the stream, tells the machine, and says "Stopped after 10 s."
 

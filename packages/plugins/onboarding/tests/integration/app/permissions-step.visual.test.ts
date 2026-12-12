@@ -1,8 +1,9 @@
 /**
- * THE ONBOARDING "PERMISSIONS" STEP in a real browser over fake data (`fixtures/permissions-step-scene.tsx`): ONE tick-box, "Use Ferretry's
- * autonomous defaults (recommended)", ticked by default, covering Claude Code and Codex together; the per-harness Auto / Skip choice sits
- * under "Change"; Next is the only thing that writes. The page counter reads "Step 3 of 20" with a bar of 20 segments (the total is
- * the same on every page of a run). No sideways scroll, every target at least 44px tall.
+ * THE ONBOARDING "PERMISSIONS" STEP in a real browser over fake data (`fixtures/permissions-step-scene.tsx`): ONE question, two plain
+ * choices ("Let ferrets act without asking (recommended for your own machine)" chosen by default, "Ask me before risky actions"),
+ * covering Claude Code and Codex together; Next is the only thing that writes. The page counter reads "Step 3 of 20" with a bar of 20
+ * segments (the total is the same on every page of a run). No sideways scroll, every target at least 44px tall, at the Galaxy Fold's
+ * 344 / 412 / 884 px as well as 390 and 1280.
  *
  * Set `FY_PERMISSIONS_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
  */
@@ -57,10 +58,13 @@ afterAll(async () => {
 });
 
 const VARIANTS = [
-  { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
-  { name: '1440-dark', width: 1_440, height: 900, phone: false, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
+  { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
+  { name: '884-light', width: 884, height: 900, phone: false, scheme: 'light' },
+  { name: '412-light', width: 412, height: 844, phone: true, scheme: 'light' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
+  { name: '344-light', width: 344, height: 760, phone: true, scheme: 'light' },
 ] as const;
 type Variant = (typeof VARIANTS)[number];
 
@@ -95,36 +99,30 @@ const writes = (tab: Page) =>
 
 for (const variant of VARIANTS)
   describe(`the permissions step, ${variant.name}`, () => {
-    it('one ticked tick-box covers both harnesses; Change opens the per-harness choice; nothing is written until Next', async () => {
+    it('one question, two plain choices, Skip chosen; nothing is written until Next', async () => {
       const { tab, problems, close } = await open(variant);
       try {
-        const tick = tab.locator('[data-permissions-defaults] input');
-        expect(await tick.isChecked()).toBe(true);
-        const box = await tab.locator('[data-permissions-defaults]').boundingBox();
-        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-        expect(await tab.locator('[data-permissions-defaults]').innerText()).toContain('Claude Code and Codex');
+        const rows = tab.locator('[data-permissions-defaults] [role="radiogroup"] label');
+        expect(await rows.count()).toBe(2);
+        expect(await rows.nth(0).innerText()).toContain(
+          'Let ferrets act without asking (recommended for your own machine)',
+        );
+        expect(await rows.nth(1).innerText()).toContain('Ask me before risky actions');
+        expect(await tab.locator('[data-permissions-defaults] input[value="skip"]').isChecked()).toBe(true);
+        for (const index of [0, 1])
+          expect((await rows.nth(index).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
         // The counter: "Step 3 of 20", a bar of 20 segments, the third lit.
         expect(await tab.locator('.fy-sp-progress__text').innerText()).toContain('Step 3 of 20');
         expect(await tab.locator('.fy-sp-progress__segment').count()).toBe(20);
-        expect(await tab.locator('[data-permissions-details]').count()).toBe(0);
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
         ).toBeLessThanOrEqual(0);
         await shot(tab, variant, 'defaults');
 
-        expect((await tab.locator('[data-permissions-change]').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-        await tab.locator('[data-permissions-change]').click();
-        await tab.waitForSelector('[data-permissions-harness="codex"]');
-        expect(await tab.locator('[data-permissions-harness] input[type="radio"]').count()).toBe(4);
-        expect(await tab.locator('[data-permissions-harness="claude-code"] input[value="skip"]').isChecked()).toBe(
-          true,
-        );
-        await shot(tab, variant, 'change-open');
-
-        await tab.locator('[data-permissions-harness="codex"] label', { hasText: 'Auto mode' }).click();
-        expect(await tick.isChecked()).toBe(false);
+        await rows.nth(1).click();
+        expect(await tab.locator('[data-permissions-defaults] input[value="auto"]').isChecked()).toBe(true);
         expect(await writes(tab)).toEqual([]);
-        await shot(tab, variant, 'codex-auto');
+        await shot(tab, variant, 'ask');
         expect(problems).toEqual([]);
       } finally {
         await close();
@@ -133,11 +131,10 @@ for (const variant of VARIANTS)
   });
 
 describe('Next writes only permissionMode, once per file that changed', () => {
-  it('unticking the box sets Auto mode in both files and nothing else', async () => {
+  it('choosing "Ask me" sets Auto mode in both files and nothing else', async () => {
     const { tab, close } = await open(VARIANTS[0]);
     try {
-      await tab.locator('[data-permissions-defaults] label, [data-permissions-defaults]').first().click();
-      await tab.waitForSelector('[data-permissions-details]');
+      await tab.locator('[data-permissions-defaults] label', { hasText: 'Ask me before risky actions' }).click();
       await tab.locator('[data-step-next]').click();
       await tab.waitForFunction(() => (window as unknown as { __writes: unknown[] }).__writes.length === 2);
       expect(await writes(tab)).toEqual([
@@ -149,11 +146,10 @@ describe('Next writes only permissionMode, once per file that changed', () => {
     }
   });
 
-  it('a file already on Auto starts the box unticked with Change open', async () => {
+  it('a file already on Auto starts with "Ask me" chosen', async () => {
     const { tab, close } = await open(VARIANTS[0], '&claude=auto');
     try {
-      expect(await tab.locator('[data-permissions-defaults] input').isChecked()).toBe(false);
-      expect(await tab.locator('[data-permissions-details]').count()).toBe(1);
+      expect(await tab.locator('[data-permissions-defaults] input[value="auto"]').isChecked()).toBe(true);
       await shot(tab, VARIANTS[0], 'claude-auto');
     } finally {
       await close();
@@ -163,7 +159,7 @@ describe('Next writes only permissionMode, once per file that changed', () => {
   it('only Codex picked: the page covers Codex alone', async () => {
     const { tab, close } = await open(VARIANTS[0], '&only=codex');
     try {
-      expect(await tab.locator('[data-permissions-defaults]').innerText()).toContain('Codex run commands');
+      expect(await tab.locator('[data-permissions-defaults]').innerText()).toContain('Codex:');
       expect(await tab.locator('[data-permissions-defaults]').innerText()).not.toContain('Claude Code');
     } finally {
       await close();

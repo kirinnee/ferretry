@@ -8,14 +8,12 @@ import {
   builtinProfileLayers,
   starterModelSet,
 } from '../../../../daemon/lib/account/builtin-autonomous.ts';
-import { claudeRuntimesKit } from '../../../../../claude-code/daemon/lib/runtimes-kit/index.ts';
-import { codexRuntimesKit } from '../../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { EMPTY_RUNTIME_IDS } from '../../../../daemon/lib/account/ids.ts';
 import { type MaterialiseInput, materialiseFleet } from '../../../../daemon/lib/account/materialise.ts';
 import { type AccountModel, type Credential, parseAccountModel } from '../../../../daemon/lib/account/schema.ts';
 import { GOLDEN_CATALOGS } from './catalogs.ts';
 import type { FleetLayout, FleetModelApplyPlan } from '../../../../daemon/lib/provisioning.ts';
-import { REAL_KITS } from '../../../support/real-kits.ts';
+import { REAL_KITS, realKitsAt } from '../../../support/real-kits.ts';
 
 /** Claude's comfort settings, as its plugin gives them. */
 const CLAUDE_COMFORT = REAL_KITS.get('claude')?.comfortSettings as unknown as { document: Record<string, unknown> };
@@ -116,15 +114,10 @@ const MCP_NAMES: readonly McpName[] = ['files', 'docs', 'feed', 'notes'];
 const INACTIVE_MCP = { archive: { command: 'npx', args: ['server-archive'], env: { ARCHIVE_MODE: 'read' } } };
 
 /**
- * One machine with ONE runtime on the chosen harness, login store and Agent permissions, its profile carrying
+ * One machine with ONE runtime on the chosen harness, login store and (through the kits) Agent permissions, its profile carrying
  * instructions, all three MCP kinds, a skill and a model set that names a default model (or, with `defaultModel: false`, no model set at all).
  */
-function worldModel(
-  harness: GoldenHarness,
-  store: GoldenStore,
-  permissions: GoldenPermissions,
-  options: WorldOptions = {},
-): AccountModel {
+function worldModel(harness: GoldenHarness, store: GoldenStore, options: WorldOptions = {}): AccountModel {
   const withoutModel = options.defaultModel === false;
   const models = harness === 'claude' ? ['claude-opus-5-5', 'claude-sonnet-5-5'] : ['gpt-6', 'gpt-6-mini'];
   const credentialId = `${harness}-${store}`;
@@ -134,7 +127,6 @@ function worldModel(
   if (options.builtin === true) {
     return parseAccountModel({
       version: 1,
-      machine: { agentPermissions: permissions === 'skip' ? 'skip' : 'auto' },
       credentials: { [credentialId]: credentialOf(harness, store, options.catalogs === true) },
       components: {
         instructions: builtinComponents(REAL_KITS).instructions,
@@ -147,7 +139,6 @@ function worldModel(
   }
   return parseAccountModel({
     version: 1,
-    machine: { agentPermissions: permissions === 'skip' ? 'skip' : 'auto' },
     credentials: { [credentialId]: credentialOf(harness, store, options.catalogs === true) },
     components: {
       instructions: { main: { file: 'components/instructions/main.md' } },
@@ -188,7 +179,7 @@ export function planOf(
   permissions: GoldenPermissions,
   options: WorldOptions = {},
 ): FleetModelApplyPlan {
-  const model = worldModel(harness, store, permissions, options);
+  const model = worldModel(harness, store, options);
   return materialiseFleet({
     model,
     layout: LAYOUT,
@@ -200,10 +191,8 @@ export function planOf(
     harnessCommands: { claude: '/opt/harness/bin/claude', codex: '/opt/harness/bin/codex' },
     hostCodexHome: '/home/person/.codex',
     acceptsAutoPermissionMode: permissions !== 'auto-refused',
-    kits: new Map([
-      ['claude', claudeRuntimesKit],
-      ['codex', codexRuntimesKit],
-    ]),
+    // Each harness's own file says the mode: that is what a launch reads.
+    kits: realKitsAt(permissions === 'skip' ? 'skip' : 'auto'),
     loginStores: loginStoresFor(harness, `${harness}-${store}`),
     ...(options.catalogs === true ? { modelCatalogs: GOLDEN_CATALOGS } : {}),
     bodies: {

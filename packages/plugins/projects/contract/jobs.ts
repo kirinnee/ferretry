@@ -1,6 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { ProjectInfoSchema, ProjectRefusalSchema } from './wire.ts';
+import { ProjectRefusalSchema, ProjectRegistrationSchema } from './wire.ts';
 
 /**
  * A clone that runs in the daemon, so the tab may close without stopping it (B5-19 S3). `POST /v1/projects` with
@@ -36,7 +36,7 @@ export const ProjectJobSchema = z.strictObject({
   /** What it is doing in git's words (`Receiving objects`), or, when `failed`, the sentence that says why. Never carries an address's credentials. */
   message: z.string().min(1).max(500).optional(),
   /** With `done`: the project that was made. */
-  project: ProjectInfoSchema.optional(),
+  project: ProjectRegistrationSchema.optional(),
   /** With `failed`: the refusal, so a screen can tell a folder that is taken from a clone that broke. */
   refusal: ProjectRefusalSchema.optional(),
   startedAt: InstantSchema,

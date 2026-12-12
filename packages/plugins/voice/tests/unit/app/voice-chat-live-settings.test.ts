@@ -30,6 +30,7 @@ describe('defaults', () => {
       maxSeconds: 60,
       voiceModeOnPhone: false,
       voiceModeSounds: true,
+      replyOnPhone: false,
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -66,6 +67,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       whatToRead: 'every',
       voiceModeOnPhone: true,
       voiceModeSounds: false,
+      replyOnPhone: true,
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -115,6 +117,12 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, voiceModeOnPhone: 'yes' })).voiceModeOnPhone).toBe(false);
   });
 
+  test("the phone's own reply voice is off by default, and a bad value falls back to off", () => {
+    expect(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone).toBe(false);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyOnPhone: true })).replyOnPhone).toBe(true);
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyOnPhone: 'yes' })).replyOnPhone).toBe(false);
+  });
+
   test('unknown extra fields are dropped, so nothing hostile is carried along', () => {
     const parsed = parseLiveVoiceSettings(
       JSON.stringify({ format: 1, autoRead: true, token: 'secret', text: 'a reply' }),
@@ -125,6 +133,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'maxSeconds',
       'rate',
       'readAloudButton',
+      'replyOnPhone',
       'voiceId',
       'voiceModeOnPhone',
       'voiceModeSounds',

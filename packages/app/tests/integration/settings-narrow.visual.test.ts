@@ -1,8 +1,10 @@
 /**
- * SETTINGS AT A MID-WIDTH WINDOW (768 and 1024) in a real browser over fake data: the drawer, the settings list and the panel
- * cannot all fit side by side (at 768 the panel was ~212px between two sidebars), so the list stands above the panel and the
+ * SETTINGS ON A PAGE TOO NARROW FOR A LIST BESIDE THE PANEL (a 768 window) in a real browser over fake data: the drawer, the settings
+ * list and the panel cannot all fit side by side (at 768 the panel was ~212px between two sidebars), so the list stands above the panel and the
  * panel is at least 480px wide on EVERY tab, with no sideways scroll, and the list is ONE compact grouped picker (every page reachable
  * by pointer and by keyboard, nothing sliced by a scroller).
+ *
+ * It is the settings PAGE's width that decides (B5-3), not the window's: at 884 (an unfolded Fold) and 1024 the list is BESIDE the panel.
  *
  * Set `FY_SETTINGS_NARROW_SHOTS_DIR` to keep `<viewport>-<scheme>-<tab>.png` (768 light and dark, three tabs).
  */
@@ -63,8 +65,10 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 const MIN_PANEL = 480;
-const SIZES = [
-  { name: '768', width: 768, height: 1_024 },
+const SIZES = [{ name: '768', width: 768, height: 1_024 }] as const;
+/** Wider windows (an unfolded Fold, a tablet): the page has room, so the sidebar list stands beside the panel. */
+const WIDE_SIZES = [
+  { name: '884', width: 884, height: 1_104 },
   { name: '1024', width: 1_024, height: 768 },
 ] as const;
 const SHOT_TABS = ['logins', 'agenda', 'connections'];
@@ -237,6 +241,37 @@ describe('Settings at a mid-width window', () => {
           previous => document.querySelector('.fy-settings-title')?.textContent !== previous,
           before,
         );
+      } finally {
+        await close();
+      }
+    });
+  }
+
+  for (const size of WIDE_SIZES) {
+    it(`${size.name}: the settings list is the sidebar BESIDE the panel (not the picker, not the phone stack)`, async () => {
+      const { tab, close } = await open(size.width, size.height, 'light', '/d/ws/settings/logins');
+      try {
+        const seen = await tab.evaluate(() => {
+          const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+          const nav = box('.fy-settings-nav');
+          const page = box('.fy-settings-page');
+          const picker = document.querySelector('.fy-settings-picker');
+          return {
+            beside: nav !== undefined && page !== undefined && nav.right <= page.left + 1 && nav.top < page.bottom,
+            pickerDrawn: picker !== null && getComputedStyle(picker).display !== 'none',
+            linksDrawn: [...document.querySelectorAll('.fy-settings-nav a.fy-tab')].filter(
+              el => el.getBoundingClientRect().height > 0,
+            ).length,
+            panel: page?.width ?? Number.NaN,
+            sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+          };
+        });
+        expect(seen.beside).toBe(true);
+        expect(seen.pickerDrawn).toBe(false);
+        expect(seen.linksDrawn).toBeGreaterThan(5);
+        expect(seen.panel).toBeGreaterThanOrEqual(340);
+        expect(seen.sideways).toBe(false);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-sidebar.png`) });
       } finally {
         await close();
       }

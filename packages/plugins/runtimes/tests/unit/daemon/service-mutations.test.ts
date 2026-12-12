@@ -969,7 +969,6 @@ describe('credential.remove (the Runtimes half)', () => {
 describe('machine.settings', () => {
   const settings = (over: object = {}) => ({
     kind: 'machine.settings',
-    agentPermissions: 'skip',
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true },
     ...over,
@@ -983,18 +982,6 @@ describe('machine.settings', () => {
     );
     should(edit.summary).equal('Keep machine settings the same');
     should(edit.consequences).eql([]);
-  });
-
-  it('should change agent permissions and say how it reaches running sessions', () => {
-    const none = derive(settings({ agentPermissions: 'auto' }));
-    should(none.summary).equal('Set agent permissions to Auto mode');
-    should(none.consequences).eql(['Applies to new sessions.']);
-    should(derive(settings({ agentPermissions: 'auto' }), { runningSessions: 1 }).consequences).eql([
-      'Applies to new sessions. 1 running session keeps the old mode (Skip all permission checks) until restarted.',
-    ]);
-    should(derive(settings({ agentPermissions: 'auto' }), { runningSessions: 3 }).consequences).eql([
-      'Applies to new sessions. 3 running sessions keep the old mode (Skip all permission checks) until restarted.',
-    ]);
   });
 
   it('should change the default runtime, or put it back to automatic', () => {
@@ -1083,10 +1070,8 @@ describe('machine.settings', () => {
   });
 
   it('should join several moves into one summary', () => {
-    const edit = derive(settings({ agentPermissions: 'auto', browserMode: 'window', autoResume: false }));
-    should(edit.summary).equal(
-      'Set agent permissions to Auto mode; the browser mode to Real window; auto-resume after restart off',
-    );
+    const edit = derive(settings({ browserMode: 'window', autoResume: false }));
+    should(edit.summary).equal('Set the browser mode to Real window; auto-resume after restart off');
   });
 });
 
@@ -1095,7 +1080,6 @@ describe('the schema and scope checks after a change', () => {
     should(
       refusalOf({
         kind: 'machine.settings',
-        agentPermissions: 'auto',
         defaultRuntime: 'ghost',
         agentControl: { terminals: true, browsers: true, files: true },
       }),

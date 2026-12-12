@@ -145,6 +145,24 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
   to the audit log (a line a minute would drown it): counts and milliseconds only go to the daemon log. The model and the daily
   limit are edited in `voice.yaml`, not on the page.
 
+### The phone's own voice (B5-12)
+
+**Built.** Settings › Voice › Voice mode › **Reply voice source** has a third choice between "On this machine" and
+"ElevenLabs": **Phone's own voice** (owner, 2026-12-12: "for voice mode, why not allow the default voice too?"). It is the
+voice already on the device (`speechSynthesis`, the same speaker Read aloud uses), so there is **nothing to download** and the
+text never leaves the device.
+
+- It is **this device's** choice, kept in this browser's live-voice settings (`replyOnPhone`, off by default), not in the machine's
+  `voice.yaml`: a phone can read in its own voice while a laptop on the same machine uses the machine's. Choosing the machine's
+  or ElevenLabs turns it off and writes `replyVoice.provider` only when it changes.
+- While it is on, voice mode never asks the machine to speak: its reply state is read as absent, exactly as for a device that
+  cannot play the machine's sound, so Auto-read, live lines and the end-of-turn reading all go to the device's voice, and no
+  "cannot play" note is shown (nothing failed). Turning it on mid-chat moves the next line, with no new stream.
+- **Hear it** speaks one sentence in that voice inside the tap (a browser allows speech only from one). A device with no voice
+  says so instead of staying silent. Which device voice is used is the Read aloud voice picker's.
+- Without the choice, the device's voice is still the **fallback** whenever the machine has no reply voice, fails to start, or
+  its sound cannot be decoded here.
+
 ## Read aloud: hearing a reply
 
 The button is **opt-in** (r11 S12): it is hidden until this device turns on **Settings › Voice › Show Read aloud on each reply** (off by default; stored with the other device voice settings, independent of Auto-read). With it on, every assistant message has a **Read aloud** button (icon and words, never an emoji alone). Press it and the device's own voice reads

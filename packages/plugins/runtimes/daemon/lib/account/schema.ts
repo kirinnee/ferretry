@@ -107,13 +107,6 @@ export const isRuntimeName = (value: string): boolean => RuntimeNameSchema.safeP
 // ── Machine ──────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The machine's **Agent permissions** (F4): how an agent runtime's permission mode is set by the
- * fixed layer. `auto` stops to ask before anything that looks risky; `skip` never stops to ask.
- */
-export const AgentPermissionsSchema = z.enum(['auto', 'skip']);
-export type AgentPermissions = z.infer<typeof AgentPermissionsSchema>;
-
-/**
  * "What agents may control" (T, session-spec.html Settings): the three things a person can switch
  * off independently for every agent runtime on this machine. All default on, because the product
  * starts open and the switch is the escape hatch (same posture as `docs/grants.md`'s permissive
@@ -163,7 +156,6 @@ const DEFAULT_RUNTIME_NAME = 'claude-default';
 
 /** The machine's settings, as a shape `machine.yaml` extends with `advanced` (`../config-files/kinds.ts`). */
 const MACHINE_SHAPE = {
-  agentPermissions: AgentPermissionsSchema.default('skip'),
   /**
    * "Default runtime for new agents" (T): the runtime a session starts on when nobody names one.
    * Unset rather than defaulted to {@link DEFAULT_RUNTIME_NAME} here, so a machine with no such

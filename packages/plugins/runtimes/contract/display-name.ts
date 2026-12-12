@@ -13,7 +13,7 @@
  *   still reads that way until it is renamed or re-added; that is the declared limit.
  * - Otherwise it is "<Harness> · <where its sign-in comes from>": the CLI the person already uses in a terminal, a
  *   sign-in made inside Ferretry, or a key or endpoint of a provider.
- * - A label the owner put on the login is appended: `Claude · your terminal sign-in (work)`.
+ * - A label the owner put on the login is appended: `Claude · signed in on this machine (work)`.
  * - Two that would read the same are told apart by the ACCOUNT (the login's email, else its plan: what the login view
  *   already shows, never a credential), then by profile, then by the runtime's own name.
  *
@@ -71,7 +71,7 @@ export const isMachineMadeRuntimeName = (
 const signInSource = (source: RuntimeNameSource): string => {
   switch (source.credential.store) {
     case 'host':
-      return 'your terminal sign-in';
+      return 'signed in on this machine';
     case 'ferretry':
       return FERRETRY_SIGN_IN[source.harness] ?? 'sign-in';
     case 'environment':
@@ -128,11 +128,11 @@ export const runtimeAccountsFrom = (answer: unknown): RuntimeAccounts => {
 };
 
 /**
- * "Claude · your terminal sign-in", "Codex · ChatGPT sign-in", "Claude · API key", or the owner's own name.
+ * "Claude · signed in on this machine", "Codex · ChatGPT sign-in", "Claude · API key", or the owner's own name.
  *
  * `others` is the machine's other runtimes, when the caller has the list (a picker, the Runtimes list). Two machine-made
  * runtimes can read the same (two sign-ins of one kind, or two profiles on one sign-in). Each of them then also says
- * which ACCOUNT it is (`Claude · your terminal sign-in — kirin@example.com`, from `accounts`); when the account does not
+ * which ACCOUNT it is (`Claude · signed in on this machine — kirin@example.com`, from `accounts`); when the account does not
  * tell them apart (the same account, or one the login does not show) it says its profile (`— Fast profile`), and its
  * stored name when the profile does not either. A caller with one runtime alone passes none.
  */
@@ -177,7 +177,7 @@ const loginAsRuntime = (login: LoginNameSource): RuntimeNameSource => ({
 });
 
 /**
- * A login named the way its runtime is: `Claude · your terminal sign-in`, `Claude · Anthropic (work)`, told apart from
+ * A login named the way its runtime is: `Claude · signed in on this machine`, `Claude · Anthropic (work)`, told apart from
  * its peers by account, never by its stored id. The id stays out of the name; a surface shows it on an "id" line.
  */
 export const loginDisplayName = (
@@ -224,4 +224,4 @@ export const modelDisplayName = (
  * that sign-in, so it never calls it "ready", and uses the words onboarding uses (sentence case; a surface that shows it lowercase lowercases it). `undefined` when "ready" is true as it stands.
  */
 export const terminalSignInWords = (store: CredentialStore, word: string): string | undefined =>
-  store === 'host' && word === 'ready' ? 'Uses your terminal sign-in' : undefined;
+  store === 'host' && word === 'ready' ? 'Uses the sign-in on this machine' : undefined;

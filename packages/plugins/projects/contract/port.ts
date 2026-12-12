@@ -1,7 +1,7 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
-import type { ProjectId, ProjectInfo, ProjectRefusal, RegisterProjectRequest } from './wire.ts';
+import type { ProjectId, ProjectInfo, ProjectRefusal, ProjectRegistration, RegisterProjectRequest } from './wire.ts';
 import { ProjectIdSchema } from './wire.ts';
 
 /**
@@ -16,7 +16,7 @@ export interface ProjectsApi {
    * Registers a folder. A folder (or git repository) already registered answers with the record that is already
    * there (the daemon's own dedupe), so the call is idempotent.
    */
-  register(request: RegisterProjectRequest): Promise<Result<ProjectInfo, ProjectRefusal>>;
+  register(request: RegisterProjectRequest): Promise<Result<ProjectRegistration, ProjectRefusal>>;
   remove(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>>;
 }
 

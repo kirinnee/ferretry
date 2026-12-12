@@ -22,7 +22,7 @@ describe('how a login is worded', () => {
   it('names a login by who it is: email, else plan, else where its sign-in comes from; never by its id', () => {
     expect(loginName(login({ label: 'work' }))).toBe('you@example.com (work)');
     expect(loginName(login({ id: 'claude-x', email: undefined, store: 'host' }))).toBe(
-      'Claude · your terminal sign-in',
+      'Claude · signed in on this machine',
     );
     expect(loginName(login({ id: 'claude-x', email: undefined, store: 'ferretry' }))).toBe(
       'Claude · Claude.ai sign-in',
@@ -35,7 +35,7 @@ describe('how a login is worded', () => {
     );
     const withPlan = login({ id: 'p', email: undefined, store: 'host' });
     expect(loginName({ ...withPlan, status: { ...withPlan.status, planType: 'Pro' } })).toBe(
-      'Claude · your terminal sign-in — Pro',
+      'Claude · signed in on this machine — Pro',
     );
   });
 
@@ -68,7 +68,7 @@ describe('how a login is worded', () => {
   });
 
   it('badges a login shared with the terminal or copied as an empty slot, and explains a copied slot', () => {
-    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with claude in your terminal');
+    expect(terminalBadge(login({ sharedWithTerminal: true }))).toBe('Shared with the claude command');
     expect(terminalBadge(login())).toBeNull();
     expect(slotBadge(login({ clonedFrom: 'mac' }))).toBe('Copied slot from mac');
     expect(

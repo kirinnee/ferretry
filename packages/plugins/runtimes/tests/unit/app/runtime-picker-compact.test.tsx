@@ -168,7 +168,7 @@ describe('the runtime picker in the composer row', () => {
       interact,
     );
     expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe(
-      'Runs on Claude · your terminal sign-in',
+      'Runs on Claude · signed in on this machine',
     );
   });
 

@@ -1112,7 +1112,6 @@ const MACHINE_VIEW = {
   name: 'workshop-host',
   format: 'present',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-personal',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

@@ -12,12 +12,17 @@
  * made against the rows the app already has.
  */
 import {
+  INSIDE_PROJECT_CODE,
   isFinishedPhase,
   type ProjectInfo,
   ProjectInfoSchema,
   type ProjectJob,
   ProjectJobSchema,
   ProjectListSchema,
+  type ProjectRef,
+  ProjectRefSchema,
+  type ProjectRegistration,
+  ProjectRegistrationSchema,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
 } from '../../contract/index.ts';
@@ -45,12 +50,12 @@ export const registerProject = async (
   client: ProjectsClient,
   request: RegisterProjectRequest,
   options: CloneFollow = {},
-): Promise<ProjectInfo> => {
+): Promise<ProjectRegistration> => {
   const body = RegisterProjectRequestSchema.parse(request);
   // A clone is a job in the daemon (it answers 202 with the job): follow it to its end, so every caller that only wants
   // the project keeps working, and one that wants progress passes `onProgress`.
   if (body.kind === 'clone') return await followClone(client, await startClone(client, body), options);
-  return ProjectInfoSchema.parse(await client.call(REGISTER_ROUTE, { body }));
+  return ProjectRegistrationSchema.parse(await client.call(REGISTER_ROUTE, { body }));
 };
 
 /** Starts a clone in the daemon and answers its job (first phase) at once. */
@@ -97,7 +102,7 @@ const followClone = async (
   client: ProjectsClient,
   first: ProjectJob,
   { onProgress, signal, pollMs = JOB_POLL_MS, wait = sleep }: CloneFollow = {},
-): Promise<ProjectInfo> => {
+): Promise<ProjectRegistration> => {
   let job = first;
   for (;;) {
     onProgress?.(job);
@@ -112,11 +117,34 @@ const followClone = async (
     }
   }
   if (job.phase === 'done' && job.project !== undefined) return job.project;
-  throw new Error(job.message ?? 'The clone failed.');
+  throw failedClone(job);
+};
+
+/**
+ * What a failed clone throws. A clone refused for being INSIDE a project (the race the route's own check cannot see: another
+ * registration landed while it ran) is shaped like the client's call error — `code` and `body: { project }` — so
+ * `insideProjectOf` answers the project and a screen can offer "Open <name> instead". Any other failure is git's sentence.
+ */
+const failedClone = (job: ProjectJob): Error => {
+  const failure = new Error(job.message ?? 'The clone failed.');
+  if (job.refusal?.code !== INSIDE_PROJECT_CODE) return failure;
+  return Object.assign(failure, { code: INSIDE_PROJECT_CODE, body: { project: job.refusal.project } });
 };
 
 /** What `followClone` throws when it was told to stop reading. */
 export const CLONE_STOPPED = 'Stopped waiting for the clone. It keeps going in the daemon.';
+
+/**
+ * The project a refused registration says its folder is INSIDE, or `undefined` when the failure was anything else. The
+ * daemon's 422 `inside_project` carries `project: { id, name }` beside its sentence; a screen offers "Open <name> instead".
+ */
+export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
+  if (typeof cause !== 'object' || cause === null) return undefined;
+  const { code, body } = cause as { code?: unknown; body?: unknown };
+  if (code !== INSIDE_PROJECT_CODE || typeof body !== 'object' || body === null) return undefined;
+  const parsed = ProjectRefSchema.safeParse((body as { project?: unknown }).project);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /** Forgets one project (the folder is left alone) and answers the record removed. */
 export const removeProject = async (client: ProjectsClient, id: string): Promise<ProjectInfo> =>

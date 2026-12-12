@@ -2,8 +2,11 @@
  * Settings › Voice › Voice mode › Reply voice source: whether a ferret's spoken lines are read by Kokoro on the machine (the
  * default, free) or by an ElevenLabs voice on the owner's own account. ElevenLabs is optional and OFF until chosen here:
  *
- *   source → "On this machine" | "ElevenLabs"            (writes `replyVoice.provider` in voice.yaml; the daemon HOLDS the
- *                                                         move to ElevenLabs until the owner confirms it, and this says so)
+ *   source → "On this machine" | "Phone's own voice" | "ElevenLabs"
+ *                                                        (the machine's two write `replyVoice.provider` in voice.yaml; the daemon HOLDS
+ *                                                         the move to ElevenLabs until the owner confirms it, and this says so. The
+ *                                                         phone's own voice is this DEVICE's choice, kept in this browser, and needs no
+ *                                                         download)
  *   key    → the Speed-ups key row for `ELEVENLABS_API_KEY` (write-only: pasted once, never shown again, Test is free)
  *   voice  → "Load my voices" reads the account's list (one use of the key, nothing spoken, nothing billed); picking one
  *            writes its id and name
@@ -38,7 +41,9 @@ import {
   SettingRow,
   writeConfigFile,
 } from '../../shell-voice.ts';
+import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { SpeedupKeyRow, type SpeedupClientFactory } from '../speedups/key-row.tsx';
+import { PHONE_VOICE_NAME, PhoneVoiceHearIt } from './phone-voice.tsx';
 import { HearIt, type HearItProps } from './reply-voice.tsx';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
 
@@ -132,8 +137,11 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   return { choice, status, voices, busy, error, pending, save, loadVoices };
 }
 
-const SOURCES: readonly { readonly id: ReplyProvider; readonly label: string }[] = [
+/** What the picker offers: the machine's two sources, and this device's own voice between them. */
+type SourceId = ReplyProvider | 'phone';
+const SOURCES: readonly { readonly id: SourceId; readonly label: string }[] = [
   { id: 'kokoro', label: 'On this machine' },
+  { id: 'phone', label: PHONE_VOICE_NAME },
   { id: 'elevenlabs', label: 'ElevenLabs' },
 ];
 
@@ -199,22 +207,36 @@ export function ReplyVoiceSourceRow({
   hear,
 }: ReplyVoiceSourceRowProps) {
   const { choice, status, busy, error, pending } = state;
-  const eleven = choice.provider === 'elevenlabs';
+  const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+  const onPhone = device.settings.replyOnPhone;
+  const source: SourceId = onPhone ? 'phone' : choice.provider;
+  const eleven = !onPhone && choice.provider === 'elevenlabs';
+  const choose = (next: SourceId): void => {
+    if (next === 'phone') {
+      device.update({ replyOnPhone: true });
+      return;
+    }
+    device.update({ replyOnPhone: false });
+    if (next !== choice.provider) void state.save({ provider: next });
+  };
   const usage = status?.usage;
   // A move the machine is holding is not in effect, so the machine would still speak in Kokoro: there is nothing to hear yet.
   const ready = eleven && pending === null && status?.keySet === true && choice.voiceId !== undefined;
   return (
     <SettingRow
       name="Reply voice source"
-      hint={eleven ? 'ElevenLabs' : 'On this machine'}
+      hint={onPhone ? PHONE_VOICE_NAME : eleven ? 'ElevenLabs' : 'On this machine'}
+      settingId="voice-mode-reply-source"
       wide
-      dataAttributes={{ 'data-voice-reply-source': choice.provider }}
+      dataAttributes={{ 'data-voice-reply-source': source }}
       explanation={
         <div className="flex min-w-0 flex-col gap-1">
           <p className="m-0">
-            Who reads a ferret&apos;s spoken lines. The default is the free voice on {machine}. ElevenLabs is optional
-            and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and
-            ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat.
+            Who reads a ferret&apos;s spoken lines. The default is the free voice on {machine}. {PHONE_VOICE_NAME} is
+            the voice already on this device: nothing to download, nothing leaves it, and only this device uses it.
+            ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be
+            turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the
+            rest of the chat.
           </p>
           <p className="m-0">
             If ElevenLabs is not ready or its limit for the day is reached, this device&apos;s own voice reads the line.
@@ -225,11 +247,20 @@ export function ReplyVoiceSourceRow({
       <div className="fy-vs-body">
         <Segmented
           label="Reply voice source"
-          value={choice.provider}
+          value={source}
           disabled={busy === 'saving'}
-          options={SOURCES.map(source => ({ id: source.id, label: source.label }))}
-          onChange={next => void state.save({ provider: next })}
+          options={SOURCES.map(option => ({ id: option.id, label: option.label }))}
+          onChange={choose}
         />
+        {onPhone && (
+          <>
+            <p className="fy-vs-note text-fg" data-voice-phone-note="">
+              Replies are read in this device&apos;s own voice. Nothing is downloaded and the text never leaves this
+              device. Pick which voice in Settings › Read aloud.
+            </p>
+            <PhoneVoiceHearIt />
+          </>
+        )}
         {pending !== null && (
           <p className="fy-vs-note" role="status" data-tone="warn" data-voice-reply-pending="">
             {pending}

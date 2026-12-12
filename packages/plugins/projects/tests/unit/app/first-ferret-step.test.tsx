@@ -9,7 +9,7 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import { RuntimeCatalogSchema, SetupScanSchema } from '@ferretry/plugin-runtimes/contract';
 import { FirstFerretStep } from '../../../app/views/first-ferret-step.tsx';
 import { attemptKey } from '../../../app/views/first-ferret-model.ts';
-import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
 import { stepRecorder } from './support/step-recorder.ts';
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
@@ -167,6 +167,20 @@ describe('the First ferret step', () => {
     expect(recorder.segment.firstFerretId).toBe('ferret-1');
     // The next page may offer to link a git account to a project this press made.
     expect(recorder.segment.linkProjectId).toBe(ANSWERED.id);
+  });
+
+  it('a chosen folder inside a project starts the ferret there, in that project, and makes no new project (B5-19 S2)', async () => {
+    const inside = refusal(422, 'zinc is inside nitroso, which is already a project.', 'inside_project');
+    Object.assign(inside, { body: { code: 'inside_project', project: { id: PROJECT.id, name: PROJECT.name } } });
+    const { recorder, calls } = await open({ [LIST]: [PROJECT], [REGISTER]: inside });
+    await start(recorder);
+    await settled(recorder, 'the start');
+    expect(calls.filter(call => call.route === REGISTER)).toHaveLength(1);
+    const starts = calls.filter(call => call.route === START);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.body).toMatchObject({ folder: '/work/atlas' });
+    expect(recorder.calls).toContain('next');
+    expect(recorder.segment.linkProjectId).toBeUndefined();
   });
 
   it('makes a new empty project under the home folder when that is chosen', async () => {

@@ -44,8 +44,14 @@ set -euo pipefail
 #      no ancestry rule), and a stale PR or a branch that moved refuses the upload.
 #   4c. The model feed (`model-feed.yaml`) runs from `rebuild/5.0-after` and keeps its own hourly clock (a schedule fires only
 #      from the default branch): triggered only by a push to that branch and `workflow_dispatch`, every job opens with that
-#      ref, exactly the jobs start, poll, sign, deploy and clock, each environment used by exactly its one job, and only the
-#      clock may write (`actions: write`, to dispatch the next run).
+#      ref, exactly the jobs start, poll, sign, deploy and clock, each environment used by exactly its one job (the deploy job
+#      in `pwa-deploy-try`, with only CLOUDFLARE_PAGES_TRY_* secrets and no checkout), and only the clock may write
+#      (`actions: write`, to dispatch the next run).
+#   4d. The model feed's one-time key job (`model-feed-key.yaml`) is dispatched from `rebuild/5.0-after` only: every job opens
+#      with that ref and a `workflow_dispatch` event. `seal` makes the key and has no checkout, no environment and no secret,
+#      writes nothing but its own attestation, uses only SHA-pinned upload-artifact and attest-build-provenance, and takes
+#      GitHub's secrets public key from two workflow-level values, never an input. `verify` uses `model-feed`, reads only
+#      MODEL_FEED_SIGNING_KEY, has no checkout, and its step with the key holds no write token.
 #   5. The Cloudflare token never meets checkout code: a deploy job (the PWA workflows AND the hosted relay and
 #      link-store workflows) that reads a CLOUDFLARE secret (spelled any way: any case, `secrets[...]`, `toJSON(secrets)`,
 #      `secrets: inherit`) has no checkout, no action but the SHA-pinned download/upload-artifact, no reusable workflow, no
@@ -84,6 +90,8 @@ try_app=.github/workflows/pwa-pages-try.yaml
 try_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
 feed_workflow=.github/workflows/model-feed.yaml
 feed_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after'"
+feed_key_workflow=.github/workflows/model-feed-key.yaml
+feed_key_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
 
 # 1. Release
 if [[ -f ${release} ]]; then
@@ -151,7 +159,7 @@ fi
 
 # 3. Everything else that can write, use an environment or read a secret
 for workflow in "${workflows[@]}"; do
-  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" || ${workflow} == "${try_app}" || ${workflow} == "${feed_workflow}" ]] && continue
+  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" || ${workflow} == "${try_app}" || ${workflow} == "${feed_workflow}" || ${workflow} == "${feed_key_workflow}" ]] && continue
   if triggers "${workflow}" | jq -e '(.push // {}) | has("tags")' >/dev/null; then
     fail "${workflow} is triggered by a tag; only CD may be"
   fi
@@ -397,8 +405,15 @@ if [[ -f ${feed_workflow} ]]; then
     fail "${feed_workflow} must have exactly the jobs start, poll, sign, deploy and clock"
   json "${feed_workflow}" | jq -e '
     [.jobs | to_entries[] | select(.value.environment != null) | {key, env: (.value.environment | if type == "object" then .name else . end)}]
-    | sort_by(.key) == [{key: "clock", env: "model-feed-clock"}, {key: "deploy", env: "model-feed-deploy"}, {key: "sign", env: "model-feed"}]' >/dev/null ||
-    fail "${feed_workflow}: only sign (model-feed), deploy (model-feed-deploy) and clock (model-feed-clock) may use an environment, one each"
+    | sort_by(.key) == [{key: "clock", env: "model-feed-clock"}, {key: "deploy", env: "pwa-deploy-try"}, {key: "sign", env: "model-feed"}]' >/dev/null ||
+    fail "${feed_workflow}: only sign (model-feed), deploy (pwa-deploy-try) and clock (model-feed-clock) may use an environment, one each"
+  # The deploy job holds only the try Pages credentials (no repository-level token, no other environment's), and no checkout.
+  json "${feed_workflow}" | jq -e '
+    ([.jobs.deploy | tostring | scan("(?i)secrets\\.[A-Za-z0-9_]+")] | length > 0 and all(test("^secrets\\.CLOUDFLARE_PAGES_TRY_(API_TOKEN|ACCOUNT_ID)$"; "i")))
+    and ((.jobs.deploy | tostring | test("secrets\\[|toJSON|fromJSON|inherit"; "i")) | not)' >/dev/null ||
+    fail "${feed_workflow}: the deploy job may read only secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN and secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID"
+  json "${feed_workflow}" | jq -e '(.jobs.deploy | tostring | test("actions/checkout|\\./\\.github/actions"; "i")) | not' >/dev/null ||
+    fail "${feed_workflow}: the deploy job holds the Cloudflare token and must have no checkout"
   json "${feed_workflow}" | jq -e '
     (.permissions // {} | tostring | test("write") | not)
     and ([.jobs | to_entries[] | select(.value.permissions | tostring | test("write")) | .key] == ["clock"])
@@ -407,6 +422,52 @@ if [[ -f ${feed_workflow} ]]; then
     fail "${feed_workflow}: only the clock may write, and only actions (to dispatch the next run); every job names its permissions"
   json "${feed_workflow}" | jq -e '.jobs.clock | (tostring | test("secrets") | not)' >/dev/null ||
     fail "${feed_workflow}: the clock job holds no secret"
+fi
+
+# 4d. The model feed's one-time key job (`model-feed-key.yaml`): the signing key is made in CI and handed to GitHub sealed
+# (docs/model-catalog.md § Set up the key). It is dispatched from `rebuild/5.0-after` only; the push only registers the file.
+if [[ -f ${feed_key_workflow} ]]; then
+  triggers "${feed_key_workflow}" | jq -e 'keys == ["push","workflow_dispatch"] and .push.branches == ["rebuild/5.0-after"] and ((.push | has("tags")) | not) and ((.push | has("paths")) | not) and ((.push | has("branches-ignore")) | not)' >/dev/null ||
+    fail "${feed_key_workflow} must be triggered only by workflow_dispatch and a push to rebuild/5.0-after (the push only registers the workflow; every job is skipped unless the event is workflow_dispatch)"
+  json "${feed_key_workflow}" | jq -e --arg g "${feed_key_ref_guard}" '
+    def top_level_or($s):
+      ($s | gsub("'"'"'[^'"'"']*'"'"'"; "'"''"'")) as $t
+      | (reduce ($t | explode[]) as $c ({d: 0, p: 0, bad: false};
+          if $c == 40 then .d += 1 | .p = $c
+          elif $c == 41 then .d -= 1 | .p = $c
+          elif $c == 124 and .p == 124 and .d == 0 then .bad = true | .p = 0
+          else .p = $c end)) | .bad;
+    [.jobs[] | .if // ""] | length > 0 and all(startswith($g) and (.[($g | length):] | top_level_or(.) | not))' >/dev/null ||
+    fail "every job of ${feed_key_workflow} must open its if with ${feed_key_ref_guard}, followed only by && conditions (no top-level ||)"
+  json "${feed_key_workflow}" | jq -e '.jobs | keys == ["seal","verify"]' >/dev/null ||
+    fail "${feed_key_workflow} must have exactly the jobs seal and verify"
+  # seal: no checkout, no environment, no secret, and it reads GitHub's key from two pinned workflow-level values.
+  json "${feed_key_workflow}" | jq -e '
+    .jobs.seal
+    | (has("environment") | not)
+      and ((tostring | test("actions/checkout|\\./\\.github/actions"; "i")) | not)
+      and ((tostring | test("secrets\\.|secrets\\[|toJSON|inherit"; "i")) | not)
+      and (.permissions == {"attestations": "write", "id-token": "write"})
+      and ((has("env")) | not)
+      and ([.steps[] | (.env // {}) | keys[] | select(startswith("GITHUB_SECRETS"))] | length == 0)
+      and ([.steps[] | .uses // empty] | all(test("^actions/(upload-artifact|attest-build-provenance)@[0-9a-f]{40}$")))' >/dev/null ||
+    fail "${feed_key_workflow}: seal must have no checkout, no environment and no secret, write only its attestation (attestations and id-token), use only SHA-pinned upload-artifact and attest-build-provenance, and never override GITHUB_SECRETS_*"
+  json "${feed_key_workflow}" | jq -e '
+    (.env.GITHUB_SECRETS_KEY_ID // "" | tostring | test("^[0-9]+$"))
+    and (.env.GITHUB_SECRETS_PUBLIC_KEY // "" | tostring | test("^[A-Za-z0-9+/]{43}=$"))' >/dev/null ||
+    fail "${feed_key_workflow}: GITHUB_SECRETS_KEY_ID and GITHUB_SECRETS_PUBLIC_KEY must be pinned literals at workflow level, never an input or an expression (a dispatcher who chose the key would receive the plaintext private key)"
+  # verify: the protected environment, one secret, no checkout, and the step that holds the key holds no write token.
+  json "${feed_key_workflow}" | jq -e '
+    .jobs.verify
+    | ((.environment | if type == "object" then .name else . end) == "model-feed")
+      and ([tostring | scan("(?i)secrets\\.[A-Za-z0-9_]+")] | unique == ["secrets.MODEL_FEED_SIGNING_KEY"])
+      and ((tostring | test("actions/checkout|\\./\\.github/actions|secrets\\[|toJSON|inherit"; "i")) | not)
+      and (.permissions == {"actions": "read", "attestations": "read", "contents": "read", "pull-requests": "write", "statuses": "write"})
+      and ([.steps[] | select((.env // {} | tostring) | test("secrets\\.MODEL_FEED_SIGNING_KEY")) | (.env | tostring)] | all(test("github\\.token|GH_TOKEN") | not))' >/dev/null ||
+    fail "${feed_key_workflow}: verify must use the model-feed environment, read only secrets.MODEL_FEED_SIGNING_KEY, have no checkout, hold only actions/attestations/contents read and pull-requests/statuses write, and its step with the key must hold no GitHub token"
+  # Nothing in the key job takes a value from an input except the documented ones, and never into a command line unquoted.
+  json "${feed_key_workflow}" | jq -e '[.jobs[] | .steps[] | .run // "" | select(test("\\$\\{\\{"))] | length == 0' >/dev/null ||
+    fail "${feed_key_workflow}: no run step may interpolate an expression into its script; pass it through env"
 fi
 
 # 5. THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE. A job of a PWA deploy workflow that can read a CLOUDFLARE secret

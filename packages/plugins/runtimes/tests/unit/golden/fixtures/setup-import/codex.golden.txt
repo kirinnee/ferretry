@@ -278,4 +278,4 @@
     }
   ]
 "description": "Login codex-you: shared with codex in your terminal — signing out in one signs out both. Adds 6 parts of your setup. Profile codex-default. Runtimes: codex-default. Login · codex@example.test. Ferretry and your own `codex` share this login: signing out in one signs out both. 1 secret value went to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN. Filed in the secret store: FILES_TOKEN."
-"summary": "1 runtime created on studio: Codex · your terminal sign-in. Filed in the secret store: FILES_TOKEN."
+"summary": "1 runtime created on studio: Codex · signed in on this machine. Filed in the secret store: FILES_TOKEN."

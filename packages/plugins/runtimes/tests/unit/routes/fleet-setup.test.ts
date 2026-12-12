@@ -199,7 +199,7 @@ describe('the fleet setup mount', () => {
     const hosted = await hostRuntimes(assembly);
     const settings = [
       { path: 'warden.yaml', text: 'enabled: true\n' },
-      { path: 'controls', text: '{"agentPermissions":"auto"}' },
+      { path: 'controls', text: '{"autoResume":true}' },
     ];
 
     const answered = await post(hosted, '/v1/runtimes/clone/review', { bundle: BUNDLE, settings });

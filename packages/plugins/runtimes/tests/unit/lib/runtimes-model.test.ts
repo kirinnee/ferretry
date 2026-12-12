@@ -64,12 +64,6 @@ describe('the model Runtimes assembles from its own files', () => {
     expect(written.get('runtimes/claude-default.yaml')).not.toHaveProperty('namedByOwner');
   });
 
-  it('reports the agent permissions ferrets really run on a fresh machine: skip, never auto', () => {
-    const assembled = assembleRuntimesModel(files());
-
-    expect(assembled.model.machine.agentPermissions).toBe('skip');
-  });
-
   it('reads runtimes.yaml as the machine default runtime and the auto-resume switch', () => {
     const assembled = assembleRuntimesModel(
       files({ settings: { defaultRuntime: 'claude-default', autoResume: false } }),
@@ -283,7 +277,6 @@ describe('C1 the parts of the model no file of Runtimes holds', () => {
 
   it('names every machine setting a change moves except the four runtimes.yaml holds', () => {
     const next = withMachine({
-      agentPermissions: 'auto',
       publicUsageFeed: true,
       browserMode: 'window',
       defaultRuntime: 'claude-default',
@@ -293,7 +286,6 @@ describe('C1 the parts of the model no file of Runtimes holds', () => {
     });
 
     expect(unownedChanges(before, next as never)).toEqual([
-      'the machine setting agentPermissions',
       'the machine setting browserMode',
       'the machine setting publicUsageFeed',
     ]);

@@ -116,6 +116,52 @@ describe('POST /v1/projects with kind clone', () => {
   });
 });
 
+describe('POST /v1/projects with kind clone, into a folder inside a project (B5-19 S2 + S3)', () => {
+  const INSIDE = { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' };
+
+  test('is refused BEFORE a job starts: the same 422 inside_project naming the project, no job, no clone, no second project', async () => {
+    const { registry, machine, store } = over(['/work', '/work/nitroso']);
+    const nitroso = await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
+    if (!nitroso.ok) throw new Error('setup');
+    const jobs = testJobs();
+
+    const refused = (await failure(() => registerRoute(registry, jobs)(callWith(INSIDE)))) as {
+      status: number;
+      code: string;
+      message: string;
+      extra?: unknown;
+    };
+
+    expect(refused).toMatchObject({
+      status: 422,
+      code: 'inside_project',
+      message: 'zinc is inside Nitroso, which is already a project.',
+    });
+    expect(refused.extra).toEqual({ project: { id: nitroso.value.id, name: 'Nitroso' } });
+    expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
+  });
+  test('a job that is already running when the project lands ends failed with the same refusal, and registers nothing', async () => {
+    const { registry, store } = over(['/work', '/work/nitroso']);
+    const jobs = testJobs();
+    // The clone's own check ran (and passed) before the project existed: only the job's registration can catch it.
+    const started = jobs.startClone(async report => {
+      await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
+      return await registry.register(
+        { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' },
+        report,
+      );
+    });
+    if (!started.ok) throw new Error('setup');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(jobs.get(started.value.id)).toMatchObject({
+      phase: 'failed',
+      refusal: { code: 'inside_project', project: { name: 'Nitroso' } },
+    });
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
+  });
+});
+
 describe('DELETE /v1/projects/:id', () => {
   test('forgets the project and answers the record it removed', async () => {
     const { registry, store, said } = over();
