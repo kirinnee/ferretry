@@ -736,7 +736,6 @@ describe('Runtime actions: Remove', () => {
     expect(proposed(calls)).toEqual([
       {
         kind: 'machine.settings',
-        agentPermissions: 'auto',
         defaultRuntime: 'claude-agent',
         agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
         browserMode: 'headless',

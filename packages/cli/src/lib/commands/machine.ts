@@ -51,14 +51,13 @@ const agentControlWords = (control: AgentControl): string =>
     .map(([word, field]) => `${word} ${control[field] ? 'on' : 'off'}`)
     .join(', ');
 
-/** The machine's facts: its tools, its Agent permissions, and whether it is set up yet. */
+/** The machine's facts: its tools and whether it is set up yet. */
 export function renderMachine(machine: MachineView, binaryName: string): string {
   const format = machine.format === 'none' ? 'not set up yet' : 'the account model';
   return [
     machine.name,
     ...indent([
       `Setup: ${format}${machine.setUp ? `, ${String(machine.runtimeCount)} runtime(s)` : ''}`,
-      `Agent permissions: ${machine.agentPermissions === 'auto' ? 'auto (the tool decides what needs asking)' : 'skip (agents are never asked)'}`,
       `Default runtime for new agents: ${machine.defaultRuntime ?? 'none set, and no claude-default runtime exists yet'}`,
       `What agents may control: ${agentControlWords(machine.agentControl)}`,
       ...autoResumeLines(machine),
@@ -187,7 +186,6 @@ export function machineSettingsEdit(
 ): MachineSettings {
   const base: MachineSettings = {
     kind: 'machine.settings',
-    agentPermissions: current.agentPermissions,
     defaultRuntime: current.defaultRuntime,
     agentControl: { ...current.agentControl },
     browserMode: current.browserMode,
@@ -203,11 +201,6 @@ export function machineSettingsEdit(
     if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
     return state === 'on';
   };
-  if (setting === 'agent-permissions') {
-    const [next] = value;
-    if (next !== 'auto' && next !== 'skip') throw new MachineCommandError('Agent permissions are auto or skip.');
-    return { ...base, agentPermissions: next };
-  }
   if (setting === 'default-runtime') {
     const [next] = value;
     if (next === undefined || next === '') {
@@ -231,7 +224,7 @@ export function machineSettingsEdit(
   if (setting === 'auto-resume') return { ...base, autoResume: onOff() };
   if (setting === 'agenda-mode') return { ...base, agendaMode: onOff() };
   throw new MachineCommandError(
-    `"${setting}" is not a machine setting. Try: ${binaryName} machine set agent-permissions auto`,
+    `"${setting}" is not a machine setting. Try: ${binaryName} machine set default-runtime claude-default`,
   );
 }
 
@@ -302,7 +295,6 @@ export const machineShowVerb = withMachine(async (deps, ctx) => {
 
 /** How many values each machine setting takes after its name. */
 const VALUES_TAKEN: Readonly<Record<string, number>> = {
-  'agent-permissions': 1,
   'default-runtime': 1,
   'agent-control': 2,
   'auto-resume': 1,
@@ -317,7 +309,7 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
   if (takes !== undefined) refuseLeftoverWords(ctx.invocation, 1 + takes, 'machine set', deps.binaryName);
   if (setting === undefined)
     throw new MachineCommandError(
-      `Name the setting: ${deps.binaryName} machine set <setting> <value...> (agent-permissions, default-runtime, agent-control, auto-resume, agenda-mode).`,
+      `Name the setting: ${deps.binaryName} machine set <setting> <value...> (default-runtime, agent-control, auto-resume, agenda-mode).`,
     );
   const current = await deps.gateway.machine();
   const change = machineSettingsEdit(setting, value, current, deps.binaryName);

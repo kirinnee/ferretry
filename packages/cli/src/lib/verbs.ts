@@ -206,11 +206,11 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     args: [
       {
         name: 'setting',
-        help: 'agent-permissions, default-runtime, agent-control, auto-resume or agenda-mode',
+        help: 'default-runtime, agent-control, auto-resume or agenda-mode',
       },
       {
         name: 'value',
-        help: 'auto|skip; <runtime>|automatic; terminals|browsers|files|settings|scripts on|off; on|off',
+        help: '<runtime>|automatic; terminals|browsers|files|settings|scripts on|off; on|off',
         variadic: true,
       },
     ],

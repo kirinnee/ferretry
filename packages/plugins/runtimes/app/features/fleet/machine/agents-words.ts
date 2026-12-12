@@ -3,9 +3,10 @@
  * what each setting is called, what it covers, and the sentences around a save. Pure: no React, no client.
  */
 
-import type { AgentControl, MachineView } from '../../../../contract/index.ts';
+import type { AgentControl } from '../../../../contract/index.ts';
 
-export type AgentPermissions = MachineView['agentPermissions'];
+/** The two modes `permissionMode` takes in a harness file. */
+export type AgentPermissions = 'auto' | 'skip';
 export type AgentControlKind = keyof AgentControl;
 
 const AGENT_PERMISSION_WORDS: Readonly<Record<AgentPermissions, string>> = {

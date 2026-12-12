@@ -157,7 +157,6 @@ export const MachineViewSchema = z.strictObject({
   format: CatalogFormatSchema,
   /** At least one runtime exists. A machine that is not set up opens the first run (M3). */
   setUp: z.boolean(),
-  agentPermissions: z.enum(['auto', 'skip']),
   /**
    * "Default runtime for new agents" (T), RESOLVED: the machine's own setting, or the
    * `claude-default` fallback when that is an agent runtime here, or `null` when neither resolves —
@@ -836,7 +835,6 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('runtime.enable'), name: NonEmptyStringSchema }),
   z.strictObject({
     kind: z.literal('machine.settings'),
-    agentPermissions: z.enum(['auto', 'skip']),
     /**
      * A caller always sends all three machine settings together — never only the one it means to
      * change — so one `machine.settings` change can never clobber a field it was not shown. `null`

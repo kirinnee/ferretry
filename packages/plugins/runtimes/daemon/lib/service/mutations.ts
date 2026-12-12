@@ -544,7 +544,7 @@ function applyAccountChange(
     case 'credential.remove':
       return removeCredential(model, draft, change, facts, consequences);
     default:
-      return putMachineSettings(model, draft, change, facts, consequences);
+      return putMachineSettings(model, draft, change, consequences);
   }
 }
 
@@ -652,7 +652,7 @@ const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
 /**
  * `machine.settings` (T): a caller always sends all three machine settings together, so this writes
  * only the ones that actually moved and says exactly those in the summary and consequences — a save
- * that touched nothing reads as "nothing changed" rather than repeating agent permissions unasked.
+ * that touched nothing reads as "nothing changed" rather than repeating a setting unasked.
  *
  * `defaultRuntime` needs no cross-reference check of its own: the draft goes through the same
  * {@link AccountModelSchema} parse every other change does ({@link deriveAccountChange}), which
@@ -662,22 +662,9 @@ function putMachineSettings(
   model: AccountModel,
   draft: Draft,
   change: Extract<PlanChange, { kind: 'machine.settings' }>,
-  facts: AccountChangeFacts,
   consequences: string[],
 ): string {
   const parts: string[] = [];
-
-  if (change.agentPermissions !== model.machine.agentPermissions) {
-    draft.machine.agentPermissions = change.agentPermissions;
-    parts.push(`agent permissions to ${AGENT_PERMISSION_WORDS[change.agentPermissions]}`);
-    // E32: the setting is read at launch, so a running session keeps the mode it started with.
-    const running = facts.runningSessions;
-    consequences.push(
-      running === 0
-        ? 'Applies to new sessions.'
-        : `Applies to new sessions. ${counted(running, 'running session')} ${running === 1 ? 'keeps' : 'keep'} the old mode (${AGENT_PERMISSION_WORDS[model.machine.agentPermissions]}) until restarted.`,
-    );
-  }
 
   const previousDefault = model.machine.defaultRuntime ?? null;
   if (change.defaultRuntime !== previousDefault) {
@@ -790,12 +777,6 @@ function putMachineSettings(
 const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, string>> = {
   headless: 'Headless',
   window: 'Real window',
-};
-
-/** The product's words for each Agent permissions choice (F4). */
-const AGENT_PERMISSION_WORDS: Readonly<Record<'auto' | 'skip', string>> = {
-  auto: 'Ask before risky actions',
-  skip: 'Act without asking',
 };
 
 /** What removing a runtime does to the sessions on it, as exactly as this daemon knows them. */

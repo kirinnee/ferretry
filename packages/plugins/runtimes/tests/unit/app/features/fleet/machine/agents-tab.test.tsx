@@ -81,7 +81,6 @@ const open = async (options: Options = {}) => {
 
 const UNCHANGED = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

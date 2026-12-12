@@ -402,6 +402,11 @@ export interface RuntimesHarnessKit {
 
   // The layer every launched agent gets last.
   fixedLayer?(input: KitFixedLayerInput): KitFixedLayerResult;
+  /**
+   * The permission mode this harness's own config file (`harness-<harness>.yaml` `permissionMode`) says NOW: the mode a launch
+   * runs with, read live. A file that says nothing is `skip`. A kit that gives none is read as `skip`.
+   */
+  permissionMode?(): KitAgentPermissions;
 
   // The credential store.
   credentialStore?(input: KitCredentialInput): KitCredentialResolution;
