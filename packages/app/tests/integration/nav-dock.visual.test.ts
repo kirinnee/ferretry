@@ -356,9 +356,9 @@ describe('r11 S1: phones follow desktop (owner answer C2): the nav is in the dra
         expect(seen.list?.bottom ?? 9_999, 'below the ferret list').toBeLessThanOrEqual((seen.dock?.top ?? 0) + 1);
         expect(seen.listAtTop).toBe(0);
         expect(seen.dockOverflows).toBe(false);
-        // A finger-sized cell is 44px, and seven are wider than the drawer: a grid of four to a row, evenly spaced.
+        // A finger-sized cell is 44px: the icons are one row, evenly spaced, never a lone icon wrapped under the rest.
         const rows = new Set(seen.items.map(item => Math.round(item.box.top)));
-        expect(rows.size, 'two short rows of icons').toBe(2);
+        expect(rows.size, 'one row of icons').toBe(1);
         const widths = new Set(seen.items.map(item => Math.round(item.box.right - item.box.left)));
         expect(widths.size, 'every cell the same width').toBe(1);
         expect(seen.pageOverflows).toBe(false);
@@ -366,7 +366,7 @@ describe('r11 S1: phones follow desktop (owner answer C2): the nav is in the dra
           expect(item.box.right, `${item.name} is inside the drawer`).toBeLessThanOrEqual(
             (seen.drawer?.right ?? 0) + 1,
           );
-          expect(item.box.right - item.box.left, `${item.name} is a touch target`).toBeGreaterThanOrEqual(40);
+          expect(item.box.right - item.box.left, `${item.name} is a touch target`).toBeGreaterThanOrEqual(44);
         }
         // A place chosen shuts the drawer and goes THERE: the test starts on Board and picks another place, so a press that
         // only closed the drawer (the URL it began on) cannot pass.
@@ -400,6 +400,39 @@ describe('r11 S1: phones follow desktop (owner answer C2): the nav is in the dra
         await close();
       }
     });
+});
+
+describe('the drawer footer is ONE row of 44px icons at every phone width (the owner: "bottom icons were wraped")', () => {
+  // The 5.0 preview draws five places (Projects and Insights are off there): the fifth, Settings, wrapped onto a second row at 390.
+  const FIVE = '&hide=projects.projects,usage.insights';
+  for (const width of [344, 390, 412] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${width}, ${mode}: five places are one row, each at least 44px, nothing overflowing`, async () => {
+        const viewport: Viewport = { name: String(width), width, height: 844, phone: true };
+        const { tab, close } = await open(viewport, '/d/ws/board', FIVE, mode);
+        try {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+          const seen = await measure(tab);
+          await shotOf(tab, `followups-drawer-footer-${width}-${mode}`);
+          expect(seen.items.length, 'the preview draws five places').toBe(5);
+          expect(new Set(seen.items.map(item => Math.round(item.box.top))).size, 'one row').toBe(1);
+          for (const item of seen.items) {
+            expect(item.box.right - item.box.left, `${item.name} is at least a 44px target`).toBeGreaterThanOrEqual(44);
+            expect(item.box.bottom - item.box.top, `${item.name} is at least 44px tall`).toBeGreaterThanOrEqual(44);
+            expect(item.box.left, `${item.name} is inside the drawer`).toBeGreaterThanOrEqual(
+              (seen.drawer?.left ?? 0) - 1,
+            );
+            expect(item.box.right, `${item.name} is inside the drawer`).toBeLessThanOrEqual(
+              (seen.drawer?.right ?? 0) + 1,
+            );
+          }
+          expect(seen.dockOverflows, 'the dock does not overflow').toBe(false);
+          expect(seen.pageOverflows, 'the page does not overflow').toBe(false);
+        } finally {
+          await close();
+        }
+      });
 });
 
 describe('r11 S1: the other forms stay one switch away in Settings › Layout', () => {

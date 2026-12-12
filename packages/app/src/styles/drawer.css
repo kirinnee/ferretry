@@ -279,12 +279,13 @@
   right: 4px;
   margin-left: 0;
 }
-/* A finger needs a 44px cell (design-system.css floors every link under a coarse pointer), and seven of them are wider than a drawer:
-   a phone's icons are a grid of four to a row, evenly spaced, the last row short. */
+/* A finger needs a 44px cell (design-system.css floors every link under a coarse pointer). The icons STAY ONE ROW: a fifth place
+   wrapped onto a second row at 390px when this was a grid of four. The row runs to the drawer's edges (its 8px side padding is
+   given back, and there is no gap), so five places are 56px cells and even seven stay 44px or more in a 320px drawer. */
 @media (max-width: 767.98px), (pointer: coarse) {
   .fy-nav--dock-icons {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    margin-inline: -8px;
   }
   .fy-nav--dock-icons .fy-nav__item {
     min-height: 44px;

@@ -12,9 +12,10 @@
  * Each of the three is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
  * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
  * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
- * carries ONE more cue: a small bubble "Talk to this ferret" over it the first time, drawn in a narrow phone row (voice-mode.css),
- * gone for good on this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it once per
- * page load).
+ * carries ONE more cue: a small bubble "Talk to this ferret" over it, drawn in a narrow phone row (voice-mode.css) ONLY while the
+ * person hovers it with a mouse or pen, or reaches it with the keyboard (Tab): never at load, and never from a focus a script gave
+ * it (an autofocus lands on it as readily as a person does, and the bubble then stayed up over the composer). Gone for good on
+ * this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it again on the next load).
  *
  * It asks the machine whether its speech is installed before it hides anything, so a machine without speech installed
  * leaves the composer where it is and says why in one sentence above it, with a button that installs it (speech-install-offer.tsx).
@@ -119,6 +120,8 @@ export function VoiceModeButton({
   const state = useVoiceMode(store, ferretId);
   const [checking, setChecking] = useState(false);
   const [hint, setHint] = useState(() => !hintSeen());
+  // The bubble is the person's own hover or keyboard arrival (see the file note), never a state the page starts in.
+  const [cue, setCue] = useState(false);
   const reader = useReadAloudController();
   const phase = talkPhaseOf(state.active, state.status, state.muted);
   const press = async (): Promise<void> => {
@@ -237,14 +240,19 @@ export function VoiceModeButton({
       data-voice-mode-start=""
       data-voice-phase="idle"
       disabled={checking}
+      onBlur={() => setCue(false)}
       onClick={() => void press()}
+      // A touch is a press, not a hover; a Tab keyup lands on the element the focus just moved to, a script's focus() has none.
+      onKeyUp={event => event.key === 'Tab' && setCue(true)}
+      onPointerEnter={event => setCue(event.pointerType !== 'touch')}
+      onPointerLeave={() => setCue(false)}
       size="sm"
       title="Voice mode: talk hands-free"
       type="button"
       variant="ghost"
     >
       <AudioLines aria-hidden="true" className="shrink-0" size={18} />
-      {hint ? (
+      {hint && cue ? (
         <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
           Talk to this ferret
         </span>
