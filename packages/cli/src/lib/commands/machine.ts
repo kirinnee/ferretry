@@ -301,6 +301,26 @@ export const machineShowVerb = withMachine(async (deps, ctx) => {
   );
 });
 
+/** `machine set agent-control <kind> on|off`: one switch, written where it lives (see {@link agentControlEdit}). */
+export async function setAgentControl(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const { field, on } = agentControlEdit(value, deps.binaryName);
+  const [kind] = value;
+  const state = on ? 'on' : 'off';
+  if (dryRun) {
+    deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
+    return;
+  }
+  const result = await deps.gateway.setAgentControl(field, on);
+  if (result === 'held')
+    deps.out.warn(
+      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
+    );
+  else
+    deps.out.success(
+      `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+    );
+}
+
 /** How many values each machine setting takes after its name. */
 const VALUES_TAKEN: Readonly<Record<string, number>> = {
   'default-runtime': 1,
@@ -319,24 +339,7 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
     throw new MachineCommandError(
       `Name the setting: ${deps.binaryName} machine set <setting> <value...> (default-runtime, agent-control, auto-resume, agenda-mode).`,
     );
-  if (setting === 'agent-control') {
-    const { field, on } = agentControlEdit(value, deps.binaryName);
-    const [kind] = value;
-    if (optionOn(ctx.invocation, 'dry-run')) {
-      deps.out.report(`Would turn ${kind} ${on ? 'on' : 'off'} for agents (${LIMITS_FILE}). Nothing was changed.`);
-      return;
-    }
-    const result = await deps.gateway.setAgentControl(field, on);
-    if (result === 'held')
-      deps.out.warn(
-        `Saved ${kind} ${on ? 'on' : 'off'}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
-      );
-    else
-      deps.out.success(
-        `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${on ? 'on' : 'off'}. Applies to an agent's next action.`,
-      );
-    return;
-  }
+  if (setting === 'agent-control') return await setAgentControl(deps, value, optionOn(ctx.invocation, 'dry-run'));
   const current = await deps.gateway.machine();
   const change = machineSettingsEdit(setting, value, current, deps.binaryName);
   await runChange(deps, { change, destructive: true, options: writeFlags(ctx.invocation) });

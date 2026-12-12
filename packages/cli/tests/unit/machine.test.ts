@@ -20,6 +20,7 @@ import { optionList, resolveTools } from '../../src/lib/machine/flags.ts';
 import {
   agentControlEdit,
   renderMachine,
+  setAgentControl,
   installTools,
   machineSettingsEdit,
   parseCloneBundle,
@@ -300,6 +301,36 @@ describe('fy machine set (V-0316)', () => {
     should(() => machineSettingsEdit('agent-control', ['files', 'off'], machineView(), 'fy')).throw(
       /is not a machine setting/u,
     );
+  });
+
+  it('V-0316 sets one agent-control switch where it lives, says when it is held, and a dry run writes nothing', async () => {
+    const set: [string, boolean][] = [];
+    const made = (result: 'applied' | 'held') => {
+      const { gateway } = fakeGateway();
+      const { deps, text } = depsOf({
+        ...gateway,
+        setAgentControl: async (field, on) => {
+          set.push([field, on]);
+          return result;
+        },
+      });
+      return { deps, text };
+    };
+    const off = made('applied');
+    await setAgentControl(off.deps, ['terminals', 'off'], false);
+    should(set).deepEqual([['terminals', false]]);
+    should(off.text()).containEql('no longer use terminals');
+    const held = made('held');
+    await setAgentControl(held.deps, ['settings', 'on'], false);
+    should(held.text()).containEql('waits for the owner');
+    should(held.text()).containEql('config confirm limits.yaml');
+    const dry = made('applied');
+    await setAgentControl(dry.deps, ['scripts', 'on'], true);
+    should(set).deepEqual([
+      ['terminals', false],
+      ['ferretrySettings', true],
+    ]);
+    should(dry.text()).containEql('Nothing was changed');
   });
 
   it('V-0316 sets auto-resume and agenda-mode, and refuses anything that is not a machine setting', () => {
