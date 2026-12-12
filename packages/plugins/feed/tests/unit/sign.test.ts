@@ -141,8 +141,17 @@ describe('signing', () => {
     }) as string;
     refused(signFeed(built.value.feed, rsa), 'not an Ed25519 key');
     const [mine, theirs] = [testKey(), testKey()];
-    refused(signFeed(built.value.feed, mine.pem, [theirs.spki, '']), 'not one this build trusts');
+    refused(signFeed(built.value.feed, mine.pem, [theirs.spki, '']), 'neither FEED_KEYS.current nor FEED_KEYS.next');
     expect(signFeed(built.value.feed, mine.pem, [theirs.spki, mine.spki]).ok).toBe(true);
+    // Neither slot matches: refused in either order, with the remedy named.
+    const [third] = [testKey()];
+    refused(
+      signFeed(built.value.feed, mine.pem, [theirs.spki, third.spki]),
+      'neither FEED_KEYS.current nor FEED_KEYS.next',
+    );
+    refused(signFeed(built.value.feed, mine.pem, ['', theirs.spki]), 'neither FEED_KEYS.current nor FEED_KEYS.next');
+    // The key in the `current` slot signs too.
+    expect(signFeed(built.value.feed, mine.pem, [mine.spki, theirs.spki]).ok).toBe(true);
   });
 });
 

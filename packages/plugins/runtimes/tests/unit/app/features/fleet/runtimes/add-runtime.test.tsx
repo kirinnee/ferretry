@@ -207,7 +207,7 @@ describe('Add runtime: the page', () => {
     expect(more.querySelector('summary')?.textContent).toBe('More');
     expect(more.querySelector('[data-add-runtime-profile-select]')).not.toBeNull();
     expect(view.container.querySelectorAll('[data-add-runtime-more]')).toHaveLength(1);
-    expect(loginShown(view.container)).toBe('Claude · your terminal sign-in (personal)');
+    expect(loginShown(view.container)).toBe('Claude · signed in on this machine (personal)');
     expect(profileShown(view.container)).toBe('Claude hooks');
     expect(submit(view.container).textContent).toBe('Create runtime');
     expect(submit(view.container).disabled).toBe(false);
@@ -243,17 +243,17 @@ describe('Add runtime: Login', () => {
   it('lists the logins, claude first, with their status', async () => {
     const view = await mountHost();
     expect(await loginsOf(view.container)).toEqual([
-      'Claude · your terminal sign-in (personal)',
+      'Claude · signed in on this machine (personal)',
       'Claude · Claude.ai sign-in (work)',
-      'Codex · your terminal sign-in',
+      'Codex · signed in on this machine',
     ]);
     await openBox(loginBox(view.container));
     const personal =
-      optionsOpen().find(option => labelOf(option).startsWith('Claude · your terminal sign-in'))?.textContent ?? '';
+      optionsOpen().find(option => labelOf(option).startsWith('Claude · signed in on this machine'))?.textContent ?? '';
     await closeBox(loginBox(view.container));
     expect(personal).toContain('personal');
     expect(personal).not.toContain('id claude-personal');
-    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Uses your terminal sign-in');
+    expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Uses the sign-in on this machine');
     await pickLogin(view.container, 'claude-work');
     expect(text(view.container, '[data-add-runtime-login-sub]')).toContain('Refresh due');
     expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
@@ -494,7 +494,7 @@ describe('Add runtime: Profile', () => {
     await pickProfile(view.container, 'Review');
     const duplicate = must(view.container.querySelector('[data-add-runtime-duplicate]'), 'duplicate');
     expect(duplicate.textContent).toContain(
-      'Claude · your terminal sign-in (personal) — Review profile already uses this login and profile.',
+      'Claude · signed in on this machine (personal) — Review profile already uses this login and profile.',
     );
     expect(duplicate.textContent).toContain('Add another anyway');
     expect(submit(view.container).disabled).toBe(true);
@@ -559,7 +559,7 @@ describe('Add runtime: Name and Create', () => {
     expect(reloads).toEqual(['reload']);
     expect(view.container.querySelector('[data-add-runtime-made="claude-claude-hooks"]')).not.toBeNull();
     expect(text(view.container, '[data-add-runtime-done]')).toContain(
-      'Claude · your terminal sign-in is ready to launch',
+      'Claude · signed in on this machine is ready to launch',
     );
     expect(text(view.container, '[data-add-runtime-done]')).not.toContain('claude-claude-hooks');
     expect(text(view.container, '[data-add-runtime-done]')).toContain('Claude Code · Claude hooks profile');
@@ -714,7 +714,10 @@ describe('Add runtime: a login that drives both CLIs', () => {
 
   it('is offered once, and says under the login which of its CLIs is not installed', async () => {
     const view = await mountHost({ data: DUAL_DATA, machine: NOT_INSTALLED_CODEX });
-    expect(await loginsOf(view.container)).toEqual(['Claude · your terminal sign-in (personal)', 'Claude · API key']);
+    expect(await loginsOf(view.container)).toEqual([
+      'Claude · signed in on this machine (personal)',
+      'Claude · API key',
+    ]);
     await openBox(loginBox(view.container));
     expect(optionsOpen().find(option => labelOf(option) === 'Claude · API key')?.textContent).toBe('Claude · API key');
     await closeBox(loginBox(view.container));

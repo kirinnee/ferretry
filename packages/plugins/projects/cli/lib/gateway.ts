@@ -2,6 +2,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   ProjectInfoSchema,
   ProjectListSchema,
+  ProjectRegistrationSchema,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
 } from '../../contract/index.ts';
@@ -19,7 +20,7 @@ export class ClientProjectGateway implements ProjectGateway {
   }
 
   async register(request: RegisterProjectRequest) {
-    return ProjectInfoSchema.parse(
+    return ProjectRegistrationSchema.parse(
       await this.client.call<unknown>('POST /v1/projects', { body: RegisterProjectRequestSchema.parse(request) }),
     );
   }

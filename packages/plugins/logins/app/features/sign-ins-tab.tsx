@@ -167,13 +167,14 @@ function Quota({
 }
 
 /** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
-function LoginBadges({ login }: { readonly login: LoginView }) {
+/** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
+function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
   const terminal = terminalBadge(login);
   const slot = slotBadge(login);
   return (
     <span className="flex min-w-0 flex-wrap gap-1" data-login-badges="">
-      <LoginScopeChip harnesses={loginHarnesses(login)} />
-      {login.environment === undefined ? null : (
+      {card ? null : <LoginScopeChip harnesses={loginHarnesses(login)} />}
+      {login.environment === undefined || card ? null : (
         <Badge tone="accent" className="max-w-full !whitespace-normal" data-login-environment-chip="">
           {environmentChip(login.environment)}
         </Badge>
@@ -242,15 +243,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
           <ChevronLeft size={16} aria-hidden="true" />
           Logins
         </Button>
-        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">
-          {loginHarnesses(login)
-            .map(harness => harnessName(harness))
-            .join(' + ')}{' '}
-          login
-        </h3>
-        <p className="m-0 mt-1 break-all text-cell text-muted" data-login-page-name="">
-          {loginName(login)}
-        </p>
+        <h3 className="m-0 mt-2 font-display text-title font-semibold tracking-display text-fg">{loginName(login)}</h3>
         <p className="m-0 mt-1 break-all text-meta text-faint" data-login-id="">
           id <span className="font-mono">{login.id}</span>
         </p>
@@ -422,7 +415,7 @@ function LoginRow({
             <span className="block min-h-9 break-words pr-40 text-row text-fg" data-login-name="">
               {breakAtAt(loginName(login))}
             </span>
-            <LoginBadges login={login} />
+            <LoginBadges login={login} card />
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>

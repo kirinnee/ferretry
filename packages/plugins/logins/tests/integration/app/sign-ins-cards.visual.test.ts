@@ -250,8 +250,8 @@ describe('the Logins list names every login in words, never by its stored id (Q8
           const cards = await tab.locator('[data-login-card-wrap]').allInnerTexts();
           expect(cards).toHaveLength(3);
           expect(cards[0]).toContain('Claude · Anthropic API key (qa-fake-key)');
-          expect(cards[1]).toContain('Claude · your terminal sign-in (qaclaude)');
-          expect(cards[2]).toContain('Codex · your terminal sign-in');
+          expect(cards[1]).toContain('Claude · signed in on this machine (qaclaude)');
+          expect(cards[2]).toContain('Codex · signed in on this machine');
           // No card says a stored id, and a label is part of the name, not a separate tag.
           for (const card of cards)
             for (const slug of ['claude-qa-fake-key', 'claude-code-login', 'codex-login'])
@@ -263,7 +263,7 @@ describe('the Logins list names every login in words, never by its stored id (Q8
           await tab.locator('[data-login-row="claude-qa-fake-key"]').click();
           await tab.locator('[data-login-page]').waitFor({ state: 'visible' });
           await tab.waitForTimeout(200);
-          expect(await tab.locator('[data-login-page-name]').textContent()).toBe(
+          expect(await tab.locator('[data-login-page] h3').textContent()).toBe(
             'Claude · Anthropic API key (qa-fake-key)',
           );
           expect(await tab.locator('[data-login-id]').textContent()).toBe('id claude-qa-fake-key');

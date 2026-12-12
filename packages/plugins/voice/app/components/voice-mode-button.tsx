@@ -1,13 +1,11 @@
 /**
  * The Voice mode button in the composer's tools (`composer.tools`): starts hands-free chat with THIS ferret.
  *
- * A phone's row hides the word, so the icon carries ONE more cue: a small bubble "Talk to this ferret" over it the first time,
- * drawn only in that narrow row (voice-mode.css), gone for good on this device after the first tap (`fy:voice:voice-mode-hint`;
- * a device that refuses storage sees it once per page load).
- *
- * It shows the icon AND the word "Talk", except in a composer row <= 420px wide (a phone): there the word is hidden (voice-mode.css)
- * because it cut off the reply field's "Message this ferret" placeholder, and the icon stays. The button is found because it is in
- * every layout's composer tools, and keeps its own accessible name at every width.
+ * It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
+ * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
+ * carries ONE more cue: a small bubble "Talk to this ferret" over it the first time, drawn in a narrow phone row (voice-mode.css),
+ * gone for good on this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it once per
+ * page load).
  *
  * It asks the machine whether its speech is installed before it hides anything, so a machine without speech installed
  * leaves the composer where it is and says why in one sentence above it, with a button that installs it (speech-install-offer.tsx).
@@ -117,7 +115,7 @@ export function VoiceModeButton({
   return (
     <Button
       aria-label="Start voice mode"
-      className="min-h-[44px] min-w-[44px] relative shrink-0 select-none gap-1 whitespace-nowrap px-2"
+      className="min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
       data-voice-mode-start=""
       disabled={state.active || checking}
       onClick={() => void press()}
@@ -127,7 +125,6 @@ export function VoiceModeButton({
       variant="ghost"
     >
       <AudioLines aria-hidden="true" className="shrink-0" size={18} />
-      <span className="fy-voice-talk-word">Talk</span>
       {hint && !state.active ? (
         <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
           Talk to this ferret

@@ -179,11 +179,13 @@ for (const mode of ['light', 'dark'] as const)
           await tab.waitForTimeout(300);
           await shot(tab, `${size.name}-${mode}-s2-login-picker`);
           const list = await tab.locator('[role="listbox"]').innerText();
-          expect(list).toContain('Claude · your terminal sign-in (atomi)');
+          expect(list).toContain('Claude · signed in on this machine (atomi)');
           expect(list).not.toMatch(/\bid (atomi|llm1|codex-personal)\b/u);
           expect(await tab.locator('[role="option"] .fy-sb__hint').count()).toBe(0);
           await tab.keyboard.press('Escape');
-          expect(await tab.locator('[data-add-runtime-login-sub]').innerText()).toContain('Uses your terminal sign-in');
+          expect(await tab.locator('[data-add-runtime-login-sub]').innerText()).toContain(
+            'Uses the sign-in on this machine',
+          );
           await tab.locator('[data-add-runtime-more] summary').click();
           await tab.waitForTimeout(300);
           expect(await tab.locator('[data-add-runtime-model]').innerText()).toBe('Starts on Opus 5.5');
@@ -206,7 +208,7 @@ for (const mode of ['light', 'dark'] as const)
           await shot(picker.tab, `${size.name}-${mode}-s2-new-ferret-list`);
           const list = await picker.tab.locator('[role="listbox"]').innerText();
           expect(list).toContain('Opus 5.5');
-          expect(list).toContain('uses your terminal sign-in');
+          expect(list).toContain('uses the sign-in on this machine');
           expect(list).not.toContain('claude-opus-5-5');
           expect(list).not.toMatch(/\bready\b/iu);
           await noSideways(picker.tab);
@@ -224,7 +226,7 @@ for (const mode of ['light', 'dark'] as const)
           expect(text).not.toContain('claude-opus-5-5');
           expect(text).not.toContain('gpt-6.1-sol');
           const page = await tabView.tab.locator('body').innerText();
-          expect(page).toMatch(/uses your terminal sign-in/iu);
+          expect(page).toMatch(/uses the sign-in on this machine/iu);
           expect(page).not.toMatch(/\bready\b/iu);
           await noSideways(tabView.tab);
         } finally {

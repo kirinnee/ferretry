@@ -15,7 +15,9 @@ name: Model feed
 #           restarts a stopped clock, but only once a feed is live: before set-up has published, a push runs nothing.
 #
 # Every job repeats the ref, and there is no `pull_request` trigger: a pull request never runs it. The environments
-# `model-feed`, `model-feed-deploy` and `model-feed-clock` admit `rebuild/5.0-after` and nothing else.
+# `model-feed`, `model-feed-clock` and `pwa-deploy-try` admit `rebuild/5.0-after` and nothing else. `model-feed` and
+# `model-feed-clock` are this feed's own (scripts/local/bootstrap-model-feed.sh makes them); `pwa-deploy-try` is the try
+# app's, which already holds a Pages token locked to that branch, so the feed reuses it and copies no secret.
 #
 # SEPARATE JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE NETWORK, AND THE CLOUDFLARE TOKEN MUST NEVER
 # SHARE ONE WITH CHECKOUT CODE (docs/pwa-release-signing.md is the same custody):
@@ -27,12 +29,14 @@ name: Model feed
 #           imports no package. It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the
 #           live feed's, an expiry of now + 7 days), signs RFC 8785 canonical JSON, and hands the site on as an artifact
 #           only when the content changed (or the live feed nears its expiry).
-#   deploy  holds the Cloudflare token and has NO checkout, no nix, no bun: it uploads the signed site with an
-#           exactly-pinned wrangler (scripts/validate/release-guards.sh holds that).
+#   deploy  holds the Cloudflare Pages token (the try app's, in `pwa-deploy-try`) and has NO checkout, no nix, no bun: it
+#           uploads the signed site with an exactly-pinned wrangler (scripts/validate/release-guards.sh holds that).
 #   clock   holds no secret; its token may dispatch and read this repository's workflow runs.
 #
-# Owner set-up, once: scripts/local/setup-model-feed.sh. It makes the environments, sets the key and the Cloudflare token,
-# and dispatches the first publish, which starts the clock.
+# Set-up, once, NO OWNER STEP: scripts/local/bootstrap-model-feed.sh, run by an agent with the owner's existing `gh` login
+# after this workflow is merged. It makes the two environments, has .github/workflows/model-feed-key.yaml generate the
+# signing key in CI and hand it to GitHub sealed (no agent ever holds it), opens the pull request that compiles the public
+# half in, and dispatches the first publish, which starts the clock (docs/model-catalog.md § Set up the key).
 on:
   push:
     branches: [rebuild/5.0-after]
@@ -138,7 +142,7 @@ jobs:
     needs: poll
     if: github.ref == 'refs/heads/rebuild/5.0-after'
     # The signing key lives ONLY in this protected environment, whose deployment-branch rule allows `rebuild/5.0-after` and
-    # nothing else (scripts/local/setup-model-feed.sh creates it), so no other workflow or ref can read it.
+    # nothing else (scripts/local/bootstrap-model-feed.sh creates it), so no other workflow or ref can read it.
     environment: model-feed
     # One signer at a time, never cancelled midway: two at once would both read the same live sequence.
     concurrency:
@@ -174,7 +178,7 @@ jobs:
             rm -f "${RUNNER_TEMP}/live-feed.json"
           else
             echo "❌ the live feed at ${FEED_ORIGIN} answered ${status}; refusing to guess its sequence." >&2
-            echo "   The first publish is set-up's (scripts/local/setup-model-feed.sh), or a run by hand with first_publish ticked." >&2
+            echo "   The first publish is set-up's (scripts/local/bootstrap-model-feed.sh), or a run by hand with first_publish ticked." >&2
             exit 1
           fi
       # The key reaches the signer on STDIN: `printf` is a shell builtin, so no process's arguments carry it, and the
@@ -187,7 +191,7 @@ jobs:
           set -euo pipefail
           if [[ -z ${MODEL_FEED_SIGNING_KEY} ]]; then
             echo "❌ MODEL_FEED_SIGNING_KEY is not set; refusing to publish an unsigned feed" >&2
-            echo "   Run scripts/local/setup-model-feed.sh (docs/model-catalog.md § Set up the key)." >&2
+            echo "   Run scripts/local/bootstrap-model-feed.sh (docs/model-catalog.md § Set up the key)." >&2
             exit 1
           fi
           published=()
@@ -215,12 +219,17 @@ jobs:
     if: github.ref == 'refs/heads/rebuild/5.0-after' && needs.sign.outputs.deploy == 'true'
     # One upload at a time, never cancelled midway: a deploy that is cut off would leave the sequence and the site apart.
     concurrency:
-      group: model-feed-deploy
+      group: model-feed-publish
       cancel-in-progress: false
-    # The Cloudflare credentials live in this environment, which only `rebuild/5.0-after` may deploy to. It is not the
-    # signing key's environment, so no job here holds that key. They are named CLOUDFLARE_MODEL_FEED_* and nothing at
-    # repository level has those names, so this job can NEVER fall back to another project's account token.
-    environment: model-feed-deploy
+    # The Cloudflare Pages credentials live in the try app's environment, which only `rebuild/5.0-after` may deploy to. It
+    # is not the signing key's environment, so no job here holds that key. They are named CLOUDFLARE_PAGES_TRY_* and no
+    # repository-level secret has those names, so this job can NEVER fall back to the broad account token.
+    # `deployment: false` keeps the feed's hourly uploads out of that environment's deployment list. GitHub documents that a
+    # job with it "has full access to environment secrets and variables" and that wait timers and reviewers still apply
+    # (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments).
+    environment:
+      name: pwa-deploy-try
+      deployment: false
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -249,21 +258,21 @@ jobs:
           fi
       - name: Require the feed's own Cloudflare credentials
         env:
-          CLOUDFLARE_MODEL_FEED_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
-          CLOUDFLARE_MODEL_FEED_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_TRY_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}
+          CLOUDFLARE_PAGES_TRY_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          if [[ -z ${CLOUDFLARE_MODEL_FEED_API_TOKEN} || -z ${CLOUDFLARE_MODEL_FEED_ACCOUNT_ID} ]]; then
-            echo "❌ the Pages-only credentials for ferretry-feed are not set in the 'model-feed-deploy' environment" >&2
-            echo "   Run scripts/local/setup-model-feed.sh. This deploy never falls back to a repository-level token." >&2
+          if [[ -z ${CLOUDFLARE_PAGES_TRY_API_TOKEN} || -z ${CLOUDFLARE_PAGES_TRY_ACCOUNT_ID} ]]; then
+            echo "❌ the Pages credentials (CLOUDFLARE_PAGES_TRY_*) are not set in the 'pwa-deploy-try' environment" >&2
+            echo "   They belong to the try app (docs/pwa-release-signing.md § Try apps). This deploy never falls back to a repository-level token." >&2
             exit 1
           fi
       # The project is created on first run. `project create` fails when the project exists, so the list is checked first
       # rather than swallowing the error: a create that fails for any OTHER reason must still stop the deploy.
       - name: Ensure the Pages project exists
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
@@ -271,14 +280,18 @@ jobs:
           if grep -qE '(^|[[:space:]])ferretry-feed([[:space:]]|$)' <<<"${projects}"; then
             echo "project ferretry-feed already exists"
           else
-            wrangler pages project create ferretry-feed --production-branch=main
+            if ! wrangler pages project create ferretry-feed --production-branch=main; then
+              echo "❌ could not create the Pages project ferretry-feed: the try token may not create Pages projects." >&2
+              echo "   Create a Pages project named ferretry-feed (dash › Workers & Pages › Create › Pages › Upload assets) and run the first publish again." >&2
+              exit 1
+            fi
           fi
       # `--branch=main` is the project's production branch, so the upload lands on https://ferretry-feed.pages.dev.
       # `--commit-hash` records the run's commit on the deployment.
       - name: Deploy the feed
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"

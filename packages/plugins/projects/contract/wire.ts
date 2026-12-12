@@ -32,6 +32,22 @@ export const ProjectInfoSchema = z.strictObject({
 });
 export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
 
+/** A project named by id and name: what a refusal or an answer points at, never the whole record. */
+export const ProjectRefSchema = z.strictObject({ id: ProjectIdSchema, name: z.string().min(1) });
+export type ProjectRef = z.infer<typeof ProjectRefSchema>;
+
+/** The most projects a registration answers as `contains`: a folder is not asked to list a whole disk. */
+export const MAX_CONTAINED_PROJECTS = 50;
+
+/**
+ * What `POST /v1/projects` answers: the record, and — when the folder holds projects that were registered on their own
+ * (the old nested records) — those in `contains`, so a screen can say they exist. `contains` is never stored.
+ */
+export const ProjectRegistrationSchema = ProjectInfoSchema.extend({
+  contains: z.array(ProjectRefSchema).max(MAX_CONTAINED_PROJECTS).optional(),
+});
+export type ProjectRegistration = z.infer<typeof ProjectRegistrationSchema>;
+
 export const ProjectListSchema = z.array(ProjectInfoSchema);
 export type ProjectList = z.infer<typeof ProjectListSchema>;
 
@@ -141,10 +157,18 @@ export const ProjectsFileSchema = z.strictObject({
 export type ProjectsFile = z.infer<typeof ProjectsFileSchema>;
 
 /** Why a registration or removal was refused. `registration_failed` is today's `project_registration_failed` (422). */
-export const PROJECT_REFUSAL_CODES = ['registration_failed', 'not_found'] as const;
+export const PROJECT_REFUSAL_CODES = ['registration_failed', 'not_found', 'inside_project'] as const;
+
+/**
+ * The code (and 422 body) of a registration of a folder that sits INSIDE a registered project: no second project is made;
+ * the body names that project as `project: { id, name }` so a screen can offer to open it instead.
+ */
+export const INSIDE_PROJECT_CODE = 'inside_project';
 export type ProjectRefusalCode = (typeof PROJECT_REFUSAL_CODES)[number];
 export const ProjectRefusalSchema = z.strictObject({
   code: z.enum(PROJECT_REFUSAL_CODES),
   message: z.string().min(1),
+  /** With `inside_project`: the project the folder is inside. */
+  project: ProjectRefSchema.optional(),
 });
 export type ProjectRefusal = z.infer<typeof ProjectRefusalSchema>;

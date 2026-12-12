@@ -172,7 +172,11 @@ export default implementDaemon(manifest, {
           ...claudeSettingsSource(
             () => kernel.config.collection(CLAUDE_CODE_SETTINGS as ConfigCollectionDef<SettingsItem>),
             listener => kernel.config.watch(CLAUDE_CODE_SETTINGS, listener),
-            claudeKitWithInstaller(pinned.installer),
+            {
+              ...claudeKitWithInstaller(pinned.installer),
+              // The mode Runtimes' launch facts show: the file a launch reads, live.
+              permissionMode: () => (kernel.config.file(configFile)?.permissionMode === 'auto' ? 'auto' : 'skip'),
+            },
           ),
           // The setup import's write of a settings item (r9 A6): this plugin writes its own file.
           put: claudeSettingsPut({

@@ -32,7 +32,8 @@
   width: min(calc(var(--fy-text-scale, 1) * 320px), 86vw);
   /* Opaque: the bar colour is translucent, and the page must not show through the overlay. */
   background: var(--surface);
-  padding-top: calc(var(--inset-top, 0px) + 8px);
+  /* The test-instance banner is fixed at the very top and paints above the drawer, so the drawer starts below it (the search bar was under it). */
+  padding-top: calc(var(--inset-top, 0px) + var(--try-banner-h, 0px) + 8px);
   padding-bottom: calc(var(--safe-bottom, 0px) + 8px);
   border-right: var(--border-width) solid var(--border-strong, var(--border));
 }

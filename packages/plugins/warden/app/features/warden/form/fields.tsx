@@ -8,7 +8,7 @@ import { type ReactNode, useId } from 'react';
 import type { PickerAccount } from '../../../lib/account-picker.ts';
 import './warden-form.css';
 
-/** A login in the picker, in the words the Runtimes tab shows for it ("Claude · your terminal sign-in"); the stored name only when the runtime is gone. */
+/** A login in the picker, in the words the Runtimes tab shows for it ("Claude · signed in on this machine"); the stored name only when the runtime is gone. */
 export const loginLabel = (agent: string, runtimes: readonly PickerAccount[]): string => {
   const runtime = runtimes.find(candidate => candidate.wrapper === agent);
   if (runtime === undefined) return agent;

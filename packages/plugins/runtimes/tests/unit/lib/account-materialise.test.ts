@@ -14,7 +14,7 @@ import { type AccountModel, type AccountModelDocument, parseAccountModel } from 
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
 import { MANAGED_MARKER, shellQuote } from '../../../daemon/lib/wrappers.ts';
-import { REAL_KITS } from '../../support/real-kits.ts';
+import { REAL_KITS, realKitsAt } from '../../support/real-kits.ts';
 
 const LAYOUT: FleetLayout = {
   stateHome: '/fy',
@@ -848,9 +848,8 @@ describe('materialiseFleet', () => {
   });
 
   describe('agent runtimes', () => {
-    const agents = (agentPermissions: 'auto' | 'skip'): AccountModel =>
+    const agents = (): AccountModel =>
       modelOf({
-        machine: { agentPermissions },
         runtimes: {
           'claude-agent': { credential: 'claude-you', profile: 'default' },
           'codex-agent': { credential: 'codex-work', profile: 'default' },
@@ -859,7 +858,7 @@ describe('materialiseFleet', () => {
 
     it('should launch a Claude agent with an explicit Auto mode and re-assert trust and onboarding', () => {
       // Act
-      const result = plan(agents('auto'));
+      const result = plan(agents(), { kits: realKitsAt('auto') });
       const wrapper = wrapperOf(result, 'claude-agent');
 
       // Assert — the overlay names the mode too, so no one-shot dialog offers to change it.
@@ -880,7 +879,7 @@ describe('materialiseFleet', () => {
 
     it('should give a Claude agent on Skip the settings overlay and keep the placeholder folder out of every file', () => {
       // Act
-      const result = plan(agents('skip'));
+      const result = plan(agents(), { kits: realKitsAt('skip') });
       const wrapper = wrapperOf(result, 'claude-agent');
 
       // Assert
@@ -921,7 +920,7 @@ describe('materialiseFleet', () => {
 
     it('should launch a Codex agent with its approval and sandbox, trusting the real folder at launch', () => {
       // Act
-      const result = plan(agents('auto'));
+      const result = plan(agents(), { kits: realKitsAt('auto') });
       const wrapper = wrapperOf(result, 'codex-agent');
 
       // Assert
@@ -937,7 +936,7 @@ describe('materialiseFleet', () => {
     });
 
     it('should default a machine that names no agent permissions to Skip, and materialise bypass wrappers for it', () => {
-      // Arrange — a fresh machine: nothing in `machine` names agentPermissions (a v4 home without it parses the same way)
+      // Arrange — a fresh machine: no harness file names a permissionMode
       const model = modelOf({
         runtimes: {
           'claude-agent': { credential: 'claude-you', profile: 'default' },
@@ -948,8 +947,7 @@ describe('materialiseFleet', () => {
       // Act
       const result = plan(model);
 
-      // Assert — the model says what ferrets really run: Skip, never Auto
-      should(model.machine.agentPermissions).equal('skip');
+      // Assert — a file that says nothing means what ferrets really run: Skip, never Auto
       should(wrapperOf(result, 'claude-agent')).containEql(`'--permission-mode' 'bypassPermissions'`);
       should(wrapperOf(result, 'claude-agent')).not.containEql(`'--permission-mode' 'auto'`);
       should(wrapperOf(result, 'codex-agent')).containEql(`'-c' 'approval_policy="never"'`);
@@ -958,7 +956,7 @@ describe('materialiseFleet', () => {
 
     it('should refuse to launch a Claude agent in Auto mode on a Claude that does not accept it (O4)', () => {
       // Act
-      const result = plan(agents('auto'), { acceptsAutoPermissionMode: false });
+      const result = plan(agents(), { kits: realKitsAt('auto'), acceptsAutoPermissionMode: false });
 
       // Assert
       const wrapper = wrapperOf(result, 'claude-agent');
@@ -979,6 +977,15 @@ describe('materialiseFleet', () => {
       should(result.manifest.accounts[1]?.autoRefusal).be.undefined();
       // Codex is unaffected by what Claude accepts.
       should(wrapperOf(result, 'codex-agent')).containEql('exec codex');
+    });
+
+    it('should follow the harness files: a Claude that cannot do Auto is no refusal at all while the files say skip', () => {
+      // Act — the same Claude, the files say skip
+      const result = plan(agents(), { kits: realKitsAt('skip'), acceptsAutoPermissionMode: false });
+
+      // Assert
+      should(result.manifest.accounts[0]?.autoRefusal).be.undefined();
+      should(autoBlockOf(wrapperOf(result, 'claude-agent'))).not.containEql('cannot start an auto ferret');
     });
   });
 

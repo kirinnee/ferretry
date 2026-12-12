@@ -108,7 +108,7 @@ const harnessGroups = (options: readonly AccountPickerOption[]) =>
 
 /**
  * A runtime's closed select lets its value wrap (a second line) instead of cutting it with an ellipsis: two runtimes of one
- * kind differ only at the END of their words (`Claude · your terminal sign-in — kirin@example.com`), and a cut there
+ * kind differ only at the END of their words (`Claude · signed in on this machine — kirin@example.com`), and a cut there
  * would hide the one part that tells them apart.
  */
 export const WRAPPING_SELECT =

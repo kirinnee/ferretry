@@ -4,7 +4,7 @@ set -euo pipefail
 # THE MODEL FEED'S HOURLY CLOCK (docs/model-catalog.md § The signed model feed). GitHub fires a `schedule` only from the
 # DEFAULT branch's copy of a workflow, and the feed lives on a branch that is not the default one. So the feed keeps its
 # own time: every run's `clock` job waits on the environment `model-feed-clock`, whose WAIT TIMER (60 minutes, set by
-# scripts/local/setup-model-feed.sh) holds the job without a runner and without billed minutes, and then dispatches the
+# scripts/local/bootstrap-model-feed.sh) holds the job without a runner and without billed minutes, and then dispatches the
 # next run of the same workflow on the same branch. A `workflow_dispatch` sent with the run's own GITHUB_TOKEN starts a
 # new run (GitHub's documented exception to "a GITHUB_TOKEN event starts no run").
 #
@@ -59,7 +59,7 @@ start)
     echo "ℹ️  a dispatched run: by hand, by set-up or by the previous run's clock" >&2
     echo "run=true"
   elif ! feed_is_live; then
-    echo "ℹ️  no feed is live at ${FEED_ORIGIN} yet, so set-up has not published; a push starts nothing (scripts/local/setup-model-feed.sh)" >&2
+    echo "ℹ️  no feed is live at ${FEED_ORIGIN} yet, so set-up has not published; a push starts nothing (scripts/local/bootstrap-model-feed.sh)" >&2
     echo "run=false"
   elif [[ "$(other_waiting_clocks)" != 0 ]]; then
     echo "ℹ️  the hourly clock is running; this push changes nothing" >&2
@@ -78,7 +78,7 @@ rearm)
   }
   waited=$(($(date -u +%s) - started_s))
   if ((waited < MIN_WAIT_MINUTES * 60)); then
-    echo "❌ the wait timer is missing: this run started $((waited / 60)) min ago, under the ${MIN_WAIT_MINUTES}-minute floor, so the clock refuses to dispatch (a run a minute otherwise). Restore the 60-minute wait timer on the model-feed-clock environment (scripts/local/setup-model-feed.sh), then run the workflow by hand." >&2
+    echo "❌ the wait timer is missing: this run started $((waited / 60)) min ago, under the ${MIN_WAIT_MINUTES}-minute floor, so the clock refuses to dispatch (a run a minute otherwise). Restore the 60-minute wait timer on the model-feed-clock environment (scripts/local/bootstrap-model-feed.sh), then run the workflow by hand." >&2
     exit 1
   fi
   if ! feed_is_live; then

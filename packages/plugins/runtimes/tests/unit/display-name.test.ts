@@ -21,8 +21,8 @@ const source = (overrides: Partial<RuntimeNameSource> & Pick<RuntimeNameSource, 
 describe('how a runtime is named for a person (O9-5)', () => {
   it('names every kind of login by where its sign-in comes from', () => {
     const rows: readonly (readonly [string, RuntimeNameSource, string])[] = [
-      ['Claude on the terminal sign-in', source({ harness: 'claude-code' }), 'Claude · your terminal sign-in'],
-      ['Codex on the terminal sign-in', source({ harness: 'codex' }), 'Codex · your terminal sign-in'],
+      ['Claude on the terminal sign-in', source({ harness: 'claude-code' }), 'Claude · signed in on this machine'],
+      ['Codex on the terminal sign-in', source({ harness: 'codex' }), 'Codex · signed in on this machine'],
       [
         'Claude signed in inside Ferretry',
         source({ harness: 'claude-code', credential: { id: 'work', store: 'ferretry' } }),
@@ -61,10 +61,10 @@ describe('how a runtime is named for a person (O9-5)', () => {
       runtimeDisplayName(
         source({ harness: 'claude-code', credential: { id: 'claude-you', store: 'host', label: 'work' } }),
       ),
-    ).toBe('Claude · your terminal sign-in (work)');
+    ).toBe('Claude · signed in on this machine (work)');
     expect(
       runtimeDisplayName(source({ harness: 'codex', credential: { id: 'codex-you', store: 'host', label: '  ' } })),
-    ).toBe('Codex · your terminal sign-in');
+    ).toBe('Codex · signed in on this machine');
   });
 
   it('shows a name the owner chose exactly as typed', () => {
@@ -84,11 +84,11 @@ describe('how a runtime is named for a person (O9-5)', () => {
     expect(runtimeDisplayName(typed)).toBe('claude-work');
     // The same record without the proof reads the way it always did.
     const { namedByOwner: _proof, ...unproved } = typed;
-    expect(runtimeDisplayName(unproved)).toBe('Claude · your terminal sign-in');
+    expect(runtimeDisplayName(unproved)).toBe('Claude · signed in on this machine');
     // It neither takes a twin's suffix nor gives one.
     const made = source({ harness: 'claude-code', name: 'claude-default', profile: 'Default' });
     expect(runtimeDisplayName(typed, [typed, made])).toBe('claude-work');
-    expect(runtimeDisplayName(made, [typed, made])).toBe('Claude · your terminal sign-in');
+    expect(runtimeDisplayName(made, [typed, made])).toBe('Claude · signed in on this machine');
     expect(isMachineMadeRuntimeName(typed)).toBe(false);
   });
 
@@ -110,14 +110,14 @@ describe('how a runtime is named for a person (O9-5)', () => {
     const owned = source({ harness: 'claude-code', name: 'Atelier' });
     const other = source({ harness: 'codex' });
     expect(runtimeDisplayName(first, [first, second, owned, other])).toBe(
-      'Claude · your terminal sign-in — Default profile',
+      'Claude · signed in on this machine — Default profile',
     );
-    expect(runtimeDisplayName(second, [first, second])).toBe('Claude · your terminal sign-in — Atomi profile');
+    expect(runtimeDisplayName(second, [first, second])).toBe('Claude · signed in on this machine — Atomi profile');
     const same = source({ harness: 'claude-code', name: 'claude-twin', profile: 'Default' });
-    expect(runtimeDisplayName(same, [first, same])).toBe('Claude · your terminal sign-in — claude-twin');
-    expect(runtimeDisplayName(first, [first, same])).toBe('Claude · your terminal sign-in — claude-default');
+    expect(runtimeDisplayName(same, [first, same])).toBe('Claude · signed in on this machine — claude-twin');
+    expect(runtimeDisplayName(first, [first, same])).toBe('Claude · signed in on this machine — claude-default');
     // Alone on its login, a runtime reads plainly; a runtime the owner named never takes the suffix or gives one.
-    expect(runtimeDisplayName(first, [first, owned, other])).toBe('Claude · your terminal sign-in');
+    expect(runtimeDisplayName(first, [first, owned, other])).toBe('Claude · signed in on this machine');
     expect(runtimeDisplayName(owned, [first, second, owned])).toBe('Atelier');
   });
 
@@ -128,16 +128,20 @@ describe('how a runtime is named for a person (O9-5)', () => {
       { id: 'login-a', email: 'kirin@one.example', status: {} },
       { id: 'login-b', email: 'kirin@two.example', status: {} },
     ]);
-    expect(runtimeDisplayName(one, [one, two], accounts)).toBe('Claude · your terminal sign-in — kirin@one.example');
-    expect(runtimeDisplayName(two, [one, two], accounts)).toBe('Claude · your terminal sign-in — kirin@two.example');
+    expect(runtimeDisplayName(one, [one, two], accounts)).toBe(
+      'Claude · signed in on this machine — kirin@one.example',
+    );
+    expect(runtimeDisplayName(two, [one, two], accounts)).toBe(
+      'Claude · signed in on this machine — kirin@two.example',
+    );
     // Without the account words the stored names are the only thing left, as before.
-    expect(runtimeDisplayName(one, [one, two])).toBe('Claude · your terminal sign-in — claude-you');
+    expect(runtimeDisplayName(one, [one, two])).toBe('Claude · signed in on this machine — claude-you');
     // A login that shows a plan and no email is told apart by its plan.
     const plans = runtimeAccounts([
       { id: 'login-a', status: { planType: 'Pro' } },
       { id: 'login-b', status: { planType: 'Plus' } },
     ]);
-    expect(runtimeDisplayName(two, [one, two], plans)).toBe('Claude · your terminal sign-in — Plus');
+    expect(runtimeDisplayName(two, [one, two], plans)).toBe('Claude · signed in on this machine — Plus');
   });
 
   it('falls back to profile, then stored name, when both runtimes are on one account', () => {
@@ -157,8 +161,8 @@ describe('how a runtime is named for a person (O9-5)', () => {
       { id: 'a', email: 'kirin@one.example', status: {} },
       { id: 'b', email: 'kirin@one.example', status: {} },
     ]);
-    expect(runtimeDisplayName(one, [one, two], same)).toBe('Claude · your terminal sign-in — Default profile');
-    expect(runtimeDisplayName(two, [one, two], same)).toBe('Claude · your terminal sign-in — Fast profile');
+    expect(runtimeDisplayName(one, [one, two], same)).toBe('Claude · signed in on this machine — Default profile');
+    expect(runtimeDisplayName(two, [one, two], same)).toBe('Claude · signed in on this machine — Fast profile');
   });
 
   it('reads the account words out of a login list answer, and out of nothing when it is not one', () => {
@@ -191,7 +195,7 @@ describe('how a runtime is named for a person (O9-5)', () => {
       status: {},
       ...extra,
     });
-    expect(loginDisplayName(login('claude-you'))).toBe('Claude · your terminal sign-in');
+    expect(loginDisplayName(login('claude-you'))).toBe('Claude · signed in on this machine');
     expect(loginDisplayName(login('claude-qa-fake-key', { store: 'environment', label: 'qa' }))).toBe(
       'Claude · API key (qa)',
     );
@@ -203,8 +207,8 @@ describe('how a runtime is named for a person (O9-5)', () => {
     // Two logins of one kind are told apart by their account, as their runtimes are.
     const one = login('a', { email: 'kirin@one.example' });
     const two = login('b', { email: 'kirin@two.example' });
-    expect(loginDisplayName(one, [one, two])).toBe('Claude · your terminal sign-in — kirin@one.example');
-    expect(loginDisplayName(two, [one, two])).toBe('Claude · your terminal sign-in — kirin@two.example');
+    expect(loginDisplayName(one, [one, two])).toBe('Claude · signed in on this machine — kirin@one.example');
+    expect(loginDisplayName(two, [one, two])).toBe('Claude · signed in on this machine — kirin@two.example');
   });
 
   it('names the built-in profiles in words and leaves the owner’s own profile as typed', () => {
@@ -236,7 +240,7 @@ describe('model names and the terminal sign-in words (O12 S2)', () => {
   });
 
   it('never calls a terminal sign-in Ferretry cannot see "ready"', () => {
-    expect(terminalSignInWords('host', 'ready')).toBe('Uses your terminal sign-in');
+    expect(terminalSignInWords('host', 'ready')).toBe('Uses the sign-in on this machine');
     expect(terminalSignInWords('host', 'needs_sign_in')).toBeUndefined();
     expect(terminalSignInWords('ferretry', 'ready')).toBeUndefined();
     expect(terminalSignInWords('environment', 'ready')).toBeUndefined();

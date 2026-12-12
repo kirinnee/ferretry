@@ -125,10 +125,73 @@ describe('the reply player', () => {
     await flush();
   });
 
-  test('the decoder opens once, on the first sound, and close closes it with the context', async () => {
+  test('RED→GREEN B5-7 (before: a decoder that could not open was silent, and the page said the machine had spoken): it is told once, and failed() says so', async () => {
+    const { context, started } = fakeContext();
+    let told = 0;
+    const player = createReplyPlayer(
+      context,
+      async () => {
+        throw new Error('EvalError: the worker may not compile its codec');
+      },
+      () => {
+        told += 1;
+      },
+    );
+    await flush();
+    expect(told).toBe(1);
+    expect(player.failed?.()).toBe(true);
+    player.play(sound(640), 640, 0);
+    await flush();
+    expect(told).toBe(1);
+    expect(started).toHaveLength(0);
+  });
+
+  test('scheduled() counts the pieces of sound that really reached the output: 0 when every decode fails', async () => {
+    const { context } = fakeContext();
+    const { player } = make(context);
+    expect(player.scheduled?.()).toBe(0);
+    player.play(sound(640), 640, 0);
+    player.play(sound(640), 640, 0);
+    await flush();
+    expect(player.scheduled?.()).toBe(2);
+    const broken = createReplyPlayer(fakeContext().context, async () => ({
+      engine: 'webcodecs',
+      decode: async () => {
+        throw new Error('errored on every frame');
+      },
+      close: () => undefined,
+    }));
+    broken.play(sound(640), 640, 0);
+    await flush();
+    expect(broken.scheduled?.()).toBe(0);
+  });
+
+  test('a decoder that opens is not failed, and a decode that fails later never marks it failed', async () => {
+    const { context } = fakeContext();
+    let told = 0;
+    const player = createReplyPlayer(
+      context,
+      async () => ({
+        engine: 'webcodecs',
+        decode: async () => {
+          throw new Error('one bad packet');
+        },
+        close: () => undefined,
+      }),
+      () => {
+        told += 1;
+      },
+    );
+    player.play(sound(640), 640, 0);
+    await flush();
+    expect(player.failed?.()).toBe(false);
+    expect(told).toBe(0);
+  });
+
+  test('RED→GREEN B5-7 (before: it opened on the first sound, so the first sound waited for it): the decoder opens at once, inside the tap, and only once', async () => {
     const { context, state } = fakeContext();
     const { player, decoder } = make(context);
-    expect(decoder.log.opened).toBe(0);
+    expect(decoder.log.opened).toBe(1);
     player.play(sound(640), 640, 0);
     player.play(sound(640), 640, 0);
     await flush();
