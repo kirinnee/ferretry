@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
-import { accountsRoute, cloneRoute, reposRoute } from '../../../daemon/features/repos/routes.ts';
+import { accountsRoute, cloneRoute, PLAIN_SCAN_MS, reposRoute } from '../../../daemon/features/repos/routes.ts';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { fakeMachine, listingBrowser, registryOver } from './support.ts';
 
@@ -85,6 +85,18 @@ describe('GET /v1/projects/:id/repos', () => {
     });
     expect(JSON.stringify(store.file)).not.toContain('tok');
     expect(store.file.projects[0]?.repos?.[0]?.path).toBe('app');
+  });
+  test('the plain answer stops walking after its time and says so; the saved repositories stay', async () => {
+    const { registry, id, scan } = await setup();
+    let clock = 0;
+    // the first look at the clock starts the timer; the walk's next look finds the 8 s gone
+    const slow = reposRoute(registry, scan, undefined, () => {
+      const now = clock;
+      clock += PLAIN_SCAN_MS;
+      return now;
+    });
+    const got = answer(await slow(callWith(undefined, { id })));
+    expect(got.json).toMatchObject({ repos: [], truncated: true, truncatedBy: 'folders' });
   });
   test('a scan that could not see everything keeps a stored repository and its account link', async () => {
     const { registry, id, store } = await setup();

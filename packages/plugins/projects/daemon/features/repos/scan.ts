@@ -12,6 +12,8 @@ const MAX_SCAN_DEPTH = 5;
 export const MAX_SCAN_FOLDERS = 4000;
 /** The most names read from one folder. */
 const READ_LIMIT = 2000;
+/** How many child folders have their disk reads in flight at once: a wide folder is read in rounds of this many. */
+const CHILD_BATCH = 16;
 /** The most of a `.git/config` that is read. */
 const CONFIG_READ_LIMIT = 64 * 1024;
 /** The most of a work tree's `.git` file (one `gitdir: <path>` line) that is read. */
@@ -41,6 +43,13 @@ export interface ScanDeps {
    * the repositories found so far (checkouts of one repository count once). The walk's own counts, never an estimate.
    */
   readonly progress?: (counts: { readonly foldersChecked: number; readonly reposFound: number }) => void;
+  /**
+   * Whether the caller's time is spent, asked before each folder is opened: the walk then stops where it stands and says it
+   * did not see everything (`truncatedBy: 'folders'`, the same "there may be more" a reached folder bound says), keeping
+   * what it found. Without one the walk runs to its own bounds. The plain GET has one so it answers inside the server's
+   * idle timeout; the job (the wizard's scan) has none, it reports counts while it walks.
+   */
+  readonly expired?: () => boolean;
 }
 
 export interface ScanResult {
@@ -106,7 +115,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
   const [rootReal] = await browser.realPaths([root]);
   if (rootReal === undefined) return nothing;
   const home = await browser.home();
-  const policy = await folderPolicy(browser, home, deps.outsideHome);
+  const policy = await folderPolicy(browser, home, deps.outsideHome, { remember: true });
   // The decision is on where the folder REALLY is, not how it was spelled: a stored spelling under the home can resolve out of it.
   if (belowHome(rootReal, home) === undefined) await policy.enterOutside();
   // The project folder and every ancestor down from the anchor are screened BEFORE the folder is opened or listed: one whose
@@ -183,7 +192,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     const next: { abs: string; rel: string }[] = [];
     for (const item of queue) {
       if (stop) break;
-      if (opened === MAX_SCAN_FOLDERS) {
+      if (opened === MAX_SCAN_FOLDERS || deps.expired?.() === true) {
         reasons.add('folders');
         stop = true;
         break;
@@ -218,18 +227,33 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
           continue;
         }
         if (read.more) reasons.add('refused');
-        for (const entry of read.entries) {
-          if (entry.kind !== 'directory' || !isScannableRepoName(entry.name)) continue;
+        const children = read.entries.filter(entry => entry.kind === 'directory' && isScannableRepoName(entry.name));
+        // The disk reads of a wide folder's children run a few at a time (never more than `CHILD_BATCH`), then every
+        // decision below is made one child at a time in listing order, exactly as before: only the waiting overlaps. Each
+        // child's own steps stay in order: its device first, and its names read for a sign-in file only if it is on this disk.
+        const asked = new Map<
+          string,
+          { device: string | undefined; look: Awaited<ReturnType<typeof childLook>> | undefined }
+        >();
+        for (let at = 0; at < children.length; at += CHILD_BATCH) {
+          await Promise.all(
+            children.slice(at, at + CHILD_BATCH).map(async entry => {
+              const abs = `${folder.real === '/' ? '' : folder.real}/${entry.name}`;
+              // One disk only, told BEFORE anything of the folder is read: a folder on another device (a mount, a network or
+              // cloud drive) is not entered, not probed and its names are not read for a sign-in file (a dead mount can hang a read).
+              const device = await folder.device(entry.name);
+              // Then the policy: nothing is probed (not even for a `.git`) in a folder it does not accept.
+              asked.set(entry.name, { device, look: device === rootDevice ? await childLook(abs) : undefined });
+            }),
+          );
+        }
+        for (const entry of children) {
           const abs = `${folder.real === '/' ? '' : folder.real}/${entry.name}`;
-          // One disk only, told BEFORE anything of the folder is read: a folder on another device (a mount, a network or
-          // cloud drive) is not entered, not probed and its names are not read for a sign-in file (a dead mount can hang a read).
-          const device = await folder.device(entry.name);
-          if (device !== rootDevice) {
+          const { device, look } = asked.get(entry.name) ?? { device: undefined, look: undefined };
+          if (device !== rootDevice || look === undefined) {
             reasons.add('refused');
             continue;
           }
-          // Then the policy: nothing is probed (not even for a `.git`) in a folder it does not accept.
-          const look = await childLook(abs);
           if (look.verdict !== undefined) continue;
           // A folder whose names the sign-in look could not read to the end is NOT proved safe: not indexed, not entered, and
           // the answer says it did not see everything (so stored repositories and account links are kept, never pruned).
