@@ -157,8 +157,8 @@ describe('the kept-words line', () => {
     expect(shownWords('short')).toBe('short');
   });
 
-  test('the line is registered in the panel’s belowStatus slot, and nowhere else', () => {
-    expect(voiceModeSlots.belowStatus.entries().map(entry => entry.id)).toContain('kept-words');
+  test('the line is registered in the notices slot, and nowhere else', () => {
+    expect(voiceModeSlots.notices.entries().map(entry => entry.id)).toContain('kept-words');
     expect(voiceModeSlots.banner.entries().map(entry => entry.id)).not.toContain('kept-words');
   });
 });

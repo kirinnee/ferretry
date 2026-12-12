@@ -5,7 +5,7 @@
 ## Voice mode: the machine's speech engine
 
 **Built (voice mode units 3 to 7):** the machine can install, load and run the speech models voice mode needs, a
-device can stream its microphone to them (below), a chat has a **Voice mode** panel ([below](voice-mode.md#the-voice-mode-panel)) that
+device can stream its microphone to them (below), a chat has **Voice mode** controls in its composer ([below](voice-mode.md#voice-works-inline-the-talk-controls-there-is-no-overlay)) that
 speaks replies in the machine's reply voice and can be talked over ([Barge-in](voice-mode.md#barge-in-talking-over-a-reply)), and Settings ›
 Voice › **Voice mode** installs, shows the state, removes, and offers **Talk to test**.
 

@@ -297,7 +297,7 @@ describe('the new-device notice', () => {
     const remove = must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-remove]'), 'remove');
     await interact(() => remove.click());
     expect(remove.getAttribute('aria-busy')).toBe('true');
-    expect(remove.disabled).toBe(true);
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
     expect(remove.textContent).toBe('Removing…');
     await interact(() => remove.click());
     await runAsync(async () => {

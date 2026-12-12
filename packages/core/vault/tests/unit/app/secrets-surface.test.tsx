@@ -268,7 +268,7 @@ describe('the Secrets page', () => {
       const confirm = q<HTMLButtonElement>(document.body, '[data-secret-delete-confirm]');
       await click(confirm);
       expect(confirm.getAttribute('aria-busy')).toBe('true');
-      expect(confirm.disabled).toBe(true);
+      expect(confirm.getAttribute('aria-disabled')).toBe('true');
       expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
       await click(confirm);
       release();

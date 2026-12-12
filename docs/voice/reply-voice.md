@@ -48,7 +48,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
 - **The device voice is the fallback, never both.** A line the machine could not speak (`reply_voice_absent`, `reply_voice_slow`,
   `reply_voice_failed`, `queue_full`) comes back `failed`, and the browser's `createReplySpeaker` reads it with the device's
-  voice **only if no sound of it had begun** (a person would otherwise hear its start twice). Voice mode's panel gets the same
+  voice **only if no sound of it had begun** (a person would otherwise hear its start twice). Voice mode's runner gets the same
   rule through `createMachineSpeaker` (a whole reading, not one line). `absent` is also what a stream
   is told when the voice is not installed or did not start.
 - **Playing it.** `createReplyPlayer` schedules each 200 ms piece to start where the last one ends (a gapless queue on one

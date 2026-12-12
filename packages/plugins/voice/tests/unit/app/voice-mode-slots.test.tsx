@@ -65,7 +65,7 @@ const rig = () => {
 };
 
 describe('the voice-mode panel slots', () => {
-  test('nothing registered: the panel draws exactly its own parts', async () => {
+  test('nothing registered: the runner draws nothing at all', async () => {
     const r = rig();
     mounted = await mount(
       <ReadAloudProvider controller={r.reader}>
@@ -81,15 +81,16 @@ describe('the voice-mode panel slots', () => {
     );
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
-    expect(mounted.container.querySelector('[data-voice-mode="on"]')).not.toBeNull();
-    expect(mounted.container.querySelector('[data-fake-slot]')).toBeNull();
+    expect(r.store.get('f1').active).toBe(true);
+    // The composer, and nothing else: no panel, no section.
+    expect(mounted.container.innerHTML).toBe('<i></i>');
   });
 
-  test('belowStatus and banner draw what is registered, under and over the status line, with the stream', async () => {
+  test('banner and notices draw what is registered, in that order and beside the composer, with the stream', async () => {
     const r = rig();
     const seen: PanelSlotProps[] = [];
     undo.push(
-      voiceModeSlots.belowStatus.register('below', props => {
+      voiceModeSlots.notices.register('below', props => {
         seen.push(props);
         return <b data-fake-slot="below">below {props.ferretId}</b>;
       }),
@@ -109,10 +110,9 @@ describe('the voice-mode panel slots', () => {
     );
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
-    const section = mounted.container.querySelector('[data-voice-mode="on"]') as HTMLElement;
-    const order = [...section.children].map(child => child.getAttribute('data-fake-slot') ?? child.tagName);
-    expect(order.slice(0, 3)).toEqual(['banner', 'P', 'below']);
-    expect(section.querySelector('[data-fake-slot="below"]')?.textContent).toBe('below f1');
+    const order = [...mounted.container.children].map(child => child.getAttribute('data-fake-slot') ?? child.tagName);
+    expect(order).toEqual(['banner', 'below', 'I']);
+    expect(mounted.container.querySelector('[data-fake-slot="below"]')?.textContent).toBe('below f1');
     const last = seen.at(-1);
     expect(last?.machine).toBe('desk');
     expect(last?.stream).not.toBeNull();

@@ -27,16 +27,22 @@ export interface VoiceModeSetupProps {
   readonly createClient?: SettingsProps['createClient'];
   readonly talk?: Omit<NonNullable<SettingsProps['talk']>, 'limitMs'> | undefined;
   readonly hear?: SettingsProps['hear'];
+  /** The page that holds it already says what it is and that it is optional (the machine's own step): no heading of its own. */
+  readonly bare?: boolean;
 }
 
-export function VoiceModeSetup({ connection, createClient, talk, hear }: VoiceModeSetupProps) {
+export function VoiceModeSetup({ connection, createClient, talk, hear, bare = false }: VoiceModeSetupProps) {
   return (
     <section className="fy-vm-setup fy-vs" aria-label="Voice mode" data-voice-mode-setup="">
-      <h3 className="fy-vm-setup-head">
-        Voice mode
-        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">Optional</span>
-      </h3>
-      <p className="fy-voice-step-line">{SETUP_LINE}</p>
+      {bare ? null : (
+        <>
+          <h3 className="fy-vm-setup-head">
+            Voice mode
+            <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">Optional</span>
+          </h3>
+          <p className="fy-voice-step-line">{SETUP_LINE}</p>
+        </>
+      )}
       <VoiceModeSettings
         connection={connection}
         {...(createClient === undefined ? {} : { createClient })}

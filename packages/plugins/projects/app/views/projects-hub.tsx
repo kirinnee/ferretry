@@ -216,6 +216,7 @@ export function ProjectsHub({
               <CreateProjectFlow
                 client={client}
                 initialSource={source}
+                {...(daemon === undefined ? {} : { daemon })}
                 {...(connectAccount === undefined ? {} : { connectAccount })}
                 status={status}
                 onRegister={onRegister}

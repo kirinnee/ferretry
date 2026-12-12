@@ -134,7 +134,7 @@ describe('a publisher this browser has not met', () => {
     const { view, calls } = await open({ ...fresh, join: async () => await gate.promise });
     await click(q('[data-join-button]'));
     expect(q('[data-join-button]')?.textContent).toBe('Joining…');
-    expect(q('[data-join-button]')?.hasAttribute('disabled')).toBe(true);
+    expect(q('[data-join-button]')?.getAttribute('aria-disabled')).toBe('true');
     expect(calls).toEqual(['begin', 'join']);
     gate.resolve({ kind: 'refused', sentence: JOIN_REFUSED_SENTENCE });
     await settle();
@@ -538,7 +538,7 @@ describe('a later invite for someone who already has a passkey', () => {
     await click(q('[data-join-button]'));
     await click(q('[data-join-prove-button]'));
     expect(q('[data-join-prove-button]')?.textContent).toBe('Working…');
-    expect(q('[data-join-prove-button]')?.hasAttribute('disabled')).toBe(true);
+    expect(q('[data-join-prove-button]')?.getAttribute('aria-disabled')).toBe('true');
     gate.resolve({ kind: 'joined', subscription: sub, proved: true });
     await settle();
     expect(q('h1')?.textContent).toBe("You're signing in as alice on box.example.test.");
