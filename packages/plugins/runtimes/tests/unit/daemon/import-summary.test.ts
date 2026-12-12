@@ -26,7 +26,9 @@ describe('importSummary: what an import says it made', () => {
       ),
       nothing,
     );
-    expect(said).toBe('2 runtimes created on QA Box: Claude · your terminal sign-in, Codex · your terminal sign-in.');
+    expect(said).toBe(
+      '2 runtimes created on QA Box: Claude · signed in on this machine, Codex · signed in on this machine.',
+    );
     expect(said).not.toContain('default');
   });
 

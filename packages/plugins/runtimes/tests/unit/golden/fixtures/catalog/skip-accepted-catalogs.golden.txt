@@ -456,7 +456,6 @@
     "files": true
     "pageScripts": false
     "terminals": true
-  "agentPermissions": "skip"
   "authority":
     "applyRefusal": "granted"
     "mayApply": true

@@ -53,7 +53,7 @@ export function importedPartLines(plan: ImportPlan, existing: AccountModel | und
   return [...skills, ...profiles];
 }
 
-/** `1 runtime created on QA Box: Claude · your terminal sign-in.`, or what was imported when it made none; then what was left out. */
+/** `1 runtime created on QA Box: Claude · signed in on this machine.`, or what was imported when it made none; then what was left out. */
 export function importSummary(
   machine: string,
   plan: ImportPlan,

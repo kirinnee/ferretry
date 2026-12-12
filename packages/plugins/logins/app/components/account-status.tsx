@@ -8,6 +8,7 @@
  * ◌ Checking), because the prototype draws both with them.
  */
 
+import { QUOTA_NO_NUMBERS_NOTES } from '../../contract/index.ts';
 import type { LoginStatusWord, ProviderQuotaReading, ProviderQuotaWindow } from '../../contract/index.ts';
 import { cn } from '../ui.ts';
 import { formatQuotaMoney, quotaResetsIn } from '../lib/quota-text.ts';
@@ -85,6 +86,14 @@ export interface ProviderQuotaProps {
   readonly now: number;
 }
 
+/** A harmless "nothing to read" keeps the short line; a real fault (a refused key) is said in its own words. */
+function unknownReason(reading: ProviderQuotaReading): string {
+  const harmless: readonly string[] = Object.values(QUOTA_NO_NUMBERS_NOTES);
+  return reading.note === undefined || harmless.includes(reading.note)
+    ? 'No usage numbers for this login.'
+    : `No usage numbers. ${reading.note}`;
+}
+
 /**
  * An environment login's quota as its provider reported it (docs/provider-quotas.md): each window with
  * what is known of it, the money left, or what this machine's own sessions cost this month — and when
@@ -135,7 +144,7 @@ export function ProviderQuota({ reading, now }: ProviderQuotaProps) {
       )}
       {reading.via === 'unknown' ? (
         <p className="m-0 text-muted" data-credential-usage="unknown">
-          Usage unknown{reading.note === undefined ? '' : ` — ${reading.note}`}
+          {unknownReason(reading)}
         </p>
       ) : reading.note === undefined ? null : (
         <p className="m-0 text-faint">{reading.note}</p>

@@ -1,6 +1,6 @@
 /**
  * "Seen by" on Settings › MCP servers, in a real browser over fake data (Q8a): every runtime is named in words
- * (`Claude · your terminal sign-in`), never by its stored name (`claude-work`), at a phone and a desktop, light and dark.
+ * (`Claude · signed in on this machine`), never by its stored name (`claude-work`), at a phone and a desktop, light and dark.
  *
  * Set `FY_MCP_SEEN_BY_SHOTS_DIR` to keep the pictures.
  */
@@ -78,7 +78,7 @@ describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', ()
           await tab.locator('[data-mcp-details="notion"]').waitFor({ state: 'visible' });
           await tab.waitForTimeout(400);
           const notion = (await tab.locator('[data-mcp-details="notion"]').innerText()).replaceAll('\n', ' ');
-          expect(notion).toContain('Claude · your terminal sign-in (approved)');
+          expect(notion).toContain('Claude · signed in on this machine (approved)');
           expect(await tab.locator('[data-settings="mcp"]').innerText()).not.toContain('claude-work');
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-seen-by.png`) });
@@ -155,8 +155,8 @@ describe('Settings › MCP servers: two runtimes on one profile (L231b)', () => 
         await withScene(viewport, theme, 'twins', 'seen-by-twins', async tab => {
           await tab.locator('[data-mcp-details="notion"]').waitFor({ state: 'visible' });
           const seen = (await tab.locator('[data-mcp-details="notion"]').innerText()).replaceAll('\n', ' ');
-          expect(seen).toContain('Claude · your terminal sign-in — atomi@example.test');
-          expect(seen).toContain('Claude · your terminal sign-in — llm1@example.test');
+          expect(seen).toContain('Claude · signed in on this machine — atomi@example.test');
+          expect(seen).toContain('Claude · signed in on this machine — llm1@example.test');
           expect(await tab.locator('[data-settings="mcp"]').innerText()).not.toMatch(/claude-(atomi|llm1)/u);
         });
       });

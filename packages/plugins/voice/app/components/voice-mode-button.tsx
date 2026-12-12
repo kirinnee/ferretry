@@ -28,7 +28,13 @@ import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
-import { noMachineSpeechBanner, nothingCanListenSentence } from '../lib/voice-mode/phone-listener.ts';
+import {
+  keptNothingSentence,
+  noMachineSpeechBanner,
+  nothingCanListenSentence,
+  slowNothingSentence,
+  unreachableNothingSentence,
+} from '../lib/voice-mode/phone-listener.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -98,7 +104,13 @@ export function VoiceModeButton({
     const listens = phoneListens();
     if (keepOnPhone || linkModePort().linkMode() === 'saver') {
       // Talk never starts something silent: with nothing on the phone to listen, the person is sent to the set-up instead.
-      if (listens === 'none') store.end(ferretId, nothingCanListenSentence('This phone'), undefined, true);
+      if (listens === 'none')
+        store.end(
+          ferretId,
+          keepOnPhone ? keptNothingSentence : slowNothingSentence,
+          undefined,
+          keepOnPhone ? 'keep' : 'dictation',
+        );
       else store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
       return;
     }
@@ -112,7 +124,7 @@ export function VoiceModeButton({
         taken = true;
       } else if (listens !== 'none' && view.state !== 'installing') {
         // The default that works with nothing to download: this phone's own speech, until the machine's is installed.
-        store.start(ferretId, view.machine, noMachineSpeechBanner(view.machine, listens === 'browser'));
+        store.start(ferretId, view.machine, noMachineSpeechBanner(view.machine));
       } else
         store.end(
           ferretId,
@@ -120,10 +132,10 @@ export function VoiceModeButton({
             ? nothingCanListenSentence(view.machine)
             : `Voice mode needs speech installed on ${view.machine}. It is installing now.`,
           { machine: view.machine, sizeBytes: view.sizeBytes, installing: view.state === 'installing' },
-          listens === 'none',
+          listens === 'none' ? 'speech' : undefined,
         );
     } catch {
-      if (listens === 'none') store.end(ferretId, nothingCanListenSentence('Your machine'), undefined, true);
+      if (listens === 'none') store.end(ferretId, unreachableNothingSentence('Your machine'), undefined, 'dictation');
       else store.start(ferretId, '', unreachableBanner('Your machine'));
     } finally {
       if (!taken) player?.close();

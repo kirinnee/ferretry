@@ -270,7 +270,7 @@ describe('launchLabel', () => {
 
   it('says Launch with the name, or why it cannot', () => {
     expect(launchLabel(runtimeNamed('claude-default'), 'studio-mac', true)).toBe(
-      'Launch Claude · your terminal sign-in (personal)',
+      'Launch Claude · signed in on this machine (personal)',
     );
     expect(
       launchLabel(

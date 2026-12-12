@@ -286,10 +286,15 @@ after the workflows are merged (`--dry-run` first prints every step and calls no
 person or an agent. Five lines:
 
 1. The script makes the two feed environments (`model-feed`, `model-feed-clock`), each locked to `rebuild/5.0-after`. It sets rules only, never a secret, and never touches `pwa-deploy-try`.
-2. It makes a one-time RSA transport key and dispatches `model-feed-key.yaml` (`mode=seal`). CI makes the Ed25519 key, seals it to GitHub's own secrets key (pinned in that workflow, not an input), wraps the result for the transport certificate and prints it. It also publishes the **public** key as an attested artifact.
+2. It makes a one-time RSA transport key and dispatches `model-feed-key.yaml` (`mode=seal`). CI makes the Ed25519 key, seals it to the `model-feed` environment's own secrets key (pinned in that workflow, not an input), wraps the result for the transport certificate and prints it. It also publishes the **public** key as an attested artifact.
 3. The script unwraps the blob, which only GitHub can open, and stores it as `MODEL_FEED_SIGNING_KEY` through stdin.
 4. **The public key comes only from that attested artifact.** The script verifies the attestation and reads the key from the file. Nobody types or pastes it, so nobody can swap in a key made elsewhere.
 5. A `mode=verify` run, in the `model-feed` environment, signs a fixed challenge with the stored key and checks it against the attested public key. Red if it does not verify. The script then opens the key pull request as a **draft**. A second `verify` run checks that the pull request changes exactly one `FEED_KEYS` line, to exactly that key, posts the commit status `model-feed-key/verified`, and only then marks it ready.
+
+**The first run stops at step 2, once.** Step 1 creates the `model-feed` environment, and every environment has its own secrets
+public key, so the key pinned in `model-feed-key.yaml` can only be the one the environment gets when it is made. The script says
+so, prints the `gh api repos/<owner>/<repo>/environments/model-feed/secrets/public-key` command a reviewer runs to check it, and
+stops. One small pull request pins that key (never the script: a pin comes through review); the second run goes through.
 
 Last, the script starts the first publish when no feed is live. That publish creates the Pages project and starts the clock.
 

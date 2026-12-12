@@ -91,12 +91,12 @@ describe('the Voice mode button', () => {
     expect(state.notice).toBeNull();
   });
 
-  test("B5-26: with only the browser's own speech to listen with, the banner says what that may send, and where", async () => {
+  test("B5-26: with only the browser's own speech to listen with, voice mode starts on the phone (its panel says where the audio goes, on every path)", async () => {
     const { store } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }), {
       phoneListens: 'browser',
     });
     expect(store.get('ferret-1').engine).toBe('phone');
-    expect(store.get('ferret-1').banner).toContain("Your browser's speech may send what you say to its maker.");
+    expect(store.get('ferret-1').banner).toContain('desk has no speech installed');
   });
 
   test('B5-26: nothing can listen anywhere: nothing starts, and the notice carries the jump to Settings and the install', async () => {
@@ -105,7 +105,7 @@ describe('the Voice mode button', () => {
     });
     const state = store.get('ferret-1');
     expect(state.active).toBe(false);
-    expect(state.toSettings).toBe(true);
+    expect(state.toSettings).toBe('speech');
     expect(state.notice).toBe(
       'Voice mode cannot listen yet: desk has no speech installed, and this browser has none of its own.',
     );
@@ -121,14 +121,19 @@ describe('the Voice mode button', () => {
       { phoneListens: 'none' },
     );
     expect(store.get('ferret-1').active).toBe(false);
-    expect(store.get('ferret-1').toSettings).toBe(true);
+    // The machine is away, not missing speech: the reason says so, and the jump is to the dictation engines.
+    expect(store.get('ferret-1').notice).toContain('cannot be reached');
+    expect(store.get('ferret-1').notice).not.toContain('no speech installed');
+    expect(store.get('ferret-1').toSettings).toBe('dictation');
   });
 
   test('B5-26: keeping audio on the phone with nothing to listen with jumps to Settings, not into a silent loop', async () => {
     const { calls, store } = await press(async () => view(), { keepOnPhone: true, phoneListens: 'none' });
     expect(calls).toEqual([]);
     expect(store.get('ferret-1').active).toBe(false);
-    expect(store.get('ferret-1').toSettings).toBe(true);
+    // The person chose to keep audio on the phone: the reason says so, and the jump is to that very row.
+    expect(store.get('ferret-1').notice).toContain('You chose to keep audio on this phone');
+    expect(store.get('ferret-1').toSettings).toBe('keep');
   });
 
   test('speech not installed and nothing to listen with: nothing starts, and the notice offers to install it on that machine', async () => {

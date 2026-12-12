@@ -109,6 +109,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-grid]').waitFor({ state: 'visible' });
     },
   },
@@ -118,6 +120,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-form]').waitFor({ state: 'visible' });
     },
@@ -129,6 +133,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-more]').click();
       await tab.locator('[data-add-login-form="zai-glm"]').waitFor({ state: 'visible' });
@@ -142,6 +148,8 @@ const CASES: readonly Case[] = [
     ready: '[data-add-login]',
     act: async tab => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-tile="zai-glm"]').click();
       await tab.locator('[data-quick-key-more]').click();
       await tab.locator('[data-add-login-form="zai-glm"]').waitFor({ state: 'visible' });
@@ -242,6 +250,8 @@ describe('the Logins tab keeps the settings rules', () => {
         '[data-add-login]',
         async (tab: Page) => {
           await tab.locator('[data-add-login]').first().click();
+          // The other tools and API keys sit behind one fold.
+          await tab.locator('[data-add-login-more] summary').click();
           await tab.locator('[data-provider-tile="zai-glm"]').click();
           await tab.locator('[data-quick-key-form]').waitFor({ state: 'visible' });
         },
@@ -310,6 +320,8 @@ describe('the Logins tab keeps the settings rules', () => {
   it('puts the CLI choice in a row of cards and the provider tiles by the PANEL width', async () => {
     const open = async (tab: Page): Promise<void> => {
       await tab.locator('[data-add-login]').first().click();
+      // The other tools and API keys sit behind one fold.
+      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-provider-grid]').waitFor({ state: 'visible' });
     };
     await inPage(

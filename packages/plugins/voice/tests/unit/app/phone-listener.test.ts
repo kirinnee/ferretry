@@ -56,10 +56,10 @@ describe('phoneListenerSettings', () => {
 });
 
 describe('the sentences', () => {
-  test("the browser default says where the audio may go; the person's own engine does not", () => {
-    expect(noMachineSpeechBanner('desk', true)).toContain("Your browser's speech may send what you say to its maker.");
-    expect(noMachineSpeechBanner('desk', false)).not.toContain('maker');
-    expect(noMachineSpeechBanner('desk', false)).toContain('Settings › Voice mode');
+  test("the no-speech banner names the machine and where to install it; the vendor line is the phone panel's, once", () => {
+    expect(noMachineSpeechBanner('desk')).toContain('desk has no speech installed');
+    expect(noMachineSpeechBanner('desk')).toContain('Settings › Voice mode');
+    expect(noMachineSpeechBanner('desk')).not.toContain('maker');
   });
 
   test('the browser default is told apart from the engine the person chose', () => {

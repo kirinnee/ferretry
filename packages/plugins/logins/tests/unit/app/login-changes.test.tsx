@@ -117,7 +117,7 @@ describe('changing a login from its page', () => {
     const choices = Array.from(wait.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
     expect(choices.map(radio => radio.value)).toEqual(['until-on', '1h', '1d', '1w']);
     expect(Array.from(wait.querySelectorAll('label')).map(label => label.textContent)).toEqual([
-      'Until on',
+      'No limit',
       '1 hour',
       '1 day',
       '1 week',

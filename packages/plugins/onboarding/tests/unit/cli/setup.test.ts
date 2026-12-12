@@ -22,7 +22,6 @@ const machine = (overrides: Record<string, unknown> = {}) => ({
   name: 'studio',
   format: 'none',
   setUp: false,
-  agentPermissions: 'auto',
   defaultRuntime: null,
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

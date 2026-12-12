@@ -16,6 +16,7 @@
 import { useSyncExternalStore } from 'react';
 import type { ReplyPlayer } from '../stream/voice-stream.ts';
 import type { LiveSink } from './live-lines.ts';
+import type { SettingsTarget } from './phone-listener.ts';
 
 /** What the notice offers when the machine has no speech: its name, the download's size, and whether an install is already going. */
 export interface SpeechOffer {
@@ -39,7 +40,7 @@ export interface VoiceModeState {
   /** With `notice`: the machine has no speech, and the notice carries the button that installs it. */
   readonly offer?: SpeechOffer;
   /** With `notice`: nothing can run voice mode as it is, so the notice carries a button to Settings › Voice mode for this machine. */
-  readonly toSettings?: true;
+  readonly toSettings?: SettingsTarget;
   /** The sound output created inside the tap that started voice mode; the panel plays the machine's voice through it. */
   readonly player?: ReplyPlayer;
   /**
@@ -80,7 +81,7 @@ export interface VoiceModeStore {
   /** The person's Mute / Unmute. Kept across a handoff between engines; a new voice mode starts unmuted. */
   setMuted(ferretId: string, muted: boolean): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
-  end(ferretId: string, notice?: string, offer?: SpeechOffer, toSettings?: boolean): void;
+  end(ferretId: string, notice?: string, offer?: SpeechOffer, toSettings?: SettingsTarget): void;
   dismiss(ferretId: string): void;
   /** The panel's machine voice for live lines (`null` when it goes). Not part of what is drawn, so it never re-renders anything. */
   attachLive(ferretId: string, sink: LiveSink | null): void;
@@ -147,7 +148,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
               session: '',
               muted: false,
               ...(offer === undefined ? {} : { offer }),
-              ...(toSettings === true ? { toSettings: true as const } : {}),
+              ...(toSettings === undefined ? {} : { toSettings }),
             },
       );
     },

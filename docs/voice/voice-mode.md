@@ -74,14 +74,19 @@ nothing else starts it:
 4. **The machine has no speech installed** (B5-26, owner 2026-12-12: "when users click talk, have a default that works"). Talk
    never dead-ends and never makes the person download first: it starts on this phone and the banner says the machine has no
    speech and where to install it (Settings › Voice mode). The person's own dictation engine listens when it can run here
-   (its model installed); otherwise the **browser's own speech** listens, which needs no download, and the banner then says
-   the browser's speech may send what is said to its maker (`lib/voice-mode/phone-listener.ts`, `phoneListenerSettings`).
+   (its model installed); otherwise the **browser's own speech** listens, which needs no download (`lib/voice-mode/phone-listener.ts`,
+   `phoneListenerSettings`). Because that engine can send what is said to the browser's vendor, **the phone panel says so on every
+   way in** (`data-voice-mode-browser-note`, under the banner: kept on the phone, a slow link, an unreachable or lost machine, no
+   speech on the machine), never only on this one.
    The phone speaks replies in its own voice ([reply-voice.md](reply-voice.md#the-phones-own-voice-b5-12)).
 
 **When nothing can listen** (no dictation engine that runs here, no browser speech, and no speech on the machine, or a phone
 told to keep audio but with nothing to listen with) Talk starts nothing. The notice above the composer says so and carries
-**Open voice settings**, which opens Settings › Voice mode for **that machine** and focuses the **Speech on this machine**
-row (`#settings-voice-mode-speech`), with the install button beside it when the machine's speech can be installed.
+**Open voice settings**, which opens that machine's settings at the control that fixes the reason given: no speech on the
+machine → Settings › Voice mode, the **Speech on this machine** row (`#settings-voice-mode-speech`), with the install button
+beside it; machine unreachable or a slow link → Settings › Voice (the dictation engines); the person chose to keep audio on the
+phone → the **Keep audio on this phone** row (`#settings-voice-mode-on-phone`). Each reason is said in its own words (an
+unreachable machine is never called "no speech installed").
 
 What the phone's engine is: the dictation engine the person already chose (Settings › Voice: Parakeet on this device, the
 browser's voice, the others), driven by `useDictation` as a person would drive it, into an empty draft that is never shown

@@ -229,7 +229,7 @@ describe('RuntimeSelect words (O12 S2)', () => {
     await openBox(view.container);
     const row = must(optionsOpen()[0], 'the runtime row').textContent ?? '';
     expect(row).toContain('Opus 5.5');
-    expect(row).toContain('uses your terminal sign-in');
+    expect(row).toContain('uses the sign-in on this machine');
     expect(row).not.toContain('claude-opus-5-5');
     expect(row).not.toContain('ready');
     await view.unmount();

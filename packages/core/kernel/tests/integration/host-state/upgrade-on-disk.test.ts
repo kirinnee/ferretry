@@ -7,7 +7,7 @@ import { createNodeHostFs, type HostFs } from '../../../host/state/host-fs.ts';
 import { StoreUpgradingError } from '../../../host/state/errors.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
 import { UpgradeTracker } from '../../../host/state/upgrade.ts';
-import { settle, upDoc, upFiles, upLog } from '../../unit/host-state/upgrade-support.ts';
+import { upDoc, upFiles, upLog } from '../../unit/host-state/upgrade-support.ts';
 
 /**
  * The previous format's REAL bytes (`tests/fixtures/upgrade/`, what the release that had format 1 wrote), opened through
@@ -26,6 +26,27 @@ async function homeWith(...fixtures: readonly (readonly [string, string])[]): Pr
   for (const [fixture, target] of fixtures)
     await copyFile(join(FIXTURES, fixture), join(home, 'state', 'demo', target));
   return home;
+}
+
+/**
+ * Waits for the REAL end of every upgrade the tracker is running (KTEST-2). The unit `settle` counts a fixed number of
+ * event-loop turns, which is right for the in-memory filesystem and wrong for a real disk: how many turns a rewrite takes
+ * depends on how busy the machine is, so a loaded runner ran out of turns before the rename landed ("the upgrade did not
+ * finish", about 2 runs in 20). Each run's `done` settles after its entry left `running`, so awaiting them is the
+ * completion signal itself; the only clock is a generous guard so a real hang fails with a sentence instead of a timeout.
+ */
+const UPGRADE_GUARD_MS = 60_000;
+async function settle(world: { readonly tracker: UpgradeTracker }): Promise<void> {
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    guard = setTimeout(() => reject(new Error('the upgrade did not finish')), UPGRADE_GUARD_MS);
+  });
+  try {
+    while (world.tracker.running.size > 0)
+      await Promise.race([Promise.all([...world.tracker.running.values()].map(run => run.done)), expired]);
+  } finally {
+    clearTimeout(guard);
+  }
 }
 
 const portOn = (home: string, fs: HostFs = createNodeHostFs()) => {

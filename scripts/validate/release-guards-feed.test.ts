@@ -201,7 +201,7 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
       file =>
         edit(
           file,
-          'GITHUB_SECRETS_PUBLIC_KEY: vLskgU7tL3e158+Z3U2RQ1mQNBXXv7BkYV86fQBeJH0=',
+          'GITHUB_SECRETS_PUBLIC_KEY: 7L2k7xpV0QZWDIIV7pIWSeGrRsigKYeeMfH5trUiTmA=',
           'GITHUB_SECRETS_PUBLIC_KEY: ${{ inputs.transport_cert }}',
         ),
       'GITHUB_SECRETS_KEY_ID and GITHUB_SECRETS_PUBLIC_KEY must be pinned literals at workflow level',

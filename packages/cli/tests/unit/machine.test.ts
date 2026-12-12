@@ -34,7 +34,6 @@ const machineView = (over: Partial<MachineView> = {}): MachineView =>
     name: 'laptop',
     format: 'present',
     setUp: true,
-    agentPermissions: 'auto',
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
     browserMode: 'headless',
@@ -71,7 +70,7 @@ const bundle = (): CloneBundle =>
     keys: {},
   });
 
-const changeView = (summary = 'Set agent permissions'): AccountChangeView =>
+const changeView = (summary = 'Set auto-resume after restart off'): AccountChangeView =>
   ({
     id: 'fy_fprop_aaaaaaaaaaaaaaaaaaaaaa',
     summary,
@@ -264,17 +263,16 @@ describe('fy machine (V-0312)', () => {
 describe('fy machine set (V-0316)', () => {
   it('V-0316 changes ONLY the named field and restates every other machine setting', () => {
     const current = machineView();
-    const edit = machineSettingsEdit('agent-permissions', ['skip'], current, 'fy');
+    const edit = machineSettingsEdit('auto-resume', ['off'], current, 'fy');
     should(edit).deepEqual({
       kind: 'machine.settings',
-      agentPermissions: 'skip',
       defaultRuntime: 'claude-default',
       agentControl: current.agentControl,
       browserMode: 'headless',
       browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
-      autoResume: true,
+      autoResume: false,
       agendaMode: false,
       publicUsageFeed: false,
     });
@@ -303,17 +301,20 @@ describe('fy machine set (V-0316)', () => {
     should(machineSettingsEdit('auto-resume', ['off'], machineView(), 'fy').autoResume).equal(false);
     should(machineSettingsEdit('agenda-mode', ['on'], machineView(), 'fy').agendaMode).equal(true);
     should(() => machineSettingsEdit('colour', ['red'], machineView(), 'fy')).throw(/is not a machine setting/u);
-    should(() => machineSettingsEdit('agent-permissions', ['maybe'], machineView(), 'fy')).throw(/auto or skip/u);
+    // The permission mode lives in each harness's own file; the machine has no such setting.
+    should(() => machineSettingsEdit('agent-permissions', ['skip'], machineView(), 'fy')).throw(
+      /is not a machine setting/u,
+    );
   });
 
   it('V-0316 stages the change, shows its preview, and applies exactly what was staged after a yes', async () => {
     const { gateway, calls } = fakeGateway();
     const { deps, text } = depsOf(gateway, { interactive: true });
-    const change = machineSettingsEdit('agent-permissions', ['skip'], machineView(), 'fy');
+    const change = machineSettingsEdit('auto-resume', ['off'], machineView(), 'fy');
     await runChange(deps, { change, destructive: true, options: {} });
     should(calls.staged).deepEqual([change]);
     should(calls.applied).deepEqual(['fy_fprop_aaaaaaaaaaaaaaaaaaaaaa']);
-    should(text()).containEql('Set agent permissions');
+    should(text()).containEql('Set auto-resume after restart off');
   });
 
   it('V-0316 --dry-run stages and shows, and applies nothing', async () => {
@@ -826,18 +827,18 @@ describe('the machine verbs through the router, by row', () => {
     // The daemon's answers are not what is under test (the Runtimes tests own their shape): the verb must read the
     // machine and then STAGE exactly the one field named, through the declared route. Without the verb nothing is sent.
     const { world, transport } = wired([machineView(), machineView()]);
-    await runFy(['machine', 'set', 'agent-permissions', 'skip', '--dry-run'], world);
+    await runFy(['machine', 'set', 'auto-resume', 'off', '--dry-run'], world);
     should(paths(transport.sent)).containEql('/v1/runtimes/proposals');
     const staged = transport.sent.find(request => request.path === '/v1/runtimes/proposals')?.body as {
       change: AccountChange;
     };
-    should(staged.change).containEql({ kind: 'machine.settings', agentPermissions: 'skip', autoResume: true });
+    should(staged.change).containEql({ kind: 'machine.settings', autoResume: false });
   });
 
   it('V-0316 fy machine set refuses a value the setting does not take, and sends nothing', async () => {
     const { world, io, transport } = wired([machineView()]);
-    should(await runFy(['machine', 'set', 'agent-permissions', 'auto', 'skip'], world)).equal(1);
-    should(io.stderr()).containEql('has no place for "skip"');
+    should(await runFy(['machine', 'set', 'auto-resume', 'off', 'on'], world)).equal(1);
+    should(io.stderr()).containEql('has no place for "on"');
     should(transport.sent).deepEqual([]);
   });
 

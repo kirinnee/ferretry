@@ -24,6 +24,13 @@ describe('the jump to voice settings', () => {
     expect(SPEECH_ROW_ID).toBe('settings-voice-mode-speech');
   });
 
+  test('the target picks the row: speech, the Keep audio row, or the dictation engines', () => {
+    expect(voiceModeSettingsHref('desk-1', 'keep')).toBe(
+      '/d/desk-1/settings/voice/voice-mode#settings-voice-mode-on-phone',
+    );
+    expect(voiceModeSettingsHref('desk-1', 'dictation')).toBe('/d/desk-1/settings/voice/voice');
+  });
+
   test('on a machine page, pressing it opens that machine’s voice settings at the speech row', async () => {
     window.history.replaceState(null, '', '/d/desk-1/settings');
     mounted = await mount(
@@ -68,7 +75,7 @@ describe('the notice over the composer', () => {
     window.history.replaceState(null, '', '/d/desk-1');
     const store = createVoiceModeStore();
     mounted = await mount(slot(store));
-    await interact(() => store.end('ferret-1', 'Voice mode cannot listen yet.', undefined, true));
+    await interact(() => store.end('ferret-1', 'Voice mode cannot listen yet.', undefined, 'speech'));
     expect(mounted.container.querySelector('[data-voice-mode-notice]')?.textContent).toContain('cannot listen yet');
     expect(mounted.container.querySelector('[data-voice-mode-settings-jump]')).not.toBeNull();
   });
