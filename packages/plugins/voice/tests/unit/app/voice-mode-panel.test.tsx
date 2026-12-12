@@ -176,6 +176,7 @@ describe('voice mode in front of the composer', () => {
       purpose: 'chat',
       ferretId: 'ferret-1',
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
+      style: 'quick',
     });
     // The overlay is gone: nothing but the composer is drawn, and it is not hidden.
     expect(q('[data-voice-mode]')).toBeNull();

@@ -31,6 +31,7 @@ describe('defaults', () => {
       voiceModeOnPhone: false,
       voiceModeSounds: true,
       replyOnPhone: false,
+      pauseStyle: 'quick',
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -68,6 +69,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       voiceModeOnPhone: true,
       voiceModeSounds: false,
       replyOnPhone: true,
+      pauseStyle: 'thinker',
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -131,6 +133,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'autoRead',
       'format',
       'maxSeconds',
+      'pauseStyle',
       'rate',
       'readAloudButton',
       'replyOnPhone',

@@ -14,6 +14,7 @@ import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index
 import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { KeepOnPhoneRow } from './keep-on-phone-row.tsx';
+import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
@@ -252,6 +253,7 @@ function VoiceModePanel({
         hear={hear}
       />
       <KeepOnPhoneRow />
+      <PauseRow />
       <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
     </SettingGroup>
   );
@@ -345,6 +347,7 @@ export function VoiceModeSettings({
           </p>
         </li>
         <KeepOnPhoneRow />
+        <PauseRow />
         <SlotOutlet props={{}} registry={voiceModeSettingsRows} />
       </SettingGroup>
     );

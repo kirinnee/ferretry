@@ -544,6 +544,7 @@ function VoiceModeSession({
         purpose: 'chat',
         ferretId,
         session,
+        style: voicePicks.current.pauseStyle,
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,
