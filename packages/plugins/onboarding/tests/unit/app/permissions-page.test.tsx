@@ -186,3 +186,37 @@ describe('Permissions: one question, two plain choices for every picked harness'
     expect(note.textContent).toContain('deleting files');
   });
 });
+
+describe('the page while it waits and when a read fails (B5-9)', () => {
+  it('shows the busy mark and words for what it waits on while the files are read', async () => {
+    let release: (value: ReadFile) => void = () => undefined;
+    const slow: PermissionsFiles = {
+      read: () => new Promise<ReadFile>(resolve => (release = resolve)),
+      write: async () => 'applied',
+    };
+    await mountPage(slow, coveredBy(['claude-code']));
+    const line = must(root().querySelector('[data-permissions-reading]'), 'the wait line');
+    expect(line.textContent).toContain('Looking at how your AI tools handle permissions');
+    expect(line.querySelector('[data-spinner]'), 'a busy mark, drawn at once').not.toBeNull();
+    await interact(async () => release(file('')));
+    expect(root().querySelector('[data-permissions-reading]')).toBeNull();
+  });
+
+  it('says a file could not be read and offers Try again, which reads it once more', async () => {
+    let reads = 0;
+    const flaky: PermissionsFiles = {
+      read: async () => {
+        reads += 1;
+        if (reads === 1) throw new Error('This machine did not answer.');
+        return file('');
+      },
+      write: async () => 'applied',
+    };
+    await mountPage(flaky, coveredBy(['claude-code']));
+    const retry = must(root().querySelector<HTMLButtonElement>('[data-permissions-retry]'), 'Try again');
+    expect(root().textContent).toContain('did not answer');
+    await interact(async () => retry.click());
+    expect(reads).toBe(2);
+    expect(root().querySelector('[data-permissions-retry]')).toBeNull();
+  });
+});

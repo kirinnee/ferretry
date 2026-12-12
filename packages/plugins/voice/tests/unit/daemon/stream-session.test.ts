@@ -433,6 +433,35 @@ describe('the voice stream: when it sends, and when it must not', () => {
     expect(r.sent).toHaveLength(1);
   });
 
+  test('RED→GREEN: voice mode with no style ends the turn after 1.0 s of quiet (V6)', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(1_700); // the 1.0 s pause plus the detector's margin (measured: sent at 1.56 s); the 1.5 s pause is not over yet
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('V6: a style the start names still wins over the voice-mode default', async () => {
+    const r = await rig();
+    r.start({ ...chat, style: 'normal' });
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(1_700);
+    expect(r.sent).toHaveLength(0);
+    await r.talk(800);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('V6: Talk to test keeps the 1.5 s pause', async () => {
+    const r = await rig();
+    r.start(test_);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(1_700);
+    expect(r.snapshot().last).toBeUndefined();
+  });
+
   test('a second turn is a second message with its own id', async () => {
     const r = await rig();
     r.start(chat);

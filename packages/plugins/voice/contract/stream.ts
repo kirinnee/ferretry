@@ -113,6 +113,13 @@ export const PAUSE_STYLES = { quick: 1_000, normal: 1_500, thinker: 2_500 } as c
 export const PauseStyleSchema = z.enum(['quick', 'normal', 'thinker']);
 export type PauseStyle = z.infer<typeof PauseStyleSchema>;
 
+/**
+ * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: 1.0 s, 0.5 s off every turn (the
+ * conversation plan's decision D1). Talk to test and dictation keep the design's 1.5 s. A style the start names always wins.
+ */
+export const defaultPauseStyle = (purpose: 'test' | 'chat' | 'dictate'): PauseStyle =>
+  purpose === 'chat' ? 'quick' : 'normal';
+
 /** Whether the person wants the machine to speak the reply (its Kokoro voice). Absent: the stream carries no audio down. */
 export const ReplyRequestSchema = z.literal('machine');
 

@@ -3,6 +3,7 @@ import type { Clock, SocketDownstream, SocketEnded, SocketFrame, SocketHandler }
 import { milliseconds } from '@ferretry/std';
 import {
   PAUSE_STYLES,
+  defaultPauseStyle,
   SILENT_PHONE_MS,
   STREAM_CLOSES,
   STREAM_MAX_MS,
@@ -263,7 +264,9 @@ export class VoiceStream implements SocketHandler {
     this.start = start.data;
     this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
     this.codec = this.parts.codecs.open(start.data.class);
-    this.pauseSamples = Math.round((PAUSE_STYLES[start.data.style ?? 'normal'] / 1000) * SECOND);
+    this.pauseSamples = Math.round(
+      (PAUSE_STYLES[start.data.style ?? defaultPauseStyle(start.data.purpose)] / 1000) * SECOND,
+    );
     if (start.data.reply === 'machine') this.replyOut.begin();
     // The first snapshot a client reads: it carries the first nonce, and says what the machine is doing from here on.
     this.emit();

@@ -15,7 +15,7 @@ const gate = (): { promise: Promise<void>; open: () => void; fail: (reason: unkn
 };
 
 describe('ActionButton (B5-24: every waiting action shows it on its own control)', () => {
-  it('is disabled and aria-busy the moment it is pressed, shows the spinner only after the delay, and frees itself after', async () => {
+  it('is aria-disabled and aria-busy the moment it is pressed, shows the spinner only after the delay, and frees itself after', async () => {
     const held = gate();
     let presses = 0;
     const view = await mount(
@@ -33,7 +33,8 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
     const button = buttonOf(view.container);
     expect(button.disabled).toBe(false);
     await interact(() => button.click());
-    expect(button.disabled).toBe(true);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(button.getAttribute('aria-busy')).toBe('true');
     // Instant actions never flicker: no spinner yet, the icon is still there.
     expect(button.querySelector('[data-spinner]')).toBeNull();
@@ -49,6 +50,7 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
       held.open();
       await held.promise;
     });
+    expect(button.getAttribute('aria-disabled')).toBeNull();
     expect(button.disabled).toBe(false);
     expect(button.getAttribute('aria-busy')).toBeNull();
     expect(button.querySelector('[data-spinner]')).toBeNull();
@@ -115,6 +117,26 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
     expect(button.querySelector('[data-icon]')).toBeNull();
     // The word that is not showing is kept as a ghost, so the button keeps its width.
     expect(button.querySelector('.kt-btn__label')?.getAttribute('data-ghost')).toBe('Copy');
+    await view.unmount();
+  });
+
+  it('a busy button keeps keyboard focus (it is never `disabled`)', async () => {
+    const held = gate();
+    const view = await mount(
+      <ActionButton spinnerAfterMs={0} onAction={() => held.promise}>
+        Go
+      </ActionButton>,
+    );
+    const button = buttonOf(view.container);
+    button.focus();
+    await interact(() => button.click());
+    await interact(() => wait(30));
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(button);
+    await interact(async () => {
+      held.open();
+      await held.promise;
+    });
     await view.unmount();
   });
 
