@@ -128,12 +128,10 @@ async function loginCatalogs(logins: Pick<LoginsApi, 'modelSources'>): Promise<M
 }
 
 export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesConfigFiles {
-  let lastLogins: Awaited<ReturnType<LoginsApi['list']>>['logins'] | undefined;
-
   // EVERY evaluation reads the owners' components and the login templates again: nothing of them is kept between reads
   // (a cache refreshed by a watch showed a removed item for the length of the reload window).
   const evaluate = async (
-    logins: NonNullable<typeof lastLogins>,
+    logins: Awaited<ReturnType<LoginsApi['list']>>['logins'],
   ): Promise<Awaited<ReturnType<ConfigFilesPort<AccountModel>['load']>>> => {
     let assembled: RuntimesModel;
     // The harness commands are looked up before the model is derived from them (a login that drives both CLIs runs the
@@ -190,22 +188,16 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
   };
 
   const load = async (): Promise<Awaited<ReturnType<ConfigFilesPort<AccountModel>['load']>>> => {
-    lastLogins = (await sources.logins.list()).logins;
-    const loaded = await evaluate(lastLogins);
+    const loaded = await evaluate((await sources.logins.list()).logins);
     await sources.prime?.(loaded.evaluation.effective.model);
     return loaded;
   };
 
   return {
-    // The last load; the files and the owners' components are live, so only the login list is reused. The command
-    // lookups are asked again too (the cache itself answers from the last ten seconds): every catalogue read comes
-    // through here, so a tool installed or removed since boot shows on the NEXT read, never only after a load.
-    inEffect: async () => {
-      if (lastLogins === undefined) return await load();
-      const loaded = await evaluate(lastLogins);
-      await sources.prime?.(loaded.evaluation.effective.model);
-      return loaded;
-    },
+    // Every read asks Logins again, like the files and the command lookups: a login that has gone, or needs signing in, no
+    // longer derives its runtime, and a list made from an older login list showed that runtime "ready" while a start (which
+    // reads Logins live) found no such runtime.
+    inEffect: load,
     load,
     // Every refusal here is made while the change is PROPOSED, before any document is written, so each sentence's
     // "nothing was changed" is true and the owner is never shown a plan that can only be refused at apply.
