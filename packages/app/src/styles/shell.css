@@ -865,7 +865,7 @@
    the list gives its column up: ABOVE the panel it is ONE grouped select (every page, the same titled groups, always fully
    visible: no scroller slicing rows at its edges) and the panel takes the whole row. The list's links are not drawn there, so
    they are not in the tab order twice. 600 = list 220 + gap 24 + a panel of at least 356. The page marks itself `data-list-stacked`
-   from ITS OWN width (`useListStacked`, pages.tsx), so an unfolded Fold (884px, a rail beside it) and a tablet get the list beside the panel. */
+   from ITS OWN width (`useListStacked`, shell/use-list-stacked.ts), so an unfolded Fold (884px, a rail beside it) and a tablet get the list beside the panel. */
 @media (min-width: 768px) {
   .fy-settings[data-list-stacked] .fy-settings-body {
     display: block;
