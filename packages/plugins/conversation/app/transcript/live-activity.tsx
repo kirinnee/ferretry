@@ -26,8 +26,16 @@
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
 import { type LiveScheduler, useCountUp, useLiveElapsed } from '@ferretry/app';
-import { formatElapsedSeconds, formatTokenCount, interruptedSentence, liveReadout } from './live-counter.ts';
-import { type PaneActivity, paneActivityDetail, parsePaneActivity } from './pane-activity.ts';
+import {
+  formatElapsedWords,
+  formatTokenCount,
+  interruptedSentence,
+  liveReadout,
+  plainPrintedElapsed,
+  plainPrintedTokens,
+  plainVerb,
+} from './live-counter.ts';
+import { type PaneActivity, parsePaneActivity } from './pane-activity.ts';
 import { type PaneReading, UNREAD_PANE } from './session-activity.ts';
 import { Spinner } from '@ferretry/app/ui';
 import { thinkingActivityLabel } from '../chat/thinking-indicator.tsx';
@@ -95,8 +103,8 @@ export interface LiveActivityLineProps {
   readonly hold?: boolean;
 }
 
-/** A count as printed, `—` when nobody measured it. */
-const shownCount = (tokens: number | null): string => (tokens === null ? '—' : formatTokenCount(tokens));
+/** The facts after the verb, each only when it is known: `6 s`, `1.2k tokens in`, `3.1k tokens out`. Nothing is printed for a count nobody measured. */
+const readingsOf = (parts: readonly (string | null)[]): string => parts.filter(part => part !== null).join(' · ');
 
 /**
  * The line itself. With a turn boundary from the daemon, the clock ticks client-side from that
@@ -121,13 +129,20 @@ export function LiveActivityLine({
   const resetKey = turnStartedAt ?? '';
   const output = useCountUp(readout.outputTokens, { ...options, resetKey });
   const input = useCountUp(readout.inputTokens, { ...options, resetKey });
-  const verb = readout.verb ?? thinkingActivityLabel(fallback);
+  const verb = plainVerb(readout.verb ?? thinkingActivityLabel(fallback));
   const timed = readout.startedAt !== null;
   const detail = timed
-    ? `${formatElapsedSeconds(seconds ?? 0)} · ↓ ${shownCount(output)} · ↑ ${shownCount(input)}`
+    ? readingsOf([
+        formatElapsedWords(seconds ?? 0),
+        input === null ? null : `${formatTokenCount(input)} tokens in`,
+        output === null ? null : `${formatTokenCount(output)} tokens out`,
+      ])
     : activity === null
       ? ''
-      : paneActivityDetail(activity);
+      : readingsOf([
+          activity.elapsed === undefined ? null : plainPrintedElapsed(activity.elapsed),
+          activity.tokens === undefined ? null : plainPrintedTokens(activity.tokens),
+        ]);
   return (
     <div
       className="fy-live-activity"
@@ -135,8 +150,8 @@ export function LiveActivityLine({
       data-transcript-density="chrome"
       role="status"
     >
-      <Spinner />
-      <span className="min-w-0 truncate">
+      <Spinner className="fy-live-activity-mark" />
+      <span className="fy-live-activity-text">
         <b>{verb}</b>
         {detail === '' ? null : (
           <span
@@ -146,7 +161,7 @@ export function LiveActivityLine({
             data-live-input={timed && input !== null ? String(input) : undefined}
             data-live-output={timed && output !== null ? String(output) : undefined}
           >
-            {' '}
+            {' · '}
             {detail}
           </span>
         )}
