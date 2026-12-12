@@ -16,6 +16,7 @@
  * agent presses it itself when it said so, and then there is no tick at all.
  */
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Button } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
   defaultSubmit,
@@ -485,15 +486,17 @@ function InputForm({
         )}
         <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
           {cancel}
-          <button
-            className="kt-btn min-h-[44px] justify-center"
+          <Button
+            busy={sending}
+            busyLabel="Sending…"
+            className="min-h-[44px] justify-center"
             data-input-send=""
-            data-variant="primary"
             disabled={off || !ready}
             type="submit"
+            variant="primary"
           >
-            {sending ? 'Sending…' : 'Send'}
-          </button>
+            Send
+          </Button>
         </div>
       </form>
     </div>
@@ -626,16 +629,18 @@ function SealedPasteSection({
       <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
         {ended ? null : cancel}
         {ended ? null : (
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={sending}
+            busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
+            className="min-h-[44px]"
             data-input-allow=""
-            data-variant={replacing ? 'danger' : 'primary'}
             disabled={off}
             onClick={() => void allow()}
             type="button"
+            variant={replacing ? 'danger' : 'primary'}
           >
-            {sending ? (replacing ? 'Replacing…' : 'Pasting…') : allowWords(request)}
-          </button>
+            {allowWords(request)}
+          </Button>
         )}
       </div>
     </div>
@@ -699,15 +704,16 @@ export function InputCard({
   };
 
   const cancelButton = (
-    <button
-      className="kt-btn min-h-[44px]"
+    <Button
+      busy={cancelling}
+      busyLabel="Cancelling…"
+      className="min-h-[44px]"
       data-input-cancel=""
-      disabled={cancelling}
       onClick={() => void cancel()}
       type="button"
     >
       Cancel request
-    </button>
+    </Button>
   );
 
   return (

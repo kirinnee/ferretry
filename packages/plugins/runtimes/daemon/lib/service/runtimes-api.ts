@@ -25,6 +25,7 @@ import {
 } from '../../../contract/index.ts';
 import { deriveRuntimes, withDerived, type DerivedFrom } from '../account/derived-runtimes.ts';
 import { launchOf } from '../account/runtimes-model.ts';
+import { harnessName } from '../../../contract/harness-words.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
 import { kindOrUndefined, supportedKindOfKey, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -118,6 +119,13 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
   /** What the last list, get or resolve derived (nothing before the first): read without asking Logins anything. */
   derived(): DerivedStacks;
 } {
+  /** The harness's command is installed here; true when that is not known (never "not installed" on a guess). */
+  const isInstalled = (harness: string): boolean => {
+    const kind = kindOrUndefined(harness);
+    const installed = deps.installed?.();
+    return kind === undefined || installed === undefined || installed.includes(kind);
+  };
+
   type Read = { readonly summary: RuntimeSummary } | { readonly refusal: Extract<ResolveResult, { ok: false }> };
 
   let lastDerived: DerivedStacks = { runtimes: new Map(), profiles: new Map() };
@@ -188,6 +196,8 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
       launch = { available: false, reason: unsupportedHarnessSentence(harness) };
     } else if (!deps.harnesses().includes(harness)) {
       launch = { available: false, reason: `${harness} is not on this machine` };
+    } else if (!isInstalled(harness)) {
+      launch = { available: false, reason: `${harnessName(harness)} is not installed on this machine` };
     }
     return {
       summary: {
@@ -264,6 +274,9 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
         const current = await deps.currentName?.(named).catch(() => undefined);
         const renamed = current === undefined ? undefined : runtimes.get(current);
         if (current === undefined || renamed === undefined) {
+          // A runtime a login derives is there only while that login is signed in: say so, not "does not exist".
+          if (logins.get(named)?.status.word === 'needs_sign_in')
+            return { ok: false, refusal: 'not_signed_in', sentence: `Login ${named} needs sign-in` };
           return { ok: false, refusal: 'unknown', sentence: `no runtime ${named} exists on this machine` };
         }
         wanted = RuntimeIdSchema.parse(current);
