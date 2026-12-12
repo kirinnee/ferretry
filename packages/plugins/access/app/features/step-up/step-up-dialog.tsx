@@ -174,6 +174,7 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
               </span>{' '}
               yet, and it can add one now: Face ID, a fingerprint or this device&rsquo;s PIN.{' '}
               {copy.kind === 'unlock' ? 'Then it unlocks.' : 'Then it confirms.'}
+              {copy.kind === 'unlock' || acts === '' ? null : <span data-step-up-why=""> It is needed to {acts}.</span>}
             </>
           ) : ownerCommand !== undefined ? (
             <>
