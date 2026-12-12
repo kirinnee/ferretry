@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { COMPACT_LAYOUT } from '@ferretry/plugin-layouts/contract';
 import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
@@ -235,6 +236,57 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
             if (shotsDir !== '')
               await tab.screenshot({ path: join(shotsDir, `${label}-info-runtime-${viewport.name}-${mode}.png`) });
           }
+        } finally {
+          await context.close();
+        }
+      });
+    });
+  }
+}
+
+/** THE COMPACT LAYOUT LOSES NOTHING: it lists its own `ferret.side` panels, and Info and Runtime must be among them. */
+for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
+  for (const mode of MODES) {
+    describe(`Info is reachable under the Compact layout, ${viewport.name} ${mode}`, () => {
+      it('shows the Options › Info row and the Info and Runtime tabs', async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: mode,
+          deviceScaleFactor: 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(15_000);
+        try {
+          const listed = (COMPACT_LAYOUT.panels['ferret.side'] ?? []).join(',');
+          await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0&sidepanels=${listed}`);
+          await tab.getByRole('button', { name: 'Options', exact: true }).waitFor({ timeout: 20_000 });
+          await tab.getByRole('button', { name: 'Options', exact: true }).click();
+          await tab.waitForTimeout(400);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${label}-compact-menu-${viewport.name}-${mode}.png`) });
+          await tab.waitForSelector('[data-info-toggle]', { timeout: 8_000 });
+          expect(await tab.locator('[data-info-toggle]').count(), 'the Options › Info row is offered').toBe(1);
+          await tab.locator('[data-info-toggle]').click();
+          await tab.waitForSelector('[data-info-panel][data-info-tab="info"]', { state: 'visible' });
+          if (viewport.phone) {
+            expect(await tab.locator('[data-phone-chip="ferrets.ferret-info"]').getAttribute('aria-selected')).toBe(
+              'true',
+            );
+            expect(await tab.locator('[data-phone-chip="ferrets.ferret-runtime"]').count(), 'Runtime chip').toBe(1);
+          } else {
+            expect(await tab.locator(`${ASIDE} [role="tab"][aria-selected="true"]`).innerText()).toBe('Info');
+            expect(await tab.locator(`${ASIDE} [role="tab"]`).allInnerTexts()).toContain('Runtime');
+          }
+          await tab.waitForFunction(() => document.querySelector('[data-loading]') === null);
+          await tab.waitForTimeout(250);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${label}-compact-${viewport.name}-${mode}.png`) });
         } finally {
           await context.close();
         }

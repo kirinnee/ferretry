@@ -15,12 +15,13 @@ import type { TransportAnswer, TransportRequest } from '../../../src/client/tran
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
-import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
-import { memoryStore } from '../../../src/storage/records.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
+import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 
@@ -193,6 +194,10 @@ const runtime = new ShellRuntime({
   },
 });
 const storage = memoryStore();
+// `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
+const sidePanels = params.get('sidepanels');
+if (sidePanels !== null)
+  writeRecord(storage, APP_STORAGE.layout, storedOverrides({ panels: { 'ferret.side': sidePanels.split(',') } }));
 
 const root = document.getElementById('root');
 if (root !== null)

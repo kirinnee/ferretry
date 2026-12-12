@@ -262,6 +262,18 @@ describe('the frame plan', () => {
     }
   });
 
+  test('every built-in layout places the Info and Runtime tabs, which the Options › Info row also needs (Compact included)', () => {
+    for (const layout of [DEFAULT_LAYOUT, COMPACT_LAYOUT]) {
+      for (const viewport of ['wide', 'phone'] as const) {
+        const ids = planFrame(resolveLayout(layout, viewport), views)
+          .panels('ferret.side')
+          .map(panel => panel.id);
+        expect(ids).toContain('ferret-info');
+        expect(ids).toContain('ferret-runtime');
+      }
+    }
+  });
+
   test('places nav entries, the side column and panels in layout order', () => {
     const plan = planFrame(resolveLayout(DEFAULT_LAYOUT, 'wide'), views);
     expect(plan.nav.entries.map(e => (e.kind === 'screen' ? `${e.screen.plugin}.${e.screen.id}` : e.item))).toEqual([
