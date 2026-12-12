@@ -40,19 +40,16 @@ export function fileSecretRanges(text: string): readonly TextRange[] {
   return ranges;
 }
 
-/** A `.netrc` (or a file that reads like one): `machine`, `login` or `default` as a word. */
-const NETRC = /\b(?:machine|login|default)\b/u;
-
 /** `password <token>`, `passwd`, `passphrase`, `account`: a keyword, blanks (never `=` or `:`), then one token. */
 const NETRC_SECRET = /(?<![\w.-])(?:password|passwd|passphrase|account)[ \t]+(\S{8,4096})/giu;
 
 /**
  * The token after a `.netrc` password keyword. A `.netrc` separates key and value with blanks only, and may put the whole
- * entry on one line, so {@link assignedCredentialRanges} never sees it. Gated on the file reading like a `.netrc`; a
- * pointer (`${secret:NAME}`) or a path is no secret. Linear: each match is consumed.
+ * entry on one line, so {@link assignedCredentialRanges} never sees it. NOT gated on `machine`/`login` being in the text:
+ * the diff nets one line at a time, and the `password` line of a multi-line `.netrc` holds neither word. Over-hiding prose
+ * (`password rotation`) is the accepted side; a pointer (`${secret:NAME}`) or a path is no secret. Linear: each match is consumed.
  */
 export function netrcPasswordRanges(text: string): readonly TextRange[] {
-  if (!NETRC.test(text)) return [];
   const ranges: TextRange[] = [];
   const secret = new RegExp(NETRC_SECRET.source, NETRC_SECRET.flags);
   for (let match = secret.exec(text); match !== null; match = secret.exec(text)) {

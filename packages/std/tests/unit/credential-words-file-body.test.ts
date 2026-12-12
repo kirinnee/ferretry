@@ -84,9 +84,14 @@ describe('the file body net masks a .netrc, which has no `=` or `:`', () => {
       expect(out.includes('login kirin')).toBe(true);
     });
 
-  it('leaves prose about a password readable when no .netrc word is there', () => {
-    const text = 'the password rotation policy applies to everyone';
-    expect(shown(text)).toBe(text);
+  it('masks the password line of a multi-line .netrc read ALONE (the diff nets one line at a time)', () => {
+    const out = shown(`  password ${NETRC_PASSWORD}`);
+    expect(out.includes(NETRC_PASSWORD)).toBe(false);
+  });
+
+  it('leaves a pointer and a short word after `password` readable', () => {
+    for (const text of ['password ${secret:NAME}', 'the password is short', 'password: see the vault'])
+      expect(shown(text)).toBe(text);
   });
 });
 

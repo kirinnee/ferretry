@@ -41,6 +41,8 @@ const SECRET_KEY = 'Zt5yWq8Lr3Np6Xk1Mv4Bh7Gd';
 
 // The second round: a .netrc, the short `PASS` key names and a PEM private key whose last line is short.
 const NETRC_PASSWORD = 's3cretPassw0rd99';
+// A multi-line .netrc: the `password` line holds neither `machine` nor `login`, and the diff reads one line at a time.
+const NETRC_MULTI_PASSWORD = 'Zq4Lm8Xv2Rt6Wk9Y';
 const DB_PASS = 'm4Hq8Zx2Nc7Vb5Lk';
 const PEM_BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW';
 const PEM_LAST = 'QyNTUxOQAAACDx';
@@ -52,12 +54,14 @@ const PROBES = {
   DB_PASSWORD,
   SECRET_KEY,
   NETRC_PASSWORD,
+  NETRC_MULTI_PASSWORD,
   DB_PASS,
   PEM_BODY,
   PEM_LAST,
 } as const;
 
 const NETRC = `machine github.com login kirin password ${NETRC_PASSWORD}\n`;
+const NETRC_MULTI = `machine github.com\n  login kirin\n  password ${NETRC_MULTI_PASSWORD}\n`;
 const PASS_ENV = `DB_PASS=${DB_PASS}\nPORT=8080\n`;
 const PEM = `-----BEGIN OPENSSH PRIVATE KEY-----\n${PEM_BODY}\n${PEM_LAST}\n-----END OPENSSH PRIVATE KEY-----\n`;
 // Nearly a mebibyte on one line (a diff side may hold at most one): the worst case for the net (it once held the daemon for ~14 s).
@@ -198,12 +202,13 @@ beforeAll(async () => {
   await writeFile(`${work}/tracked.conf`, 'region = us-east-1\n');
   git('add', '.');
   git('commit', '-q', '-m', 'fake');
-  await writeFile(`${work}/tracked.conf`, `region = us-east-1\n${ENV}`);
+  await writeFile(`${work}/tracked.conf`, `region = us-east-1\n${ENV}${NETRC_MULTI}`);
   await writeFile(`${work}/hostile.conf`, 'region = us-east-1\n');
   git('add', 'hostile.conf');
   git('commit', '-q', '-m', 'fake hostile');
   await writeFile(`${work}/hostile.conf`, `region = us-east-1\n${HOSTILE}\n`);
   await writeFile(`${work}/fy-mask-probe.netrc`, NETRC);
+  await writeFile(`${work}/fy-mask-probe-multi.netrc`, NETRC_MULTI);
   await writeFile(`${work}/fy-mask-probe.pass.env`, PASS_ENV);
   await writeFile(`${work}/fy-mask-probe-key-backup.txt`, PEM);
   await writeFile(`${work}/fy-mask-probe.ini`, INI);
@@ -296,6 +301,14 @@ test('fs/diff shows the added probe lines masked', async () => {
   expect(answer.body).toContain('+DB_PASSWORD=');
 });
 
+test('fs/diff shows a multi-line .netrc masked, its machine and login still readable', async () => {
+  const answer = await get(`${base}/fs/diff?path=tracked.conf`);
+  expect(leaked(answer.whole)).toEqual([]);
+  expect(answer.status).toBe(200);
+  expect(answer.body).toContain('+machine github.com');
+  expect(answer.body).toContain('login kirin');
+});
+
 test('the listing and the change list carry names, never a probe value', async () => {
   for (const path of [`${base}/fs`, `${base}/fs/changes`]) {
     const answer = await get(path);
@@ -306,6 +319,7 @@ test('the listing and the change list carry names, never a probe value', async (
 
 for (const [label, path] of [
   ['a .netrc', 'fy-mask-probe.netrc'],
+  ['a multi-line .netrc', 'fy-mask-probe-multi.netrc'],
   ['a .env with DB_PASS', 'fy-mask-probe.pass.env'],
   ['a PEM private key', 'fy-mask-probe-key-backup.txt'],
 ] as const)
