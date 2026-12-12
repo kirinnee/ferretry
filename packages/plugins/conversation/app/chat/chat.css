@@ -1502,6 +1502,17 @@ button.fy-receipt {
     width: 36px;
   }
 }
+/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
+   attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this ferret" (156px)
+   is cut off. When the ROW is <= 360px (its own width, a container query, never the screen's) each side is a column instead —
+   attach over the mic on the start, Talk over Send on the end (Talk, Interrupt & send, Send while a turn runs) — which hands the
+   field about 90px back. A 390px phone or wider keeps its one clean row. */
+@container fy-composer-row (max-width: 360px) {
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-dock {
+    align-items: center;
+    flex-direction: column;
+  }
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;

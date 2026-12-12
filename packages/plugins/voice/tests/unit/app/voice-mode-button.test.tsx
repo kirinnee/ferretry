@@ -63,9 +63,10 @@ describe('the Voice mode button', () => {
     expect(button.disabled).toBe(true);
   });
 
-  test('the button says Talk, next to its icon, and keeps its name and a 44 px target', async () => {
+  test('the button is an icon alone (no "Talk" word taking the box), and keeps its name and a 44 px target', async () => {
     const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
-    expect(button.querySelector('.fy-voice-talk-word')?.textContent).toBe('Talk');
+    expect(button.querySelector('.fy-voice-talk-word')).toBeNull();
+    expect(button.textContent?.includes('Talk')).toBe(false);
     expect(button.getAttribute('aria-label')).toBe('Start voice mode');
     expect(button.className).toContain('min-h-[44px]');
     expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
