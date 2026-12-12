@@ -17,7 +17,7 @@
  * deliberately trying to leak one.
  */
 import './vault.css';
-import { Button, Dialog } from '@ferretry/app/ui';
+import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
@@ -214,19 +214,20 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
             >
               Cancel
             </Button>
-            <Button
-              type="button"
+            <ActionButton
               variant="destructive"
               className="min-h-[44px]"
+              busyLabel="Deleting…"
               data-secret-delete-confirm=""
-              onClick={() => {
+              onAction={async () => {
+                // The box stays open while the daemon answers, so the spinner and a refusal both show where it was pressed.
                 const name = asking;
+                if (name !== null) await onRemove(name);
                 setAsking(null);
-                if (name !== null) void onRemove(name);
               }}
             >
               Delete
-            </Button>
+            </ActionButton>
           </>
         }
       >
@@ -283,9 +284,17 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
               onChange={event => setValueLength(event.target.value.length)}
             />
           </label>
-          <button type="submit" className="kt-btn justify-center" data-variant="primary" disabled={!ready}>
-            <Plus size={14} aria-hidden="true" /> {busy === null ? 'Save' : 'Saving…'}
-          </button>
+          <Button
+            type="submit"
+            className="justify-center"
+            variant="primary"
+            busy={busy !== null}
+            busyLabel="Saving…"
+            icon={<Plus size={14} aria-hidden="true" />}
+            disabled={!ready}
+          >
+            Save
+          </Button>
         </div>
         {problem !== undefined && (
           <p className={`m-0 text-meta ${problem.includes('replaces') ? 'text-warn' : 'text-err'}`}>{problem}</p>
