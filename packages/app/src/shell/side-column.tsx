@@ -1,6 +1,7 @@
 import { needsSubject, type Route } from '../router/routes.ts';
 import type { SideHolds } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
+import { useDrawerCollapsed } from './drawer-state.ts';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PanelSlot, ScreenView } from './views.tsx';
 
@@ -34,6 +35,26 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
   )
     return undefined;
   return holds;
+}
+
+/**
+ * Whether the page is the screen the left drawer holds AND the wide drawer is drawing it right now (expanded, not the slim
+ * rail, not the phone's overlay, which covers the page). Then the list is the drawer's alone: the page says where it is
+ * instead of drawing a second copy beside it (a wide Fold, a tablet, a laptop). Everywhere else the page keeps its own.
+ */
+export function useDrawerHoldsPage(route: Route, daemon: string | undefined): boolean {
+  const { plan, viewport } = useShell();
+  const [collapsed] = useDrawerCollapsed(plan.nav.style === 'rail');
+  const holds = useSideHolds(daemon, route, true);
+  return (
+    viewport !== 'phone' &&
+    !collapsed &&
+    plan.side.at === 'left' &&
+    holds?.kind === 'screen' &&
+    route.kind === 'screen' &&
+    route.screen.plugin === holds.screen.plugin &&
+    route.screen.id === holds.screen.id
+  );
 }
 
 export function SideBody({ daemon, holds }: { readonly daemon: string; readonly holds: SideHolds }) {
