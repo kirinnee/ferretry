@@ -75,6 +75,21 @@ const KNOWN_SHAPES: readonly RegExp[] = [
 const KNOWN_SHAPES_EVERYWHERE: readonly RegExp[] = KNOWN_SHAPES.map(shape => new RegExp(shape.source, 'gu'));
 
 /**
+ * Where every known key shape is in `text` ({@link KNOWN_SHAPES}): what the outbound file projection masks by shape. The
+ * caller hands it bounded stretches; every shape is linear, so the cost is the text's length times the shape count.
+ */
+export function knownShapeRanges(text: string): readonly { readonly start: number; readonly end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  for (const shape of KNOWN_SHAPES_EVERYWHERE) {
+    shape.lastIndex = 0;
+    for (let match = shape.exec(text); match !== null; match = shape.exec(text))
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  /(?:)/u.exec('');
+  return ranges;
+}
+
+/**
  * A path or a URL: a scheme and `://`, or a leading `/`, `~` or `.`. Linear: anchored at the start, one class run, then
  * a fixed literal; tested on the value's first {@link SCAN_WINDOW} characters only.
  */

@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import type { ProjectInfo, ProjectsFile } from '../../contract/index.ts';
+import type { ReportProgress } from '../features/jobs/index.ts';
 
 /**
  * What the registry needs from the machine, as one port: the folder checks and the few git questions registering
@@ -18,8 +19,11 @@ export interface ProjectFolders {
   /** Makes one new directory (the parent must exist); refuses an existing one. */
   makeDirectory(path: string): Promise<void>;
   gitInit(path: string): Promise<void>;
-  /** `git clone -- <url> <path>` with only the transports the address schema allows. */
-  gitClone(url: string, path: string): Promise<void>;
+  /**
+   * `git clone --progress -- <url> <path>` with only the transports the address schema allows. `progress` hears git's own
+   * phase and percent as it prints them. A failure throws git's own sentence, with the address taken out of it.
+   */
+  gitClone(url: string, path: string, progress?: ReportProgress): Promise<void>;
   /** Exclusively makes one destination and clones into its held descriptor, after judging both held folders. */
   gitCloneInto(
     url: string,

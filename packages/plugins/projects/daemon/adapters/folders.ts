@@ -2,21 +2,17 @@ import { resolve } from 'node:path';
 import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectFolders } from '../lib/ports.ts';
+import { cloneWithProgress } from './clone-progress.ts';
 import { kernelCloneInto } from './clone-into.ts';
-
-/**
- * The transports a clone may use, handed to git itself. `ProjectCloneUrlSchema` already refuses every other one; this
- * is the same set where git enforces it, so a host git configuration that enables `ext::`, or anything git follows on
- * the way, cannot reach a transport that runs a command.
- */
-const CLONE_PROTOCOLS = 'https:ssh:file';
 
 /**
  * The folder and git questions registering a project asks, through the kernel's roots and spawn ports only. The
  * owner names the folder, so it is read through the `imports` root (outside Ferretry's own home, links resolved,
  * device files refused) rather than by path.
  */
-export function kernelFolders(kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'paths'>): ProjectFolders {
+export function kernelFolders(
+  kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'paths'> & Partial<Pick<KernelPorts, 'clock'>>,
+): ProjectFolders {
   const git = async (args: readonly string[], env?: Readonly<Record<string, string>>) => {
     try {
       return await kernel.spawn.run('git', args, env === undefined ? undefined : { env });
@@ -61,7 +57,7 @@ export function kernelFolders(kernel: Pick<KernelPorts, 'roots' | 'spawn' | 'pat
       throw new Error('project folder could not be created');
     },
     gitInit: async path => await gitOk(['init', path]),
-    gitClone: async (url, path) => await gitOk(['clone', '--', url, path], { GIT_ALLOW_PROTOCOL: CLONE_PROTOCOLS }),
+    gitClone: async (url, path, progress) => await cloneWithProgress(kernel, url, path, progress),
     gitCloneInto: kernelCloneInto(kernel),
     gitCommonDirectory: async root => {
       const absolute = await git(['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
