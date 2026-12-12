@@ -19,7 +19,12 @@ import {
   DaemonRelayConfigSchema,
   DISCOVERED_RELAY_CARRIER,
 } from '../../../daemon/lib/runtime/relay-config.ts';
-import { RELAY_CONNECT_DEADLINE_MS } from '../../../daemon/lib/relay/carrier.ts';
+import {
+  RELAY_CONNECT_DEADLINE_MS,
+  RELAY_KEEPALIVE_MS,
+  RELAY_UPGRADE_RECHECK_MS,
+} from '../../../daemon/lib/relay/carrier.ts';
+import { RELAY_CLAIM_PROBE_INTERVAL_MS } from '../../../contract/index.ts';
 import { chooseRelayCarrierSources } from '../../../daemon/lib/relay/discovery.ts';
 import { FakeSessions } from '../../support/sessions.ts';
 const relayCrypto = { randomBytes: (n: number) => new Uint8Array(n).fill(7) };
@@ -607,30 +612,53 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     const { carrier, socketAt, lines } = redialingCarrier({ url: 'wss://relay.example/hosted/path' });
     carrier.start();
     const url = new URL(socketAt(0).url);
-    should(url.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(url.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
     should(url.pathname).match(/^\/hosted\/path\/v1\/rendezvous\/fy_daemon_[A-Za-z0-9_-]{43}\/daemon$/u);
     should(carrier.status().relayUrl).not.match(/features/u);
     should(lines.join('\n')).not.match(/features/u);
     carrier.stop();
   });
 
-  it('R53 should probe every 20 s (not every 5 s ping) once the rendezvous agreed, and keep a socket whose claim is held', async () => {
+  /**
+   * One keepalive round: the tick fires (ping, and a probe if one is due), the edge answers `fy-pong`, and the
+   * rendezvous says `held` when `held` is true or — if `answerProbes` — when this round probed.
+   */
+  const keepaliveRound = async (
+    socket: FakeSocket,
+    clock: { advance(ms: number): void },
+    options: { readonly held?: boolean; readonly answerProbes?: boolean },
+  ): Promise<void> => {
+    const before = probesIn(socket);
+    clock.advance(RELAY_KEEPALIVE_MS);
+    socket.onmessage?.({ data: 'fy-pong' });
+    if (options.held === true || (options.answerProbes === true && probesIn(socket) > before)) {
+      socket.onmessage?.({ data: controlFrame({ t: 'held' }) });
+    }
+    // Binary frames are handled on the carrier's inbox chain; let it run before the deadline is read.
+    await nextTurn();
+  };
+
+  it('R53 should not probe while the rendezvous keeps saying held unasked, and probe once it falls silent', async () => {
+    // A probe is a binary frame and wakes the Durable Object; a ping is answered by the edge. Probing every 20 s kept
+    // every idle rendezvous awake — and billed — around the clock. A current rendezvous says `held` on every sweep.
     const { carrier, clock, socketAt, claimOn } = redialingCarrier();
     carrier.start();
     const socket = socketAt(0);
     socket.onopen?.(undefined);
     await claimOn(socket, PROBING);
 
-    // Twelve five-second pings, each answered; the claim is asked about on every fourth.
-    for (let round = 0; round < 12; round += 1) {
-      clock.advance(5_000);
-      socket.onmessage?.({ data: 'fy-pong' });
-      socket.onmessage?.({ data: controlFrame({ t: 'held' }) });
-      // Binary frames are handled on the carrier's inbox chain; let it run before the deadline is read.
-      await nextTurn();
+    const sweepEvery = 240_000 / RELAY_KEEPALIVE_MS;
+    for (let round = 1; round <= 3 * sweepEvery; round += 1) {
+      await keepaliveRound(socket, clock, { held: round % sweepEvery === 0 });
+    }
+    should(probesIn(socket)).equal(0);
+
+    // The unasked answers stop: within RELAY_CLAIM_PROBE_INTERVAL_MS of the last one heard, the daemon asks.
+    for (let round = 0; round < RELAY_CLAIM_PROBE_INTERVAL_MS / RELAY_KEEPALIVE_MS + 1; round += 1) {
+      await keepaliveRound(socket, clock, { answerProbes: true });
     }
 
-    should(probesIn(socket)).equal(3);
+    should(probesIn(socket)).equal(1);
     should(socket.closes).be.empty();
     should(carrier.status().phase).equal('carrying');
     carrier.stop();
@@ -662,11 +690,9 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     await claimOn(socket, PROBING);
     lines.length = 0;
 
-    // The edge answers every five-second ping; the probe goes at 20 s and the rendezvous gets ten seconds to confirm.
-    for (let round = 0; round < 6; round += 1) {
-      clock.advance(5_000);
-      socket.onmessage?.({ data: 'fy-pong' });
-    }
+    // Pings answered by the edge alone, and no `held` from anywhere, until the probe falls due; then ten seconds.
+    while (probesIn(socket) === 0) await keepaliveRound(socket, clock, {});
+    clock.advance(10_000);
 
     should(socket.closes).deepEqual([{ code: 4408, reason: 'the rendezvous did not confirm the claim' }]);
     should(carrier.status().detail).match(/stopped confirming the claim/u);
@@ -674,6 +700,28 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
       'relay https://relay.example: liveness: the edge answered but the rendezvous did not confirm the claim within 10.0s — dropping the socket to claim again',
     );
     clock.advance(0);
+    should(fake.sockets).have.length(2);
+    carrier.stop();
+  });
+
+  it('should say it is too old, and ask again only once an hour, when the relay requires a feature it does not announce', async () => {
+    // `4434`: REQUIRE_DAEMON_CAPS names a feature this build never announces. Redialling cannot change that, so no loop.
+    const { carrier, fake, clock, lines, socketAt } = redialingCarrier();
+    carrier.start();
+    const socket = socketAt(0);
+    socket.onopen?.(undefined);
+    const reason = 'this relay requires a newer Ferretry: update the daemon';
+
+    socket.onmessage?.({ data: controlFrame({ t: 'error', code: 4434, reason }) });
+    socket.onclose?.({ code: 4434, reason });
+
+    should(carrier.status().detail).match(/^This Ferretry is too old for the hosted relay: update it/u);
+    should(lines.at(-1)).match(
+      /refused: This Ferretry is too old for the hosted relay: update it .* asking again in 3600\.0s$/u,
+    );
+    clock.advance(RELAY_UPGRADE_RECHECK_MS - 1);
+    should(fake.sockets).have.length(1);
+    clock.advance(1);
     should(fake.sockets).have.length(2);
     carrier.stop();
   });
