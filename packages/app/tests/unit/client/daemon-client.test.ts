@@ -418,4 +418,32 @@ describe('a daemon that says it is a try build', () => {
     await odd.start();
     expect(odd.daemonTestInstance).toBeUndefined();
   });
+
+  test('a health read that fails or cannot be read keeps what a try machine last said, and a valid answer replaces it', async () => {
+    let healthAnswer: () => ReturnType<typeof json> = () =>
+      json({ protocol: 1, version: '5.0.0', build: 7, tryInstance: 3100, testInstance: 'try' });
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health') return healthAnswer();
+      return json({ error: 'No such thing.', code: 'not_found' }, 404);
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled });
+    await client.start();
+    expect(client.daemonTestInstance).toBe('try');
+    // A 503 on health while the plugin list still answers: the machine stays a test instance.
+    healthAnswer = () => json({ error: 'Unavailable.', code: 'unavailable' }, 503);
+    await client.refresh();
+    expect(client.daemonTestInstance).toBe('try');
+    expect(client.daemonTryInstance).toBe(3100);
+    expect(client.daemonVersion).toBe('5.0.0');
+    // An unreadable body is no answer either.
+    healthAnswer = () => json({ protocol: 1, version: '5.0.0', testInstance: 'real' });
+    await client.refresh();
+    expect(client.daemonTestInstance).toBe('try');
+    // A valid answer that says it is an ordinary daemon is the news that replaces it.
+    healthAnswer = () => json({ protocol: 1, version: '5.0.0', build: 7 });
+    await client.refresh();
+    expect(client.daemonTestInstance).toBeUndefined();
+    expect(client.daemonTryInstance).toBeUndefined();
+  });
 });

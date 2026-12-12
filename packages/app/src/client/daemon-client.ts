@@ -660,38 +660,39 @@ export class DaemonClient {
     return this.#bootstrapDeadlineMs ?? LINK_BUDGETS[this.#linkClass()].deadlineMs;
   }
 
-  /** The health read, started beside the plugin list: what it learns lands when it answers and never gates a call. */
+  /**
+   * The health read, started beside the plugin list: what it learns lands when it answers and never gates a call.
+   *
+   * Only a VALID answer changes what the client knows. A read that failed on the way (a 503, a dropped carrier, a
+   * deadline) or answered something this client cannot read says nothing about the daemon's mode, so the last known
+   * version, build and test-instance kind stay: a known test machine never loses its warning to a hiccup. A daemon that
+   * answers validly without a field does say it has none (an ordinary daemon), and a replaced daemon is a new client.
+   */
   async #readHealth(read: number): Promise<void> {
-    let version: string | undefined;
-    let build: number | undefined;
-    let tryInstance: number | undefined;
-    let testInstance: TestInstanceKind | undefined;
+    let answer: z.infer<typeof HealthEnvelopeSchema> | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
         this.#bootstrapDeadline(),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
-      version = parsed.success ? parsed.data.version : undefined;
-      build = parsed.success ? parsed.data.build : undefined;
-      tryInstance = parsed.success ? parsed.data.tryInstance : undefined;
-      testInstance = parsed.success ? parsed.data.testInstance : undefined;
+      if (parsed.success) answer = parsed.data;
     } catch {
-      // no version is told: the sentence for which side is newer simply is not said
+      // no answer: what was known stays, and the sentence for which side is newer is said only when it was
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
-    if (this.#stopped || read !== this.#readCount) return;
+    if (this.#stopped || read !== this.#readCount || answer === undefined) return;
     if (
-      version === this.#daemonVersion &&
-      build === this.#daemonBuild &&
-      tryInstance === this.#daemonTryInstance &&
-      testInstance === this.#daemonTestInstance
+      answer.version === this.#daemonVersion &&
+      answer.build === this.#daemonBuild &&
+      answer.tryInstance === this.#daemonTryInstance &&
+      answer.testInstance === this.#daemonTestInstance
     )
       return;
-    this.#daemonVersion = version;
-    this.#daemonBuild = build;
-    this.#daemonTryInstance = tryInstance;
-    this.#daemonTestInstance = testInstance;
+    this.#daemonVersion = answer.version;
+    this.#daemonBuild = answer.build;
+    this.#daemonTryInstance = answer.tryInstance;
+    this.#daemonTestInstance = answer.testInstance;
     for (const listener of [...this.#versionListeners]) listener();
   }
 
