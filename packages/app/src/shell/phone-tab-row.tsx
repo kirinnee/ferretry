@@ -22,7 +22,7 @@ import { fitTabs, type NewTabChoice, nextTab, type PhoneTab } from './ferret-wor
 /** The width a phone's icon button has (`w-11`), used for "More tabs" when "+" is not there to be measured. */
 const ICON_BUTTON_PX = 44;
 
-export const CHIP_CLASS =
+const CHIP_CLASS =
   'flex h-7 max-w-[14rem] shrink-0 max-md:h-11 items-center rounded-control px-3 text-cell font-medium leading-none transition-colors';
 export const ICON_BUTTON_CLASS =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg max-md:h-11 max-md:w-11';

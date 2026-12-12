@@ -34,6 +34,8 @@ const OWNER: Readonly<Record<string, string>> = {
   helpers: 'packs',
   skills: 'skills',
   instructions: 'ferrets',
+  'ferret-info': 'ferrets',
+  'ferret-runtime': 'ferrets',
   usage: 'usage',
   insights: 'usage',
 };
@@ -60,6 +62,8 @@ describe('the phone ferret page’s chips', () => {
       'Helpers',
       'Skills',
       'Instructions',
+      'Info',
+      'Runtime',
       'Usage',
       'Insights',
     ]);
@@ -195,7 +199,7 @@ describe('the side column files its tabs under named groups', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files']],
       ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
-      ['Setup', ['Warden', 'MCP', 'Skills', 'Instructions']],
+      ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
       ['Stats', ['Usage', 'Insights']],
     ]);
   });
