@@ -211,3 +211,18 @@ describe('two speakers over the page’s one speechSynthesis', () => {
     expect(synth.cancels).toBe(1);
   });
 });
+
+describe('replacing a reading when the engine will not cancel', () => {
+  test('a speaker whose own reading is replaced still speaks the new one if cancel throws', () => {
+    const synth = new FakeSynth();
+    const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
+    const events: string[] = [];
+    speaker.speak({ segments: ['One.'], rate: 1 }, event => events.push(`a:${event.type}`));
+    synth.cancel = () => {
+      throw new Error('already quiet');
+    };
+    speaker.speak({ segments: ['Two.'], rate: 1 }, event => events.push(`b:${event.type}`));
+    expect(events).toEqual(['a:stopped']);
+    expect(synth.spoken.map(utterance => utterance.text)).toEqual(['One.', 'Two.']);
+  });
+});
