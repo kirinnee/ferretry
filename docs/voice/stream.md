@@ -57,8 +57,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   **60 s** of a steadily better link, and a loop that went to the phone because of the link comes back the same way (B → A after 60 s
   reopens the machine stream, with the same session). **The backlog trigger**: units sent minus `scanned`, while the machine is
   idle, above 50 (2 s of audio) for 5 s means the link is not carrying the stream: clean steps down to A, A hands the loop to the phone.
-- **The pause and the send (owner decision O1: no countdown).** Silero VAD finds the voice; a silence of 1.5 s (styles
-  `quick` 1.0 s, `thinker` 2.5 s — **guesses**, tuned from unit 5's numbers) ends the turn, or 120 s whatever the voice
+- **The pause and the send (owner decision O1: no countdown).** Silero VAD finds the voice; a silence ends the turn: **1.0 s in voice mode (`quick`, the default for a `chat` start; owner decision D1 of the voice conversation plan)**, 1.5 s for Talk to test (`normal`), `thinker` 2.5 s (a start that names a style always wins; the numbers are **guesses**, tuned from unit 5's numbers). A turn also ends at 120 s, whatever the voice
   is doing. The final decode starts **0.3 s after the last word**, not at the pause: a turn of at most 5 s is decoded in the pause, and
   the pause uses that result when no voice came back (voice that did outdates it, and the whole turn is decoded again).
   Measured on the real engine, `clip-5s`, last word → sent: **3.28 s before, 2.4–2.6 s after** (0.5 s trigger: 2.88 s). The
