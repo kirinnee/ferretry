@@ -1441,13 +1441,7 @@ describe('the gaps the gate found, now closed', () => {
     expect(seen.pageErrors).toEqual([]);
   });
   it('only the expected routes went unanswered (a gap in the fake, not in the product)', () => {
-    // `GET /v1/voice/engine` is the Voice step's quiet read of the speech engine: a failed read leaves the step's own
-    // "unreachable" sentence, so the fake leaves it unanswered like the other two.
-    expect([...new Set(seen.unanswered)].sort()).toEqual([
-      'GET /v1/input-requests',
-      'GET /v1/layouts/current',
-      'GET /v1/voice/engine',
-    ]);
+    expect([...new Set(seen.unanswered)].sort()).toEqual(['GET /v1/input-requests', 'GET /v1/layouts/current']);
   });
   // Only a desktop height shows it (a phone's footer is sticky), so it is asserted only when a desktop variant ran.
   (VARIANTS.some(variant => variant.width >= 600) ? it : it.skip)(
