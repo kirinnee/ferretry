@@ -399,6 +399,35 @@ describe('the Layout tab', () => {
     await view.unmount();
   });
 
+  test('B5-24 Confirm reset shows it is working while the machine answers, and a second press resets once', async () => {
+    const script = scriptedLayouts(compactRead());
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const client = {
+      ...script.client,
+      reset: async () => {
+        await gate;
+        await script.client.reset();
+      },
+    };
+    const view = await mount(<LayoutSettings client={client} />);
+    await settle();
+    await interact(() => press(view.container, 'Reset').click());
+    const confirm = press(view.container, 'Confirm reset');
+    await interact(() => confirm.click());
+    expect(confirm.getAttribute('aria-busy')).toBe('true');
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.textContent).toBe('Resetting…');
+    await interact(() => confirm.click());
+    release();
+    await settle();
+    expect(script.calls).toEqual(['reset']);
+    expect([...view.container.querySelectorAll('button')].some(button => button.textContent === 'Confirm reset')).toBe(
+      false,
+    );
+    await view.unmount();
+  });
+
   test('on the device page Start over resets this device only and never the machine’s layout', async () => {
     const script = scriptedLayouts(compactRead());
     const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });

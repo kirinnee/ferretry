@@ -365,6 +365,32 @@ describe('NewFerretPage', () => {
     expect(post(typed)?.body).toMatchObject({ folder: '/work/other' });
   });
 
+  it('B5-24 shows a spinner on Create while the daemon answers, and a second press sends once', async () => {
+    let answer: (value: unknown) => void = () => {};
+    const harness = page({ start: () => new Promise(resolve => (answer = resolve)) });
+    fill(harness.view);
+
+    await runAsync(async () => {
+      button(harness.view, 'Create ferret').props.onClick();
+      await Promise.resolve();
+    });
+
+    const busy = harness.view.root.findAll(node => node.type === 'button' && node.props['aria-busy'] === true);
+    expect(busy).toHaveLength(1);
+    expect(busy[0]?.props.disabled).toBeTrue();
+    await runAsync(async () => {
+      busy[0]?.props.onClick?.();
+      await Promise.resolve();
+    });
+    expect(harness.calls.filter(call => call.route === 'POST /v1/ferrets')).toHaveLength(1);
+
+    await runAsync(async () => {
+      answer({ id: 'new-ferret' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  });
+
   it('shows a daemon failure and makes the form actionable again', async () => {
     const harness = page({ start: Object.assign(new Error('daemon refused start'), { status: 409 }) });
     fill(harness.view);

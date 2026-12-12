@@ -276,6 +276,13 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
       it(`Settings › Logins (no subject) keeps its full chooser and provider grid (${viewport.name}, ${theme})`, async () => {
         const { tab, problems, close } = await open(viewport, theme, 'settings-add');
         try {
+          // The Add page folds the provider grid under "Other tools and API keys" (#3240); the grid is there
+          // but hidden until the fold is opened, and opening it shows the full grid.
+          const more = tab.locator('[data-add-login-more]');
+          await more.waitFor({ state: 'visible' });
+          expect(await more.evaluate(el => (el as HTMLDetailsElement).open)).toBe(false);
+          expect(await tab.locator('[data-provider-grid]').isVisible()).toBe(false);
+          await more.locator('summary').click();
           await tab.locator('[data-provider-grid]').waitFor({ state: 'visible' });
           const facts = await tab.evaluate(() => ({
             radios: document.querySelectorAll('input[type="radio"]').length,
