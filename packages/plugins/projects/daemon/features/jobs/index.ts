@@ -1,3 +1,4 @@
+import { ApiError } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   isFinishedPhase,
@@ -6,6 +7,7 @@ import {
   type ProjectInfo,
   type ProjectJob,
   type ProjectRefusal,
+  type ProjectReposAnswer,
 } from '../../../contract/index.ts';
 import type { RegistryClock } from '../../lib/ports.ts';
 import type { CloneProgress } from './progress-parse.ts';
@@ -14,6 +16,13 @@ import type { CloneProgress } from './progress-parse.ts';
 export type ReportProgress = (
   progress: Pick<CloneProgress, 'phase' | 'percent' | 'message'> | { phase: 'registering' },
 ) => void;
+
+/** What a running scan says about itself: the folders it has opened and the repositories it has found so far. */
+interface ScanCounts {
+  readonly foldersChecked: number;
+  readonly reposFound: number;
+}
+export type ReportScan = (counts: ScanCounts) => void;
 
 export interface JobsDeps {
   readonly clock: RegistryClock;
@@ -27,7 +36,7 @@ export interface JobsFull {
 }
 
 /**
- * The clones running in the daemon, in memory only (a restart ends them with the process). At most {@link MAX_PROJECT_JOBS}
+ * The clones and repo scans running in the daemon, in memory only (a restart ends them with the process). At most {@link MAX_PROJECT_JOBS}
  * are held, running or lately ended; an ended job is dropped {@link PROJECT_JOB_KEPT_MS} after it ended, judged against the
  * clock when somebody asks (no timer to leak). When the table is full the oldest ENDED job makes room; when every job is
  * still running, a new one is refused rather than a running one forgotten.
@@ -44,14 +53,51 @@ export class ProjectJobs {
   startClone(
     run: (report: ReportProgress) => Promise<Result<ProjectInfo, ProjectRefusal>>,
   ): Result<ProjectJob, JobsFull> {
+    return this.begin('clone', 'connecting', id => this.drive(id, run));
+  }
+
+  /**
+   * Starts a scan of a project folder in the background. `run` reports the folders and repositories counted as it walks and
+   * answers what the plain `GET .../repos` would; the job starts in `scanning` and ends `done` with that answer in `repos`.
+   * A refusal the daemon words itself (a `403` for a folder outside the home) is the failed job's sentence; anything else
+   * is a plain one.
+   */
+  startScan(run: (report: ReportScan) => Promise<ProjectReposAnswer>): Result<ProjectJob, JobsFull> {
+    return this.begin('scan', 'scanning', id => this.driveScan(id, run));
+  }
+
+  private begin(
+    kind: ProjectJob['kind'],
+    phase: ProjectJob['phase'],
+    drive: (id: string) => Promise<void>,
+  ): Result<ProjectJob, JobsFull> {
     this.sweep();
     if (this.jobs.size >= MAX_PROJECT_JOBS && !this.dropOldestEnded())
-      return err({ code: 'too_many_jobs', message: 'Too many clones are running at once. Wait for one to finish.' });
+      return err({
+        code: 'too_many_jobs',
+        message: 'Too many clones or scans are running at once. Wait for one to finish.',
+      });
     const id = this.deps.newId();
-    const first: ProjectJob = { id, kind: 'clone', phase: 'connecting', startedAt: this.deps.clock.now() };
+    const first: ProjectJob = { id, kind, phase, startedAt: this.deps.clock.now() };
     this.jobs.set(id, first);
-    void this.drive(id, run);
+    void drive(id);
     return ok(first);
+  }
+
+  private async driveScan(id: string, run: (report: ReportScan) => Promise<ProjectReposAnswer>): Promise<void> {
+    const report: ReportScan = counts => {
+      const current = this.jobs.get(id);
+      if (current === undefined || isFinishedPhase(current.phase)) return;
+      this.jobs.set(id, { ...current, foldersChecked: counts.foldersChecked, reposFound: counts.reposFound });
+    };
+    try {
+      this.end(id, { phase: 'done', repos: await run(report) });
+    } catch (error) {
+      this.end(id, {
+        phase: 'failed',
+        message: error instanceof ApiError ? error.message : 'The scan could not be completed.',
+      });
+    }
   }
 
   /** The job as it stands now, or `undefined` for an id never started, dropped, or lost in a restart. */
@@ -93,7 +139,7 @@ export class ProjectJobs {
 
   private end(
     id: string,
-    result: Pick<ProjectJob, 'phase'> & Partial<Pick<ProjectJob, 'project' | 'message' | 'refusal'>>,
+    result: Pick<ProjectJob, 'phase'> & Partial<Pick<ProjectJob, 'project' | 'repos' | 'message' | 'refusal'>>,
   ): void {
     const current = this.jobs.get(id);
     if (current === undefined) return;
@@ -117,5 +163,14 @@ export class ProjectJobs {
   }
 }
 
-const ORDER = ['connecting', 'receiving', 'resolving', 'checkout', 'registering', 'done', 'failed'] as const;
+const ORDER = [
+  'connecting',
+  'receiving',
+  'resolving',
+  'checkout',
+  'registering',
+  'scanning',
+  'done',
+  'failed',
+] as const;
 const rank = (phase: (typeof ORDER)[number]): number => ORDER.indexOf(phase);

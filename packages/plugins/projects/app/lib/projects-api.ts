@@ -18,6 +18,7 @@ import {
   type ProjectJob,
   ProjectJobSchema,
   ProjectListSchema,
+  type ProjectReposAnswer,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
 } from '../../contract/index.ts';
@@ -27,6 +28,7 @@ export const LIST_ROUTE = 'GET /v1/projects';
 export const REGISTER_ROUTE = 'POST /v1/projects';
 export const REMOVE_ROUTE = 'DELETE /v1/projects/:id';
 export const JOB_ROUTE = 'GET /v1/projects/jobs/:id';
+export const SCAN_ROUTE = 'POST /v1/projects/:id/repos/scan';
 
 /** How often a running clone is read (B5-19 S3). */
 export const JOB_POLL_MS = 1000;
@@ -89,18 +91,19 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   });
 
 /**
- * Reads a clone about once a second until it is `done` (answers the project) or `failed` (throws git's sentence, as the
- * daemon wrote it), stopping at once when `signal` aborts (throws `CLONE_STOPPED`: the tab left, the clone did not stop).
+ * Reads a job about once a second until it ends, telling `onProgress` every reading, and answers the ended job. Stops at once
+ * when `signal` aborts (throws `CLONE_STOPPED`: the tab left, the job did not stop). A job the daemon no longer holds
+ * throws `CLONE_FORGOTTEN`. Whether the end is `done` or `failed` is the caller's to read.
  */
-const followClone = async (
+const followJob = async (
   client: ProjectsClient,
   first: ProjectJob,
   { onProgress, signal, pollMs = JOB_POLL_MS, wait = sleep }: CloneFollow = {},
-): Promise<ProjectInfo> => {
+): Promise<ProjectJob> => {
   let job = first;
   for (;;) {
     onProgress?.(job);
-    if (isFinishedPhase(job.phase)) break;
+    if (isFinishedPhase(job.phase)) return job;
     await wait(pollMs, signal);
     if (signal?.aborted === true) throw new Error(CLONE_STOPPED);
     try {
@@ -110,8 +113,34 @@ const followClone = async (
       throw cause;
     }
   }
+};
+
+/** A clone to its end: the project on `done`, git's sentence (as the daemon wrote it) thrown on `failed`. */
+const followClone = async (
+  client: ProjectsClient,
+  first: ProjectJob,
+  options: CloneFollow = {},
+): Promise<ProjectInfo> => {
+  const job = await followJob(client, first, options);
   if (job.phase === 'done' && job.project !== undefined) return job.project;
   throw new Error(job.message ?? 'The clone failed.');
+};
+
+/**
+ * Scans a project's folder for repositories in the daemon (B5-19 S4) and follows it, so a screen can say "312 folders
+ * checked · 3 repos found" while it walks (`onProgress` gets every reading: `foldersChecked`, `reposFound`). Answers what
+ * the plain `GET /v1/projects/:id/repos` answers for the same walk. A refusal the daemon words (a folder outside the home
+ * with no standing) is thrown as the call's own error, before any job.
+ */
+export const scanProjectRepos = async (
+  client: ProjectsClient,
+  projectId: string,
+  options: CloneFollow = {},
+): Promise<ProjectReposAnswer> => {
+  const first = ProjectJobSchema.parse(await client.call(SCAN_ROUTE, { params: { id: projectId } }));
+  const job = await followJob(client, first, options);
+  if (job.phase === 'done' && job.repos !== undefined) return job.repos;
+  throw new Error(job.message ?? 'The scan failed.');
 };
 
 /** What `followClone` throws when it was told to stop reading. */
