@@ -8,7 +8,8 @@
  *     the `final` one is the text that will be sent;
  *   - the turn ending `sent` pins the draft to its send id (`<streamId>:<turn>`), and the chat row with that id replaces it;
  *   - the turn ending any other way (`dropped`, `failed`, `cancelled`, `heard`) removes it: the outcome sentence says what happened.
- * A turn that has ended never comes back from a late snapshot or revision.
+ * A turn that has ended never comes back from a late snapshot or revision, with one exception: a SENT turn still takes its final
+ * words, because the `sent` ack can share a frame with the last final fragment and the final text must win over the interim one.
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
 
@@ -46,8 +47,12 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
   if (last !== undefined) {
     const mine = drafts.find(draft => draft.turn === last.turn);
     if (last.outcome === 'sent' && last.sendId !== undefined) {
-      if (mine !== undefined && mine.sendId !== last.sendId)
-        drafts = withDraft(drafts, { ...mine, sendId: last.sendId });
+      if (mine !== undefined) {
+        if (mine.sendId !== last.sendId) drafts = withDraft(drafts, { ...mine, sendId: last.sendId });
+      } else if (last.turn > ended) {
+        // Sent before any words reached this screen: hold an empty draft so the final text, still on its way, has a bubble to land in.
+        drafts = withDraft(drafts, { turn: last.turn, text: '', final: false, sendId: last.sendId });
+      }
     } else {
       drafts = drafts.filter(draft => draft.turn !== last.turn);
     }
@@ -58,13 +63,21 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
   return drafts === state.drafts && ended === state.ended ? state : { drafts, ended };
 }
 
-/** What a whole revision of a turn's words says: they replace the draft's text. A turn that has ended or been sent takes no more. */
+/**
+ * What a whole revision of a turn's words says: they replace the draft's text. A turn that ended `dropped`/`failed` takes no more.
+ * A SENT turn still takes its FINAL revision: the machine streams the final transcript in fragments and the `sent` outcome can share
+ * a frame with the last one, so the final text arrives after the ack and must win over the interim words the bubble shows. Until the
+ * chat row with the send id lands (the bubble is removed only then), the final is applied once; an interim one never.
+ */
 export function draftOnWords(
   state: DraftState,
   words: { readonly turn: number; readonly text: string; readonly final: boolean },
 ): DraftState {
-  if (words.turn <= state.ended) return state;
   const mine = state.drafts.find(draft => draft.turn === words.turn);
-  if (mine?.sendId !== undefined) return state;
+  if (mine?.sendId !== undefined) {
+    if (!words.final || (mine.final && mine.text === words.text)) return state;
+    return { ...state, drafts: withDraft(state.drafts, { ...mine, text: words.text, final: true }) };
+  }
+  if (words.turn <= state.ended) return state;
   return { ...state, drafts: withDraft(state.drafts, { turn: words.turn, text: words.text, final: words.final }) };
 }

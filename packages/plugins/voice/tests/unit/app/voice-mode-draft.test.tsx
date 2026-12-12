@@ -141,6 +141,32 @@ describe('the live draft bubble', () => {
     expect(bubbles()).toEqual([]);
   });
 
+  test('the sent ack in the same frame as the last final fragment: the final text wins, the bubble goes only when the row lands', async () => {
+    const r = rig();
+    await begin(r);
+    const FINAL = 'Please fix the login redirect and run the whole test suite.';
+    const cut = 30;
+    await hear(r, { state: 'hearing', turn: 0, ...words('fix the login', 0) });
+    expect(bubbles()).toEqual(['fix the login']);
+    // The final transcript arrives in two fragments; the second shares its frame with the `sent` outcome.
+    await hear(r, {
+      state: 'working',
+      turn: 0,
+      words: { turn: 0, rev: 1, offset: 0, total: FINAL.length, text: FINAL.slice(0, cut), final: true },
+    });
+    expect(bubbles()).toEqual(['fix the login']);
+    await hear(r, {
+      state: 'listening',
+      turn: 1,
+      last: { turn: 0, outcome: 'sent', sendId: SEND_ID },
+      words: { turn: 0, rev: 1, offset: cut, total: FINAL.length, text: FINAL.slice(cut), final: true },
+    });
+    expect(bubbles()).toEqual([FINAL]);
+    expect(mounted?.container.querySelector('[data-live-draft-final="true"]')).not.toBeNull();
+    await interact(() => r.rows([{ send: { sendId: SEND_ID } }]));
+    expect(bubbles()).toEqual([]);
+  });
+
   test('a dropped turn leaves no bubble, and a late revision does not bring it back', async () => {
     const r = rig();
     await begin(r);
@@ -181,14 +207,24 @@ describe('the draft reducer', () => {
     turn: 0,
     ...patch,
   });
-  test('a revision replaces, never appends; a sent turn takes no more words', () => {
+  test('a revision replaces, never appends; a sent turn takes only its final words', () => {
     let s = draftOnSnapshot(NO_DRAFTS, snap({ state: 'hearing' }));
     s = draftOnWords(s, { turn: 0, text: 'a', final: false });
     s = draftOnWords(s, { turn: 0, text: 'a b', final: false });
     expect(s.drafts).toEqual([{ turn: 0, text: 'a b', final: false }]);
     s = draftOnSnapshot(s, snap({ turn: 1, last: { turn: 0, outcome: 'sent', sendId: SEND_ID } }));
-    s = draftOnWords(s, { turn: 0, text: 'late', final: true });
+    s = draftOnWords(s, { turn: 0, text: 'late interim', final: false });
     expect(s.drafts).toEqual([{ turn: 0, text: 'a b', final: false, sendId: SEND_ID }]);
+    s = draftOnWords(s, { turn: 0, text: 'A b.', final: true });
+    expect(s.drafts).toEqual([{ turn: 0, text: 'A b.', final: true, sendId: SEND_ID }]);
+  });
+  test('a sent turn the screen never heard still gets its final text; a failed one never does', () => {
+    let s = draftOnSnapshot(NO_DRAFTS, snap({ turn: 1, last: { turn: 0, outcome: 'sent', sendId: SEND_ID } }));
+    s = draftOnWords(s, { turn: 0, text: 'Hello.', final: true });
+    expect(s.drafts).toEqual([{ turn: 0, text: 'Hello.', final: true, sendId: SEND_ID }]);
+    let d = draftOnSnapshot(NO_DRAFTS, snap({ state: 'hearing' }));
+    d = draftOnSnapshot(d, snap({ turn: 1, last: { turn: 0, outcome: 'failed', code: 'send_failed' } }));
+    expect(draftOnWords(d, { turn: 0, text: 'Hello.', final: true }).drafts).toEqual([]);
   });
   test('the same snapshot twice changes nothing (no re-render)', () => {
     const once = draftOnSnapshot(NO_DRAFTS, snap({ state: 'hearing' }));
