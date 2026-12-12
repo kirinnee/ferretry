@@ -81,7 +81,7 @@ Its tests (`tests/unit/migrate-sh-*.test.ts`, one file per process) run it in te
 ## State (Phase B)
 
 The preflight, sealed mover, report and ordered step table (`src/steps/index.ts`) exist. Vault, identity, ferrets,
-terminals, harness-homes, conversation, board, asks/agenda, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions: every step converts, so a complete v4 home converts with exit 0 and gets its `home.json`.
+terminals, harness-homes, conversation, board, projects, lessons, usage, warden, catalogs and shares, skill folders, MCP, logins, website accounts, Gate, Access, settings, daemon settings and Packs have real conversions (asks/agenda is declared not carried): every step converts or is declared not carried, so a complete v4 home converts with exit 0 and gets its `home.json`.
 Fixture homes built from the real 4.296.1 release are in
 `fixtures/` (CI-only on shared boxes).
 
@@ -113,15 +113,10 @@ was anchored to is shown through `details.json`;
 name counters, extra history artifacts and pin/option leftovers are listed in `notCarried`. Frozen
 fork plans keep their original paths and fingerprints; changing their decision would invalidate replay checks.
 
-Agendas (every ferret's and the machine agenda) keep v5's per-ferret engine files. v5 reads ledger `version: 1`
-only and deleted v4's read-time upgrade, while v4 rewrote a board only on its next change, so many boards on disk are
-still unversioned or at 1–3. The step therefore reads each board with **v4.291.5's own engine, vendored verbatim**
-under `src/v4/agenda/engine` and `src/v4/agenda/protocol` (a header names the source commit; never edit, re-vendor),
-then applies the v4→v5 difference: `version` 4→1, the dropped `gate`/`gateAttached`/`gateAttachedChangedAt` fields,
-and a `replied` close (no longer a disposition) carried as `done` in the ledger, history and version snapshots. The
-history cursor is recomputed; version archives are copied and set to `user_version` 1. An unfinished v4 commit
-(`agenda-versions.pending.json`, `agenda-history.jsonl.pending`) fails the
-step by name. A non-empty `agenda-changes.pending.json` is queued state and is carried (an empty `[]` one is skipped). `notifications.jsonl` yields only what v5 can meet again: an ask's own buzz and the owner's opens (seen).
+Agendas (every ferret's and the machine agenda) are **not carried**: Asks start empty in 5.0. Asks v2 keeps the agenda in a new
+`asks.sqlite` and has no importer, so the `asks` step reports `not-carried` ("Not carried: Asks start empty in 5.0"), reads and
+writes nothing, and every v4 agenda file stays in v4's home, which is kept untouched. `verify` says the same on its agenda and
+asks rows, and the CI boot check (`fixtures/boot-v5.ts`) asserts it from v5's side (the route answers, none of v4's items).
 
 Board tasks keep their ids exactly (`&F1792` names the same task); counters continue after the highest id; parent,
 dependency, PR and approval links are kept (an approval names the same per-ferret ask `A<n>`); dropped and closed tasks

@@ -462,7 +462,7 @@ describe('P2: exact fyd tag, the ask parser, and no secret value ever on disk', 
       { match: 'doctor' },
     ]);
     const result = await sb.run('verify');
-    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 1, the owner counted 0/);
+    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 1 open/);
   });
 
   test('P2 transient secret: a baseline that dies right after the secret listing leaves no secret value on disk', async () => {

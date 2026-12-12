@@ -21,6 +21,21 @@ codex:
       context: 1050000
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
+    - id: gpt-6.2-sol
+      price:
+        provider: openai
+        input: 2
+        output: 10
+        cacheRead: 0.1
+        cacheWrite: 2.5
+        source: https://models.dev/api.json
+        verified: '2026-12-12'
+      label: GPT-6.2 Sol
+      tier: balanced
+      context: 1050000
+      efforts: [low, medium, high, xhigh, max, ultra]
+      defaultEffort: medium
+      default: true
     - id: gpt-6.1-sol
       price:
         provider: openai
@@ -35,7 +50,6 @@ codex:
       context: 1050000
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
-      default: true
     - id: gpt-6-luna
       price:
         provider: openai
