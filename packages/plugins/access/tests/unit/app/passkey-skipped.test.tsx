@@ -4,7 +4,8 @@
  * ordinary machine (one whose health says nothing about a test instance) are unchanged, in the same app, beside a test one.
  */
 import { describe, expect, it } from 'bun:test';
-import { holdPasskeySkips, passkeysSkipped } from '../../../app/lib/passkey-skipped.ts';
+import { renderToString } from 'react-dom/server';
+import { holdPasskeySkips, passkeysSkipped, usePasskeysSkipped } from '../../../app/lib/passkey-skipped.ts';
 import { PasskeyNudge } from '../../../app/features/settings/passkey-nudge.tsx';
 import { PairedNext } from '../../../app/features/pairing/paired-next.tsx';
 import { PasskeyStep } from '../../../app/features/onboarding/passkey-step.tsx';
@@ -302,6 +303,27 @@ describe('the "no passkey yet" line', () => {
       expect(drawn.paths).toEqual([]);
     } finally {
       await drawn.screen.unmount();
+    }
+  });
+});
+
+describe('the hook on a server render', () => {
+  const Probe = () => <span>{usePasskeysSkipped('daemon-try') ? 'skipped' : 'asks'}</span>;
+  it('never reads the machine health there: a test machine still renders as one that asks', () => {
+    health(['daemon-try']);
+    expect(renderToString(<Probe />)).toContain('asks');
+  });
+});
+
+describe('the hook with no source held', () => {
+  it('draws as a machine that asks and subscribes to nothing', async () => {
+    holdPasskeySkips(undefined);
+    const Probe = () => <span data-probe>{usePasskeysSkipped('daemon-a') ? 'skipped' : 'asks'}</span>;
+    const screen = await mount(<Probe />);
+    try {
+      expect(screen.container.textContent).toBe('asks');
+    } finally {
+      await screen.unmount();
     }
   });
 });
