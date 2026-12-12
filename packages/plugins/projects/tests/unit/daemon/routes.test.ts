@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
+import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
 import { listRoute, registerRoute, removeRoute } from '../../../daemon/lib/routes.ts';
-import { fakeMachine, registryOver } from './support.ts';
+import { fakeMachine, registryOver, testJobs } from './support.ts';
 
 const callWith = (body: unknown, params: Record<string, string> = {}): CallContext =>
   ({
@@ -41,7 +41,7 @@ describe('POST /v1/projects', () => {
   test('registers the folder and answers its record', async () => {
     const { registry, said } = over();
     const registered = answer(
-      await registerRoute(registry)(callWith({ kind: 'existing-folder', path: '/work/alpha' })),
+      await registerRoute(registry, testJobs())(callWith({ kind: 'existing-folder', path: '/work/alpha' })),
     );
     expect(registered.status).toBe(200);
     expect(registered.json).toMatchObject({ name: 'alpha', path: '/work/alpha', source: 'existing-folder' });
@@ -50,7 +50,9 @@ describe('POST /v1/projects', () => {
 
   test('a sole relative-path failure is a request the daemon refuses: 422 with the registration code', async () => {
     const { registry, machine } = over();
-    const refusal = await failure(() => registerRoute(registry)(callWith({ kind: 'existing-folder', path: 'alpha' })));
+    const refusal = await failure(() =>
+      registerRoute(registry, testJobs())(callWith({ kind: 'existing-folder', path: 'alpha' })),
+    );
     expect(refusal).toMatchObject({
       status: 422,
       code: 'project_registration_failed',
@@ -61,7 +63,7 @@ describe('POST /v1/projects', () => {
 
   test('any other malformed body stays a 400, even with a relative path in it', async () => {
     const { registry } = over();
-    const route = registerRoute(registry);
+    const route = registerRoute(registry, testJobs());
     expect(await failure(() => route(callWith({ kind: 'nonsense' })))).toMatchObject({
       status: 400,
       code: 'invalid_request',
@@ -80,7 +82,7 @@ describe('POST /v1/projects', () => {
   test('a registration the daemon refuses (no such directory) is a 422 with its own sentence', async () => {
     const { registry, store } = over();
     const refusal = await failure(() =>
-      registerRoute(registry)(callWith({ kind: 'existing-folder', path: '/work/absent' })),
+      registerRoute(registry, testJobs())(callWith({ kind: 'existing-folder', path: '/work/absent' })),
     );
     expect(refusal).toMatchObject({
       status: 422,
@@ -88,6 +90,75 @@ describe('POST /v1/projects', () => {
       message: 'project path is not an existing directory',
     });
     expect(store.file.projects).toEqual([]);
+  });
+});
+
+describe('POST /v1/projects with kind clone', () => {
+  const CLONE = { kind: 'clone', url: 'https://github.com/o/nitroso.git', path: '/work/nitroso' };
+
+  test('answers 202 at once with the job in its first phase, and starts the registration in the background', async () => {
+    const { registry } = over(['/work']);
+    const jobs = testJobs();
+    const response = answer(await registerRoute(registry, jobs)(callWith(CLONE)));
+    expect(response.status).toBe(202);
+    expect(response.json).toMatchObject({ kind: 'clone', phase: 'connecting' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const id = (response.json as { id: string }).id;
+    expect(jobs.get(id)).toMatchObject({ phase: 'done', project: { path: '/work/nitroso', source: 'clone' } });
+  });
+  test('a full table of running jobs is a 429 in the table’s own words, and nothing is started', async () => {
+    const { registry, machine } = over(['/work']);
+    const jobs = testJobs();
+    for (let index = 0; index < MAX_PROJECT_JOBS; index++) jobs.startClone(() => new Promise<never>(() => undefined));
+    const refused = await failure(() => registerRoute(registry, jobs)(callWith(CLONE)));
+    expect(refused).toMatchObject({ status: 429, code: 'too_many_jobs' });
+    expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
+  });
+});
+
+describe('POST /v1/projects with kind clone, into a folder inside a project (B5-19 S2 + S3)', () => {
+  const INSIDE = { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' };
+
+  test('is refused BEFORE a job starts: the same 422 inside_project naming the project, no job, no clone, no second project', async () => {
+    const { registry, machine, store } = over(['/work', '/work/nitroso']);
+    const nitroso = await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
+    if (!nitroso.ok) throw new Error('setup');
+    const jobs = testJobs();
+
+    const refused = (await failure(() => registerRoute(registry, jobs)(callWith(INSIDE)))) as {
+      status: number;
+      code: string;
+      message: string;
+      extra?: unknown;
+    };
+
+    expect(refused).toMatchObject({
+      status: 422,
+      code: 'inside_project',
+      message: 'zinc is inside Nitroso, which is already a project.',
+    });
+    expect(refused.extra).toEqual({ project: { id: nitroso.value.id, name: 'Nitroso' } });
+    expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
+  });
+  test('a job that is already running when the project lands ends failed with the same refusal, and registers nothing', async () => {
+    const { registry, store } = over(['/work', '/work/nitroso']);
+    const jobs = testJobs();
+    // The clone's own check ran (and passed) before the project existed: only the job's registration can catch it.
+    const started = jobs.startClone(async report => {
+      await registry.register({ kind: 'existing-folder', path: '/work/nitroso', name: 'Nitroso' });
+      return await registry.register(
+        { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/nitroso/zinc' },
+        report,
+      );
+    });
+    if (!started.ok) throw new Error('setup');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(jobs.get(started.value.id)).toMatchObject({
+      phase: 'failed',
+      refusal: { code: 'inside_project', project: { name: 'Nitroso' } },
+    });
+    expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
   });
 });
 
