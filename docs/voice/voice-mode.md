@@ -259,7 +259,7 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   never a log line (the log carries counts), gone when the stream ends. Then the note is
   `[cut after: "<last 6 words heard>"]` (`cut after: nothing` when nothing was; a `…` marks a cut-short quote; a reply heard to its end makes
   no note). **Round 10: the note no longer repeats what was not heard** (the ferret has its own reply), only where the person's ears were — a typical
-  cut went from 217 to 41 characters (about 5× fewer tokens; pinned in `stream-said.test.ts`). It is **prefixed to the person's next `(voice)` message**
+  cut went from 210 to 42 characters, 43 words to 8 (about 5× fewer tokens; pinned in `stream-said.test.ts`). It is **prefixed to the person's next `(voice)` message**
   (`[cut after: …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
   (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
