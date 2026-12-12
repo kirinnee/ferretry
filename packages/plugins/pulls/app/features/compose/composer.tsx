@@ -1,5 +1,5 @@
-import { Button, ExternalLink } from '@ferretry/app/ui';
-import { TriangleAlert } from 'lucide-react';
+import { ActionButton, Button, ExternalLink } from '@ferretry/app/ui';
+import { Send, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { MAX_POST_BODY, SECRET_SHAPED_SENTENCE } from '../../../contract/index.ts';
 import { SafeProse } from '../pr-page/safe-prose.tsx';
@@ -144,6 +144,7 @@ export function Composer({
               Edit the text
             </Button>
             <Button
+              busy={busy}
               disabled={blocked !== undefined}
               onClick={() => void post(value, true)}
               size="sm"
@@ -178,9 +179,9 @@ export function Composer({
               </Button>
             )}
             {phase.check === 'unread' && (
-              <Button onClick={() => void check()} size="sm" type="button">
+              <ActionButton onAction={check} size="sm" type="button">
                 Read the thread again
-              </Button>
+              </ActionButton>
             )}
           </span>
         </div>
@@ -217,7 +218,15 @@ export function Composer({
             </>
           )}
         </span>
-        <Button disabled={!ready} onClick={() => void post(value)} size="sm" type="button" variant="primary">
+        <Button
+          busy={busy}
+          disabled={!ready}
+          icon={<Send aria-hidden="true" size={16} />}
+          onClick={() => void post(value)}
+          size="sm"
+          type="button"
+          variant="primary"
+        >
           {login === undefined || login === null ? (
             'Post'
           ) : (
