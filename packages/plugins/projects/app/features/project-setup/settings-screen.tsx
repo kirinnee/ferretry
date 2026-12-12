@@ -7,16 +7,22 @@
  * a name typed in one does not travel with the Save of another, and a failed save keeps the person's edit with the
  * daemon's sentence beside it.
  */
+import { useAppHook } from '@ferretry/app';
 import { Button, useLayoutMode } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProjectInfo, ProjectReposAnswer } from '../../../contract/index.ts';
+import {
+  isProjectsConnectAccount,
+  type ProjectInfo,
+  type ProjectReposAnswer,
+  PROJECTS_CONNECT_ACCOUNT_HOOK,
+} from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime } from '../../lib/settings-api.ts';
-import { ProjectAccountLinks } from '../create-project/account-links.tsx';
+import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
 import { NameSection } from './sections/name-section.tsx';
@@ -45,6 +51,8 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const [openId, setOpenId] = useState<string | null>(null);
   const store = projectsStoreFor(client);
   const refresh = useCallback(() => store.refresh().catch(() => undefined), [store]);
+  const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
+  const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const saved = useProjectSettings(client, project.id);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
   const panel = (id: SettingsSectionId, title: string, summary: string, body: ReactNode) => (
@@ -182,11 +190,12 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
             'github',
             SECTION_TITLES.github,
             githubSummary(project.accounts?.length),
-            <ProjectAccountLinks
+            <GithubPanel
               key={project.id}
               client={client}
               project={project}
-              edit={{ projectId: project.id, onSaved: () => void refresh() }}
+              connectAccount={connectAccount}
+              onLinked={() => void refresh()}
             />,
           )}
         </div>

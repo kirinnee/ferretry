@@ -95,6 +95,7 @@ const STATES: readonly {
         expect(await page.locator('[data-settings-name]').count(), 'folded: no body').toBe(0);
       } else {
         expect(await page.locator('[data-settings-name]').count()).toBe(1);
+        await page.waitForSelector('[data-github-owner="fake-org"]');
       }
     },
   },

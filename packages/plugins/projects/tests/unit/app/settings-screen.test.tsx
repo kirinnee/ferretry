@@ -299,4 +299,71 @@ describe('ProjectSettings (B5-19 S11)', () => {
     expect(went).toEqual([`/d/workstation/projects/${PROJECT.id}`]);
     await mounted.unmount();
   });
+
+  it('the GitHub section is the wizard’s own: Use these writes the owner map once and links the accounts once, and nothing else', async () => {
+    const calls: Call[] = [];
+    const withRepos = {
+      ...PROJECT,
+      repos: [
+        { path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' },
+        { path: 'b', remote: 'https://github.com/AtomiCloud/two', provider: 'github' },
+      ],
+    };
+    const { client } = daemon(
+      {
+        [LIST]: () => [withRepos],
+        'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+        'POST /v1/git-accounts/owner-map/proposals': {
+          id: 'proposal-0000000001',
+          status: 'done',
+          checks: [],
+          rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi' }],
+        },
+        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['gha_1'] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
+    expect(c.querySelector('[data-github-owner="AtomiCloud"]')?.textContent).toContain('@octocat');
+    // Nothing was written by looking.
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(0);
+    expect(sent(calls, PUT)).toHaveLength(0);
+    await press(byLabel(c, 'Use these github'));
+    await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['gha_1'] });
+    // One write of the owner map; the project's own settings file and the name were not touched.
+    expect(sent(calls, PUT).map(call => (call.body as { path: string }).path)).not.toContain(
+      `projects/${PROJECT.id}.yaml`,
+    );
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('a refused link shows the daemon’s sentence beside the button', async () => {
+    const withRepos = {
+      ...PROJECT,
+      repos: [{ path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' }],
+    };
+    const { client } = daemon({
+      [LIST]: () => [withRepos],
+      'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+      'POST /v1/git-accounts/owner-map/proposals': {
+        id: 'proposal-0000000001',
+        status: 'done',
+        checks: [],
+        rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 1, via: 'github.com' }],
+      },
+      'PUT /v1/projects/:id/accounts': refusal(403, 'Linking needs the passkey.'),
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
+    await press(byLabel(c, 'Use these github'));
+    await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
+    await mounted.unmount();
+  });
 });
