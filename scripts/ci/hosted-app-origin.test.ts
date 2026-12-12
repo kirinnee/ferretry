@@ -233,4 +233,63 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
       expect(run(directory, ['--default'], undefined, on).out).toBe('https://ferretry.pages.dev\n');
     });
   });
+
+  describe('the release-candidate switch (FY_RELEASE_TAG)', () => {
+    const pem = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const preview = 'https://ferretry-v5.pages.dev';
+    const rc = { FY_RELEASE_TAG: 'v5.0.0-rc.1' };
+
+    test('a vX.Y.Z-rc.N tag is the preview TEST build with no other switch set: origin, key and both defines', () => {
+      const directory = tree({ previewKey: pem });
+      expect(run(directory, [], undefined, rc).out).toBe(`${preview}\n`);
+      expect(run(directory, ['--try-instance'], undefined, rc).out).toBe('true\n');
+      expect(run(directory, ['--key-file'], undefined, rc).out).toBe(
+        `${directory}/packages/app/release-signing-key.preview.pub\n`,
+      );
+      const defines = run(directory, ['--defines'], undefined, rc).out.trimEnd().split('\n');
+      expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${preview}"`);
+      expect(defines).toContain('__FY_TRY_INSTANCE__=true');
+    });
+
+    test('naming the preview origin as well is the same build', () => {
+      const directory = tree({ previewKey: pem });
+      expect(run(directory, ['--try-instance'], preview, rc).out).toBe('true\n');
+    });
+
+    test('an rc tag with any other explicit origin is refused, never built for the wrong app', () => {
+      const directory = tree({ previewKey: pem, tryKey: pem });
+      for (const origin of ['https://ferretry.pages.dev', 'https://try-pr-3100.ferretry-try.pages.dev']) {
+        const result = run(directory, ['--defines'], origin, rc);
+        expect(result.status).toBe(1);
+        expect(result.out).toBe('');
+        expect(result.err).toContain('is a release candidate');
+      }
+    });
+
+    test('a production tag, a missing tag and every other spelling change nothing: the production app and no define', () => {
+      const directory = tree({ previewKey: pem });
+      for (const tag of [
+        undefined,
+        '',
+        'v4.296.2',
+        'v5.0.0',
+        'v5.0.0-rc',
+        'v5.0.0-rc.',
+        'v5.0.0-beta.1',
+        'v5.0.0-rc.1x',
+        'x5.0.0-rc.1',
+        'v5.0.0-rc.1\n',
+      ]) {
+        const extra: Record<string, string> = tag === undefined ? {} : { FY_RELEASE_TAG: tag };
+        expect(run(directory, [], undefined, extra).out).toBe('https://ferretry.pages.dev\n');
+        expect(run(directory, ['--defines'], undefined, extra).out).toBe('');
+        expect(run(directory, ['--try-instance'], undefined, extra).out).toBe('false\n');
+      }
+    });
+
+    test('--default ignores the tag like every other switch', () => {
+      const directory = tree({ previewKey: pem });
+      expect(run(directory, ['--default'], undefined, rc).out).toBe('https://ferretry.pages.dev\n');
+    });
+  });
 });
