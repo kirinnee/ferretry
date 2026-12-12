@@ -31,10 +31,13 @@ import { ENTRY_RENEW_MS, type StreamState } from '../../contract/index.ts';
 import {
   type EnqueueSend,
   enterVoice,
+  type HeardNote,
+  joinNote,
   newSessionKey,
   sendIdOf,
   sendSpoken,
   useEnqueueSend,
+  wordsOfCut,
 } from '../lib/voice-mode/phone-send.ts';
 import { type VoiceModeStore, useVoiceMode } from '../lib/voice-mode/voice-mode-store.ts';
 import { useScreenAwake } from '../lib/voice-mode/wake.ts';
@@ -107,14 +110,31 @@ export function PhoneSession({
   // The screen stays awake while voice mode is on (a phone on a desk).
   useScreenAwake();
 
+  // The person cut a reply off in the device's own voice: the ferret is told in front of their next words (the machine does the
+  // same on its engine). A second cut before that adds to the first; a send the outbox refuses gives the note back.
+  const cutNote = useRef<HeardNote | undefined>(undefined);
+  useEffect(
+    () =>
+      reader.onCut(cut => {
+        const words = wordsOfCut(cut);
+        cutNote.current = joinNote(cutNote.current, words.heard, words.notHeard);
+      }),
+    [reader],
+  );
+
   const deliver = useCallback(
     (spoken: string): void => {
       const text = spoken.trim();
       if (text === '') return;
       turnNumber.current += 1;
       const sendId = sendIdOf(sessionKey.current as string, turnNumber.current);
+      // Taken now, in the order the person spoke: a cut after this send belongs to the next one.
+      const carried = cutNote.current;
+      cutNote.current = undefined;
       sending.current = sending.current.then(async () => {
-        const result = await sendSpoken(enqueue, ferretId, text, sendId);
+        const result = await sendSpoken(enqueue, ferretId, text, sendId, carried?.text);
+        if (!result.ok && carried !== undefined)
+          cutNote.current = joinNote(carried, cutNote.current?.heard ?? [], cutNote.current?.notHeard ?? []);
         if (!alive.current) return;
         setNote(result.ok ? null : `Not sent: ${result.sentence}`);
       });

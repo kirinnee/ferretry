@@ -247,8 +247,17 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   (`[heard …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
   (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
-  heard and keeps the newer place. Declared gap: the phone's own voice (no machine stream) reports no position, so it tells the
-  ferret nothing; and a reply the person talked over softly enough that barge-in never fired is not noted either.
+  heard and keeps the newer place. **The phone's own voice tells it too (V4).** The machine made no sound to count, so the
+  device (`createSpeechSynthesisSpeaker`) follows its own reading: each piece that finished, and, inside the piece being said,
+  the word the engine last reported (`onboundary`; an engine that never reports one gives a **sentence-exact** cut: the sentence
+  in progress counts as not heard, so the ferret says it again). When the PERSON stops that reading (the tap, "stop": never a
+  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 13 and first 31 words, trimmed to fit one
+  frame (`speechCutOfWords`). On the machine's stream the hush frame carries that text form of the cut instead of samples and
+  `said.ts` builds the same note from it, sent exactly as above. On the phone's own engine (no stream) the app puts the same
+  note (`noteText`) in front of the person's next `(voice)` message itself, and a refused send gives it back. Declared gaps:
+  on the phone's own engine a cut with nothing spoken after it is not sent on its own (the next message carries it); a reply the
+  person talked over softly enough that barge-in never fired is not noted either; and a reading the phone voice says as live
+  lines (V1) reports its position when that slice adopts `speechCutOfWords`.
 - **Speaking while the ferret works (V4).** A `<voice>` line the ferret finishes mid-turn is handed to the machine's voice at
   once, behind the piece that is playing, and never waits for the turn to end (`useLiveVoiceLines` reads the closed lines of
   the rows; `createLiveLines` is the machine voice). Progress lines can arrive faster than they are spoken, so a waiting line is dropped only when it is **known to be progress**: the ferret used a

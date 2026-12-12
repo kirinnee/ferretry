@@ -313,6 +313,17 @@ describe('hush (barge-in) on the browser end', () => {
     expect(decodeLineFrame(last)).toEqual({ t: 'hush', cut: { id: 0, samples: 0 } });
   });
 
+  test("V4: interrupt with the words the device's own voice said sends them, not the machine player's position", () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    r.hearing({ id: 0, samples: 1_234 });
+    r.handle.interrupt({ heard: 'First sentence.', notHeard: 'Second one.' });
+    const last = r.sent.filter((frame): frame is string => typeof frame === 'string').at(-1) ?? '';
+    expect(decodeLineFrame(last)).toEqual({ t: 'hush', cut: { heard: 'First sentence.', notHeard: 'Second one.' } });
+    // The frame is the one fixed size every text frame has.
+    expect(last).toHaveLength(SPEAK_FRAME_BYTES);
+  });
+
   test('a stream that did not ask for the reply voice sends nothing for a hush', () => {
     const r = rig({ reply: false });
     r.listeners().onOpen?.();

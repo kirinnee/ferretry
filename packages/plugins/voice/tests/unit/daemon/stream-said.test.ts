@@ -12,7 +12,8 @@ import {
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
-import { createSaid, noteText, splitHeard } from '../../../daemon/lib/stream/said.ts';
+import { noteText } from '../../../contract/index.ts';
+import { createSaid, splitHeard } from '../../../daemon/lib/stream/said.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 
@@ -471,5 +472,60 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent).toEqual([
       { message: `${NOTE('"Current"', 'line keeps going.')} (voice) please check the build`, sendId: 'abc123:1' },
     ]);
+  });
+});
+
+describe("V4: the device's own voice says where it was, in words", () => {
+  test('a text cut becomes the same note, in front of the next (voice) message', async () => {
+    const r = await rig();
+    await r.talk(600);
+    r.hush({ heard: 'Checking the build now.', notHeard: 'It takes a while.' });
+    await r.say();
+    expect(r.sent).toEqual([
+      {
+        message: `${NOTE('"Checking the build now."', 'It takes a while.')} (voice) please check the build`,
+        sendId: 'abc123:1',
+      },
+    ]);
+    // The note is spent: the next message is plain.
+    await r.say();
+    expect(r.sent.at(-1)?.message).toBe('(voice) please check the build');
+  });
+
+  test('a text cut with nothing heard says "nothing"', async () => {
+    const r = await rig();
+    await r.talk(600);
+    r.hush({ heard: '', notHeard: 'Hold on.' });
+    await r.say();
+    expect(r.sent[0]?.message).toBe(`${NOTE('nothing', 'Hold on.')} (voice) please check the build`);
+  });
+
+  test('a text cut with every word heard is no cut-off: no note', async () => {
+    const r = await rig();
+    await r.talk(600);
+    r.hush({ heard: 'All done.', notHeard: '' });
+    await r.say();
+    expect(r.sent.map(each => each.message)).toEqual(['(voice) please check the build']);
+  });
+
+  test('with nobody speaking after it, the note goes to the ferret on its own', async () => {
+    const r = await rig();
+    await r.talk(600);
+    r.hush({ heard: 'Almost', notHeard: 'there now.' });
+    await r.talk(2_500);
+    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
+  });
+
+  test('a text cut after a text cut adds what was not heard and keeps the newer place', () => {
+    const said = createSaid();
+    expect(said.cut({ heard: 'One two', notHeard: 'three four.' })).toBe(true);
+    expect(said.cut({ heard: '', notHeard: 'Five six.' })).toBe(true);
+    expect(said.note()).toMatchObject({ n: 2, text: NOTE('"One two"', 'three four. Five six.') });
+  });
+
+  test('a quote mark in the words cannot break the note’s own quotes', () => {
+    const said = createSaid();
+    said.cut({ heard: 'say "hi"', notHeard: '"bye"' });
+    expect(said.note()?.text).toBe(NOTE(`"say 'hi'"`, "'bye'"));
   });
 });

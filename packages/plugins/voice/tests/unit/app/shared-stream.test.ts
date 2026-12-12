@@ -7,7 +7,7 @@ import type { SpeechLineEvent, VoiceStreamHandle } from '../../../app/lib/stream
 /** One stop, two owners: the panel hands the reading of a reply and the live lines the SAME stream view. */
 function panel() {
   let next = 0;
-  const calls = { hush: 0, interrupt: 0, speak: [] as string[] };
+  const calls = { hush: 0, interrupt: 0, speak: [] as string[], said: [] as unknown[] };
   const handle: Pick<VoiceStreamHandle, 'speak' | 'drop' | 'hush' | 'interrupt'> = {
     speak: text => {
       calls.speak.push(text);
@@ -19,8 +19,9 @@ function panel() {
     hush: () => {
       calls.hush += 1;
     },
-    interrupt: () => {
+    interrupt: said => {
       calls.interrupt += 1;
+      calls.said.push(said);
     },
   };
   const stream = shareStream(() => handle as VoiceStreamHandle);
@@ -75,6 +76,23 @@ describe('one shared stop for the reading and the live lines', () => {
     p.speaker.stop('automatic');
     expect(p.calls.hush).toBe(1);
     expect(outcomes).toEqual({ B: 'hushed' });
+  });
+
+  test("V4: the words the device's own voice said ride the person's stop to the real stream", () => {
+    let said: unknown;
+    const view = shareStream(
+      () =>
+        ({
+          speak: () => [],
+          drop: () => undefined,
+          hush: () => undefined,
+          interrupt: (words: unknown) => {
+            said = words;
+          },
+        }) as unknown as VoiceStreamHandle,
+    )();
+    view?.interrupt({ heard: 'One.', notHeard: 'Two.' });
+    expect(said).toEqual({ heard: 'One.', notHeard: 'Two.' });
   });
 
   test('a person stop is never swallowed by an earlier plain hush, and new sound can be hushed again', () => {

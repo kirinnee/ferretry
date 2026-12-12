@@ -33,9 +33,9 @@ export function shareStream(stream: () => SharedHandle | undefined): () => Share
           sounding = false;
           real.hush();
         },
-        interrupt: () => {
+        interrupt: said => {
           sounding = false;
-          real.interrupt();
+          real.interrupt(said);
         },
       };
     }

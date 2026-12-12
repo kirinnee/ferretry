@@ -566,7 +566,11 @@ function VoiceModeSession({
     );
     handle.current = opened;
     setStream(opened);
+    // The device's own voice made the sound, so only the device knows where the person cut it off: it says, in words, and the
+    // machine tells the ferret as it does for its own voice.
+    const unlistenCut = reader.onCut(cut => opened.interrupt(cut));
     return () => {
+      unlistenCut();
       disposed = true;
       handle.current = null;
       micRef.current = null;
