@@ -173,9 +173,14 @@ export function signFeed(
   const spki = publicKey.export({ type: 'spki', format: 'der' });
   const keyId = base64Url(createHash('sha256').update(spki).digest());
   // Every daemon trusts the compiled keys and nothing else: a feed signed by another key would be refused by all of them.
+  // With no key compiled in yet (the draft window before the key pull request merges) nothing can be checked, so the
+  // first publish goes ahead; the moment either slot is set, a stored key that is neither FEED_KEYS.current nor .next
+  // stops here, loudly, instead of shipping a feed no daemon accepts.
   const compiled = trusted.filter(slot => slot !== '');
   if (compiled.length > 0 && !compiled.includes(base64Url(spki)))
-    return refuse('the signing key is not one this build trusts (contract/rules.ts FEED_KEYS)');
+    return refuse(
+      'the stored signing key is neither FEED_KEYS.current nor FEED_KEYS.next (contract/rules.ts); no daemon would accept a feed signed with it. Refusing to sign: merge the key pull request that compiles this key in, or store the key that is compiled in.',
+    );
   const bytes = feedSignedBytes(feed);
   if (!bytes.ok) return refuse(`the feed has no single spelling to sign (${bytes.error})`);
   const signature = sign(null, Buffer.from(bytes.value), privateKey);

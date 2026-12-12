@@ -31,6 +31,8 @@ export function isAmbientRoot(root: string, home: string): boolean {
  * (`existing-folder`, the owner's own words for a folder already on disk). The repository is the main checkout, named by
  * git's common directory, so a ferret in a subfolder or a linked worktree registers the repository, not the place it stands.
  *
+ * A repository that sits inside a registered project's folder is not registered either: the ferret is working in that project.
+ *
  * Nothing already registered is touched: a repository that is known (by its folder or by its git directory) is left exactly
  * as it is, so a renamed project or one with accounts is never rewritten by a start. A repository whose common directory is
  * not the `.git` of a main checkout (bare, a submodule's) is not guessed at, and neither is one whose named root git does
@@ -49,6 +51,7 @@ export async function discoverProject(
   if (!(await folders.mayName(root))) return;
   if (!(await folders.isCheckout(root, common))) return;
   const known = await registry.list();
-  if (known.some(project => project.path === root || project.git?.commonDirectory === common)) return;
+  // A repository INSIDE a registered project stays in it (the project's repos step lists it); only one outside every project becomes its own.
+  if (known.some(project => isAtOrUnder(root, project.path) || project.git?.commonDirectory === common)) return;
   await registry.register({ kind: 'existing-folder', path: root });
 }
