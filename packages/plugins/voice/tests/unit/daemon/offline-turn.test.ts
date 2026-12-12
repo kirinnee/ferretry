@@ -132,6 +132,29 @@ describe('stitching a window onto the words so far', () => {
     );
   });
 
+  test('one matching word far into the window never cuts either side (round 2: a single last-word match at lead eight)', () => {
+    expect(
+      stitchWindow(
+        'We should restart the service tomorrow and check logs',
+        'Ask Alex whether the new build can ship tomorrow',
+      ),
+    ).toBe('We should restart the service tomorrow and check logs Ask Alex whether the new build can ship tomorrow');
+    // a two-word chance match behind a long lead is no seam either
+    expect(stitchWindow('we should restart the service tomorrow and check logs', 'a b c d e f g h i the service')).toBe(
+      'we should restart the service tomorrow and check logs a b c d e f g h i the service',
+    );
+  });
+
+  test('a repeated phrase that begins after more than eight new words is not said twice, and the lead re-hears earlier audio so the old words stay (round 2)', () => {
+    const before =
+      'We should move the configuration behind the proxy before restarting both services and checking incoming traffic';
+    const window =
+      'Let us ask Taylor to check if production can wait behind the proxy before restarting both services and checking incoming traffic tomorrow';
+    expect(stitchWindow(before, window)).toBe(
+      'We should move the configuration behind the proxy before restarting both services and checking incoming traffic tomorrow',
+    );
+  });
+
   test('a window that starts after everything heard is appended', () => {
     expect(stitchWindow('hello there', 'general kenobi')).toBe('hello there general kenobi');
   });

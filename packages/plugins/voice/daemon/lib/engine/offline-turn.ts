@@ -18,9 +18,13 @@ const NATIVE_WINDOW = seconds(8);
 const SLOW_DECODE_MS = 1000;
 /** The words of a window searched for in the words so far: how many are compared at the seam, and how many a seam must agree on. */
 const SEAM_WORDS = 4;
-/** How many words at the window's opening may be a revised wording of words already heard, before the words that agree. */
-const MAX_LEAD = 8;
-/** A seam behind more than one leading word is only believed when this many words agree (a short chance match must not cut the text). */
+/** How many words at the window's opening may be a revised or new wording before the words that repeat what was heard. */
+const MAX_LEAD = 14;
+/**
+ * A seam behind more than one leading word is only believed when this many words agree, however few words remain after it (a short
+ * chance match must never cut the text), and when the agreeing words reach the end of what was heard: a window runs on past that end,
+ * so a match left in the middle of the old words is a coincidence, not the overlap.
+ */
 const FAR_SEAM_WORDS = 3;
 
 /** Which engine decodes: native keeps live words the whole turn, WebAssembly only for a short one. */
@@ -64,10 +68,12 @@ export function stitchWindow(before: string, window: string): string {
         keys[at + run] === key(next[lead + run] ?? '')
       )
         run += 1;
-      // A seam needs two agreeing words (one when the window is a single word), three behind a longer lead; the longest wins, the
+      // A seam needs two agreeing words (one when the window is a single word); behind a longer lead it needs all of
+      // `FAR_SEAM_WORDS` and must end at the end of the old words (one may have been heard differently). The longest wins, the
       // earliest on a tie.
-      const needed = Math.min(lead <= 1 ? 2 : FAR_SEAM_WORDS, next.length - lead);
-      if (run >= needed && (best === undefined || run > best.run)) best = { at, lead, run };
+      const near = lead <= 1;
+      const ok = near ? run >= Math.min(2, next.length - lead) : run >= FAR_SEAM_WORDS && old.length - (at + run) <= 1;
+      if (run > 0 && ok && (best === undefined || run > best.run)) best = { at, lead, run };
     }
   if (best === undefined) return joinSlice(before, window);
   return [...old.slice(0, best.at), ...next.slice(best.lead)].join(' ');
