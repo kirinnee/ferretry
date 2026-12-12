@@ -7,6 +7,7 @@ import {
   KEPT_WORDS_MAX_BYTES,
   KeptFragmentSchema,
   KeptWordsSchema,
+  LINE_CAPTION_WORDS_MAX,
   LineCaptionSchema,
   LinkClassSchema,
   StreamCodecSchema,
@@ -298,6 +299,23 @@ describe('the pieces of a snapshot', () => {
     const five = { count: 5, lengths: [1, 1, 1, 1, 1] };
     expect(DownlinkPacketsSchema.safeParse(five).success).toBe(true);
     expect(DownlinkPacketsSchema.safeParse({ count: 6, lengths: [1, 1, 1, 1, 1, 1] }).success).toBe(false);
+  });
+
+  test('a caption carries word starts, and a list that is too long or not whole milliseconds reads as absent instead of failing the unit', () => {
+    const base = { id: 0, offset: 0, total: 9, text: 'one two three' };
+    expect(LineCaptionSchema.parse({ ...base, wordsMs: [0, 300, 600] }).wordsMs).toEqual([0, 300, 600]);
+    expect(LineCaptionSchema.parse(base).wordsMs).toBeUndefined();
+    const over = Array.from({ length: LINE_CAPTION_WORDS_MAX + 1 }, (_, at) => at * 100);
+    expect(LineCaptionSchema.parse({ ...base, wordsMs: over }).wordsMs).toBeUndefined();
+    expect(LineCaptionSchema.parse({ ...base, wordsMs: [0.5, -1] }).wordsMs).toBeUndefined();
+    const unit = encodeDownlinkUnit('clean', {
+      v: 2,
+      state: 'listening',
+      nonce: '0'.repeat(16),
+      turn: 0,
+      line: { ...base, wordsMs: [0, 300, 600] },
+    });
+    expect(decodeDownlinkUnit('clean', unit).snapshot.line?.wordsMs).toEqual([0, 300, 600]);
   });
 
   test('caption and kept words refuse what does not fit', () => {

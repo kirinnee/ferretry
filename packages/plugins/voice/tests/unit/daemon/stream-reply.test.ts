@@ -721,3 +721,40 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
     });
   });
 });
+
+describe('the voice stream: word timings in the line caption', () => {
+  test('the first unit of a line carries its caption with the start of each word, in milliseconds from the first sound of the line', async () => {
+    const r = await rig();
+    await r.run(400);
+    // 0.1 s of sound per character: 22 characters is 2.2 s, shared out by letters (+1 each): 6, 6, 3, 7 of 22.
+    r.speak(0, 'Hello there my friend.');
+    await r.run(3_000);
+    const captions = r.units().flatMap(unit => (unit.snapshot.line === undefined ? [] : [unit.snapshot.line]));
+    expect(captions).toHaveLength(1);
+    expect(captions[0]).toMatchObject({ id: 0, offset: 0, total: 22, text: 'Hello there my friend.' });
+    expect(captions[0]?.wordsMs).toEqual([0, 600, 1_200, 1_500]);
+    // It rode the unit that holds the first sound of the line, not a later one.
+    const first = r.units().find(unit => unit.snapshot.audio !== undefined);
+    expect(first?.snapshot.line?.id).toBe(0);
+  });
+
+  test('a line of two pieces sends a caption per piece, the second timed from the start of the line and placed after the first', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.speak(0, 'I found the bug, and it was a missing await in the loader.');
+    await r.run(8_000);
+    const captions = r.units().flatMap(unit => (unit.snapshot.line === undefined ? [] : [unit.snapshot.line]));
+    expect(captions.length).toBeGreaterThan(1);
+    expect(captions[0]?.offset).toBe(0);
+    const second = captions[1];
+    expect(second?.offset).toBe((captions[0]?.text.length ?? 0) + 1);
+    // The second piece starts where the sound of the first one ended.
+    expect(second?.wordsMs?.[0]).toBeGreaterThanOrEqual((captions[0]?.text.length ?? 0) * 100 - 100);
+  });
+
+  test('a stream with no reply voice sends no caption', async () => {
+    const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
+    await r.run(400);
+    expect(r.units().every(unit => unit.snapshot.line === undefined)).toBe(true);
+  });
+});
