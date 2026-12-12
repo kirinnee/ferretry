@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { SetupScanSchema, ToolInstallResultSchema } from '../../../../contract/index.ts';
 import type { RuntimesClient } from '../../../lib/client.ts';
+import { Spinner } from '@ferretry/app/ui';
 import { Button } from '../../../ui.ts';
 import { changeRefusalSentence } from '../shell/apply-change.ts';
 import { installSentence } from '../../import-wizard/use-import-wizard.ts';
@@ -85,7 +86,12 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
   return (
     <div role="status" className="kt-panel flex min-w-0 flex-col gap-2 p-panel" data-install-panel={harness}>
       <p className="m-0 text-row font-semibold text-fg">{`Install ${label}`}</p>
-      {step.kind === 'reading' ? <p className="m-0 text-cell text-muted">Checking what this takes…</p> : null}
+      {step.kind === 'reading' ? (
+        <p className="m-0 flex items-center gap-2 text-cell text-muted">
+          <Spinner />
+          Checking what this takes…
+        </p>
+      ) : null}
       {step.kind === 'plan' ? (
         <>
           <p className="m-0 text-cell text-muted">It will be installed with:</p>
@@ -98,7 +104,10 @@ export function InstallHarness({ client, harness, label, onInstalled, className 
         </>
       ) : null}
       {step.kind === 'installing' ? (
-        <p className="m-0 text-cell text-muted">Installing… this can take a few minutes.</p>
+        <p className="m-0 flex items-center gap-2 text-cell text-muted">
+          <Spinner />
+          Installing… this can take a few minutes.
+        </p>
       ) : null}
       {step.kind === 'by-hand' || step.kind === 'done' ? (
         <p className="m-0 whitespace-pre-wrap text-cell text-muted" data-install-note="">
