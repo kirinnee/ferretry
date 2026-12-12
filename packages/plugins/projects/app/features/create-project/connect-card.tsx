@@ -14,12 +14,16 @@ export interface ConnectCardProps extends ProjectsConnectAccountProps {
   readonly provided: ProjectsConnectAccount | undefined;
 }
 
-export function ConnectCard({ provided, connected, onConnected }: ConnectCardProps) {
+export function ConnectCard({ provided, connected, onConnected, expectedLogin }: ConnectCardProps) {
   if (provided === undefined)
     return (
       <p className="m-0 text-meta text-faint" data-connect-account="unavailable">
         Connecting a GitHub account is not available on this machine. Turn on the Git accounts plugin to connect one.
       </p>
     );
-  return createElement(provided.panel as ComponentType<ProjectsConnectAccountProps>, { connected, onConnected });
+  return createElement(provided.panel as ComponentType<ProjectsConnectAccountProps>, {
+    connected,
+    onConnected,
+    ...(expectedLogin === undefined ? {} : { expectedLogin }),
+  });
 }

@@ -142,7 +142,7 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-explorer-up]');
           await shot('explorer-up-button');
 
-          // The whole flow, a stepper: pick, name, accounts (two), keys, done. A sheet on a desktop, a page on a phone.
+          // The whole flow, a stepper: pick, name, repos, GitHub, defaults, done. A sheet on a desktop, a page on a phone.
           await open('stage=flow&view=list');
           await tab.waitForSelector('[data-explorer-state="ready"]');
           expect(await tab.locator('[data-create-sheet]').getAttribute('data-create-sheet')).toBe(
@@ -161,21 +161,16 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-repos="ready"]');
           await shot('flow-repos');
           await tab.getByRole('button', { name: 'Next' }).click();
-          await tab.waitForSelector('[data-create-step="accounts"]');
-          await tab.waitForSelector('[data-create-account="gha_202"]');
-          await tab.locator('[data-create-account="gha_101"] input').check();
-          await tab.locator('[data-create-account="gha_202"] input').check();
-          // Git accounts' connect card is theirs (mounted through the hook; here a stand-in for its idle button).
-          await tab.waitForSelector('[data-fake-connect-card]');
+          await tab.waitForSelector('[data-create-step="github"]');
+          // Git accounts' proposal: AtomiCloud → the account its nickname signs in as, in one press.
+          await tab.waitForSelector('[data-github-owner="AtomiCloud"]');
           await tab.waitForTimeout(300);
-          await shot('flow-accounts');
-          await tab.getByRole('button', { name: 'Link these accounts' }).click();
-          await tab.waitForSelector('[data-create-step="keys"]');
-          await shot('flow-keys-offer');
-          await tab.getByRole('button', { name: 'Set up push and signing' }).click();
-          await tab.waitForSelector('[data-create-key-account] [role="status"]');
-          await shot('flow-keys-done');
-          await tab.getByRole('button', { name: 'Continue' }).click();
+          expect(await tab.innerText('[data-github-owner="AtomiCloud"]')).toContain('AtomiCloud → @sam-at-work');
+          await shot('flow-github');
+          await tab.getByRole('button', { name: 'Use these' }).click();
+          await tab.waitForSelector('[data-github-linked]');
+          await shot('flow-github-linked');
+          await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="defaults"]');
           await shot('flow-defaults');
           await tab.getByRole('button', { name: 'Next' }).click();
@@ -205,6 +200,27 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-create-clone="receiving"]');
           expect(await tab.innerText('[data-create-clone]')).toContain('Receiving objects 45%');
           await shot('clone-progress');
+
+          // Every state a line can be in, at once; the host still being asked; and a project with no GitHub repos.
+          await open('stage=github-mixed');
+          await tab.waitForSelector('[data-github-chip="connect"]');
+          expect(await tab.locator('[data-github-owner]').count()).toBe(4);
+          expect(await tab.locator('[data-github-chip="ready"]').count()).toBe(1);
+          expect(await tab.locator('[data-github-chip="needs-key"]').count()).toBe(1);
+          expect(await tab.locator('[data-github-chip="pick"]').count()).toBe(1);
+          await shot('github-mixed');
+          await tab.getByRole('button', { name: 'Set up push and signing' }).click();
+          await tab.waitForSelector('[data-github-chip="needs-key"] [role="status"]');
+          await shot('github-key-added');
+          await open('stage=github-checking');
+          await tab.waitForSelector('[data-step-wait]');
+          await tab.waitForTimeout(700);
+          expect(await tab.innerText('[data-step-wait]')).toContain('Checking who your SSH keys sign in as');
+          expect(await tab.innerText('[data-step-wait]')).toContain('github-atomi signs in as @sam-at-work');
+          await shot('github-checking');
+          await open('stage=github-none');
+          await tab.waitForSelector('[data-github="none"]');
+          await shot('github-none');
 
           // A link to an account that no longer exists.
           await open('stage=links');
