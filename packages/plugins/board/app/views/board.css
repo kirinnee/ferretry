@@ -602,57 +602,6 @@
   align-self: flex-start;
 }
 
-/* ---- Reason box ----------------------------------------------------------------------------------- */
-.fy-board-reason {
-  display: flex;
-  width: min(30rem, 100%);
-  flex-direction: column;
-  gap: var(--gap-sm);
-  padding: var(--gap-md);
-  border: var(--stroke) solid var(--border-soft);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-.fy-board-reason__heading {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.fy-board-reason__error {
-  margin: 0;
-  color: var(--err);
-  font-size: var(--text-xs);
-}
-
-/* ---- Send back: "Not good" with the chat's composer ------------------------------------------------------ */
-/* THE ONE WIDTH RULE of every Not good box: it fills the column its host gives it — the Inbox card's own width, the
-   modal's measure — and never carries a width of its own. A host that wants a narrower column says so in
-   `--fy-send-back-max`; the box does not. */
-.fy-board-sendback {
-  width: 100%;
-  max-width: var(--fy-send-back-max, none);
-  box-sizing: border-box;
-}
-.fy-board-sendback__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-}
-.fy-board-sendback__head > .fy-board-reason__heading {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow-wrap: anywhere;
-}
-.fy-board-sendback__cancel {
-  flex: none;
-}
-.fy-board-sendback__note {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
 /* ---- Phone: lanes stack, targets stay thumb-sized ------------------------------------------------- */
 @media (max-width: 720px) {
   .fy-board {
