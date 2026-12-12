@@ -16,7 +16,7 @@ import {
   type ReplyPlayer,
   VOICE_STREAM_ROUTE,
 } from '../../../app/lib/stream/voice-stream.ts';
-import { BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
+import { BARGE_IN_MS, ECHO_CHECK_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
@@ -48,6 +48,9 @@ function rig() {
   let listeners!: PluginSocketListeners;
   let onUnit: ((unit: MicUnit) => void) | undefined;
   let micMuted = false;
+  /** The microphone's local-only mode (V3), as the real one makes it: silence upstream, the real unit kept for a release. */
+  let localOnly = false;
+  let kept: MicUnit[] = [];
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
   const player = { stops: 0, closed: 0 };
@@ -79,16 +82,32 @@ function rig() {
     // The real microphone makes the silence of a mute itself: so does this one.
     setMuted: muted => {
       micMuted = muted;
+      kept = [];
+    },
+    setLocalOnly: on => {
+      localOnly = on;
+      if (!on) kept = [];
+    },
+    release: () => {
+      const burst = kept;
+      kept = [];
+      localOnly = false;
+      for (const each of burst) onUnit?.(each);
     },
     stop: () => undefined,
   };
   const deviceSaid: SpeakRequest[] = [];
   let deviceStops = 0;
+  /** A reading begins with a stop of whatever was speaking: stops are counted from the last time the device was told to speak. */
+  let stopsAtSpeak = 0;
   const device: SpeakerPort = {
     supported: true,
     voices: () => [{ id: 'd', name: 'Device', lang: 'en-US', local: true, isDefault: true }],
     unlock: () => undefined,
-    speak: request => void deviceSaid.push(request),
+    speak: request => {
+      deviceSaid.push(request);
+      stopsAtSpeak = deviceStops;
+    },
     stop: () => {
       deviceStops += 1;
     },
@@ -105,9 +124,14 @@ function rig() {
     mic,
     fakePlayer,
     deviceSaid,
-    deviceStops: () => deviceStops,
+    deviceStops: () => deviceStops - stopsAtSpeak,
     listeners: () => listeners,
-    pcm: (pcm: Int16Array) => onUnit?.(unitOf(pcm, micMuted)),
+    pcm: (pcm: Int16Array) => {
+      if (!localOnly || micMuted) return onUnit?.(unitOf(pcm, micMuted));
+      kept.push(unitOf(pcm, false));
+      if (kept.length > 15) kept.shift();
+      onUnit?.({ ...unitOf(pcm, true), local: pcm });
+    },
     uplinks: () =>
       sent
         .filter((frame): frame is Uint8Array => typeof frame !== 'string')
@@ -230,7 +254,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     ).toBe(true);
   });
 
-  test('a machine without the reply voice: the device voice reads the same words, and the microphone is muted under it', async () => {
+  test('a machine without the reply voice: the device voice reads the same words, the page listens and zeros go upstream', async () => {
     const r = rig();
     await begin(r, 'absent');
     await interact(() => r.controller.read('k', REPLY));
@@ -238,16 +262,16 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.deviceSaid[0]?.segments).toEqual(['Let me check.']);
     expect(r.lineFrames()).toEqual([]);
     expect(said(r).voice).toBe('device');
+    const before = r.uplinks().length;
+    // Loud room under the phone's voice, but far less than the 2 s echo check: nothing fires and every unit sent is silence.
     await talk(r, SPEECH, 20);
-    // Zero samples on the wire, and the device's reading is not talked over.
-    expect(
-      r
-        .uplinks()
-        .slice(-10)
-        .every(entry => isSilence(entry.packet)),
-    ).toBe(true);
+    const sent = r.uplinks().slice(before);
+    expect(sent).toHaveLength(20);
+    expect(sent.every(entry => isSilence(entry.packet))).toBe(true);
     expect(r.controller.getState().status).toBe('reading');
-    expect(said(r).sentence).toContain('microphone is off');
+    // The waveform keeps moving: it draws what the page hears, not the zeros that were sent.
+    expect(r.store.level('ferret-1')).toBeGreaterThan(0.05);
+    expect(said(r).sentence).toContain('Mute reply voice');
   });
 
   test('ending voice mode stops a reply that is being spoken and gives the device voice back', async () => {
@@ -259,5 +283,116 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.player.closed).toBe(1);
     await interact(() => r.controller.read('k2', REPLY));
     expect(r.deviceSaid).toHaveLength(1);
+  });
+});
+
+/** The phone's own voice is reading a reply, and the echo check has listened to a quiet 2 s of it. */
+async function phoneReading(r: ReturnType<typeof rig>, checkedWith: Int16Array = QUIET): Promise<void> {
+  await begin(r, 'absent');
+  await interact(() => r.controller.read('k', REPLY));
+  await talk(r, checkedWith, ECHO_CHECK_MS / UNIT_MS);
+}
+
+describe("talking over the phone's own voice (V3)", () => {
+  test('before the detector fires ZERO samples go upstream, and a quiet echo never fires', async () => {
+    const r = rig();
+    await phoneReading(r);
+    const before = r.uplinks().length;
+    await talk(r, QUIET, 100);
+    const sent = r.uplinks().slice(before);
+    expect(sent).toHaveLength(100);
+    expect(sent.every(entry => isSilence(entry.packet))).toBe(true);
+    expect(r.controller.getState().status).toBe('reading');
+    expect(r.deviceStops()).toBe(0);
+  });
+
+  test('300 ms of speech cancels the voice in the firing unit, then the kept 600 ms goes up in order, then live audio', async () => {
+    const r = rig();
+    await phoneReading(r);
+    const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    const before = r.uplinks().length;
+    await talk(r, SPEECH, needed - 1);
+    expect(r.deviceStops()).toBe(0);
+    expect(r.controller.getState().status).toBe('reading');
+    // The unit that completes 300 ms: the voice is cancelled right there.
+    await talk(r, SPEECH, 1);
+    expect(r.deviceStops()).toBeGreaterThan(0);
+    expect(r.controller.getState().status).toBe('stopped');
+    // Live audio after the fire follows the kept sound.
+    await talk(
+      r,
+      Int16Array.from(SPEECH, () => 5_000),
+      2,
+    );
+    const sent = r.uplinks().slice(before);
+    // needed units went up as zeros while the detector listened; then the 15 kept units, in order; then 2 live units.
+    const zeros = sent.slice(0, needed);
+    const burst = sent.slice(needed, needed + 15);
+    const live = sent.slice(needed + 15);
+    expect(zeros.every(entry => isSilence(entry.packet))).toBe(true);
+    expect(burst).toHaveLength(15);
+    expect(burst.every(entry => !isSilence(entry.packet))).toBe(true);
+    expect(live).toHaveLength(2);
+    expect(live.every(entry => !isSilence(entry.packet))).toBe(true);
+    expect(said(r).sentence).toContain('Stopped');
+  });
+
+  test('an echo check that fails leaves barge-in off for the session, and Mute reply voice then stops the reading at once', async () => {
+    const r = rig();
+    await begin(r, 'absent');
+    await interact(() => r.controller.read('k', REPLY));
+    // The phone hears itself: loud speech in the first 2 s fails the check (and nothing is cut by it).
+    await talk(r, SPEECH, Math.ceil(BARGE_IN_MS / UNIT_MS));
+    expect(r.deviceStops()).toBe(0);
+    expect(r.controller.getState().status).toBe('reading');
+    await talk(r, SPEECH, 100);
+    expect(r.deviceStops()).toBe(0);
+    expect(r.controller.getState().status).toBe('reading');
+    expect(
+      r
+        .uplinks()
+        .slice(-100)
+        .every(entry => isSilence(entry.packet)),
+    ).toBe(true);
+    expect(said(r).sentence).toContain('Mute reply voice');
+    // The fallback: one tap stops the reading now, and what the microphone heard is still not sent.
+    await interact(() => r.store.setReplyMuted('ferret-1', true));
+    expect(r.deviceStops()).toBeGreaterThan(0);
+    expect(r.controller.getState().status).not.toBe('reading');
+    expect(
+      r
+        .uplinks()
+        .slice(-100)
+        .every(entry => isSilence(entry.packet)),
+    ).toBe(true);
+  });
+
+  test('the echo check logs counts only', async () => {
+    const lines: unknown[][] = [];
+    const original = console.info;
+    console.info = (...args: unknown[]) => void lines.push(args);
+    try {
+      const r = rig();
+      await phoneReading(r);
+      const line = lines.find(args => args[0] === '[voice-mode] echo check');
+      expect(line).toEqual(['[voice-mode] echo check', 'passed', { units: ECHO_CHECK_MS / UNIT_MS, loudUnits: 0 }]);
+    } finally {
+      console.info = original;
+    }
+  });
+
+  test("Mute mic still means zero samples and no barge-in under the phone's voice", async () => {
+    const r = rig();
+    await phoneReading(r);
+    await interact(() => r.store.setMuted('ferret-1', true));
+    await talk(r, SPEECH, 30);
+    expect(r.deviceStops()).toBe(0);
+    expect(r.controller.getState().status).toBe('reading');
+    expect(
+      r
+        .uplinks()
+        .slice(-30)
+        .every(entry => isSilence(entry.packet)),
+    ).toBe(true);
   });
 });

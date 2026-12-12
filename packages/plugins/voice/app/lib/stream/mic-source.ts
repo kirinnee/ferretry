@@ -1,6 +1,6 @@
-import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
-import type { MicSource, MicState } from './voice-stream.ts';
+import type { MicSource, MicState, MicUnit } from './voice-stream.ts';
 
 /** Opens the Opus encoder of a class: WebCodecs or the worker (`opus-encoder.ts`); a suite gives its own. */
 export type OpenEncoder = (linkClass: LinkClass) => Promise<PacketEncoder>;
@@ -18,6 +18,9 @@ export interface MicEnvironment {
   /** Runs `run` every `ms` until the returned call is made. */
   repeat(run: () => void, ms: number): () => void;
 }
+
+/** How much real sound is kept while the microphone is LOCAL ONLY, to be sent in order the moment barge-in fires (600 ms). */
+const PRE_ROLL_UNITS = 600 / UNIT_MS;
 
 /** A hidden page whose microphone has delivered no samples for this long is paused (V-11). */
 const STALL_MS = 1_500;
@@ -95,6 +98,18 @@ export function browserMic(
   let muted = false;
   /** The first block after Unmute may hold audio captured while muted (a block is up to 128 ms old), so it is sent as zeros. */
   let straddles = false;
+  /**
+   * LOCAL ONLY (V3): the phone's own voice is speaking, so what the microphone hears may be that voice. Real samples go to the
+   * page's own detector (`MicUnit.local`); what goes upstream is silence, and the last {@link PRE_ROLL_UNITS} real units are
+   * kept here (encoded, in memory only) for `release` to send in order before live audio.
+   */
+  let localOnly = false;
+  /** A `release` is queued: a `setLocalOnly` meanwhile waits for it, so the kept units are never dropped by it. */
+  let releasing = false;
+  let afterRelease = false;
+  let kept: MicUnit[] = [];
+  /** Queues the release behind every unit already being encoded; set by `start`. */
+  let queueRelease: () => void = ignore;
   /** Pending samples and resampler state belong to one side of a mute edge: neither crosses it. */
   const reset = (): void => {
     queue = new Float32Array(0);
@@ -171,9 +186,26 @@ export function browserMic(
   };
   return {
     resume: reopen,
+    setLocalOnly(next) {
+      if (releasing) afterRelease = next;
+      else {
+        localOnly = next;
+        // Leaving local-only without a release (the voice ended on its own): what was kept is never sent.
+        if (!next) kept = [];
+      }
+    },
+    release() {
+      // Nothing is kept unless the microphone is local only, and one release at a time.
+      if (releasing || !localOnly) return;
+      releasing = true;
+      afterRelease = false;
+      queueRelease();
+    },
     setMuted(next) {
       if (next === muted) return;
       muted = next;
+      // Nothing captured before a mute leaves the device, the kept units included.
+      kept = [];
       straddles = !next;
       reset();
     },
@@ -217,11 +249,29 @@ export function browserMic(
             const packet = mutedAtCapture ? silence : await opened.encode(samples);
             if (wanted !== generation) return;
             if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence });
-            else onUnit({ samples, packet });
+            else if (localOnly) {
+              // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
+              if (!mutedAtCapture) {
+                kept.push({ samples, packet });
+                if (kept.length > PRE_ROLL_UNITS) kept.shift();
+              }
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples });
+            } else onUnit({ samples, packet });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
           });
+      };
+      queueRelease = () => {
+        encoding = encoding.then(() => {
+          const burst = kept;
+          kept = [];
+          localOnly = afterRelease;
+          releasing = false;
+          if (wanted !== generation || muted) return;
+          // The kept sound goes first, in the order it was heard; live audio follows it.
+          for (const unit of burst) onUnit(unit);
+        });
       };
       stream = granted;
       context = environment.createContext(STREAM_SAMPLE_RATE);
@@ -269,6 +319,9 @@ export function browserMic(
     },
     stop() {
       generation += 1;
+      kept = [];
+      localOnly = false;
+      releasing = false;
       for (const off of unwatch) off();
       unwatch = [];
       paused = false;

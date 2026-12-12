@@ -38,6 +38,8 @@ export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 export interface MicUnit {
   readonly samples: Int16Array;
   readonly packet: Uint8Array;
+  /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
+  readonly local?: Int16Array;
 }
 
 /**
@@ -66,6 +68,13 @@ export interface MicSource {
    * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
    */
   setMuted(muted: boolean): void;
+  /**
+   * LOCAL ONLY (V3, under the phone's own voice): units still come every 40 ms with the real sound in `local`, but what is sent is
+   * silence, and the last 600 ms of real units are kept. Leaving it without `release` drops what was kept.
+   */
+  setLocalOnly?(on: boolean): void;
+  /** Ends local-only and sends the kept real units in order, then live audio (barge-in fired). Nothing is sent unless it is called. */
+  release?(): void;
   stop(): void;
 }
 
@@ -130,9 +139,10 @@ export interface VoiceStreamOptions {
   readonly now?: () => number;
   /**
    * Told every unit of the microphone as it is SENT (silence while muted), so barge-in hears exactly what the machine hears
-   * and nothing a muted person said. It must not keep the samples: they are the same buffer the microphone made.
+   * and nothing a muted person said. `local` is the real sound under the phone's own voice, where `samples` is silence (it is
+   * never sent). It must not keep either: they are the same buffer the microphone made.
    */
-  readonly onMicUnit?: (samples: Int16Array) => void;
+  readonly onMicUnit?: (samples: Int16Array, local?: Int16Array) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -188,6 +198,10 @@ export interface VoiceStreamHandle {
   /** Leaves on purpose: tells the machine, then closes. */
   stop(): void;
   setMuted(muted: boolean): void;
+  /** Under the phone's own voice: the microphone is heard by this page only, zeros go upstream (see {@link MicSource.setLocalOnly}). */
+  setLocalOnly(on: boolean): void;
+  /** Barge-in fired: the kept 600 ms of real sound goes upstream in order, then live audio. */
+  release(): void;
 }
 
 type SocketClient = Pick<PluginClient, 'socket'>;
@@ -318,7 +332,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples);
+              options.onMicUnit?.(unit.samples, unit.local);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },
@@ -426,6 +440,8 @@ export function openVoiceStream(
       control = next ? 'muted' : 'unmuted';
       mic.setMuted(next);
     },
+    setLocalOnly: on => mic.setLocalOnly?.(on),
+    release: () => mic.release?.(),
   };
   return handle;
 }
