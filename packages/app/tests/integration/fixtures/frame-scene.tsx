@@ -131,7 +131,42 @@ const FERRETS = [
   ['Ledger rewrite', 'piper'],
 ];
 
+// `?list=projects`: the list as a real machine's looks to a person: several projects, each with ferrets, some active and some
+// ended (the drawer-list scene, `phone-drawer-list.visual.test.ts`). The REAL list is Ferrets' and is held by its own suites.
+const PROJECT_FERRETS = [
+  ['zoe-1', 'Fixture running', 'ferretry', 'working'],
+  ['kai-1', 'Release train', 'ferretry', 'idle'],
+  ['hadi-1', 'Docs sweep', 'notes', 'idle'],
+  ['piper-1', 'Ledger rewrite', 'ledger', 'working'],
+  ['ora-1', 'Old migration', 'ledger', 'stopped'],
+  ['juno-1', 'Spike on search', 'search', 'stopped'],
+] as const;
+
+function ProjectFerretListScreen(): ReactNode {
+  const projects = [...new Set(PROJECT_FERRETS.map(([, , project]) => project))];
+  return (
+    <div className="fy-sbar__ferrets" data-ferret-list="">
+      {projects.map(project => (
+        <section aria-label={project} key={project} style={{ padding: '4px 0 8px' }}>
+          <h2 className="fy-sbar__project" style={{ margin: 0, fontSize: 12, opacity: 0.7 }}>
+            <span>{project}</span>
+          </h2>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {PROJECT_FERRETS.filter(([, , of]) => of === project).map(([id, title, , state]) => (
+              <li data-sbar-session={id} key={id} style={{ padding: '8px 0', opacity: state === 'stopped' ? 0.6 : 1 }}>
+                <a href={`/d/ws/ferrets/${id}`}>{title}</a>
+                <div style={{ opacity: 0.6, fontSize: 12 }}>{state}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function FerretListScreen(): ReactNode {
+  if (params.get('list') === 'projects') return <ProjectFerretListScreen />;
   return (
     <div className="fy-sbar__ferrets" data-ferret-list="">
       {/* Ferrets' own header row (`ferret-list.tsx`): the Mine / All / Agents segments with their counts, the ⋯ options button beside them. */}
