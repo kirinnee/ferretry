@@ -145,6 +145,12 @@ export interface DaemonClientOptions {
    */
   readonly passkey?: { readonly daemon: PairedDaemon; readonly handler: PasskeyHandler };
   /**
+   * The identity (the fingerprint the pairing pinned) of the daemon this client reaches. What the health answer said about
+   * its test-instance kind is kept ONLY for that identity: {@link DaemonClient.testInstanceFor} says nothing for another,
+   * so a different daemon never inherits a machine's warning. Absent, the client claims no identity and answers for any.
+   */
+  readonly identity?: string;
+  /**
    * The plugin list this device remembered from the last LIVE read of this machine (`shell/shape-memory.ts`). It is only
    * what to DRAW until the live read answers: no route, tool, subscription or socket is admitted on it, and the live
    * answer replaces it whatever it says. Absent (or unusable by this build), the client starts unread as it always did.
@@ -294,6 +300,7 @@ export class DaemonClient {
   #daemonBuild: number | undefined;
   #daemonTryInstance: number | undefined;
   #daemonTestInstance: TestInstanceKind | undefined;
+  readonly #identity: string | undefined;
   /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
   #readCount = 0;
   #ready: Promise<void>;
@@ -348,6 +355,7 @@ export class DaemonClient {
   constructor(options: DaemonClientOptions) {
     this.#backoff = new StepUpBackoff(options.now);
     this.#personActing = options.personActing ?? browserActivation;
+    this.#identity = options.identity;
     this.#transport = options.transport;
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
@@ -495,6 +503,16 @@ export class DaemonClient {
   /** Which kind of TEST instance the daemon says it is (`GET /v1/health`); `undefined` for every other daemon. */
   get daemonTestInstance(): TestInstanceKind | undefined {
     return this.#daemonTestInstance;
+  }
+
+  /** The test-instance kind this client learned for the daemon with this identity; nothing for any other identity. */
+  testInstanceFor(identity: string): TestInstanceKind | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTestInstance : undefined;
+  }
+
+  /** The pull request this client learned for the daemon with this identity; nothing for any other identity. */
+  tryInstanceFor(identity: string): number | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTryInstance : undefined;
   }
 
   standing(id: string): Standing {

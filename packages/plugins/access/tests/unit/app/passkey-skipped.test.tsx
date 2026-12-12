@@ -70,10 +70,22 @@ describe('the per-machine fact', () => {
 
 describe('two machines in one app, each its own', () => {
   const unlock = { status: 401, body: { error: 'x', code: 'unlock_required' } };
-  it('the test machine raises no unlock prompt and the real one does', () => {
+  const stepUp = { status: 403, body: { error: 'x', code: 'grant_step_up_required' } };
+  it('a challenge the daemon actually sends raises the prompt, for a machine read as a test one and a real one alike', () => {
     health(['daemon-try']);
-    expect(passkeyNeed(unlock, 'daemon-try')).toBeUndefined();
-    expect(passkeyNeed(unlock, 'daemon-real')).toEqual({ kind: 'unlock' });
+    expect(passkeysSkipped('daemon-try')).toBe(true);
+    expect(passkeyNeed(unlock)).toEqual({ kind: 'unlock' });
+    expect(passkeyNeed(stepUp)).toEqual({ kind: 'step-up' });
+  });
+
+  it('a machine still READ as a test one (its health failed to refresh) but now answers unlock_required still raises the prompt', () => {
+    // The reviewer's repro: the retained warning stays through the health hiccup, yet the real challenge is not suppressed.
+    health(['daemon-preview']);
+    expect(passkeysSkipped('daemon-preview')).toBe(true);
+    expect(passkeyNeed({ status: 401, body: { error: 'Unlock first.', code: 'unlock_required' } })).toEqual({
+      kind: 'unlock',
+    });
+    expect(passkeyNeed({ status: 403, body: { code: 'grant_step_up_required' } })).toEqual({ kind: 'step-up' });
   });
 
   it('a machine that says it is a test instance AFTER the page drew changes what the page shows', async () => {
@@ -162,19 +174,16 @@ describe('two machines in one app, each its own', () => {
   });
 });
 
-describe('a refusal raises no prompt in a test build', () => {
+describe('a refusal the daemon sends always raises the prompt, in a test build too', () => {
   const unlock = { status: 401, body: { error: 'x', code: 'unlock_required' } };
   const stepUp = {
     status: 403,
     body: { error: 'x', code: 'grant_step_up_required', demand: { capability: 'fleet', axis: 'configure' } },
   };
-  it('ordinary build: both refusals are a passkey need (unchanged)', () => {
-    expect(passkeyNeed(unlock, undefined, false)).toEqual({ kind: 'unlock' });
-    expect(passkeyNeed(stepUp, undefined, false)?.kind).toBe('step-up');
-  });
-  it('test build: neither is, so the person reads the refusal instead of a ceremony', () => {
-    expect(passkeyNeed(unlock, undefined, true)).toBeUndefined();
-    expect(passkeyNeed(stepUp, undefined, true)).toBeUndefined();
+  it('both refusals are a passkey need whatever the app believes about the machine', () => {
+    health(['daemon-try']);
+    expect(passkeyNeed(unlock)).toEqual({ kind: 'unlock' });
+    expect(passkeyNeed(stepUp)?.kind).toBe('step-up');
   });
 });
 

@@ -446,4 +446,19 @@ describe('a daemon that says it is a try build', () => {
     expect(client.daemonTestInstance).toBeUndefined();
     expect(client.daemonTryInstance).toBeUndefined();
   });
+
+  test('what a machine said about itself is kept for its own identity only, so a different daemon never inherits it', async () => {
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health')
+        return json({ protocol: 1, version: '5.0.0', tryInstance: 3100, testInstance: 'try' });
+      return json({ error: 'No such thing.', code: 'not_found' }, 404);
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled, identity: 'fingerprint-a' });
+    await client.start();
+    expect(client.testInstanceFor('fingerprint-a')).toBe('try');
+    expect(client.tryInstanceFor('fingerprint-a')).toBe(3100);
+    expect(client.testInstanceFor('fingerprint-b')).toBeUndefined();
+    expect(client.tryInstanceFor('fingerprint-b')).toBeUndefined();
+  });
 });

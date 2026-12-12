@@ -1091,7 +1091,11 @@ build sets the switch (`scripts/validate/try-instance.sh` fails if one does). A 
 to Access as `skipsPasskey(daemon)`. The app's passkey prompt, its "Add a passkey / Not now" screen after pairing, the onboarding Passkey step, the
 "no passkey yet" line and the red banner are all quiet or drawn for THAT machine alone, so a real daemon beside a test one in the same app still
 gets its unlock prompt on `401 unlock_required`, its step-up prompt and its passkey enrolment. Until a machine's health is read it counts as
-**not** a test instance, so an unread machine asks as a real one does. **This waives nothing**: a daemon that claims to be a test instance can only
+**not** a test instance, so an unread machine asks as a real one does.
+**A challenge the daemon actually sends always raises the prompt** (`401 unlock_required`, `403 step_up_required`), whatever the app has kept
+about the machine: the test reading only hides what the app OFFERS on its own (the onboarding step, the nudge, the pair offer) and shows the
+banner. The kept reading is also scoped to the identity (the pinned fingerprint) it was learned for, so a different daemon never inherits it,
+and a failed health read keeps it only until a valid answer replaces it. **This waives nothing**: a daemon that claims to be a test instance can only
 stop THIS app from asking ITS OWN passkey, and the daemon alone enforces its own gate, so a lying daemon already controlled what it
 waived.
 

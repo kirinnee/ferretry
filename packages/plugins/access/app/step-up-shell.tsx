@@ -85,14 +85,14 @@ const codeOf = (body: unknown): unknown =>
  * with its code; a step-up is a `403` with its body, whose demand names the act — or, when the demand does not parse,
  * a step-up that still asks and says "this change". `not-granted`, `undetermined` and every other refusal are not a
  * passkey need and raise nothing (G108).
+ *
+ * A CHALLENGE THE DAEMON ACTUALLY SENDS ALWAYS RAISES THE PROMPT, whatever this app believes about the machine. The
+ * "test machine" reading (`passkeysSkipped`) is a cached classification from the last health answer; it only hides what
+ * the app OFFERS on its own (the onboarding step, the nudge, the pair offer). A daemon that answers `unlock_required` or
+ * `step_up_required` has just said it wants a passkey, so a machine that stopped being a test instance before its health
+ * was read again is never left with a refusal and no way to answer it.
  */
-export function passkeyNeed(
-  refusal: PasskeyRefusal,
-  daemon?: string,
-  skipped: boolean = passkeysSkipped(daemon),
-): PasskeyNeed | undefined {
-  // A TEST MACHINE HAS NO PASSKEY: no refusal from it raises the prompt, so the person reads the refusal's own sentence instead.
-  if (skipped) return undefined;
+export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
   if (refusal.status === 401) return codeOf(refusal.body) === UNLOCK_REQUIRED_CODE ? { kind: 'unlock' } : undefined;
   if (refusal.status !== 403) return undefined;
   const named = StepUpRequiredBodySchema.safeParse(refusal.body);
