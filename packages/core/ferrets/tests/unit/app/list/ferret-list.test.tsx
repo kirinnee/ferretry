@@ -246,7 +246,9 @@ describe('the ferret list as a column', () => {
     expect(words()).toEqual(['All2', 'Agents1', 'Mine1']);
 
     await mounted?.unmount();
-    const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, null);
+    // A device that never chose a kind, holding only agents: Mine is empty, so the list opens on All (see the next suite).
+    // A device that CHOSE Mine and has none of its own says so, and offers the way out.
+    const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, 'interactive');
     expect(lonely.textContent).toContain('No ferrets of yours.');
     // The door to a new ferret is the list's foot, whatever the list holds (v4's sessions bar ended in "New session").
     expect(lonely.querySelector('[data-ferret-new]')?.getAttribute('href')).toBe('/d/alpha/new');
@@ -424,6 +426,45 @@ describe('sub-ferrets, the pin button and density', () => {
     deviceControls().setDeviceControls({ density: 'compact' });
     const compact = await draw(listDaemon([lead]), '/d/alpha/ferrets', 'keep');
     expect(compact.querySelector('[data-ferret-list]')?.getAttribute('data-sbar-density')).toBe('compact');
+  });
+});
+
+describe('a device that never chose a kind, on a machine of agent-born ferrets', () => {
+  // The owner's phone drawer read "Mine 0 · No ferrets of yours." while Find listed every ferret: `sessionsMode` is per device,
+  // so the desktop's choice never reached the phone, and most of the fleet is agent-born.
+  it('opens on All when Mine is empty, without writing the choice', async () => {
+    const root = await draw(listDaemon(FERRETS), undefined, null);
+    expect(ids(root).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    expect(root.querySelector('[data-sbar-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.textContent).not.toContain('No ferrets of yours.');
+    expect(deviceControls().snapshot().device.sessionsMode ?? null).toBeNull();
+  });
+
+  it('keeps Mine as soon as the device has a ferret of its own', async () => {
+    const person = ferretSummary('pat-1', {
+      name: 'pat',
+      title: 'Pairing',
+      mode: 'interactive',
+      folder: '/work/ferretry',
+    });
+    const root = await draw(listDaemon([...FERRETS, person]), undefined, null);
+    expect(ids(root)).toEqual(['pat-1']);
+    expect(root.querySelector('[data-sbar-filter="interactive"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a chosen Mine that is empty offers "Show all N ferrets", one tap away', async () => {
+    const root = await draw(listDaemon(FERRETS), undefined, 'interactive');
+    expect(ids(root)).toEqual([]);
+    const button = must(root.querySelector('[data-sbar-show-all]'), 'the Show all button');
+    expect(button.textContent).toBe('Show all 3 ferrets');
+    await click(button, 'Show all');
+    expect(ids(root).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    expect(root.querySelector('[data-sbar-show-all]')).toBeNull();
+  });
+
+  it('offers no button when every kind is empty', async () => {
+    const root = await draw(listDaemon([]), undefined, 'interactive');
+    expect(root.querySelector('[data-sbar-show-all]')).toBeNull();
   });
 });
 
