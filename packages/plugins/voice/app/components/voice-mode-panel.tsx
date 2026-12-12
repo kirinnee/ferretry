@@ -535,9 +535,12 @@ function VoiceModeSession({
             }),
           };
           setScanned(snapshot.scanned);
-          // The machine answered: a later loss starts the reconnect count over.
-          attempts.current = 0;
-          setReconnecting(false);
+          // Only a HEALTHY start starts the reconnect count over: a `loading` frame (the machine sends it before it has claimed the
+          // ferret or warmed up) or a fatal one proves nothing, so a machine that keeps failing warmup runs out of tries.
+          if (snapshot.error === undefined && snapshot.state !== 'loading') {
+            attempts.current = 0;
+            setReconnecting(false);
+          }
           if (snapshot.turn !== turnNumber) {
             turnNumber = snapshot.turn;
             setOutcome(null);

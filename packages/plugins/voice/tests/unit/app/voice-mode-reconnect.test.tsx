@@ -84,6 +84,9 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
           ),
         ),
       ),
+    /** A `loading` frame: what the machine sends before it has claimed the ferret or warmed up. */
+    loading: () =>
+      interact(() => listeners?.onFrame?.(replyUnit({ state: 'loading' }, (starts.at(-1)?.class ?? 'a') as 'a'))),
     open: () => interact(() => listeners?.onOpen?.()),
     close: (code: number | undefined) => interact(() => listeners?.onClose('gone', code)),
   };
@@ -177,5 +180,41 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     await until(() => !store.get('ferret-1').active, 'the last try to fail');
     expect(store.get('ferret-1')).toMatchObject({ active: false, retry: true });
     expect(store.get('ferret-1').notice).toContain('Lost desk and could not reconnect');
+  }, 30_000);
+
+  test('startup failures that only ever reach `loading` do not reset the budget: after the first stream and RECONNECT_ATTEMPTS reopens voice mode ends with Retry, no further socket', async () => {
+    const r = machine();
+    const store = await begin(r);
+    // Each stream says `loading`, then fails (warmup keeps failing): the machine never proved a healthy start.
+    for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.loading();
+      await r.close(1011);
+      await until(() => r.sockets() === attempt + 1, `reopen ${attempt}`);
+      await r.open();
+    }
+    await r.loading();
+    await r.close(1011);
+    await until(() => !store.get('ferret-1').active, 'the last try to fail');
+    expect(store.get('ferret-1')).toMatchObject({ active: false, retry: true });
+    await wait(300);
+    expect(r.sockets()).toBe(RECONNECT_ATTEMPTS + 1);
+  }, 30_000);
+
+  test('a HEALTHY start (a listening frame) starts the budget over: a later loss gets the full RECONNECT_ATTEMPTS again', async () => {
+    const r = machine();
+    const store = await begin(r);
+    for (let attempt = 1; attempt < RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.close(1006);
+      await until(() => r.sockets() === attempt + 1, `reopen ${attempt}`);
+      await r.open();
+    }
+    await r.frame();
+    const before = r.sockets();
+    for (let attempt = 1; attempt <= RECONNECT_ATTEMPTS; attempt += 1) {
+      await r.close(1006);
+      await until(() => r.sockets() === before + attempt, `reopen after health ${attempt}`);
+      await r.open();
+    }
+    expect(store.get('ferret-1').active).toBe(true);
   }, 30_000);
 });
