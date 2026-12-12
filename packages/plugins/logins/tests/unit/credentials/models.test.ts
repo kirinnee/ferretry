@@ -89,7 +89,7 @@ describe('the built-in model catalogs', () => {
 
   it('should give both sign-in logins a catalog of their own', () => {
     should(Object.values(SIGN_IN_MODEL_CATALOGS).every(id => CATALOGS[id] !== undefined)).be.true();
-    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'balanced', 'fast']);
+    should(CATALOGS.anthropic?.claude?.models.map(entry => entry.tier)).eql(['best', 'best', 'balanced', 'fast']);
   });
 
   it('should refuse to build when a shipped catalog is broken', () => {
