@@ -983,7 +983,7 @@ describe('the setup.import executor', () => {
     should(description).not.containEql(SECRET_VALUE);
     // The answer names the key it filed (the name, never the value).
     should(summary).equal(
-      '1 runtime created on studio: Claude · your terminal sign-in. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
     const paths = (applied[0]?.documents ?? []).map(document => document.path);
     should(paths).containEql('/state/config/model.yaml');
@@ -4648,7 +4648,7 @@ describe('the setup.import executor adds the harness env to the login the apply 
     const none = world();
     none.state.scans = envScan();
     should((await importOnce(none.service)).summary).equal(
-      '1 runtime created on studio: Claude · your terminal sign-in. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
   });
 

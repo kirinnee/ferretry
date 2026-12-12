@@ -31,7 +31,7 @@ const LOGIN_WORDS: Readonly<Record<NonNullable<RuntimeView['credential']['status
   checking: 'checking',
 };
 
-/** One runtime's state in a few words: "ready", "uses your terminal sign-in", "disabled until 4 Nov 2026", "Codex not installed". */
+/** One runtime's state in a few words: "ready", "uses the sign-in on this machine", "disabled until 4 Nov 2026", "Codex not installed". */
 export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | null): string => {
   if (runtime.disabled !== undefined)
     return runtime.disabled.until === undefined

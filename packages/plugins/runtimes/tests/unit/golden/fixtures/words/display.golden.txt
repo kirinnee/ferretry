@@ -13,7 +13,7 @@
   "mine": "mine"
 "terminal":
   [
-    "Uses your terminal sign-in"
+    "Uses the sign-in on this machine"
     null
     null
   ]

@@ -23,10 +23,10 @@ import {
 } from '../account-support.ts';
 
 /** The words a person reads for the fixture's runtimes (the stored names stay what `--agent` takes). */
-const CODEX_WORDS = 'Codex · your terminal sign-in';
-const REVIEW_WORDS = 'Claude · your terminal sign-in (personal) — Review profile';
-const DEFAULT_WORDS = 'Claude · your terminal sign-in (personal) — Default profile';
-const AGENT_WORDS = 'Claude · your terminal sign-in (personal) — Agent work profile';
+const CODEX_WORDS = 'Codex · signed in on this machine';
+const REVIEW_WORDS = 'Claude · signed in on this machine (personal) — Review profile';
+const DEFAULT_WORDS = 'Claude · signed in on this machine (personal) — Default profile';
+const AGENT_WORDS = 'Claude · signed in on this machine (personal) — Agent work profile';
 const WORK_WORDS = 'Claude · Claude.ai sign-in (work)';
 
 const PROPOSE = 'POST /v1/runtimes/proposals';
@@ -250,7 +250,7 @@ describe('Runtime actions: Rename', () => {
     await chooseRuntimeAction(view.container, 'codex-default', 'rename');
 
     // Assert
-    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe('Rename Codex · your terminal sign-in');
+    expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe('Rename Codex · signed in on this machine');
     expect(renameInput(view.container).value).toBe('codex-default');
     expect(text(view.container, '[data-runtime-rename-notes]')).toContain(
       'Running ferrets keep working — nothing restarts.',
@@ -472,7 +472,7 @@ describe('Runtime actions: Remove', () => {
 
     // Assert
     expect(proposed(calls)).toEqual([{ kind: 'runtime.remove', name: 'codex-default' }]);
-    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Codex · your terminal sign-in?');
+    expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe('Remove Codex · signed in on this machine?');
     expect(text(view.container, '[data-runtime-remove-impact]')).toContain(
       '2 ferrets are running on it. They keep running, but restarting them later needs another runtime.',
     );
@@ -831,21 +831,21 @@ describe('Runtime actions: two accounts of one kind (O9-5)', () => {
 
     await chooseRuntimeAction(view.container, 'claude-you', 'rename');
     expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
-      'Rename Claude · your terminal sign-in — kirin@one.example',
+      'Rename Claude · signed in on this machine — kirin@one.example',
     );
     await click(view.container, '[data-runtime-dialog-cancel]');
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'rename');
     expect(text(view.container, '[data-runtime-dialog="rename"] h2')).toBe(
-      'Rename Claude · your terminal sign-in — kirin@two.example',
+      'Rename Claude · signed in on this machine — kirin@two.example',
     );
     await click(view.container, '[data-runtime-dialog-cancel]');
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
     expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
-      'Remove Claude · your terminal sign-in — kirin@two.example?',
+      'Remove Claude · signed in on this machine — kirin@two.example?',
     );
-    expect(submit(view.container).textContent).toBe('Remove Claude · your terminal sign-in — kirin@two.example');
+    expect(submit(view.container).textContent).toBe('Remove Claude · signed in on this machine — kirin@two.example');
   });
 
   it('falls back to each runtime’s own name when both are the same account', async () => {
@@ -853,7 +853,7 @@ describe('Runtime actions: two accounts of one kind (O9-5)', () => {
 
     await chooseRuntimeAction(view.container, 'claude-you-2', 'remove');
     expect(text(view.container, '[data-runtime-dialog="remove"] h2')).toBe(
-      'Remove Claude · your terminal sign-in — claude-you-2?',
+      'Remove Claude · signed in on this machine — claude-you-2?',
     );
   });
 });

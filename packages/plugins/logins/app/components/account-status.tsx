@@ -135,7 +135,7 @@ export function ProviderQuota({ reading, now }: ProviderQuotaProps) {
       )}
       {reading.via === 'unknown' ? (
         <p className="m-0 text-muted" data-credential-usage="unknown">
-          Usage unknown{reading.note === undefined ? '' : ` — ${reading.note}`}
+          No usage numbers for this login.
         </p>
       ) : reading.note === undefined ? null : (
         <p className="m-0 text-faint">{reading.note}</p>

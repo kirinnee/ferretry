@@ -57,8 +57,8 @@ describe('a picker row’s name', () => {
     });
     const catalog = await readAccountPickerCatalog(fixture.client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude · your terminal sign-in'],
-      ['codex-you', 'Codex · your terminal sign-in'],
+      ['claude-you', 'Claude · signed in on this machine'],
+      ['codex-you', 'Codex · signed in on this machine'],
     ]);
   });
 });
@@ -79,16 +79,16 @@ describe('two accounts of one kind in the picker (O9-5)', () => {
   it('says which account each is, by the email its login shows', async () => {
     const catalog = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@two.example']).client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude · your terminal sign-in — kirin@one.example'],
-      ['claude-you-2', 'Claude · your terminal sign-in — kirin@two.example'],
+      ['claude-you', 'Claude · signed in on this machine — kirin@one.example'],
+      ['claude-you-2', 'Claude · signed in on this machine — kirin@two.example'],
     ]);
   });
 
   it('falls back to the runtime’s own name when both logins are the same account', async () => {
     const catalog = await readAccountPickerCatalog(twoAccounts(['kirin@one.example', 'kirin@one.example']).client);
     expect(catalog.accounts.map(row => row.displayName)).toEqual([
-      'Claude · your terminal sign-in — claude-you',
-      'Claude · your terminal sign-in — claude-you-2',
+      'Claude · signed in on this machine — claude-you',
+      'Claude · signed in on this machine — claude-you-2',
     ]);
   });
 

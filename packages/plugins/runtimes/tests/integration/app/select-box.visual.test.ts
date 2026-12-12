@@ -177,7 +177,7 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
           expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
           expect(await tab.locator('input[type="radio"]').count(), 'no radio buttons either').toBe(0);
           // The first usable runtime is already chosen, as before.
-          await expectAccountRead(tab, box, 'Claude · your terminal sign-in — personal@studio.example');
+          await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
           // The page's own label still names the field it points at.
           expect(await tab.getAttribute(box, 'id')).toBe('runtime-field');
           expect(await tab.getAttribute(box, 'aria-label'), 'announced as the visible label says').toBe('Runtime');
@@ -201,11 +201,11 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
           await shoot(tab, viewport.name, theme, 'runtime-open');
           await tab.keyboard.type('night');
           await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          expect((await listing(tab)).options).toEqual(['Codex · your terminal sign-in — night@studio.example']);
+          expect((await listing(tab)).options).toEqual(['Codex · signed in on this machine — night@studio.example']);
           await shoot(tab, viewport.name, theme, 'runtime-filtered');
           await tab.keyboard.press('Enter');
           await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-          await expectAccountRead(tab, box, 'Codex · your terminal sign-in — night@studio.example');
+          await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
           expect(await tab.textContent('[data-chosen]'), 'the page learned which runtime was chosen').toContain(
             'model:',
           );
@@ -249,7 +249,7 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
           const box = '[data-default-runtime-select] [role="combobox"]';
           await tab.waitForSelector(box);
           expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-          await expectAccountRead(tab, box, 'Claude · your terminal sign-in — personal@studio.example');
+          await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
           await tab.click(box);
           await tab.waitForSelector('[role="option"]');
           const open = await listing(tab);
@@ -268,10 +268,10 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
           await shoot(tab, viewport.name, theme, 'default-open');
           await tab.keyboard.type('team');
           await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          expect((await listing(tab)).options).toEqual(['Codex · your terminal sign-in — team@studio.example']);
+          expect((await listing(tab)).options).toEqual(['Codex · signed in on this machine — team@studio.example']);
           await tab.keyboard.press('Enter');
           await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-          await expectAccountRead(tab, box, 'Codex · your terminal sign-in — team@studio.example');
+          await expectAccountRead(tab, box, 'Codex · signed in on this machine — team@studio.example');
           const sent = async () =>
             await tab.evaluate(() =>
               (
@@ -327,7 +327,7 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
             selector =>
               document
                 .querySelector(selector)
-                ?.textContent?.includes('Claude · your terminal sign-in — personal@studio.example') === true,
+                ?.textContent?.includes('Claude · signed in on this machine — personal@studio.example') === true,
             box,
           );
           await shoot(tab, viewport.name, theme, 'default-saved');
