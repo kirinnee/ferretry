@@ -94,6 +94,8 @@ export class ReplyOut {
   private readonly dropped = new Set<number>();
   /** The line being made right now. */
   private making: number | undefined;
+  /** Lets the voice go when the stream ends. */
+  private releaseHold: (() => void) | undefined;
   /**
    * The id of the next line the MACHINE chose to say (from the ferret's tail), and the lines whose first sound already went down.
    * A line stays here after its last sound too, until a hush or a drop: it was heard, and the machine must never take it back
@@ -123,6 +125,8 @@ export class ReplyOut {
       return;
     }
     this.replyState = 'loading';
+    // The voice stays in memory for as long as this stream is open (V2): it is not unloaded after 10 idle minutes mid-conversation.
+    this.releaseHold = reply.hold?.();
     const began = this.host.clock.nowMs();
     let settled = false;
     /** Says what happened to the load, once, whichever way it went. */
@@ -157,6 +161,12 @@ export class ReplyOut {
         this.failQueued(LINE_ABSENT);
       }
     })();
+  }
+
+  /** The stream ended: the voice may be unloaded again after its idle minutes. */
+  end(): void {
+    this.releaseHold?.();
+    this.releaseHold = undefined;
   }
 
   /** One text frame after the start record: a line to speak, "stop speaking", or "do not speak that line". */

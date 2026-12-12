@@ -264,6 +264,40 @@ describe('the reply voice: use', () => {
     expect(threads).toHaveLength(3);
   });
 
+  test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
+    const { engine, timers, threads } = await ready();
+    const release = engine.hold();
+    await engine.warm();
+    await engine.speak('One.');
+    await engine.speak('Two.');
+    // Thirty minutes of an open stream: nothing is armed that could unload it.
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(0);
+    expect(threads[1]?.terminated).toBe(false);
+    expect((await engine.view()).loaded).toBe(true);
+    release();
+    release();
+    const armed = timers.filter(timer => !timer.cancelled);
+    expect(armed).toHaveLength(1);
+    expect(armed[0]?.delay).toBe(REPLY_IDLE_UNLOAD);
+    armed[0]?.fn();
+    await Promise.resolve();
+    expect(threads[1]?.terminated).toBe(true);
+    expect((await engine.view()).loaded).toBe(false);
+  });
+
+  test('a hold taken after the voice was used cancels the idle timer already running, and two streams hold until both end', async () => {
+    const { engine, timers } = await ready();
+    await engine.speak('One.');
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(1);
+    const first = engine.hold();
+    const second = engine.hold();
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(0);
+    first();
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(0);
+    second();
+    expect(timers.filter(timer => !timer.cancelled)).toHaveLength(1);
+  });
+
   test('every use re-arms the idle timer', async () => {
     const { engine, timers } = await ready();
     await engine.speak('One.');

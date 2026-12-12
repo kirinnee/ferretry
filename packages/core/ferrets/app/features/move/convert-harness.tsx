@@ -15,7 +15,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChosenFerretAccount, ConversionPreview, FerretSummary } from '../../../contract/index.ts';
-import { Button, Loading } from '../../ui.ts';
+import { ActionButton, Button, Loading } from '../../ui.ts';
 import { AccountSlot, type RenderAccountSlot } from './account-slot.tsx';
 import { moveCallFailure } from './call-failure.ts';
 import {
@@ -282,25 +282,23 @@ export function ConvertHarness({ summary, slot, readPreview, move, onCancel, onM
             Cancel
           </Button>
           {phase === 'paused' ? (
-            <Button
+            <ActionButton
               className="min-h-[44px]"
               data-convert-anyway=""
-              onClick={() => void startMove(true)}
-              type="button"
+              onAction={() => startMove(true)}
               variant="danger"
             >
               Move anyway
-            </Button>
+            </ActionButton>
           ) : ready ? (
-            <Button
+            <ActionButton
               className="min-h-[44px]"
               data-convert-confirm=""
-              onClick={() => void startMove(false)}
-              type="button"
+              onAction={() => startMove(false)}
               variant="primary"
             >
               Move to {targetName}
-            </Button>
+            </ActionButton>
           ) : null}
         </div>
         <p className="sr-only">
