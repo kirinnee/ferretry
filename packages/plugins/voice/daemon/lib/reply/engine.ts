@@ -96,6 +96,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private loaded: Loaded | undefined;
   private loading: Promise<Loaded> | undefined;
   private cancelIdle: (() => void) | undefined;
+  /** How many open voice streams keep the voice in memory: while any is open the idle timer does not run. */
+  private holds = 0;
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart (the files are then gone or tried again). */
@@ -464,8 +466,27 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     }
   }
 
+  /**
+   * Keeps the voice loaded while a voice stream is open, so the first line after a quiet spell does not pay the 1.4–2.8 s load.
+   * The returned function lets go (once); the 10 minutes of idle start from then.
+   */
+  hold(): () => void {
+    this.holds += 1;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.holds -= 1;
+      if (this.holds === 0 && this.loaded !== undefined) this.touch();
+    };
+  }
+
   private touch(): void {
     this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    if (this.holds > 0) return;
     this.cancelIdle = this.parts.clock.after(REPLY_IDLE_UNLOAD, () => {
       this.cancelIdle = undefined;
       this.parts.log.info('voice.reply.idle_unload');

@@ -13,6 +13,10 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/core/ferrets/app/features/info/info-about.tsx',
+  'packages/core/ferrets/app/features/move/change-account.tsx',
+  'packages/core/ferrets/app/features/move/convert-harness.tsx',
+  'packages/core/ferrets/app/features/new-ferret/new-ferret-page.tsx',
   'packages/core/vault/app/features/secrets/secrets-card.tsx',
   'packages/core/vault/app/features/input/input-card.tsx',
   'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
@@ -30,6 +34,7 @@ const MOVED: readonly string[] = [
   'packages/plugins/catalogs/app/features/shared/shared-item-sheet.tsx',
   'packages/plugins/catalogs/app/features/shared/shared-with-me.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
+  'packages/plugins/layouts/app/features/layout/layout-settings.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
   'packages/plugins/runtimes/app/components/runtime-controls.tsx',
   'packages/plugins/runtimes/app/features/fleet/runtimes/install-harness.tsx',
