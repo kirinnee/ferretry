@@ -240,6 +240,8 @@ function CatalogDetail({
 }) {
   const [failure, setFailure] = useState<OwnerRefusal | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Which button's work is running, so only that one shows the spinner. */
+  const [working, setWorking] = useState<'export' | 'delete' | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'delete' | { readonly withdraw: string } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -250,9 +252,10 @@ function CatalogDetail({
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
 
-  const act = async (work: (catalogId: string) => Promise<void>): Promise<void> => {
+  const act = async (work: (catalogId: string) => Promise<void>, what?: 'export' | 'delete'): Promise<void> => {
     if (catalog === undefined) return;
     setBusy(true);
+    setWorking(what ?? null);
     setFailure(null);
     setNote(null);
     try {
@@ -261,6 +264,7 @@ function CatalogDetail({
       setFailure(ownerRefusal(error));
     } finally {
       setBusy(false);
+      setWorking(null);
       setConfirm(null);
     }
   };
@@ -356,6 +360,9 @@ function CatalogDetail({
           <Button
             type="button"
             size="sm"
+            busy={working === 'export'}
+            busyLabel="Saving the file…"
+            icon={<FileDown size={16} aria-hidden="true" />}
             disabled={busy}
             onClick={() =>
               void act(async id => {
@@ -363,11 +370,10 @@ function CatalogDetail({
                 const fileName = exportFileName(catalog.name);
                 saveFile(fileName, JSON.stringify(file));
                 setNote(`Saved ${fileName}. ${EXPORT_NOTE}`);
-              })
+              }, 'export')
             }
             data-catalog-export=""
           >
-            <FileDown size={16} aria-hidden="true" />
             Export file
           </Button>
           <Button type="button" size="sm" disabled={busy} onClick={() => setSharing(true)} data-catalog-share="">
@@ -431,12 +437,14 @@ function CatalogDetail({
             <Button
               type="button"
               variant="danger"
+              busy={working === 'delete'}
+              busyLabel="Deleting…"
               disabled={busy}
               onClick={() =>
                 void act(async id => {
                   await deleteCatalog(await createClient(connection), id);
                   onDeleted();
-                })
+                }, 'delete')
               }
               data-catalog-delete-yes=""
             >
