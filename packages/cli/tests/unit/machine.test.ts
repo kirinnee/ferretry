@@ -275,7 +275,6 @@ describe('fy machine set (V-0316)', () => {
     should(edit).deepEqual({
       kind: 'machine.settings',
       defaultRuntime: 'claude-default',
-      agentControl: current.agentControl,
       browserMode: 'headless',
       browserProxy: null,
       browserPorts: 'random',

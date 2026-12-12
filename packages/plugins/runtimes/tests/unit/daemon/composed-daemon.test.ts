@@ -180,7 +180,6 @@ const put = (name: string, extra: Record<string, unknown> = {}) => ({
 const MACHINE_SETTINGS = (moved: Record<string, unknown>) => ({
   kind: 'machine.settings',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
   browserProxy: null,
   browserPorts: 'random',

@@ -83,7 +83,6 @@ const open = async (options: Options = {}) => {
 const UNCHANGED = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
   browserProxy: null,
   browserPorts: 'random',
@@ -337,6 +336,8 @@ describe('the Agents tab', () => {
     await flip(view.container, 'Resume ferrets after a restart');
     await click(view.container, '[data-change-submit]');
     expect(changes(calls)).toEqual([{ ...UNCHANGED, autoResume: false }]);
+    // limits.yaml owns agentControl: a save of another setting must never carry it (the daemon refused the whole change).
+    expect(changes(calls)[0]).not.toHaveProperty('agentControl');
   });
 
   it('E65b names a ferret auto-resume could not resume by its callsign, else by a short id, never the whole session id', async () => {

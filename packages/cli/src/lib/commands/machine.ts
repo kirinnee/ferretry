@@ -188,7 +188,6 @@ export function machineSettingsEdit(
   const base: MachineSettings = {
     kind: 'machine.settings',
     defaultRuntime: current.defaultRuntime,
-    agentControl: { ...current.agentControl },
     browserMode: current.browserMode,
     browserProxy: current.browserProxy,
     browserPorts: current.browserPorts,

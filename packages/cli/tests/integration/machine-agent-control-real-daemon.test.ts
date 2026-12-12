@@ -82,4 +82,20 @@ describe('what agents may control, saved and read back through the real daemon',
     should(wrote.text).containEql('owner_only');
     should((await control()).browsers).equal(false);
   });
+
+  it('with a switch off in limits.yaml, saving auto-resume and the default runtime still applies (machine.settings carries no agentControl)', async () => {
+    const before = await control();
+    should(before.browsers).equal(false);
+
+    const resume = await daemon.fy('owner', ['machine', 'set', 'auto-resume', 'off', '--yes']);
+    expect(resume.code, resume.err + resume.out).toBe(0);
+    should(resume.err + resume.out).not.containEql('agentControl');
+    const runtime = await daemon.fy('owner', ['machine', 'set', 'default-runtime', 'automatic', '--yes']);
+    expect(runtime.code, runtime.err + runtime.out).toBe(0);
+    should(runtime.err + runtime.out).not.containEql('agentControl');
+
+    const shown = (await daemon.fy('owner', ['machine', '--json'])).json as { autoResume: boolean };
+    should(shown.autoResume).equal(false);
+    should(await control()).deepEqual(before);
+  });
 });
