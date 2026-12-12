@@ -41,6 +41,7 @@ export { RelayKeyHandleError, WebCryptoRelayCrypto } from './webcrypto-relay-cry
 export {
   HOSTED_CONTROL_OUTAGE_GRACE_MS,
   HOSTED_METER_INTERVAL_MS,
+  HOSTED_METER_RETRY_MS,
   HOSTED_RESERVATION_RENEW_MS,
   type RelayEnvironment,
   type RelayObjectState,

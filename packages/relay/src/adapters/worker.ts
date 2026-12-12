@@ -97,6 +97,8 @@ export interface RelayStorage {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T, options?: RelayStoragePutOptions): Promise<void>;
   setAlarm(scheduledTime: number): Promise<void>;
+  /** The pending alarm, or null when none is set. Cloudflare keeps ONE alarm per object. */
+  getAlarm(): Promise<number | null>;
 }
 
 export interface RelayObjectState {
@@ -223,6 +225,13 @@ export const HOSTED_RESERVATION_RENEW_MS = 60_000;
  * of it — a cost guard, not a security boundary, and still counted in full.
  */
 export const HOSTED_METER_INTERVAL_MS = 5_000;
+
+/**
+ * How long after a report the meter could not take the rendezvous asks again, by alarm, when nothing else
+ * wakes it. The outage grace is `HOSTED_CONTROL_OUTAGE_GRACE_MS`, so a persistent outage costs a handful of
+ * wakes before it becomes a refusal.
+ */
+export const HOSTED_METER_RETRY_MS = 30_000;
 
 /**
  * Route a socket to its rendezvous, or refuse it cheaply.
@@ -466,8 +475,12 @@ export class RendezvousDurableObject {
   private meterReportedAt: number | undefined;
   /** When a batch held back by {@link HOSTED_METER_INTERVAL_MS} is due, while one is. */
   private meterFlushAt: number | undefined;
-  /** The alarm this instance last armed and has not yet seen fire, or nothing when it does not know. */
-  private alarmAt: number | undefined;
+  /**
+   * The alarm this instance last armed and has not yet seen fire; `null` once one fired and nothing re-armed
+   * (the object KNOWS none is pending); `undefined` when it does not know — a fresh wake — and the
+   * storage is asked.
+   */
+  private alarmAt: number | null | undefined;
   /** An alarm write a meter flush started, so {@link metered} can wait for it. */
   private flushArming: Promise<void> | undefined;
 
@@ -612,10 +625,7 @@ export class RendezvousDurableObject {
   /** Make sure an alarm fires by `due`, so a held-back batch is reported even if no frame follows it. */
   private armMeterFlush(due: number): void {
     this.meterFlushAt = due;
-    if (this.alarmAt !== undefined && this.alarmAt <= due) return;
-    this.alarmAt = due;
-    const arming: Promise<void> = this.objectState.storage
-      .setAlarm(due)
+    const arming: Promise<void> = this.settledAlarm(due)
       .catch((error: unknown) => {
         // The batch is still held, and the next frame or sweep reports it; only the timeliness is lost.
         this.alarmAt = undefined;
@@ -632,9 +642,26 @@ export class RendezvousDurableObject {
    * Cloudflare keeps ONE alarm per object, so a sweep scheduled after a flush would otherwise replace it.
    */
   private async armAlarm(at: number): Promise<void> {
-    const target = this.meterFlushAt === undefined ? at : Math.min(at, this.meterFlushAt);
-    this.alarmAt = target;
-    await this.objectState.storage.setAlarm(target);
+    const wanted = this.meterFlushAt === undefined ? at : Math.min(at, this.meterFlushAt);
+    await this.settledAlarm(wanted);
+  }
+
+  /**
+   * Make sure an alarm fires by `wanted`, and NEVER move a pending one later.
+   *
+   * Every arrival schedules the next sweep, so replacing the pending alarm unconditionally let a phone that
+   * arrived more often than the sweep interval push the sweep back for ever — and with it the reservation
+   * renewal that keeps the lease (§13) alive. An alarm already due sooner stays; when it fires, the sweep
+   * schedules the next. A pending alarm already in the past is not pending: it is replaced.
+   */
+  private async settledAlarm(wanted: number): Promise<void> {
+    const pending = this.alarmAt === undefined ? await this.objectState.storage.getAlarm() : this.alarmAt;
+    if (pending !== null && pending > this.runtime.now() && pending <= wanted) {
+      this.alarmAt = pending;
+      return;
+    }
+    this.alarmAt = wanted;
+    await this.objectState.storage.setAlarm(wanted);
   }
 
   /**
@@ -659,6 +686,9 @@ export class RendezvousDurableObject {
         bytes: batch.bytes + (later?.bytes ?? 0),
         events: batch.events + (later?.events ?? 0),
       };
+      // The kept batch lives in memory only, and an idle object hibernates within seconds: without an alarm
+      // it would be lost. Ask again after a pause — bounded, because the outage grace turns into a refusal.
+      this.armMeterFlush(this.runtime.now() + HOSTED_METER_RETRY_MS);
       return false;
     }
     if (decision.ok) return true;
@@ -686,7 +716,7 @@ export class RendezvousDurableObject {
 
   async alarm(): Promise<void> {
     // The alarm that was armed has fired; until something arms another, this instance knows of none.
-    this.alarmAt = undefined;
+    this.alarmAt = null;
     this.enqueue(async () => {
       const stored = await this.load();
       if (stored === null) return;
