@@ -794,8 +794,8 @@ const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, string>> = {
 
 /** The product's words for each Agent permissions choice (F4). */
 const AGENT_PERMISSION_WORDS: Readonly<Record<'auto' | 'skip', string>> = {
-  auto: 'Auto mode',
-  skip: 'Skip all permission checks',
+  auto: 'Ask before risky actions',
+  skip: 'Act without asking',
 };
 
 /** What removing a runtime does to the sessions on it, as exactly as this daemon knows them. */

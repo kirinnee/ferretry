@@ -93,6 +93,19 @@ const UNCHANGED = {
   publicUsageFeed: false,
 };
 
+/** `GET /v1/config/file` answered per file: the text it is given, else an empty file. */
+const harnessFiles =
+  (texts: Record<string, string>) =>
+  (call: Call): unknown => {
+    const path = call.query?.path ?? '';
+    return { path, exists: path in texts, text: texts[path] ?? '', etag: `e-${path}` };
+  };
+
+const fileWrites = (calls: readonly Call[]): unknown[] =>
+  calls
+    .filter(call => call.route === WRITE && String((call.body as { path: string }).path).startsWith('harness-'))
+    .map(call => call.body);
+
 const changes = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
 
@@ -115,8 +128,8 @@ describe('the Agents tab', () => {
         el => el.textContent,
       ),
     ).toEqual([
-      'Auto modeAsks before anything risky',
-      'Skip all checksNever asks; can change any file and run any command',
+      'Ask me before risky actionsFerrets stop and ask first',
+      'Let ferrets act without askingNo prompts; can change any file and run any command',
     ]);
     expect(
       [...section(view.container, 'agent-control').querySelectorAll('[data-setting-row]')].map(el =>
@@ -136,34 +149,72 @@ describe('the Agents tab', () => {
     expect(view.container.querySelector('[data-setup-section]')).toBeNull();
   });
 
-  it('saving permissions sends every machine setting together, and says what running sessions keep', async () => {
-    const calls: Call[] = [];
-    const refreshes: string[] = [];
-    const view = await open({ calls, refreshes, machine: machine({ runningSessions: 2 }) });
-
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
-    expect(must(view.container.querySelector('[data-agent-permissions-detail]'), 'detail').textContent).toBe(
-      'Agents never stop to ask. They can change any file and run any command on studio-mac.',
-    );
-    expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe(
-      'Save agent permissions',
-    );
-    await click(view.container, '[data-change-submit]');
-
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agentPermissions: 'skip' }]);
-    expect(refreshes).toEqual(['refresh']);
+  it('shows what the harness files say, and Skip when they say nothing', async () => {
+    const skip = await open();
+    expect(
+      must(skip.container.querySelector<HTMLInputElement>('[role="radiogroup"] input[value="skip"]'), 'skip').checked,
+    ).toBe(true);
+    const ask = await open({ routes: { [FILE]: harnessFiles({ 'harness-codex.yaml': 'permissionMode: auto\n' }) } });
+    const radios = ask.container.querySelectorAll<HTMLInputElement>('[role="radiogroup"] input[value="auto"]');
+    expect(radios[radios.length - 1]?.checked).toBe(true);
   });
 
-  it('Keep puts the permissions back and sends nothing', async () => {
+  it('choosing "Ask me" writes ONLY permissionMode in both harness files, never the machine settings', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
-    expect(must(view.container.querySelector('[data-agent-permissions-undo]'), 'keep').textContent).toBe(
-      'Keep Auto mode',
-    );
-    await click(view.container, '[data-agent-permissions-undo]');
-    expect(view.container.querySelector('[data-change-apply]')).toBeNull();
+    const view = await open({
+      calls,
+      machine: machine({ runningSessions: 2 }),
+      routes: {
+        [FILE]: harnessFiles({ 'harness-claude-code.yaml': '# mine\nbinary: claude\n', 'harness-codex.yaml': '' }),
+      },
+    });
+    await click(view.container, '[role="radiogroup"] input[value="auto"]');
+    expect(fileWrites(calls)).toEqual([
+      {
+        path: 'harness-claude-code.yaml',
+        text: '# mine\nbinary: claude\npermissionMode: auto\n',
+        etag: 'e-harness-claude-code.yaml',
+      },
+      { path: 'harness-codex.yaml', text: 'permissionMode: auto\n', etag: 'e-harness-codex.yaml' },
+    ]);
     expect(changes(calls)).toEqual([]);
+    expect(must(view.container.querySelector('[data-agent-permissions-running]'), 'running').textContent).toContain(
+      '2 running sessions keep the old mode (Act without asking) until restarted.',
+    );
+  });
+
+  it('choosing "Let ferrets act" writes Skip over an explicit Auto and leaves a file that already says Skip alone', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: {
+        [FILE]: harnessFiles({
+          'harness-claude-code.yaml': 'permissionMode: auto\n',
+          'harness-codex.yaml': 'permissionMode: skip\n',
+        }),
+      },
+    });
+    await click(view.container, '[role="radiogroup"] input[value="skip"]');
+    expect(fileWrites(calls)).toEqual([
+      { path: 'harness-claude-code.yaml', text: 'permissionMode: skip\n', etag: 'e-harness-claude-code.yaml' },
+    ]);
+  });
+
+  it('says so when the daemon holds the change, and writes nothing to a file it cannot edit', async () => {
+    const held = await open({
+      routes: { [WRITE]: { path: 'harness-claude-code.yaml', etag: 'e', outcome: 'pending' } },
+    });
+    await click(held.container, '[role="radiogroup"] input[value="auto"]');
+    expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
+      'Saved, but not in effect until you confirm it.',
+    );
+    const calls: Call[] = [];
+    const broken = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ 'harness-claude-code.yaml': 'permissionMode: yolo\n' }) },
+    });
+    await click(broken.container, '[role="radiogroup"] input[value="auto"]');
+    expect(fileWrites(calls)).toEqual([]);
   });
 
   it('turning a control on saves the whole agentControl set; the i button opens the full explanation', async () => {
@@ -245,7 +296,7 @@ describe('the Agents tab', () => {
       calls,
       machine: machineWith({ mayApply: false, applyRefusal: 'not-granted' }),
     });
-    await click(view.container, '[role="radiogroup"] input[value="skip"]');
+    await flip(view.container, 'Agenda mode for new ferrets');
     expect(view.container.querySelector('[data-change-grant-refused]')).not.toBeNull();
     expect(must(view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'save').disabled).toBe(true);
     expect(changes(calls)).toEqual([]);

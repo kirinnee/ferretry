@@ -1,7 +1,7 @@
 /**
- * THE "PERMISSIONS" PAGE: one tick-box, "Use Ferretry's autonomous defaults (recommended)", ticked by default, covering every
- * harness the person picked; the per-harness Auto / Skip choice sits under "Change". A pick writes nothing until the footer's Next
- * runs the commit, which sets ONLY `permissionMode` in each file that changed.
+ * THE "PERMISSIONS" PAGE: one question, two plain choices for every picked harness: "Let ferrets act without asking (recommended
+ * for your own machine)" (Skip, the default) and "Ask me before risky actions" (Auto). A pick writes nothing until the footer's
+ * Next runs the commit, which sets ONLY `permissionMode` in each file that changed.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
@@ -75,18 +75,8 @@ const mountPage = async (files: PermissionsFiles, harnesses = BOTH) => {
 };
 
 const root = (): HTMLElement => must(view?.container, 'page');
-const tick = (): HTMLInputElement =>
-  must(root().querySelector<HTMLInputElement>('[data-permissions-defaults] input'), 'the tick-box');
-const change = (): HTMLButtonElement =>
-  must(root().querySelector<HTMLButtonElement>('[data-permissions-change]'), 'Change');
-const cards = (harness: string): HTMLInputElement[] => [
-  ...root().querySelectorAll<HTMLInputElement>(`[data-permissions-harness="${harness}"] input[type="radio"]`),
-];
-const radio = (harness: string, mode: 'auto' | 'skip'): HTMLInputElement =>
-  must(
-    root().querySelector<HTMLInputElement>(`[data-permissions-harness="${harness}"] input[value="${mode}"]`),
-    `${harness} ${mode}`,
-  );
+const radio = (mode: 'auto' | 'skip'): HTMLInputElement =>
+  must(root().querySelector<HTMLInputElement>(`[data-permissions-defaults] input[value="${mode}"]`), mode);
 
 describe('the permission mode of a config file', () => {
   it('reads the default (skip) from an empty file, the key when it is set and unknown for anything else', () => {
@@ -110,36 +100,28 @@ describe('the permission mode of a config file', () => {
   });
 });
 
-describe('Permissions: one tick-box for every picked harness', () => {
-  it('is ticked by default for Claude and Codex together, names both, and writes nothing', async () => {
+describe('Permissions: one question, two plain choices for every picked harness', () => {
+  it('asks once, in plain words, with Skip chosen by default, and writes nothing', async () => {
     const { files, writes } = machine({});
     const fake = await mountPage(files);
-    expect(tick().checked).toBe(true);
-    expect(root().textContent).toContain('Use Ferretry’s autonomous defaults (recommended)');
-    expect(root().textContent).toContain('Claude Code and Codex');
+    const labels = [...root().querySelectorAll('[role="radiogroup"] label')].map(el => el.textContent);
+    expect(labels).toEqual([
+      'Let ferrets act without asking (recommended for your own machine)They run commands and change files with no prompt.',
+      'Ask me before risky actionsThey stop and ask first.',
+    ]);
+    expect(radio('skip').checked).toBe(true);
+    expect(radio('auto').checked).toBe(false);
     expect(fake.calls).toContain('ready');
     expect(held.save).toBeNull();
     expect(writes).toEqual([]);
-    // The per-harness choices are under "Change", closed.
-    expect(root().querySelector('[data-permissions-details]')).toBeNull();
-    expect(change().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('opens the per-harness Auto / Skip choices under Change, one group per harness', async () => {
-    const { files } = machine({});
-    await mountPage(files);
-    await interact(async () => change().click());
-    expect(change().getAttribute('aria-expanded')).toBe('true');
-    expect(cards('claude-code')).toHaveLength(2);
-    expect(cards('codex')).toHaveLength(2);
-  });
-
-  it('unticking asks for Auto mode on every harness; the footer Next then writes ONLY permissionMode in both files', async () => {
+  it('choosing "Ask me" sets Auto mode on every harness; the footer Next then writes ONLY permissionMode in both files', async () => {
     const texts = { 'harness-claude-code.yaml': file('binary: claude\n'), 'harness-codex.yaml': file('') };
     const { files, writes } = machine(texts);
     await mountPage(files);
-    await interact(async () => tick().click());
-    expect(tick().checked).toBe(false);
+    await interact(async () => radio('auto').click());
+    expect(radio('auto').checked).toBe(true);
     expect(writes).toEqual([]);
     expect(held.save).not.toBeNull();
     await interact(async () => held.save?.());
@@ -149,47 +131,38 @@ describe('Permissions: one tick-box for every picked harness', () => {
     ]);
   });
 
-  it('ticking the box again before Next clears the commit, so Next writes nothing', async () => {
+  it('choosing "Let ferrets act" again before Next clears the commit, so Next writes nothing', async () => {
     const { files, writes } = machine({});
     const fake = await mountPage(files);
-    await interact(async () => tick().click());
-    await interact(async () => tick().click());
-    expect(tick().checked).toBe(true);
+    await interact(async () => radio('auto').click());
+    await interact(async () => radio('skip').click());
+    expect(radio('skip').checked).toBe(true);
     expect(held.save).toBeNull();
     expect(fake.calls.at(-1)).toBe('commit:clear');
     expect(writes).toEqual([]);
   });
 
-  it('choosing Auto for one harness only unticks the box and writes only that harness', async () => {
-    const { files, writes } = machine({});
+  it('shows "Ask me" chosen when a file already says Auto, and "Let ferrets act" writes Skip to the file that said Auto', async () => {
+    const { files, writes } = machine({ 'harness-codex.yaml': file('permissionMode: auto\n') });
     await mountPage(files);
-    await interact(async () => change().click());
-    await interact(async () => radio('codex', 'auto').click());
-    expect(tick().checked).toBe(false);
+    expect(radio('auto').checked).toBe(true);
+    await interact(async () => radio('skip').click());
     await interact(async () => held.save?.());
     expect(writes.map(write => write.file)).toEqual(['harness-codex.yaml']);
+    expect(writes[0]?.text).toBe('permissionMode: skip\n');
   });
 
-  it('starts unticked with Change open when a file already says Auto, and shows that harness as Auto', async () => {
-    const { files } = machine({ 'harness-codex.yaml': file('permissionMode: auto\n') });
-    await mountPage(files);
-    expect(tick().checked).toBe(false);
-    expect(change().getAttribute('aria-expanded')).toBe('true');
-    expect(radio('codex', 'auto').checked).toBe(true);
-    expect(radio('claude-code', 'skip').checked).toBe(true);
-  });
-
-  it('covers only the harness that was picked, and says so', async () => {
+  it('covers only the harness that was picked', async () => {
     const { files } = machine({});
     await mountPage(files, coveredBy(['codex']));
-    expect(root().textContent).toContain('Codex run commands');
+    expect(root().textContent).toContain('Codex:');
     expect(root().textContent).not.toContain('Claude Code');
   });
 
   it('says a held write is saved but waits for the owner, and goes on after the next Next', async () => {
     const { files } = machine({}, 'held');
     await mountPage(files);
-    await interact(async () => tick().click());
+    await interact(async () => radio('auto').click());
     await expect(held.save?.()).rejects.toThrow('the owner has to confirm');
   });
 
@@ -198,7 +171,7 @@ describe('Permissions: one tick-box for every picked harness', () => {
       'harness-claude-code.yaml': file('permissionMode: yolo\n', { where: '/fy/config/harness-claude-code.yaml' }),
     });
     await mountPage(files);
-    await interact(async () => tick().click());
+    await interact(async () => radio('auto').click());
     await interact(async () => held.save?.());
     expect(writes.map(write => write.file)).toEqual(['harness-codex.yaml']);
     expect(root().textContent).toContain('Change this at the machine: /fy/config/harness-claude-code.yaml');
