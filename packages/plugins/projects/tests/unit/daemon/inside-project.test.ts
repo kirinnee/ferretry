@@ -147,3 +147,48 @@ describe('a ferret started inside a project registers no second one', () => {
     expect(over.store.file.projects.map(project => project.path)).toEqual(['/work/nitroso', '/work/nitroso-old']);
   });
 });
+
+/** The preview's registry: a project at the home folder, written straight into the store (what an older build allowed). */
+const HOME_PROJECT = {
+  id: '00000000-0000-4000-8000-0000000000aa' as never,
+  name: 'owner',
+  path: '/home/owner',
+  source: 'existing-folder' as const,
+  createdAt: '2026-11-07T09:00:00.000Z' as never,
+};
+
+describe('the home folder is never a project, and never holds one', () => {
+  test('a project already stored at the home folder does not block a folder under it', async () => {
+    const over = registryOver(fakeMachine(['/home/owner', '/home/owner/x']));
+    over.store.file = { ...over.store.file, projects: [HOME_PROJECT] };
+    const added = await over.registry.register({ kind: 'existing-folder', path: '/home/owner/x' });
+    const made = await over.registry.register({ kind: 'new-folder', path: '/home/owner/y', initializeGit: false });
+    expect([added.ok, made.ok]).toEqual([true, true]);
+    expect(over.store.file.projects.map(project => project.path)).toEqual([
+      '/home/owner',
+      '/home/owner/x',
+      '/home/owner/y',
+    ]);
+  });
+  test('registering the home folder, or a folder above it, is refused in plain words and nothing is written', async () => {
+    const over = registryOver(fakeMachine(['/', '/home', '/home/owner']));
+    for (const path of ['/home/owner', '/home', '/']) {
+      const refused = await over.registry.register({ kind: 'existing-folder', path });
+      expect([path, !refused.ok && refused.error.code]).toEqual([path, 'registration_failed']);
+      expect(!refused.ok && refused.error.message).toContain('home folder');
+    }
+    const made = await over.registry.register({ kind: 'new-folder', path: '/home', initializeGit: false });
+    expect(made.ok).toBe(false);
+    expect(over.store.file.projects).toEqual([]);
+    expect(over.machine.calls.filter(call => /^(mkdir|git init|git clone)/u.test(call))).toEqual([]);
+  });
+  test('a real nested project is still refused: $HOME/a, then $HOME/a/b', async () => {
+    const over = registryOver(fakeMachine(['/home/owner/a', '/home/owner/a/b']));
+    over.store.file = { ...over.store.file, projects: [HOME_PROJECT] };
+    const a = await over.registry.register({ kind: 'existing-folder', path: '/home/owner/a', name: 'A' });
+    const b = await over.registry.register({ kind: 'existing-folder', path: '/home/owner/a/b' });
+    expect(a.ok).toBe(true);
+    expect(!b.ok && b.error.code).toBe('inside_project');
+    expect(!b.ok && b.error.project?.name).toBe('A');
+  });
+});

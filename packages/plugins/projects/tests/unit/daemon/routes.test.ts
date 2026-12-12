@@ -246,3 +246,27 @@ describe('PATCH /v1/projects/:id (B5-19 S11)', () => {
     ).toMatchObject({ status: 404, code: 'not-found' });
   });
 });
+
+describe('POST /v1/projects at the home folder', () => {
+  const home = ['/home/owner', '/home/owner/x'];
+  test('a folder under a project stored at the home folder is added; the home folder itself is a 422', async () => {
+    const { registry, store } = over(home);
+    store.file = {
+      ...store.file,
+      projects: [
+        {
+          id: '00000000-0000-4000-8000-0000000000aa' as never,
+          name: 'owner',
+          path: '/home/owner',
+          source: 'existing-folder',
+          createdAt: '2026-11-07T09:00:00.000Z' as never,
+        },
+      ],
+    };
+    const route = registerRoute(registry, testJobs());
+    const added = answer(await route(callWith({ kind: 'existing-folder', path: '/home/owner/x' })));
+    expect(added.status).toBe(200);
+    const refused = await failure(() => route(callWith({ kind: 'existing-folder', path: '/home/owner' })));
+    expect([refused.status, refused.code]).toEqual([422, 'project_registration_failed']);
+  });
+});
