@@ -620,6 +620,9 @@ cadence keeps it awake — and billed — around the clock:
   meter report, §13), and the hosted reservation renewal, which fits two and a half times in its lease.
   A pending alarm only ever moves **sooner**: an arrival that would push it later leaves it, so a phone
   arriving more often than the sweep interval cannot starve the renewal past the lease.
+  An **orphan** — no socket and no live state, once the sweep that found it stale has run — does not wake
+  again: its alarm returns before asking the control object and arms nothing, so a daemon that connected once
+  does not cost a wake every sweep for ever.
 - **The daemon's probe.** None while the sweep keeps telling it `held`; at most one every five minutes
   otherwise, never one per keepalive (§8).
 - **Traffic.** Every relayed frame wakes it, which is what it is for. That is why the tunnel carrier (§15)

@@ -583,6 +583,27 @@ describe('hosted rendezvous enforcement', () => {
     should(harness.objectState.storage.alarms.at(-1)).equal(harness.runtime.clock + RENDEZVOUS_SWEEP_SECONDS * 1_000);
   });
 
+  it('should let an orphaned rendezvous go: no inspection, no re-arm, however often a left-over alarm fires', async () => {
+    // A daemon that connected once and left used to wake its rendezvous for ever: every sweep asked the
+    // control object, was told its reservation was lost, and armed the next one regardless.
+    const hosted = hostedEnvironment();
+    const harness = makeObject({}, hosted.environment);
+    const { daemonSocket } = await claimRendezvous(harness, 'daemon_reservation');
+    await harness.object.webSocketClose(daemonSocket);
+    harness.objectState.sockets.length = 0;
+    await harness.object.metered();
+    hosted.calls.length = 0;
+    const alarmsBefore = harness.objectState.storage.alarms.length;
+
+    for (let wake = 0; wake < 2; wake += 1) {
+      harness.runtime.clock += RENDEZVOUS_SWEEP_SECONDS * 1_000;
+      await harness.object.alarm();
+    }
+
+    should(hosted.calls.filter(call => call.path === '/internal/inspect')).deepEqual([]);
+    should(harness.objectState.storage.alarms).have.length(alarmsBefore);
+  });
+
   it('should arm a retry alarm for a batch the meter could not take, so hibernation does not lose it', async () => {
     let reachable = true;
     const hosted = hostedEnvironment(() => (reachable ? { ok: true } : { invalid: true }));

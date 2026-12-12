@@ -724,12 +724,22 @@ export class RendezvousDurableObject {
       // A batch the meter could not take is offered again on every sweep, so an idle rendezvous that
       // stopped forwarding still settles its count — or reaches the outage bound — on schedule.
       this.startMeterReport();
+      // AN ORPHAN DOES NOT WAKE AGAIN. A rendezvous whose daemon has gone holds no socket and kept no live
+      // state; asking the control object about it only learns "reservation lost", and re-arming after that
+      // answer would wake every daemon id that ever connected, for ever. Nothing is re-armed: the next
+      // arrival schedules whatever it needs. The one wake that still runs is the one that FINDS the state
+      // stale (sockets lost without a close): it sweeps and hands its reservations back, then nothing
+      // re-arms, so the next alarm — if any is left over — finds an orphan and stops here.
+      const isLive = (candidate: RendezvousState) =>
+        candidate.daemon !== null || candidate.pending.length !== 0 || candidate.sessions.length !== 0;
+      if (!isLive(stored) && !isLive(state) && this.objectState.getWebSockets().length === 0) return;
       const decision = await this.hostedVerdict('inspect', { daemonId: state.daemonId });
       // Unreachable inside the grace window: no verdict to apply, so the heartbeat sweep below runs as
       // if the control object had answered yes. Skipping it would let dead sockets outlive the outage.
       if (decision !== 'tolerated' && !decision.ok) {
         const failures: unknown[] = [];
-        for (const socket of this.objectState.getWebSockets()) {
+        const sockets = this.objectState.getWebSockets();
+        for (const socket of sockets) {
           try {
             await this.refuseSocketClearly(socket, decision.code, decision.reason);
           } catch (error) {
@@ -738,8 +748,9 @@ export class RendezvousDurableObject {
         }
         try {
           // A socket the runtime already tore down may reject close. Keep the sweep alive so one
-          // such socket cannot shield every idle socket after it from the kill switch forever.
-          await this.armAlarm(this.runtime.now() + RENDEZVOUS_SWEEP_SECONDS * 1_000);
+          // such socket cannot shield every idle socket after it from the kill switch forever — but only
+          // while there was a socket to shield: with none, there is nothing left for the alarm to do.
+          if (sockets.length !== 0) await this.armAlarm(this.runtime.now() + RENDEZVOUS_SWEEP_SECONDS * 1_000);
         } catch (error) {
           failures.push(error);
         }
