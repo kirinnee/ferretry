@@ -14,6 +14,7 @@ import type { SpeakerPort } from '../voice-chat/ports.ts';
 import { browserSpeaker } from '../voice-chat/speech-synthesis.ts';
 import { createAck, type AckDeps } from './ack.ts';
 import { type PanelSlotProps, voiceModeSlots } from './slots.tsx';
+import type { VoiceModeStore } from './voice-mode-store.ts';
 
 /** The phone's own voice, as the ack needs it. */
 interface PhoneAckVoice {
@@ -42,6 +43,8 @@ export function browserAckVoice(): PhoneAckVoice {
 }
 
 export interface AckListenerOptions {
+  /** Where "Mute reply voice" is kept: with the reply voice muted the ack says nothing, on either voice. */
+  readonly store?: VoiceModeStore;
   /** The phone's own voice. Default: the browser's. */
   readonly phone?: () => PhoneAckVoice;
   /** The clock. Default: `setTimeout`. */
@@ -53,7 +56,7 @@ export const timeoutClock: AckDeps['after'] = (fn, ms) => {
   return () => clearTimeout(timer);
 };
 
-function AckListener({ stream, options }: PanelSlotProps & { readonly options: AckListenerOptions }) {
+function AckListener({ ferretId, stream, options }: PanelSlotProps & { readonly options: AckListenerOptions }) {
   const onPhone = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.replyOnPhone;
   // Read at the moment of the word, not at the render that set the listener up.
   const live = useRef(onPhone);
@@ -69,6 +72,7 @@ function AckListener({ stream, options }: PanelSlotProps & { readonly options: A
       after: options.after ?? timeoutClock,
       busy: () => (live.current ? phoneVoice().busy() : arriving),
       say: word => {
+        if (options.store?.get(ferretId).replyMuted === true) return undefined;
         if (live.current) return phoneVoice().say(word) ? {} : undefined;
         if (reply !== 'ready') return undefined;
         const lines = stream.speak(word);
@@ -102,7 +106,7 @@ function AckListener({ stream, options }: PanelSlotProps & { readonly options: A
       offSent();
       ack.dispose();
     };
-  }, [stream, options]);
+  }, [ferretId, stream, options]);
   return null;
 }
 

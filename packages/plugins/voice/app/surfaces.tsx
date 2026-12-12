@@ -69,7 +69,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
-  registerAck();
+  registerAck({ store: voiceMode });
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {

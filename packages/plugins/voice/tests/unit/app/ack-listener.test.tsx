@@ -4,6 +4,7 @@ import { ACK_AFTER_MS, ACK_WORD } from '../../../app/lib/voice-mode/ack.ts';
 import { browserAckVoice, registerAck, timeoutClock } from '../../../app/lib/voice-mode/ack-listener.tsx';
 import { type PanelSlotProps, voiceModeSlots } from '../../../app/lib/voice-mode/slots.tsx';
 import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
+import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -25,7 +26,10 @@ const memory = () => {
   };
 };
 
-const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
+const rig = (opts: { phone?: boolean; phoneBusy?: boolean; replyMuted?: boolean } = {}) => {
+  const modeStore = createVoiceModeStore();
+  modeStore.start('f1', 'desk');
+  if (opts.replyMuted === true) modeStore.setReplyMuted('f1', true);
   let now = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
   const sent: string[] = [];
@@ -56,6 +60,7 @@ const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
   };
   undo.push(
     registerAck({
+      store: modeStore,
       after: (fn, ms) => {
         const timer = { at: now + ms, fn, live: true };
         timers.push(timer);
@@ -88,6 +93,7 @@ const rig = (opts: { phone?: boolean; phoneBusy?: boolean } = {}) => {
       for (const fn of snapshotListeners) fn(snapshot);
     });
   return {
+    modeStore,
     sent,
     phoneSaid,
     snap,
@@ -168,6 +174,34 @@ describe('the ack listener', () => {
     await r.emit(r.snap({ last: { turn: 2, outcome: 'sent', sendId: 's:2' } }));
     await r.advance(ACK_AFTER_MS);
     expect(r.sent).toEqual([ACK_WORD, ACK_WORD]);
+  });
+
+  test('reply voice MUTED: a slow send says nothing, on the machine voice', async () => {
+    const r = rig({ replyMuted: true });
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS * 2);
+    expect(r.sent).toEqual([]);
+  });
+
+  test("reply voice MUTED: a slow send says nothing on the phone's own voice either", async () => {
+    const r = rig({ phone: true, replyMuted: true });
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    await r.advance(ACK_AFTER_MS * 2);
+    expect(r.phoneSaid).toEqual([]);
+  });
+
+  test('un-muting before the time is up lets the ack through (the mute is read when the word is due)', async () => {
+    const r = rig({ replyMuted: true });
+    await r.mountIt();
+    await r.emit(r.snap({}));
+    await r.emit(r.snap({ last: SENT }));
+    r.modeStore.setReplyMuted('f1', false);
+    await r.advance(ACK_AFTER_MS);
+    expect(r.sent).toEqual([ACK_WORD]);
   });
 
   test('a send the stream already showed when it opened is old: no ack', async () => {
