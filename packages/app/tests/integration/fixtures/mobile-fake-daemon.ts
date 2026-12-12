@@ -1114,13 +1114,9 @@ const MACHINE_VIEW = {
   setUp: true,
   defaultRuntime: 'claude-personal',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
   lastAutoResume: {
     at: agoReal(600),
     resumed: 3,
