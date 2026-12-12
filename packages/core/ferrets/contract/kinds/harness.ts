@@ -197,6 +197,16 @@ export type HarnessTailRecord =
       readonly cachedInputTokens?: number;
       readonly cacheCreationInputTokens?: number;
       readonly contextTokens?: number;
+      /** The model the provider SERVED for this call, as the harness wrote it (an id, never text). */
+      readonly model?: string;
+    }
+  | {
+      /** The runtime a harness states it applied (Codex `turn_context`): ids and enum words, never text. */
+      readonly kind: 'settings';
+      readonly at?: Instant;
+      readonly model?: string;
+      readonly reasoningEffort?: string;
+      readonly serviceTier?: string;
     }
   | {
       readonly kind: 'compaction';

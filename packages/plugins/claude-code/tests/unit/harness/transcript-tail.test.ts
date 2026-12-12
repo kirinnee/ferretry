@@ -16,6 +16,26 @@ const assistant = (n: number, content: unknown, extra: object = {}, usage: objec
     message: { id: `m${n}`, role: 'assistant', content, ...(usage === undefined ? {} : { usage }), ...extra },
   });
 
+describe('parseTail — the served model', () => {
+  const served = (model: string) =>
+    assistant(1, [{ type: 'text', text: 'hi' }], { model }, { input_tokens: 10, output_tokens: 4 });
+
+  test('a real assistant line carries message.model onto its usage record, as the provider wrote it', () => {
+    const usage = parseTail(`${served('MiniMax-M3')}\n`, false).find(record => record.kind === 'usage');
+
+    expect(usage).toMatchObject({ kind: 'usage', model: 'MiniMax-M3' });
+  });
+
+  test('a line with no model says none, and <synthetic> is passed on as written for the fold to skip', () => {
+    const bare = assistant(1, [{ type: 'text', text: 'hi' }], {}, { input_tokens: 1, output_tokens: 1 });
+
+    expect(parseTail(`${bare}\n`, false).find(record => record.kind === 'usage')).not.toHaveProperty('model');
+    expect(parseTail(`${served('<synthetic>')}\n`, false).find(record => record.kind === 'usage')).toMatchObject({
+      model: '<synthetic>',
+    });
+  });
+});
+
 describe('parseTail', () => {
   test('a person message, a tool round and a finished reply read as message, work and an ended turn', () => {
     const records = parseTail(
