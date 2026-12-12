@@ -19,9 +19,10 @@ export interface PacketDecoder {
 }
 
 /**
- * Opens the best decoder this browser has. WebCodecs is used only once it has turned one known packet into the 640 samples a 40 ms
- * packet holds at the stream's rate, within `deadlineMs` (500 ms): several decoders answer at 48 kHz whatever rate they were
- * asked for, which would fail every line of the reply voice. Anything else uses the worker.
+ * Opens the best decoder this browser has. WebCodecs is used once it has turned one known packet into 40 ms of sound within
+ * `deadlineMs` (500 ms). Several decoders answer at 48 kHz whatever rate they were asked for (Android's own Opus decoder among
+ * them, G: read, not measured on a device): that is kept, and brought down to the stream's rate ({@link toStreamRate}). Anything
+ * else uses the worker, which is the ONLY way left for a browser with no WebCodecs Opus.
  */
 export async function createPacketDecoder(
   environment: OpusEnvironment = browserOpusEnvironment(),
@@ -35,7 +36,7 @@ export async function createPacketDecoder(
       if (tried.lost) return undefined; // the deadline passed while the support check was out: make nothing that no one will close
       const candidate = openWebCodecsDecoder(api);
       tried.candidate = candidate;
-      await candidate.decode(PROBE_PACKET); // refuses anything but 640 samples
+      await candidate.decode(PROBE_PACKET); // refuses a size it cannot bring to 640 samples
       return candidate;
     };
     try {
@@ -90,10 +91,7 @@ function openWebCodecsDecoder(api: NonNullable<OpusEnvironment['webCodecs']>): P
           reject(error instanceof Error ? error : new Error('the sound decoder failed'));
         }
       });
-      // A 40 ms packet is 640 samples at the stream's rate; a decoder that answers at another size is refused, never played.
-      if (samples.length !== UNIT_SAMPLES)
-        throw new Error(`the sound decoder did not answer at ${STREAM_SAMPLE_RATE} Hz`);
-      return samples;
+      return toStreamRate(samples);
     },
     close: () => {
       if (closed) return;
@@ -106,4 +104,17 @@ function openWebCodecsDecoder(api: NonNullable<OpusEnvironment['webCodecs']>): P
       }
     },
   };
+}
+
+/**
+ * One 40 ms packet's sound at the stream's rate. A decoder that answered at a whole multiple of it (32 or 48 kHz: 1,280 or 1,920
+ * samples) is brought down by keeping every n-th sample: a 16 kHz Opus stream holds nothing above 8 kHz, so nothing is lost. Any
+ * other size is refused, never played (the worker is used instead).
+ */
+function toStreamRate(samples: Float32Array): Float32Array {
+  const step = samples.length / UNIT_SAMPLES;
+  if (!Number.isInteger(step) || step < 1)
+    throw new Error(`the sound decoder did not answer at ${STREAM_SAMPLE_RATE} Hz`);
+  if (step === 1) return samples;
+  return Float32Array.from({ length: UNIT_SAMPLES }, (_, at) => samples[at * step] ?? 0);
 }

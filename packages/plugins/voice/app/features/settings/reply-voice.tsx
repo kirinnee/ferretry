@@ -70,6 +70,10 @@ const REPLY_MODEL_NAME = 'Kokoro 82M';
 /** The sentence "Hear it" speaks: short, plain, and the kind of line a ferret says first. */
 const SAMPLE_LINE = 'Let me check the failing test.';
 
+/** Said when this device cannot decode the machine's sound (its browser has no Opus decoder that works here). */
+const cannotPlaySentence = (machine: string): string =>
+  `This device cannot play ${machine}'s voice: its sound decoder did not start. This device's own voice read the line instead.`;
+
 export interface ReplyVoiceState {
   readonly view: ReplyVoiceView | null;
   readonly busy: boolean;
@@ -149,8 +153,8 @@ export interface HearItProps {
   readonly maker?: string | undefined;
   /** A suite supplies a client with a fake socket; the page uses the shell's. */
   readonly client?: Pick<VoicePluginClient, 'socket'>;
-  /** A suite's own sound and clock; the page uses the browser's. */
-  readonly createPlayer?: () => ReplyPlayer;
+  /** A suite's own sound; the page uses the browser's. `onFailed`: this device's sound decoder could not open, so nothing would be heard. */
+  readonly createPlayer?: (onFailed: () => void) => ReplyPlayer;
   readonly createMic?: () => MicSource;
   /** This device's own voice, the fallback; the page uses the browser's. */
   readonly device?: SpeakerPort;
@@ -179,7 +183,7 @@ export function HearIt({
   machine,
   maker,
   client: injected,
-  createPlayer = createReplyPlayer,
+  createPlayer = onFailed => createReplyPlayer(undefined, undefined, onFailed),
   createMic = silentMic,
   device,
   clock = browserClock,
@@ -213,9 +217,15 @@ export function HearIt({
     const mine = run.current;
     const current = (): boolean => run.current === mine;
     setHearing({ step: 'waiting' });
-    // Created here, inside the tap: a browser lets sound start only from one.
-    player.current = createPlayer();
     const own = device ?? browserSpeaker();
+    // Created here, inside the tap: a browser lets sound start only from one. A device that cannot decode the machine's sound
+    // would hear nothing while the page said "Spoken by": it says so plainly, and its own voice reads the line.
+    player.current = createPlayer(() => {
+      if (!current()) return;
+      stop();
+      own.speak({ segments: [SAMPLE_LINE], rate: 1 }, () => undefined);
+      setHearing({ step: 'problem', sentence: cannotPlaySentence(machine) });
+    });
     own.unlock();
     let firstSoundMs: number | null = null;
     let reply: ReplyState | undefined;

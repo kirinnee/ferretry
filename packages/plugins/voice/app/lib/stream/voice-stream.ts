@@ -84,6 +84,8 @@ export interface ReplyPlayer {
   stop(): void;
   /** How much sound is still waiting to be heard, in milliseconds. */
   remainingMs(): number;
+  /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
+  failed?(): boolean;
   close(): void;
 }
 

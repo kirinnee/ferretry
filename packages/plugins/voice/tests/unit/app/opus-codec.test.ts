@@ -98,8 +98,11 @@ function webCodecs(options: {
   log?: string[];
   /** The encoder and the decoder take their input and never answer (a browser that buffers). */
   silent?: boolean;
+  /** Writes the decoded sound (default: 0.5 everywhere). */
+  fill?: (destination: Float32Array) => void;
 }) {
   const { size, supported = true, frames = UNIT_SAMPLES, log = [], silent = false } = options;
+  const fill = options.fill ?? ((destination: Float32Array) => void destination.fill(0.5));
   const api: NonNullable<OpusEnvironment['webCodecs']> = {
     isEncoderSupported: async () => supported,
     isDecoderSupported: async () => supported,
@@ -116,7 +119,7 @@ function webCodecs(options: {
         if (!silent)
           init.output({
             numberOfFrames: frames,
-            copyTo: destination => destination.fill(0.5),
+            copyTo: destination => fill(destination),
             close: () => undefined,
           });
       },
@@ -156,8 +159,33 @@ describe('WebCodecs first, the worker when it will not do', () => {
     expect((await createPacketDecoder({ webCodecs: api, openWasm: realWasm() })).engine).toBe('wasm');
   });
 
-  test('RED→GREEN (before: the page decoder was never probed): a decoder that answers at another rate is closed at open and the worker takes over', async () => {
-    const wrong = webCodecs({ size: 80, frames: 1_920 });
+  test('RED→GREEN B5-7 (before: a decoder that answered at 48 kHz, as Android’s does, went to the worker, which the page’s CSP stops, so nothing played): it is kept and brought down to 16 kHz', async () => {
+    const at48 = webCodecs({
+      size: 80,
+      frames: 1_920,
+      fill: destination => {
+        for (let at = 0; at < destination.length; at += 1) destination[at] = at;
+      },
+    });
+    const decoder = await createPacketDecoder({
+      webCodecs: at48.api,
+      openWasm: async () => {
+        throw new Error('the worker must not be needed');
+      },
+    });
+    expect(decoder.engine).toBe('webcodecs');
+    const samples = await decoder.decode(new Uint8Array(80));
+    expect(samples).toHaveLength(UNIT_SAMPLES);
+    // Every third sample of the 48 kHz answer: the 16 kHz sound, nothing invented.
+    expect([samples[0], samples[1], samples[639]]).toEqual([0, 3, 1_917]);
+    const at32 = webCodecs({ size: 80, frames: 1_280 });
+    expect(
+      await (await createPacketDecoder({ webCodecs: at32.api, openWasm: realWasm() })).decode(new Uint8Array(80)),
+    ).toHaveLength(UNIT_SAMPLES);
+  });
+
+  test('a decoder that answers at a rate that is not a whole multiple of 16 kHz is closed at open and the worker takes over', async () => {
+    const wrong = webCodecs({ size: 80, frames: 960 });
     const decoder = await createPacketDecoder({ webCodecs: wrong.api, openWasm: realWasm() });
     expect(decoder.engine).toBe('wasm');
     expect(wrong.log).toContain('decoder closed');

@@ -71,9 +71,17 @@ function rig(options: { remainingMs?: number; micFails?: boolean } = {}) {
       };
     },
   };
-  const state = { remaining: options.remainingMs ?? 0, spoken: [] as string[], players: 0, playerClosed: 0 };
-  const createPlayer = (): ReplyPlayer => {
+  const state = {
+    remaining: options.remainingMs ?? 0,
+    spoken: [] as string[],
+    players: 0,
+    playerClosed: 0,
+    /** What the player was told to call when this device's sound decoder cannot open. */
+    decoderFailed: undefined as (() => void) | undefined,
+  };
+  const createPlayer = (onFailed: () => void): ReplyPlayer => {
     state.players += 1;
+    state.decoderFailed = onFailed;
     return {
       position: () => undefined,
       play: () => undefined,
@@ -137,6 +145,37 @@ async function show(r: ReturnType<typeof rig>) {
     hasTryAgain: () => container.querySelector('[data-voice-try-again]') !== null,
   };
 }
+
+describe('Hear it on a device that cannot play the machine’s sound (B5-7)', () => {
+  test('RED→GREEN (before: it said "Spoken by" while nothing played): a decoder that cannot open says so plainly, stops the stream, and the device reads the line', async () => {
+    const r = rig();
+    const page = await show(r);
+    await page.tap();
+    await r.open();
+    await r.reply('ready');
+    await interact(() => r.state.decoderFailed?.());
+    expect(page.text()).toContain(
+      "This device cannot play PR3049's voice: its sound decoder did not start. This device's own voice read the line instead.",
+    );
+    expect(page.text()).not.toContain('Spoken by');
+    expect(r.state.spoken).toEqual(['Let me check the failing test.']);
+    expect(r.sockets.at(-1)?.closed).toBe(true);
+    expect(page.hasTryAgain()).toBe(true);
+    expect(r.clock.running()).toBe(0);
+  });
+
+  test('a decoder failure from an earlier test that was stopped changes nothing', async () => {
+    const r = rig();
+    const page = await show(r);
+    await page.tap();
+    const old = r.state.decoderFailed;
+    await r.close(1006);
+    await page.again();
+    await interact(() => old?.());
+    expect(page.text()).toContain('Asking PR3049 to speak a sentence');
+    expect(r.state.spoken).toEqual([]);
+  });
+});
 
 describe('Hear it never hangs', () => {
   test('a close with no sentence while waiting says so and offers Try again (it used to stay on "Asking…")', async () => {
