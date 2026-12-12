@@ -5,6 +5,7 @@ import {
   OfflineTurn,
   settleWindow,
   windowStart,
+  type Settled,
   type OfflineRuntime,
 } from '../../../daemon/lib/engine/offline-turn.ts';
 
@@ -193,7 +194,11 @@ describe('a window is cut by TIME, never matched by text', () => {
       ...timed('one two', 940 + shift),
     ];
     const first = settleWindow({ words: [], cut: from }, words(0), from, from + ms(6_700));
-    expect(first.settled).toEqual({ words: ['zero'], cut: from + ms(820) });
+    expect(first.settled).toEqual({
+      words: ['zero'],
+      cut: from + ms(820),
+      tail: { text: 'zero', startMs: 300 + (from / RATE) * 1000 },
+    });
     for (const shift of [-80, 0, 80])
       expect(settleWindow(first.settled, words(shift), from, from + ms(6_700)).text).toBe('zero one two');
   });
@@ -207,7 +212,11 @@ describe('a window is cut by TIME, never matched by text', () => {
     ];
     const result = settleWindow({ words: [], cut: from }, words, from, from + ms(8_000));
     // a, b and c are ready (ended by 2.2 s); the 800 ms pause after a is wider than the 340 ms after c.
-    expect(result.settled).toEqual({ words: ['a'], cut: from + ms(1_500) });
+    expect(result.settled).toEqual({
+      words: ['a'],
+      cut: from + ms(1_500),
+      tail: { text: 'a', startMs: 1_100 + (from / RATE) * 1000 },
+    });
     expect(result.text).toBe('a b c d');
   });
 
@@ -451,4 +460,85 @@ describe('dense speech with no gap wide enough to cut at (review 4)', () => {
     expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
     expect(new Set(numbers).size).toBe(numbers.length);
   });
+});
+
+describe('a one-frame timestamp shift between two live decodes (review of 3331)', () => {
+  const FRAME_MS = 80;
+  /** Words 160 ms apart in the turn: the last token 80 ms after the start, the end 160 ms after it: every gap is 80 ms. */
+  const spoken = (count: number, firstMs = 1_120): HeardWord[] =>
+    Array.from({ length: count }, (_, index) => ({
+      text: ['one', 'two', 'three', 'four', 'five'][index] ?? `w${index}`,
+      startMs: firstMs + index * 160,
+      lastMs: firstMs + index * 160 + FRAME_MS,
+      endMs: firstMs + index * 160 + 160,
+    }));
+  /** What a decode of the audio from `from` reports: the words that started in it, each moved by `shift(index)`, in the window's own time. */
+  const heardFrom = (words: readonly HeardWord[], from: number, shift: (index: number) => number): HeardWord[] =>
+    words
+      .map((word, index) => ({ word, index }))
+      .filter(({ word }) => word.startMs >= (from / RATE) * 1000)
+      .map(({ word, index }) => {
+        const by = shift(index) - (from / RATE) * 1000;
+        return { text: word.text, startMs: word.startMs + by, lastMs: word.lastMs + by, endMs: word.endMs + by };
+      });
+
+  const first = (): { settled: Settled; from: number } => {
+    const result = settleWindow({ words: [], cut: 0 }, spoken(5), 0, ms(7_400));
+    expect(result.settled.words).toEqual(['one', 'two', 'three']);
+    expect(result.settled.cut).toBe(ms(1_560));
+    return { settled: result.settled, from: windowStart(result.settled.cut) };
+  };
+
+  test('five words 160 ms apart: every one 80 ms earlier in the next decode still shows all five (four was dropped)', () => {
+    const { settled, from } = first();
+    const next = settleWindow(
+      settled,
+      heardFrom(spoken(5), from, () => -FRAME_MS),
+      from,
+      ms(8_600),
+    );
+    expect(next.text).toBe('one two three four five');
+  });
+
+  test('no word is said twice when the next decode puts every time 80 ms later or not at all moved', () => {
+    const { settled, from } = first();
+    for (const by of [FRAME_MS, 0]) {
+      const next = settleWindow(
+        settled,
+        heardFrom(spoken(5), from, () => by),
+        from,
+        ms(8_600),
+      );
+      expect(next.text).toBe('one two three four five');
+    }
+  });
+
+  test('alternating shifts over a 32 s dense turn keep every word, once, in order', () => {
+    for (const start of [0, 1, 2, 3]) alternating(start);
+  });
+
+  /** Every decode moves all the times by the next of 0, -80, 0, +80 ms (a step of at most a frame from the one before). */
+  function alternating(start: number): void {
+    const count = 190;
+    const words = spoken(count).map((word, index) => ({ ...word, text: `w${index}` }));
+    const steps = [0, -FRAME_MS, 0, FRAME_MS];
+    let settled: Settled = { words: [], cut: 0 };
+    let shown = '';
+    let decode = start;
+    for (let to = 1_200; to <= 32_000; to += 1_200) {
+      const from = to > 12_000 ? windowStart(settled.cut) : 0;
+      const shift = (): number => steps[decode % steps.length] ?? 0;
+      const heard = heardFrom(words, from, shift).filter(word => word.endMs + (from / RATE) * 1000 <= to);
+      const result = settleWindow(settled, heard, from, ms(to));
+      settled = result.settled;
+      shown = result.text;
+      decode += 1;
+      const said = shown.split(' ').filter(word => word !== '');
+      const numbers = said.map(word => Number(word.slice(1)));
+      // Every word that has ended is shown once, in order, from the first.
+      expect(numbers).toEqual(numbers.map((_, index) => index));
+      expect(numbers.length).toBeGreaterThan(Math.floor((to - 1_120 - 1_800) / 160));
+    }
+    expect(shown.split(' ').length).toBeGreaterThan(150);
+  }
 });

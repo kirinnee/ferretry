@@ -59,6 +59,26 @@ export interface Settled {
   readonly words: readonly string[];
   /** In samples from the start of the turn. */
   readonly cut: number;
+  /**
+   * The last settled word and where its decode put it (ms into the turn). A decode can move a token by a frame, and where words
+   * are 160 ms apart a cut half way leaves no room for that, so the next decode finds the boundary by this word (its text and a
+   * time within a frame), and only without it by the cut's time.
+   */
+  readonly tail?: { readonly text: string; readonly startMs: number };
+}
+
+/** Where the settled tail is in a decode: the word with its text whose start is nearest, within a frame (80 ms) either way. */
+function findTail(words: readonly HeardWord[], tail: { readonly text: string; readonly startMs: number }): number {
+  let found = -1;
+  let nearest = ms(FRAME);
+  words.forEach((word, index) => {
+    const off = Math.abs(word.startMs - tail.startMs);
+    if (word.text === tail.text && off <= nearest) {
+      found = index;
+      nearest = off;
+    }
+  });
+  return found;
 }
 
 /**
@@ -98,8 +118,10 @@ function denseCut(
 
 /**
  * Takes one decode of the audio from `from` to `to` (samples into the turn) and the words settled before it, and says what
- * is shown and what is settled now. WORDS ARE CUT BY TIME, NEVER MATCHED BY TEXT: of the decode only the words that START at or
- * after the cut are new (the window began a second earlier, and those words are already shown); of those, every word that ended
+ * is shown and what is settled now. WORDS ARE CUT BY TIME, NEVER MATCHED BY A PHRASE: of the decode only the words after the cut
+ * are new (the window began a second earlier, and those words are already shown) — the cut is told by the one settled tail word
+ * (its text and a start within a frame, so a token that moved by 80 ms neither drops nor repeats a word), and by the cut's time
+ * (words that START at or after it) when the tail is not heard again; of those, every word that ended
  * `SETTLED` before `to` is settled, up to a gap between two words wide enough to cut at, and the cut moves to the middle of that
  * gap. A word settled is never changed or removed, so what was shown can only grow at its end.
  */
@@ -115,7 +137,11 @@ export function settleWindow(
     lastMs: word.lastMs + ms(from),
     endMs: word.endMs + ms(from),
   });
-  const fresh = heard.map(at).filter(word => word.startMs >= ms(settled.cut));
+  const everything = heard.map(at);
+  // The words after the settled tail when it is found again (a frame of drift either way); else those that start at or after the cut.
+  const anchor = settled.tail === undefined ? -1 : findTail(everything, settled.tail);
+  const fresh = anchor >= 0 ? everything.slice(anchor + 1) : everything.filter(word => word.startMs >= ms(settled.cut));
+  const seen = anchor >= 0 ? everything[anchor] : undefined;
   const ripe = ms(to - SETTLED);
   let upTo = -1;
   let cutMs = 0;
@@ -143,7 +169,13 @@ export function settleWindow(
     }
   }
   const words = [...settled.words, ...fresh.slice(0, upTo + 1).map(word => word.text)];
-  const next = upTo < 0 ? settled : { words, cut: Math.max(settled.cut, samplesOf(cutMs)) };
+  const last = fresh[upTo];
+  const next: Settled =
+    last !== undefined
+      ? { words, cut: Math.max(settled.cut, samplesOf(cutMs)), tail: { text: last.text, startMs: last.startMs } }
+      : seen !== undefined
+        ? { ...settled, tail: { text: seen.text, startMs: seen.startMs } }
+        : settled;
   return { settled: next, text: [...settled.words, ...fresh.map(word => word.text)].join(' ') };
 }
 
