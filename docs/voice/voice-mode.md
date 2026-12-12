@@ -290,8 +290,8 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   barge-in. The check's result is logged as counts only (`[voice-mode] echo check passed|failed {units, loudUnits}` in the
   browser console), never audio or words, so one try on a phone says which way it went. Declared gaps: a person who talks over
   the voice inside the first 2 s fails the check for the stream; the first block of a gated unit may be captured a render
-  before the gate lands (the voice has not begun sounding then); and telling the ferret where the phone's voice was cut (V4)
-  is not wired here: the call to `interrupt()` is added by whichever of V3 and V4 lands second.
+  before the gate lands (the voice has not begun sounding then). The cut is told to the ferret by V4's own path: the reader's
+  `stop('person')` (talking over it, or a tap on Mute reply voice) says what was and was not heard through `onCut`.
 
 ### Setting voice mode up in New machine setup (the machine's Voice step)
 
