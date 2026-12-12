@@ -120,8 +120,14 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
       <StepCommand>{plan.command}</StepCommand>
       {plan.kind === 'runnable' ? (
         <div className="ob-actions cx-actions--stretch">
-          <Button variant="primary" disabled={installing} data-install-run="" onClick={() => void install()}>
-            {installing ? 'Installing…' : 'Install Codex'}
+          <Button
+            variant="primary"
+            busy={installing}
+            busyLabel="Installing…"
+            data-install-run=""
+            onClick={() => void install()}
+          >
+            Install Codex
           </Button>
         </div>
       ) : null}
@@ -132,8 +138,8 @@ export function InstalledPage({ client, step }: { readonly client: OnboardingCli
       )}
       {canCheckAgain ? (
         <StepActions>
-          <Button disabled={installing} data-install-recheck="" onClick={() => void look(false)}>
-            {installing ? 'Checking…' : 'Check again'}
+          <Button busy={installing} busyLabel="Checking…" data-install-recheck="" onClick={() => void look(false)}>
+            Check again
           </Button>
         </StepActions>
       ) : null}
