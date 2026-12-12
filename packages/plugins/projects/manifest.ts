@@ -230,10 +230,11 @@ export default definePlugin({
   // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
   uses: { ferrets: FerretsPort, runtimes: RuntimesPort },
 
-  // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises.
+  // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
+  // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.
   permissions: {
     roots: ['imports'],
-    spawn: ['git', 'mkdir', 'rmdir'],
+    spawn: ['git', 'mkdir', 'rmdir', 'ssh'],
     readOnlySpawn: TREE_GIT_READS,
     writePins: [{ root: 'imports', capability: filesystemConfigure.capability }],
   },

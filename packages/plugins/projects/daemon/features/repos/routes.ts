@@ -61,7 +61,7 @@ const keepScan = async (
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
   const savedOnly = (refusal: unknown) => {
     if (!(refusal instanceof ApiError) || refusal.status !== 403) throw refusal;
-    return jsonResponse({ repos: project.repos ?? [], truncated: true });
+    return jsonResponse({ repos: project.repos ?? [], truncated: true, truncatedBy: 'refused' });
   };
   if (belowHome(project.path, await scan.browser.home()) === undefined) {
     try {
@@ -77,7 +77,7 @@ const keepScan = async (
     if (cloned !== undefined) throw refusal;
     return savedOnly(refusal);
   }
-  if (cloned !== undefined && !result.repos.some(repo => repo.path === cloned))
+  if (cloned !== undefined && !result.checkoutPaths.includes(cloned))
     throw cloneRefused(
       'Git finished, but the new repository could not be listed. Check the project folder before trying again.',
     );
@@ -85,7 +85,11 @@ const keepScan = async (
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
   const kept = await registry.recordRepos(id, result.repos, !result.truncated, () => listChanged(id));
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
-  return jsonResponse({ repos: kept.value.repos ?? [], truncated: result.truncated });
+  return jsonResponse({
+    repos: kept.value.repos ?? [],
+    truncated: result.truncated,
+    ...(result.truncatedBy === undefined ? {} : { truncatedBy: result.truncatedBy }),
+  });
 };
 
 /** `PUT /v1/projects/:id/accounts` `{accounts}`: the whole list, in order. Answers the project. */

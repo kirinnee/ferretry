@@ -1,0 +1,270 @@
+import { describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
+import { MAX_PROJECT_REPOS } from '../../../contract/index.ts';
+import type { FolderBrowser, HeldFolder } from '../../../daemon/features/folders/port.ts';
+import { describeRemoteVia, parseGitRemote } from '../../../daemon/features/repos/remote.ts';
+import { MAX_SCAN_FOLDERS, scanRepos } from '../../../daemon/features/repos/scan.ts';
+import { hostnameOfSshConfig, onceEach, sshHostOf } from '../../../daemon/features/repos/ssh-alias.ts';
+
+const AT = '2026-12-12T00:00:00.000Z' as Instant;
+const HOME = '/home/me';
+const P = `${HOME}/nitroso`;
+
+/** What a checkout holds: its `origin` URL, or the `gitdir:` line a linked work tree keeps in its `.git` file. */
+type Checkout = { readonly origin?: string; readonly gitFile?: string };
+
+/** A project folder as `folder -> child names`, where every name in `checkouts` is a repository (by absolute path). */
+function world(tree: Record<string, readonly string[]>, checkouts: Record<string, Checkout>): FolderBrowser {
+  return {
+    home: async () => HOME,
+    holdsSignIn: async () => false,
+    leaf: async path => (path in tree ? 'present' : 'missing'),
+    realPaths: async paths => paths.filter(path => path in tree),
+    open: async (path, verdict) => {
+      if (!(path in tree)) return { ok: false, reason: 'refused' };
+      const judged = await verdict(path);
+      if (judged !== undefined) return { ok: false, reason: judged };
+      const folder: HeldFolder = {
+        real: path,
+        entries: async limit => ({
+          entries: (tree[path] ?? []).slice(0, limit).map(name => ({ name, kind: 'directory' as const, modified: AT })),
+          more: (tree[path] ?? []).length > limit,
+        }),
+        lookup: async name => ((name === '.git' ? path : `${path}/${name}`) in checkouts ? 'present' : 'missing'),
+        readText: async rel => {
+          const inside = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+          const leaf = rel.slice(rel.lastIndexOf('/') + 1);
+          if (rel === '.git/config') return configOf(checkouts[path]);
+          if (rel === '.git') return checkouts[path]?.gitFile;
+          if (leaf === 'config' && inside.endsWith('/.git'))
+            return configOf(checkouts[`${path}/${inside.slice(0, -'/.git'.length)}`]);
+          if (leaf === '.git') return checkouts[`${path}/${inside}`]?.gitFile;
+          return undefined;
+        },
+        hasGit: async name => `${path}/${name}` in checkouts,
+        device: async () => 'd1',
+        makeLeaf: async () => ({ kind: 'failed' }),
+        close: async () => undefined,
+      };
+      return { ok: true, folder };
+    },
+  };
+}
+const configOf = (checkout: Checkout | undefined): string | undefined =>
+  checkout?.origin === undefined ? undefined : `[remote "origin"]\n\turl = ${checkout.origin}\n`;
+
+/** A folder that holds `names`, each of them a checkout. */
+const flat = (names: readonly string[], origin: (name: string) => string | undefined) => {
+  const tree: Record<string, readonly string[]> = { [P]: names };
+  const checkouts: Record<string, Checkout> = {};
+  for (const name of names) {
+    tree[`${P}/${name}`] = [];
+    const url = origin(name);
+    checkouts[`${P}/${name}`] = url === undefined ? {} : { origin: url };
+  }
+  return { tree, checkouts };
+};
+
+const NICKNAMES: Record<string, string> = { 'github-atomi': 'github.com', 'github-durian': 'github.com' };
+const hostOf = async (alias: string) => NICKNAMES[alias] ?? null;
+
+describe('a nickname host reads as GitHub', () => {
+  test('every SSH spelling carries its nickname; a plain https remote does not', () => {
+    expect(parseGitRemote('github-atomi:AtomiCloud/nitroso.zinc.git')).toEqual({
+      host: 'github-atomi',
+      repo: 'AtomiCloud/nitroso.zinc',
+      ssh: true,
+    });
+    expect(parseGitRemote('git@github-atomi:AtomiCloud/nitroso.zinc.git')?.host).toBe('github-atomi');
+    expect(parseGitRemote('ssh://git@github-durian/ProtoDurian/app')).toEqual({
+      host: 'github-durian',
+      repo: 'ProtoDurian/app',
+      ssh: true,
+    });
+    expect(parseGitRemote('ssh://git@github-durian:2222/ProtoDurian/app')?.host).toBe('github-durian');
+    expect(parseGitRemote('https://github.com/o/r')?.ssh).toBe(false);
+  });
+  test('a nickname that ssh resolves to github.com is GitHub; one it cannot resolve, or that is elsewhere, is left as written', async () => {
+    expect(await describeRemoteVia('git@github-atomi:AtomiCloud/nitroso.git', hostOf)).toEqual({
+      remote: 'https://github.com/AtomiCloud/nitroso',
+      provider: 'github',
+    });
+    expect(await describeRemoteVia('ssh://git@github-durian/ProtoDurian/app', hostOf)).toEqual({
+      remote: 'https://github.com/ProtoDurian/app',
+      provider: 'github',
+    });
+    expect(await describeRemoteVia('git@work-git:team/app.git', async () => 'git.example.com')).toEqual({
+      remote: 'https://work-git/team/app',
+    });
+    expect(await describeRemoteVia('git@mystery:team/app.git', async () => null)).toEqual({
+      remote: 'https://mystery/team/app',
+    });
+  });
+  test('an https remote and a real github.com host never ask ssh', async () => {
+    const asked: string[] = [];
+    const spy = async (alias: string) => {
+      asked.push(alias);
+      return null;
+    };
+    await describeRemoteVia('https://github.com/o/r', spy);
+    await describeRemoteVia('git@github.com:o/r.git', spy);
+    await describeRemoteVia('https://git.example.com/o/r', spy);
+    expect(asked).toEqual([]);
+  });
+  test('ssh -G output: the hostname line, whatever its case; nothing when there is none', () => {
+    expect(hostnameOfSshConfig('user git\nhostname github.com\nport 22\n')).toBe('github.com');
+    expect(hostnameOfSshConfig('HostName GitHub.com\n')).toBe('github.com');
+    expect(hostnameOfSshConfig('user git\nport 22\n')).toBeNull();
+    expect(hostnameOfSshConfig('hostname \n')).toBeNull();
+  });
+  test('ssh is run as `ssh -G <nickname>` only, a failure or a throw answers null, and each nickname is asked once', async () => {
+    const calls: (readonly string[])[] = [];
+    const spawn = {
+      run: async (program: string, args: readonly string[]) => {
+        calls.push([program, ...args]);
+        if (args[1] === 'broken') throw new Error('no ssh here');
+        return { exitCode: args[1] === 'failing' ? 255 : 0, stdout: 'hostname github.com\n', stderr: '' };
+      },
+    } as unknown as Parameters<typeof sshHostOf>[0];
+    const once = onceEach(sshHostOf(spawn));
+    expect(await Promise.all([once('github-atomi'), once('github-atomi'), once('github-atomi')])).toEqual([
+      'github.com',
+      'github.com',
+      'github.com',
+    ]);
+    expect(await once('failing')).toBeNull();
+    expect(await once('broken')).toBeNull();
+    expect(calls).toEqual([
+      ['ssh', '-G', 'github-atomi'],
+      ['ssh', '-G', 'failing'],
+      ['ssh', '-G', 'broken'],
+    ]);
+  });
+});
+
+describe('checkouts of one repository are one repository', () => {
+  test('a fixture shaped like nitroso: 4 repos in 9 checkouts, nicknames read as GitHub', async () => {
+    const origins: Record<string, string> = {
+      zinc: 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
+      'zinc-2': 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
+      'zinc-3': 'https://github.com/atomicloud/NITROSO.zinc',
+      helium: 'git@github-atomi:AtomiCloud/nitroso.helium.git',
+      'helium-2': 'git@github-atomi:AtomiCloud/nitroso.helium.git',
+      tin: 'git@github-atomi:AtomiCloud/nitroso.tin.git',
+      'tin-2': 'git@github-atomi:AtomiCloud/nitroso.tin.git',
+      'tin-3': 'git@github-atomi:AtomiCloud/nitroso.tin.git',
+      durian: 'ssh://git@github-durian/ProtoDurian/app',
+    };
+    const { tree, checkouts } = flat(Object.keys(origins), name => origins[name]);
+    const found = await scanRepos(P, { browser: world(tree, checkouts), hostOf });
+    expect(found.truncated).toBe(false);
+    expect(found.truncatedBy).toBeUndefined();
+    expect(found.repos).toEqual([
+      { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github' },
+      { path: 'helium', remote: 'https://github.com/AtomiCloud/nitroso.helium', provider: 'github', checkouts: 2 },
+      { path: 'tin', remote: 'https://github.com/AtomiCloud/nitroso.tin', provider: 'github', checkouts: 3 },
+      { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 3 },
+    ]);
+    expect(found.checkoutPaths).toHaveLength(9);
+  });
+  test('without a nickname lookup a nickname stays a host of its own: nothing is guessed', async () => {
+    const { tree, checkouts } = flat(['a', 'b'], () => 'git@github-atomi:AtomiCloud/x.git');
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toEqual([{ path: 'a', remote: 'https://github-atomi/AtomiCloud/x', checkouts: 2 }]);
+  });
+  test('each nickname is asked about once for the whole scan, however many checkouts use it', async () => {
+    const asked: string[] = [];
+    const { tree, checkouts } = flat(['a', 'b', 'c', 'd'], name => `git@github-atomi:AtomiCloud/${name}.git`);
+    await scanRepos(P, {
+      browser: world(tree, checkouts),
+      hostOf: async alias => {
+        asked.push(alias);
+        return 'github.com';
+      },
+    });
+    expect(asked).toEqual(['github-atomi']);
+  });
+  test('95 checkouts of 16 repositories are not cut at 50: the cap counts repositories', async () => {
+    const names = Array.from({ length: 95 }, (_, n) => `c${String(n).padStart(2, '0')}`);
+    const { tree, checkouts } = flat(names, name => `git@github.com:o/repo${Number(name.slice(1)) % 16}.git`);
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toHaveLength(16);
+    expect(found.repos.reduce((sum, repo) => sum + (repo.checkouts ?? 1), 0)).toBe(95);
+    expect(found.checkoutPaths).toHaveLength(95);
+    expect(found.truncated).toBe(false);
+  });
+  test('past the cap a repository is left out and the answer says `repos`; the checkouts of a listed one are still counted', async () => {
+    const names = [
+      ...Array.from({ length: MAX_PROJECT_REPOS + 5 }, (_, n) => `r${String(n).padStart(3, '0')}`),
+      'again',
+    ];
+    const { tree, checkouts } = flat(names, name => `git@github.com:o/${name === 'again' ? 'r000' : name}.git`);
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toHaveLength(MAX_PROJECT_REPOS);
+    expect(found.truncated).toBe(true);
+    expect(found.truncatedBy).toBe('repos');
+    expect(found.repos[0]).toMatchObject({ path: 'again', checkouts: 2 });
+  });
+  test('the folder bound says `folders`, and wins over a cap that was also reached', async () => {
+    const names = Array.from({ length: MAX_PROJECT_REPOS + 5 }, (_, n) => `g${n}`);
+    const tree: Record<string, readonly string[]> = { [P]: names };
+    const checkouts: Record<string, Checkout> = {};
+    for (const [at, name] of names.entries()) {
+      tree[`${P}/${name}`] = Array.from({ length: Math.ceil(MAX_SCAN_FOLDERS / names.length) + 2 }, (_, n) => `s${n}`);
+      for (const child of tree[`${P}/${name}`] ?? []) tree[`${P}/${name}/${child}`] = [];
+      if (at < names.length) checkouts[`${P}/${name}/s0`] = { origin: `git@github.com:o/${name}.git` };
+    }
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.truncated).toBe(true);
+    expect(found.truncatedBy).toBe('folders');
+  });
+  test('a refused or missing project folder says `refused`', async () => {
+    expect(await scanRepos('/nowhere', { browser: world({}, {}) })).toMatchObject({
+      repos: [],
+      truncated: true,
+      truncatedBy: 'refused',
+    });
+  });
+  test('a repository and its linked work trees are one repository, even with no remote', async () => {
+    const tree: Record<string, readonly string[]> = {
+      [P]: ['main', 'wt-a', 'wt-b', 'other'],
+      [`${P}/main`]: [],
+      [`${P}/wt-a`]: [],
+      [`${P}/wt-b`]: [],
+      [`${P}/other`]: [],
+    };
+    const checkouts: Record<string, Checkout> = {
+      [`${P}/main`]: {},
+      [`${P}/wt-a`]: { gitFile: `gitdir: ${P}/main/.git/worktrees/wt-a\n` },
+      [`${P}/wt-b`]: { gitFile: 'gitdir: ../main/.git/worktrees/wt-b\n' },
+      [`${P}/other`]: {},
+    };
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toEqual([{ path: 'main', checkouts: 3 }, { path: 'other' }]);
+    expect(found.checkoutPaths).toEqual(['main', 'other', 'wt-a', 'wt-b']);
+  });
+  test('a work tree seen BEFORE its repository still joins it: the repository bridges the two groups, whatever the order', async () => {
+    const origin = 'git@github.com:o/app.git';
+    const tree: Record<string, readonly string[]> = {
+      [P]: ['wt', 'clone', 'main'],
+      [`${P}/wt`]: [],
+      [`${P}/clone`]: [],
+      [`${P}/main`]: [],
+    };
+    const checkouts: Record<string, Checkout> = {
+      [`${P}/wt`]: { gitFile: `gitdir: ${P}/main/.git/worktrees/wt\n` },
+      [`${P}/clone`]: { origin },
+      [`${P}/main`]: { origin },
+    };
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toEqual([
+      { path: 'clone', remote: 'https://github.com/o/app', provider: 'github', checkouts: 3 },
+    ]);
+  });
+  test('a project folder that is itself a repository answers just itself, once', async () => {
+    const found = await scanRepos(P, {
+      browser: world({ [P]: ['x'], [`${P}/x`]: [] }, { [P]: { origin: 'git@github.com:o/r.git' } }),
+    });
+    expect(found.repos).toEqual([{ path: '.', remote: 'https://github.com/o/r', provider: 'github' }]);
+  });
+});
