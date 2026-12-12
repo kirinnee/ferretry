@@ -39,13 +39,17 @@ const daemon = (
   discovery: boolean,
   ferret: Record<string, unknown> = {},
   catalog: unknown = CATALOG,
+  rosterReadable = true,
 ): { readonly client: RuntimesClient; readonly asked: Asked[] } => {
   const roster = runtimeCatalog(runtimeView({ wrapper: 'claude-you' }));
   const asked: Asked[] = [];
   const client = {
     call: async (route: string, input?: { readonly body?: unknown }) => {
       asked.push({ route, ...(input?.body === undefined ? {} : { body: input.body }) });
-      if (route === 'GET /v1/runtimes') return roster;
+      if (route === 'GET /v1/runtimes') {
+        if (rosterReadable) return roster;
+        throw new Error('The machine did not answer.');
+      }
       if (route === 'GET /v1/ferrets/:ferretId')
         return ferretSummary({
           id: 's-1',
@@ -170,6 +174,29 @@ describe('the runtime picker in the composer row', () => {
     expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe(
       'Runs on Claude · signed in on this machine',
     );
+  });
+
+  it('says plainly that a runtime the roster no longer has is gone, while the ferret keeps running', async () => {
+    const root = await draw(daemon(true, { runtime: 'claude-minimax' }).client);
+    await interact(() => must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the chip').click());
+    await settleUntil(
+      () => popover()?.querySelector('[data-runtime-runs-on]') != null,
+      () => `the popover said the runtime is gone; drew: ${popover()?.textContent ?? ''}`,
+      interact,
+    );
+    const line = must(popover()?.querySelector('[data-runtime-runs-on]') ?? null, 'the runs-on line');
+    expect(line.textContent).toBe(
+      'Runtime claude-minimax is not on this machine any more. This ferret keeps running; a restart will ask you to pick a runtime.',
+    );
+    expect(line.getAttribute('data-runtime-runs-on')).toBe('gone');
+  });
+
+  it('draws nothing about the runtime when the roster cannot be read — an unread roster is never a missing runtime', async () => {
+    const root = await draw(daemon(true, { runtime: 'claude-minimax' }, CATALOG, false).client);
+    await interact(() => must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the chip').click());
+    await settle();
+    expect(popover()).not.toBeNull();
+    expect(popover()?.querySelector('[data-runtime-runs-on]')).toBeNull();
   });
 
   it('closes on a tap outside the popover', async () => {

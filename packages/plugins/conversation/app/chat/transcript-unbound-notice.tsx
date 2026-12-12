@@ -56,30 +56,28 @@ export function TranscriptUnboundNotice({ onCheckAgain, onRestart }: TranscriptU
     >
       <p className="m-0">{TRANSCRIPT_UNBOUND_COPY}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <button
-          className="rounded-sm border border-warn-border px-2 py-1 font-semibold hover:bg-surface"
-          onClick={onCheckAgain}
-          type="button"
-        >
+        <Button onClick={onCheckAgain} size="sm" type="button" variant="secondary">
           Check again
-        </button>
+        </Button>
         {onRestart === undefined ? null : (
           <details className="min-w-0">
             <summary className="w-fit cursor-pointer select-none rounded-sm px-1.5 py-1 font-medium hover:bg-surface">
               Restart CLI…
             </summary>
             <p className="mb-0 mt-1">{TRANSCRIPT_UNBOUND_RESTART_COPY}</p>
-            <Button
-              busy={restarting}
-              busyLabel="restarting…"
-              size="sm"
-              className="mt-1.5 rounded-sm border border-warn-border px-2 py-1 font-semibold hover:bg-surface disabled:cursor-wait disabled:opacity-60"
-              disabled={restarting}
-              onClick={() => void restart()}
-              type="button"
-            >
-              Restart
-            </Button>
+            <div className="mt-1.5">
+              <Button
+                busy={restarting}
+                busyLabel="restarting…"
+                size="sm"
+                disabled={restarting}
+                onClick={() => void restart()}
+                type="button"
+                variant="secondary"
+              >
+                Restart
+              </Button>
+            </div>
           </details>
         )}
       </div>

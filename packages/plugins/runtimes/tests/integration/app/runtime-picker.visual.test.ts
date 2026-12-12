@@ -418,6 +418,35 @@ for (const mode of ['light', 'dark'] as const)
         }
       });
 
+    it('a runtime the roster no longer has is said plainly in the popover, wholly inside the window', async () => {
+      for (const size of [WINDOWS[0], WINDOWS[2]]) {
+        const { tab, close } = await open(size, mode, '&gone=1');
+        try {
+          await tab.click('[data-runtime-chip="model"]');
+          await tab.waitForSelector('[data-runtime-runs-on="gone"]');
+          await tab.waitForTimeout(size.phone ? 450 : 150);
+          await shot(tab, `${size.name}-${mode}-gone-runtime`);
+          const seen = await tab.evaluate(() => {
+            const line = document.querySelector('[data-runtime-runs-on="gone"]');
+            const box = line?.getBoundingClientRect();
+            return {
+              text: line?.textContent ?? '',
+              left: box?.left ?? NaN,
+              right: box?.right ?? NaN,
+              windowWidth: window.innerWidth,
+            };
+          });
+          expect(seen.text).toBe(
+            'Runtime claude-minimax is not on this machine any more. This ferret keeps running; a restart will ask you to pick a runtime.',
+          );
+          expect(seen.left, 'inside the window').toBeGreaterThanOrEqual(0);
+          expect(seen.right, 'inside the window').toBeLessThanOrEqual(seen.windowWidth);
+        } finally {
+          await close();
+        }
+      }
+    });
+
     it('with no runtime discovery the popover says so once, quietly — no red alert', async () => {
       const { tab, close } = await open(WINDOWS[0], mode, '&discovery=0');
       try {
