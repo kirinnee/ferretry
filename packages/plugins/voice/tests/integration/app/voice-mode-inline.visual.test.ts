@@ -245,7 +245,6 @@ describe('Voice mode inline: no overlay', () => {
             purpose: 'chat',
             ferretId: 'ferret-1',
             session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
-            style: 'quick',
             reply: 'machine',
             // the person's pause choice (Settings › Voice mode), quick unless they picked another
             style: 'quick',
