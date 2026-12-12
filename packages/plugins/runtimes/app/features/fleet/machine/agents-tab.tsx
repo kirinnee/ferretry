@@ -3,22 +3,30 @@
  * what they may do (permissions, what they may control), then how they come back (auto-resume, agenda mode,
  * conversations). The Warden, learning and pack settings are their own plugins' tabs here.
  *
- * Every setting but "Keep in sync" is one `machine.settings` change (`machine-settings.ts`: the wire carries them all
+ * Auto-resume and agenda mode are each one `machine.settings` change (`machine-settings.ts`: the wire carries them all
  * together, so a section that edits one never clobbers the rest), applied through the same preview-and-apply panel as
  * every Machines change. Whether a caller may save, and whether a loosening waits for the owner, is the daemon's answer
- * (`machine.authority`, `changes.authority`): this screen asks, it does not decide. "Keep in sync" is
- * `conversation.yaml`, written through the kernel's config file routes.
+ * (`machine.authority`, `changes.authority`): this screen asks, it does not decide. A setting Runtimes holds no file
+ * for is written to the file that owns it, through the kernel's config file routes: "Keep in sync" is
+ * `conversation.yaml`, "What agents may control" is `limits.yaml`.
  */
 
 import { Loading } from '@ferretry/app/ui';
 import { ChoiceCards, SettingRow, SettingSwitch } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import type { AgentControl, MachineView } from '../../../../contract/index.ts';
+import {
+  type AgentControl,
+  LIMITS_FILE,
+  LIMITS_PLUGIN,
+  type MachineView,
+  sameAgentControl,
+} from '../../../../contract/index.ts';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
+import { readAgentControl, saveAgentControl } from '../../../lib/agent-control-file.ts';
 import { CONVERSATION_FILE, readKeepInSyncDocument, saveKeepInSync } from '../../../lib/conversation-file.ts';
 import { reasonOf } from '../../../lib/config-files.ts';
 import { PERMISSION_FILES, readPermissionMode, savePermissionMode } from '../../../lib/harness-permission-files.ts';
@@ -182,28 +190,81 @@ function AgentPermissionsSection({
   );
 }
 
-function AgentControlSection({ machine, machineName, changes, onSaved }: SectionProps) {
-  const current = machine.agentControl;
-  const [draft, setDraft] = useState<AgentControl>(current);
-  const pending = AGENT_CONTROL_KINDS.some(kind => draft[kind] !== current[kind]);
+/**
+ * Settings › Agents › What agents may control. The switches are `agentControl` in `limits.yaml` — the one file Ferrets
+ * reads for every agent action (`agent-control-file.ts`) — so the page reads it from there and Save writes it there. A
+ * switch turned ON is a loosening the daemon holds for the owner, and the page says so.
+ */
+function AgentControlSection({
+  client,
+  machineName,
+  authority,
+}: {
+  readonly client: LiveRuntimesClient;
+  readonly machineName: string;
+  readonly authority: AccountChanges['authority'];
+}) {
+  const [saved, setSaved] = useState<AgentControl | null>(null);
+  const [draft, setDraft] = useState<AgentControl | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [held, setHeld] = useState(false);
+  const savedRef = useRef<AgentControl | null>(null);
+
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    readAgentControl(client).then(
+      next => {
+        if (!live || next === null) return;
+        const before = savedRef.current;
+        savedRef.current = next;
+        setSaved(next);
+        // An edit in progress is the person's: only a draft that was not edited follows the file.
+        setDraft(now => (now === null || sameAgentControl(now, before) ? next : now));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  useEffect(read, [read]);
+  useConfigFileChanges(client, LIMITS_FILE, () => void read(), LIMITS_PLUGIN);
+
+  const pending = saved !== null && draft !== null && !sameAgentControl(draft, saved);
   const save = (): void => {
-    void changes.apply(machineSettings(machine, { agentControl: draft })).then(result => {
-      if (result.kind !== 'applied') return;
-      onSaved();
-    });
+    if (draft === null) return;
+    setBusy(true);
+    setRefusal(null);
+    setHeld(false);
+    saveAgentControl(client, draft).then(
+      result => {
+        setBusy(false);
+        if (result === 'broken') return setRefusal('limits.yaml has a problem; fix it in the Files panel first.');
+        if (result === 'held') return setHeld(true);
+        savedRef.current = draft;
+        setSaved(draft);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setRefusal(reasonOf(failure));
+      },
+    );
   };
   return (
     <FleetGroup label="What agents may control" name="agent-control">
       {AGENT_CONTROL_KINDS.map(kind => (
         <SwitchRow
           key={kind}
-          checked={draft[kind]}
+          checked={draft?.[kind] ?? false}
+          disabled={draft === null}
           label={AGENT_CONTROL_WORDS[kind].title}
           {...(AGENT_CONTROL_WORDS[kind].hint === undefined ? {} : { hint: AGENT_CONTROL_WORDS[kind].hint })}
           explanation={AGENT_CONTROL_WORDS[kind].detail}
           onChange={on => {
-            setDraft({ ...draft, [kind]: on });
-            changes.clear();
+            setDraft({ ...(draft as AgentControl), [kind]: on });
+            setRefusal(null);
+            setHeld(false);
           }}
         />
       ))}
@@ -211,20 +272,29 @@ function AgentControlSection({ machine, machineName, changes, onSaved }: Section
         <p className="m-0 text-meta leading-base text-muted" data-agent-control-hint="">
           Applies to an agent’s next action on {machineName}; nothing already running is interrupted.
         </p>
+        {held ? (
+          <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-note="">
+            {HELD_CHANGE_SENTENCE}
+          </p>
+        ) : null}
         {pending ? (
           <ChangeApplyPanel
             machineName={machineName}
-            authority={changes.authority}
-            busy={changes.busy}
-            refusal={changes.refusal}
+            authority={authority}
+            busy={busy}
+            refusal={refusal}
             submitLabel="Save what agents may control"
             onSubmit={save}
           >
-            <Button type="button" data-agent-control-undo="" onClick={() => setDraft(current)}>
+            <Button type="button" data-agent-control-undo="" onClick={() => setDraft(saved)}>
               Undo
             </Button>
           </ChangeApplyPanel>
-        ) : null}
+        ) : refusal === null ? null : (
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-change-refusal="">
+            {refusal}
+          </p>
+        )}
       </Block>
     </FleetGroup>
   );
@@ -438,7 +508,7 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
         </p>
       </div>
       <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
-      <AgentControlSection key={Object.values(machine.agentControl).join(',')} {...props} />
+      <AgentControlSection client={client} machineName={machineName} authority={changes.authority} />
       <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} client={client} />
       <AgendaModeSection key={`agenda-${String(machine.agendaMode)}`} {...props} />
       <ConversationsSection client={client} />

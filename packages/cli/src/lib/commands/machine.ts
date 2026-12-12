@@ -12,6 +12,7 @@ import {
   type AgentControl,
   type CloneBundle,
   CloneBundleSchema,
+  LIMITS_FILE,
   type MachineView,
   type SetupTool,
   type ToolInstallOutcome,
@@ -210,22 +211,29 @@ export function machineSettingsEdit(
     }
     return { ...base, defaultRuntime: next === 'automatic' ? null : next };
   }
-  if (setting === 'agent-control') {
-    const [kind, state] = value;
-    if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
-      throw new MachineCommandError(
-        `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
-      );
-    }
-    if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
-    const field = AGENT_CONTROL_FIELDS[kind as AgentControlWord];
-    return { ...base, agentControl: { ...base.agentControl, [field]: state === 'on' } };
-  }
   if (setting === 'auto-resume') return { ...base, autoResume: onOff() };
   if (setting === 'agenda-mode') return { ...base, agendaMode: onOff() };
   throw new MachineCommandError(
     `"${setting}" is not a machine setting. Try: ${binaryName} machine set default-runtime claude-default`,
   );
+}
+
+/**
+ * `machine set agent-control <kind> on|off`: the one switch it names. It is `agentControl` in `limits.yaml`, Ferrets' file,
+ * so it is not a `machine.settings` change (Runtimes holds no copy of it and refuses one that moves it).
+ */
+export function agentControlEdit(
+  value: readonly string[],
+  binaryName: string,
+): { readonly field: keyof AgentControl; readonly on: boolean } {
+  const [kind, state] = value;
+  if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
+    throw new MachineCommandError(
+      `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
+    );
+  }
+  if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
+  return { field: AGENT_CONTROL_FIELDS[kind as AgentControlWord], on: state === 'on' };
 }
 
 /** The flags `machine clone` takes, as the shell parsed them. */
@@ -259,7 +267,7 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
     const { io } = world;
     const prompt = world.prompt;
     const deps: MachineDeps = {
-      gateway: new ClientMachineGateway(ctx.client('runtimes')),
+      gateway: new ClientMachineGateway(ctx.client('runtimes'), ctx.client('kernel')),
       out: {
         success: message => io.out(`${message}\n`),
         report: message => io.out(`${message}\n`),
@@ -293,6 +301,26 @@ export const machineShowVerb = withMachine(async (deps, ctx) => {
   );
 });
 
+/** `machine set agent-control <kind> on|off`: one switch, written where it lives (see {@link agentControlEdit}). */
+export async function setAgentControl(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const { field, on } = agentControlEdit(value, deps.binaryName);
+  const [kind] = value;
+  const state = on ? 'on' : 'off';
+  if (dryRun) {
+    deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
+    return;
+  }
+  const result = await deps.gateway.setAgentControl(field, on);
+  if (result === 'held')
+    deps.out.warn(
+      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
+    );
+  else
+    deps.out.success(
+      `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+    );
+}
+
 /** How many values each machine setting takes after its name. */
 const VALUES_TAKEN: Readonly<Record<string, number>> = {
   'default-runtime': 1,
@@ -311,6 +339,7 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
     throw new MachineCommandError(
       `Name the setting: ${deps.binaryName} machine set <setting> <value...> (default-runtime, agent-control, auto-resume, agenda-mode).`,
     );
+  if (setting === 'agent-control') return await setAgentControl(deps, value, optionOn(ctx.invocation, 'dry-run'));
   const current = await deps.gateway.machine();
   const change = machineSettingsEdit(setting, value, current, deps.binaryName);
   await runChange(deps, { change, destructive: true, options: writeFlags(ctx.invocation) });
