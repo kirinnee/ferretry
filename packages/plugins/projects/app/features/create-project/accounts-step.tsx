@@ -66,7 +66,7 @@ export function AccountsStep({
   return (
     <StepPageFrame
       title="GitHub accounts"
-      line="Ferrets working here push and sign as the first one you pick. You can change this later."
+      line="Next: set up their push key. Ferrets here push and sign as the first account you pick."
       progress={progress}
       next={{
         label: `Link ${selected.length === 1 ? 'this account' : 'these accounts'}`,

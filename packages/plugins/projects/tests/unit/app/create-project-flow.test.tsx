@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
-import { PROJECTS_CONNECT_ACCOUNT_HOOK } from '../../../contract/index.ts';
+import { PROJECTS_CONNECT_ACCOUNT_HOOK, ProjectRefSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { BROAD_ROOT_WARNING } from '../../../app/lib/registration-model.ts';
+import { CreateProjectFlow } from '../../../app/features/create-project/create-project-flow.tsx';
 import { ProjectsPage } from '../../../app/views/projects-page.tsx';
 import { ANSWERED, type Call, clickEvent, refusal, scripted, typeInto } from './support/client.ts';
 
@@ -13,6 +14,17 @@ const REGISTER = 'POST /v1/projects';
 const ACCOUNTS = 'GET /v1/git-accounts';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
 const KEYS = 'POST /v1/git-accounts/:id/keys';
+const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
+const REPOS = 'POST /v1/projects/:id/repos/scan';
+const JOB = 'GET /v1/projects/jobs/:id';
+/** The scan job the daemon answers: already done, carrying what it found. */
+const scanned = (answer: unknown) => ({
+  id: '77777777-7777-4777-8777-777777777777',
+  kind: 'scan',
+  phase: 'done',
+  repos: answer,
+  startedAt: '2026-12-12T09:00:00.000Z',
+});
 /** B3's own sentence for a 422 from GitHub (`git-accounts/daemon/features/ssh-keys/service.ts`): shown as the daemon worded it. */
 const KEY_REFUSED = 'GitHub refused the key (it may already be used by another account)';
 
@@ -41,6 +53,14 @@ const button = (mounted: Mounted, text: string): Element =>
 const step = (mounted: Mounted, name: string) =>
   settled(mounted, c => c.querySelector(`[data-create-step="${name}"]`) !== null, `the ${name} step`);
 
+/** Reads the Repos step through (its Next waits for the scan), ending on the accounts page of the GitHub step. */
+const pastRepos = async (mounted: Mounted): Promise<void> => {
+  await step(mounted, 'repos');
+  await settled(mounted, c => c.querySelector('[data-repos="ready"]') !== null, 'the repos read');
+  await press(button(mounted, 'Next'));
+  await step(mounted, 'accounts');
+};
+
 /** Opens the flow, picks the open folder and registers it, ending on the accounts step. */
 const createAt = async (mounted: Mounted): Promise<void> => {
   await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
@@ -48,7 +68,7 @@ const createAt = async (mounted: Mounted): Promise<void> => {
   await press(button(mounted, 'Next'));
   await step(mounted, 'name');
   await press(button(mounted, 'Create project'));
-  await step(mounted, 'accounts');
+  await pastRepos(mounted);
 };
 
 const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
@@ -58,6 +78,7 @@ const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
       [FERRETS]: [],
       [FOLDERS]: listing('/home/k/scratch'),
       [REGISTER]: ANSWERED,
+      [REPOS]: scanned({ repos: [], truncated: false }),
       [ACCOUNTS]: [account('gha_1', 'octocat'), account('gha_2', 'hubot', KEYED)],
       ...extra,
     },
@@ -100,7 +121,8 @@ describe('Create a project', () => {
       body: { purpose: 'both' },
     });
     await press(button(mounted, 'Continue'));
-
+    await step(mounted, 'defaults');
+    await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     expect(must(mounted.container.querySelector('[data-create-done]'), 'done').textContent).toContain(
       '/home/k/scratch',
@@ -119,6 +141,8 @@ describe('Create a project', () => {
     const mounted = await mount(page(base(calls)));
     await createAt(mounted);
     await press(button(mounted, 'Skip for now'));
+    await step(mounted, 'defaults');
+    await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
@@ -137,6 +161,8 @@ describe('Create a project', () => {
     );
     await createAt(mounted);
     await press(button(mounted, 'Skip for now'));
+    await step(mounted, 'defaults');
+    await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     await settled(mounted, () => calls.some(call => call.route === 'PUT /v1/config/file'), 'the settings write');
     const puts = calls.filter(call => call.route === 'PUT /v1/config/file');
@@ -150,6 +176,8 @@ describe('Create a project', () => {
     const refused = await mount(page(base([], { 'GET /v1/config/file': refusal(403, 'this needs a passkey first') })));
     await createAt(refused);
     await press(button(refused, 'Skip for now'));
+    await step(refused, 'defaults');
+    await press(button(refused, 'Next'));
     await step(refused, 'done');
     expect(must(refused.container.querySelector('h1'), 'the page title').textContent).toBe('scratch is ready');
     await refused.unmount();
@@ -344,6 +372,8 @@ describe('Create a project', () => {
     await press(button(mounted, 'Link this account'));
     await step(mounted, 'keys');
     await press(button(mounted, 'Next'));
+    await step(mounted, 'defaults');
+    await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     await press(button(mounted, 'Confirm it’s you to see this'));
     await settled(mounted, c => c.querySelector('[data-project-accounts="ready"]') !== null, 'the links');
@@ -374,8 +404,8 @@ describe('Create a project', () => {
       '/home/k/scratch/project',
     );
     await press(button(mounted, 'Next'));
-    await press(button(mounted, 'Create project'));
-    await step(mounted, 'accounts');
+    await press(button(mounted, 'Clone and create'));
+    await pastRepos(mounted);
     expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
       kind: 'clone',
       url: 'https://github.com/you/project.git',
@@ -430,7 +460,7 @@ describe('Create a project', () => {
     await press(button(mounted, 'Next'));
     await step(mounted, 'name');
     await press(button(mounted, 'Create project'));
-    await step(mounted, 'accounts');
+    await pastRepos(mounted);
     expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
       kind: 'existing-folder',
       path: '/home/k/child',
@@ -464,5 +494,159 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
     await settled(plain, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     expect(plain.container.querySelector('[data-explorer-broad]')).toBeNull();
     await plain.unmount();
+  });
+});
+
+describe('the Repos step and the waits around it (B5-19 S8)', () => {
+  const REPO_ANSWER = {
+    repos: [
+      { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 2 },
+      { path: 'local' },
+    ],
+    truncated: true,
+    truncatedBy: 'folders',
+  };
+
+  it('lists one row per repo with its checkouts, says what was cut, and writes nothing', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(page(base(calls, { [REPOS]: scanned(REPO_ANSWER) })));
+    await createAt(mounted);
+    expect(calls.filter(call => call.route === REPOS)).toHaveLength(1);
+    await mounted.unmount();
+    const again = await mount(page(base([], { [REPOS]: scanned(REPO_ANSWER) })));
+    await press(must(again.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(again, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(again, 'Next'));
+    await step(again, 'name');
+    await press(button(again, 'Create project'));
+    await settled(again, c => c.querySelector('[data-repos="ready"]') !== null, 'the repos');
+    expect(must(again.container.querySelector('h1'), 'the title').textContent).toBe('Repos in scratch');
+    expect(again.container.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos, 3 checkouts.');
+    expect([...again.container.querySelectorAll('[data-repo-row]')].map(row => row.textContent)).toEqual([
+      'AtomiCloud/nitroso.zinc2 checkouts · GitHub',
+      'locallocal only',
+    ]);
+    expect(again.container.querySelector('[data-repos-note]')?.textContent).toContain('Stopped after 4,000 folders');
+    await again.unmount();
+  });
+
+  it('keeps Next locked while the scan runs, and a failed scan offers Try again with Next free', async () => {
+    let attempt = 0;
+    const mounted = await mount(
+      page(
+        base([], {
+          [REPOS]: () => {
+            attempt += 1;
+            if (attempt === 1) throw refusal(500, 'the folder could not be read');
+            return scanned(REPO_ANSWER);
+          },
+        }),
+      ),
+    );
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await settled(mounted, c => c.querySelector('[data-repos="failed"]') !== null, 'the failure');
+    expect(mounted.container.textContent).toContain('the folder could not be read');
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    await press(button(mounted, 'Try again'));
+    await settled(mounted, c => c.querySelector('[data-repos="ready"]') !== null, 'the second read');
+    expect(attempt).toBe(2);
+    await mounted.unmount();
+  });
+
+  it('says how many folders are checked and repos found while the scan walks', async () => {
+    const running = {
+      id: '77777777-7777-4777-8777-777777777777',
+      kind: 'scan',
+      phase: 'scanning',
+      foldersChecked: 312,
+      reposFound: 3,
+      startedAt: '2026-12-12T09:00:00.000Z',
+    };
+    const mounted = await mount(page(base([], { [REPOS]: running, [JOB]: () => new Promise(() => {}) })));
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await settled(
+      mounted,
+      c => (c.textContent ?? '').includes('312 folders checked · 3 repos found'),
+      'the live count',
+    );
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('shows a clone as git reports it, with the phase, the percent and that leaving does not stop it', async () => {
+    const job = {
+      id: '66666666-6666-4666-8666-666666666666',
+      kind: 'clone',
+      phase: 'receiving',
+      percent: 45,
+      startedAt: '2026-12-12T09:00:00.000Z',
+    };
+    const mounted = await mount(
+      page(base([], { [REGISTER]: job, 'GET /v1/projects/jobs/:id': () => new Promise(() => {}) })),
+    );
+    await press(must(mounted.container.querySelector('[data-choice="clone"] input'), 'the clone source'));
+    await interact(() =>
+      typeInto(
+        must(mounted.container.querySelector<HTMLInputElement>('[data-create-step="folder"] input.mono'), 'address'),
+        'https://github.com/you/project.git',
+      ),
+    );
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Clone and create'));
+    await settled(mounted, c => c.querySelector('[data-create-clone="receiving"]') !== null, 'the progress');
+    const block = must(mounted.container.querySelector('[data-create-clone]'), 'the block');
+    expect(block.textContent).toContain('Cloning project');
+    expect(block.textContent).toContain('Receiving objects 45%');
+    expect(block.textContent).toContain('keeps going');
+    expect(block.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('45');
+    await mounted.unmount();
+  });
+
+  it('offers to open the project a folder is inside, and makes no second one', async () => {
+    const inside = Object.assign(refusal(422, 'that folder is inside nitroso', 'inside_project'), {
+      body: { project: { id: PROJECT_ID, name: 'nitroso' } },
+    });
+    const mounted = await mount(page(base([], { [REGISTER]: inside })));
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await settled(mounted, c => c.querySelector('[data-create-inside]') !== null, 'the offer');
+    expect(must(mounted.container.querySelector('[data-create-inside]'), 'offer').textContent).toContain('nitroso');
+    await press(button(mounted, 'Open nitroso'));
+    expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT_ID}`);
+    await mounted.unmount();
+  });
+
+  it('starts at Repos for a project that already exists, naming the older projects inside it', async () => {
+    const calls: Call[] = [];
+    const client = base(calls, { [REPOS]: scanned({ repos: [], truncated: false }) });
+    const mounted = await mount(
+      <RouterProvider>
+        <CreateProjectFlow
+          client={client}
+          status={null}
+          onRegister={async () => true}
+          onClose={() => {}}
+          existing={{ ...ANSWERED, contains: [ProjectRefSchema.parse({ id: PROJECT_ID, name: 'zinc' })] }}
+        />
+      </RouterProvider>,
+    );
+    await settled(mounted, c => c.querySelector('[data-repos="ready"]') !== null, 'the repos');
+    expect(must(mounted.container.querySelector('h1'), 'title').textContent).toBe('Repos in scratch');
+    expect(mounted.container.querySelector('[data-repos-contains]')?.textContent).toContain('zinc');
+    expect(calls.map(call => call.route)).toContain(REPOS);
+    expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
+    await mounted.unmount();
   });
 });

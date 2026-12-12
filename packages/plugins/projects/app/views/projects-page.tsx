@@ -28,7 +28,7 @@ import { type ProjectsClient, reasonOf } from '../lib/client.ts';
 import { discoveriesFrom } from '../lib/discoveries.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
-import { alreadyRegistered, registerProject } from '../lib/projects-api.ts';
+import { alreadyRegistered, insideProjectOf, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
 import { projectsStoreFor } from './context.ts';
 import { ProjectsHub } from './projects-hub.tsx';
@@ -95,7 +95,11 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     const issued = client;
     setStatus({ phase: 'submitting', request });
     try {
-      const project = await registerProject(issued, request);
+      const project = await registerProject(issued, request, {
+        onProgress: job => {
+          if (onScreen.current === issued) setStatus({ phase: 'submitting', request, job });
+        },
+      });
       if (onScreen.current !== issued) return false;
       // Compared against the rows read BEFORE the write, which is the only moment "this folder was already
       // registered" is answerable.
@@ -109,7 +113,8 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
       return true;
     } catch (reason) {
       if (onScreen.current !== issued) return false;
-      setStatus({ phase: 'refused', request, message: reasonOf(reason) });
+      const inside = insideProjectOf(reason);
+      setStatus({ phase: 'refused', request, message: reasonOf(reason), ...(inside === undefined ? {} : { inside }) });
       return false;
     }
   };
