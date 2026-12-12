@@ -10,6 +10,9 @@
  *            device = only this device's own pages; bare = no start button (both screens' plugins paused)
  *            defaults = the closing page of the fewer-pages setup (O6a): the steps nobody was asked are listed as "Set for
  *            you" (Permissions first) with a Change link each, one default left for later, and the GitHub offer card
+ *   fresh = a NEW device on a set-up machine (this device walked nothing): the summary is built by the real `summaryOf` from what
+ *            the machine recorded: Claude Code and Codex were not needed (already installed, recorded `skipped`)
+ *   fresh-no-codex = the same, but Codex was left for later on the machine
  *   &opens=1   project setup registered a project (C59 O8-13): the way on is "Open Atlas" (a project), not the machine
  *   &picture=none   Access places no panel in `onboarding.end` (it is off): the page has no picture column
  *
@@ -20,6 +23,8 @@ import { ScreenHrefProvider } from '@ferretry/app';
 import { LivingBackground } from '@ferretry/app/ui';
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { EMPTY_LEDGER, flattenFlow } from '../../../../app/lib/index.ts';
+import { summaryOf } from '../../../../app/features/setup-flow/flow-model.ts';
 import '../../../../app/features/setup-flow/flow.css';
 import { EndPage } from '../../../../app/features/setup-flow/end-page.tsx';
 import type { RuntimesRead } from '../../../../app/features/setup-flow/runtimes-made.ts';
@@ -126,6 +131,28 @@ STEPS.defaults = [
   asked('voice', 'voice', 'done', 'client'),
   asked('voice', 'speedups', 'done', 'client'),
 ];
+
+/** A new device on a machine the run never walked: the real summary of what the machine recorded for each tool. */
+const freshOf = (codex: SummaryStep['state']): readonly SummaryStep[] => {
+  const view = (plugin: string, group: string, state: SummaryStep['state']) =>
+    ({ plugin, id: 'installed', title: group, group, order: 1, side: 'daemon', state }) as never;
+  const flow = flattenFlow({
+    journey: 'first-time',
+    target: 'fy_daemon_a',
+    daemons: [
+      {
+        id: 'fy_daemon_a',
+        name: 'Studio',
+        steps: [view('claude-code', 'Claude Code', 'skipped'), view('codex', 'Codex', codex)],
+      } as never,
+    ],
+    ledger: EMPTY_LEDGER,
+  });
+  const none: ReadonlySet<string> = new Set();
+  return summaryOf(flow, { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none });
+};
+STEPS.fresh = freshOf('skipped');
+STEPS['fresh-no-codex'] = freshOf('later');
 
 /** The shell's theme store paints the default look on mount, so the picked style, palette and mode are written over it a moment later. */
 function PaintLook(): null {

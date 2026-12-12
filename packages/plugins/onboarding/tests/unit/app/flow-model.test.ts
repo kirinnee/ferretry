@@ -16,6 +16,7 @@ import {
   withUnfinished,
 } from '../../../app/features/setup-flow/flow-model.ts';
 import { readFlowAddress, setupFlowHref } from '../../../app/features/setup-flow/flow-href.ts';
+import { leftToFinish } from '../../../app/features/setup-flow/setup-summary.tsx';
 import { undecidedPages } from '../../../app/features/setup-flow/foresight.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
@@ -417,5 +418,33 @@ describe('the closing summary of steps the setup never asks (asked: false)', () 
     expect(state('permissions')).toBe('done');
     expect(state('layout')).toBe('later');
     expect(state('voice')).toBe('pending');
+  });
+});
+
+describe('the closing summary on a device that never walked a set-up machine', () => {
+  const view = (plugin: string, id: string, group: string, state: string) =>
+    ({ plugin, id, title: id, group, order: 1, side: 'daemon', state }) as never;
+  const none: ReadonlySet<string> = new Set();
+  const left = (states: { readonly claude: string; readonly codex: string }): readonly string[] =>
+    leftToFinish(
+      summaryOf(
+        flowOf([
+          daemon({
+            steps: [
+              view('claude-code', 'installed', 'Claude Code', states.claude),
+              view('codex', 'installed', 'Codex', states.codex),
+            ],
+          }),
+        ]),
+        { hidden: none, outcomes: {}, answered: none, unaskedAnswered: none },
+      ),
+    );
+
+  test('a tool the machine recorded as not needed (already installed) is not left, on a fresh device', () => {
+    expect(left({ claude: 'skipped', codex: 'skipped' })).toEqual([]);
+  });
+
+  test('a tool the machine recorded as left for later is still named', () => {
+    expect(left({ claude: 'skipped', codex: 'later' })).toEqual(['Codex']);
   });
 });

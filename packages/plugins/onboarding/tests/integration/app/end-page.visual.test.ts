@@ -439,6 +439,42 @@ describe('the last page when no runtime was made', () => {
       });
 });
 
+describe('the last page on a new device of a set-up machine', () => {
+  for (const viewport of [
+    { name: '1280', width: 1_280, height: 800, phone: false },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    for (const mode of ['light', 'dark'] as const)
+      for (const [scene, title, left] of [
+        ['fresh', "You're set.", null],
+        ['fresh-no-codex', 'Setup is partly done', 'Still to finish: Codex.'],
+      ] as const)
+        it(`${scene}: reads "${title}" (${viewport.name}, ${mode})`, async () => {
+          const context = await browser.newContext({
+            viewport: { width: viewport.width, height: viewport.height },
+            colorScheme: mode,
+            deviceScaleFactor: viewport.phone ? 2 : 1,
+            ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
+          });
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          try {
+            await tab.goto(`${origin}/?case=${scene}&theme=studio-${mode}`);
+            await tab.waitForSelector('[data-flow-end]');
+            await tab.waitForTimeout(300);
+            if (shotsDir !== '')
+              await tab.screenshot({ path: join(shotsDir, `end-page-${viewport.name}-${mode}-${scene}.png`) });
+            expect(await tab.locator('.fy-spf__title').innerText()).toBe(title);
+            if (left !== null) expect(await tab.locator('.fy-spf__line').innerText()).toBe(left);
+          } finally {
+            await context.close();
+          }
+        });
+});
+
 /** O11 R5 (S-54): with a long checklist the ways to start are still whole above the sticky footer in the first screen. */
 describe('the last page with a long checklist: the ways to start are in the first screen', () => {
   for (const viewport of [
