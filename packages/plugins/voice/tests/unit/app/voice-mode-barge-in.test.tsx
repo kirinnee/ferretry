@@ -193,10 +193,14 @@ async function begin(r: ReturnType<typeof rig>, reply: StreamSnapshot['reply'] =
 
 const REPLY = '<voice>Let me check.</voice>';
 
-/** The machine's interim words for the turn being heard: a snapshot in `hearing` that carries them. */
-const heard = (text: string, turn = 1): Partial<StreamSnapshot> => ({
+/**
+ * The machine's interim words for the turn being heard: a snapshot in `hearing` that carries them, and `began`, the uplink unit its
+ * speech began in (where the machine placed it: the page counts the same units).
+ */
+const heard = (text: string, turn = 1, began?: number): Partial<StreamSnapshot> => ({
   state: 'hearing',
   turn,
+  ...(began === undefined ? {} : { began }),
   words: { turn, rev: 0, offset: 0, total: text.length, text, final: false },
 });
 
@@ -236,7 +240,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.controller.getState().status).toBe('reading');
     expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
     // Two real words from the machine prove it was speech: now it is stopped and the machine is hushed.
-    await interact(() => r.listeners().onFrame?.(unit(heard('please change'))));
+    await interact(() => r.listeners().onFrame?.(unit(heard('please change', 1, unitsBefore))));
     expect(r.controller.getState().status).toBe('stopped');
     expect(r.player.stops).toBeGreaterThan(stopsBefore);
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
@@ -257,12 +261,13 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await begin(r);
     await interact(() => r.controller.read('k', REPLY));
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    const spoke = r.uplinks().length;
     const stopsBefore = r.player.stops;
     // A cough: 400 ms of sound. It pauses at 300 ms.
     await talk(r, SPEECH, 10);
     expect(r.player.pauses).toBe(1);
     // "Mm-hm" is heard as words, but is no interruption.
-    await interact(() => r.listeners().onFrame?.(unit(heard('Mm-hm.'))));
+    await interact(() => r.listeners().onFrame?.(unit(heard('Mm-hm.', 1, spoke))));
     expect(r.player.stops).toBe(stopsBefore);
     // Quiet again: 1.5 s later the reply carries on from the same word.
     await talk(r, QUIET, Math.ceil(1_600 / UNIT_MS));
@@ -278,8 +283,9 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await begin(r);
     await interact(() => r.controller.read('k', REPLY));
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    const spoke = r.uplinks().length;
     await talk(r, SPEECH, 8);
-    await interact(() => r.listeners().onFrame?.(unit(heard('wait'))));
+    await interact(() => r.listeners().onFrame?.(unit(heard('wait', 1, spoke))));
     expect(r.controller.getState().status).toBe('stopped');
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
   });
@@ -288,26 +294,46 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const r = rig();
     await begin(r);
     // Turn 1 is open before the reply; the reader becomes active and the first sound plays while the microphone is quiet.
-    await interact(() => r.listeners().onFrame?.(unit({ state: 'hearing', turn: 1 })));
+    const opened = r.uplinks().length;
+    await interact(() => r.listeners().onFrame?.(unit({ state: 'hearing', turn: 1, began: opened })));
+    await talk(r, QUIET, 3);
     await interact(() => r.controller.read('k', REPLY));
     // Every snapshot says so (a frame here is a whole snapshot): turn 1 is still open as the first sound arrives.
     await interact(() =>
-      r.listeners().onFrame?.(unit({ state: 'hearing', turn: 1, audio: { id: 0, samples: 100, last: false } })),
+      r
+        .listeners()
+        .onFrame?.(unit({ state: 'hearing', turn: 1, began: opened, audio: { id: 0, samples: 100, last: false } })),
     );
-    // The reply plays on for a while (a turn told of within 256 ms of its first sound began before it, so it is waited out).
+    // The reply plays on for a while.
     await talk(r, QUIET, 10);
     const stopsBefore = r.player.stops;
     // Turn 1's words (two real words and a stop word) arrive late, after the sound began: no hush at sample zero, no stop, no pause.
-    await interact(() => r.listeners().onFrame?.(unit(heard('please change the name, wait', 1))));
+    await interact(() => r.listeners().onFrame?.(unit(heard('please change the name, wait', 1, opened))));
     expect(r.controller.getState().status).toBe('reading');
     expect(r.player.stops).toBe(stopsBefore);
     expect(r.player.pauses).toBe(0);
     expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
     // A turn that opens over the reply still stops it.
-    await interact(() => r.listeners().onFrame?.(unit(heard('wait', 2))));
+    await interact(() => r.listeners().onFrame?.(unit(heard('wait', 2, r.uplinks().length))));
     expect(r.controller.getState().status).toBe('stopped');
   });
 
+  test('speech said before the player had any sound never cuts it, though its turn is told of 400 ms into playback (review 3358 fix2, 1)', async () => {
+    const r = rig();
+    await begin(r);
+    // The reader is active, nothing is in the player yet: 280 ms of "please check the build".
+    await interact(() => r.controller.read('k', REPLY));
+    const spoke = r.uplinks().length;
+    await talk(r, SPEECH, 7);
+    // The first sound arrives; from here on the microphone hears only silence.
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    await talk(r, QUIET, 10);
+    // 400 ms into playback the machine tells of turn 1 (placed where its speech began) with its words.
+    await interact(() => r.listeners().onFrame?.(unit(heard('please check the build', 1, spoke))));
+    await talk(r, QUIET, 5);
+    expect(r.controller.getState().status).toBe('reading');
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
+  });
   test('speech while no reply is playing never stops anything', async () => {
     const r = rig();
     await begin(r);

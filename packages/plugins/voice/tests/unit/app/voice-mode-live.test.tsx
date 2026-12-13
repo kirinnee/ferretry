@@ -156,6 +156,8 @@ function rig() {
     store: createVoiceModeStore(),
     listeners: () => listeners,
     pcm: (pcm: Int16Array) => onUnit?.(unitOf(pcm, micMuted)),
+    /** How many microphone units have gone up: the count the machine places a turn's `began` on. */
+    unitsUp: () => sent.filter(frame => typeof frame !== 'string').length,
     lineFrames: () =>
       sent
         .filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES)
@@ -279,6 +281,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     const stopsBefore = r.stops();
     const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    const spoke = r.unitsUp();
     await talk(r, SPEECH, needed - 1);
     expect(r.stops()).toBe(stopsBefore);
     await talk(r, SPEECH, 1);
@@ -288,6 +291,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
         unit({
           state: 'hearing',
           turn: 1,
+          began: spoke,
           words: { turn: 1, rev: 0, offset: 0, total: 13, text: 'please change', final: false },
         }),
       ),

@@ -26,12 +26,16 @@ export interface BargeEffects {
 
 export interface BargeWiring {
   /**
-   * One unit of the microphone as the machine hears it. `armed`: the machine's voice is reading (from before its first sound).
+   * One unit of the microphone as the machine hears it: EVERY unit the stream sends, in order, from its first, so the count here is
+   * the machine's (a snapshot's `began` is a unit number on it). `armed`: the machine's voice is reading (from before its first sound).
    * `working`: the ferret is. `sounding`: the reply's sound is actually in the player (left out, the same as `armed`).
    */
   unit(samples: Int16Array, armed: boolean, working: boolean, sounding?: boolean): void;
-  /** The machine's latest snapshot: which turn is open decides whose words count. */
-  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn'>): void;
+  /**
+   * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
+   * words count as talking over the reply, `barge-confirm.ts`).
+   */
+  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began'>): void;
   /** A whole revision of the open turn's words. */
   words(words: { readonly turn: number; readonly text: string }): void;
   /** Gives a pause back (the stream or the microphone went away). */
@@ -46,26 +50,26 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     // The turn is being stopped: whatever it still had to say is dropped with it.
     effects.stop();
   });
-  let now = 0;
+  /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
+  let units = 0;
   let openTurn = 0;
-  /** The number the next turn to open will have (the newest the machine told of, plus one). */
-  let newTurn = 1;
   let working = false;
   const act = (action: BargeAction | undefined): void => {
     if (action !== undefined) effects[action]();
   };
   return {
     unit(samples, armed, isWorking, sounding = armed) {
-      now += UNIT_MS;
+      const unit = units;
+      units += 1;
+      const now = units * UNIT_MS;
       working = isWorking;
       wins.observe({ working, openTurn });
       const fired = detector.push(samples, armed);
-      act(confirm.unit({ now, armed, sounding, fired, loud: detector.loud(), newTurn }));
+      act(confirm.unit({ now, unit, armed, sounding, fired, loud: detector.loud() }));
     },
-    snapshot({ state, turn }) {
+    snapshot({ state, turn, began }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
-      newTurn = turn + 1;
-      confirm.told(newTurn);
+      if (began !== undefined) confirm.began(turn, began);
     },
     words({ turn, text }) {
       wins.observe({ working, openTurn });

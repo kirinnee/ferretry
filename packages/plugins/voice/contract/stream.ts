@@ -421,6 +421,13 @@ export const StreamSnapshotSchema = z.strictObject({
   nonce: z.string().regex(NONCE_PATTERN),
   /** The turn in progress, or the next one to start. */
   turn: z.number().int().nonnegative(),
+  /**
+   * The uplink unit in which the speech of turn `turn` BEGAN, counted on the phone's capture clock: the stream's units from 0, 40 ms
+   * each, muted silence included (the same count as `scanned`). The page compares it with the unit it was capturing when its
+   * player first sounded, so whether a turn was said over a reply is decided from the audio, never from when the news of the
+   * turn arrived. Absent before the first turn, and where the machine could not place it.
+   */
+  began: z.number().int().nonnegative().optional(),
   words: WordsFragmentSchema.optional(),
   /** Words the machine kept because this device went silent at a send (V-5), a fragment at a time, once words are not pending. */
   kept: KeptFragmentSchema.optional(),

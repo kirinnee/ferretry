@@ -1,21 +1,38 @@
-import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { STREAM_SAMPLE_RATE, UNIT_SAMPLES } from '../../../contract/index.ts';
 
 /** One second of audio, in samples. */
 export const SECOND = STREAM_SAMPLE_RATE;
 
+/** Where a stretch of the buffer sits on the phone's capture clock: the sample at `at` is unit `unit` (fractional). */
+interface Placed {
+  at: number;
+  unit: number;
+}
+
 /**
  * The stream's audio, as 16 kHz floats in [-1, 1]. It only ever holds one turn plus a short lead-in, so it is bounded
  * by the turn cap; it grows by doubling and gives samples back from the front (`dropBefore`) as turns end.
+ *
+ * It also remembers WHEN each sample was captured, as its place among the phone's uplink units (`capture.ts`): muted units never
+ * reach the buffer, so the buffer's own offsets are not the phone's clock, and a speech onset is placed by {@link unitAt}.
  */
 export class SampleBuffer {
   private data = new Float32Array(SECOND * 10);
   private used = 0;
+  /** Each stretch that does not follow on from the one before (a mute, a dropped excess), oldest first. */
+  private placed: Placed[] = [];
 
   get length(): number {
     return this.used;
   }
 
-  append(samples: Int16Array): void {
+  /** Appends `samples`; `unit` is the uplink unit (on the phone's capture clock) its first sample belongs to, when known. */
+  append(samples: Int16Array, unit?: number): void {
+    if (unit !== undefined) {
+      const last = this.placed.at(-1);
+      const follows = last !== undefined && last.unit + (this.used - last.at) / UNIT_SAMPLES === unit;
+      if (!follows) this.placed.push({ at: this.used, unit });
+    }
     if (this.used + samples.length > this.data.length) {
       const grown = new Float32Array(Math.max(this.data.length * 2, this.used + samples.length));
       grown.set(this.data.subarray(0, this.used));
@@ -24,6 +41,16 @@ export class SampleBuffer {
     for (let index = 0; index < samples.length; index += 1)
       this.data[this.used + index] = (samples[index] ?? 0) / 32768;
     this.used += samples.length;
+  }
+
+  /** The uplink unit (fractional) the sample at `index` was captured in, or `undefined` where nothing placed it. */
+  unitAt(index: number): number | undefined {
+    let found: Placed | undefined;
+    for (const placed of this.placed) {
+      if (placed.at > index) break;
+      found = placed;
+    }
+    return found === undefined ? undefined : found.unit + (index - found.at) / UNIT_SAMPLES;
   }
 
   /** A copy of `[from, to)`. */
@@ -36,6 +63,14 @@ export class SampleBuffer {
     const cut = Math.max(0, Math.min(this.used, index));
     this.data.copyWithin(0, cut, this.used);
     this.used -= cut;
+    // The stretch the cut lands in now starts at 0, at the unit of the first sample kept; those wholly before it are gone.
+    const kept: Placed[] = [];
+    for (const placed of this.placed) {
+      const at = placed.at - cut;
+      if (at > 0) kept.push({ at, unit: placed.unit });
+      else kept.splice(0, kept.length, { at: 0, unit: placed.unit - at / UNIT_SAMPLES });
+    }
+    this.placed = kept;
     return cut;
   }
 }

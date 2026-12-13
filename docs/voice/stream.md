@@ -41,7 +41,9 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Down: a constant unit every 200 ms** — the audio area (up to five 40 ms packets, back to back), then a slot of a length and JSON, zero-padded: the machine's state (`loading`,
   `listening`, `hearing`, `working`, `muted`), a fresh nonce, the words of the turn in fragments that arrive over
   consecutive ticks (the browser rebuilds them by `(turn, rev)`; over 16 KB is refused), and how the last turn ended
-  (`sent`, `heard`, `dropped`, `cancelled`, `failed`), and `scanned`: how many uplink units (muted zeros included) the machine
+  (`sent`, `heard`, `dropped`, `cancelled`, `failed`), `began`: the uplink unit (counted from the stream's first, muted zeros
+  included) in which the newest turn's speech began, so the page can tell whether it was said over the reply on the audio
+  timeline (see [voice-mode.md](voice-mode.md)), and `scanned`: how many uplink units (muted zeros included) the machine
   has received and looked at while no turn was open. It stands still while a turn is open (that turn's outcome is the
   acknowledgment), so a device that must leave (a slow link handing the loop to the phone) waits for no turn in flight and
   `scanned` at or past the units it sent, then closes 1000; past its bound it leaves and says delivery was not confirmed. A refusal is one unit with a fixed sentence, then the close. The audio

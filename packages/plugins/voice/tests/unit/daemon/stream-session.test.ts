@@ -19,6 +19,7 @@ import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { ENTRY_LEASE_MS, EXIT_GRACE_MS, VOICE_ENTRY_MESSAGE, VOICE_EXIT_MESSAGE } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
+import { CaptureClock } from '../../../daemon/lib/stream/capture.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
@@ -1086,6 +1087,43 @@ describe('the sample buffer', () => {
     expect(buffer.dropBefore(16_000)).toBe(16_000);
     expect(buffer.length).toBe(11 * 16_000);
   });
+
+  test("places every sample on the phone's capture clock, across a mute and after the front is forgotten", () => {
+    const buffer = new SampleBuffer();
+    const unit = new Int16Array(640);
+    buffer.append(unit, 0);
+    buffer.append(unit, 1);
+    // Units 2 to 9 were muted: they never reached the buffer, so the next sound is unit 10 although it sits at offset 1280.
+    buffer.append(unit, 10);
+    buffer.append(unit, 11);
+    expect(buffer.unitAt(0)).toBe(0);
+    expect(buffer.unitAt(960)).toBe(1.5);
+    expect(buffer.unitAt(1_280)).toBe(10);
+    expect(buffer.unitAt(2_240)).toBe(11.5);
+    buffer.dropBefore(960);
+    expect(buffer.unitAt(0)).toBe(1.5);
+    expect(buffer.unitAt(320)).toBe(10);
+    expect(buffer.unitAt(640)).toBe(10.5);
+  });
+});
+
+describe('the capture clock', () => {
+  test('a unit held up on the way never moves when the phone captured the ones before or after it', () => {
+    const clock = new CaptureClock();
+    expect(clock.at(0)).toBeUndefined();
+    // Unit 0 arrives at 1040 ms: its capture began no later than 1000 ms.
+    expect(clock.arrive(1_040)).toBe(0);
+    expect(clock.arrive(1_080)).toBe(1);
+    // A 1.4 s stall: units 2 and 3 arrive late, together.
+    expect(clock.arrive(2_520)).toBe(2);
+    expect(clock.arrive(2_520)).toBe(3);
+    expect(clock.at(0)).toBe(1_000);
+    expect(clock.at(3)).toBe(1_120);
+    // A unit that arrives sooner than any before tightens the bound: capture is placed by the least delay seen.
+    // Unit 4 at 1150 ms: its capture ended no later than then, so the capture began no later than 950 ms.
+    expect(clock.arrive(1_150)).toBe(4);
+    expect(clock.at(0)).toBe(950);
+  });
 });
 
 /** The final decode answers when the test says so: the moment between "the pause was heard" and "the words are known". */
@@ -1886,6 +1924,38 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.sent).toHaveLength(1);
   });
 
+  test('a "Yes" that reached the machine before any reply sound stays an answer through an uplink gap while the scan is held (review 3358 fix2, 2)', async () => {
+    // The speech scan is held (a busy engine) from just before the "Yes" arrives until after the gap.
+    let held: Promise<void> | undefined;
+    let release: () => void = () => undefined;
+    const r = await rig({
+      engine: {
+        ...decoding('Yes.').engine,
+        detectSpeech: async samples => {
+          if (held !== undefined) await held;
+          return fakeSpans(samples);
+        },
+      },
+      reply: voice(),
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // "Yes" is in the machine's buffer before the reply has made any sound.
+    await r.talk(400, { loud: true });
+    say(r, LONG);
+    // The uplink goes quiet for 1.4 s while seven 200 ms units of the reply go down.
+    for (let unit = 0; unit < 7; unit += 1) await r.clock.advance(200);
+    held = undefined;
+    release();
+    await r.talk(3_000);
+    expect(r.snapshots().some(snapshot => snapshot.audio !== undefined)).toBe(true);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+  });
   test('a stream with no machine voice never drops a "yeah": there is no reply of its to talk over', async () => {
     const r = await rig(decoding('Yeah.'));
     r.start(chat);
