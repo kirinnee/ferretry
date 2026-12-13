@@ -2949,7 +2949,7 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
           ],
         ];
         for (const [first, look, saw] of looks) {
-          const built = taken([first, pane({}), pane({ draft: WORDS })], proof(), spoken());
+          const built = taken([first, pane({ promptReady: true }), pane({ draft: WORDS })], proof(), spoken());
 
           should(await look(built)).eql(saw);
           should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
@@ -2972,6 +2972,28 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
         should(await kept.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
         should(kept.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
         should(kept.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
+      it('keeps a real rewind repairable when ONE capture fails: an unread box is unknown, never cleared (review of PR 3357, fix 3)', async () => {
+        // The reviewer's sequence: the rewind is seen, one tmux capture fails (live, idle, no draft, NOT prompt-ready),
+        // then the capture recovers and the same rewound words are still there. Before, the failed look marked the rewind
+        // `cleared` for good and the recovered words read as a person's: the queue and Warden could never repair it.
+        const key = spoken().evidence!.key;
+        const proof = new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        const built = taken([pane({ draft: WORDS }), pane({}), pane({ draft: WORDS })], proof, spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+        // The lost capture: nothing read, so nothing changes.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'seen' });
+        should(built.terminal.calls).not.containEql('submitComposer');
+
+        // The capture recovers: the same rewind is still ours, and the queue repairs it once.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+        should(built.ledger.records.get('send-0')?.rewind).be.undefined();
       });
 
       it('settles each repair on its OWN new user record, over two full repair-and-settle cycles (review of PR 3357, 2)', async () => {

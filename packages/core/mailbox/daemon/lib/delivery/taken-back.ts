@@ -63,21 +63,32 @@ export interface RewindMark {
   readonly rewind: 'seen' | 'cleared';
 }
 
+/** What one look at the box read: the composer's words, and whether it was positively read as an EMPTY, ready prompt. */
+export interface BoxReading {
+  readonly draft?: string | undefined;
+  readonly promptReady: boolean;
+}
+
 /**
  * What one look at an IDLE, undialogued box (the caller checks) proves about every delivered send whose text could have
- * been taken back (`retractedText`): the box showing it exactly (`sameTypedText`) is a rewind SEEN; a box without it after
- * one was seen — empty, or holding other words — means the rewound text LEFT the prompt, and that rewind is CLEARED. A
- * cleared rewind is never repaired: the person took the words out, and anything reading the same that appears after is
- * theirs. Pure: the caller writes the marks.
+ * been taken back (`retractedText`): the box showing it exactly (`sameTypedText`) is a rewind SEEN; a box READ without it
+ * after one was seen — other words, or a positively identified empty prompt (`promptReady`) — means the rewound text LEFT
+ * the prompt, and that rewind is CLEARED. A cleared rewind is never repaired: the person took the words out, and anything
+ * reading the same that appears after is theirs. A look that read NOTHING — no draft and no ready prompt, as a failed or
+ * not-yet-drawn capture reads — is UNKNOWN and changes no mark (review of PR 3357, fix 3: one failed tmux capture read as
+ * an empty box retired a real rewind for good and wedged the queue). Pure: the caller writes the marks.
  */
-export function rewindMarks(draft: string | undefined, records: readonly SendRecord[]): readonly RewindMark[] {
+export function rewindMarks(box: BoxReading, records: readonly SendRecord[]): readonly RewindMark[] {
+  const { draft } = box;
+  // Only a successful read can show the words GONE: changed words, or an empty prompt positively identified as ready.
+  const read = draft !== undefined || box.promptReady;
   return records.flatMap((record): RewindMark[] => {
     if (record.rewind === 'cleared') return [];
     const text = retractedText(record, records);
     if (text === undefined) return [];
     const shown = draft !== undefined && sameTypedText(draft, text);
     if (shown && record.rewind === undefined) return [{ sendId: record.sendId, rewind: 'seen' }];
-    if (!shown && record.rewind === 'seen') return [{ sendId: record.sendId, rewind: 'cleared' }];
+    if (!shown && read && record.rewind === 'seen') return [{ sendId: record.sendId, rewind: 'cleared' }];
     return [];
   });
 }

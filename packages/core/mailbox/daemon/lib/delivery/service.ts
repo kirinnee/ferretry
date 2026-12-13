@@ -1200,11 +1200,12 @@ export class SessionSendService {
   /**
    * Records what this look at the box proves about rewound text (`rewindMarks`), under the caller's lock and before any
    * decision reads the ledger: a rewind SEEN, or one that has since left the prompt and is CLEARED for good (review of
-   * PR 3357, fix 2). Only an idle, undialogued pane is read — a busy or dialogued one may not draw the composer at all.
+   * PR 3357, fix 2). Only an idle, undialogued pane is read — a busy or dialogued one may not draw the composer at all —
+   * and a look that read neither words nor a ready prompt (a failed capture) clears nothing (fix 3).
    */
   private async noteRewinds(id: SessionId, pane: SendPaneObservation): Promise<void> {
     if (!this.finishable(pane)) return;
-    for (const mark of takenBack.rewindMarks(pane.draft, await this.ports.ledger.list(id)))
+    for (const mark of takenBack.rewindMarks(pane, await this.ports.ledger.list(id)))
       await this.ports.ledger.settle(id, mark.sendId, { rewind: mark.rewind });
   }
 
