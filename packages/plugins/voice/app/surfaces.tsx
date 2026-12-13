@@ -222,7 +222,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       rows,
       live: turn.live,
       visible: useDocumentVisible(),
-      // "Speak progress" is off by default: the ferret replies once, and its progress lines are never said (owner 2026-12-13).
+      // "Speak progress" is off by default: only the opener and the answer are said, never the progress lines between them (owner 2026-12-13).
       speakProgress: useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.speakProgress,
       working: turn.state === 'working',
       sink: () => voiceMode.live(subject),

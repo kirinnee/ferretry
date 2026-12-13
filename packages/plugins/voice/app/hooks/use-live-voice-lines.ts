@@ -21,9 +21,10 @@ export interface LiveVoiceLinesInput {
   readonly live: boolean;
   readonly visible: boolean;
   /**
-   * "Speak progress" (device setting, off by default in the app). Off: while the ferret is `working` its lines are HELD, a line
-   * that proves to be progress (the ferret used a tool after it) is dropped and never said, and the lines still held when the
-   * turn ends (its one reply) are said then. Absent or on: every line is said as it closes, as before.
+   * "Speak progress" (device setting, off by default in the app). Off: while the ferret is `working` only the FIRST line of the
+   * turn (its opener, or the clarifying question it stops on) is said as it closes; the lines after it are HELD, one that proves
+   * to be progress (the ferret used a tool after it) is dropped and never said, and the lines still held when the turn ends
+   * (its answer) are said then. Absent or on: every line is said as it closes, as before.
    */
   readonly speakProgress?: boolean;
   /** The ferret is working on a turn (the daemon's `working`). Only read while `speakProgress` is off. */
@@ -72,13 +73,15 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
     const due = holding ? [] : held.current.splice(0);
     const flushed = new Set(due.map(line => line.id));
-    for (const line of [...due, ...looked.lines.filter(() => !holding)]) {
+    // The opener is never held: it is what tells the person the ferret has started, before any tool runs.
+    const said = looked.lines.filter(line => !holding || line.kind === 'first');
+    for (const line of [...due, ...said]) {
       // A voice that cannot take the line leaves it to the reading at the end of the turn. One that can is told what became of it.
       // A HELD line is never started from a hidden tab (the person left while it was held): it is left to that reading too.
       const settled = current.accepted(line.id);
       if ((flushed.has(line.id) && !visible) || sink?.say(line, settled) !== true) settled('unplayed');
     }
-    if (holding) held.current.push(...looked.lines);
+    if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first'));
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
   }, [active, rows, live, visible, holding]);
 
