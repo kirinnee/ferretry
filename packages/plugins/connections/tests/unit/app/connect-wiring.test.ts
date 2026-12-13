@@ -11,6 +11,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import { buildConnect, buildConnectionsApp, carrierWriteBackView } from '../../../app/index.ts';
 import { CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
+import { ConnectionStatsLog } from '../../../app/lib/connection-stats.ts';
 import type { ConnectionSignal } from '../../../app/lib/connection-signals.ts';
 import type { ConnectionChoice } from '../../../app/lib/connection.ts';
 import type { WebRtcDialer } from '../../../app/lib/webrtc-carrier.ts';
@@ -361,6 +362,38 @@ describe('the new network and the Connection panel', () => {
     expect(JSON.stringify(shown.toJSON())).toContain('This machine has no tunnel yet.');
     expect(fake.calls).not.toContain('GET /v1/tunnel');
     run(() => shown.unmount());
+  });
+
+  test('Settings › Connection holds the live connection figures for the selected machine', async () => {
+    const fake = fakeClient({ 'GET /v1/carriers': { carriers: [DIRECT] }, 'GET /v1/tunnel': OFF });
+    const chosen = { [DAEMON]: 'relay' };
+    const preferences = { snapshot: () => chosen, subscribe: () => () => undefined, set: () => undefined };
+    const { connect } = connectWith(storedList([DIRECT]));
+    const log = new ConnectionStatsLog({ now: () => 1_000_000, drops: { snapshot: () => [] } });
+    log.pinged(DAEMON, 'relay');
+    log.ponged(DAEMON, 'relay', 42);
+    const Tab = buildConnectionsApp({ manifest, client: fake.client }, undefined, preferences as never, {
+      webrtc: undefined,
+      tunnelSwitch: connect.tunnelSwitch,
+      stats: log,
+    }).settings.connection;
+
+    const drawn = render(createElement(Tab));
+    await settle();
+    const text = JSON.stringify(drawn.toJSON());
+    expect(text).toContain('Live connection');
+    expect(text).toContain('Ping now');
+    run(() => drawn.unmount());
+
+    // Where nothing measures the link, the tab draws no stats at all.
+    const None = buildConnectionsApp({ manifest, client: fake.client }, undefined, preferences as never, {
+      webrtc: undefined,
+      tunnelSwitch: connect.tunnelSwitch,
+    }).settings.connection;
+    const bare = render(createElement(None));
+    await settle();
+    expect(JSON.stringify(bare.toJSON())).not.toContain('Live connection');
+    run(() => bare.unmount());
   });
 
   test('R677 a build with no WebRTC dialer says so under "WebRTC only"; one with a dialer does not', async () => {
