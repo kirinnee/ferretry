@@ -145,10 +145,11 @@ export const entrySendId = (session: string): string => `voice-on:${session}`;
 
 /**
  * The one message the machine sends when voice mode stops, so the ferret stops writing `<voice>` lines and answers in normal
- * text. Like the entry it carries no words of the person's.
+ * text. Like the entry it carries no words of the person's. It is sent at once (a held message would need a mailbox change), so it
+ * tells the ferret plainly that it needs no reply of its own.
  */
 export const VOICE_EXIT_MESSAGE =
-  '(voice mode off) Voice mode is over: stop writing <voice> lines and answer in normal text.';
+  '(voice mode off) Voice mode is over: stop writing <voice> lines and answer in normal text from now on. No reply is needed to this message.';
 
 /**
  * How long a stream that was lost (not ended by the person) is waited for before the ferret is told voice mode is off: the
