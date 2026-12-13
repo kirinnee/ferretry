@@ -190,12 +190,10 @@ export function soundsFromLetters(word: string): string {
         (one.after === undefined || one.after.test(rest.slice(one.letters.length))) &&
         (one.before === undefined || one.before.test(before)),
     );
-    if (found === undefined) {
-      at += 1;
-      continue;
-    }
-    sounds.push(...found.sounds);
-    at += found.letters.length;
+    // Every letter a–z has a rule with no context (the last rule of its letter), so `found` is always there; if a
+    // rule table edit ever broke that, the letter is skipped rather than looped on.
+    sounds.push(...(found?.sounds ?? []));
+    at += found?.letters.length ?? 1;
   }
   return stressed(sounds).join(' ');
 }

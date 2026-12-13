@@ -110,6 +110,13 @@ describe('the made-up words that carry sounds to sherpa', () => {
     for (const name of moved.wordFor.values()) expect(taken.has(name)).toBe(false);
     expect([...moved.wordFor.values()].every(name => name.startsWith('zqy'))).toBe(true);
   });
+
+  test('when the base lexicon has a word under every prefix, there is no channel: no lines, no words', () => {
+    const everyPrefix = parseLexicon([BASE, ...[...'xyzwvq'].map(third => `zq${third}aa z`)].join('\n'));
+    const none = phonemeWords(TOKENS, everyPrefix);
+    expect(none.lines).toBe('');
+    expect(none.wordFor.size).toBe(0);
+  });
 });
 
 describe('a line as sherpa can say every word of it', () => {

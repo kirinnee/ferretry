@@ -23,6 +23,13 @@ describe('the sounds of a word no lexicon has, from its letters', () => {
     expect(soundsFromLetters('postgres')).toBe('p ˈ ɑ s t ɡ ɹ ə z');
   });
 
+  test('every letter a–z alone, and after any other letter, has sounds (the rule table has no gap)', () => {
+    for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+      expect(soundsFromLetters(letter).length).toBeGreaterThan(0);
+      for (const other of 'bcdfghjklmnpqrstvwxz') expect(soundsFromLetters(`${other}${letter}${other}`)).not.toBe('');
+    }
+  });
+
   test('total: anything that is not a–z is ignored, and a word with no such letter has no sounds', () => {
     expect(soundsFromLetters('')).toBe('');
     expect(soundsFromLetters('日本')).toBe('');
