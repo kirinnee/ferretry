@@ -8,10 +8,10 @@
  *
  *  - EMPTY is one tidy row: attach, the mic, the field, send on one line; the row is at most 52px high on a phone and 46px on
  *    a desktop (it was 58 and 50);
- *  - the controls are packed: the attach and the mic sit within 44px of each other centre to centre (the touch floor itself),
- *    the first control is a few px from the frame, and the field starts within 12px of the mic;
- *  - TOUCH TARGETS stay 44px on a phone: every control in the row is at least 44 x 44, measured on its own box, so the packing
- *    comes from the gaps and the padding, never from a smaller target;
+ *  - the controls are packed: the first control is a few px from the frame, and the field starts within 12px of the mic;
+ *  - TOUCH TARGETS are 44px on a phone, as HIT-TESTED by Chromium, in every state (a running turn included): every control is
+ *    at least 44 x 44 on its own box AND 44px of its width and height really hit that control (nothing overlaps it), so the
+ *    packing comes from the gaps and the padding, never from a smaller or overlapped target;
  *  - NOTHING IS CLIPPED: every control sits inside the row and the window, the readouts inside the window;
  *  - every state still fits: a long draft (the field grows, the controls stay in the row and on screen), a running turn
  *    (Interrupt & send joins the row), and an attached file (the preview strip sits above the row, inside the window).
@@ -119,6 +119,20 @@ const measure = async (tab: Page) =>
     const controls = [...(row?.querySelectorAll('button') ?? [])]
       .filter(button => !button.closest('[data-dictation-panel]') && button.getBoundingClientRect().width > 0)
       .map(button => ({ label: button.getAttribute('aria-label') ?? '', box: box(button) }));
+    // How many CSS pixels along the centre line, across and down, really hit this control (not a neighbour on top of it).
+    const hits = [...(row?.querySelectorAll('button') ?? [])]
+      .filter(button => !button.closest('[data-dictation-panel]') && button.getBoundingClientRect().width > 0)
+      .map(button => {
+        const r = button.getBoundingClientRect();
+        const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('button') === button;
+        // Sampled every quarter pixel (the test allows one such step of slack); the result is a length in CSS px.
+        const step = 0.25;
+        let across = 0;
+        for (let x = r.left + step / 2; x < r.right; x += step) if (hit(x, r.top + r.height / 2)) across += step;
+        let down = 0;
+        for (let y = r.top + step / 2; y < r.bottom; y += step) if (hit(r.left + r.width / 2, y)) down += step;
+        return { label: button.getAttribute('aria-label') ?? '', across, down };
+      });
     return {
       row: box(row),
       field: box(document.querySelector('.fy-composer-input-layer')),
@@ -126,6 +140,7 @@ const measure = async (tab: Page) =>
       model: box(document.querySelector('[data-runtime-chip="model"]')),
       lastChip: box([...document.querySelectorAll('[data-runtime-chip]')].at(-1)),
       controls,
+      hits,
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
@@ -162,6 +177,10 @@ const expectTouchFloor = (m: Measured, floor = 44): void => {
     expect(box.height, `${each.label} is ${floor}px high`).toBeGreaterThanOrEqual(floor);
     expect(box.width, `${each.label} is ${floor}px wide`).toBeGreaterThanOrEqual(floor);
   }
+  for (const each of m.hits) {
+    expect(each.across, `${each.label}: ${floor}px across really hit it`).toBeGreaterThanOrEqual(floor - 0.25);
+    expect(each.down, `${each.label}: ${floor}px down really hit it`).toBeGreaterThanOrEqual(floor - 0.25);
+  }
 };
 
 /** A shot of the composer and what is under it (the window's bottom strip), so a screenshot shows the box and not a blank page. */
@@ -197,11 +216,9 @@ for (const mode of ['light', 'dark'] as const)
 
           // PACKED: a short row, controls close to each other and to the frame, the field beside the mic.
           expect(row.height, 'the row is short').toBeLessThanOrEqual(size.phone ? 52 : 46);
-          const pitch = Math.abs(mic.left + mic.width / 2 - (attach.left + attach.width / 2));
-          // A phone packs them to 38px (two real 44px boxes overlapping by 6px); a desktop's 36px buttons sit 38px apart too.
-          expect(pitch, 'attach and mic close').toBeLessThanOrEqual(39);
-          if (size.phone)
-            expect(attach.right - mic.left, 'the two 44px boxes share only a thin seam').toBeLessThanOrEqual(8);
+          // Nothing overlaps: the boxes sit side by side, a few px apart at most.
+          expect(mic.left - attach.right, 'the mic starts after attach ends').toBeGreaterThanOrEqual(-0.5);
+          expect(mic.left - attach.right, 'attach and mic close').toBeLessThanOrEqual(8);
           expect(attach.left - row.left, 'the first control is near the frame').toBeLessThanOrEqual(
             size.phone ? 8 : 12,
           );
@@ -249,10 +266,10 @@ for (const mode of ['light', 'dark'] as const)
           const m = await measure(tab);
           if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-busy.png`));
           expect(m.controls.some(each => /Interrupt/u.test(each.label))).toBe(true);
-          expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 100 : 300);
-          // While a turn runs a narrow row steps every control down to 36px (chat.css, "A BUSY ROW ON A SMALL PHONE"): above
-          // the 24px WCAG 2.2 floor, and the field keeps its words. Idle and typing keep 44.
-          if (size.phone) expectTouchFloor(m, 36);
+          expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 150 : 300);
+          // While a turn runs a narrow row stacks its sides (chat.css, "A BUSY ROW ON A SMALL PHONE") instead of shrinking
+          // a control: every one keeps 44px of real hit area.
+          if (size.phone) expectTouchFloor(m);
           expectUnclipped(m, size);
         } finally {
           await close();

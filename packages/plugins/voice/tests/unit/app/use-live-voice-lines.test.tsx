@@ -465,6 +465,15 @@ describe('Speak progress off (the default in the app): the ferret replies once',
     expect(r.said.map(line => line.text)).toEqual(['Found the bug.']);
   });
 
+  test('a held line is never started from a hidden tab when the turn ends', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
+    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'working'), visible: false }));
+    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'your-turn'), visible: false }));
+    expect(r.said).toHaveLength(0);
+  });
+
   test('a line the ferret used a tool after is progress and is never said, held or not', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));

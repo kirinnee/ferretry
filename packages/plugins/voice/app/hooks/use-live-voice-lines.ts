@@ -71,10 +71,12 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     }
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
     const due = holding ? [] : held.current.splice(0);
+    const flushed = new Set(due.map(line => line.id));
     for (const line of [...due, ...looked.lines.filter(() => !holding)]) {
       // A voice that cannot take the line leaves it to the reading at the end of the turn. One that can is told what became of it.
+      // A HELD line is never started from a hidden tab (the person left while it was held): it is left to that reading too.
       const settled = current.accepted(line.id);
-      if (sink?.say(line, settled) !== true) settled('unplayed');
+      if ((flushed.has(line.id) && !visible) || sink?.say(line, settled) !== true) settled('unplayed');
     }
     if (holding) held.current.push(...looked.lines);
     if (looked.progress.length > 0) sink?.outdate(looked.progress);

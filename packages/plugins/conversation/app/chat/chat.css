@@ -1465,7 +1465,7 @@ button.fy-receipt {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 0;
+  gap: 1px;
   justify-content: flex-end;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock[data-composer-dock='start'] {
@@ -1492,27 +1492,26 @@ button.fy-receipt {
   height: 36px;
   width: 36px;
 }
-/* A BUSY ROW ON A SMALL PHONE GIVES THE FIELD ITS ROOM BACK. While a turn runs the row holds attach, the mic, Voice mode,
-   Interrupt & send and Send: five 44px targets that leave a 390px phone's field 120px wide, and "Message this ferret" (156px)
-   is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each control steps
-   down to 36px — still above the 24px WCAG 2.2 target floor — which hands the field 40px back. Idle keeps the 44px targets,
-   and so does a roomy row. The dictation panel's own buttons are not row controls and keep their sizes. */
+/* A BUSY ROW ON A SMALL PHONE STACKS ITS SIDES, NEVER SHRINKS A CONTROL. While a turn runs the row holds attach, the mic, Voice
+   mode, Interrupt & send and Send: five 44px targets that leave a 390px phone's field 130px wide, and "Message this ferret"
+   (156px) is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each side is a
+   column instead (attach over the mic, Talk over Interrupt over Send), exactly the default stacked layout: every control keeps
+   its full 44 x 44 box and nothing overlaps, and the field gets its room back. Idle keeps one row, and so does a roomy row. The
+   dictation panel's own buttons are not row controls and keep their sizes. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
 }
 @container fy-composer-row (max-width: 420px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt])
-    .fy-composer-row
-    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *),
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt]):not(
+      .fy-dls__composer
+    )
+    .fy-composer-dock,
   .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]:has(
       [data-composer-interrupt]
-    )
-    .fy-composer-row
-    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *) {
-    height: 36px;
-    min-height: 36px;
-    min-width: 36px;
-    width: 36px;
+    ):not(.fy-dls__composer)
+    .fy-composer-dock {
+    align-items: center;
+    flex-direction: column;
   }
 }
 /* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
@@ -1526,25 +1525,6 @@ button.fy-receipt {
   .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(.fy-dls__composer) .fy-composer-dock {
     align-items: center;
     flex-direction: column;
-  }
-}
-/* PACKED (owner 2026-12-13: "composer need to be more concise and packed properly"; the + and the mic were far apart). Two 44px
-   targets side by side leave a 16px icon with 28px of air to its neighbour, so the start dock's controls after the first overlap
-   the one before by 6px (centres 38px apart, not 44). EACH CONTROL IS STILL A REAL 44 x 44 BOX (nothing shrinks, so the touch
-   floor is the box itself); only the 6px seam is shared, and it goes to the later control, 16px away from the earlier one's icon.
-   Where the sides stack as columns (a folded cover, the rule above) nothing overlaps. */
-@container fy-composer-row (min-width: 341px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
-    .fy-composer-dock[data-composer-dock='start']
-    .fy-slot
-    > .fy-panel:not(:first-child)
-    > *,
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]
-    .fy-composer-dock[data-composer-dock='start']
-    .fy-slot
-    > .fy-panel:not(:first-child)
-    > * {
-    margin-inline-start: -6px;
   }
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
@@ -2100,9 +2080,11 @@ button.fy-receipt {
 .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
   flex: 0 1 auto;
 }
+/* The chip's own hit area (a 24px chip reaches 44px) grows DOWNWARD and sideways only: the row of 44px controls sits right above
+   the status line, and a pad that reached up would take the bottom pixels of their hit areas (measured: 2px of Dictate). */
 .fy-composer-actions .fy-runtime-chip.kt-btn::after {
   content: '';
-  inset: -10px -4px;
+  inset: 0 -4px -20px;
   position: absolute;
 }
 .fy-composer-actions .fy-runtime-chip.kt-btn:hover {
