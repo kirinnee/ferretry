@@ -29,6 +29,7 @@ describe('defaults', () => {
       rate: 1.1,
       maxSeconds: 60,
       voiceModeSounds: true,
+      speakProgress: false,
       replyOnPhone: false,
       pauseStyle: 'quick',
       whatToRead: 'last',
@@ -66,6 +67,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       maxSeconds: 120,
       whatToRead: 'every',
       voiceModeSounds: false,
+      speakProgress: true,
       replyOnPhone: true,
       pauseStyle: 'thinker',
     } as const;
@@ -136,6 +138,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'rate',
       'readAloudButton',
       'replyOnPhone',
+      'speakProgress',
       'voiceId',
       'voiceModeSounds',
       'whatToRead',

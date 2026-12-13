@@ -131,7 +131,7 @@ export const VoiceSessionSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/u);
  * on for this conversation. It carries no words of the person's.
  */
 export const VOICE_ENTRY_MESSAGE =
-  '(voice mode on) Speak a short reply first, before any tool or long work ("Sure, checking the logs now."). I am listening and not looking at the screen: keep every spoken line short, never read out code, tables, long lists or paths, and when you point at something visual say "I\'ve put it in our chat".';
+  '(voice mode on) Do not open with an acknowledgement or a line before you start: reply once with something real. I am listening and not looking at the screen: keep every spoken line short, never read out code, tables, long lists or paths, and when you point at something visual say "I\'ve put it in our chat".';
 
 /**
  * How long a chat's entry claim (the machine's) stands without being renewed, and how often a holder renews it: a tab or phone

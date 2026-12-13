@@ -32,6 +32,8 @@ import { voiceSurfaces } from '../../../../app/surfaces.tsx';
 const FERRET = 'e2e-ferret';
 const page = globalThis as unknown as { __bridge: string; __loud?: boolean; __e2e: unknown };
 document.documentElement.dataset.theme = 'studio-light';
+// This scene proves the LIVE progress path (stale progress dropped, lines at once), so it turns "Speak progress" ON for this device: it is off by default (owner 2026-12-13), and `use-live-voice-lines.test.tsx` pins the default.
+localStorage.setItem('fy:voice:live-settings', JSON.stringify({ format: 1, speakProgress: true }));
 
 // ─── what the test reads back ───────────────────────────────────────────────────────────────────────────────────────
 

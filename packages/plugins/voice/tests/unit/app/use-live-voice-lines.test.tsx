@@ -71,7 +71,7 @@ function realSink() {
   };
 }
 
-function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real' } = {}) {
+function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real'; speakProgress?: boolean } = {}) {
   const synth = new FakeSynth([voice('Samantha', 'en-US', { isDefault: true })]);
   const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
   const controller: ReadAloudController = createReadAloud({ speaker, language: () => 'en-US' });
@@ -101,6 +101,9 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real' } = {}) {
       rows: page.rows,
       live: true,
       visible: page.visible ?? true,
+      ...(options.speakProgress === undefined
+        ? {}
+        : { speakProgress: options.speakProgress, working: page.turn === 'working' }),
       sink: () => sink,
       onCut: listener => {
         cutListeners.add(listener);
@@ -442,5 +445,63 @@ describe('live voice lines on the page', () => {
       }),
     );
     expect(r.said.map(({ id: _id, ...line }) => line)).toEqual([{ text: 'Next.', kind: 'first' }]);
+  });
+});
+
+describe('Speak progress off (the default in the app): the ferret replies once', () => {
+  const ask = person('u1');
+  const turnOf = (text: string, turn: Page['turn'], extra: readonly PickerRow[] = []): Page => ({
+    rows: [person('u0'), ask, ferret(text), ...extra],
+    turn,
+    at: turn === 'working' ? 1_000 : 10_000,
+  });
+
+  test('a line the ferret closes while it works is held, then said once when the turn ends', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
+    expect(r.said).toHaveLength(0);
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'your-turn')));
+    expect(r.said.map(line => line.text)).toEqual(['Found the bug.']);
+  });
+
+  test('a held line is never started from a hidden tab when the turn ends', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
+    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'working'), visible: false }));
+    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'your-turn'), visible: false }));
+    expect(r.said).toHaveLength(0);
+  });
+
+  test('a line the ferret used a tool after is progress and is never said, held or not', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working')));
+    const withTool = [tool()];
+    await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working', withTool)));
+    const done = {
+      rows: [person('u0'), ask, ferret('<voice>Looking.</voice>'), tool(), ferret('<voice>It passes.</voice>', 'a2')],
+      turn: 'your-turn',
+      at: 10_000,
+    } satisfies Page;
+    await mounted.render(r.tree(done));
+    expect(r.said.map(line => line.text)).toEqual(['It passes.']);
+  });
+
+  test('the person cutting in drops what was held', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
+    await interact(async () => r.cut());
+    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'your-turn')));
+    expect(r.said).toHaveLength(0);
+  });
+
+  test('turned ON, a line is said as it closes, as before', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working')));
+    expect(r.said.map(line => line.text)).toEqual(['Looking.']);
   });
 });

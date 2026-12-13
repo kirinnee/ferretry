@@ -16,7 +16,6 @@ import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
-import { registerAck } from './lib/voice-mode/ack-listener.tsx';
 import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
@@ -62,7 +61,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
-  registerAck({ store: voiceMode });
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {
@@ -224,6 +222,9 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       rows,
       live: turn.live,
       visible: useDocumentVisible(),
+      // "Speak progress" is off by default: the ferret replies once, and its progress lines are never said (owner 2026-12-13).
+      speakProgress: useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.speakProgress,
+      working: turn.state === 'working',
       sink: () => voiceMode.live(subject),
       onCut: listener => voiceMode.onCut(subject, listener),
       onNewTurn: () => {
