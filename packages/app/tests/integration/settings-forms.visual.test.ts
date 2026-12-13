@@ -288,24 +288,24 @@ describe('Settings forms: one save model, said out loud', () => {
   } as const;
   for (const [key, type] of Object.entries(TYPED)) {
     const [plugin, tab] = key.split('/') as [string, string];
-    it(`390: ${key}: Back with an unsaved change asks first; Keep editing keeps it; Discard leaves`, async () => {
+    it(`390: ${key}: Back with an unsaved change asks first; Stay keeps it; Leave leaves`, async () => {
       const { page, close } = await open(390, 844, plugin, tab);
       try {
         await page.locator('[data-setting-savebar]').first().waitFor();
         await type(page);
-        const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+        const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
         await page.locator('.fy-settings-back').click();
         await dialog.waitFor({ timeout: 3_000 });
         await shot(page, `390-guard-${plugin}-${tab}`);
-        await dialog.getByRole('button', { name: 'Keep editing' }).click();
+        await dialog.getByRole('button', { name: 'Stay' }).click();
         await dialog.waitFor({ state: 'detached', timeout: 3_000 });
-        expect(new URL(page.url()).pathname, 'Keep editing stays on the page').toBe(`/d/ws/settings/${plugin}/${tab}`);
+        expect(new URL(page.url()).pathname, 'Stay stays on the page').toBe(`/d/ws/settings/${plugin}/${tab}`);
         expect(
           await page.locator('[data-setting-savebar]').first().getAttribute('data-state'),
           'what was typed is still there',
         ).toBe('dirty');
         await page.locator('.fy-settings-back').click();
-        await dialog.getByRole('button', { name: 'Discard' }).click();
+        await dialog.getByRole('button', { name: 'Leave' }).click();
         await page.waitForFunction(() => location.pathname === '/d/ws/settings', null, { timeout: 5_000 });
       } finally {
         await close();
@@ -394,14 +394,14 @@ describe('Settings forms: one save model, said out loud', () => {
     const { page, close } = await open(1_280, 1_000, 'access', 'security');
     try {
       await page.locator('[data-security-input="deviceKeyRotationDays"]').fill('14');
-      const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+      const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
       await page.locator('a[href$="/settings/device"]').click();
       await dialog.waitFor({ timeout: 3_000 });
       await shot(page, '1280-guard-access-security');
-      await dialog.getByRole('button', { name: 'Keep editing' }).click();
-      expect(new URL(page.url()).pathname, 'Keep editing stays').toBe('/d/ws/settings/access/security');
+      await dialog.getByRole('button', { name: 'Stay' }).click();
+      expect(new URL(page.url()).pathname, 'Stay stays').toBe('/d/ws/settings/access/security');
       await page.locator('a[href$="/settings/device"]').click();
-      await dialog.getByRole('button', { name: 'Discard' }).click();
+      await dialog.getByRole('button', { name: 'Leave' }).click();
       await page.waitForFunction(() => location.pathname !== '/d/ws/settings/access/security', null, {
         timeout: 5_000,
       });
@@ -485,23 +485,23 @@ describe('Settings forms: one save model, said out loud', () => {
     proxy: async (page: Page) => await page.locator('[data-browser-proxy-url]').fill('http://proxy.example.test:8080'),
   } as const;
   for (const [which, edit] of Object.entries(BROWSER_DRAFTS)) {
-    it(`390: Browser ${which}: Back with a staged change asks first; Keep editing keeps it; Discard leaves`, async () => {
+    it(`390: Browser ${which}: Back with a staged change asks first; Stay keeps it; Leave leaves`, async () => {
       const { page, close } = await open(390, 844, 'browsers', 'browser');
       try {
         await page.locator('[data-browser-tab]').waitFor();
         await edit(page);
-        const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+        const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
         await page.locator('.fy-settings-back').click();
         await dialog.waitFor({ timeout: 3_000 });
         await shot(page, `390-guard-browser-${which}`);
-        await dialog.getByRole('button', { name: 'Keep editing' }).click();
+        await dialog.getByRole('button', { name: 'Stay' }).click();
         await dialog.waitFor({ state: 'detached', timeout: 3_000 });
-        expect(new URL(page.url()).pathname, 'Keep editing stays on the page').toBe('/d/ws/settings/browsers/browser');
+        expect(new URL(page.url()).pathname, 'Stay stays on the page').toBe('/d/ws/settings/browsers/browser');
         expect(await page.locator(`[data-browser-${which}-save-panel]`).count(), 'what was staged is still there').toBe(
           1,
         );
         await page.locator('.fy-settings-back').click();
-        await dialog.getByRole('button', { name: 'Discard' }).click();
+        await dialog.getByRole('button', { name: 'Leave' }).click();
         await page.waitForFunction(() => location.pathname === '/d/ws/settings', null, { timeout: 5_000 });
       } finally {
         await close();

@@ -4,7 +4,10 @@
  * Done ONCE, in the shared kit, so every settings form (Security, Warden, Budgets, and the next page) is covered without a line of its own:
  *   - `SettingSaveBar` reports its form's `dirty` here (`useReportUnsaved`), so a page never wires it;
  *   - the shell wraps a settings page in `UnsavedChangesGuard`, and the shell's `Link` and the phone's Back go through `useAskBeforeLeaving`;
- *   - leaving with a dirty form opens "Discard unsaved changes?" (Keep editing / Discard); leaving a clean page never asks.
+ *   - leaving with a dirty form opens "Leave without saving?" (Stay / Leave); leaving a clean page never asks;
+ *   - a reload or a closed tab gets the browser's own prompt (`beforeunload`), only while a form is dirty;
+ *   - a form that has no Save bar (a draft behind a "Save …" button of its own) opts in with `<UnsavedHint dirty={…} />`: it says
+ *     "Unsaved changes" beside that button and reports the same dirty state.
  * Outside a guard (a form drawn in a test, or in a dialog) every hook is a plain pass-through.
  */
 
@@ -37,6 +40,16 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
     }),
     [],
   );
+  // A reload or a closed tab: the browser's own prompt, only while something is unsaved (read when it fires, so no state).
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent): void => {
+      if (dirtyForms.current.size === 0) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
   const close = (): void => setWaiting(null);
   return (
     <GuardContext.Provider value={guard}>
@@ -44,12 +57,12 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
       <Dialog
         open={waiting !== null}
         onClose={close}
-        title="Discard unsaved changes?"
+        title="Leave without saving?"
         width="28rem"
         footer={
           <>
             <Button type="button" variant="primary" data-unsaved-keep="" className="min-h-[44px]" onClick={close}>
-              Keep editing
+              Stay
             </Button>
             <Button
               type="button"
@@ -62,7 +75,7 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
                 leave?.();
               }}
             >
-              Discard
+              Leave
             </Button>
           </>
         }
@@ -83,6 +96,19 @@ export function useReportUnsaved(dirty: boolean): void {
     guard?.report(id, dirty);
     return () => guard?.report(id, false);
   }, [guard, id, dirty]);
+}
+
+/**
+ * The plain "Unsaved changes" words beside a Save button, drawn only while `dirty`, and the dirty report to the guard: ONE opt-in for a
+ * form that holds a draft until its own Save (a form on `SettingSaveBar` already says and reports both).
+ */
+export function UnsavedHint({ dirty }: { readonly dirty: boolean }) {
+  useReportUnsaved(dirty);
+  return dirty ? (
+    <span role="status" data-unsaved-hint="" className="self-center text-meta font-semibold leading-tight text-fg">
+      Unsaved changes
+    </span>
+  ) : null;
 }
 
 /** `leave(proceed)`: run `proceed` (a navigation) now, or after "Discard" when a form on this page holds unsaved changes. */
