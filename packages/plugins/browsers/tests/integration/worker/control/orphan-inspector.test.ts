@@ -13,14 +13,27 @@ import {
 const onLinux = process.platform === 'linux';
 const children: ChildProcess[] = [];
 
-/** A real idle process carrying `args` on its command line; it ends when its stdin closes. */
-function idle(...args: string[]): ChildProcess {
+/**
+ * A real idle process carrying `args` on its command line; it ends when its stdin closes. It resolves only once the
+ * process has EXECUTED and said so: until then /proc/<pid>/cmdline is still the forking parent's (CI read the test
+ * runner's own `bun test …` line instead of the child's, run 49053644433), so a read right after spawn proves nothing.
+ */
+async function idle(...args: string[]): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
-    ['-e', "process.stdin.resume(); process.stdin.on('end', () => process.exit(0))", ...args],
-    { stdio: ['pipe', 'ignore', 'ignore'] },
+    [
+      '-e',
+      "process.stdout.write('up'); process.stdin.resume(); process.stdin.on('end', () => process.exit(0))",
+      ...args,
+    ],
+    { stdio: ['pipe', 'pipe', 'ignore'] },
   );
   children.push(child);
+  await new Promise<void>((resolve, reject) => {
+    child.stdout?.once('data', () => resolve());
+    child.once('error', reject);
+    child.once('exit', () => reject(new Error('the idle process ended before it said it was up')));
+  });
   return child;
 }
 
@@ -38,7 +51,7 @@ afterEach(() => {
 
 describe('the system process inspector over the real /proc and kill (Linux)', () => {
   it.skipIf(!onLinux)('should identify a live process, signal the one that is accepted, and see it go', async () => {
-    const child = idle('--user-data-dir=/p');
+    const child = await idle('--user-data-dir=/p');
     const subject = systemOrphanChromeInspector();
     const found = subject.identify(child.pid as number);
     expect(found?.args).toContain('--user-data-dir=/p');
@@ -58,7 +71,7 @@ describe('the system process inspector over the real /proc and kill (Linux)', ()
   it.skipIf(!onLinux)(
     'should not signal a process the caller does not accept, and call a missing pid gone',
     async () => {
-      const child = idle();
+      const child = await idle();
       const subject = systemOrphanChromeInspector();
 
       expect(subject.signalIf(child.pid as number, 'SIGKILL', () => false)).toBe('rejected');

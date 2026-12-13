@@ -467,9 +467,12 @@ describe('Conversation tab previews', () => {
       // loaded runner paints late, and the page's animation clock then runs behind the wall clock (CI saw all three lines
       // still running after a fixed wait of two plays). A play that never ends fails this wait.
       // A loaded runner can also report the strip off-screen for a moment (the play then holds at "paused" and never
-      // ends), so each poll puts the strip back in view when it reads paused. A play that still has not ended after a
-      // minute fails with what the strip last said.
-      const deadline = Date.now() + 60_000;
+      // ends), so each poll puts the strip back in view when it reads paused. A play that still has not ended after
+      // 40 s fails with what the strip last said: the deadline sits INSIDE the 60 s test timeout, because a deadline equal to
+      // it never fires (CI run 49053644433 reported only "timed out after 60000ms", no state). The tab is brought to the
+      // front first so a shared browser never leaves it a background tab whose animation clock does not advance.
+      await tab.bringToFront();
+      const deadline = Date.now() + 40_000;
       let last = '';
       for (;;) {
         const state = await tab.evaluate(() => ({

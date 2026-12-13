@@ -466,7 +466,13 @@ describe('Voice mode inline: no overlay', () => {
           expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(35.5);
           expect(await tab.locator('[data-voice-mode-line]').count()).toBe(0);
           expect((await fakeOf(tab)).starts).toEqual([]);
-          await fits(tab);
+          // Voice mode never came on (nothing started on the machine or the phone), so the composer is its ordinary self:
+          // no voice controls, its own Send back, and the row inside the screen. `fits` is for a composer WITH voice controls.
+          expect(await tab.locator('[data-voice-mode-controls]').count()).toBe(0);
+          expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(true);
+          expect(await overflow(tab)).toBeLessThanOrEqual(0);
+          const row = await tab.locator('[data-fake-composer]').boundingBox();
+          expect((row?.x ?? -1) + (row?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
           await shot(tab, 'unreachable');
         } finally {
           await context.close();
