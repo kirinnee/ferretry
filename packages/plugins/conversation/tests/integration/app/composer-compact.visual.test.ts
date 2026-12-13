@@ -77,12 +77,15 @@ const WINDOWS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 
-const open = async (size: (typeof WINDOWS)[number], mode: 'light' | 'dark', busy = false) => {
+/** A desktop-width window with a touch screen (a tablet, a touch laptop): the same 44px floor applies. */
+const TOUCH_1280 = { name: '1280-touch', width: 1_280, height: 720, phone: false, touch: true } as const;
+
+const open = async (size: (typeof WINDOWS)[number] | typeof TOUCH_1280, mode: 'light' | 'dark', busy = false) => {
   const context = await browser.newContext({
     viewport: { width: size.width, height: size.height },
     colorScheme: mode,
     deviceScaleFactor: 2,
-    ...(size.phone ? { isMobile: true, hasTouch: true } : {}),
+    ...(size.phone ? { isMobile: true, hasTouch: true } : 'touch' in size ? { hasTouch: true } : {}),
   });
   const origin = server?.url.origin ?? '';
   await context.route('**/*', async route =>
@@ -133,7 +136,21 @@ const measure = async (tab: Page) =>
         for (let y = r.top + step / 2; y < r.bottom; y += step) if (hit(r.left + r.width / 2, y)) down += step;
         return { label: button.getAttribute('aria-label') ?? '', across, down };
       });
+    // The status line's buttons (model, effort, speed): how many CSS px of a vertical line through the centre, INSIDE the window,
+    // really hit that button. A hit area that reaches below the window is not tappable, so only on-screen points count.
+    const chipHits = [...document.querySelectorAll('.fy-composer-actions button')]
+      .filter(button => button.getBoundingClientRect().width > 0)
+      .map(button => {
+        const r = button.getBoundingClientRect();
+        const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('button') === button;
+        const step = 0.25;
+        let down = 0;
+        for (let y = Math.max(0, r.top - 24); y < Math.min(window.innerHeight, r.bottom + 40); y += step)
+          if (hit(r.left + r.width / 2, y + step / 2)) down += step;
+        return { label: button.getAttribute('data-runtime-chip') ?? button.getAttribute('aria-label') ?? '', down };
+      });
     return {
+      chipHits,
       row: box(row),
       field: box(document.querySelector('.fy-composer-input-layer')),
       form: box(document.querySelector('form.fy-composer')),
@@ -181,6 +198,13 @@ const expectTouchFloor = (m: Measured, floor = 44): void => {
     expect(each.across, `${each.label}: ${floor}px across really hit it`).toBeGreaterThanOrEqual(floor - 0.25);
     expect(each.down, `${each.label}: ${floor}px down really hit it`).toBeGreaterThanOrEqual(floor - 0.25);
   }
+};
+
+/** Every status-line button has 44px of hit height that is really on screen (the pad below it may not hang off the window). */
+const expectChipHits = (m: Measured, floor = 44): void => {
+  expect(m.chipHits.length, 'the status line has its model, effort and speed buttons').toBeGreaterThanOrEqual(3);
+  for (const each of m.chipHits)
+    expect(each.down, `${each.label}: ${floor}px of hit height inside the window`).toBeGreaterThanOrEqual(floor - 0.25);
 };
 
 /** A shot of the composer and what is under it (the window's bottom strip), so a screenshot shows the box and not a blank page. */
@@ -301,4 +325,31 @@ for (const mode of ['light', 'dark'] as const)
           await close();
         }
       });
+  });
+
+for (const mode of ['light', 'dark'] as const)
+  describe(`every composer control has 44px of usable hit area (${mode})`, () => {
+    for (const size of [WINDOWS[1], TOUCH_1280])
+      it(`at ${size.name}: the row's controls and the status line's buttons, inside the window`, async () => {
+        const { tab, close } = await open(size, mode);
+        try {
+          const m = await measure(tab);
+          expect(m.controls.length).toBeGreaterThanOrEqual(3);
+          expectTouchFloor(m);
+          expectChipHits(m);
+          // The line's buttons sit fully on screen too.
+          expect((m.model as Box).bottom, 'the chips are on screen').toBeLessThanOrEqual(m.innerHeight);
+        } finally {
+          await close();
+        }
+      });
+
+    it('at 390, a running turn: the status buttons keep 44px on screen', async () => {
+      const { tab, close } = await open(WINDOWS[1], mode, true);
+      try {
+        expectChipHits(await measure(tab));
+      } finally {
+        await close();
+      }
+    });
   });

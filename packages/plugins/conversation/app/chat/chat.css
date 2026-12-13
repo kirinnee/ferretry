@@ -2080,11 +2080,17 @@ button.fy-receipt {
 .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
   flex: 0 1 auto;
 }
-/* The chip's own hit area (a 24px chip reaches 44px) grows DOWNWARD and sideways only: the row of 44px controls sits right above
-   the status line, and a pad that reached up would take the bottom pixels of their hit areas (measured: 2px of Dictate). */
+/* The chip's own hit area (a 24px chip reaches 44px) must be ON SCREEN. It grows sideways, 4px UP (the gap between the row and the line:
+   the row's own 44px controls end above it, so none of their pixels are taken) and 17px DOWN (a pixel over, for rounding). A pad that hung below the window
+   is not tappable (measured: 32px of usable height when the form sat 8px from the bottom), so the form keeps 10px of its own
+   room under the line; with the 8px the chat input pays that is 18px >= 17px, at 390 and at a touch 1280, and more where a
+   safe-area inset adds to it. The room is the form's margin, not padding on the line, so the composer's own height is unchanged. */
+.fy-composer {
+  margin-bottom: 10px;
+}
 .fy-composer-actions .fy-runtime-chip.kt-btn::after {
   content: '';
-  inset: 0 -4px -20px;
+  inset: -4px -4px -17px;
   position: absolute;
 }
 .fy-composer-actions .fy-runtime-chip.kt-btn:hover {
