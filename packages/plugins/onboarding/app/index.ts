@@ -27,7 +27,8 @@ const shellPanel =
       | 'createAppearancePanel'
       | 'createAgentsPanel'
       | 'createSignInPanel'
-      | 'createPermissionsPanel',
+      | 'createPermissionsPanel'
+      | 'createHostToolsPanel',
   ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
     lazyComponent<PanelProps>(async () =>
@@ -66,6 +67,7 @@ export default provideToShell(
           'sign-in-step': forSubject('onboarding.sign-in', shellPanel('createSignInPanel')(client)),
           'name-step': forSubject('onboarding.name', shellPanel('createNamePanel')(client)),
           'permissions-step': forSubject('onboarding.permissions', shellPanel('createPermissionsPanel')(client)),
+          'host-tools-step': forSubject('onboarding.host-tools', shellPanel('createHostToolsPanel')(client)),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
         },
         settings: { setup: setupTab(client) },

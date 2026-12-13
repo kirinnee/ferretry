@@ -17,7 +17,7 @@ import { turnsOver } from '../../support/daemon/turns.ts';
 import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
-import { ENTRY_LEASE_MS } from '../../../contract/index.ts';
+import { ENTRY_LEASE_MS, VOICE_ENTRY_MESSAGE } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
@@ -192,7 +192,7 @@ const chat = {
 const test_ = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } as const;
 
 describe('V1: entering voice mode', () => {
-  const ENTRY = '(voice mode on) Speak first, narrate as you work, speak the result.';
+  const ENTRY = VOICE_ENTRY_MESSAGE;
 
   test('the ferret is told once, at once, as the owner: before any word was spoken', async () => {
     const r = await rig();

@@ -203,6 +203,24 @@ describe('InlineObserverHost — facts', () => {
     should(await turnStateOf(subject, B)).equal('working');
   });
 
+  it('should lay the model the provider served into a live ferret document after one sweep', async () => {
+    // Arrange — a ferret asked for glm-5.3 whose transcript says MiniMax-M3 answered.
+    const subject = await world();
+    const observer = host(subject);
+    await subject.storage.writeState(A, { id: A, status: 'running', turn: 1 });
+    subject.events.set(A, [
+      { kind: 'usage', harness: 'claude', role: 'assistant', timestamp: NOW, usage: { model: 'MiniMax-M3' } },
+    ] as TranscriptEvent[]);
+
+    // Act
+    await observer.turns.run();
+
+    // Assert
+    const state = (await subject.storage.readState(A)) as Record<string, unknown>;
+    should(state.observedModel).equal('MiniMax-M3');
+    should(state.observedModelAt).equal(NOW);
+  });
+
   it('should learn a write at once: a stop clears the turn on the next tick, without a read', async () => {
     // Arrange
     const subject = await world();

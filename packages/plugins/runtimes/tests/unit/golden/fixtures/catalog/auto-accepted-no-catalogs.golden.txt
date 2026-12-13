@@ -449,7 +449,6 @@
       }
     ]
 "machine":
-  "agendaMode": true
   "agentControl":
     "browsers": true
     "ferretrySettings": false
@@ -461,14 +460,11 @@
     "mayApply": true
   "autoResume": true
   "browserFirewallFailure": "warn"
-  "browserMode": "headless"
   "browserPorts": "random"
-  "browserProxy": null
   "defaultRuntime": "claude-env"
   "format": "present"
   "lastAutoResume": null
   "name": "golden-machine"
-  "publicUsageFeed": false
   "runningSessions": 0
   "runtimeCount": 8
   "setUp": true

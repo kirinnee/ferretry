@@ -10,6 +10,7 @@ import {
   reviewCloneSettings,
 } from '../../../daemon/lib/account/clone-settings.ts';
 import { CloneRefusal } from '../../../daemon/lib/account/clone-parts.ts';
+import { effectiveAgentControl } from '@ferretry/core-ferrets/contract';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { configText, DEFAULT_WARDEN_CONFIG } from './fixtures/config-text.ts';
 
@@ -493,7 +494,8 @@ describe('clone settings: the record keeps digests, never values', () => {
 
 describe('clone settings: controls are one keyed document', () => {
   const machine = parseAccountModel({ version: 1 }).machine;
-  const mine = controlsDocument(machine);
+  // What agents may control is limits.yaml's (Ferrets' file): the document is handed this machine's, never read off the model.
+  const mine = controlsDocument(machine, effectiveAgentControl(undefined));
   const controls = (theirs: object, patch: Partial<CloneSettingsInput> = {}): CloneSettingsInput => ({
     path: 'controls',
     theirs: JSON.stringify(theirs),
@@ -541,9 +543,8 @@ describe('clone settings: controls are one keyed document', () => {
     should(plan.files).eql([]);
     should(plan.controls?.taken).eql({ agentControl: { files: false } });
     should(plan.controls?.widensAgentControl).equal(false);
-    const next = applyControls(machine, plan.controls?.taken ?? {});
-    should(next.agentControl.files).equal(false);
-    should(next.agentControl.terminals).equal(machine.agentControl.terminals);
+    // Only the default runtime is the model's: the switches taken go to limits.yaml, so the model is left as it was.
+    should(applyControls(machine, plan.controls?.taken ?? {})).eql(machine);
   });
 
   it('widening what agents may control is reported on the plan', () => {
@@ -555,7 +556,12 @@ describe('clone settings: controls are one keyed document', () => {
   it('the default runtime is a key: taken, or unset when the source has none', () => {
     const withDefault = { ...machine, defaultRuntime: 'claude-default' };
     const analysis = analyseCloneSettings(
-      [controls({ defaultRuntime: 'claude-work' }, { mine: controlsDocument(withDefault) })],
+      [
+        controls(
+          { defaultRuntime: 'claude-work' },
+          { mine: controlsDocument(withDefault, effectiveAgentControl(undefined)) },
+        ),
+      ],
       undefined,
     );
     const plan = planCloneSettings(analysis, { controls: { defaultRuntime: 'take' } });

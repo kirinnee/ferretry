@@ -99,6 +99,21 @@ export interface ConversationEnqueueSend {
   readonly enqueueSend: (ferretId: string, text: string, sendId: string) => Promise<EnqueueSendResult>;
 }
 
+/**
+ * `conversation.interrupt-turn`: stop the turn a ferret is in the middle of, now, with no message to send (the route behind the
+ * actions menu's "Interrupt turn": Claude Code is interrupted, Codex's turn is interrupted). Voice mode's "speech always wins"
+ * is the first caller: a person who starts talking while the ferret works stops it, and their words follow as the next turn.
+ * Runs over Conversation's client on the caller's daemon, so the daemon's own grant (`fleet.use`) decides, as for the menu.
+ */
+export const CONVERSATION_INTERRUPT_TURN_HOOK = 'conversation.interrupt-turn' as const;
+
+/** What stopping a turn answers: it was asked for (`interrupted`), or why not (`refused`, a plain sentence). */
+export type InterruptTurnResult = { readonly interrupted: true } | { readonly refused: string };
+
+export interface ConversationInterruptTurn {
+  readonly interruptTurn: (ferretId: string) => Promise<InterruptTurnResult>;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /**
@@ -167,4 +182,6 @@ export const CONVERSATION_PROVIDED_APP_HOOKS = {
     isRecord(value) && typeof value.subscribe === 'function' && typeof value.entries === 'function',
   [CONVERSATION_ENQUEUE_SEND_HOOK]: (value: unknown): value is ConversationEnqueueSend =>
     isRecord(value) && typeof value.enqueueSend === 'function',
+  [CONVERSATION_INTERRUPT_TURN_HOOK]: (value: unknown): value is ConversationInterruptTurn =>
+    isRecord(value) && typeof value.interruptTurn === 'function',
 } as const;

@@ -1753,8 +1753,18 @@ async function start(world: World): Promise<TestHost> {
             ? absolute(scope.subfolder, 'a root')
             : undefined;
         const below = anchoredFolder(named) === undefined && scope?.within !== undefined ? undefined : scoped;
+        // The `imports` root anchors at the absolute folder it was scoped to, as production does: two folders are two places,
+        // so a registry that asks whether the home is the project (`resolve('')` + `realPath`) is not told they are one.
+        const anchor = name === 'imports' && anchoredFolder(named) !== undefined ? named : undefined;
         const prefix =
-          pool?.base ?? (below === undefined ? undefined : below === '' ? `/${name}` : `/${name}/${below}`);
+          pool?.base ??
+          (anchor !== undefined
+            ? `/${name}${anchor === '/' ? '' : anchor}`
+            : below === undefined
+              ? undefined
+              : below === ''
+                ? `/${name}`
+                : `/${name}/${below}`);
         const fileStat = (path: string) => ({
           kind: 'file' as const,
           size: pool?.read(path)?.length ?? (rootFiles.get(path) ?? '').length,
@@ -2116,7 +2126,12 @@ async function start(world: World): Promise<TestHost> {
           realPath: async path => {
             const reached = followLinks(path);
             if (!rootFiles.has(reached) && !rootFolderExists(reached)) throw new Error(`no such file ${path}`);
-            return reached as FencedPath;
+            // An anchored folder's real path is spelled from the machine's root, not from this flat world's `/imports`.
+            return (
+              anchor !== undefined && prefix !== undefined && pool === undefined
+                ? posix.join(anchor, reached.slice(prefix.length))
+                : reached
+            ) as FencedPath;
           },
           // A folder's DIRECT children (a made empty folder too, a link by its own name), sorted, as the real host lists
           // them; a link to a folder is listed as the folder it reaches.

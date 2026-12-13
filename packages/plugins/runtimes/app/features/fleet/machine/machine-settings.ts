@@ -10,13 +10,8 @@ type Edit = Partial<Omit<MachineSettingsChange, 'kind'>>;
 export const machineSettings = (machine: MachineView, edit: Edit): MachineSettingsChange => ({
   kind: 'machine.settings',
   defaultRuntime: machine.defaultRuntime,
-  agentControl: machine.agentControl,
-  browserMode: machine.browserMode,
-  browserProxy: machine.browserProxy,
   browserPorts: machine.browserPorts,
   browserFirewallFailure: machine.browserFirewallFailure,
   autoResume: machine.autoResume,
-  agendaMode: machine.agendaMode,
-  publicUsageFeed: machine.publicUsageFeed,
   ...edit,
 });

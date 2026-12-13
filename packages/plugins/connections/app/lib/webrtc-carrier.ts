@@ -97,6 +97,9 @@ export interface WebRtcCarrierDependencies {
   readonly timers: WebRtcTimers;
 }
 
+/** Fewer connectivity checks than this say nothing about loss. */
+const ICE_CHECKS_MIN = 5;
+
 /** The sentence a dial that ran out of time rejects with. */
 export const WEBRTC_NO_PATH_REASON = `no direct path found in ${WEBRTC_CONNECT_DEADLINE_MS / 1_000} s — this network may block peer-to-peer connections`;
 
@@ -232,6 +235,35 @@ export class WebRtcCarrier {
       }
     }
     return pairs;
+  }
+
+  /**
+   * The share of this path's connectivity checks that went unanswered, in whole percent — the one real loss figure a
+   * data channel's path has (RTP loss statistics exist only for audio and video, and SCTP resends hide a lost packet).
+   * It reads the browser's own counters (`getStats`): nothing is sent. `undefined` without a path, without the counters
+   * (not every browser has them) or before enough checks were sent to say.
+   */
+  async lossPercent(): Promise<number | undefined> {
+    const peer = this.#peer;
+    if (peer === undefined) return undefined;
+    let loss: number | undefined;
+    for (const [, report] of await peer.getStats()) {
+      const pair = report as {
+        type?: string;
+        state?: string;
+        nominated?: boolean;
+        requestsSent?: number;
+        responsesReceived?: number;
+      };
+      if (pair.type !== 'candidate-pair' || pair.state !== 'succeeded') continue;
+      if (typeof pair.requestsSent !== 'number' || typeof pair.responsesReceived !== 'number') continue;
+      if (pair.requestsSent < ICE_CHECKS_MIN) continue;
+      // One check may be in flight right now: it is not lost yet.
+      const unanswered = Math.max(0, pair.requestsSent - 1 - pair.responsesReceived);
+      loss = Math.round((unanswered / pair.requestsSent) * 100);
+      if (pair.nominated === true) return loss;
+    }
+    return loss;
   }
 
   /** Close the connection: the device was unpaired, or the person chose a carrier without WebRTC. */
@@ -393,6 +425,11 @@ export class WebRtcDialer {
   /** The round trip of this daemon's peer-to-peer path, or `undefined` when it has none. */
   async rttMs(daemonId: string): Promise<number | undefined> {
     return await this.#carriers.get(daemonId)?.rttMs();
+  }
+
+  /** The path's own loss figure (see {@link WebRtcCarrier.lossPercent}), or `undefined` when it has none. */
+  async lossPercent(daemonId: string): Promise<number | undefined> {
+    return await this.#carriers.get(daemonId)?.lossPercent();
   }
 
   /** Close this daemon's connection: it was unpaired or re-paired, or the person chose a carrier without WebRTC. */

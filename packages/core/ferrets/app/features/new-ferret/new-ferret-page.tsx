@@ -86,6 +86,20 @@ const REMOTE_CONTROL_CODEX_REASON = 'Codex has no Remote Control.';
 const chosenForDraft = (chosen: ChosenFerretAccount | null, runtime: string): ChosenFerretAccount | null =>
   chosen === null || chosen.wrapper !== runtime.trim() ? null : chosen;
 
+/**
+ * Whether the runtime's model list is a FENCE rather than a suggestion: a native runtime, or a login with a model catalogue
+ * that does not take typed ids. The daemon refuses a start naming a model outside such a list, so a model typed for another
+ * runtime must never ride along into one (`glm-5.3` chosen for Z.ai, then sent to a MiniMax login).
+ */
+const listFencesModel = (account: ChosenFerretAccount): boolean =>
+  (account.kind !== 'claude-code' && account.kind !== 'codex') ||
+  (account.modelCatalog !== undefined && !account.modelCatalog.customIds);
+
+/** A listed available model, or one the login's live list adds (the select box offers those too). */
+const offersModel = (account: ChosenFerretAccount, model: string): boolean =>
+  account.models.some(offered => offered.id === model.trim() && offered.available) ||
+  account.live?.list?.ids.includes(model.trim()) === true;
+
 const modelSuggestions = (account: ChosenFerretAccount | null): readonly string[] =>
   account === null ? [] : account.models.filter(model => model.available).map(model => model.id);
 
@@ -290,22 +304,17 @@ export function NewFerretPage({
   const update = (field: TextDraftField, value: string): void => setDraft(current => ({ ...current, [field]: value }));
   const chooseRuntime = (next: ChosenFerretAccount | null): void => {
     setChosenRuntime(next);
-    if (next !== null && next.kind !== 'claude-code' && next.kind !== 'codex')
+    if (next !== null && listFencesModel(next))
       setDraft(current =>
-        current.model !== '' && !next.models.some(model => model.id === current.model.trim() && model.available)
-          ? { ...current, model: '' }
-          : current,
+        current.model !== '' && !offersModel(next, current.model) ? { ...current, model: '' } : current,
       );
   };
   // Continue is a way in only while the list is offered (the switch is drawn); on it, nothing starts before a pick.
   const awaitingPick = continueOffered && starting === 'continue' && picked === null;
   const chosen = chosenForDraft(chosenRuntime, draft.runtime);
-  const native = chosen !== null && chosen.kind !== 'claude-code' && chosen.kind !== 'codex';
   const needsModel =
     (chosen?.requiresModel === true && draft.model.trim() === '') ||
-    (native &&
-      draft.model.trim() !== '' &&
-      !chosen.models.some(model => model.id === draft.model.trim() && model.available));
+    (chosen !== null && listFencesModel(chosen) && draft.model.trim() !== '' && !offersModel(chosen, draft.model));
   // The picker changes the runtime first and tells this page what it chose a render later: in between, the model on the
   // form belongs to the runtime it was typed for, so nothing is sent until the new account has been told.
   const awaitingAccount = chosenRuntime !== null && chosen === null;
@@ -501,6 +510,7 @@ export function NewFerretPage({
               ) : (
                 // A login with a model catalog (docs/model-catalog.md): exactly its models.
                 <ModelSelect
+                  key={chosen.wrapper}
                   customIds={chosen.modelCatalog.customIds}
                   defaultModel={chosen.defaultModel}
                   defaultLabel={chosen.requiresModel ? 'Choose a model' : 'Login default'}

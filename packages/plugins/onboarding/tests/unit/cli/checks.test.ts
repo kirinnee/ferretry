@@ -86,3 +86,61 @@ describe('first-run step checks', () => {
     for (const key of Object.keys(STEP_CHECKS)) expect(read(key, 'surprise')).toMatchObject({ kind: 'unreadable' });
   });
 });
+
+describe('the host tools check', () => {
+  const tool = (id: string, state: string, needed: string, line: string, fix?: string) => ({
+    id,
+    label: id,
+    state,
+    needed,
+    line,
+    ...(fix === undefined ? {} : { fix }),
+  });
+  const view = (...tools: unknown[]) => ({ platform: 'linux', tools });
+
+  test('reads the daemon’s host tools route', () => {
+    expect(checkFor('onboarding', 'host-tools')?.route).toBe('GET /v1/onboarding/host-tools');
+  });
+
+  test('every tool here is found', () => {
+    expect(read('onboarding:host-tools', view(tool('tmux', 'present', 'required', 'tmux is here.')))).toEqual({
+      kind: 'found',
+      line: 'Every tool Ferretry runs on is on this machine.',
+    });
+  });
+
+  test('a missing required tool is missing, with the sentence and the line that fixes it', () => {
+    expect(
+      read(
+        'onboarding:host-tools',
+        view(
+          tool(
+            'tmux',
+            'missing',
+            'required',
+            'Claude Code and Codex ferrets need tmux, and it is not on this machine.',
+            'Install it with `brew install tmux`.',
+          ),
+          tool('cloudflared', 'missing', 'optional', 'No tunnel.', 'Leave it.'),
+        ),
+      ),
+    ).toEqual({
+      kind: 'missing',
+      line: 'Claude Code and Codex ferrets need tmux, and it is not on this machine.',
+      remedy: 'Install it with `brew install tmux`.',
+    });
+  });
+
+  test('a missing optional tool never holds the run open: it is found, and the line says what is lost', () => {
+    expect(
+      read(
+        'onboarding:host-tools',
+        view(tool('cloudflared', 'missing', 'optional', 'No tunnel. Relay works without it.')),
+      ),
+    ).toEqual({ kind: 'found', line: 'Everything needed is here. No tunnel. Relay works without it.' });
+  });
+
+  test('an answer in another shape is unreadable, not a guess', () => {
+    expect(read('onboarding:host-tools', { tools: 'x' })).toMatchObject({ kind: 'unreadable' });
+  });
+});

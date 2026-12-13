@@ -309,3 +309,12 @@ describe('the first thing the owner said, in full (r11 S11 CI coverage)', () => 
     ).be.undefined();
   });
 });
+
+describe('voice markers in a list or preview', () => {
+  it('should say a spoken turn as its words, a cut note as nothing, and the entry message not at all', () => {
+    should(spokenText('(voice) check the logs')).equal('check the logs');
+    should(spokenText('[cut after: "two files"] (voice) use the other one')).equal('use the other one');
+    should(spokenText('(voice mode on) Speak a short reply first. I am not looking at the screen.')).be.undefined();
+    should(spokenText('(voice mail) call me')).equal('(voice mail) call me');
+  });
+});

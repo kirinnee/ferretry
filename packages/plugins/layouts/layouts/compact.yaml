@@ -5,5 +5,5 @@ side: { show: never, holds: panels }
 top: [daemon-picker, search]
 composer.tools: [attachments, dictation, voice-mode-button, runtime-picker, composer-quota]
 panels:
-  ferret.side: [queue]
+  ferret.side: [queue, ferret-info, ferret-runtime]
 density: compact

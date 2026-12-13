@@ -17,10 +17,12 @@ describe('storage parity', () => {
     expect('config' in manifest.data).toBe(false);
   });
 
-  test('Onboarding names no file of the fleet’s setup folder and holds no root, network, process or secret to reach one', () => {
+  test('Onboarding names no file of the fleet’s setup folder and holds no root, network or secret; its one process is `xcode-select`, asked of a Mac', () => {
     const declared = manifest.data.state.map(file => file.path);
     expect(declared.some(path => /setup|import|clone-base|export-keys/u.test(path))).toBe(false);
-    expect(manifest.permissions).toEqual({ roots: [], network: [], spawn: [], secrets: [] });
+    expect(manifest.permissions).toMatchObject({ roots: [], network: [], spawn: ['xcode-select'], secrets: [] });
+    // The host tools read looks commands up on the search path (nothing is run) and never reads a file of the home.
+    expect(manifest.permissions).toMatchObject({ which: true, whichOverrides: ['FY_CLOUDFLARED'] });
   });
 
   test('progress.json holds the answers only: a step’s state and when it was answered, never a path or a value', () => {

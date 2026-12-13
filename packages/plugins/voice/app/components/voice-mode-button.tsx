@@ -5,63 +5,42 @@
  *
  *   - a small live WAVEFORM that moves with the sound this device picks up, so the person sees their voice is being recorded
  *     (a level bar under reduced motion; flat when the microphone is muted) — and NO words about listening or speaking;
- *   - MUTE MICROPHONE: the stream stays open and every unit that leaves is silence (zero samples, never the room);
+ *   - MUTE MIC: the stream stays open and every unit that leaves is silence (zero samples, never the room);
  *   - MUTE REPLY VOICE: the reply text still arrives, and nothing is spoken (not the machine's voice, not this device's);
  *   - STOP: ends voice mode, listening and speaking both.
  *
  * Each of the three is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
- * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
+ * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn at the end of the composer's row (while the mode is on the group is the WHOLE of that side: no Send, no Interrupt & send, no dictation mic; see voice-mode.css and send-files-at-once.ts) (Conversation's `composer-status-panels.ts` places it
  * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
  * carries ONE more cue: a small bubble "Talk to this ferret" over it, drawn in a narrow phone row (voice-mode.css) ONLY while the
  * person hovers it with a mouse or pen, or reaches it with the keyboard (Tab): never at load, and never from a focus a script gave
  * it (an autofocus lands on it as readily as a person does, and the bubble then stayed up over the composer). Gone for good on
  * this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it again on the next load).
  *
- * It asks the machine whether its speech is installed before it hides anything, so a machine without speech installed
- * leaves the composer where it is and says why in one sentence above it, with a button that installs it (speech-install-offer.tsx).
- * It never installs by itself: the person presses that button.
+ * VOICE MODE LISTENS ON THE MACHINE ONLY (r11 S3, owner decisions D1-D3). What a press does is `begin-talk.ts`: the machine's
+ * speech is ready → it starts; not installed → Talk STARTS THE INSTALL (the notice above the composer shows the size and the
+ * progress, and voice mode starts by itself when it is ready); the machine cannot be reached → one sentence and Retry. Nothing
+ * ever starts this phone's own speech recognition, whatever the link: a slow link opens the machine's stream in its smallest class.
+ * Dictation (the mic in the composer) is a different feature and keeps its own engine choices.
  *
- * THE PHONE'S OWN ENGINE is only ever the fallback: a machine that cannot be reached on press starts voice mode on the
- * phone with a banner that says so, and so does the person's choice to keep audio on this phone (Settings › Voice › Voice
- * mode), which is the one case the machine is not asked at all. A slow link (high performance mode, read from Connections)
- * is the second: the machine is not asked and its voice stream (~34 kB/s each way) is never opened.
- *
- * The sound output is made HERE, before anything is awaited: a browser (iOS above all) lets sound start only inside a tap,
- * and the panel that plays the machine's reply voice starts later. It is handed to the panel through the store.
+ * The sound output is made inside that same press, before anything is awaited: a browser (iOS above all) lets sound start only
+ * inside a tap, and the panel that plays the machine's reply voice starts later. It is handed to the panel through the store.
  */
-import { linkModePort } from '@ferretry/plugin-connections/contract';
 import { AudioLines, Mic, MicOff, Square, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { TalkWaveform } from './talk-waveform.tsx';
 import { VOICE_MODE_HINT_STORAGE_KEY } from '../lib/storage-names.ts';
-import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
-import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
-import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
-import {
-  keptNothingSentence,
-  noMachineSpeechBanner,
-  nothingCanListenSentence,
-  slowNothingSentence,
-  unreachableNothingSentence,
-} from '../lib/voice-mode/phone-listener.ts';
+import { beginVoiceMode } from './begin-talk.ts';
 import { useVoiceMode, type VoiceModeStatus, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
-import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
+import { Button, type VoicePluginClient } from '../shell-voice.ts';
 
 export interface VoiceModeButtonProps {
   readonly ferretId: string;
   readonly store: VoiceModeStore;
   readonly client: VoicePluginClient;
-  /** This device's choice to keep audio on the phone: voice mode then never asks the machine. */
-  readonly keepOnPhone?: boolean;
-  /**
-   * What the phone can listen with right now: `none` (nothing: no dictation engine that runs here and no browser speech),
-   * `browser` (only the browser's own speech, the default that needs no download) or `own` (the person's chosen engine).
-   * Read at the press, never at a render: an install can finish between the two. Left out, the phone is taken to listen with the person's own engine.
-   */
-  readonly phoneListens?: () => 'none' | 'browser' | 'own';
   /** A suite supplies its own sound output; the page uses the browser's. */
   readonly createPlayer?: () => ReplyPlayer;
 }
@@ -80,15 +59,6 @@ function rememberHint(): void {
     globalThis.localStorage?.setItem(VOICE_MODE_HINT_STORAGE_KEY, '1');
   } catch {
     // Storage denied (private mode, quota): the hint is gone for this page load only.
-  }
-}
-
-/** A browser without audio has no player: the device's own voice reads and nothing else changes. */
-function tryPlayer(create: () => ReplyPlayer): ReplyPlayer | undefined {
-  try {
-    return create();
-  } catch {
-    return undefined;
   }
 }
 
@@ -113,8 +83,6 @@ export function VoiceModeButton({
   ferretId,
   store,
   client,
-  keepOnPhone = false,
-  phoneListens = () => 'own',
   createPlayer = createVoiceModePlayer,
 }: VoiceModeButtonProps) {
   const state = useVoiceMode(store, ferretId);
@@ -137,47 +105,10 @@ export function VoiceModeButton({
       setHint(false);
       rememberHint();
     }
-    // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
-    unlockVoiceOutput(undefined, code => console.warn(`voice: the sound output could not play (${code})`));
-    // Read now, not from a render: the mode may have turned on since the last one.
-    const listens = phoneListens();
-    if (keepOnPhone || linkModePort().linkMode() === 'saver') {
-      // Talk never starts something silent: with nothing on the phone to listen, the person is sent to the set-up instead.
-      if (listens === 'none')
-        store.end(
-          ferretId,
-          keepOnPhone ? keptNothingSentence : slowNothingSentence,
-          undefined,
-          keepOnPhone ? 'keep' : 'dictation',
-        );
-      else store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);
-      return;
-    }
     setChecking(true);
-    const player = tryPlayer(createPlayer);
-    let taken = false;
     try {
-      const view = await readVoiceEngine(apiClientOver(client));
-      if (view.state === 'ready') {
-        store.start(ferretId, view.machine, undefined, player);
-        taken = true;
-      } else if (listens !== 'none' && view.state !== 'installing') {
-        // The default that works with nothing to download: this phone's own speech, until the machine's is installed.
-        store.start(ferretId, view.machine, noMachineSpeechBanner(view.machine));
-      } else
-        store.end(
-          ferretId,
-          listens === 'none'
-            ? nothingCanListenSentence(view.machine)
-            : `Voice mode needs speech installed on ${view.machine}. It is installing now.`,
-          { machine: view.machine, sizeBytes: view.sizeBytes, installing: view.state === 'installing' },
-          listens === 'none' ? 'speech' : undefined,
-        );
-    } catch {
-      if (listens === 'none') store.end(ferretId, unreachableNothingSentence('Your machine'), undefined, 'dictation');
-      else store.start(ferretId, '', unreachableBanner('Your machine'));
+      await beginVoiceMode({ store, ferretId, client, createPlayer });
     } finally {
-      if (!taken) player?.close();
       setChecking(false);
     }
   };
@@ -187,14 +118,14 @@ export function VoiceModeButton({
       <div aria-label="Voice mode" className="fy-voice-talk-group" data-voice-mode-controls="" role="group">
         <TalkWaveform ferretId={ferretId} store={store} />
         <Button
-          aria-label="Mute microphone"
+          aria-label="Mute mic"
           aria-pressed={state.muted}
           className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
           data-voice-mode-mic-mute=""
           data-on={state.muted ? 'true' : 'false'}
           onClick={() => store.setMuted(ferretId, !state.muted)}
           size="sm"
-          title={state.muted ? 'Microphone is off. Tap to turn it on.' : 'Mute microphone'}
+          title={state.muted ? 'Microphone is off. Tap to turn it on.' : 'Mute mic'}
           type="button"
           variant="ghost"
         >

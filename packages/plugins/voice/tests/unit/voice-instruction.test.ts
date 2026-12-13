@@ -17,14 +17,17 @@ const TEXT = read('instructions/voice.md')?.trim() ?? '';
 describe('the Voice instruction', () => {
   test('says exactly this', () => {
     expect(TEXT).toBe(
-      'Voice: a message that starts with `(voice)` was spoken aloud, and the person hears only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on: speak first, narrate as you work, speak the result. Your very first output must be `<voice>one short line</voice>`, before you call any tool, even a read. While you work, add one short `<voice>` line at each real step, at most one every 15 seconds, never filler. End the turn with `<voice>1-3 plain sentences</voice>` that give the result. Never wait for speech to finish; keep working. Inside the tags: no code, paths, lists or IDs. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. If a message begins with `[heard up to: "…"; not heard: "…"]`, the person cut you off there, give or take a word, and their own words may follow it after `(voice)`: carry on from the not heard part and do not repeat what was heard.',
+      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Your very first output must be `<voice>one short line</voice>` like "Sure, checking the logs now", before you call any tool, even a read. While you work, add one short `<voice>` line at each real step, at most one every 15 seconds, never filler. End the turn with `<voice>1-3 plain sentences</voice>` that give the result. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
     );
   });
 
   test('V1: teaches each rule of voice mode, in the order a ferret meets them', () => {
     const rules = [
+      'was spoken aloud',
+      'is not looking at the screen',
       'message that starts with `(voice mode on)` switches this on',
       'Your very first output must be',
+      'Sure, checking the logs now',
       'before you call any tool',
       'add one short `<voice>` line at each real step',
       'at most one every 15 seconds',
@@ -32,8 +35,10 @@ describe('the Voice instruction', () => {
       'End the turn with',
       '1-3 plain sentences',
       'Never wait for speech to finish',
-      'If a message begins with `[heard up to: "…"; not heard: "…"]`',
-      'do not repeat what was heard',
+      'no code, tables, long lists, paths or IDs',
+      'say it is put in our chat',
+      'If a message begins with `[cut after: "…"]`',
+      'do not repeat what they heard',
     ];
     let at = -1;
     for (const rule of rules) {

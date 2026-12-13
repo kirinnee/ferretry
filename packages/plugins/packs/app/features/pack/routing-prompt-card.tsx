@@ -15,6 +15,7 @@
 
 import type { PackCleanUpJob, PackCleanUpSuggestion, PackView } from '../../../contract/index.ts';
 import { MAX_IDEA_CHARS, modelVocabulary } from '../../../contract/index.ts';
+import { UnsavedHint } from '@ferretry/app';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cleanUpProblem,
@@ -126,6 +127,8 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
   const saveProblem = routingSaveProblem(draft);
   // An empty box over the default already in effect has nothing to remove.
   const canSave = changed && saveProblem === null && !(blank && routing.source === 'default');
+  // Typed words that differ from the saved prompt (even ones Save would refuse) are lost on leaving.
+  const unsaved = changed && !(blank && routing.source === 'default');
   const cleanUpBlock = cleanUpProblem(draft, cleanUp, running);
   const writeBlock = writeProblem(cleanUp, running);
   // No prompt saved yet and the owner has not chosen to type one: offer to write it instead of an editor.
@@ -364,6 +367,7 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
             <Button className="min-h-[44px]" disabled={busy || !canSave} onClick={save} data-routing-action="save">
               Save
             </Button>
+            <UnsavedHint dirty={unsaved} />
             {view.undo === undefined ? null : (
               <Button
                 variant="ghost"

@@ -157,7 +157,7 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       PATH: tools,
       HOME: join(root, 'home'),
       USER: 'tester',
-      SHELL: '/bin/zsh',
+      SHELL: spec.stdoutIsTerminal ? shell : '/bin/zsh',
       LOG: log,
       FY_INSTALL_RELEASES_URL: `file://${downloads}`,
       FY_INSTALL_API_URL: `file://${listing}`,

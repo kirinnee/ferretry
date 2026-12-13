@@ -15,14 +15,9 @@ import { APPLIED, type Call, CHANGE_ID, machine, machineWith, scripted, stagedFr
 const CHANGE = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 } as const;
 const MACHINE = 'GET /v1/runtimes/machine';
 const PROPOSE = 'POST /v1/runtimes/proposals';

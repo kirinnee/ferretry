@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
+import { VoiceMarkerBody } from '../../../app/components/voice-markers.tsx';
+import { type Mounted, mount } from '../../support/app/dom.ts';
+
+/**
+ * The voice markers, drawn (`voice-markers.tsx`, a `conversation.row-body` panel): a spoken turn is quiet chips above the
+ * person's words, never the raw `(voice)` or `[cut after: …]` text; any other message is the chat's own words.
+ */
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const FALLBACK = <p data-fallback="">plain words</p>;
+const draw = async (text: string) => {
+  mounted = await mount(<VoiceMarkerBody fallback={FALLBACK} text={text} />);
+  return mounted;
+};
+
+describe('VoiceMarkerBody', () => {
+  test('draws a spoken turn as a “Spoken” chip and the words, with no raw marker anywhere', async () => {
+    const view = await draw(formatSpokenTurn('check the logs'));
+    expect(view.container.querySelector('[data-voice-marker="spoken"]')?.textContent).toBe('Spoken');
+    expect(view.container.querySelector('p')?.textContent).toBe('check the logs');
+    expect(view.container.textContent).not.toContain('(voice');
+  });
+
+  test('draws where the person cut in as a second chip', async () => {
+    const note = '[cut after: "I found two files"]';
+    const view = await draw(formatSpokenTurn('use the other one', note));
+    const chips = [...view.container.querySelectorAll('[data-voice-marker]')].map(chip => chip.textContent);
+    expect(chips).toEqual(["You cut in after: 'I found two files'", 'Spoken']);
+    expect(view.container.textContent).not.toContain('[cut after');
+  });
+
+  test('draws the entry message as one chip with no words', async () => {
+    const view = await draw('(voice mode on) Speak a short reply first.');
+    expect(view.container.querySelector('[data-voice-marker="entry"]')?.textContent).toBe('Voice mode on');
+    expect(view.container.querySelector('p')).toBeNull();
+  });
+
+  test('leaves any other message as the chat’s own words', async () => {
+    const view = await draw('(voice mail) call me back');
+    expect(view.container.querySelector('[data-fallback]')?.textContent).toBe('plain words');
+    expect(view.container.querySelector('[data-voice-markers]')).toBeNull();
+  });
+});

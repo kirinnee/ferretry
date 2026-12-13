@@ -1,4 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
+import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
 import type { Said } from './said.ts';
@@ -63,7 +64,7 @@ export class Deliverer {
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
     const sending = host.said.carry();
-    const message = `${sending.note === undefined ? '' : `${sending.note.text} `}(voice) ${text}`;
+    const message = formatSpokenTurn(text, sending.note?.text);
     let result: SendResult;
     try {
       result = await parts.send(ferretId, message, sendId);

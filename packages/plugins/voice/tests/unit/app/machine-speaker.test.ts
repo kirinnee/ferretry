@@ -1,15 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import type { ReplyState } from '../../../contract/index.ts';
+import type { ReplyState, SampleCut } from '../../../contract/index.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { createMachineSpeaker } from '../../../app/lib/voice-mode/machine-speaker.ts';
 
-function rig(options: { state?: ReplyState | undefined; stream?: boolean; remaining?: number } = {}) {
+function rig(
+  options: { state?: ReplyState | undefined; stream?: boolean; remaining?: number; position?: SampleCut } = {},
+) {
   const sent: string[] = [];
   let hushes = 0;
   let interrupts = 0;
   let ids = 0;
   let remaining = options.remaining ?? 0;
+  let where: SampleCut | undefined = options.position;
   let tick: (() => void) | undefined;
   let late: (() => void) | undefined;
   let lateMs: number | undefined;
@@ -32,7 +35,7 @@ function rig(options: { state?: ReplyState | undefined; stream?: boolean; remain
             },
           },
     replyState: () => ('state' in options ? options.state : 'ready'),
-    player: { remainingMs: () => remaining },
+    player: { remainingMs: () => remaining, position: () => where },
     onActive: on => void active.push(on),
     after: (fn, ms) => {
       late = fn;
@@ -65,12 +68,60 @@ function rig(options: { state?: ReplyState | undefined; stream?: boolean; remain
     waitMs: () => lateMs,
     waiting: () => late !== undefined,
     timeUp: () => late?.(),
+    /** Where the person's ears are, in samples into a line (16 per ms). */
+    playAt: (id: number, ms: number) => {
+      where = { id, samples: ms * 16 };
+    },
     setRemaining: (ms: number) => {
       remaining = ms;
     },
     start: (segments: string[]) => speaker.speak(request(segments), event => void events.push(event)),
   };
 }
+
+describe('the machine speaker: which word is sounding', () => {
+  /** A 900 ms piece of three words, as the machine estimates it. */
+  const piece = { id: 0, offset: 0, text: 'Fix the build', wordsMs: [0, 257, 514] };
+
+  test('the player at 500 ms is on word 1, and the word ends where it ends in the text of the line', () => {
+    const r = rig();
+    r.start(['Fix the build']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onWords(piece);
+    r.playAt(0, 500);
+    expect(r.speaker.heardWord()).toEqual({ caption: 0, line: 0, word: 1, charEnd: 7 });
+    r.playAt(0, 100);
+    expect(r.speaker.heardWord()).toMatchObject({ word: 0, charEnd: 3 });
+    r.playAt(0, 899);
+    expect(r.speaker.heardWord()).toMatchObject({ word: 2, charEnd: 13 });
+  });
+
+  test('a second piece continues the same line, and a repeated caption is counted once', () => {
+    const r = rig();
+    r.start(['Fix the build and run the tests']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onWords(piece);
+    r.speaker.onWords(piece);
+    r.speaker.onWords({ id: 0, offset: 14, text: 'and run', wordsMs: [1_000, 1_300] });
+    r.playAt(0, 1_100);
+    expect(r.speaker.heardWord()).toMatchObject({ word: 3, charEnd: 17 });
+    r.playAt(0, 1_400);
+    expect(r.speaker.heardWord()).toMatchObject({ word: 4, charEnd: 21 });
+  });
+
+  test('no word is named when nothing is being read, the line has no timings, or the player cannot say where it is', () => {
+    const r = rig();
+    expect(r.speaker.heardWord()).toBeUndefined();
+    r.start(['Fix the build']);
+    r.playAt(0, 500);
+    expect(r.speaker.heardWord()).toBeUndefined();
+    r.speaker.onWords({ ...piece, id: 9 });
+    expect(r.speaker.heardWord()).toBeUndefined();
+    r.speaker.onWords(piece);
+    r.speaker.stop();
+    expect(r.speaker.heardWord()).toBeUndefined();
+  });
+});
 
 describe('the machine speaker', () => {
   test('sends each caption to the machine in order, reports each as its sound starts, and ends once it has been heard', () => {

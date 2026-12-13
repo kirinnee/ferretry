@@ -4,12 +4,13 @@
  * (`https://ferretry-v5.pages.dev`, his `fy5` test install on port 7457). One define and one origin check ({@link testInstanceKind}) tell them apart.
  *
  * A BUILD-TIME FACT, like the hosted app's origin. `__FY_TRY_INSTANCE__` is a build define; ONLY a test build sets it
- * (`scripts/ci/hosted-app-origin.sh --defines`, asked for by `fy-try`'s in-container compile, `pwa-pages-try.yaml`,
- * `pwa-pages-v5.yaml` and the preview's own daemon compile, and only on one of the two test origins). Nothing defines it in a
+ * (`scripts/ci/hosted-app-origin.sh --defines`, asked for by `fy-try`'s in-container compile and the preview's own daemon compile,
+ * and only on one of the two test origins). Nothing defines it in a
  * release, a Nix build, a source run or a test, so every one of those reads `false`. No file, environment variable or route can turn it on: it is compiled in or it is not.
  *
  * What it changes, and nothing else: a pairing code lives two hours instead of two minutes
- * (`pairingCodeTtlSeconds`), the daemon says on `GET /v1/health` that it is a try build, the app shows a red banner.
+ * (`pairingCodeTtlSeconds`), and the daemon says on `GET /v1/health` (`testInstance`, `tryInstance`) that it is a test build. THE APP IS NEVER A TEST BUILD: it is one bundle
+ * for every machine, so it reads that answer PER MACHINE to draw the red banner and to skip the passkey prompts for THAT machine alone.
  * What keeps it off a real install: {@link tryBootRefusal} (the daemon refuses to boot unless it is a fy-try container
  * on a try port with a try origin, or the preview on its own origin, port and marker) and `scripts/validate/try-instance.sh` (no release route can set the define).
  */

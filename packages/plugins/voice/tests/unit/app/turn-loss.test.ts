@@ -1,0 +1,54 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  RESTART_SENTENCE,
+  lostATurn,
+  reconnectDelayMs,
+  reconnectFailedSentence,
+  shouldReconnect,
+  turnInFlight,
+  unreachableSentence,
+  withRestartNote,
+} from '../../../app/lib/voice-mode/turn-loss.ts';
+
+describe('turn-loss', () => {
+  test('a normal end or a refusal is never reopened; any other close is', () => {
+    expect(shouldReconnect({ code: 1000 })).toBe(false);
+    expect(shouldReconnect({ code: 4401 })).toBe(false);
+    expect(shouldReconnect({ code: 4403 })).toBe(false);
+    expect(shouldReconnect({ code: 1006 })).toBe(true);
+    expect(shouldReconnect({ code: undefined })).toBe(true);
+  });
+
+  test('the reopen delay doubles from 0.5 s and stops at 4 s', () => {
+    expect([1, 2, 3, 4, 5, 9].map(reconnectDelayMs)).toEqual([500, 1000, 2000, 4000, 4000, 4000]);
+    expect(reconnectDelayMs(0)).toBe(500);
+  });
+
+  test('a turn is lost only by an abrupt close with a turn open and no sentence of the machine own', () => {
+    expect(lostATurn({ code: 1006 }, true)).toBe(true);
+    expect(lostATurn({ code: undefined }, true)).toBe(true);
+    expect(lostATurn({ code: 1012, sentence: '' }, true)).toBe(true);
+    expect(lostATurn({ code: 1006 }, false)).toBe(false);
+    expect(lostATurn({ code: 1006, sentence: 'The machine is busy.' }, true)).toBe(false);
+    expect(lostATurn({ code: 1000 }, true)).toBe(false);
+    expect(lostATurn({ code: 4403 }, true)).toBe(false);
+    expect(lostATurn({ code: 4408 }, true)).toBe(false);
+  });
+
+  test('the restart note follows the text only when a turn was lost', () => {
+    expect(withRestartNote('Stopped.', false)).toBe('Stopped.');
+    expect(withRestartNote('Stopped.', true)).toBe(`Stopped. ${RESTART_SENTENCE}`);
+  });
+
+  test('a turn is in flight from its start until its own outcome arrives', () => {
+    expect(turnInFlight({ turn: 0 })).toBe(false);
+    expect(turnInFlight({ turn: 2 })).toBe(true);
+    expect(turnInFlight({ turn: 2, last: { turn: 1 } })).toBe(true);
+    expect(turnInFlight({ turn: 2, last: { turn: 2 } })).toBe(false);
+  });
+
+  test('the sentences name the machine', () => {
+    expect(unreachableSentence('Studio')).toContain('Studio cannot be reached');
+    expect(reconnectFailedSentence('Studio')).toContain('Lost Studio and could not reconnect');
+  });
+});

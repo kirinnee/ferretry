@@ -6,7 +6,7 @@
  * whole-config replacement can differ from what was previewed in ways nobody reads, while "add this
  * runtime" has one meaning and one derivation.
  */
-import { type BrowserMode, type BrowserPortsSetting, type LoweredHarness, lowerHarness } from './foreign.ts';
+import { type BrowserPortsSetting, type LoweredHarness, lowerHarness } from './foreign.ts';
 import {
   type AccountModel,
   AccountModelSchema,
@@ -43,7 +43,6 @@ import { slugName } from '../account/document.ts';
 import { holdsControlCharacter, INSTRUCTIONS_TEXT_LIMIT } from '../../../contract/index.ts';
 import type {
   AccountChange as WireAccountChange,
-  AgentControl,
   ComponentInput as WireComponentInput,
   EnvInput,
   KeptWord,
@@ -640,15 +639,6 @@ function removeCredential(
   return parts.length === 0 ? `Remove login ${change.id}` : `Remove login ${change.id}, ${listed(parts)}`;
 }
 
-/** The five things "What agents may control" names, in the order a summary lists them. */
-const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
-  'terminals',
-  'browsers',
-  'files',
-  'ferretrySettings',
-  'pageScripts',
-];
-
 /**
  * `machine.settings` (T): a caller always sends all three machine settings together, so this writes
  * only the ones that actually moved and says exactly those in the summary and consequences — a save
@@ -675,47 +665,6 @@ function putMachineSettings(
         ? 'the default runtime for new agents back to automatic'
         : `the default runtime for new agents to ${change.defaultRuntime}`,
     );
-  }
-
-  // A client that predates Ferretry settings or Page scripts leaves them out, and leaves them as they are.
-  const agentControl: AgentControl = {
-    ...change.agentControl,
-    ferretrySettings: change.agentControl.ferretrySettings ?? model.machine.agentControl.ferretrySettings,
-    pageScripts: change.agentControl.pageScripts ?? model.machine.agentControl.pageScripts,
-  };
-  const movedControls = AGENT_CONTROL_KINDS.filter(kind => agentControl[kind] !== model.machine.agentControl[kind]);
-  if (movedControls.length > 0) {
-    draft.machine.agentControl = agentControl;
-    parts.push(
-      `what agents may control (${movedControls.map(kind => `${kind} ${agentControl[kind] ? 'on' : 'off'}`).join(', ')})`,
-    );
-    consequences.push('Applies to an agent’s next action; nothing already running is interrupted.');
-  }
-
-  // A client that predates Browser mode leaves it out, and leaves it as it is.
-  const browserMode = change.browserMode ?? model.machine.browserMode;
-  if (browserMode !== model.machine.browserMode) {
-    draft.machine.browserMode = browserMode;
-    parts.push(`the browser mode to ${BROWSER_MODE_WORDS[browserMode]}`);
-    // Read when the browser starts: closing a running one here would close every agent's pages.
-    consequences.push(
-      'Applies the next time the browser starts; a browser already running keeps its mode until it stops.',
-    );
-  }
-
-  // A client that predates Browser proxy leaves it out, and leaves it as it is; `null` turns the proxy off.
-  if (change.browserProxy !== undefined) {
-    const previous = model.machine.browserProxy ?? null;
-    if (JSON.stringify(change.browserProxy) !== JSON.stringify(previous)) {
-      if (change.browserProxy === null) delete draft.machine.browserProxy;
-      else draft.machine.browserProxy = change.browserProxy;
-      parts.push(
-        change.browserProxy === null ? 'the browser proxy off' : `the browser proxy to ${change.browserProxy.url}`,
-      );
-      consequences.push(
-        'Applies the next time the browser starts; a browser already running keeps its network route until it stops.',
-      );
-    }
   }
 
   // A client that predates Browser ports leaves it out, and leaves it as it is.
@@ -748,36 +697,9 @@ function putMachineSettings(
     consequences.push('Applies the next time the daemon starts.');
   }
 
-  // A client that predates Agenda mode leaves it out, and leaves it as it is.
-  const agendaMode = change.agendaMode ?? model.machine.agendaMode;
-  if (agendaMode !== model.machine.agendaMode) {
-    draft.machine.agendaMode = agendaMode;
-    parts.push(`agenda mode for new ferrets ${agendaMode ? 'on' : 'off'}`);
-    // Recorded on each ferret as it starts: a ferret that exists keeps the switch it has.
-    consequences.push('Applies to ferrets started after this; ferrets that already exist keep their own switch.');
-  }
-
-  // A client that predates the public usage feed leaves it out, and leaves it as it is.
-  const publicUsageFeed = change.publicUsageFeed ?? model.machine.publicUsageFeed;
-  if (publicUsageFeed !== model.machine.publicUsageFeed) {
-    draft.machine.publicUsageFeed = publicUsageFeed;
-    parts.push(`the public usage feed ${publicUsageFeed ? 'on' : 'off'}`);
-    consequences.push(
-      publicUsageFeed
-        ? 'Applies at once: any process on this host, and anything that reaches the daemon, can read quota percentages and account labels at /usage and /metrics without a credential.'
-        : 'Applies at once: /usage and /metrics answer as paths the daemon does not have.',
-    );
-  }
-
   if (parts.length === 0) return 'Keep machine settings the same';
   return `Set ${parts.join('; ')}`;
 }
-
-/** The product's words for each Browser mode (docs/browser-mode.md). */
-const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, string>> = {
-  headless: 'Headless',
-  window: 'Real window',
-};
 
 /** What removing a runtime does to the sessions on it, as exactly as this daemon knows them. */
 function removalConsequence(running: readonly RunningSession[] | undefined): string {

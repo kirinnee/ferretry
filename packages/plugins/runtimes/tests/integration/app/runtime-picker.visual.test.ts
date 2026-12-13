@@ -292,6 +292,24 @@ for (const mode of ['light', 'dark'] as const)
         }
       });
 
+    // The provider served a different model than the ferret asked for: the bar names what was SERVED, and the tooltip
+    // says both plainly.
+    for (const size of WINDOWS)
+      it(`at ${size.name}: a ferret that asked for Sonnet and was served Opus names Opus and says both in the tooltip`, async () => {
+        const { tab, close } = await open(size, mode, '&model=claude-sonnet-5-5&observed=claude-opus-5-5');
+        try {
+          await tab.waitForFunction(
+            () => document.querySelector('[data-runtime-chip="model"]')?.textContent === 'Opus 5.5',
+          );
+          await shot(tab, `${size.name}-${mode}-served-mismatch`);
+          expect(await tab.getAttribute('[data-runtime-chip="model"]', 'title')).toContain(
+            'asked for claude-sonnet-5-5 · served claude-opus-5-5',
+          );
+        } finally {
+          await close();
+        }
+      });
+
     // L226 + L247a + L279 (end-list B4): an UNPINNED ferret (no launch model) the harness reports running Opus. The bar names
     // that model, the model list ticks it, and Fast is offered exactly as chat decides — all from the one observed model.
     for (const size of WINDOWS)

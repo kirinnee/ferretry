@@ -88,7 +88,7 @@ describe('the layout settings', () => {
       'insights',
       'settings',
     ]);
-    expect(listOf(COMPACT_LAYOUT, 'panels.ferret.side')).toEqual(['queue']);
+    expect(listOf(COMPACT_LAYOUT, 'panels.ferret.side')).toEqual(['queue', 'ferret-info', 'ferret-runtime']);
     expect(listOf(LayoutSchema.parse({ id: 'bare', nav: { side: 'left', items: [] } }), 'panels.ferret.side')).toEqual(
       [],
     );

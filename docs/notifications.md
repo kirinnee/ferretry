@@ -493,8 +493,8 @@ Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options
   the launch environment variable `FY_AGENDA=1|0` (`AGENDA_ENV`), and it is what sets `agendaMode` on the
   session summary, so with the switch off the summary carries no `agendaMode` and the chat draws no agenda
   line or drawer.
-- **The machine default** is `agendaMode` in `machine.yaml` (**on** unless you turn it off; the Agents tab's
-  **Agenda mode** section, `fy machine set agenda-mode on|off`, or the `machine.settings` change). A ferret
+- **The machine default** is `agendaMode` in `agenda.yaml` (**on** unless you turn it off; the Agents tab's
+  **Agenda mode** section or `fy machine set agenda-mode on|off`, both of which edit that file). A ferret
   that is started or imported records it ONCE as `config.agenda: true` (the same adoption step Pack mode's
   machine switch uses, run for `fy new`, the app's start, pack sub-ferrets and a continued conversation), and
   a value the ferret already recorded, on or off, always wins, so an owner's explicit off is never overruled.

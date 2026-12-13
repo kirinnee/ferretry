@@ -2,7 +2,7 @@ import { turnsOver } from './turns.ts';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import type { TailEvent, TailFeed, TailRecord, TailSubscribeOptions } from '@ferretry/core-ferrets/contract';
-import { decodeDownlinkUnit, type StreamSnapshot } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, encodeHushFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
 
@@ -140,7 +140,7 @@ export async function rig(options: RigOptions = {}) {
   const units = (): { snapshot: StreamSnapshot; samples: number }[] =>
     frames.map(frame => {
       const { snapshot } = decodeDownlinkUnit('clean', frame);
-      return { snapshot, samples: snapshot.audio?.samples ?? 0 };
+      return { snapshot, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
     });
   const r = {
     clock,
@@ -149,6 +149,8 @@ export async function rig(options: RigOptions = {}) {
     feed,
     stream,
     units,
+    /** The phone: the person talked over the reply, `cut` says where their ears were. */
+    hush: (cut: { id: number; samples: number }) => stream.fromClient(encodeHushFrame(cut)),
     get released() {
       return released;
     },
@@ -165,7 +167,12 @@ export async function rig(options: RigOptions = {}) {
     },
     /** Lines (ids) that have started to go down. */
     audibleIds: () => [
-      ...new Set(units().flatMap(unit => (unit.snapshot.audio === undefined ? [] : [unit.snapshot.audio.id]))),
+      ...new Set(
+        units().flatMap(unit => [
+          ...(unit.snapshot.audio === undefined ? [] : [unit.snapshot.audio.id]),
+          ...(unit.snapshot.audio?.next === undefined ? [] : [unit.snapshot.audio.next.id]),
+        ]),
+      ),
     ],
   };
   await r.run(600);

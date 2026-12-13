@@ -93,8 +93,9 @@ const OWNED_MACHINE_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * The parts of the model `next` moves that no file of Runtimes holds: a machine setting other than the default runtime,
- * auto-resume and the two loopback-port settings (agent permissions, what agents may control, browser mode and proxy,
- * agenda mode, the usage feed, the time zone) and the `advanced` block. {@link ownedFileEdits} renders none of them, so a change carrying one would be reported
+ * auto-resume and the two loopback-port settings (the time zone; what agents may control, the browser's mode and proxy,
+ * agenda mode and the public usage feed are the files of Ferrets, Browsers, Agenda and Usage, never a copy here) and the
+ * `advanced` block. {@link ownedFileEdits} renders none of them, so a change carrying one would be reported
  * as applied and save nothing, while the homes it published were built from a model that was never saved (a permission
  * mode loosened with no owner hold). Such a change is refused instead.
  */
