@@ -153,6 +153,39 @@ describe('SessionObservationApplier', () => {
     should(state.observedModelAt).equal(NOW);
   });
 
+  it('should write nothing over a damaged document when a model is observed, and raise a storage failure', async () => {
+    // Arrange
+    const { storage, folder } = await openFolder();
+    const subject = new SessionObservationApplier(
+      storage,
+      { all: noReceipts, append: async () => undefined },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+    const served = { kind: 'runtime' as const, observed: { model: 'MiniMax-M3', at: NOW } };
+    const damagedText = JSON.stringify({ format: 1, id: ID, status: 'not-a-status' });
+    folder.plant(FerretStateFile, damagedText, ID);
+    const failing = new SessionObservationApplier(
+      {
+        updateState: async () => {
+          throw new Error('the state home is unreachable');
+        },
+      } as never,
+      { all: noReceipts, append: async () => undefined },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+
+    // Act
+    const damaged = await subject.apply(ID, served, NOW);
+    const failure = await failing.apply(ID, served, NOW).catch((error: unknown) => error);
+
+    // Assert
+    should(damaged).be.false();
+    should(folder.raw(FerretStateFile, ID)).equal(damagedText);
+    should((failure as Error).message).equal('the state home is unreachable');
+  });
+
   it('should append the receipts it settled without rewriting a document that needs no change', async () => {
     // Arrange
     const storage = await openStorage();
