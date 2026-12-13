@@ -280,6 +280,30 @@ describe('whose words count is decided on the audio timeline (review 3358 fix2, 
     expect(r.actions).toEqual(['stop']);
   });
 
+  test('only the newest 8 turns are remembered: words of a turn forgotten never stop the reply, the newest still do', () => {
+    const r = rig();
+    r.run(400);
+    // Nine turns, all begun over the reply: the first is forgotten when the ninth is told.
+    for (let turn = 1; turn <= 9; turn += 1) r.began(turn);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('a turn told again moves to the newest place, so it is the last forgotten', () => {
+    const r = rig();
+    r.run(400);
+    for (let turn = 1; turn <= 8; turn += 1) r.began(turn);
+    r.began(1);
+    r.began(9);
+    // Turn 2 was the oldest after turn 1 was told again: it is the one forgotten.
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
   test('a new reply is heard afresh: speech before ITS first sound does not cut it', () => {
     const r = rig();
     r.run(400);

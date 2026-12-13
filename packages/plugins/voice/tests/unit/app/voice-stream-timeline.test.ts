@@ -6,13 +6,24 @@ import { type MicUnit, type ReplyPlayer, openVoiceStream } from '../../../app/li
 
 /**
  * The audio timeline (review 3361): the page declares it in its start record, and marks every uplink unit captured while its
- * reply was HEARD, so the machine decides "said over the reply" on the phone's own clock, whatever the uplink's delay.
+ * reply was HEARD. The mark is what the microphone stamped at CAPTURE (review 3361 fix2, 2), never the player when it is sent.
  */
 describe('the browser end of the audio timeline', () => {
+  const START = {
+    t: 'start',
+    v: 2,
+    codec: 'opus',
+    class: 'clean',
+    purpose: 'chat',
+    ferretId: 'fer-1',
+    reply: 'machine',
+  } as const;
+
   function rig() {
     const sent: (string | Uint8Array)[] = [];
     let listeners!: PluginSocketListeners;
     let micOn: ((unit: MicUnit) => void) | undefined;
+    let probe: (() => boolean) | undefined;
     let remaining = 0;
     let paused = false;
     const player: ReplyPlayer & { paused(): boolean } = {
@@ -30,10 +41,13 @@ describe('the browser end of the audio timeline', () => {
           return { send: frame => void sent.push(frame), close: () => undefined };
         },
       },
-      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
+      START,
       {
         start: async onUnit => {
           micOn = onUnit;
+        },
+        markHeard: heardNow => {
+          probe = heardNow;
         },
         setMuted: () => undefined,
         stop: () => undefined,
@@ -41,40 +55,59 @@ describe('the browser end of the audio timeline', () => {
       { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
       { player },
     );
+    const units = () => sent.filter((frame): frame is Uint8Array => typeof frame !== 'string');
     return {
       sent,
+      units,
       open: async () => {
         listeners.onOpen?.();
         await Promise.resolve();
       },
-      unit: () => micOn?.(micUnit(1)),
+      /** One unit, stamped as the real microphone stamps it: by asking the probe the stream gave it, at capture. */
+      capture: () => ({ ...micUnit(1), heard: probe?.() === true }),
+      send: (unit: MicUnit) => micOn?.(unit),
       sound: (ms: number) => {
         remaining = ms;
       },
       pause: (on: boolean) => {
         paused = on;
       },
+      marks: () => units().map(frame => sentUnit(frame).heard === true),
     };
   }
 
   test('the start record declares the timeline', async () => {
     const r = rig();
     await r.open();
-    expect(JSON.parse(r.sent[0] as string)).toMatchObject({ purpose: 'chat', reply: 'machine', timeline: 1 });
+    expect(JSON.parse(r.sent[0] as string)).toEqual({ ...START, timeline: 1 });
   });
 
-  test('a unit is marked heard exactly while the reply is in the player, a pause included', async () => {
+  test('a unit is marked heard exactly while the reply is in the player at capture, a pause included', async () => {
     const r = rig();
     await r.open();
-    r.unit();
+    r.send(r.capture());
     r.sound(400);
-    r.unit();
+    r.send(r.capture());
     r.sound(0);
     r.pause(true);
-    r.unit();
+    r.send(r.capture());
     r.pause(false);
-    r.unit();
-    expect(r.sent.slice(1).map(frame => sentUnit(frame).heard === true)).toEqual([false, true, true, false]);
+    r.send(r.capture());
+    expect(r.marks()).toEqual([false, true, true, false]);
+  });
+
+  test('the mark is the one stamped at CAPTURE: the player sounding when it is sent changes nothing, either way', async () => {
+    const r = rig();
+    await r.open();
+    // Captured before the reply sounded, sent (after a slow encode) while it sounds: not heard.
+    const before = r.capture();
+    r.sound(400);
+    const during = r.capture();
+    r.send(before);
+    // Captured while it sounded, sent after it finished: heard.
+    r.sound(0);
+    r.send(during);
+    expect(r.marks()).toEqual([false, true]);
   });
 });
 

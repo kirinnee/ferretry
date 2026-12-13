@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
-import { type MicState, type MicUnit, openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import {
+  type MicState,
+  type MicUnit,
+  type ReplyPlayer,
+  openVoiceStream,
+} from '../../../app/lib/stream/voice-stream.ts';
 import { quietPage } from '../../support/app/mic-page.ts';
 import { sentUnit } from '../../support/app/stream-wire.ts';
 
@@ -517,6 +522,56 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       expect(unit.samples.every(sample => sample === 0)).toBe(true);
       expect([...unit.packet]).toEqual([0, 0, 0, 0]);
     }
+  });
+
+  test('HELD encoding: a unit captured before the reply sounded leaves unmarked, however late it is sent (review 3361 fix2, 2)', async () => {
+    const f = fake(16_000);
+    const frames: Uint8Array[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const held: OpenEncoder = async () => ({
+      engine: 'wasm',
+      encode: async samples => {
+        if (samples.every(sample => sample === 0)) return Uint8Array.of(0, 0, 0, 0);
+        await gate;
+        return Uint8Array.of(9, 9, 9, 9);
+      },
+      close: () => undefined,
+    });
+    let remaining = 0;
+    const player: ReplyPlayer = {
+      play: () => undefined,
+      position: () => undefined,
+      stop: () => undefined,
+      remainingMs: () => remaining,
+      close: () => undefined,
+    };
+    openVoiceStream(
+      {
+        socket: (_route: string, _params: unknown, listeners: PluginSocketListeners) => {
+          setTimeout(() => listeners.onOpen?.(), 0);
+          return {
+            send: (frame: string | Uint8Array) => {
+              if (typeof frame !== 'string') frames.push(frame);
+            },
+            close: () => undefined,
+          } as PluginSocket;
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
+      browserMic(f.environment, held),
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      { player },
+    );
+    await new Promise(resolve => setTimeout(resolve, 5)); // the socket opens and the microphone starts
+    f.process(new Float32Array(1280).fill(0.5)); // "yes", two units, said BEFORE the reply: held in the encoder
+    remaining = 2_000; // the reply starts sounding while they are still being encoded
+    f.process(new Float32Array(1280).fill(0.5)); // two units said OVER the reply
+    await flush();
+    expect(frames).toHaveLength(0); // all four are still held
+    release(); // the encoder catches up, and all four leave while the reply sounds
+    await flush();
+    expect(frames.map(frame => sentUnit(frame).heard === true)).toEqual([false, false, true, true]);
   });
 
   test('an encoder that fails after the start is said once, and nothing more is sent', async () => {

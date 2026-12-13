@@ -179,6 +179,7 @@ describe('Voice mode settings', () => {
             codec: 'opus',
             class: 'a',
             purpose: 'test',
+            timeline: 1,
           });
           expect((await fakeOf(tab)).units).toBeGreaterThan(0);
           if (shotsDir !== '')
@@ -315,6 +316,7 @@ describe('Voice mode settings', () => {
             class: 'a',
             purpose: 'test',
             reply: 'machine',
+            timeline: 1,
           });
           expect(fake.hearFrames).toHaveLength(1);
           expect(JSON.parse(fake.hearFrames[0] as string)).toEqual({

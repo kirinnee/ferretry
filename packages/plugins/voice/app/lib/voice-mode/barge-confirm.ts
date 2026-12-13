@@ -106,9 +106,8 @@ export function createBargeConfirm(): BargeConfirm {
     began(turn, unit) {
       onsets.delete(turn);
       onsets.set(turn, unit);
-      if (onsets.size <= TURNS_KEPT) return;
-      const oldest = onsets.keys().next();
-      if (oldest.done !== true) onsets.delete(oldest.value);
+      // Past the limit the map holds TURNS_KEPT + 1 turns, so its oldest (the first key, in insertion order) is always there.
+      if (onsets.size > TURNS_KEPT) onsets.delete(onsets.keys().next().value as number);
     },
     words(turn, text) {
       // WORDS STOP A REPLY ON THEIR OWN: the energy rule is only the immediate pause, and soft or short speech can be
