@@ -1318,13 +1318,9 @@ export function Composer({
       : [],
   );
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
-
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
-  // A running turn keeps the ONE phone row (attach, mic, Talk, Interrupt & send, Send: five 44px targets), which leaves a 390px
-  // field 139px, so "Message this ferret" (156px) was cut off. A send now QUEUES behind the turn, and "Add to the queue" says
-  // so in fewer words; the host's own placeholder still wins.
   const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
   const sendTitle = busy
     ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
