@@ -29,6 +29,7 @@ import {
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { replyHeard } from './pausable-player.ts';
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
@@ -336,7 +337,8 @@ export function openVoiceStream(
     {},
     {
       onOpen: () => {
-        transmit(JSON.stringify(start));
+        // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
+        transmit(JSON.stringify({ ...start, timeline: 1 }));
         opened = true;
         const waiting = held;
         held = [];
@@ -351,7 +353,8 @@ export function openVoiceStream(
               if (ended) return;
               // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
               try {
-                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo }));
+                const heard = replyHeard(options.player);
+                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, heard }));
               } catch {
                 // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
                 micFailed(new Error('the sound encoder made a packet that does not fit'));

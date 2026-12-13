@@ -37,7 +37,7 @@ import { logStreamEnd } from './end-log.ts';
 import { ReplyOut } from './reply-out.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
-import { CaptureClock } from './capture.ts';
+import { CaptureClock, saidOverReply } from './capture.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
@@ -357,7 +357,7 @@ export class VoiceStream implements SocketHandler {
     // unless the peer's close (which the phone sends right after it) finishes the stream first.
     if (unit.control !== 'end' && unit.packet.length === 0)
       throw new StreamProtocolError('an uplink unit holds no sound');
-    this.uplink.push(unit, this.capture.arrive(now));
+    this.uplink.push(unit, this.capture.arrive(now, unit.heard === true));
   }
 
   // ─── the loop ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -434,12 +434,11 @@ export class VoiceStream implements SocketHandler {
     if (first === undefined) return;
     this.turn += 1;
     // Whether the reply was being heard when the person STARTED speaking: placed by WHEN THE PHONE CAPTURED that sound
-    // (`capture.ts`), never by when it arrived or when this scan got to it. A stalled uplink or a scan held behind a busy engine
-    // moves the clock on while the buffer stands still, so reading the onset back from now would put a "yes" said before the
-    // reply inside it. Where nothing places the onset, it is not known to be over the reply, and an answer is kept.
+    // (`capture.ts`), never by when it arrived or when this scan got to it: a stalled or always-slow uplink cannot move a "yes"
+    // said before the reply inside it.
     const began = this.samples.unitAt(first.start);
-    const onsetMs = began === undefined ? undefined : this.capture.at(began);
-    this.overReply = onsetMs !== undefined && this.replyOut.playingAt(onsetMs);
+    const timeline = this.start?.timeline === 1;
+    this.overReply = saidOverReply(began, this.capture, timeline, at => this.replyOut.playingAt(at));
     this.turnBegan = began === undefined ? undefined : Math.floor(began);
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
@@ -636,7 +635,8 @@ export class VoiceStream implements SocketHandler {
       state: this.state(),
       nonce,
       turn: this.turn,
-      ...(this.turnBegan === undefined ? {} : { began: this.turnBegan }),
+      // Only a device on the audio timeline reads `began`: an older page refuses a snapshot key it does not know (review 3361).
+      ...(this.turnBegan === undefined || this.start?.timeline !== 1 ? {} : { began: this.turnBegan }),
       ...(this.last === undefined ? {} : { last: this.last }),
       scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),

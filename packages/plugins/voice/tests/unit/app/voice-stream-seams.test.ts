@@ -137,7 +137,7 @@ describe('the stream seams', () => {
   test('bytesSent counts what went to the socket and bytesReceived what came from it', () => {
     const r = rig(false);
     const start = new TextEncoder().encode(
-      JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }),
+      JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', timeline: 1 }),
     ).byteLength;
     expect(r.handle.bytesSent()).toBe(0);
     expect(r.handle.bytesReceived()).toBe(0);

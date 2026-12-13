@@ -11,7 +11,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 
 - **Open.** Before the protocol switches the machine answers with a status: `409 voice_not_ready` (speech not installed),
   `429 voice_busy` (one stream per device, two per machine). The first record is a text frame
-  `{t:'start', v:2, codec:'opus', class:'clean'|'a', purpose:'test'|'chat'|'dictate', ferretId?, session?, style?, reply?:'machine'}` (`session` is optional, and only a `chat` may carry it; a `dictate` carries nothing else, see [Dictation on the machine](dictation.md#dictation-on-the-machine)); anything else first is a protocol error
+  `{t:'start', v:2, codec:'opus', class:'clean'|'a', purpose:'test'|'chat'|'dictate', ferretId?, session?, style?, reply?:'machine', timeline?:1}` (`session` is optional, and only a `chat` may carry it; a `dictate` carries nothing else but `timeline`, see [Dictation on the machine](dictation.md#dictation-on-the-machine); `timeline: 1` says the page speaks the **audio timeline**: it reads `began` and sends the `heard` mark, below, and a page that leaves it out gets neither, because an older page refuses a snapshot key it does not know — review 3361); anything else first is a protocol error
   (4400), and the machine **sends nothing until it has the start record** (what it asks for decides the size of every unit
   after it: its `class`). **There is one version, v2: a `v:1` start, or any PCM, is refused** (4400); there is no second path. A frame after the start is a `speak` line (below), and only on a stream that asked for `reply: 'machine'`. A `chat` stream that asked for the machine's voice may also be spoken to from the ferret's tail by the machine itself (V-3: [voice-mode.md](voice-mode.md#the-machine-speaks-from-the-ferrets-tail-v-3-daemon-half)); those lines take their own ids, counting up from 0. `test` shows live words and sends nothing. `chat` sends each finished turn to `ferretId` (an id or a
   callsign, resolved as a typed send resolves it), and a second stream for the same ferret, however it is named, is refused
@@ -31,7 +31,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   engine. (Unit bytes, before the carrier's seal; the plan's acceptance is clean ≤ 60 MB and A ≤ 32 MB an hour.)
 
 - **Up: a constant unit every 40 ms** — the Opus area (one packet, zero padded), then the control slot: a control byte (`none`,
-  `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes) and the packet's length. A mute or silence is the phone encoding
+  `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes), the packet's length and, from a page on the audio timeline, the `heard` mark (1: the unit was captured while the page's reply was in its player or paused there; anything but 0 or 1 is a protocol error). A mute or silence is the phone encoding
   zeros (the encoder runs in the microphone, so a muted sample never reaches it), and an empty packet that is not an `end` is a protocol error. More than
   1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
 - **The machine decodes in the voice host, never in `fyd`'s main thread.** Each stream has an `opus` channel of the Voice host
@@ -41,7 +41,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Down: a constant unit every 200 ms** — the audio area (up to five 40 ms packets, back to back), then a slot of a length and JSON, zero-padded: the machine's state (`loading`,
   `listening`, `hearing`, `working`, `muted`), a fresh nonce, the words of the turn in fragments that arrive over
   consecutive ticks (the browser rebuilds them by `(turn, rev)`; over 16 KB is refused), and how the last turn ended
-  (`sent`, `heard`, `dropped`, `cancelled`, `failed`), `began`: the uplink unit (counted from the stream's first, muted zeros
+  (`sent`, `heard`, `dropped`, `cancelled`, `failed`), `began` (only to a page on the audio timeline): the uplink unit (counted from the stream's first, muted zeros
   included) in which the newest turn's speech began, so the page can tell whether it was said over the reply on the audio
   timeline (see [voice-mode.md](voice-mode.md)), and `scanned`: how many uplink units (muted zeros included) the machine
   has received and looked at while no turn was open. It stands still while a turn is open (that turn's outcome is the

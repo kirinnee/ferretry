@@ -4,6 +4,7 @@ import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
   STREAM_CLOSES,
   type StreamSnapshot,
+  StreamSnapshotSchema,
   WordsAssembler,
   KeptAssembler,
   decodeDownlinkUnit,
@@ -60,7 +61,11 @@ interface Rig {
   /** Every snapshot sent so far, oldest first. */
   snapshots(): StreamSnapshot[];
   /** The phone: one 40 ms unit per call, echoing the newest nonce it has seen unless it is `dead`. */
-  talk(ms: number, options?: { loud?: boolean; control?: StreamControl; dead?: boolean }): Promise<void>;
+  /** `heard`: the units are marked captured while the device's reply was heard (a device on the audio timeline). */
+  talk(
+    ms: number,
+    options?: { loud?: boolean; control?: StreamControl; dead?: boolean; heard?: boolean },
+  ): Promise<void>;
   start(record: object): void;
   ended: number;
 }
@@ -188,7 +193,14 @@ async function rig(
         await clock.advance(40);
         const latest = frames.at(-1);
         if (latest !== undefined && options.dead !== true) echo = snapshotOf(latest).nonce;
-        stream.fromClient(uplink('clean', { loud: options.loud === true, control: options.control ?? 'none', echo }));
+        stream.fromClient(
+          uplink('clean', {
+            loud: options.loud === true,
+            control: options.control ?? 'none',
+            echo,
+            heard: options.heard,
+          }),
+        );
         if (at % 200 === 160) await settle();
       }
       await settle();
@@ -1956,11 +1968,123 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toBe('(voice) Yes.');
   });
+  // ─── review 3361, 2: the audio timeline. A device that declares it marks each unit captured while its reply was HEARD, so
+  // a delay on the uplink, constant or not, cannot move a "yes" said before the reply into it. ────────────────────────────────
+  const onTimeline = { ...chatWithVoice, timeline: 1 } as const;
+  /** Units that were held up on the way and arrive all at once (a variable delay), each as the device captured it. */
+  const burst = async (r: Rig, units: number, options: { loud?: boolean; heard?: boolean } = {}): Promise<void> => {
+    const latest = r.frames.at(-1);
+    const echo = latest === undefined ? undefined : snapshotOf(latest).nonce;
+    for (let unit = 0; unit < units; unit += 1) r.stream.fromClient(uplink('clean', { ...options, echo }));
+    await settle();
+  };
+
+  test('a constant 1.2 s uplink delay: a "Yes" said before the reply was heard is an answer and is sent (review 3361, 2)', async () => {
+    const r = await rig({ ...decoding('Yes.'), reply: voice() });
+    r.start(onTimeline);
+    await r.talk(1_800);
+    say(r, LONG);
+    // Every unit arrives 1.2 s after it was captured: for the next second they hold the quiet from before the reply was queued.
+    await r.talk(1_000);
+    // Then "Yes", captured 200 ms BEFORE the machine queued the reply, so the device had heard none of it.
+    await r.talk(1_200, { loud: true });
+    await r.talk(3_000);
+    expect(r.snapshots().some(snapshot => snapshot.audio !== undefined)).toBe(true);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+  });
+
+  test('a constant 1.2 s uplink delay: an "Mm-hm" captured while the reply was heard is still dropped (review 3361, 2)', async () => {
+    const r = await rig({ ...decoding('Mm-hm.'), reply: voice() });
+    r.start(onTimeline);
+    await r.talk(1_800);
+    say(r, LONG);
+    await r.talk(1_000);
+    // The reply reached the device: from here every unit it captures is marked heard, the quiet before the "Mm-hm" included.
+    await r.talk(1_000, { heard: true });
+    await r.talk(1_200, { loud: true, heard: true });
+    await r.talk(3_000, { heard: true });
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'backchannel' });
+  });
+
+  test('a variable uplink delay: a "Yes" held up and delivered in a burst is sent, an "Mm-hm" marked heard is dropped (review 3361, 2)', async () => {
+    for (const [said, heard, outcome] of [
+      ['Yes.', false, 'sent'],
+      ['Mm-hm.', true, 'dropped'],
+    ] as const) {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(onTimeline);
+      await r.talk(1_200);
+      say(r, LONG);
+      // The uplink stalls for 1.4 s while the reply goes down, then the 35 units captured meanwhile arrive together: 0.4 s of
+      // quiet, then the person speaking. Then it stalls 0.6 s more, and catches up again.
+      for (let tick = 0; tick < 7; tick += 1) await r.clock.advance(200);
+      await burst(r, 10, { heard });
+      await burst(r, 25, { loud: true, heard });
+      for (let tick = 0; tick < 3; tick += 1) await r.clock.advance(200);
+      await burst(r, 15, { loud: true, heard });
+      await r.talk(3_000, { heard });
+      expect(r.snapshot().last).toMatchObject({ outcome });
+      expect(r.sent).toHaveLength(outcome === 'sent' ? 1 : 0);
+    }
+  });
+
+  test('a device on the audio timeline that never marked a unit heard never has its "yeah" dropped (review 3361, 2)', async () => {
+    const r = await rig({ ...decoding('Yeah.'), reply: voice() });
+    r.start(onTimeline);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+  });
+
   test('a stream with no machine voice never drops a "yeah": there is no reply of its to talk over', async () => {
     const r = await rig(decoding('Yeah.'));
     r.start(chat);
     await r.talk(600);
     await talkThenPause(r);
     expect(r.sent).toHaveLength(1);
+  });
+});
+
+describe('mixed versions: `began` goes only to a device that declared the audio timeline (review 3361, 1)', () => {
+  /** The snapshot as the PREVIOUS app reads it: strict, and without `began`, so a key it does not know is a protocol error (4400). */
+  const PreviousSnapshot = StreamSnapshotSchema.omit({ began: true });
+  const previousReads = (frame: Uint8Array): boolean => {
+    const { packets: _packets, ...rest } = snapshotOf(frame);
+    return PreviousSnapshot.safeParse(rest).success;
+  };
+  const dictate = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' } as const;
+
+  test('the previous app reads every snapshot of the turn it speaks, chat and dictation alike', async () => {
+    // The check itself: the previous app does refuse a snapshot that carries `began`.
+    expect(
+      PreviousSnapshot.safeParse({ v: 2, state: 'hearing', nonce: 'aaaaaaaaaaaaaaaa', turn: 1, began: 3 }).success,
+    ).toBe(false);
+    for (const start of [chat, dictate]) {
+      const r = await rig();
+      r.start(start);
+      await r.talk(600);
+      await r.talk(1_200, { loud: true });
+      expect(r.snapshots().some(snapshot => snapshot.state === 'hearing')).toBe(true);
+      expect(r.snapshots().every(snapshot => snapshot.began === undefined)).toBe(true);
+      expect(r.frames.every(previousReads)).toBe(true);
+    }
+  });
+
+  test('the new app, which declares the timeline, is told in which unit the speech began', async () => {
+    for (const start of [chat, dictate]) {
+      const r = await rig();
+      r.start({ ...start, timeline: 1 });
+      await r.talk(600);
+      await r.talk(1_200, { loud: true });
+      const hearing = r.snapshots().find(snapshot => snapshot.state === 'hearing');
+      // 15 quiet units, then speech: on the device's capture clock the speech began at unit 15 (the detector's span opens two
+      // units early, as it does for every turn).
+      expect(hearing?.began).toBe(13);
+    }
   });
 });
