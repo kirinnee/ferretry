@@ -60,6 +60,10 @@ const fake = {
   composed: [] as { words: string; files: string[] }[],
   /** How many sounds the page's player has scheduled on its own audio context so far (decoding is async and can be slow on a loaded runner). */
   sounds: 0,
+  /** How many times the page paused the reply in place (`AudioContext.suspend`): sound over the reply only pauses it. */
+  suspends: 0,
+  /** The machine's live words for a turn the person is saying over the reply: the test calls it, as the speech engine would. */
+  deliver: undefined as ((text: string) => void) | undefined,
   /** The audio context's own time when last read: it stays 0 in a browser with no running audio clock (a headless one with no output). */
   clock: 0,
   /** The asks to the machine to tell the ferret (`POST /v1/voice/entry`), kept apart from what the person said. */
@@ -88,12 +92,25 @@ AudioContext.prototype.createBufferSource = function createBufferSource(this: Au
   Object.defineProperty(fake, 'clock', { configurable: true, enumerable: true, get: () => this.currentTime });
   return source;
 };
+const suspendContext = AudioContext.prototype.suspend;
+AudioContext.prototype.suspend = function suspend(this: AudioContext) {
+  fake.suspends += 1;
+  return suspendContext.call(this);
+};
 const flags = window as unknown as { __loud?: boolean; __read?: () => void; __reading?: () => string };
 
 /** Whether the stream asked for the reply voice: its snapshots then say it is ready. */
 let replying = false;
-const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array =>
-  downUnit(replying ? { ...patch, reply: 'ready' } : patch, packets, COLD_LINK_CLASS);
+/**
+ * The newest turn this fake machine has told of. A real machine's every snapshot carries it (a sound unit after turn 1 still says
+ * turn 1), and the page decides from it which turns opened after the reply was first heard.
+ */
+let machineTurn = 0;
+const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
+  machineTurn = Math.max(machineTurn, patch.turn ?? machineTurn);
+  const told = { turn: machineTurn, ...patch };
+  return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, COLD_LINK_CLASS);
+};
 
 /**
  * A quiet tone as the machine would send it: 3,200 samples (200 ms), made into REAL Opus packets by the page's own encoder, so the
@@ -108,8 +125,8 @@ const tonePackets = (async (): Promise<Uint8Array[]> => {
   encoder.close();
   return packets;
 })();
-const words = (text: string, final: boolean) => ({
-  turn: 1,
+const words = (text: string, final: boolean, turn = 1) => ({
+  turn,
   rev: final ? 2 : 1,
   offset: 0,
   total: text.length,
@@ -187,6 +204,7 @@ const client = {
     let tone: ReturnType<typeof setInterval> | undefined;
     /** This socket has said its start record (a reopened stream is a new socket). */
     let started = false;
+    fake.deliver = text => listeners.onFrame(snapshot({ state: 'hearing', turn: 2, words: words(text, false, 2) }));
     return {
       send: (frame: string | Uint8Array) => {
         if (typeof frame !== 'string') return;

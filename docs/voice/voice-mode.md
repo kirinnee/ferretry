@@ -177,9 +177,11 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
   Voice, read by every surface). The agent still gets the same words. The chat draws a spoken turn as quiet chips ("Spoken", "You cut in after: '…'")
   above the words (Voice's `conversation.row-body` panel) and the entry message as one quiet row ("Voice mode on"); conversation lists and previews show the
   words alone (the entry says nothing about a conversation); search matches and quotes the words. No notification carries a person's message text.
-- **Speech always wins.** The same local detector as barge-in (300 ms over a moving floor), armed while the ferret is WORKING as well as while it speaks, asks
-  `conversation.interrupt-turn` (the route behind "Interrupt turn": Claude Code interrupted, Codex's turn interrupted), once per working turn. Under the phone's
-  own voice nothing fires until the echo check has passed, and a failed echo check turns it off for the stream. The phone's own engine (the fallback) does not
+- **Speech always wins — on WORDS only (noise plan N1).** While the ferret is WORKING, **three real words** (not backchannel) or **one stop word** in the machine's
+  words for a turn that opened while it worked ask `conversation.interrupt-turn` (the route behind "Interrupt turn": Claude Code interrupted, Codex's turn
+  interrupted), once per working turn, and stop the spoken reply with it (`speech-wins.ts`). **No sound can do it**: a cough, typing or a fan never interrupts work,
+  because the ferret would redo it. The final words of the message that SENT the work (a turn that opened before it) are never an interruption. Under the phone's own
+  voice the machine hears zeros, so nothing fires until talking over it has released the microphone. The phone's own engine (the fallback) does not
   interrupt work: it records only while nothing is spoken.
 - **After a cut, nothing of that turn is said.** Talking over the voice, speech while the ferret works, or Mute reply voice drops every line still waiting for good
   (`dropped`, on the machine's voice and the phone's own), no later line of that turn is said (the page's reader and the machine's tail reader both stop), and the
@@ -187,15 +189,28 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
 
 ### Barge-in: talking over a reply
 
-While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
-(`BARGE_IN_MS`) stops the sound at once, hushes the machine, and the status sentence says **Stopped. Go ahead, I am listening.** The
-machine hears the same speech and sends it after the pause as usual, so the person just carries on.
+While the **machine's** voice speaks, the microphone stays open and the page listens for the person. **Sound pauses, words stop, silence resumes**
+(noise plan N1, `app/lib/voice-mode/barge-confirm.ts`):
+
+1. **Sound → PAUSE.** **300 ms of sound** (`BARGE_IN_MS`) freezes the reply in place (`ReplyPlayer.pause()`: `AudioContext.suspend()`, so what was
+   scheduled holds its place and `position()` stays put). The person still hears it go quiet at ~0.32 s. **The machine is told nothing**: no hush, no cut note.
+2. **Words → STOP.** The machine already streams the words of the open turn (the live draft). At **two real words** (not backchannel) or **one stop word**
+   (`contract/backchannel.ts`: `stop, wait, hold on, no, pause, cancel, shut up`) the reply is stopped for good: hush with the cut, the cut note, the rest of the turn dropped, and the
+   status sentence says **Stopped. Go ahead, I am listening.** **Words stop a playing reply on their own**: no pause is needed first, because soft or short speech can be recognized without ever reaching the 300 ms of sound. Only words of a turn that **opened after the reply was first heard** count: "heard" is sound actually in the player (`remainingMs() > 0` or paused), not the reader being active, which starts while the machine is still making the first sound, and the start is the newest turn the machine had told of at that moment. A turn already open (or sent) then was said before the reply, so its late words, however they read, are not an interruption; a pause likewise waits for that first sound. The machine sends the person's words after the pause as usual, so the person just carries on.
+3. **Nothing → RESUME.** If no qualifying words arrive within **1.5 s after the last loud unit** (`RESUME_AFTER_MS`), the player resumes from the same word. No hush was sent, so
+   the machine dropped nothing and the ferret is never told. A noise that never stops gives the reply back after **6 s** (`MAX_PAUSE_MS`); a reply that ends under a pause,
+   a muted or paused microphone, or the stream ending also gives it back. A stop (or any `player.stop()`) un-suspends the output so the next reply is heard.
+4. **A backchannel over the reply is dropped by the machine.** A turn whose **speech started while the reply was certainly being heard** (`ReplyOut.playingAt(onset)`: the onset is the turn's first speech sample, not when the turn was noticed; the machine projects the run of sound the phone plays from what went down, each unit extending it by its own length; a hush ends the run where it is; and the first 500 ms and last 300 ms of a run are uncertain, so they never count — evidence of playback only, so a "yes" before any reply sound, right after a hush or once the sound played out is an answer) whose final words are only backchannel (`mm-hm, yeah, okay, got it, right, …`) is dropped (`code: 'backchannel'`, like `no_words`):
+   it is not sent, and the page says nothing about it. The same words said once the reply is over ("yes" to a question) are sent as always.
+5. **The phone's own voice has no words to confirm with** (the machine is sent zeros under it), so it keeps the energy rule, raised to **500 ms** (`PHONE_BARGE_IN_MS`).
+
+Backchannel and stop lists are English; another language has no entry, so every word of it is a real word and "two real words" still holds (a foreign backchannel can stop a reply).
 
 - **The detector** (`app/lib/voice-mode/barge-in.ts`) is pure: it is fed the microphone's 40 ms units exactly as they are sent
   (zeros while muted, so a muted person never interrupts and nothing of the room is heard here). A unit is **speech** when its
   RMS is at least **0.02** and at least **3× the room's level** (the quietest tenth of the last 3 s, which includes whatever
   echo is left under the reply). A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
-  at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing.
+  at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing. Firing means **sound only**: it pauses (above).
 - **The hush.** `VoiceStreamHandle.hush()` stops the player, sends a **`hush` text frame** (the same fixed 1,024 bytes as a
   `speak` frame, `encodeHushFrame`; `decodeLineFrame` reads either) and ignores the sound of every line sent before it that
   is still on the wire. The machine drops every line not yet spoken and every sound not yet sent, and throws away the line it
@@ -252,12 +267,15 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   untouched. The same speech at a tenth of the volume (a faint echo) does not fire.
 - **Declared gaps.** Echo is the risk: with the reply on speakers, whether the browser's echo cancellation leaves the
   reply under the bar can only be proved on the owner's laptop and phone (a headless browser has no echo); the two numbers to
-  tune are 0.02 and 3×. The detector is energy, not words: a loud noise held for 300 ms stops a reply.
+  tune are 0.02 and 3×. The detector is energy, not words, so a loud noise held for 300 ms only PAUSES a reply (it resumes 1.5 s after the noise ends, or at 6 s). **A TV or another
+  person talking still stops it**: their words are words (the known gap; Krisp-style background-voice removal is proprietary, and a denoiser does not remove a voice). **Not measured yet:** how long the first interim words
+  take on the owner's phone (the plan's guess is ~0.9–1.5 s, so a true barge-in is committed later than the old 0.32 s although the sound goes quiet at once), and what
+  the owner's phone applies from its echo cancellation (plan step N4).
 - **Talking over the phone's own voice (V3).** The browser gives the page no handle on `speechSynthesis` to cancel from the
   microphone, so nothing proves what the microphone hears under it is not that voice. The microphone is therefore **local only**
   while the phone speaks: the page's detector hears the real sound, the machine is sent **zero samples** (the same silence a
   Mute makes, so nothing echoed can become a message), and the waveform keeps moving. The last 600 ms of real sound (15 units, in
-  memory only, never stored) is kept. When 300 ms of speech is heard, `speechSynthesis.cancel()` runs in that unit, the kept
+  memory only, never stored) is kept. When 500 ms of speech is heard (`PHONE_BARGE_IN_MS`), `speechSynthesis.cancel()` runs in that unit, the kept
   600 ms goes upstream in order, then live audio. **Echo check, per stream:** the first 2 s of the phone's voice are listened to
   with the same detector; if it would already have fired, talking over the phone's voice stays **off for that stream** (fails
   closed) and **Mute reply voice** stops the reading at once (nothing the microphone heard is sent). Until the check has passed

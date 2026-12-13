@@ -25,7 +25,8 @@ import { browserOpusEnvironment, provideOpusWorker } from '../../../../app/lib/s
 import { OPUS_WORKER_URL } from '../../../support/app/opus-worker.ts';
 import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
-import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
+import type { PausableReplyPlayer } from '../../../../app/lib/stream/pausable-player.ts';
+import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { voiceSurfaces } from '../../../../app/surfaces.tsx';
 
@@ -63,6 +64,9 @@ const audible: Audible[] = [];
 const marks: Record<string, number> = {};
 const positions: { at: number; id: number; samples: number }[] = [];
 const stops: number[] = [];
+/** When the reply was paused in place, and when it was given back, on the page's clock. */
+const pauses: number[] = [];
+const resumes: number[] = [];
 const starts: unknown[] = [];
 
 // ─── the ferret: rows and whose turn it is ───────────────────────────────────────────────────────────────────────────
@@ -118,7 +122,9 @@ const PROBE_MS = 30_000;
 // The real WebAssembly worker the decoder falls back to where WebCodecs answers at 48 kHz (CI's Chrome 156): `opus-worker.ts`.
 provideOpusWorker(async () => OPUS_WORKER_URL);
 
-const origin = performance.now();
+let origin = performance.now();
+/** While the audio clock is suspended (the reply paused in place): the page time it stopped at. */
+let frozen: number | undefined;
 /**
  * The line each sound that is still being decoded belongs to, in the order the player was asked (it decodes one packet at a
  * time, in arrival order, and schedules exactly one sound per accepted `play`). The device reads its line from here when the
@@ -130,12 +136,22 @@ let currentLine = -1;
 let endsAt = 0;
 const audio: PlayerContext = {
   get currentTime() {
-    return (performance.now() - origin) / 1000;
+    return ((frozen ?? performance.now()) - origin) / 1000;
   },
   outputLatency: 0,
-  state: 'running',
+  get state() {
+    return frozen === undefined ? 'running' : 'suspended';
+  },
   destination: {},
-  resume: async () => undefined,
+  // A suspended audio clock stands still, and when it runs again the sound carries on from where it stood: the origin moves up by the stop.
+  resume: async () => {
+    if (frozen === undefined) return;
+    origin += performance.now() - frozen;
+    frozen = undefined;
+  },
+  suspend: async () => {
+    frozen ??= performance.now();
+  },
   close: async () => undefined,
   createBuffer: (_channels, length) => ({ copyToChannel: () => undefined, duration: length / 16_000, length }) as never,
   createBufferSource: () => {
@@ -155,7 +171,7 @@ const audio: PlayerContext = {
 };
 
 /** The real player, watched: which line each sound belongs to, where the person's ears were when it was asked, and every stop. */
-const makePlayer = (): ReplyPlayer => {
+const makePlayer = (): PausableReplyPlayer => {
   const real = createReplyPlayer(audio, () => createPacketDecoder(browserOpusEnvironment(), PROBE_MS));
   return {
     play: (packets, samples, id) => {
@@ -175,6 +191,15 @@ const makePlayer = (): ReplyPlayer => {
       pendingLines.length = 0;
       real.stop();
     },
+    pause: () => {
+      pauses.push(performance.now());
+      real.pause?.();
+    },
+    resume: () => {
+      resumes.push(performance.now());
+      real.resume?.();
+    },
+    paused: () => real.paused?.() ?? false,
     remainingMs: () => real.remainingMs(),
     close: () => real.close(),
   };
@@ -346,6 +371,8 @@ page.__e2e = {
   marks,
   positions,
   stops,
+  pauses,
+  resumes,
   starts,
   setHidden,
   now: () => performance.now(),

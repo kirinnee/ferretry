@@ -21,6 +21,7 @@ import {
   backlogLimitBytesOf,
   uplinkUnitBytesOf,
   WORDS_MAX_CHARS,
+  isBackchannel,
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
@@ -179,6 +180,8 @@ export class VoiceStream implements SocketHandler {
   private pauseSamples = 0;
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
+  /** The turn that is open began while the reply was playing: a backchannel in it ("mm-hm") is not a message. */
+  private overReply = false;
   private failures = 0;
 
   constructor(private readonly parts: StreamParts) {
@@ -422,6 +425,10 @@ export class VoiceStream implements SocketHandler {
     this.seenLength = at - cut;
     if (first === undefined) return;
     this.turn += 1;
+    // Whether the reply was being heard when the person STARTED speaking (not when the turn was noticed, a scan later): the
+    // uplink arrives in real time, so the onset is as far back from now as its sample is from the newest one.
+    const onsetMs = this.parts.clock.nowMs() - ((this.samples.length - first.start) / SECOND) * 1_000;
+    this.overReply = this.replyOut.playingAt(onsetMs);
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;
@@ -491,6 +498,10 @@ export class VoiceStream implements SocketHandler {
     // Noise the model wrote as punctuation (".") is not words either.
     const text = heard.text.trim().slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
+    // "Mm-hm" or "yeah" said OVER the reply is a listener's noise, not a message: it would only make the ferret answer it. The same
+    // words said once the reply is over ("yes" to a question) are sent as always.
+    if (this.overReply && this.start?.purpose === 'chat' && isBackchannel(text))
+      return this.settle({ turn, outcome: 'dropped', code: 'backchannel' });
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);

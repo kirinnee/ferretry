@@ -8,12 +8,23 @@ import {
   createPhoneBargeIn,
   type EchoCheckResult,
   MIN_SPEECH_RMS,
+  PHONE_BARGE_IN_MS,
 } from '../../../app/lib/voice-mode/barge-in.ts';
 
 /** A unit at a steady loudness: `level` is the RMS as a fraction of full scale (a square wave has RMS = amplitude). */
 const unit = (level: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(level * 32768));
 
 describe('barge-in detector', () => {
+  test('says whether the last unit was loud enough to count as sound', () => {
+    const d = createBargeInDetector();
+    for (let index = 0; index < 50; index += 1) d.push(unit(0.002), true);
+    expect(d.loud()).toBe(false);
+    d.push(unit(0.2), true);
+    expect(d.loud()).toBe(true);
+    d.push(unit(0.002), true);
+    expect(d.loud()).toBe(false);
+  });
+
   test('300 ms of speech while a reply plays fires, once, on the unit that completes it', () => {
     const d = createBargeInDetector();
     for (let index = 0; index < 50; index += 1) expect(d.push(unit(0.002), true)).toBe(false);
@@ -150,11 +161,11 @@ describe("echo check for talking over the phone's own voice (V3)", () => {
     expect(results).toEqual([{ verdict: 'passed', units: 50, loudUnits: 0 }]);
   });
 
-  test('after a pass, 300 ms of speech over the voice fires once', () => {
+  test('after a pass, 500 ms of speech over the voice fires once (longer than over the machine voice: no words to confirm with)', () => {
     const p = createPhoneBargeIn();
     for (let index = 0; index < 50; index += 1) p.push(quiet(), true);
     const fired: number[] = [];
-    const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    const needed = Math.ceil(PHONE_BARGE_IN_MS / UNIT_MS);
     for (let index = 0; index < needed; index += 1) if (p.push(loud(), true)) fired.push(index);
     expect(fired).toEqual([needed - 1]);
   });
@@ -164,8 +175,8 @@ describe("echo check for talking over the phone's own voice (V3)", () => {
     for (let index = 0; index < 43; index += 1) p.push(quiet(), true);
     for (let index = 0; index < 7; index += 1) expect(p.push(loud(), true)).toBe(false);
     expect(p.verdict()).toBe('passed');
-    // A full 300 ms of speech is needed after the pass, not one more unit.
-    const needed = Math.ceil(BARGE_IN_MS / UNIT_MS);
+    // A full 500 ms of speech is needed after the pass, not one more unit.
+    const needed = Math.ceil(PHONE_BARGE_IN_MS / UNIT_MS);
     for (let index = 0; index < needed - 1; index += 1) expect(p.push(loud(), true)).toBe(false);
     expect(p.push(loud(), true)).toBe(true);
   });
@@ -181,9 +192,10 @@ describe("echo check for talking over the phone's own voice (V3)", () => {
     const p = createPhoneBargeIn(result => results.push(result));
     // The room's own level is learned first (the voice is not speaking yet), as the panel does.
     for (let index = 0; index < 50; index += 1) p.push(quiet(), false);
-    for (let index = 0; index < 8; index += 1) expect(p.push(loud(), true)).toBe(false);
+    const needed = Math.ceil(PHONE_BARGE_IN_MS / UNIT_MS);
+    for (let index = 0; index < needed; index += 1) expect(p.push(loud(), true)).toBe(false);
     expect(p.verdict()).toBe('failed');
-    expect(results).toEqual([{ verdict: 'failed', units: 8, loudUnits: 8 }]);
+    expect(results).toEqual([{ verdict: 'failed', units: needed, loudUnits: needed }]);
     for (let index = 0; index < 200; index += 1) expect(p.push(loud(), true)).toBe(false);
     expect(results).toHaveLength(1);
   });

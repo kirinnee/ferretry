@@ -92,6 +92,23 @@ describe('the reply player on the shared output', () => {
     }
   });
 
+  test('pausing a voice-mode player suspends the page output, and sound that arrives meanwhile does not wake it (N1)', async () => {
+    const r = outputRig();
+    unlockVoiceOutput(r.environment);
+    await flush();
+    r.element.pause(); // the OS paused it: a new reply would normally play it again
+    const player = createVoiceModePlayer(open);
+    player.pause?.();
+    expect(r.log.suspends).toBe(1);
+    const plays = r.log.plays;
+    player.play(unit(), 640, 0);
+    expect(r.log.plays).toBe(plays);
+    player.resume?.();
+    player.play(unit(), 640, 0);
+    expect(r.log.plays).toBe(plays + 1);
+    player.close();
+  });
+
   test('each reply a voice-mode player starts plays a paused element again (H2)', async () => {
     const r = outputRig();
     unlockVoiceOutput(r.environment);
