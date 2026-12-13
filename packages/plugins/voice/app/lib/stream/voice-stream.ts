@@ -210,6 +210,11 @@ export interface VoiceStreamHandle {
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
   stop(): void;
+  /**
+   * Closes this stream to open the next for the same voice mode (a link-class switch): no `end`, and not a normal close, so the
+   * machine treats it as a link that went and the same session reopening cancels its exit. Voice mode stays on.
+   */
+  reopen(): void;
   setMuted(muted: boolean): void;
   /** Under the phone's own voice: the microphone is heard by this page only, zeros go upstream (see {@link MicSource.setLocalOnly}). */
   setLocalOnly(on: boolean): void;
@@ -464,6 +469,11 @@ export function openVoiceStream(
       }
       socket.close(STREAM_CLOSES.ended.code, STREAM_CLOSES.ended.reason);
       finish(STREAM_CLOSES.ended.code, STREAM_CLOSES.ended.reason);
+    },
+    reopen: () => {
+      if (ended) return;
+      socket.close(STREAM_CLOSES.reopening.code, STREAM_CLOSES.reopening.reason);
+      finish(STREAM_CLOSES.reopening.code, STREAM_CLOSES.reopening.reason);
     },
     setMuted: next => {
       control = next ? 'muted' : 'unmuted';

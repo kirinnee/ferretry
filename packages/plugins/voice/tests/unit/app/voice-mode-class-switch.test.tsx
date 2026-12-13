@@ -10,7 +10,7 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
-import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
+import { replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
  * A class switch (clean ↔ A) at the 10 s boundary drains first: the stream is closed and reopened only
@@ -37,6 +37,8 @@ const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
 function rig() {
   const starts: Record<string, unknown>[] = [];
   const closes: (number | undefined)[] = [];
+  /** Every control the device said upstream (`end` is the person leaving voice mode). */
+  const controls: string[] = [];
   let listeners!: PluginSocketListeners;
   let onUnit: ((unit: MicUnit) => void) | undefined;
   /** How long the sound already handed to the speaker still has to play. */
@@ -54,6 +56,7 @@ function rig() {
   const socket: PluginSocket = {
     send: frame => {
       if (typeof frame === 'string' && frame.startsWith('{"t":"start"')) starts.push(JSON.parse(frame));
+      else if (typeof frame !== 'string') controls.push(sentUnit(frame, 'clean').control);
     },
     close: code => void closes.push(code),
   };
@@ -99,6 +102,7 @@ function rig() {
   return {
     starts,
     closes,
+    controls,
     store,
     tree,
     stops: () => stops,
@@ -153,7 +157,7 @@ describe('a class switch drains the stream before it closes it', () => {
     expect(r.starts).toHaveLength(1);
     await r.frame({ scanned: SENT });
     await until(() => r.closes.length === 1, 'the old stream to close once the machine has seen everything');
-    expect(r.closes).toEqual([1000]);
+    expect(r.closes).toEqual([1001]);
     await wait(BOUNDARY_MS);
     await r.open(); // the next stream's socket opens: it says its start
     expect(r.starts).toHaveLength(2);
@@ -177,7 +181,7 @@ describe('a class switch drains the stream before it closes it', () => {
     expect(r.stops()).toBe(0);
     r.playFor(0);
     await until(() => r.closes.length === 1, 'the line to end and the stream to switch');
-    expect(r.closes).toEqual([1000]);
+    expect(r.closes).toEqual([1001]);
   });
 
   test('a switch that waits past the bound is given up, never forced; the next boundary asks again and it goes through once drained', async () => {
@@ -189,10 +193,38 @@ describe('a class switch drains the stream before it closes it', () => {
     expect(r.starts).toHaveLength(1);
     await r.frame({ scanned: SENT });
     await until(() => r.closes.length === 1, 'the deferred switch to go through at a later boundary');
-    expect(r.closes).toEqual([1000]);
+    expect(r.closes).toEqual([1001]);
     await wait(BOUNDARY_MS);
     await r.open(); // the next stream's socket opens: it says its start
     expect(r.starts).toHaveLength(2);
+  });
+});
+
+describe('a class switch is not the person stopping', () => {
+  test('RED→GREEN (before: it said `end` and closed 1000, so the machine told the ferret voice mode was off): no `end`, no normal close, voice mode stays on, and the next stream is the same voice mode', async () => {
+    const r = rig();
+    await begin(r);
+    const session = r.store.get('ferret-1').session;
+    expect(session).toBeDefined();
+    r.linkReads('a');
+    await r.frame({ scanned: SENT });
+    await until(() => r.closes.length === 1, 'the stream to switch class');
+    expect(r.closes).toEqual([1001]);
+    expect(r.controls).not.toContain('end');
+    expect(r.store.get('ferret-1')).toMatchObject({ active: true, session });
+    await wait(BOUNDARY_MS);
+    await r.open();
+    expect(r.starts).toHaveLength(2);
+    expect(r.starts[1]).toMatchObject({ class: 'a', session });
+  });
+
+  test('the person stopping still says `end` and closes normally, once', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.store.end('ferret-1', undefined));
+    await until(() => r.closes.length === 1, 'the stream to close');
+    expect(r.closes).toEqual([1000]);
+    expect(r.controls.filter(control => control === 'end')).toHaveLength(1);
   });
 });
 

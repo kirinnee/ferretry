@@ -621,6 +621,8 @@ export class KeptAssembler {
 /** The close codes the stream ends with. 1000 is a normal end; 44xx follow the session's own 4400 family. */
 export const STREAM_CLOSES = {
   ended: { code: 1000, reason: 'voice stream ended' },
+  /** The device closes one stream to open the next for the SAME voice mode (a link-class switch): not the person leaving. */
+  reopening: { code: 1001, reason: 'voice stream reopening' },
   protocol: { code: 4400, reason: 'voice stream protocol error' },
   silentPhone: { code: 4408, reason: 'the device went silent' },
   busy: { code: 4429, reason: 'voice stream is busy' },
