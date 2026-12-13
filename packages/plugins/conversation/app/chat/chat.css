@@ -1492,27 +1492,11 @@ button.fy-receipt {
   height: 36px;
   width: 36px;
 }
-/* A BUSY ROW ON A SMALL PHONE STACKS ITS SIDES, NEVER SHRINKS A CONTROL. While a turn runs the row holds attach, the mic, Voice
-   mode, Interrupt & send and Send: five 44px targets that leave a 390px phone's field 130px wide, and "Message this ferret"
-   (156px) is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each side is a
-   column instead (attach over the mic, Talk over Interrupt over Send), exactly the default stacked layout: every control keeps
-   its full 44 x 44 box and nothing overlaps, and the field gets its room back. Idle keeps one row, and so does a roomy row. The
-   dictation panel's own buttons are not row controls and keep their sizes. */
+/* THE ROW IS A CONTAINER: its own width (never the screen's) decides when a Fold's cover stacks it (next rule). A running turn keeps
+   the ONE row an idle composer has (attach, the mic, Talk, Interrupt & send, Send, each a real 44 x 44), so the composer does not
+   grow when a turn starts and shrink when it ends; the field gives way (its placeholder ends in "…"), never a control. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
-}
-@container fy-composer-row (max-width: 420px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt]):not(
-      .fy-dls__composer
-    )
-    .fy-composer-dock,
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]:has(
-      [data-composer-interrupt]
-    ):not(.fy-dls__composer)
-    .fy-composer-dock {
-    align-items: center;
-    flex-direction: column;
-  }
 }
 /* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
    attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this ferret" (156px)
@@ -2080,18 +2064,21 @@ button.fy-receipt {
 .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
   flex: 0 1 auto;
 }
-/* The chip's own hit area (a 24px chip reaches 44px) must be ON SCREEN. It grows sideways, 4px UP (the gap between the row and the line:
-   the row's own 44px controls end above it, so none of their pixels are taken) and 17px DOWN (a pixel over, for rounding). A pad that hung below the window
-   is not tappable (measured: 32px of usable height when the form sat 8px from the bottom), so the form keeps 10px of its own
-   room under the line; with the 8px the chat input pays that is 18px >= 17px, at 390 and at a touch 1280, and more where a
-   safe-area inset adds to it. The room is the form's margin, not padding on the line, so the composer's own height is unchanged. */
-.fy-composer {
-  margin-bottom: 10px;
-}
-.fy-composer-actions .fy-runtime-chip.kt-btn::after {
-  content: '';
-  inset: -4px -4px -17px;
-  position: absolute;
+/* The chip's own hit area (a 24px chip reaches 44px) exists only for a finger: a mouse has no 44px rule and keeps the composer's
+   compact height. On touch it grows sideways, 7px UP (into the row's 2px padding and border and the gap above the line; the row's
+   own 44px controls end above that, so none of their pixels are taken) and 14px DOWN (a pixel over, for rounding). A pad that hung below the window is not
+   tappable (measured: 32px of usable height when the form sat 8px from the bottom), so on touch the form keeps 6px of its own room
+   under the line; with the 8px the chat input pays that is 14px >= 14px, at 390 and at a touch 1280, and more where a safe-area
+   inset adds to it. The room is the form's margin, not padding on the line, so the composer's own height is unchanged. */
+@media (pointer: coarse) {
+  .fy-composer {
+    margin-bottom: 6px;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn::after {
+    content: '';
+    inset: -7px -4px -14px;
+    position: absolute;
+  }
 }
 .fy-composer-actions .fy-runtime-chip.kt-btn:hover {
   color: var(--fy-fg);
