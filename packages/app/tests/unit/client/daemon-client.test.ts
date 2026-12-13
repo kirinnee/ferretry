@@ -401,4 +401,64 @@ describe('a daemon that says it is a try build', () => {
     await client.start();
     expect(client.daemonTryInstance).toBeUndefined();
   });
+
+  test('its health names the kind of test instance, and the client keeps it per daemon for the passkey and the banner', async () => {
+    for (const kind of ['try', 'preview'] as const) {
+      const client = answering({ protocol: 1, version: '5.0.0', testInstance: kind });
+      await client.start();
+      expect(client.daemonTestInstance).toBe(kind);
+    }
+  });
+
+  test('an ordinary daemon is not a test instance, and an unknown kind is dropped with the rest of that health', async () => {
+    const ordinary = answering({ protocol: 1, version: '5.0.0' });
+    await ordinary.start();
+    expect(ordinary.daemonTestInstance).toBeUndefined();
+    const odd = answering({ protocol: 1, version: '5.0.0', testInstance: 'real' });
+    await odd.start();
+    expect(odd.daemonTestInstance).toBeUndefined();
+  });
+
+  test('a health read that fails or cannot be read keeps what a try machine last said, and a valid answer replaces it', async () => {
+    let healthAnswer: () => ReturnType<typeof json> = () =>
+      json({ protocol: 1, version: '5.0.0', build: 7, tryInstance: 3100, testInstance: 'try' });
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health') return healthAnswer();
+      return json({ error: 'No such thing.', code: 'not_found' }, 404);
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled });
+    await client.start();
+    expect(client.daemonTestInstance).toBe('try');
+    // A 503 on health while the plugin list still answers: the machine stays a test instance.
+    healthAnswer = () => json({ error: 'Unavailable.', code: 'unavailable' }, 503);
+    await client.refresh();
+    expect(client.daemonTestInstance).toBe('try');
+    expect(client.daemonTryInstance).toBe(3100);
+    expect(client.daemonVersion).toBe('5.0.0');
+    // An unreadable body is no answer either.
+    healthAnswer = () => json({ protocol: 1, version: '5.0.0', testInstance: 'real' });
+    await client.refresh();
+    expect(client.daemonTestInstance).toBe('try');
+    // A valid answer that says it is an ordinary daemon is the news that replaces it.
+    healthAnswer = () => json({ protocol: 1, version: '5.0.0', build: 7 });
+    await client.refresh();
+    expect(client.daemonTestInstance).toBeUndefined();
+    expect(client.daemonTryInstance).toBeUndefined();
+  });
+
+  test('what a machine said about itself is kept for its own identity only, so a different daemon never inherits it', async () => {
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health')
+        return json({ protocol: 1, version: '5.0.0', tryInstance: 3100, testInstance: 'try' });
+      return json({ error: 'No such thing.', code: 'not_found' }, 404);
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled, identity: 'fingerprint-a' });
+    await client.start();
+    expect(client.testInstanceFor('fingerprint-a')).toBe('try');
+    expect(client.tryInstanceFor('fingerprint-a')).toBe(3100);
+    expect(client.testInstanceFor('fingerprint-b')).toBeUndefined();
+    expect(client.tryInstanceFor('fingerprint-b')).toBeUndefined();
+  });
 });

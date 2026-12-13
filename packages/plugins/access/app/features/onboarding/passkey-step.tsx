@@ -23,7 +23,7 @@ import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, 
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
-import { passkeysSkipped } from '../../lib/passkey-skipped.ts';
+import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
 import { passkeyFailureSentence, registrationMinutesLeft, webAuthnSupported } from '../../lib/passkey-panel.ts';
 import { addPasskeyCeremony, browserCredentials } from '../../lib/step-up-ceremony.ts';
 import { fetchPasskeys, type StepUpClient } from '../../lib/step-up-client.ts';
@@ -65,8 +65,10 @@ export function PasskeyStep({
   now = Date.now,
   deadlineMs = MACHINE_READ_DEADLINE_MS,
   schedule,
-  passkeysSkipped: skipped = passkeysSkipped(),
+  passkeysSkipped: skippedOverride,
 }: PasskeyStepProps) {
+  const machineSkips = usePasskeysSkipped(connection?.daemonId);
+  const skipped = skippedOverride ?? machineSkips;
   const [offer, setOffer] = useState<Offer | null>(null);
   const [adding, setAdding] = useState(false);
   // Read synchronously, so two presses inside one event turn cannot both start the ceremony.
