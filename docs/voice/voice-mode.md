@@ -196,13 +196,13 @@ While the **machine's** voice speaks, the microphone stays open and the page lis
    scheduled holds its place and `position()` stays put). The person still hears it go quiet at ~0.32 s. **The machine is told nothing**: no hush, no cut note.
 2. **Words → STOP.** The machine already streams the words of the open turn (the live draft). At **two real words** (not backchannel) or **one stop word**
    (`contract/backchannel.ts`: `stop, wait, hold on, no, pause, cancel, shut up`) the reply is stopped for good: hush with the cut, the cut note, the rest of the turn dropped, and the
-   status sentence says **Stopped. Go ahead, I am listening.** Only words of a turn that opened at or after the pause count; the late final words of the previous
+   status sentence says **Stopped. Go ahead, I am listening.** **Words stop a playing reply on their own**: no pause is needed first, because soft or short speech can be recognized without ever reaching the 300 ms of sound. Only words of a turn that opened at or after the pause (or, with none, at or after the reply began to play) count; the late final words of the previous
    turn are not an interruption. The machine sends the person's words after the pause as usual, so the person just carries on.
 3. **Nothing → RESUME.** If no qualifying words arrive within **1.5 s after the last loud unit** (`RESUME_AFTER_MS`), the player resumes from the same word. No hush was sent, so
    the machine dropped nothing and the ferret is never told. A noise that never stops gives the reply back after **6 s** (`MAX_PAUSE_MS`); a reply that ends under a pause,
    a muted or paused microphone, or the stream ending also gives it back. A stop (or any `player.stop()`) un-suspends the output so the next reply is heard.
-4. **A backchannel over the reply is dropped by the machine.** A turn that **began while the reply was sounding** (`ReplyOut.sounding`: a line waiting, being made or with sound
-   left, or sound sent in the last second) whose final words are only backchannel (`mm-hm, yeah, okay, got it, right, …`) is dropped (`code: 'backchannel'`, like `no_words`):
+4. **A backchannel over the reply is dropped by the machine.** A turn that **began while the reply was sounding** (`ReplyOut.sounding`: sound went down in the last second — evidence of playback; a line merely
+   waiting or being made does not count, so a "yes" before any reply sound is an answer) whose final words are only backchannel (`mm-hm, yeah, okay, got it, right, …`) is dropped (`code: 'backchannel'`, like `no_words`):
    it is not sent, and the page says nothing about it. The same words said once the reply is over ("yes" to a question) are sent as always.
 5. **The phone's own voice has no words to confirm with** (the machine is sent zeros under it), so it keeps the energy rule, raised to **500 ms** (`PHONE_BARGE_IN_MS`).
 

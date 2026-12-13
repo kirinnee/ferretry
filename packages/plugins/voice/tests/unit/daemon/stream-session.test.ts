@@ -1821,6 +1821,30 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     }
   });
 
+  test('a "Yes" said while the reply is only being made (no sound has played yet) is an answer and is sent', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const slow: NonNullable<StreamParts['reply']> = {
+      ...voice(),
+      speak: async text => {
+        await gate;
+        return { samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 };
+      },
+    };
+    const r = await rig({ ...decoding('Yes.'), reply: slow });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    release();
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+  });
+
   test('a stream with no machine voice never drops a "yeah": there is no reply of its to talk over', async () => {
     const r = await rig(decoding('Yeah.'));
     r.start(chat);

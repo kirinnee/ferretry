@@ -1,7 +1,7 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
 import { sharedOutputContext, wakeVoiceOutput } from './media-output.ts';
 import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
-import type { ReplyPlayer } from './voice-stream.ts';
+import type { PausableReplyPlayer } from './pausable-player.ts';
 
 /** Opens the Opus decoder (WebCodecs or the worker, `opus-decoder.ts`); a suite gives its own. */
 export type OpenDecoder = () => Promise<PacketDecoder>;
@@ -47,7 +47,7 @@ export function createReplyPlayer(
   given?: PlayerContext,
   openDecoder: OpenDecoder = () => createPacketDecoder(),
   onFailed: () => void = () => undefined,
-): ReplyPlayer {
+): PausableReplyPlayer {
   // With no context given it makes its own and closes it; the voice-mode panel gives it the page's one output (`createVoiceModePlayer`).
   const context: PlayerContext = given ?? browserContext();
   /**
@@ -185,7 +185,7 @@ function browserContext(): PlayerContext {
  * output open. Where there is no such output (no audio) it makes its own, like any other player. Everything that is not voice
  * mode (Settings › Voice › Hear it) uses {@link createReplyPlayer} with no context, so it never writes into a paused element.
  */
-export function createVoiceModePlayer(openDecoder?: OpenDecoder): ReplyPlayer {
+export function createVoiceModePlayer(openDecoder?: OpenDecoder): PausableReplyPlayer {
   const inner = createReplyPlayer(sharedOutputContext() ?? undefined, openDecoder);
   return {
     ...inner,

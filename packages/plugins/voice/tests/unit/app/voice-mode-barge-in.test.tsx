@@ -9,13 +9,9 @@ import {
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
+import type { PausableReplyPlayer } from '../../../app/lib/stream/pausable-player.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import {
-  type MicSource,
-  type MicUnit,
-  type ReplyPlayer,
-  VOICE_STREAM_ROUTE,
-} from '../../../app/lib/stream/voice-stream.ts';
+import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
 import { BARGE_IN_MS, ECHO_CHECK_MS, PHONE_BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -54,7 +50,7 @@ function rig() {
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
   const player = { stops: 0, closed: 0, pauses: 0, resumes: 0 };
-  const fakePlayer: ReplyPlayer = {
+  const fakePlayer: PausableReplyPlayer = {
     // The person has heard half of what was played, all of it line 0.
     position: () =>
       played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },

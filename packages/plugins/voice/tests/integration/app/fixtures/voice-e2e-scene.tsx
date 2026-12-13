@@ -25,7 +25,8 @@ import { browserOpusEnvironment, provideOpusWorker } from '../../../../app/lib/s
 import { OPUS_WORKER_URL } from '../../../support/app/opus-worker.ts';
 import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
-import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
+import type { PausableReplyPlayer } from '../../../../app/lib/stream/pausable-player.ts';
+import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { voiceSurfaces } from '../../../../app/surfaces.tsx';
 
@@ -168,7 +169,7 @@ const audio: PlayerContext = {
 };
 
 /** The real player, watched: which line each sound belongs to, where the person's ears were when it was asked, and every stop. */
-const makePlayer = (): ReplyPlayer => {
+const makePlayer = (): PausableReplyPlayer => {
   const real = createReplyPlayer(audio, () => createPacketDecoder(browserOpusEnvironment(), PROBE_MS));
   return {
     play: (packets, samples, id) => {

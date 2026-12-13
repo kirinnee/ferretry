@@ -9,7 +9,9 @@
  * until words prove it was speech, so a false alarm drops no line and the ferret is never told it was cut.
  *
  * The WORDS are the machine's own for the open turn (`words(turn, text)`): at least two that are not backchannel, or one stop
- * word (`contract/backchannel.ts`). Only turns that opened at or after the pause count: the final words of the person's
+ * word (`contract/backchannel.ts`). They stop a playing reply WITH OR WITHOUT a pause first: soft or short speech can be
+ * recognized without ever reaching the 300 ms of sound. Only turns that opened at or after the pause (or, with none, at or after
+ * the reply began to play) count: the final words of the person's
  * PREVIOUS turn arrive late and are not an interruption. A pause that never gets words ends by itself after
  * {@link MAX_PAUSE_MS} (a fan that never stops must not hold the reply for ever), and when the reply stops being played.
  *
@@ -46,6 +48,11 @@ export interface BargeConfirm {
   readonly paused: boolean;
 }
 
+/** A reply being played since this open turn number: words of earlier turns are not an interruption of it. */
+interface Playing {
+  readonly fromTurn: number;
+}
+
 interface Paused {
   readonly at: number;
   lastLoud: number;
@@ -54,6 +61,9 @@ interface Paused {
 
 export function createBargeConfirm(): BargeConfirm {
   let paused: Paused | undefined;
+  let playing: Playing | undefined;
+  /** This reply has been stopped already: later words of the same turn must not stop it again. */
+  let stopped = false;
   const give = (): BargeAction => {
     paused = undefined;
     return 'resume';
@@ -63,6 +73,10 @@ export function createBargeConfirm(): BargeConfirm {
       return paused !== undefined;
     },
     unit({ now, armed, fired, loud, openTurn }) {
+      if (!armed) {
+        playing = undefined;
+        stopped = false;
+      } else playing ??= { fromTurn: openTurn };
       if (paused === undefined) {
         if (!armed || !fired) return undefined;
         paused = { at: now, lastLoud: now, fromTurn: openTurn };
@@ -75,8 +89,12 @@ export function createBargeConfirm(): BargeConfirm {
       return undefined;
     },
     words(turn, text) {
-      if (paused === undefined || turn < paused.fromTurn || !stopsSpeech(text)) return undefined;
+      // WORDS STOP A REPLY ON THEIR OWN: the energy rule is only the immediate pause, and soft or short speech can be
+      // recognized without ever reaching it. So a reply that is playing (paused or not) is stopped by the words alone.
+      const from = paused?.fromTurn ?? playing?.fromTurn;
+      if (stopped || from === undefined || turn < from || !stopsSpeech(text)) return undefined;
       paused = undefined;
+      stopped = true;
       return 'stop';
     },
     release: () => (paused === undefined ? undefined : give()),

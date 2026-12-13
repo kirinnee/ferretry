@@ -105,6 +105,40 @@ describe('words decide', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
+  test('words stop a playing reply on their own: 280 ms of sound (under the 300 ms rule, so NO pause) and a recognized "Stop."', () => {
+    const r = rig();
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.feedAll(repeat(SPEECH, 7));
+    expect(r.effects).toEqual([]);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['stop']);
+  });
+
+  test('two real words stop a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
+    const r = rig();
+    // The person's turn 2 was just sent and the reply began; its final words are still arriving.
+    r.wiring.snapshot({ state: 'listening', turn: 2 });
+    quietRoom(r);
+    r.wiring.words({ turn: 2, text: 'please change the name' });
+    expect(r.effects).toEqual([]);
+    // Turn 3 opens over the reply: "mm-hm" is no interruption, two real words are.
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.words({ turn: 3, text: 'Mm-hm.' });
+    expect(r.effects).toEqual([]);
+    r.wiring.words({ turn: 3, text: 'actually change it' });
+    expect(r.effects).toEqual(['stop']);
+  });
+
+  test('words with no reply playing stop nothing', () => {
+    const r = rig();
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.feedAll(repeat(ROOM, 3), { armed: false });
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual([]);
+  });
+
   test('"mm-hm" over the reply pauses it, and it resumes: the reply is never lost to a backchannel', () => {
     const r = rig();
     quietRoom(r);

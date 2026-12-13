@@ -1,0 +1,18 @@
+import type { ReplyPlayer } from './voice-stream.ts';
+
+/**
+ * A reply player that can be PAUSED in place (voice noise plan, N1). A loud noise over the reply only freezes it
+ * (`barge-confirm.ts`); the machine is told nothing, and words decide whether it is stopped or carries on. Every member is optional,
+ * so a plain {@link ReplyPlayer} is already one that cannot pause, and the panel needs no cast to ask.
+ */
+export interface PausableReplyPlayer extends ReplyPlayer {
+  /**
+   * Freezes the sound where it is (the audio clock stops: what was scheduled holds its place and `position()` stays put) while the
+   * machine goes on sending; sound that arrives meanwhile waits. Nothing is dropped. A player that cannot pause leaves it out.
+   */
+  pause?(): void;
+  /** Carries on from exactly where `pause` froze it. */
+  resume?(): void;
+  /** True between a `pause` and its `resume` (or a `stop`, which also gives a pause back so the next reply is heard). */
+  paused?(): boolean;
+}

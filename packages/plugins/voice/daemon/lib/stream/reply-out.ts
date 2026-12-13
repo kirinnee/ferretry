@@ -149,17 +149,13 @@ export class ReplyOut {
   }
 
   /**
-   * Whether the person can be hearing a reply right now: a line waiting, being made or with sound still to send, or sound that went
-   * down in the last {@link SOUND_TAIL_MS} (the phone is still playing what it holds). A turn that OPENS while this is true was
-   * said over the reply; a "mm-hm" in it is a backchannel, not a message.
+   * Whether the person can be hearing a reply right now: sound went down in the last {@link SOUND_TAIL_MS} (the phone is still
+   * playing what it holds). Only EVIDENCE OF PLAYBACK counts, never a line merely waiting or being made: a "yes" said while the
+   * machine is still making its first sound is an answer, and dropping it would lose a message. A turn that OPENS while this is
+   * true was said over the reply; a "mm-hm" in it is a backchannel, not a message.
    */
   get sounding(): boolean {
-    return (
-      this.spokenQueue.length > 0 ||
-      this.outgoingSamples > 0 ||
-      this.making !== undefined ||
-      this.host.clock.nowMs() - this.lastSoundAt < SOUND_TAIL_MS
-    );
+    return this.host.clock.nowMs() - this.lastSoundAt < SOUND_TAIL_MS;
   }
 
   /** Lines the machine finished making, for the stream's end log. */

@@ -168,3 +168,36 @@ describe('words stop', () => {
     expect(r.actions).toEqual(['pause', 'stop']);
   });
 });
+
+describe('words stop a playing reply on their own (no pause needed)', () => {
+  test('a stop word or two real words stop it though the sound never reached 300 ms', () => {
+    for (const said of ['Stop.', 'please change the name']) {
+      const r = rig();
+      r.tick({ loud: true });
+      r.words(1, said);
+      expect(r.actions).toEqual(['stop']);
+      expect(r.confirm.paused).toBe(false);
+    }
+  });
+
+  test('a backchannel, or one real word, does not; nor do words of a turn before the reply, or with no reply playing', () => {
+    const r = rig();
+    r.tick({ openTurn: 2 });
+    r.words(2, 'Mm-hm.');
+    r.words(2, 'sure');
+    r.words(1, 'please change the name');
+    expect(r.actions).toEqual([]);
+    const quiet = rig();
+    quiet.tick({ armed: false });
+    quiet.words(1, 'Stop.');
+    expect(quiet.actions).toEqual([]);
+  });
+
+  test('once the reply has ended the words are no longer an interruption', () => {
+    const r = rig();
+    r.tick();
+    r.tick({ armed: false });
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
+  });
+});

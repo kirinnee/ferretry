@@ -62,6 +62,7 @@ import type { LinkClass } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
+import type { PausableReplyPlayer } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
@@ -374,7 +375,7 @@ function VoiceModeSession({
   // The screen stays awake while voice mode is on (a phone on a desk).
   useScreenAwake();
   // The sound output: the one made inside the tap, else one now (a browser without audio has none, and the device reads).
-  const [player] = useState<ReplyPlayer | undefined>(() => {
+  const [player] = useState<PausableReplyPlayer | undefined>(() => {
     if (given !== undefined) return given;
     try {
       return createPlayer();
@@ -463,7 +464,9 @@ function VoiceModeSession({
       resume: () => player?.resume?.(),
       stop: cutSpeech,
       // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
-      interruptWork: () => void interruptNow.current?.(ferretId),
+      // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
+      // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
+      interruptWork: () => void interruptNow.current?.(ferretId, 'speech-wins'),
     });
     bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
