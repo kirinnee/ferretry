@@ -83,6 +83,7 @@ import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/devi
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
+import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
@@ -532,6 +533,7 @@ function VoiceModeSession({
             stream,
             replyState: machineReply,
             player,
+            onMark: readingMark.set,
             onActive: active => {
               voices.current.lines = active;
               if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
@@ -540,6 +542,7 @@ function VoiceModeSession({
     // The phone's own voice says the lines the machine's does not (V1): chosen per line, so a change of voice mid-session is heard at once.
     const deviceLive = createDeviceLiveLines({
       speaker: device,
+      onMark: readingMark.set,
       options: () =>
         deviceLineOptions(device, voicePicks.current, typeof navigator === 'undefined' ? 'en-US' : navigator.language),
       onActive: active => {
@@ -590,6 +593,11 @@ function VoiceModeSession({
         onSpeech: line => {
           speaker?.onSpeech(line);
           lines?.onSpeech(line);
+        },
+        // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
+        onLineWords: words => {
+          speaker?.onWords(words);
+          lines?.onWords(words);
         },
         onSnapshot: (snapshot: StreamSnapshot) => {
           if (disposed) return;

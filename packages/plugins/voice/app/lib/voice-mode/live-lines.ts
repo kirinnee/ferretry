@@ -31,7 +31,8 @@
  * reader says it is progress), its id, the ids the stream gave it and a kind.
  */
 import { staleProgress, type LineKind, type LineOutcome, type ReplyState } from '../../../contract/index.ts';
-import type { ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import { createLineTimings, type LineTimings } from './line-timings.ts';
 
 export interface LiveLine {
   /** The reader's identity of the line (its row and place in it): what `outdate` names. */
@@ -62,7 +63,12 @@ export interface LiveLinesDeps {
   readonly stream: () => Pick<VoiceStreamHandle, 'speak' | 'drop' | 'interrupt' | 'hush'> | undefined;
   /** Where the machine's reply voice is; `undefined` before the stream said. */
   readonly replyState: () => ReplyState | undefined;
-  readonly player: Pick<ReplyPlayer, 'remainingMs'>;
+  readonly player: Pick<ReplyPlayer, 'remainingMs'> & Partial<Pick<ReplyPlayer, 'position'>>;
+  /**
+   * Told how far the voice is in the line being said (its own text and the end of the word sounding), and `null` once no line is
+   * marked: what draws the words said on the page (`reading-mark.ts`). Only a line the machine gave word timings for is marked.
+   */
+  readonly onMark?: (mark: { readonly text: string; readonly charEnd: number } | null) => void;
   /** Told when the machine's voice starts and stops being heard for live lines. */
   readonly onActive?: (active: boolean) => void;
   /** Runs `tick` every `ms` until the returned function is called. A suite supplies its own clock. */
@@ -72,6 +78,8 @@ export interface LiveLinesDeps {
 export interface LiveLines extends LiveSink {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
+  /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being said. */
+  onWords(words: LineWordsEvent): void;
   /** The person talked over it (barge-in): everything waiting and playing is dropped for good (told `dropped`, never read again). */
   hush(): void;
   /** The panel is going away: nothing is watched any more, and whatever was not played is told as such. */
@@ -82,6 +90,9 @@ const DRAIN_CHECK_MS = 100;
 
 interface Entry {
   readonly id: string;
+  readonly text: string;
+  /** The word timings of the pieces of this line, as their captions arrive. */
+  readonly timed: LineTimings;
   readonly kind: LineKind;
   readonly ended: (outcome: LineOutcome) => void;
   /** Known to be progress (the ferret went on working after it). */
@@ -106,6 +117,25 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
   let entries: Entry[] = [];
   let stopWatch: (() => void) | null = null;
   let active = false;
+  /** The line whose words are marked now, and the last word told for it. */
+  let marked: { readonly entry: Entry; readonly line: number; word: number } | null = null;
+
+  /** Nothing is marked any more: the page is told once. */
+  const unmark = (): void => {
+    if (marked === null) return;
+    marked = null;
+    deps.onMark?.(null);
+  };
+  /** The word sounding now, told when it changes. */
+  const mark = (): void => {
+    const at = deps.onMark === undefined ? undefined : deps.player.position?.();
+    const entry = at === undefined ? undefined : entries.find(each => each.ids.includes(at.id));
+    const sounding = at === undefined || entry === undefined ? undefined : entry.timed.at(at.id, at.samples);
+    if (at === undefined || entry === undefined || sounding === undefined) return;
+    if (marked !== null && marked.entry === entry && marked.line === at.id && marked.word === sounding.word) return;
+    marked = { entry, line: at.id, word: sounding.word };
+    deps.onMark?.({ text: entry.text, charEnd: sounding.charEnd });
+  };
 
   const settle = (): void => {
     const now = entries.length > 0 || deps.player.remainingMs() > 0;
@@ -119,11 +149,13 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     const finished = entries.filter(entry => entry.done);
     if (finished.length === 0) return;
     entries = entries.filter(entry => !entry.done);
+    if (marked !== null && finished.includes(marked.entry)) unmark();
     for (const entry of finished) entry.ended('played');
   };
   const watch = (): void => {
     if (stopWatch !== null) return;
     stopWatch = every(() => {
+      mark();
       flush();
       settle();
       if (!active) {
@@ -140,6 +172,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     const stream = deps.stream();
     const gone = entries.filter((_, index) => stale.has(index));
     entries = entries.filter((_, index) => !stale.has(index));
+    if (marked !== null && gone.includes(marked.entry)) unmark();
     for (const entry of gone) {
       stream?.drop(entry.ids);
       entry.ended('dropped');
@@ -151,6 +184,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     entries = [];
     stopWatch?.();
     stopWatch = null;
+    unmark();
     for (const entry of left) entry.ended(outcome);
     if (active) {
       active = false;
@@ -167,6 +201,8 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       const ids = lines.map(each => each.id);
       entries.push({
         id: line.id,
+        text: line.text,
+        timed: createLineTimings(),
         kind: line.kind,
         ended,
         progress: false,
@@ -188,6 +224,9 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       // The newer line is in; the older ones that only said "still working" are now stale.
       prune();
     },
+    onWords(words) {
+      entries.find(each => each.ids.includes(words.id))?.timed.add(words);
+    },
     onSpeech(event) {
       const entry = entries.find(each => each.ids.includes(event.id));
       if (entry === undefined) return;
@@ -198,6 +237,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
         if (entry.open.size === 0) {
           if (entry.failed) {
             entries = entries.filter(each => each !== entry);
+            if (marked?.entry === entry) unmark();
             entry.ended('failed');
           } else entry.done = true;
           flush();

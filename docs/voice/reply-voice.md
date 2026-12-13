@@ -282,7 +282,9 @@ spoken line is.
   plain). It is colour only, so reduced motion changes nothing. The reading controller feeds one store (`app/lib/voice-chat/reading-mark.ts`)
   from the voice's own word position (`SpeakerPort.onWord`): the phone voice from the engine's `onboundary`, else an estimate of 15
   characters a second at the reading speed from `onstart` (`word-clock.ts`); the machine's voice from the word timings of its pieces
-  (`machine-speaker.ts`, polled every 100 ms). Voice provides it to Conversation as the read-only `conversation.reading-mark` app hook and
+  (`machine-speaker.ts`, polled every 100 ms). **Mid-turn lines are marked too:** the machine's live queue reads the same timings
+  (`live-lines.ts`, via `line-timings.ts`) and this phone's own voice reports through `onWord` (`device-live-lines.ts`); each publishes to
+  that one store, and clears it when its line ends or is hushed. Voice provides it to Conversation as the read-only `conversation.reading-mark` app hook and
   only the sentence being read and how far the voice is cross. A line finds the sentence in its own words (`reading-range.ts`); a sentence
   worded differently on screen (numbers written out, say) leaves the line plain rather than marked wrong. **Declared gap:** two lines
   holding the same sentence are both marked.

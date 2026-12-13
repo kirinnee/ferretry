@@ -29,7 +29,9 @@ import type { LiveLine, LiveSink } from './live-lines.ts';
 
 export interface DeviceLiveLinesDeps {
   /** The device's own voice. Its `supported` says whether a line can be said at all. */
-  readonly speaker: Pick<SpeakerPort, 'supported' | 'speak' | 'stop'>;
+  readonly speaker: Pick<SpeakerPort, 'supported' | 'speak' | 'stop'> & Partial<Pick<SpeakerPort, 'onWord'>>;
+  /** Told how far the voice is in the line being said (its text and the end of the last word said), and `null` when no line is: what marks the words said on the page. */
+  readonly onMark?: (mark: { readonly text: string; readonly charEnd: number } | null) => void;
   /** The voice, rate and language of a line, read each time one is handed over (the person's settings). */
   readonly options: () => Omit<SpeakRequest, 'segments'>;
   /** Told when the device's voice starts and stops being heard for live lines. */
@@ -59,6 +61,14 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
   let active = false;
   /** Bumped whenever the queue is stopped from here, so the voice's answer to our own stop is not taken for someone else's. */
   let epoch = 0;
+  /** Stops listening to the words of the line being said. */
+  let stopWords: (() => void) | null = null;
+  const unmark = (): void => {
+    if (stopWords === null) return;
+    stopWords();
+    stopWords = null;
+    deps.onMark?.(null);
+  };
 
   const settle = (): void => {
     const now = entries.length > 0;
@@ -68,6 +78,7 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
   };
 
   const finish = (entry: Entry, outcome: LineOutcome): void => {
+    if (entries[0] === entry) unmark();
     entries = entries.filter(each => each !== entry);
     entry.ended(outcome);
   };
@@ -79,6 +90,12 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
     head.started = true;
     const mine = epoch;
     const request: SpeakRequest = { ...deps.options(), segments: [head.text] };
+    unmark();
+    // The voice says its words as it goes, only while it is reading this line (a line it was not asked to say is never marked).
+    stopWords =
+      deps.speaker.onWord?.(word => {
+        if (mine === epoch && entries[0] === head) deps.onMark?.({ text: head.text, charEnd: word.charEnd });
+      }) ?? null;
     try {
       deps.speaker.speak(request, event => {
         if (mine !== epoch || entries[0] !== head) return;
@@ -103,6 +120,7 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
     if (left.length === 0) return;
     entries = [];
     epoch += 1;
+    unmark();
     try {
       deps.speaker.stop('automatic');
     } catch {

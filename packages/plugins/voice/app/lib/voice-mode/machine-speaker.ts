@@ -19,7 +19,7 @@
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest, SpokenWord } from '../voice-chat/ports.ts';
 import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
-import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { createLineTimings, type LineTimings } from './line-timings.ts';
 
 export interface MachineSpeakerDeps {
   /** The open stream, once there is one. */
@@ -57,12 +57,6 @@ export interface MachineSpeaker extends SpeakerPort {
   heardWord(): HeardWord | undefined;
 }
 
-/** One word of a line: where its sound starts and where its text ends in the line. */
-interface Timed {
-  readonly startMs: number;
-  readonly charEnd: number;
-}
-
 /**
  * How long a reading may wait for its first sound before the device's own voice reads it instead. Measured: the first sound
  * comes 0.4 to 0.6 s after a line is sent; a reply voice stuck loading would otherwise leave the reading pending for ever.
@@ -83,7 +77,7 @@ interface Reading {
   heard: boolean;
   caption: number;
   /** Stream line id → its words in order, as the pieces' captions arrive. */
-  readonly timed: Map<number, { readonly offsets: Set<number>; readonly words: Timed[] }>;
+  readonly timed: LineTimings;
   stopDrain: (() => void) | null;
   stopWords: (() => void) | null;
   stopFirstSound: (() => void) | null;
@@ -122,12 +116,9 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     const at = reading === null ? undefined : deps.player.position?.();
     if (reading === null || at === undefined) return undefined;
     const caption = reading.captions.get(at.id);
-    const words = reading.timed.get(at.id)?.words;
-    if (caption === undefined || words === undefined || words.length === 0) return undefined;
-    const ms = (at.samples / STREAM_SAMPLE_RATE) * 1000;
-    let word = 0;
-    for (const [index, each] of words.entries()) if (each.startMs <= ms) word = index;
-    return { caption, line: at.id, word, charEnd: words[word]?.charEnd ?? 0 };
+    const sounding = reading.timed.at(at.id, at.samples);
+    if (caption === undefined || sounding === undefined) return undefined;
+    return { caption, line: at.id, ...sounding };
   };
 
   return {
@@ -161,7 +152,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         pending: new Set(captions.keys()),
         heard: false,
         caption: -1,
-        timed: new Map(),
+        timed: createLineTimings(),
         stopDrain: null,
         stopWords: null,
         stopFirstSound: null,
@@ -191,15 +182,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     onWords(words) {
       const reading = current;
       if (reading === null || !reading.captions.has(words.id)) return;
-      const line = reading.timed.get(words.id) ?? { offsets: new Set<number>(), words: [] };
-      reading.timed.set(words.id, line);
-      // A piece's caption can repeat (a unit is sent again, or two pieces share one): each is counted once.
-      if (line.offsets.has(words.offset)) return;
-      line.offsets.add(words.offset);
-      const ends = [...words.text.matchAll(/\S+/gu)].map(match => (match.index ?? 0) + match[0].length);
-      words.wordsMs.forEach((startMs, index) => {
-        line.words.push({ startMs, charEnd: words.offset + (ends[index] ?? words.text.length) });
-      });
+      reading.timed.add(words);
     },
     heardWord,
     onSpeech(event) {
