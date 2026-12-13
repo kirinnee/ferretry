@@ -49,14 +49,20 @@ function rig() {
   let kept: MicUnit[] = [];
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
+  /** Sound is in the player: it was played and not stopped since (the panel counts only that as the reply being heard). */
+  let audible = false;
   const player = { stops: 0, closed: 0, pauses: 0, resumes: 0 };
   const fakePlayer: PausableReplyPlayer = {
     // The person has heard half of what was played, all of it line 0.
     position: () =>
       played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },
-    play: (_packets, samples) => void played.push(samples),
+    play: (_packets, samples) => {
+      played.push(samples);
+      audible = true;
+    },
     stop: () => {
       player.stops += 1;
+      audible = false;
     },
     pause: () => {
       player.pauses += 1;
@@ -64,7 +70,8 @@ function rig() {
     resume: () => {
       player.resumes += 1;
     },
-    remainingMs: () => 0,
+    // A sound in the player is heard at once and is never "still to come": only whether there is any is modelled.
+    remainingMs: () => (audible ? 1 : 0),
     close: () => {
       player.closed += 1;
     },
@@ -275,6 +282,30 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await interact(() => r.listeners().onFrame?.(unit(heard('wait'))));
     expect(r.controller.getState().status).toBe('stopped');
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
+  });
+
+  test('late words of a turn that opened before the reply was heard never cut it (review 3358 fix1, 1)', async () => {
+    const r = rig();
+    await begin(r);
+    // Turn 1 is open before the reply; the reader becomes active and the first sound plays while the microphone is quiet.
+    await interact(() => r.listeners().onFrame?.(unit({ state: 'hearing', turn: 1 })));
+    await interact(() => r.controller.read('k', REPLY));
+    // Every snapshot says so (a frame here is a whole snapshot): turn 1 is still open as the first sound arrives.
+    await interact(() =>
+      r.listeners().onFrame?.(unit({ state: 'hearing', turn: 1, audio: { id: 0, samples: 100, last: false } })),
+    );
+    // The reply plays on for a while (a turn told of within 256 ms of its first sound began before it, so it is waited out).
+    await talk(r, QUIET, 10);
+    const stopsBefore = r.player.stops;
+    // Turn 1's words (two real words and a stop word) arrive late, after the sound began: no hush at sample zero, no stop, no pause.
+    await interact(() => r.listeners().onFrame?.(unit(heard('please change the name, wait', 1))));
+    expect(r.controller.getState().status).toBe('reading');
+    expect(r.player.stops).toBe(stopsBefore);
+    expect(r.player.pauses).toBe(0);
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
+    // A turn that opens over the reply still stops it.
+    await interact(() => r.listeners().onFrame?.(unit(heard('wait', 2))));
+    expect(r.controller.getState().status).toBe('stopped');
   });
 
   test('speech while no reply is playing never stops anything', async () => {

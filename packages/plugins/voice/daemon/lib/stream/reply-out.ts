@@ -83,8 +83,23 @@ const none = (id: number, failed?: string): Outgoing => ({
   ...(failed === undefined ? {} : { failed }),
 });
 
-/** How long after the last sound went down the reply still counts as playing: what the phone holds, plus its output delay. */
-const SOUND_TAIL_MS = 1_000;
+/**
+ * How long after the first sound of a run went down the phone may still not be playing it (the downlink, its decoder and its
+ * output). Speech that starts inside it may have begun before the person heard anything, so it is never counted as overlap.
+ */
+const PLAY_START_MARGIN_MS = 500;
+/** Speech that starts this close to the projected end of the sound is not certainly over it: a short answer there is kept. */
+const PLAY_END_MARGIN_MS = 300;
+/** How many runs of sound are remembered: speech onset is looked up a second or two late, never further back. */
+const RUNS_KEPT = 4;
+
+/** One unbroken run of sound as the phone plays it: from its first sound to where the sound sent so far runs out (stream clock). */
+interface PlayRun {
+  readonly start: number;
+  end: number;
+  /** A hush stopped it: sound after it is a new reply, never more of this one. */
+  hushed: boolean;
+}
 
 /** What the reply voice needs from the stream that owns it. */
 export interface ReplyOutHost {
@@ -131,8 +146,12 @@ export class ReplyOut {
    */
   private nextId = 0;
   private readonly began = new Set<number>();
-  /** When the last sound went down (the stream clock), for {@link sounding}. */
-  private lastSoundAt = Number.NEGATIVE_INFINITY;
+  /**
+   * The runs of sound the phone plays, projected from what went down (newest last), for {@link playingAt}. A phone plays the
+   * sound it is sent back to back, from when it arrives, so each unit sent extends the run by its own length; one sent after the
+   * run ran out starts a new run. A hush ends the run where it is: the phone stopped its player when it sent the hush.
+   */
+  private readonly runs: PlayRun[] = [];
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
 
@@ -149,13 +168,31 @@ export class ReplyOut {
   }
 
   /**
-   * Whether the person can be hearing a reply right now: sound went down in the last {@link SOUND_TAIL_MS} (the phone is still
-   * playing what it holds). Only EVIDENCE OF PLAYBACK counts, never a line merely waiting or being made: a "yes" said while the
-   * machine is still making its first sound is an answer, and dropping it would lose a message. A turn that OPENS while this is
-   * true was said over the reply; a "mm-hm" in it is a backchannel, not a message.
+   * Whether the reply was CERTAINLY being heard at `atMs` (the stream clock): inside a run of sound that went down, past its first
+   * {@link PLAY_START_MARGIN_MS} and short of its last {@link PLAY_END_MARGIN_MS}. Only EVIDENCE OF PLAYBACK counts, never a line
+   * merely waiting or being made, and a hush ends it: a "yes" said before the first sound, right after a hush, or once the sound
+   * ran out is an answer, and dropping it would lose a message. Speech that STARTED while this is true was said over the reply; a
+   * "mm-hm" in it is a backchannel, not a message. Every uncertainty (latency both ways, a phone that paused its sound) makes the
+   * phone play LATER than this projects, so an answer is never dropped for it.
    */
-  get sounding(): boolean {
-    return this.host.clock.nowMs() - this.lastSoundAt < SOUND_TAIL_MS;
+  playingAt(atMs: number): boolean {
+    return this.runs.some(run => atMs >= run.start + PLAY_START_MARGIN_MS && atMs <= run.end - PLAY_END_MARGIN_MS);
+  }
+
+  /** A unit of `samples` of sound went down now: it extends the run the phone is playing, or starts a new one. */
+  private played(samples: number): void {
+    if (samples <= 0) return;
+    const now = this.host.clock.nowMs();
+    const ms = (samples / SECOND) * 1_000;
+    const run = this.runs.at(-1);
+    // A unit that goes down within a tick of the run running out continues it: the downlink paces sound in real time, so the
+    // next unit lands just as the last one ends, and a gap that short is not heard as the reply stopping.
+    if (run !== undefined && !run.hushed && now <= run.end + TICK_MS) {
+      run.end = Math.max(run.end, now) + ms;
+      return;
+    }
+    this.runs.push({ start: now, end: now + ms, hushed: false });
+    if (this.runs.length > RUNS_KEPT) this.runs.shift();
   }
 
   /** Lines the machine finished making, for the stream's end log. */
@@ -283,6 +320,13 @@ export class ReplyOut {
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;
+    // The phone stopped its player before it sent this: nothing of the run is heard after now.
+    const run = this.runs.at(-1);
+    const now = this.host.clock.nowMs();
+    if (run !== undefined) {
+      run.end = Math.min(run.end, now);
+      run.hushed = true;
+    }
     this.dropped.clear();
     this.began.clear();
     this.spokenQueue.length = 0;
@@ -470,7 +514,6 @@ export class ReplyOut {
     | undefined {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
-    if (head.packets.length > head.at) this.lastSoundAt = this.host.clock.nowMs();
     const packets: Uint8Array[] = [];
     const room: Room = { bytes: 0, area: this.host.areaBytes() };
     const audio = this.takePart(head.id, packets, room);
@@ -486,9 +529,12 @@ export class ReplyOut {
       follow.packets.length > follow.at
     ) {
       const next = this.takePart(follow.id, packets, room);
+      this.played(audio.samples + next.samples);
       if (next.samples > 0)
         return { audio: { ...audio, next }, packets, ...(room.line === undefined ? {} : { line: room.line }) };
+      return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
     }
+    this.played(audio.samples);
     return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
   }
 

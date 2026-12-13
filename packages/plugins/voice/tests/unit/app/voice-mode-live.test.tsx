@@ -46,6 +46,8 @@ function rig() {
   let micMuted = false;
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
+  /** Sound is in the player: it was played and not stopped since (the panel counts only that as the reply being heard). */
+  let audible = false;
   let stops = 0;
   /** This device's sound decoder could not open (B5-7). */
   const decoder = { broken: false };
@@ -54,11 +56,16 @@ function rig() {
     // The person has heard half of what was played, all of it line 0.
     position: () =>
       played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },
-    play: (_packets, samples) => void played.push(samples),
+    play: (_packets, samples) => {
+      played.push(samples);
+      audible = true;
+    },
     stop: () => {
       stops += 1;
+      audible = false;
     },
-    remainingMs: () => 0,
+    // A sound in the player is heard at once and is never "still to come": only whether there is any is modelled.
+    remainingMs: () => (audible ? 1 : 0),
     close: () => undefined,
   };
   const socket: PluginSocket = {

@@ -10,6 +10,8 @@ import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
  */
 
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
+/** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
+type Feed = { armed?: boolean; working?: boolean; sounding?: boolean };
 
 function rig() {
   const effects: Effect[] = [];
@@ -26,11 +28,12 @@ function rig() {
     interruptWork: () => note('interruptWork'),
   });
   /** One unit of the microphone. */
-  const feed = (samples: Int16Array, options: { armed?: boolean; working?: boolean } = {}): void => {
+  const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
-    wiring.unit(samples, options.armed ?? true, options.working ?? false);
+    const armed = options.armed ?? true;
+    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed);
   };
-  const feedAll = (units_: readonly Int16Array[], options?: { armed?: boolean; working?: boolean }): void => {
+  const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
   };
   return { effects, at, wiring, feed, feedAll, ms: () => units * UNIT_MS };
@@ -186,5 +189,55 @@ describe('words decide', () => {
     r.wiring.release();
     r.wiring.release();
     expect(r.effects).toEqual(['pause', 'resume']);
+  });
+});
+
+describe('delayed words of a turn said before the reply was heard never cut it (review 3358 fix1, 1)', () => {
+  test('turn 3 opened before playback; its words, delivered after playback armed, neither stop nor pause the reply', () => {
+    const r = rig();
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    // The reply begins to play while turn 3 is still open; the microphone is quiet (the Chromium shape: no hush at sample zero).
+    quietRoom(r);
+    r.wiring.words({ turn: 3, text: 'please change the name' });
+    r.wiring.words({ turn: 3, text: 'please change the name, stop' });
+    expect(r.effects).toEqual([]);
+    // A turn that opens over the reply still stops it.
+    r.wiring.snapshot({ state: 'hearing', turn: 4 });
+    r.wiring.words({ turn: 4, text: 'Stop.' });
+    expect(r.effects).toEqual(['stop']);
+  });
+
+  test('a turn that opens while the reader is active but before its first sound was said before anything was heard', () => {
+    const r = rig();
+    r.wiring.snapshot({ state: 'listening', turn: 2 });
+    // The reader is active, the machine is still making the first sound: nothing is in the player.
+    r.feedAll(repeat(ROOM, 75), { sounding: false });
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    // Now the first sound plays; turn 3's words arrive late.
+    r.feedAll(repeat(ROOM, 5));
+    r.wiring.words({ turn: 3, text: 'actually change it' });
+    expect(r.effects).toEqual([]);
+  });
+
+  test('sound before the reply’s first sound does not pause it: nothing is playing to pause', () => {
+    const r = rig();
+    r.feedAll(repeat(ROOM, 75), { sounding: false });
+    r.feedAll(repeat(SPEECH, 10), { sounding: false });
+    expect(r.effects).toEqual([]);
+    // Once it plays, talking over it pauses it as always.
+    r.feedAll(repeat(SPEECH, 10));
+    expect(r.effects).toEqual(['pause']);
+  });
+
+  test('a gap between the reply’s lines does not move the start: a turn opened in the gap is still over the reply', () => {
+    const r = rig();
+    r.wiring.snapshot({ state: 'listening', turn: 2 });
+    quietRoom(r);
+    // Between two lines nothing is in the player for a moment; the person starts talking then.
+    r.feedAll(repeat(ROOM, 5), { sounding: false });
+    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.feedAll(repeat(ROOM, 5));
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['stop']);
   });
 });

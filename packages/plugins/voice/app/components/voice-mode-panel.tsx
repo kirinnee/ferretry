@@ -674,7 +674,10 @@ function VoiceModeSession({
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
-          barge.unit(samples, live.current.machineVoice, workNow.current.working);
+          // Only sound actually in the player counts as the reply being heard: its reader is active from before the first sound,
+          // and a turn that opened in between was said before anything was heard (its late words must not cut the reply).
+          const sounding = player !== undefined && (player.remainingMs() > 0 || player.paused?.() === true);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

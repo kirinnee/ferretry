@@ -25,8 +25,11 @@ export interface BargeEffects {
 }
 
 export interface BargeWiring {
-  /** One unit of the microphone as the machine hears it. `armed`: the machine's voice is being played. `working`: the ferret is. */
-  unit(samples: Int16Array, armed: boolean, working: boolean): void;
+  /**
+   * One unit of the microphone as the machine hears it. `armed`: the machine's voice is reading (from before its first sound).
+   * `working`: the ferret is. `sounding`: the reply's sound is actually in the player (left out, the same as `armed`).
+   */
+  unit(samples: Int16Array, armed: boolean, working: boolean, sounding?: boolean): void;
   /** The machine's latest snapshot: which turn is open decides whose words count. */
   snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn'>): void;
   /** A whole revision of the open turn's words. */
@@ -45,20 +48,24 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   });
   let now = 0;
   let openTurn = 0;
+  /** The number the next turn to open will have (the newest the machine told of, plus one). */
+  let newTurn = 1;
   let working = false;
   const act = (action: BargeAction | undefined): void => {
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking) {
+    unit(samples, armed, isWorking, sounding = armed) {
       now += UNIT_MS;
       working = isWorking;
       wins.observe({ working, openTurn });
       const fired = detector.push(samples, armed);
-      act(confirm.unit({ now, armed, fired, loud: detector.loud(), openTurn }));
+      act(confirm.unit({ now, armed, sounding, fired, loud: detector.loud(), newTurn }));
     },
     snapshot({ state, turn }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
+      newTurn = turn + 1;
+      confirm.told(newTurn);
     },
     words({ turn, text }) {
       wins.observe({ working, openTurn });

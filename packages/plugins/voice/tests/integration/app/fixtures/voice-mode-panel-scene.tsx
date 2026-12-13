@@ -101,8 +101,16 @@ const flags = window as unknown as { __loud?: boolean; __read?: () => void; __re
 
 /** Whether the stream asked for the reply voice: its snapshots then say it is ready. */
 let replying = false;
-const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array =>
-  downUnit(replying ? { ...patch, reply: 'ready' } : patch, packets, COLD_LINK_CLASS);
+/**
+ * The newest turn this fake machine has told of. A real machine's every snapshot carries it (a sound unit after turn 1 still says
+ * turn 1), and the page decides from it which turns opened after the reply was first heard.
+ */
+let machineTurn = 0;
+const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
+  machineTurn = Math.max(machineTurn, patch.turn ?? machineTurn);
+  const told = { turn: machineTurn, ...patch };
+  return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, COLD_LINK_CLASS);
+};
 
 /**
  * A quiet tone as the machine would send it: 3,200 samples (200 ms), made into REAL Opus packets by the page's own encoder, so the
@@ -117,8 +125,8 @@ const tonePackets = (async (): Promise<Uint8Array[]> => {
   encoder.close();
   return packets;
 })();
-const words = (text: string, final: boolean) => ({
-  turn: 1,
+const words = (text: string, final: boolean, turn = 1) => ({
+  turn,
   rev: final ? 2 : 1,
   offset: 0,
   total: text.length,
@@ -196,7 +204,7 @@ const client = {
     let tone: ReturnType<typeof setInterval> | undefined;
     /** This socket has said its start record (a reopened stream is a new socket). */
     let started = false;
-    fake.deliver = text => listeners.onFrame(snapshot({ state: 'hearing', turn: 2, words: words(text, false) }));
+    fake.deliver = text => listeners.onFrame(snapshot({ state: 'hearing', turn: 2, words: words(text, false, 2) }));
     return {
       send: (frame: string | Uint8Array) => {
         if (typeof frame !== 'string') return;

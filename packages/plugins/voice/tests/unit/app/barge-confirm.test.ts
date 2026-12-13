@@ -5,6 +5,7 @@ import {
   type BargeConfirm,
   createBargeConfirm,
   MAX_PAUSE_MS,
+  OPENED_BEFORE_MS,
   RESUME_AFTER_MS,
 } from '../../../app/lib/voice-mode/barge-confirm.ts';
 
@@ -17,7 +18,7 @@ interface Run {
   readonly confirm: BargeConfirm;
   readonly actions: BargeAction[];
   /** One 40 ms unit: loud or not, with the detector having fired or not. */
-  tick(options?: { loud?: boolean; fired?: boolean; armed?: boolean; openTurn?: number }): void;
+  tick(options?: { loud?: boolean; fired?: boolean; armed?: boolean; sounding?: boolean; newTurn?: number }): void;
   /** `ms` of units at the same loudness. */
   run(ms: number, options?: { loud?: boolean; armed?: boolean }): void;
   words(turn: number, text: string): void;
@@ -31,9 +32,9 @@ function rig(): Run {
   const note = (action: BargeAction | undefined): void => {
     if (action !== undefined) actions.push(action);
   };
-  const tick: Run['tick'] = ({ loud = false, fired = false, armed = true, openTurn = 1 } = {}) => {
+  const tick: Run['tick'] = ({ loud = false, fired = false, armed = true, sounding = armed, newTurn = 1 } = {}) => {
     now += UNIT_MS;
-    note(confirm.unit({ now, armed, fired, loud, openTurn }));
+    note(confirm.unit({ now, armed, sounding, fired, loud, newTurn }));
   };
   return {
     confirm,
@@ -48,7 +49,7 @@ function rig(): Run {
 }
 
 /** The sound fires the detector: the reply is paused, and the clock is at that unit. */
-const sound = (r: Run, openTurn = 1): void => r.tick({ loud: true, fired: true, openTurn });
+const sound = (r: Run, newTurn = 1): void => r.tick({ loud: true, fired: true, newTurn });
 
 describe('sound only pauses', () => {
   test('a fire while the reply plays pauses it, once; further fires while paused change nothing', () => {
@@ -182,7 +183,7 @@ describe('words stop a playing reply on their own (no pause needed)', () => {
 
   test('a backchannel, or one real word, does not; nor do words of a turn before the reply, or with no reply playing', () => {
     const r = rig();
-    r.tick({ openTurn: 2 });
+    r.tick({ newTurn: 2 });
     r.words(2, 'Mm-hm.');
     r.words(2, 'sure');
     r.words(1, 'please change the name');
@@ -199,5 +200,45 @@ describe('words stop a playing reply on their own (no pause needed)', () => {
     r.tick({ armed: false });
     r.words(1, 'Stop.');
     expect(r.actions).toEqual([]);
+  });
+});
+
+describe('only turns that open after the first sound count (review 3358 fix1, 1)', () => {
+  test('a turn numbered before the first sound is not an interruption, even if the reader was already active', () => {
+    const r = rig();
+    // The reader is active from turn 1 on, but the first sound plays only once turn 2 would be the next to open.
+    r.tick({ sounding: false, newTurn: 1 });
+    r.tick({ newTurn: 2 });
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('a fire before the first sound is not a pause', () => {
+    const r = rig();
+    r.tick({ loud: true, fired: true, sounding: false });
+    expect(r.actions).toEqual([]);
+    expect(r.confirm.paused).toBe(false);
+  });
+});
+
+describe('a turn told of right after the first sound began before it (review 3358 fix1, 1: the Chromium shape)', () => {
+  test('a turn the machine tells of within OPENED_BEFORE_MS of the first sound cannot stop it; one told of later can', () => {
+    const r = rig();
+    r.tick({ newTurn: 1 });
+    // 40 ms after the first sound the machine says turn 1 is open: its speech started 256 ms or more before that.
+    r.confirm.told(2);
+    r.words(1, 'please check the build');
+    expect(r.actions).toEqual([]);
+    // Well after the first sound, turn 2 opens over the reply: it stops it.
+    r.run(OPENED_BEFORE_MS + UNIT_MS);
+    r.confirm.told(3);
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('the window is the machine’s shortest speech span: 256 ms', () => {
+    expect(OPENED_BEFORE_MS).toBe(256);
   });
 });

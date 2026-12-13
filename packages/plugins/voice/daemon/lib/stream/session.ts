@@ -425,7 +425,10 @@ export class VoiceStream implements SocketHandler {
     this.seenLength = at - cut;
     if (first === undefined) return;
     this.turn += 1;
-    this.overReply = this.replyOut.sounding;
+    // Whether the reply was being heard when the person STARTED speaking (not when the turn was noticed, a scan later): the
+    // uplink arrives in real time, so the onset is as far back from now as its sample is from the newest one.
+    const onsetMs = this.parts.clock.nowMs() - ((this.samples.length - first.start) / SECOND) * 1_000;
+    this.overReply = this.replyOut.playingAt(onsetMs);
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;

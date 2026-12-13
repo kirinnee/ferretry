@@ -22,7 +22,7 @@ import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
-import { encodeSpeakFrame } from '../../../contract/index.ts';
+import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
 
 const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 
@@ -1843,6 +1843,47 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toBe('(voice) Yes.');
+  });
+
+  test('a "Yes" said right after the person hushed the reply is an answer and is sent (review 3358 fix1, 2)', async () => {
+    const r = await rig({ ...decoding('Yes.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    // The phone stopped its player and sent the hush; the machine still had sound of this reply on its way a moment ago.
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    await talkThenPause(r);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain('(voice) Yes.');
+  });
+
+  test('a "Yes" said just after the last sound played out is an answer and is sent (review 3358 fix1, 2)', async () => {
+    const r = await rig({ ...decoding('Yes.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    // "Done, any questions?" is 2 s of sound: it has gone down by 2.6 s and played out by about 2.8 s.
+    say(r, 'Done, any questions?');
+    await r.talk(2_400);
+    // Well inside a second of the last sound going down, but after the phone finished playing it.
+    await talkThenPause(r);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+  });
+
+  test('a hush stops the run: the next reply\'s sound does not make a "Yes" said before it look like overlap', async () => {
+    const r = await rig({ ...decoding('Yes.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    // A new reply starts at once, under the person who is already answering.
+    say(r, LONG);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
   });
 
   test('a stream with no machine voice never drops a "yeah": there is no reply of its to talk over', async () => {
