@@ -13,7 +13,8 @@ against `checksums.txt` before it installs `fy` and `fyd`.
 ### Things to know
 
 - **Nothing carries over from 4.x.** Set the machine up from scratch; do not run this on a machine whose Ferretry 4 home you need.
-- **It does not update itself to the next pre-release.** Its update check reads GitHub's latest stable release, which is 4.x, and never
-  moves to a lower version. To take the next pre-release, run the line above again with the new tag.
+- **Updates are by installer for now.** A pre-release is not signed yet, so it will not update itself. To take the next
+  pre-release, run the line above again with the new tag. Once the owner creates the signing key, the updater picks up newer
+  pre-releases of the same major (for example 5.0.0-rc.2 to 5.0.0-rc.3) on its own.
 - **No Homebrew cask, apt or yum package and no nix pin is published for it.**
 - **The 5.0 app is served from its own address,** not from the Ferretry 4 app's.
