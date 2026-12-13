@@ -181,7 +181,8 @@ export class TitleFollower {
     if (parser !== undefined) {
       const { events } = await parser.parse({ text: held.head, source: 'title-follower', endOfInput: true });
       held.brief = firstSpokenBrief(events, SOURCE_TEXT_MAX);
-      if (held.brief !== undefined) held.wrapperWords = wrapperOnlyWords(events);
+      // Read before any real message too: a CLI title made from a voice marker alone (`Voice Mode on Speak First`) describes the wrapper.
+      held.wrapperWords = wrapperOnlyWords(events);
     }
     if (held.brief !== undefined || piece.length < text.length) held.head = undefined;
   }
