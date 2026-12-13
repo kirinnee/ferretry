@@ -13,6 +13,8 @@
  *    at least 44 x 44 on its own box AND 44px of its width and height really hit that control (nothing overlaps it), so the
  *    packing comes from the gaps and the padding, never from a smaller or overlapped target;
  *  - NOTHING IS CLIPPED: every control sits inside the row and the window, the readouts inside the window;
+ *  - THE COMPOSER IS SMALLER THAN BEFORE #3359 (owner: "composer need to be more concise"): the whole composer area is shorter
+ *    than the commit before it, empty and while a turn runs, and a running turn does not make it jump;
  *  - every state still fits: a long draft (the field grows, the controls stay in the row and on screen), a running turn
  *    (Interrupt & send joins the row), and an attached file (the preview strip sits above the row, inside the window).
  *
@@ -151,6 +153,7 @@ const measure = async (tab: Page) =>
       });
     return {
       chipHits,
+      area: box(document.querySelector('.fy-chat-input')),
       row: box(row),
       field: box(document.querySelector('.fy-composer-input-layer')),
       form: box(document.querySelector('form.fy-composer')),
@@ -290,9 +293,13 @@ for (const mode of ['light', 'dark'] as const)
           const m = await measure(tab);
           if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-busy.png`));
           expect(m.controls.some(each => /Interrupt/u.test(each.label))).toBe(true);
-          expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 150 : 300);
-          // While a turn runs a narrow row stacks its sides (chat.css, "A BUSY ROW ON A SMALL PHONE") instead of shrinking
-          // a control: every one keeps 44px of real hit area.
+          expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 120 : 300);
+          // A running turn keeps the ONE row (no stacking) and the idle row's height; every control keeps 44px of real hit area.
+          expect((m.row as Box).height, 'the busy row is no taller than the idle row').toBeLessThanOrEqual(
+            size.phone ? 52 : 46,
+          );
+          const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
+          expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
           if (size.phone) expectTouchFloor(m);
           expectUnclipped(m, size);
         } finally {
@@ -350,6 +357,74 @@ for (const mode of ['light', 'dark'] as const)
         expectChipHits(await measure(tab));
       } finally {
         await close();
+      }
+    });
+  });
+
+/**
+ * THE WHOLE COMPOSER AREA (`.fy-chat-input`: the row, the status line and the room around them) is measurably SMALLER than before
+ * #3359 (c326a11d8a, the parent of 16931c7ee8), measured in this same scene on that commit. #3359 itself gave the row's 8px back
+ * as a 10px margin on every pointer and stacked a running phone row, so its area was the same as before (idle) and 53px taller
+ * (a running phone turn).
+ *
+ * A finger needs the status buttons' 44px hit area on screen, which costs 6px of margin below the line on touch alone; a mouse
+ * pays nothing. So the mouse window is the smallest, and a running turn on a phone is held to the idle height (it was 98 before
+ * #3359 only because that idle row was 8px taller than its busy one; the idle phone is 4px shorter than before).
+ */
+const BEFORE_3359 = {
+  '1280': { idle: 98, busy: 98 },
+  '390': { idle: 106, busy: 98 },
+  '1280-touch': { idle: 106, busy: 106 },
+} as const;
+
+const area = async (size: (typeof WINDOWS)[number] | typeof TOUCH_1280, mode: 'light' | 'dark', busy: boolean) => {
+  const { tab, close } = await open(size, mode, busy);
+  try {
+    const m = await measure(tab);
+    if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-${busy ? 'busy' : 'empty'}-area.png`));
+    return { height: (m.area as Box).height, m };
+  } finally {
+    await close();
+  }
+};
+
+for (const mode of ['light', 'dark'] as const)
+  describe(`the composer area is smaller than before #3359 (${mode})`, () => {
+    for (const size of [WINDOWS[0], WINDOWS[1], TOUCH_1280])
+      it(`at ${size.name}, empty: shorter than before`, async () => {
+        const { height } = await area(size, mode, false);
+        expect(height, `the empty composer area (was ${BEFORE_3359[size.name].idle}px)`).toBeLessThan(
+          BEFORE_3359[size.name].idle,
+        );
+      });
+
+    for (const size of [WINDOWS[0], TOUCH_1280])
+      it(`at ${size.name}, a turn running: shorter than before, and the same as empty`, async () => {
+        const idle = await area(size, mode, false);
+        const busy = await area(size, mode, true);
+        expect(busy.height, `the running composer area (was ${BEFORE_3359[size.name].busy}px)`).toBeLessThan(
+          BEFORE_3359[size.name].busy,
+        );
+        expect(busy.height, 'a turn starting does not move the composer').toBe(idle.height);
+      });
+
+    it('at 390, a turn running: one row as tall as the empty one, no taller area, every control 44 x 44 on screen', async () => {
+      const idle = await area(WINDOWS[1], mode, false);
+      const busy = await area(WINDOWS[1], mode, true);
+      expect(busy.height, 'a turn starting does not move the composer').toBe(idle.height);
+      expect(busy.height, 'the running composer is not the 151px of #3359').toBeLessThan(110);
+      expect((busy.m.row as Box).height, 'one row').toBe((idle.m.row as Box).height);
+      const m = busy.m;
+      const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
+      expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
+      expectTouchFloor(m);
+      expectChipHits(m);
+      for (const each of m.controls) {
+        const box = each.box as Box;
+        expect(box.top, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.bottom, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerHeight);
+        expect(box.left, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.right, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerWidth);
       }
     });
   });
