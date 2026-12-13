@@ -428,6 +428,25 @@ describe('V1b: leaving voice mode', () => {
     expect(sent).toEqual([VOICE_ENTRY_MESSAGE]);
   });
 
+  test('an exit message the ferret cannot take is not fatal: the stream is over, and the next voice mode tells it afresh', async () => {
+    const registry = new StreamRegistry();
+    const asked: string[] = [];
+    const r = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        asked.push(message.slice(0, 16));
+        if (message.startsWith('(voice mode off)')) throw new Error('the conversation went away');
+        return { ok: true };
+      },
+    });
+    r.start(chat);
+    await r.talk(400);
+    await r.talk(40, { control: 'end' });
+    await settle();
+    expect(asked).toEqual(['(voice mode on) ', '(voice mode off)']);
+    expect(registry.enterVoice('fer-1', r.clock.nowMs())).toBe(true);
+  });
+
   test('the machine lost: a stream that drops and never comes back says it once, after the grace', async () => {
     const r = await rig();
     r.start(chat);
