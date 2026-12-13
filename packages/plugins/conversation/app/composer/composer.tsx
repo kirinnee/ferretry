@@ -435,7 +435,7 @@ export function Composer({
   allowEmptySend = false,
   onFormSend,
   clearErrorOn,
-  placeholder = 'Message this ferret',
+  placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
   account,
@@ -1318,10 +1318,10 @@ export function Composer({
       : [],
   );
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
-
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
+  const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
   const sendTitle = busy
     ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
     : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;

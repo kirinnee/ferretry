@@ -1494,7 +1494,7 @@ button.fy-receipt {
 }
 /* THE ROW IS A CONTAINER: its own width (never the screen's) decides when a Fold's cover stacks it (next rule). A running turn keeps
    the ONE row an idle composer has (attach, the mic, Talk, Interrupt & send, Send, each a real 44 x 44), so the composer does not
-   grow when a turn starts and shrink when it ends; the field gives way (its placeholder ends in "…"), never a control. */
+   grow when a turn starts and shrink when it ends; the field gives way, never a control (a running turn's placeholder is the shorter "Add to the queue", so it still reads whole). */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
 }
