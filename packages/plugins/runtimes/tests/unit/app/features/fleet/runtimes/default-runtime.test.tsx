@@ -1,5 +1,6 @@
 import { chooseStarting, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../../../../support/select-box.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { InstantSchema } from '@ferretry/std';
 import type { MachineView, RuntimeCatalog } from '../../../../../../contract/index.ts';
 import { RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
@@ -91,7 +92,31 @@ interface Options {
   readonly routes?: Record<string, Route>;
   readonly calls?: Call[];
   readonly refreshes?: string[];
+  /** Draw it inside the shell's unsaved-changes guard, with a Back button that leaves through it. */
+  readonly left?: string[];
 }
+
+/** The shell's Back: it leaves through the guard. */
+function Back({ onLeave }: { readonly onLeave: () => void }) {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-test-back="" onClick={() => leave(onLeave)}>
+      Back
+    </button>
+  );
+}
+
+const reloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+const dialogButton = (name: string): HTMLElement =>
+  must(
+    [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === name),
+    name,
+  );
 
 const open = async (options: Options = {}) => {
   const shown = options.machine === undefined ? machine() : options.machine;
@@ -106,7 +131,7 @@ const open = async (options: Options = {}) => {
     },
     options.calls,
   );
-  const view = await mountView(
+  const tab = (
     <RuntimesTab
       client={client}
       machineName="studio-mac"
@@ -116,7 +141,18 @@ const open = async (options: Options = {}) => {
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
       pollMs={5}
-    />,
+    />
+  );
+  const { left } = options;
+  const view = await mountView(
+    left === undefined ? (
+      tab
+    ) : (
+      <UnsavedChangesGuard>
+        {tab}
+        <Back onLeave={() => left.push('left')} />
+      </UnsavedChangesGuard>
+    ),
   );
   mounted.push(view);
   await settle();
@@ -230,6 +266,34 @@ describe('Default for new agents on the Runtimes tab', () => {
     expect(machineChanges(calls)[0]).not.toHaveProperty('agentControl');
     expect(refreshes).toEqual(['refresh']);
     expect(view.container.querySelector('[data-default-runtime-undo]')).toBeNull();
+  });
+
+  it('an unsaved pick says "Unsaved changes", asks before leaving or reloading, and is quiet after Keep', async () => {
+    const left: string[] = [];
+    const view = await open({ left });
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
+    await choose(select(view.container), SHOWN.kirin);
+    expect(must(view.container.querySelector('[data-unsaved-hint]'), 'hint').textContent).toBe('Unsaved changes');
+    expect(reloadAsks()).toBe(true);
+    await click(view.container, '[data-test-back]');
+    expect(document.body.textContent).toContain('Leave without saving?');
+    await interact(() => dialogButton('Stay').click());
+    expect(left).toEqual([]);
+    await click(view.container, '[data-default-runtime-undo]');
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
+    await click(view.container, '[data-test-back]');
+    expect(left).toEqual(['left']);
+  });
+
+  it('after Save the hint and the prompts are gone', async () => {
+    const left: string[] = [];
+    const view = await open({ left });
+    await choose(select(view.container), SHOWN.kirin);
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+    expect(reloadAsks()).toBe(false);
   });
 
   it('Keep puts the select back and sends nothing', async () => {

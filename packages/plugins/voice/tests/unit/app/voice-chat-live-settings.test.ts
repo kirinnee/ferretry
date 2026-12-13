@@ -28,7 +28,6 @@ describe('defaults', () => {
       voiceId: null,
       rate: 1.1,
       maxSeconds: 60,
-      voiceModeOnPhone: false,
       voiceModeSounds: true,
       replyOnPhone: false,
       pauseStyle: 'quick',
@@ -66,7 +65,6 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       rate: 1.5,
       maxSeconds: 120,
       whatToRead: 'every',
-      voiceModeOnPhone: true,
       voiceModeSounds: false,
       replyOnPhone: true,
       pauseStyle: 'thinker',
@@ -113,10 +111,11 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(id(null)).toBeNull();
   });
 
-  test('keeping audio on the phone is off by default, and a bad value falls back to off', () => {
-    expect(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeOnPhone).toBe(false);
-    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, voiceModeOnPhone: true })).voiceModeOnPhone).toBe(true);
-    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, voiceModeOnPhone: 'yes' })).voiceModeOnPhone).toBe(false);
+  test('"Keep audio on this phone" is gone (r11 S3): a stored value is dropped, never read back', () => {
+    expect('voiceModeOnPhone' in DEFAULT_LIVE_VOICE_SETTINGS).toBe(false);
+    expect('voiceModeOnPhone' in parseLiveVoiceSettings(JSON.stringify({ format: 1, voiceModeOnPhone: true }))).toBe(
+      false,
+    );
   });
 
   test("the phone's own reply voice is off by default, and a bad value falls back to off", () => {
@@ -138,7 +137,6 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'readAloudButton',
       'replyOnPhone',
       'voiceId',
-      'voiceModeOnPhone',
       'voiceModeSounds',
       'whatToRead',
     ]);

@@ -16,7 +16,7 @@ import type { SendMessage } from './deliver.ts';
  * replaces the older. At most 4 KiB of UTF-8 BYTES (the review's L1): a longer turn is not kept at all, because half a
  * message offered for Send would be a worse thing than a lost one.
  *
- * The words live in daemon memory only. A restart loses them, and the phone says so (`phone-loop.ts`).
+ * The words live in daemon memory only. A restart loses them, and the phone says so (`turn-loss.ts`).
  */
 
 /** How long a turn stays offered back. */

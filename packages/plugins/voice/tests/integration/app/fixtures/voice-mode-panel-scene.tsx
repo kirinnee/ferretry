@@ -2,10 +2,9 @@
  * Voice mode's runner (`VoiceModeSlot`) and the Talk controls (`VoiceModeButton`: waveform, two mutes, Stop) beside a stand-in
  * composer, over a fake machine. There is no panel: the composer is always shown.
  * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow`. `slow`: the link is in high
- * performance mode (what Connections publishes), so pressing starts on the phone with its banner and no stream opens. `lost`: the machine drops the stream
- * mid-chat and the panel carries on with the phone's own engine; `unreachable`: the machine cannot be reached on press. The
- * phone's engine is a scripted recognition (it "hears" one sentence, then a pause) and its send is a stand-in for
- * Conversation's outbox (`enqueueSend`) that records the messages in `window.__fake.sent`. The stand-in composer is a text box holding the draft
+ * performance mode (what Connections publishes), and voice mode stays on the machine, in the smallest stream class. `lost`: the machine drops the first stream
+ * mid-chat and the panel reopens it ("Reconnecting…"); `unreachable`: the machine cannot be reached on press (a notice with Retry).
+ * Voice mode never uses this phone's own speech recognition. The stand-in composer is a text box holding the draft
  * "half a thought" and a Send button, so the page can prove the SAME box (draft intact) is there the whole time. A fake microphone sends silent units (loud ones once `window.__loud` is set: the person
  * talking); nothing here records audio. `speaking`: `window.__read()` hands a reply to the page's read-aloud controller and the
  * fake machine answers each line it is sent with a quiet tone, at the speed it plays, until it is hushed.
@@ -25,12 +24,6 @@ import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
-import { PhoneSession } from '../../../../app/components/voice-mode-phone.tsx';
-import type { EnqueueSend } from '../../../../app/lib/voice-mode/phone-send.ts';
-import { DEFAULT_STT_SETTINGS } from '../../../../app/lib/stt/stt-settings.ts';
-import type { CaptureMonitor, MicMeterPort } from '../../../../app/lib/stt/level-monitor.ts';
-import { daemonConnection } from '../../../../app/shell-voice.ts';
-import { fakeRecognitionProvider } from '../../../support/app/browser-recognition.ts';
 import { createVoiceModeStore, useVoiceMode } from '../../../../app/lib/voice-mode/voice-mode-store.ts';
 import type { MicSource } from '../../../../app/lib/stream/voice-stream.ts';
 
@@ -50,6 +43,8 @@ const fake = {
   units: 0,
   closed: [] as unknown[],
   micStopped: 0,
+  /** How many times Talk started the install of the machine's speech. */
+  installs: 0,
   /** Whether the microphone was told to mute (the person's Mute microphone). */
   micMuted: false,
   /** Loud units the fake microphone made while unmuted, and while muted (the second must stay 0: a muted microphone makes silence). */
@@ -154,38 +149,6 @@ const view = {
   loaded: false,
 };
 
-/** The phone's own engine, scripted: each take "hears" one sentence while the microphone level is up, then goes quiet. */
-const recognition = fakeRecognitionProvider({ endsOnStop: true });
-let level = 0;
-const analyser = {
-  fftSize: 32,
-  smoothingTimeConstant: 0,
-  minDecibels: -90,
-  maxDecibels: -10,
-  getFloatTimeDomainData: (target: Float32Array) => target.fill(level),
-};
-const monitor: CaptureMonitor = { createAnalyser: () => ({ analyser, disconnect: () => undefined }) };
-const meter: MicMeterPort = { open: async () => ({ monitor, release: () => undefined }) };
-let takes = 0;
-setInterval(() => {
-  if (recognition.created <= takes) return;
-  takes = recognition.created;
-  recognition.begin();
-  setTimeout(() => {
-    level = 0.1;
-    recognition.speak('Please check the build');
-  }, 150);
-  setTimeout(() => {
-    level = 0;
-  }, 700);
-}, 50);
-
-/** The phone's turns go to Conversation's outbox, not a route of the voice plugin's own: this one keeps what it was handed. */
-const enqueueSend: EnqueueSend = async (_ferretId, text) => {
-  fake.sent.push(text);
-  return { queued: true };
-};
-
 const client = {
   call: async (route: string, init?: { body?: { message?: string; ferretId?: string; session?: string } }) => {
     if (route === 'POST /v1/voice/entry') {
@@ -193,7 +156,11 @@ const client = {
       return { sent: true };
     }
     fake.reads += 1;
+    if (route === 'POST /v1/voice/engine/install') fake.installs += 1;
     if (talk === 'unreachable') throw new Error('offline');
+    // Talk starts the install of speech the machine does not have (r11 D2): it is going, 30% down.
+    if (route === 'POST /v1/voice/engine/install' || (talk === 'notinstalled' && fake.installs > 0))
+      return { ...view, state: 'installing', doneBytes: 209_671_749 };
     return view;
   },
   socket: (
@@ -211,10 +178,12 @@ const client = {
     setTimeout(() => listeners.onOpen?.(), 400);
     const at = (ms: number, work: () => void) => setTimeout(work, ms);
     let tone: ReturnType<typeof setInterval> | undefined;
+    /** This socket has said its start record (a reopened stream is a new socket). */
+    let started = false;
     return {
       send: (frame: string | Uint8Array) => {
         if (typeof frame !== 'string') return;
-        if (fake.starts.length > 0) {
+        if (started) {
           // After the start record, a text frame is a line to speak or a hush.
           const line = decodeLineFrame(frame);
           if (line.t === 'hush') {
@@ -238,6 +207,7 @@ const client = {
           }, 200);
           return;
         }
+        started = true;
         fake.starts.push(frame);
         replying = JSON.parse(frame).reply === 'machine';
         if (talk === 'refused') {
@@ -254,7 +224,8 @@ const client = {
           });
           return;
         }
-        if (talk === 'lost') {
+        // `lost`: only the first stream drops; the one the panel reopens stays up.
+        if (talk === 'lost' && fake.starts.length === 1) {
           listeners.onFrame(snapshot({ state: 'listening' }));
           at(600, () => listeners.onClose('lost', 1006));
           return;
@@ -428,13 +399,7 @@ function StandInComposer({ working }: { readonly working: boolean }) {
           />
         </div>
         <div className="fy-composer-dock" data-composer-dock="">
-          <VoiceModeButton
-            client={client as never}
-            ferretId="ferret-1"
-            // Nothing on this phone can listen when the machine has no speech: the notice with the install button.
-            {...(talk === 'notinstalled' ? { phoneListens: () => 'none' as const } : {})}
-            store={store}
-          />
+          <VoiceModeButton client={client as never} ferretId="ferret-1" store={store} />
           {working ? (
             <button
               aria-label="Interrupt & send"
@@ -488,20 +453,6 @@ function Scene() {
             createPlayer={() => createVoiceModePlayer(() => createPacketDecoder(browserOpusEnvironment(), PROBE_MS))}
             fallback={<StandInComposer working={working} />}
             ferretId="ferret-1"
-            renderPhone={props => (
-              <PhoneSession
-                {...props}
-                client={client as never}
-                daemon={daemonConnection({ daemonId: 'd', baseUrl: 'http://127.0.0.1:1', deviceId: 'x' })}
-                dictation={{ recognition, meter }}
-                enqueueSend={enqueueSend}
-                settings={{
-                  ...DEFAULT_STT_SETTINGS,
-                  engine: params.get('engine') === 'ondevice' ? 'parakeet-tdt-110m' : 'browser',
-                  enhancement: false,
-                }}
-              />
-            )}
             store={store}
             turn={{ state: working ? 'working' : 'your-turn', live: true }}
           />

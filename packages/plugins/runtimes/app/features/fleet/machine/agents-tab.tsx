@@ -12,7 +12,7 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { ChoiceCards, SettingRow, SettingSwitch } from '@ferretry/app';
+import { ChoiceCards, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -289,6 +289,7 @@ function AgentControlSection({
             submitLabel="Save what agents may control"
             onSubmit={save}
           >
+            <UnsavedHint dirty />
             <Button type="button" data-agent-control-undo="" onClick={() => setDraft(saved)}>
               Undo
             </Button>
@@ -371,6 +372,7 @@ function AutoResumeSection({
               submitLabel="Save auto-resume"
               onSubmit={save}
             >
+              <UnsavedHint dirty />
               <Button type="button" data-auto-resume-undo="" onClick={() => setDraft(current)}>
                 Keep {AUTO_RESUME_WORDS[current].title}
               </Button>
@@ -463,6 +465,7 @@ function AgendaModeSection({
             submitLabel="Save agenda mode"
             onSubmit={save}
           >
+            <UnsavedHint dirty />
             <Button type="button" data-agenda-mode-undo="" onClick={() => setDraft(saved)}>
               Keep {AGENDA_MODE_WORDS[saved].title}
             </Button>

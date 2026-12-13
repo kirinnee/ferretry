@@ -25,6 +25,7 @@ import {
 import { FileCode2, Plus, X } from 'lucide-react';
 import { type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { LiveRuntimesClient, RuntimesClient } from '../../../lib/client.ts';
+import { UnsavedHint } from '@ferretry/app';
 import { Button } from '../../../ui.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
 import { CatalogNote, ComponentBadges, Hint } from '../components/catalog-ui.tsx';
@@ -457,6 +458,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         }
         onSubmit={save}
       >
+        <UnsavedHint dirty={profile !== undefined && dirty} />
         {profile !== undefined && dirty ? (
           <Button
             type="button"
@@ -473,9 +475,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         ) : null}
         {props.children}
       </ChangeApplyPanel>
-      {profile !== undefined && dirty ? (
-        <Hint>Unsaved: new sessions keep the saved contents until you save.</Hint>
-      ) : null}
+      {profile !== undefined && dirty ? <Hint>New sessions keep the saved contents until you save.</Hint> : null}
       {filePath === undefined ? null : (
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-profile-file="">
           {props.renderFileEditor === undefined ? null : (
