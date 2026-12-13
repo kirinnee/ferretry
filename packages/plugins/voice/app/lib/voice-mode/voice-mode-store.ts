@@ -13,8 +13,6 @@
  * phone's own speech.
  */
 import { useSyncExternalStore } from 'react';
-import type { ReplyPlayer } from '../stream/voice-stream.ts';
-import type { LiveDraft } from './draft.ts';
 import type { LiveSink } from './live-lines.ts';
 import {
   OFF,
