@@ -87,17 +87,22 @@ describe('how many real words it takes', () => {
 });
 
 describe('a turn that is only a stop word', () => {
-  test.each(['Stop.', 'stop', 'Wait!', 'hold on', 'Shut up.', 'stop stop', 'No, wait'])(
-    '%p is only a stop word',
-    text => {
-      expect(isStopWordOnly(text)).toBe(true);
-    },
-  );
+  test.each(['Stop.', 'stop', 'Wait!', 'hold on', 'Shut up.', 'stop stop'])('%p is only a stop word', text => {
+    expect(isStopWordOnly(text)).toBe(true);
+  });
 
-  test.each(['Stop, use the other file', 'wait for the build', 'yes', 'okay stop', 'hold the line', '', '...'])(
-    '%p is not only a stop word',
-    text => {
-      expect(isStopWordOnly(text)).toBe(false);
-    },
-  );
+  test.each([
+    'no',
+    'No.',
+    'No, wait',
+    'Stop, use the other file',
+    'wait for the build',
+    'yes',
+    'okay stop',
+    'hold the line',
+    '',
+    '...',
+  ])('%p is not only a stop word', text => {
+    expect(isStopWordOnly(text)).toBe(false);
+  });
 });

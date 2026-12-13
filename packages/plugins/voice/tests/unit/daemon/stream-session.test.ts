@@ -1872,7 +1872,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     }
   });
 
-  test.each(['Stop.', 'wait', 'Hold on.', 'no'])(
+  test.each(['Stop.', 'wait', 'Hold on.'])(
     'a bare %p over a playing reply is the cut itself: dropped, and the ferret is not sent it',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -1883,6 +1883,21 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       await talkThenPause(r);
       expect(r.sent).toEqual([]);
       expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    },
+  );
+
+  test.each(['No.', 'no', 'No!'])(
+    'a bare %p over a playing reply is an answer: it is sent to the ferret',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, LONG);
+      await r.talk(1_000);
+      await talkThenPause(r);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     },
   );
 
