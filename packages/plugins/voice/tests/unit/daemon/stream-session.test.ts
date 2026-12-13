@@ -1858,8 +1858,8 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.sent[0]?.message).toBe('(voice) Mm-hm.');
   });
 
-  test('real words over the reply are sent as always, and so is a lone "stop"', async () => {
-    for (const said of ['Actually change the name instead', 'Stop.']) {
+  test('real words over the reply are sent as always, and so is a stop word with more in it', async () => {
+    for (const said of ['Actually change the name instead', 'Stop, use the other file']) {
       const r = await rig({ ...decoding(said), reply: voice() });
       r.start(chatWithVoice);
       await r.talk(600);
@@ -1867,8 +1867,48 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       await r.talk(1_000);
       await talkThenPause(r);
       expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
       expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     }
+  });
+
+  test.each(['Stop.', 'wait', 'Hold on.'])(
+    'a bare %p over a playing reply is the cut itself: dropped, and the ferret is not sent it',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, LONG);
+      await r.talk(1_000);
+      await talkThenPause(r);
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    },
+  );
+
+  test.each(['No.', 'no', 'No!'])(
+    'a bare %p over a playing reply is an answer: it is sent to the ferret',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, LONG);
+      await r.talk(1_000);
+      await talkThenPause(r);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    },
+  );
+
+  test('a bare "Stop." with nothing playing is sent as always', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Stop.');
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
   });
 
   test('a "Yes" said while the reply is only being made (no sound has played yet) is an answer and is sent', async () => {

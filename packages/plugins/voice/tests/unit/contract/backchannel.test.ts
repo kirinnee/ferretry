@@ -4,6 +4,7 @@ import {
   hasStopWord,
   interruptsWork,
   isBackchannel,
+  isStopWordOnly,
   stopsSpeech,
   wordsOf,
 } from '../../../contract/index.ts';
@@ -82,5 +83,26 @@ describe('how many real words it takes', () => {
   test('words are lower-cased letters and digits; apostrophes join, punctuation splits', () => {
     expect(wordsOf("Don't STOP, me—now! 42")).toEqual(['dont', 'stop', 'me', 'now', '42']);
     expect(wordsOf('')).toEqual([]);
+  });
+});
+
+describe('a turn that is only a stop word', () => {
+  test.each(['Stop.', 'stop', 'Wait!', 'hold on', 'Shut up.', 'stop stop'])('%p is only a stop word', text => {
+    expect(isStopWordOnly(text)).toBe(true);
+  });
+
+  test.each([
+    'no',
+    'No.',
+    'No, wait',
+    'Stop, use the other file',
+    'wait for the build',
+    'yes',
+    'okay stop',
+    'hold the line',
+    '',
+    '...',
+  ])('%p is not only a stop word', text => {
+    expect(isStopWordOnly(text)).toBe(false);
   });
 });

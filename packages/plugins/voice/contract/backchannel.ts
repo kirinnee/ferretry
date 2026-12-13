@@ -44,6 +44,8 @@ const BACKCHANNEL_PHRASES: readonly (readonly [string, string])[] = [
 ];
 
 const STOP_WORDS: ReadonlySet<string> = new Set(['stop', 'wait', 'no', 'pause', 'cancel']);
+/** Stop words that are ONLY a cut. "no" is left out: it stops the reply, but it is also a real answer, so it is still sent. */
+const CUT_ONLY_WORDS: ReadonlySet<string> = new Set(['stop', 'wait', 'pause', 'cancel']);
 const STOP_PHRASES: readonly (readonly [string, string])[] = [
   ['hold', 'on'],
   ['shut', 'up'],
@@ -91,6 +93,21 @@ export function isBackchannel(text: string): boolean {
 export function hasStopWord(text: string): boolean {
   const words = wordsOf(text);
   return words.some((word, at) => STOP_WORDS.has(word) || startsPhrase(words, at, STOP_PHRASES));
+}
+
+/**
+ * True when the words are NOTHING BUT stop words (`Stop.`, `wait`, `hold on`, `stop stop`). A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
+ * the cut itself: the page has already stopped the reply on it, so it is not also a message. "Stop, use the other file" has
+ * more in it, so it is not this.
+ */
+export function isStopWordOnly(text: string): boolean {
+  const words = wordsOf(text);
+  if (words.length === 0) return false;
+  for (let at = 0; at < words.length; at += 1) {
+    if (startsPhrase(words, at, STOP_PHRASES)) at += 1;
+    else if (!CUT_ONLY_WORDS.has(words[at] ?? '')) return false;
+  }
+  return true;
 }
 
 /** Real words that stop the SPOKEN reply. */
