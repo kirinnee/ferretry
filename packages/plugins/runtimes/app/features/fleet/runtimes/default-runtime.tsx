@@ -9,6 +9,7 @@
  */
 
 import type { MachineView, RuntimeAccounts, RuntimeView } from '../../../../contract/index.ts';
+import { UnsavedHint } from '@ferretry/app';
 import { useId } from 'react';
 import { WRAPPING_SELECT } from '../../../components/runtime-select.tsx';
 import { Badge, Button, SelectBox } from '../../../ui.ts';
@@ -136,6 +137,7 @@ export function DefaultRuntimeControl({
               submitLabel="Save default runtime"
               onSubmit={save}
             >
+              <UnsavedHint dirty />
               <Button
                 type="button"
                 data-default-runtime-undo=""

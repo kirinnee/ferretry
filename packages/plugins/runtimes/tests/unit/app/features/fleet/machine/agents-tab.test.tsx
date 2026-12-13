@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { AgentsTab } from '../../../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { MachineView } from '../../../../../../contract/index.ts';
 import { interact, type Mounted, mount as mountView, must } from '../../../../support/dom.ts';
@@ -49,6 +50,18 @@ interface Options {
   readonly routes?: Record<string, Route>;
   readonly calls?: Call[];
   readonly refreshes?: string[];
+  /** Draw it inside the shell's unsaved-changes guard, with a Back button that leaves through it. */
+  readonly guarded?: { readonly left: string[] };
+}
+
+/** The shell's Back: it leaves through the guard. */
+function Back({ onLeave }: { readonly onLeave: () => void }) {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-test-back="" onClick={() => leave(onLeave)}>
+      Back
+    </button>
+  );
 }
 
 const open = async (options: Options = {}) => {
@@ -65,7 +78,7 @@ const open = async (options: Options = {}) => {
     },
     options.calls,
   );
-  const view = await mountView(
+  const tab = (
     <AgentsTab
       client={client}
       machineName="studio-mac"
@@ -74,7 +87,18 @@ const open = async (options: Options = {}) => {
       checking={false}
       onRetry={() => options.refreshes?.push('retry')}
       onRefresh={() => options.refreshes?.push('refresh')}
-    />,
+    />
+  );
+  const { guarded } = options;
+  const view = await mountView(
+    guarded === undefined ? (
+      tab
+    ) : (
+      <UnsavedChangesGuard>
+        {tab}
+        <Back onLeave={() => guarded.left.push('left')} />
+      </UnsavedChangesGuard>
+    ),
   );
   mounted.push(view);
   await settle();
@@ -484,4 +508,75 @@ describe('Conversations › Keep in sync', () => {
     const note = refused.container.querySelectorAll('[data-keep-in-sync-note]');
     expect(note[note.length - 1]?.textContent).toContain('Not allowed.');
   });
+});
+
+/** What a reload does: the browser asks only when the event is cancelled. */
+const reloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+const dialogButton = (name: string): HTMLElement =>
+  must(
+    [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === name),
+    name,
+  );
+
+describe('Agents › unsaved switches are never lost silently', () => {
+  // The three switches that wait for a Save: what agents may control, auto-resume, agenda mode.
+  const WAITING = [
+    { row: 'Page scripts', save: 'Save what agents may control', undo: '[data-agent-control-undo]' },
+    { row: 'Resume ferrets after a restart', save: 'Save auto-resume', undo: '[data-auto-resume-undo]' },
+    { row: 'Agenda mode for new ferrets', save: 'Save agenda mode', undo: '[data-agenda-mode-undo]' },
+  ] as const;
+
+  for (const { row, save, undo } of WAITING) {
+    it(`${row}: an edit shows "Unsaved changes", leaving asks, a reload asks; Save or Undo clears all three`, async () => {
+      const left: string[] = [];
+      const view = await open({ guarded: { left } });
+      expect(view.container.querySelector('[data-unsaved-hint]'), 'nothing edited, no hint').toBeNull();
+      expect(reloadAsks(), 'nothing edited, no reload prompt').toBe(false);
+
+      await flip(view.container, row);
+      const hint = must(view.container.querySelector('[data-unsaved-hint]'), 'the hint');
+      expect(hint.textContent).toBe('Unsaved changes');
+      expect(must(view.container.querySelector('[data-change-submit]'), 'save').textContent).toBe(save);
+      expect(reloadAsks(), 'an edit asks before a reload').toBe(true);
+
+      await click(view.container, '[data-test-back]');
+      expect(document.body.textContent).toContain('Leave without saving?');
+      await interact(() => dialogButton('Stay').click());
+      expect(left, 'Stay keeps the edit and the page').toEqual([]);
+      expect(view.container.querySelector('[data-unsaved-hint]')).not.toBeNull();
+      await click(view.container, '[data-test-back]');
+      await interact(() => dialogButton('Leave').click());
+      expect(left, 'Leave goes').toEqual(['left']);
+
+      // Reverting the edit clears it.
+      await click(view.container, undo);
+      expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+      expect(reloadAsks()).toBe(false);
+      await click(view.container, '[data-test-back]');
+      expect(left, 'a clean page leaves with no question').toEqual(['left', 'left']);
+    });
+
+    it(`${row}: after Save there is no hint and no prompt`, async () => {
+      const left: string[] = [];
+      const refreshes: string[] = [];
+      const view = await open({ guarded: { left }, refreshes });
+      await flip(view.container, row);
+      expect(view.container.querySelector('[data-unsaved-hint]')).not.toBeNull();
+      await click(view.container, '[data-change-submit]');
+      // Auto-resume is a machine setting: the page re-reads the machine after a save, and this scripted machine does not change.
+      if (row === 'Resume ferrets after a restart') {
+        expect(refreshes, 'the save asked the page to re-read the machine').toEqual(['refresh']);
+        return;
+      }
+      expect(view.container.querySelector('[data-unsaved-hint]')).toBeNull();
+      expect(reloadAsks()).toBe(false);
+      await click(view.container, '[data-test-back]');
+      expect(left).toEqual(['left']);
+    });
+  }
 });

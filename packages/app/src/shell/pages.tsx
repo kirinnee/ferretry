@@ -5,7 +5,7 @@ import { daemonHomeHref, daemonSettingsHref, DEVICE_SETTINGS_HREF, HOME_HREF } f
 import { destinationPath, useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
-import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
+import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
@@ -231,68 +231,60 @@ export function DaemonSettingsPage({
     }
   }, [named, entryKey, scroll]);
   return (
-    <UnsavedChangesGuard>
-      <section
-        ref={settingsRef}
-        className="fy-page fy-settings"
-        data-settings-open={named === undefined ? 'list' : 'panel'}
-        data-list-stacked={listStacked ? '' : undefined}
-      >
-        <header className="fy-settings-head">
-          {/* A phone's way back from a panel to the list of them (hidden wherever the list is beside the panel). */}
-          <SettingsBackLink to={daemonSettingsHref(daemon)} />
-          <h1>Settings</h1>
-          {paired === undefined ? null : (
-            <p className="fy-settings-machine">
-              <span className="fy-settings-machine__name">{daemonTitle(paired)}</span>
-              <span className="fy-settings-machine__state" data-online={online ? 'true' : 'false'}>
-                {online ? 'Online' : 'Offline'}
+    <section
+      ref={settingsRef}
+      className="fy-page fy-settings"
+      data-settings-open={named === undefined ? 'list' : 'panel'}
+      data-list-stacked={listStacked ? '' : undefined}
+    >
+      <header className="fy-settings-head">
+        {/* A phone's way back from a panel to the list of them (hidden wherever the list is beside the panel). */}
+        <SettingsBackLink to={daemonSettingsHref(daemon)} />
+        <h1>Settings</h1>
+        {paired === undefined ? null : (
+          <p className="fy-settings-machine">
+            <span className="fy-settings-machine__name">{daemonTitle(paired)}</span>
+            <span className="fy-settings-machine__state" data-online={online ? 'true' : 'false'}>
+              {online ? 'Online' : 'Offline'}
+            </span>
+            {active === undefined || active.scopeChip === false ? null : (
+              <span className="fy-settings-machine__scope" data-scope={scopeOf(active)}>
+                {SCOPE_WORDS[scopeOf(active)]}
               </span>
-              {active === undefined || active.scopeChip === false ? null : (
-                <span className="fy-settings-machine__scope" data-scope={scopeOf(active)}>
-                  {SCOPE_WORDS[scopeOf(active)]}
-                </span>
-              )}
-            </p>
-          )}
-        </header>
-        <div className="fy-settings-body">
-          <SettingsNav
-            daemon={daemon}
-            machine={paired === undefined ? 'This machine' : daemonTitle(paired)}
-            tabs={tabs}
-            active={active}
-            shellActive={shellPage}
-            named={named !== undefined}
-          />
-          {viewport === 'phone' ? null : <ResizeHandle panel="settings-nav" edge="end" label="settings list" />}
-          {shellEntry !== undefined ? (
-            <section ref={pageRef} className="fy-settings-page" aria-label={shellEntry.label} tabIndex={-1}>
-              <h2 className="fy-settings-title">{shellEntry.label}</h2>
-              {shellEntry.page === 'device' ? <DeviceSettingsBody /> : <AppearanceSettingsBody />}
-            </section>
-          ) : choice.kind === 'none' ? (
-            <ShellLine>No plugin on this daemon has settings.</ShellLine>
-          ) : choice.kind === 'missing' ? (
-            <ShellLine>{`There is no settings tab called "${choice.name}" on this daemon. Pick one from the list.`}</ShellLine>
-          ) : listOnly ? null : (
-            <section ref={pageRef} className="fy-settings-page" aria-label={choice.tab.label} tabIndex={-1}>
-              {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
-              <h2 className="fy-settings-title">{choice.tab.label}</h2>
-              <PanelTitleContext.Provider value={choice.tab.label}>
-                <PluginView
-                  daemon={daemon}
-                  plugin={choice.tab.plugin}
-                  section="settings"
-                  id={choice.tab.id}
-                  props={{}}
-                />
-              </PanelTitleContext.Provider>
-            </section>
-          )}
-        </div>
-      </section>
-    </UnsavedChangesGuard>
+            )}
+          </p>
+        )}
+      </header>
+      <div className="fy-settings-body">
+        <SettingsNav
+          daemon={daemon}
+          machine={paired === undefined ? 'This machine' : daemonTitle(paired)}
+          tabs={tabs}
+          active={active}
+          shellActive={shellPage}
+          named={named !== undefined}
+        />
+        {viewport === 'phone' ? null : <ResizeHandle panel="settings-nav" edge="end" label="settings list" />}
+        {shellEntry !== undefined ? (
+          <section ref={pageRef} className="fy-settings-page" aria-label={shellEntry.label} tabIndex={-1}>
+            <h2 className="fy-settings-title">{shellEntry.label}</h2>
+            {shellEntry.page === 'device' ? <DeviceSettingsBody /> : <AppearanceSettingsBody />}
+          </section>
+        ) : choice.kind === 'none' ? (
+          <ShellLine>No plugin on this daemon has settings.</ShellLine>
+        ) : choice.kind === 'missing' ? (
+          <ShellLine>{`There is no settings tab called "${choice.name}" on this daemon. Pick one from the list.`}</ShellLine>
+        ) : listOnly ? null : (
+          <section ref={pageRef} className="fy-settings-page" aria-label={choice.tab.label} tabIndex={-1}>
+            {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
+            <h2 className="fy-settings-title">{choice.tab.label}</h2>
+            <PanelTitleContext.Provider value={choice.tab.label}>
+              <PluginView daemon={daemon} plugin={choice.tab.plugin} section="settings" id={choice.tab.id} props={{}} />
+            </PanelTitleContext.Provider>
+          </section>
+        )}
+      </div>
+    </section>
   );
 }
 

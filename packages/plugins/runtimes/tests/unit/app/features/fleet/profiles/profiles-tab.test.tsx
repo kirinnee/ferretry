@@ -211,7 +211,8 @@ describe('ProfilesTab — the profile page', () => {
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
     expect(rows(root)).not.toContain('mcp/github');
     expect(text(root, '[data-profile-said]')).toBe('Removed github.');
-    expect(root.textContent).toContain('Unsaved: new sessions keep the saved contents');
+    expect(root.textContent).toContain('Unsaved changes');
+    expect(root.textContent).toContain('New sessions keep the saved contents');
 
     await submit(root);
     expect(stagedChanges(machine)).toEqual([
@@ -299,8 +300,11 @@ describe('ProfilesTab — the profile page', () => {
     const root = await open(scriptedMachine({ preview: defaultPreview() }));
     await click(root, '[data-profile-row="Default"]');
     expect(root.querySelector('[data-profile-discard]')).toBeNull();
+    expect(root.querySelector('[data-unsaved-hint]'), 'nothing edited, no hint').toBeNull();
     await click(root, '[data-profile-item="mcp/github"] [data-item-remove]');
+    expect(root.querySelector('[data-unsaved-hint]')?.textContent, 'an edit says so').toBe('Unsaved changes');
     await click(root, '[data-profile-discard]');
+    expect(root.querySelector('[data-unsaved-hint]'), 'discarding clears it').toBeNull();
     expect(rows(root)).toContain('mcp/github');
     expect(text(root, '[data-profile-said]')).toBe('Changes discarded.');
   });

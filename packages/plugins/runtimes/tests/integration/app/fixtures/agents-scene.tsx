@@ -4,6 +4,7 @@
  *   ?theme=<family>-<mode>
  */
 
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
 import { AgentsTab } from '../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { RuntimesClient } from '../../../../app/lib/client.ts';
@@ -41,19 +42,32 @@ const client: RuntimesClient = {
   },
 };
 
+/** The shell's Back: it leaves through the guard, as every settings page does. */
+function Back() {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-scene-back="" onClick={() => leave(() => (document.title = 'left'))}>
+      Back
+    </button>
+  );
+}
+
 const root = document.getElementById('root');
 if (root === null) throw new Error('missing #root');
 createRoot(root).render(
-  <main style={{ margin: '0 auto', maxWidth: 720, padding: '12px 16px' }}>
-    <h1 style={{ fontSize: 20, margin: '0 0 12px' }}>Settings › Agents</h1>
-    <AgentsTab
-      client={client}
-      machineName="studio-mac"
-      machine={machine}
-      online
-      checking={false}
-      onRetry={() => undefined}
-      onRefresh={() => undefined}
-    />
-  </main>,
+  <UnsavedChangesGuard>
+    <main style={{ margin: '0 auto', maxWidth: 720, padding: '12px 16px' }}>
+      <h1 style={{ fontSize: 20, margin: '0 0 12px' }}>Settings › Agents</h1>
+      <Back />
+      <AgentsTab
+        client={client}
+        machineName="studio-mac"
+        machine={machine}
+        online
+        checking={false}
+        onRetry={() => undefined}
+        onRefresh={() => undefined}
+      />
+    </main>
+  </UnsavedChangesGuard>,
 );
