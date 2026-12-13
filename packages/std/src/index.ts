@@ -9,3 +9,4 @@ export * from './time.ts';
 export * from './harness-command.ts';
 export * from './harness-process.ts';
 export * from './secret-names.ts';
+export * from './drawn-text.ts';

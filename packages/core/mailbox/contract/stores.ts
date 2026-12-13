@@ -88,9 +88,10 @@ export interface SendRecord {
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written
-   * ONLY by a person's Retry of an update-unconfirmed send, at the moment that Retry was accepted, and moved by nothing
-   * else: an input from before it is the history that left the send unconfirmed. Absent for every other send, whose
-   * evidence window opens `matchSlackMs` before its acceptance. The daemon's own bookkeeping: it never leaves the daemon.
+   * by a person's Retry of an update-unconfirmed send, at the moment that Retry was accepted (an input from before it is
+   * the history that left the send unconfirmed), and by each repair of a send the harness took back, at that Enter (the
+   * user records before it are the ones the harness rewound). Absent for every other send, whose evidence window opens
+   * `matchSlackMs` before its acceptance. The daemon's own bookkeeping: it never leaves the daemon.
    */
   readonly evidenceNotBefore?: string | undefined;
   /** The turn this send STARTS, when it starts one. Absent for a native-queue ride. */
@@ -137,6 +138,19 @@ export interface SendRecord {
    * bounded per attempt, and the daemon's own bookkeeping: it never leaves the daemon.
    */
   readonly submitNudges?: number | undefined;
+  /**
+   * Enters the daemon pressed for this send after the harness took its delivered text back (&B153), bounded per send by
+   * `RETRACTION_REPAIR_LIMIT` and counted apart from `submitNudges`. The daemon's own bookkeeping: it never leaves the daemon.
+   */
+  readonly retractionRepairs?: number | undefined;
+  /**
+   * What the send path has SEEN of this delivered send's text rewound into the composer (&B153): `seen` once an idle box
+   * showed it exactly, `cleared` once a later idle box no longer did. Cleared is final for that rewind — the words left the
+   * prompt, so text reading the same that appears later is a person's, and no path presses it (review of PR 3357). A repair
+   * Enter resets it, since the send is open again and only a NEW rewind of its new record can be seen. The daemon's own
+   * bookkeeping: it never leaves the daemon.
+   */
+  readonly rewind?: 'seen' | 'cleared' | undefined;
   /**
    * A re-attempt typed it into a BUSY pane. With a first transport that rode a harness queue, this
    * is what `typedIntoBusyPane` reads, and the daemon's own bookkeeping: it never leaves the daemon.
@@ -186,6 +200,8 @@ export type SendSettlement = Partial<
     | 'retryable'
     | 'typedNotSent'
     | 'submitNudges'
+    | 'retractionRepairs'
+    | 'rewind'
     | 'busyTyped'
     | 'untyped'
     | 'stuckAt'
