@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   detectStuckInput,
-  mayHoldRetractedPointer,
+  mayHoldRetractedText,
   planStuckInput,
   STUCK_INPUT_HORIZON_MS,
   STUCK_INPUT_MS,
@@ -223,32 +223,41 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     ...over,
   });
 
-  it('should read the box only where the newest typed send is a delivered pointer inside the horizon', () => {
-    should(mayHoldRetractedPointer([delivered()], NOW)).be.true();
-    should(mayHoldRetractedPointer([delivered({ path: 'native-file' })], NOW)).be.true();
+  it('should read the box only where the newest typed send is a delivered pointer or message inside the horizon', () => {
+    should(mayHoldRetractedText([delivered()], NOW)).be.true();
+    should(mayHoldRetractedText([delivered({ path: 'native-file' })], NOW)).be.true();
     should(
-      mayHoldRetractedPointer([delivered(), delivered({ sendId: 'later', acceptedAt: iso(NOW - MINUTE) })], NOW),
+      mayHoldRetractedText([delivered(), delivered({ sendId: 'later', acceptedAt: iso(NOW - MINUTE) })], NOW),
     ).be.true();
-    // Something typed after it: the conversation moved on.
+    // Something typed after it and still open: the conversation moved on, and the tracker watches that one.
     should(
-      mayHoldRetractedPointer(
-        [delivered(), delivered({ sendId: 'later', path: 'direct', acceptedAt: iso(NOW - MINUTE) })],
+      mayHoldRetractedText(
+        [delivered(), delivered({ sendId: 'later', path: 'direct', fate: 'accepted', acceptedAt: iso(NOW - MINUTE) })],
+        NOW,
+      ),
+    ).be.false();
+    // A revive's text is typed by a relaunch, never taken back from a send.
+    should(
+      mayHoldRetractedText(
+        [delivered(), delivered({ sendId: 'later', path: 'revive', acceptedAt: iso(NOW - MINUTE) })],
         NOW,
       ),
     ).be.false();
     // A later send that was never typed does not count.
     should(
-      mayHoldRetractedPointer([delivered(), pointer({ untyped: true, acceptedAt: iso(NOW - MINUTE) })], NOW),
+      mayHoldRetractedText([delivered(), pointer({ untyped: true, acceptedAt: iso(NOW - MINUTE) })], NOW),
     ).be.true();
-    should(mayHoldRetractedPointer([delivered({ fate: 'queued' })], NOW)).be.false();
-    should(mayHoldRetractedPointer([delivered({ path: 'direct' })], NOW)).be.false();
+    should(mayHoldRetractedText([delivered({ fate: 'queued' })], NOW)).be.false();
+    // The stuck voice send (2026-12-13): a message typed as itself is rewound by the harness just as a pointer is.
+    should(mayHoldRetractedText([delivered({ path: 'direct' })], NOW)).be.true();
+    should(mayHoldRetractedText([delivered({ path: 'native-inline' })], NOW)).be.true();
     should(
-      mayHoldRetractedPointer(
+      mayHoldRetractedText(
         [delivered({ acceptedAt: iso(NOW - STUCK_INPUT_HORIZON_MS - MINUTE), attemptAt: undefined })],
         NOW,
       ),
     ).be.false();
-    should(mayHoldRetractedPointer([], NOW)).be.false();
+    should(mayHoldRetractedText([], NOW)).be.false();
   });
 
   it('should flag the send the box was read holding, anchored on the idle time rather than its old typing', () => {

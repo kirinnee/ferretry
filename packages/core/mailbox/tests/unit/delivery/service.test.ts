@@ -3,7 +3,7 @@ import { queuedMessageInstruction, turnFileInstruction } from '../../../contract
 import should from 'should';
 import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
 import { parseSessionId, type SessionId } from '../../../contract/index.ts';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerClearOutcome,
   type ComposerSubmitOutcome,
@@ -33,6 +33,11 @@ import {
   type SendTarget,
   type SendTerminal,
   EntriesRetractionProof,
+  InterruptCauseLog,
+  judgeWatchedSends,
+  type ObservedHumanInput,
+  type SendInterruptCauses,
+  RETRACTION_REPAIR_LIMIT,
   type SendRetractionProof,
   type SendTracking,
   type SendTransition,
@@ -361,6 +366,7 @@ function parts(
   senders: Readonly<Record<string, SendTarget>> = {},
   pause?: (ms: number) => Promise<void>,
   retraction?: SendRetractionProof,
+  interruptCauses?: SendInterruptCauses,
 ): Parts {
   const repository = new FakeRepository(current ?? undefined, senders);
   const ledger = new FakeLedger();
@@ -388,6 +394,7 @@ function parts(
       tracking,
       pause,
       retraction,
+      interruptCauses,
     },
     defaultSessionSendSettings,
   );
@@ -2580,12 +2587,27 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
         return this.unansweredAnswer;
       }
     }
+    /** Voice mode's speech wins stopped the turn at `atIso` (after the sends below were typed, 11:59:00, by default). */
+    const speechWon = (atIso = '2026-08-01T11:59:30.000Z'): InterruptCauseLog => {
+      const log = new InterruptCauseLog();
+      log.stopped(ID, Date.parse(atIso), 'speech-wins');
+      return log;
+    };
     function taken(
       frames: SendPaneObservation[],
       proof: SendRetractionProof | undefined,
       ...records: SendRecord[]
     ): Parts {
-      const built = parts(target({ status: 'running', turn: 5 }), frames, {}, undefined, proof);
+      return takenAfter(speechWon(), frames, proof, ...records);
+    }
+    /** {@link taken}, with the daemon's record of who stopped the turn given (`undefined`: no stop recorded at all). */
+    function takenAfter(
+      stops: SendInterruptCauses | undefined,
+      frames: SendPaneObservation[],
+      proof: SendRetractionProof | undefined,
+      ...records: SendRecord[]
+    ): Parts {
+      const built = parts(target({ status: 'running', turn: 5 }), frames, {}, undefined, proof, stops);
       for (const record of records) built.ledger.records.set(record.sendId, record);
       return built;
     }
@@ -2673,14 +2695,15 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       // Open again, so only the user record this Enter writes can settle it; the rewound one stays claimed.
       should(built.ledger.records.get('send-0')).match({
         fate: 'accepted',
-        submitNudges: 1,
+        retractionRepairs: 1,
         attemptAt: NOW,
+        evidenceNotBefore: NOW,
         evidence: { key: 'aeeeefa4-973d-452a-aff6-c7cde97456e8' },
       });
       should(built.ledger.records.get('send-0')?.fateAt).be.undefined();
       should(built.repository.journal_.at(0)).match({
         event: 'control.send_resubmitted',
-        data: { by: 'warden', reason: 'pointer taken back into the composer by the harness' },
+        data: { by: 'warden', reason: 'taken back into the composer by the harness' },
       });
       should(built.repository.transitions).be.empty();
       should(built.tracked).eql([ID]);
@@ -2692,24 +2715,52 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), delivered());
 
       should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
-      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
     });
 
     it('presses nothing past the limit, so a harness that keeps taking it back is escalated', async () => {
       const built = taken(
         [pane({ draft: POINTER })],
         new FakeRetraction(true),
-        delivered({ submitNudges: STRANDED_ENTER_LIMIT + 1 }),
+        delivered({ retractionRepairs: RETRACTION_REPAIR_LIMIT }),
       );
 
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
       should(built.terminal.calls).not.containEql('submitComposer');
     });
 
-    it('repairs a send ONCE: taken back again, it is flagged and escalated but never pressed (review round 3)', async () => {
-      // Repair 1 re-opened it and the tracker settled it on its NEW user record; that one was taken back too.
+    it('counts repairs PER SEND, apart from the Enters its first attempt needed (review of PR 3357)', async () => {
+      // Its Enter was swallowed and nudged past the stranded limit before it was delivered: none of that was a repair.
+      const built = taken(
+        [pane({ draft: POINTER })],
+        new FakeRetraction(true),
+        delivered({ submitNudges: STRANDED_ENTER_LIMIT + 1 }),
+      );
+
+      should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
+      should(built.ledger.records.get('send-0')).match({
+        submitNudges: STRANDED_ENTER_LIMIT + 1,
+        retractionRepairs: 1,
+      });
+    });
+
+    it('repairs a send again when its NEW user record is taken back too (voice: speech wins over each repaired turn)', async () => {
+      // Repair 1 re-opened it and the tracker settled it on its NEW user record; the owner talked over that turn as well.
       const again = delivered({
-        submitNudges: 1,
+        retractionRepairs: 1,
+        evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
+      });
+      const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
+
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+      should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 2 });
+    });
+
+    it('repairs a send a BOUNDED number of times: past the limit it is flagged and escalated but never pressed', async () => {
+      // Every repair re-opened it and the tracker settled it on a NEW user record; the last one was taken back too.
+      const again = delivered({
+        retractionRepairs: RETRACTION_REPAIR_LIMIT,
         evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
       });
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
@@ -2721,7 +2772,7 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
     });
 
     it('reports nothing once a repaired send was answered: a later recall of it is a person’s', async () => {
-      const answered = delivered({ submitNudges: 1 });
+      const answered = delivered({ retractionRepairs: 1 });
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(false), answered);
 
       should(await built.service.retractedDraft(ID)).be.undefined();
@@ -2735,11 +2786,11 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
       should(built.terminal.submitStrict).eql([true]);
       // Open with its old evidence; the box shows the pointer again — a second rewind, or a person's recall.
-      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
 
       should(await built.service.finishOwnDraft(ID)).eql({ kind: 'stuck', sendId: 'send-0', tried: false });
       should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
-      should(await built.service.resubmit(ID, 'send-0')).match({ submitNudges: 1 });
+      should(await built.service.resubmit(ID, 'send-0')).match({ retractionRepairs: 1 });
       const refusal = await built.service.send(request()).catch((error: unknown) => error);
       should(refusal).be.instanceof(SendRefused);
       should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
@@ -2756,12 +2807,12 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
     });
 
     it('keeps the repair count when the tracker retypes a repaired send, so it never earns a second (review round 5)', async () => {
-      const reopened = delivered({ fate: 'accepted', fateAt: undefined, submitNudges: 1 });
+      const reopened = delivered({ fate: 'accepted', fateAt: undefined, retractionRepairs: 1 });
       const built = taken([pane({ promptReady: true })], new FakeRetraction(true), reopened);
 
       await built.service.reattempt(ID, 'send-0', { by: 'daemon' });
 
-      should(built.ledger.records.get('send-0')).match({ attempt: 2, submitNudges: 1 });
+      should(built.ledger.records.get('send-0')).match({ attempt: 2, retractionRepairs: 1 });
       should(built.terminal.typed).have.length(1);
     });
 
@@ -2770,6 +2821,226 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
 
       should(await built.service.resubmit(ID, 'send-0')).match({ fate: 'delivered' });
       should(built.terminal.calls).not.containEql('submitComposer');
+    });
+
+    describe('the stuck voice send (2026-12-13): delivered words the harness rewound into the box', () => {
+      // ~/.ferretry5 ferret mxlfef5n, send 16ad75f1f93f:5: submitted, recorded as a user record (turn 12), then voice mode's
+      // "speech wins" interrupted the turn before any reply and Claude Code put the words back in the prompt. The queue
+      // read them as a person's draft, so the owner's next words and the "voice mode off" marker waited behind them.
+      const WORDS = "(voice) Let's just have a normal conversation. I'm at on three D now.";
+      const spoken = (overrides: Partial<SendRecord> = {}): SendRecord =>
+        delivered({ path: 'direct', message: WORDS, matchText: WORDS, senderKind: 'human', ...overrides });
+
+      it('lets the queue finish them with one strict Enter, re-opening the send, instead of waiting on a "draft"', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.terminal.submitStrict).eql([true]);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+        should(built.repository.journal_.at(0)).match({
+          event: 'control.send_resubmitted',
+          data: { by: 'queue', reason: 'taken back into the composer by the harness' },
+        });
+      });
+
+      it('tells the Warden about them, so they are pressed even with nothing queued behind', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
+      });
+
+      it('leaves them alone when the transcript shows them answered: the person pressed Up to recall them', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(false), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(await built.service.retractedDraft(ID)).be.undefined();
+        should(built.terminal.calls).not.containEql('submitComposer');
+      });
+
+      it('never presses a short word, an edited copy or a send something was typed after', async () => {
+        const later = unconfirmed({
+          sendId: 'send-1',
+          path: 'direct',
+          acceptedAt: at('2026-08-01T12:00:00.000Z'),
+          attemptAt: at('2026-08-01T12:00:00.000Z'),
+          message: '(voice) Monterey B.',
+          matchText: '(voice) Monterey B.',
+          fate: 'delivered',
+        });
+        const cases = [
+          taken([pane({ draft: 'Stop.' })], new FakeRetraction(true), spoken({ message: 'Stop.', matchText: 'Stop.' })),
+          taken([pane({ draft: `${WORDS} And this.` })], new FakeRetraction(true), spoken()),
+          taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken(), later),
+        ];
+
+        for (const built of cases) {
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(built.terminal.calls).not.containEql('submitComposer');
+        }
+      });
+
+      it('never presses a person’s draft that differs from the rewound words only by whitespace (review of PR 3357, 1)', async () => {
+        // The reviewer's repro: our unanswered send was "…123456" and the person's draft is "…123 456". Ignoring whitespace
+        // claimed and submitted it; nothing proves who put that text in the box, so any difference is the person's.
+        const SENT = 'Please compare item 123456';
+        const ours = (): SendRecord => spoken({ message: SENT, matchText: SENT });
+        const built = taken([pane({ draft: 'Please compare item 123 456' })], new FakeRetraction(true), ours());
+
+        should(await built.service.retractedDraft(ID)).be.undefined();
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+        should(await built.service.send(request()).catch((error: unknown) => error)).be.instanceof(SendRefused);
+        should(built.terminal.calls).not.containEql('submitComposer');
+
+        // The SAME words as the TUI wraps them are still ours.
+        const wrapped = taken([pane({ draft: 'Please compare\nitem 123456' })], new FakeRetraction(true), ours());
+        should(await wrapped.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+      });
+
+      it('leaves words a PERSON stopped in the box as their draft: only a speech-wins rewind is repaired (review of PR 3357, 3)', async () => {
+        // Interrupt turn (or Esc via a send-now) rewinds an unanswered prompt exactly as speech wins does.
+        const person = (): InterruptCauseLog => {
+          const log = new InterruptCauseLog();
+          log.stopped(ID, Date.parse('2026-08-01T11:59:30.000Z'), undefined);
+          return log;
+        };
+        const personAfterVoice = speechWon();
+        personAfterVoice.stopped(ID, Date.parse('2026-08-01T11:59:40.000Z'), undefined);
+        const voiceBeforeTyping = speechWon('2026-08-01T11:58:00.000Z');
+        for (const stops of [person(), personAfterVoice, voiceBeforeTyping, new InterruptCauseLog(), undefined]) {
+          const built = takenAfter(stops, [pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+          should(await built.service.retractedDraft(ID)).be.undefined();
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(built.terminal.calls).not.containEql('submitComposer');
+        }
+
+        // A pointer's &B153 rewind needs no stop (a pending permission prompt caused the first), but a person's stop wins.
+        const unstopped = takenAfter(
+          new InterruptCauseLog(),
+          [pane({ draft: POINTER })],
+          new FakeRetraction(true),
+          delivered(),
+        );
+        should(await unstopped.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        const stopped = takenAfter(person(), [pane({ draft: POINTER })], new FakeRetraction(true), delivered());
+        should(await stopped.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(stopped.terminal.calls).not.containEql('submitComposer');
+      });
+
+      it('never presses identical words a person types after the rewind LEFT the box (review of PR 3357, fix 2)', async () => {
+        // The reviewer's repro, through the production parsed-transcript proof: the service saw the rewind, then an empty
+        // composer, then the person's replacement draft reading the same. The newest stop is still speech wins and the
+        // user record is still unanswered, but the rewound words left the prompt: that repair is over for good.
+        const key = spoken().evidence!.key;
+        const proof = (): SendRetractionProof =>
+          new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        // Seen by the Warden's look (it presses nothing), or by the queue's while a person types (it waits).
+        const looks: Array<[SendPaneObservation, (built: Parts) => Promise<unknown>, unknown]> = [
+          [pane({ draft: WORDS }), async built => await built.service.retractedDraft(ID), 'send-0'],
+          [
+            pane({ draft: WORDS, typing: true }),
+            async built => await built.service.finishOwnDraft(ID),
+            { kind: 'stuck', sendId: 'send-0', tried: false },
+          ],
+        ];
+        for (const [first, look, saw] of looks) {
+          const built = taken([first, pane({ promptReady: true }), pane({ draft: WORDS })], proof(), spoken());
+
+          should(await look(built)).eql(saw);
+          should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+
+          // The person's own identical draft: every path leaves it alone.
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(await built.service.retractedDraft(ID)).be.undefined();
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(await built.service.send(request()).catch((error: unknown) => error)).be.instanceof(SendRefused);
+          should(built.terminal.calls).not.containEql('submitComposer');
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+          should(built.ledger.records.get('send-0')?.retractionRepairs).be.undefined();
+        }
+
+        // Without the empty box in between, the same rewind is still repaired.
+        const kept = taken([pane({ draft: WORDS })], proof(), spoken());
+        should(await kept.service.retractedDraft(ID)).equal('send-0');
+        should(await kept.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(kept.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(kept.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
+      it('keeps a real rewind repairable when ONE capture fails: an unread box is unknown, never cleared (review of PR 3357, fix 3)', async () => {
+        // The reviewer's sequence: the rewind is seen, one tmux capture fails (live, idle, no draft, NOT prompt-ready),
+        // then the capture recovers and the same rewound words are still there. Before, the failed look marked the rewind
+        // `cleared` for good and the recovered words read as a person's: the queue and Warden could never repair it.
+        const key = spoken().evidence!.key;
+        const proof = new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        const built = taken([pane({ draft: WORDS }), pane({}), pane({ draft: WORDS })], proof, spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+        // The lost capture: nothing read, so nothing changes.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'seen' });
+        should(built.terminal.calls).not.containEql('submitComposer');
+
+        // The capture recovers: the same rewind is still ours, and the queue repairs it once.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+        should(built.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
+      it('settles each repair on its OWN new user record, over two full repair-and-settle cycles (review of PR 3357, 2)', async () => {
+        // Through the real repair (`reopenedRetraction`) and the tracker's real matcher (`judgeWatchedSends`).
+        const record = (key: string, observedAt: string): ObservedHumanInput => ({
+          harness: 'claude',
+          text: WORDS,
+          proof: 'normal-user-record',
+          observedAt: at(observedAt),
+          proofKey: key,
+          shapeVersion: 1,
+        });
+        const ORIGINAL = record('aeeeefa4-973d-452a-aff6-c7cde97456e8', '2026-08-01T11:59:01.000Z');
+        const SECOND = record('e7d3ded4-47ac-4b92-ac07-c5ebc422f393', '2026-08-01T12:00:00.400Z');
+        const THIRD = record('0c8b2a55-6a1e-4c3f-9a51-5f1f2b7d9e10', '2026-08-01T12:00:00.800Z');
+        const stops = speechWon();
+        const built = takenAfter(stops, [pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+        const settleOn = async (inputs: readonly ObservedHumanInput[]): Promise<string | undefined> => {
+          const open = built.ledger.records.get('send-0');
+          if (open === undefined) throw new Error('the send left the ledger');
+          const claimed = new Set(open.evidence === undefined ? [] : [open.evidence.key]);
+          const delivery = judgeWatchedSends([open], claimed, inputs, 5_000).get('send-0')?.delivered;
+          // As the tracker's `deliver` settles it.
+          if (delivery !== undefined)
+            await built.ledger.settle(ID, 'send-0', { fate: 'delivered', fateAt: NOW, evidence: delivery });
+          return delivery?.key;
+        };
+
+        // Repair 1 (press at NOW, 12:00:00): only a record written after the press settles it.
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({
+          fate: 'accepted',
+          evidenceNotBefore: NOW,
+          retractionRepairs: 1,
+        });
+        should(await settleOn([ORIGINAL])).be.undefined();
+        should(await settleOn([ORIGINAL, SECOND])).equal(SECOND.proofKey);
+
+        // Speech wins over the repaired turn too, and Claude rewinds it again: repair 2.
+        stops.stopped(ID, Date.parse('2026-08-01T12:00:00.600Z'), 'speech-wins');
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 2 });
+        // The ORIGINAL record is unclaimed again (the ledger keeps one key per send), and is never the one it binds to.
+        should(await settleOn([ORIGINAL, SECOND])).be.undefined();
+        should(await settleOn([ORIGINAL, SECOND, THIRD])).equal(THIRD.proofKey);
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(2);
+      });
     });
 
     it('never claims a countless paste chip after the fact: it could be a person’s replacement paste', async () => {

@@ -288,7 +288,7 @@ spoken line is.
 - **Drawn:** the chat shows each line as a **speaker line** (a speaker mark, an accent tint with a soft outline, italic words) and never the tag
   (`app/hypermedia/voice-line.tsx`). A line is plain text, never Markdown or HTML.
 - **At the bottom, and read as it is said:** all of a message's spoken lines are drawn BELOW its prose, in the order they were said
-  (`voice-pieces.tsx`; owner decision 2026-12-12). While the voice reads one, the words not said yet are drawn at 70% strength and the
+  (`voice-pieces.tsx`; owner decision 2026-12-12). While the voice reads one, the words not said yet are drawn at 40% strength (owner 2026-12-13: 0.7 was too high) and the
   words said at full strength, so a reader sees where the voice is (`voice-line.tsx`). The text is never rewritten: the said words are a
   CSS Custom Highlight over the same text node (`read-highlight.ts`; Chrome 105+, Safari 17.2+; where the browser has none the line stays
   plain). It is colour only, so reduced motion changes nothing. The reading controller feeds one store (`app/lib/voice-chat/reading-mark.ts`)

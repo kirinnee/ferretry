@@ -2,6 +2,7 @@ import { err, ok } from '@ferretry/std';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import {
+  type InterruptCause,
   type MailboxApi,
   type MailboxCaller,
   parseSessionId,
@@ -15,7 +16,7 @@ import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
-import { actRefusal, buildSendHalf, refusalCode, sendActRefusal, type UnwiredSend } from './send-half.ts';
+import { actRefusal, type buildSendHalf, refusalCode, sendActRefusal, type UnwiredSend } from './send-half.ts';
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
@@ -91,7 +92,7 @@ export function sendApi({
             `abandoning structured question ${request.toolUseId} is not served: a plain stop cannot tell the question you named from one that appeared afterwards`,
             'question_abandon_unsupported',
           );
-        await interruptFerret(ferret);
+        await interruptFerret(ferret, request.cause);
         return ok(undefined);
       } catch (error) {
         return err({ code: refusalCode(error), message: error instanceof Error ? error.message : String(error) });
@@ -179,7 +180,7 @@ export function sendRoutes(
           message: messageWithAttachments(await prepared(id, request.message), delivered),
         });
       },
-      interrupt: async (id: string) => await interruptFerret(id),
+      interrupt: async (id: string, cause?: InterruptCause) => await interruptFerret(id, cause),
       sends: records,
       // The same look a read takes first (a send the pane has settled), then a page cut from the index and the log's end.
       sendsPage: async (id, query) => {

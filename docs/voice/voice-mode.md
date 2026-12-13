@@ -442,6 +442,23 @@ pause plus the countdown plus STT and clean-up, an estimated 3.4–5.5 s at the 
 - **Café/TV** — see above.
 - **No screen yet.** The Live bar, the countdown and the loop that uses these events come in later slices.
 
+## One reply, no opener (owner 2026-12-13)
+
+The owner's words: "dont make it immediately reply \"ok\", that's kinda annoying". Two things went:
+
+- **The app's spoken "Okay."** (the 1.5 s fallback of decision D2: `ack.ts`, `ack-listener.tsx`) is deleted. After a send nothing is said by the app.
+- **The ferret's opener.** `instructions/voice.md` no longer says "your very first output must be a short line". It says: never open with an
+  acknowledgement like "OK" or "Sure", reply once with something real in one `<voice>` block (up to 6 sentences), ask one short question if
+  the request is unclear, and only for work over 30 seconds add at most one short progress line. "I've put it in our chat" stays for
+  anything visual.
+- **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). Off:
+  while the ferret is `working` its lines are held, a line the ferret used a tool after is progress and is never said, and what is still held
+  when the turn ends (the reply) is said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`).
+  The cost of off is that the reply starts when the turn ends, not when its line closes.
+
+The gate table below is the **earlier** wording ("first output must be …"), kept as the record of that measurement. **The new wording is
+not measured** on a real ferret yet: a gap, to run with the next gate.
+
 ## The agent gate: do ferrets speak `<voice>` lines?
 
 Voice mode only works if the agent answers in `<voice>` lines ([the tag](reply-voice.md#voice-lines-the-words-a-reply-marks-as-spoken) is the

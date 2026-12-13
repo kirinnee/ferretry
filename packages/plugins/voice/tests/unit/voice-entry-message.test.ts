@@ -11,9 +11,10 @@ describe('the voice-mode entry message', () => {
     expect(readVoiceMessage(VOICE_ENTRY_MESSAGE)).toEqual({ markers: [{ kind: 'entry' }], words: '' });
   });
 
-  test('says to speak a short reply FIRST, before any tool or long work', () => {
-    expect(VOICE_ENTRY_MESSAGE).toContain('Speak a short reply first, before any tool or long work');
-    expect(VOICE_ENTRY_MESSAGE).toContain('Sure, checking the logs now.');
+  test('asks for no opener anywhere: reply once with something real', () => {
+    expect(VOICE_ENTRY_MESSAGE).toContain('Do not open with an acknowledgement or a line before you start');
+    expect(VOICE_ENTRY_MESSAGE).not.toContain('Speak a short reply first');
+    expect(VOICE_ENTRY_MESSAGE).not.toContain('Sure');
   });
 
   test('says the person is not looking at the screen and only listens', () => {

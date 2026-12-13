@@ -75,6 +75,11 @@ export interface LiveVoiceSettings {
    */
   readonly voiceModeSounds: boolean;
   /**
+   * Voice mode says the ferret's progress lines too (a short word at a real step while it works). OFF by default (owner
+   * 2026-12-13: "dont make it immediately reply ok"): the ferret replies once, in one block, when its turn is done.
+   */
+  readonly speakProgress: boolean;
+  /**
    * Voice mode reads its replies in THIS device's own voice (the phone's default, nothing to download) and never in the machine's
    * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
    */
@@ -92,6 +97,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   maxSeconds: DEFAULT_READING_SECONDS,
   whatToRead: 'last',
   voiceModeSounds: true,
+  speakProgress: false,
   replyOnPhone: false,
   pauseStyle: 'quick',
 });
@@ -115,6 +121,7 @@ const fieldsSchema = z.object({
     .catch(DEFAULT_LIVE_VOICE_SETTINGS.maxSeconds),
   whatToRead: z.enum(['last', 'every']).catch(DEFAULT_LIVE_VOICE_SETTINGS.whatToRead),
   voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
+  speakProgress: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakProgress),
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
 });

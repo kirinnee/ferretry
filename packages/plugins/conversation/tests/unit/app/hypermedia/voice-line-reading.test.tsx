@@ -4,6 +4,8 @@
  * with the browser's highlight registry faked (happy-dom has none).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
@@ -142,5 +144,22 @@ describe('where the spoken lines sit in a reply', () => {
     const text = container.textContent ?? '';
     expect(text.indexOf('Notes at the end.')).toBeLessThan(text.indexOf('On it.'));
     await unmount();
+  });
+});
+
+describe('the strength of the words not said yet', () => {
+  /** The stylesheet read as text: happy-dom resolves no `color-mix`, so the number itself is what is pinned. */
+  const css = readFileSync(join(import.meta.dir, '../../../../app/hypermedia/hypermedia.css'), 'utf8');
+  const rule = /\.fy-voice-line__words\[data-fy-reading='on'\]\s*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
+
+  it('start at 40% (owner 2026-12-13: 0.7 was too high), not 70%', () => {
+    expect(rule).toContain('color-mix(in srgb, var(--fy-voice-ink) 40%, transparent)');
+    expect(rule).not.toContain('70%');
+  });
+
+  it('become full strength as they are read: the said words take the full ink through the highlight', () => {
+    const highlight = /::highlight\(fy-voice-read\)\s*\{([^}]*)\}/u.exec(css)?.[1] ?? '';
+    expect(highlight).toContain('color: var(--fy-voice-ink)');
+    expect(rule).toContain('--fy-voice-ink: var(--fg, CanvasText)');
   });
 });

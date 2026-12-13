@@ -72,6 +72,35 @@ describe('ComposerActs', () => {
       should(actual.blockingPrompt).not.be.undefined();
     });
 
+    it('should read a failed capture as NOT a ready prompt, so it never passes for an empty box (review of PR 3357, fix 3)', async () => {
+      // Arrange: the stored draft is still in the pane, but tmux fails the screen capture once.
+      const server = new FakeTmuxServer();
+      server.composer = 'the words the harness rewound';
+      let failing = true;
+      const port = {
+        execute: async (argv: readonly string[], stdin?: string) =>
+          failing && argv[0] === 'capture-pane'
+            ? { code: 1, stdout: '', stderr: 'capture failed' }
+            : await server.execute(argv, stdin),
+      };
+      const flaky = new ComposerActs(new TmuxController(port), SESSION, async ms => server.advance(ms), KEYS);
+
+      // Act
+      const lost = await flaky.observe();
+      failing = false;
+      const recovered = await flaky.observe();
+
+      // Assert: the failed look reads no draft AND no ready prompt — unknown, not "cleared".
+      should(lost.alive).equal(true);
+      should(lost.activeWork).equal(false);
+      should(lost.draft).be.undefined();
+      should(lost.promptReady).equal(false);
+      should(recovered.draft).not.be.undefined();
+      // A real empty box, by contrast, is positively read as a ready prompt.
+      server.composer = '';
+      should((await flaky.observe()).promptReady).equal(true);
+    });
+
     it('should report a draft a person left in the composer', async () => {
       // Arrange
       const server = new FakeTmuxServer();
@@ -311,6 +340,18 @@ describe('ComposerActs', () => {
 
       // Assert
       should(actual).equal('submitted');
+    });
+
+    it('should press nothing strictly for a draft that differs from the payload only by whitespace (review of PR 3357)', async () => {
+      // Arrange: our rewound "123456" was edited by a person into "123 456"; ignoring whitespace pressed it.
+      const server = new FakeTmuxServer();
+      server.composer = 'Please compare item 123 456';
+
+      // Act
+      const actual = await acts(server).submitComposer('Please compare item 123456', true);
+
+      // Assert
+      should(actual).equal('absent');
     });
 
     it('should report holding when the harness never reads the Enter', async () => {

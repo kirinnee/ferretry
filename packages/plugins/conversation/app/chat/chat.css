@@ -696,7 +696,7 @@ button.fy-receipt {
 .fy-composer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   position: relative;
 }
@@ -752,15 +752,17 @@ button.fy-receipt {
   border-radius: var(--radius-input, 12px);
   box-shadow: var(--rule-inset, none);
   display: flex;
-  gap: 4px;
+  gap: 2px;
   outline: var(--outline-always, none);
   outline-offset: calc(-1 * var(--stroke-control, 1px));
   /* THE INSET IS THE THEME'S: a control's own horizontal padding plus the stroke it is drawn with, so the
      +, the mic and send keep the same breathing room from the frame in every family. A thick Neo or
      Contrast border (and a heavy outline) would otherwise swallow the old flat 4px and leave the
-     controls hugging it. Vertical follows the theme's small gap on the same stroke. */
-  --composer-inset-x: calc(var(--pad-control-x, 10px) + var(--stroke-control, 1px));
-  --composer-inset-y: calc(var(--gap-sm, 6px) + var(--stroke-control, 1px));
+     controls hugging it. PACKED (owner 2026-12-13: "composer need to be more concise and packed properly"): the inset is the
+     theme's SMALLEST gap on that stroke, both ways, since the 44px touch target is itself the breathing room around a 16px
+     icon; the controls sit 2px apart and the box is only as tall as its tallest control plus the frame. */
+  --composer-inset-x: calc(var(--gap-xs, 4px) + var(--stroke-control, 1px));
+  --composer-inset-y: calc(2px + var(--stroke-control, 1px));
   padding: var(--composer-inset-y) var(--composer-inset-x);
 }
 .fy-composer-row:focus-within {
@@ -1457,13 +1459,13 @@ button.fy-receipt {
      - its text is the phone body size, 17px, never below the 16px iOS focus-zoom floor. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   align-items: stretch;
-  gap: var(--flow-1, 4px);
+  gap: 2px;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   justify-content: flex-end;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock[data-composer-dock='start'] {
@@ -1490,27 +1492,26 @@ button.fy-receipt {
   height: 36px;
   width: 36px;
 }
-/* A BUSY ROW ON A SMALL PHONE GIVES THE FIELD ITS ROOM BACK. While a turn runs the row holds attach, the mic, Voice mode,
-   Interrupt & send and Send: five 44px targets that leave a 390px phone's field 120px wide, and "Message this ferret" (156px)
-   is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each control steps
-   down to 36px — still above the 24px WCAG 2.2 target floor — which hands the field 40px back. Idle keeps the 44px targets,
-   and so does a roomy row. The dictation panel's own buttons are not row controls and keep their sizes. */
+/* A BUSY ROW ON A SMALL PHONE STACKS ITS SIDES, NEVER SHRINKS A CONTROL. While a turn runs the row holds attach, the mic, Voice
+   mode, Interrupt & send and Send: five 44px targets that leave a 390px phone's field 130px wide, and "Message this ferret"
+   (156px) is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each side is a
+   column instead (attach over the mic, Talk over Interrupt over Send), exactly the default stacked layout: every control keeps
+   its full 44 x 44 box and nothing overlaps, and the field gets its room back. Idle keeps one row, and so does a roomy row. The
+   dictation panel's own buttons are not row controls and keep their sizes. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
 }
 @container fy-composer-row (max-width: 420px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt])
-    .fy-composer-row
-    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *),
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt]):not(
+      .fy-dls__composer
+    )
+    .fy-composer-dock,
   .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]:has(
       [data-composer-interrupt]
-    )
-    .fy-composer-row
-    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *) {
-    height: 36px;
-    min-height: 36px;
-    min-width: 36px;
-    width: 36px;
+    ):not(.fy-dls__composer)
+    .fy-composer-dock {
+    align-items: center;
+    flex-direction: column;
   }
 }
 /* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
@@ -2079,9 +2080,17 @@ button.fy-receipt {
 .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
   flex: 0 1 auto;
 }
+/* The chip's own hit area (a 24px chip reaches 44px) must be ON SCREEN. It grows sideways, 4px UP (the gap between the row and the line:
+   the row's own 44px controls end above it, so none of their pixels are taken) and 17px DOWN (a pixel over, for rounding). A pad that hung below the window
+   is not tappable (measured: 32px of usable height when the form sat 8px from the bottom), so the form keeps 10px of its own
+   room under the line; with the 8px the chat input pays that is 18px >= 17px, at 390 and at a touch 1280, and more where a
+   safe-area inset adds to it. The room is the form's margin, not padding on the line, so the composer's own height is unchanged. */
+.fy-composer {
+  margin-bottom: 10px;
+}
 .fy-composer-actions .fy-runtime-chip.kt-btn::after {
   content: '';
-  inset: -10px -4px;
+  inset: -4px -4px -17px;
   position: absolute;
 }
 .fy-composer-actions .fy-runtime-chip.kt-btn:hover {

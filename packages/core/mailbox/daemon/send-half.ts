@@ -1,5 +1,12 @@
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
-import { type AttachmentSource, EntriesRetractionProof, harnessEntries, statusOf } from '../contract/index.ts';
+import {
+  type AttachmentSource,
+  EntriesRetractionProof,
+  harnessEntries,
+  type InterruptCause,
+  InterruptCauseLog,
+  statusOf,
+} from '../contract/index.ts';
 import {
   AGENT_ORIGIN,
   type FerretsApi,
@@ -25,7 +32,7 @@ import { ClockSendScheduler } from './adapters/index.ts';
 import { type QueuedSend, SendPathDeliveryView, SendPathQueueTransport } from './adapters/send-path-delivery.ts';
 import { defaultQueueDeliverySettings, QueueDeliverer, Senders } from './lib/queue/index.ts';
 import { maskedRecords, recordMaskedAs } from './lib/masked-ledger.ts';
-import { type LedgerPath as SendPath } from '../contract/index.ts';
+import type { LedgerPath as SendPath } from '../contract/index.ts';
 import {
   defaultSendTrackerSettings,
   defaultSessionSendSettings,
@@ -259,6 +266,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ...(question === undefined ? {} : { pendingQuestion: { toolUseId: question.toolUseId } }),
     };
   };
+  /**
+   * Every stop this half presses, with who asked for it (review of PR 3357): the send path finishes a delivered message
+   * the harness rewound only when the stop that rewound it was voice mode's speech wins (`InterruptCauseLog`).
+   */
+  const stops = new InterruptCauseLog();
   /**
    * TODAY'S INTERRUPT (`SessionInterrupt`, the session layer's `interruptLocked`) over Ferrets' harness stop. The
    * session's own refusals come first — an unconfirmed shutdown, a pending structured question (`question.json`), a
@@ -502,16 +514,27 @@ export function buildSendHalf(deps: SendHalfDeps) {
       clock,
       tracking: tracker,
       retraction: new EntriesRetractionProof(harnessEntries(ferrets)),
+      interruptCauses: stops,
     },
     defaultSessionSendSettings,
   );
   /**
    * Stops the ferret's turn and answers its view, with the status the stop really left (`interrupted`, or
    * `awaiting_user` for an interactive pane handed back to its person). A closed gate answers before anything is read.
+   * `cause` is the caller's word for why (only voice mode's `speech-wins`), recorded at the instant before the key. While
+   * the stop is under way it counts as a person's, the side that presses nothing; a stop that was refused rewound
+   * nothing, so the stop recorded before it stands again.
    */
-  const interruptFerret = async (ferret: string): Promise<SessionView> => {
+  const interruptFerret = async (ferret: string, cause?: InterruptCause): Promise<SessionView> => {
     if (!gate.interrupt) return pending(INTERRUPT_UNAVAILABLE);
-    const after = await interrupts.interrupt(parseSessionId(ferret)).catch(sendRefusal);
+    const id = parseSessionId(ferret);
+    const at = Date.parse(clock.now());
+    const before = stops.stopped(id, at, undefined);
+    const after = await interrupts.interrupt(id).catch((error: unknown) => {
+      stops.restore(id, before);
+      return sendRefusal(error);
+    });
+    stops.stopped(id, at, cause);
     return { id: after.id, status: after.status, turn: after.turn, health: 'idle' };
   };
   /**
@@ -672,6 +695,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // Pending, as the route and the port answer a launch still in flight (503 `session_launching`).
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
     if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
+    // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
+    stops.stopped(ferret, Date.parse(clock.now()), undefined);
     await bound.stopActive();
   };
   /**

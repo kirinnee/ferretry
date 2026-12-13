@@ -1,3 +1,4 @@
+import { sameTypedText } from '@ferretry/std';
 import type {
   RunnerComposerCleared,
   RunnerComposerSubmitted,
@@ -47,16 +48,13 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
     return false;
   if (composer === undefined || composer.placeholder === true) return false;
   const input = composerInput(composer);
-  if (strict) return sameDrawnText(input, text);
+  // &B153's strict press: the whole of `text` exactly as typed, however the TUI wrapped it — nothing clipped, added or
+  // edited, whitespace included (`sameTypedText`; review of PR 3357: "123 456" in the box is not our "123456").
+  if (strict) return sameTypedText(input, text);
   return showsPayload(input, text) || (composerTransport(text) === 'paste' && lonePasteOf(input, text));
 }
 
 const squeeze = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
-
-/** The whole of `text`, however the TUI wrapped it, and nothing clipped or added (&B153's strict press). */
-function sameDrawnText(shown: string, text: string): boolean {
-  return squeeze(shown) !== '' && squeeze(shown) === squeeze(text);
-}
 
 /** True while what the composer holds is the start of the payload: what erasing from its end leaves. */
 function erasing(shown: string, text: string): boolean {

@@ -12,16 +12,16 @@ const sentenceOf = (cause: unknown): string =>
 
 export function interruptTurnFor(client: PluginClient): ConversationInterruptTurn {
   return {
-    interruptTurn: async ferretId => {
+    interruptTurn: async (ferretId, cause) => {
       try {
         await client.call('POST /v1/ferrets/:ferretId/interrupt', {
           params: { ferretId },
-          body: {},
+          body: cause === undefined ? {} : { cause },
           headers: { 'x-fy-request-id': crypto.randomUUID() },
         });
         return { interrupted: true };
-      } catch (cause) {
-        return { refused: sentenceOf(cause) };
+      } catch (error) {
+        return { refused: sentenceOf(error) };
       }
     },
   };
