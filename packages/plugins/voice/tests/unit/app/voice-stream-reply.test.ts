@@ -17,6 +17,7 @@ import {
   type MicSource,
   type MicUnit,
   openVoiceStream,
+  type LineWordsEvent,
   type ReplyPlayer,
   type SpeechLineEvent,
 } from '../../../app/lib/stream/voice-stream.ts';
@@ -61,6 +62,7 @@ function rig(options: { reply?: boolean } = {}) {
   const events = {
     replies: [] as string[],
     lines: [] as SpeechLineEvent[],
+    words: [] as LineWordsEvent[],
     ended: [] as { code: number | undefined }[],
     protocolErrors: 0,
   };
@@ -77,6 +79,7 @@ function rig(options: { reply?: boolean } = {}) {
       onMicFailed: () => undefined,
       onReply: state => void events.replies.push(state),
       onSpeech: line => void events.lines.push(line),
+      onLineWords: words => void events.words.push(words),
     },
     { player, now: () => clock },
   );
@@ -210,6 +213,16 @@ describe('the browser end of the reply voice', () => {
       { id: 0, event: 'started', firstSoundMs: 1_800 },
       { id: 0, event: 'finished' },
     ]);
+  });
+
+  test('the estimated word starts of a piece are handed on with where the piece sits in the line, and a caption with none is not', () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    r.listeners().onFrame?.(
+      unit({ reply: 'ready', line: { id: 0, offset: 0, total: 13, text: 'Fix the build', wordsMs: [0, 257, 514] } }),
+    );
+    r.listeners().onFrame?.(unit({ reply: 'ready', line: { id: 0, offset: 14, total: 30, text: 'and run' } }));
+    expect(r.events.words).toEqual([{ id: 0, offset: 0, text: 'Fix the build', wordsMs: [0, 257, 514] }]);
   });
 
   test('a line the machine could not speak is reported failed with its code, even when no sound came', () => {

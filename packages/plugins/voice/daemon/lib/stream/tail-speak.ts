@@ -35,7 +35,7 @@ export interface TailSpeakHost {
   readonly clock: Pick<Clock, 'after'>;
   readonly streamId: string;
   /** The stream's reply voice: lines go to it, and a line it has not begun to send can be taken back. */
-  readonly out: Pick<ReplyOut, 'say' | 'dropLine' | 'hasStarted'>;
+  readonly out: Pick<ReplyOut, 'say' | 'dropLine' | 'hasStarted' | 'onCut'>;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
 }
 
@@ -57,6 +57,12 @@ const closedLines = (text: string): readonly string[] =>
 export function startTailSpeak(host: TailSpeakHost): () => void {
   const abort = new AbortController();
   let waiting: Waiting[] = [];
+  let following: TailReader | undefined;
+  // The person cut the reply off: the rest of that turn is never said, whatever the ferret goes on to write.
+  const stopCut = host.out.onCut(() => {
+    waiting = [];
+    following?.cut();
+  });
 
   /** A newer line outdates the older ones known to be progress that nobody has begun to hear. */
   const prune = (): void => {
@@ -87,6 +93,7 @@ export function startTailSpeak(host: TailSpeakHost): () => void {
   const follow = async (): Promise<void> => {
     for (;;) {
       const reader = createTailReader(closedLines);
+      following = reader;
       waiting = [];
       let rebuilt = false;
       for await (const event of host.tail.subscribe(host.ferretId as FerretId, 'end', { signal: abort.signal })) {
@@ -112,5 +119,8 @@ export function startTailSpeak(host: TailSpeakHost): () => void {
       reason: error instanceof Error ? error.name : 'unknown',
     });
   });
-  return () => abort.abort();
+  return () => {
+    stopCut();
+    abort.abort();
+  };
 }

@@ -44,7 +44,9 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   The first finished piece reaches the downlink while the next
   piece is still synthesizing; a slow later sentence never holds the first one back. Each piece is turned into sound (24 kHz, resampled to 16 kHz by
   a windowed-sinc filter, `resample.ts`) and queued; the pieces of one line are packed into consecutive slots so no slot but
-  the line's last is part empty. A unit carries one line's sound only. At most 16 lines wait; a 17th is refused for that line
+  the line's last is part empty. A unit carries one line's sound, **except** that a line's last unit, when it ends part way through, carries the START of the
+  next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because the downlink sends one unit per tick and
+  a unit left part empty put up to 160 ms of silence between two lines of one reply (measured with the real player: under 150 ms now). A failure rides alone. At most 16 lines wait; a 17th is refused for that line
   (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
 - **The device voice is the fallback, never both.** A line the machine could not speak (`reply_voice_absent`, `reply_voice_slow`,
   `reply_voice_failed`, `queue_full`) comes back `failed`, and the browser's `createReplySpeaker` reads it with the device's

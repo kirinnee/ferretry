@@ -154,7 +154,8 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
   return view;
 }
 
-const NOTE = (heard: string, unheard: string): string => `[heard up to: ${heard}; not heard: "${unheard}"]`;
+/** The cut note: only the last words heard (the second argument says what was not heard, which the note leaves out). */
+const NOTE = (heard: string, _unheard: string): string => `[cut after: ${heard}]`;
 
 describe('V2: the words a cut falls on (pure)', () => {
   const line = (pieces: string[], made: number[]) => ({ pieces, made });
@@ -188,14 +189,20 @@ describe('V2: the words a cut falls on (pure)', () => {
     expect(splitHeard(lines, { id: 5, samples: 0 })).toEqual({ heard: ['Made', 'here.'], unheard: ['Never', 'made.'] });
   });
 
-  test('the note quotes the last 12 words heard and the first 30 not heard, and says "nothing" when nothing was', () => {
+  test('the note quotes only the last 6 words heard, says "nothing" when nothing was, and never repeats what was not heard', () => {
     const words = (count: number, from = 0): string[] => Array.from({ length: count }, (_, at) => `w${from + at}`);
-    expect(noteText([], ['a', 'b'])).toBe(NOTE('nothing', 'a b'));
-    expect(noteText(['a', 'b'], ['c'])).toBe(NOTE('"a b"', 'c'));
-    expect(noteText(words(12), words(30, 100))).toBe(NOTE(`"${words(12).join(' ')}"`, words(30, 100).join(' ')));
-    expect(noteText(words(13), words(31, 100))).toBe(
-      NOTE(`"… ${words(13).slice(1).join(' ')}"`, `${words(30, 100).join(' ')} …`).replace('…"]', '…"]'),
-    );
+    expect(noteText([])).toBe('[cut after: nothing]');
+    expect(noteText(['a', 'b'])).toBe('[cut after: "a b"]');
+    expect(noteText(words(6))).toBe(`[cut after: "${words(6).join(' ')}"]`);
+    expect(noteText(words(7))).toBe(`[cut after: "…${words(7).slice(1).join(' ')}"]`);
+  });
+
+  test('a typical cut: the note is a fraction of its old size (round 10)', () => {
+    const heard = 'Sure, checking the logs now. I found two files that use the old name, and then'.split(' ');
+    const before = `[heard up to: "… ${heard.slice(-12).join(' ')}"; not heard: "I ran the whole suite and it passed after the rename, so the fix is in place and nothing else changed in the build output."]`;
+    const after = noteText(heard);
+    expect(after).toBe('[cut after: "…use the old name, and then"]');
+    expect(after.length).toBeLessThan(before.length / 3);
   });
 
   test('a barge-in at any piece boundary never splits a long token between heard and not heard', () => {
@@ -215,7 +222,7 @@ describe('V2: the words a cut falls on (pure)', () => {
   });
 
   test('a quote mark in the words cannot break the note’s own quotes', () => {
-    expect(noteText(['say', '"hi"'], ['"bye"'])).toBe(NOTE(`"say 'hi'"`, "'bye'"));
+    expect(noteText(['say', '"hi"'])).toBe(NOTE(`"say 'hi'"`, ''));
   });
 
   test('fully heard: no note; a second cut before the ferret was told adds what was not heard and keeps the newer place', () => {
@@ -387,7 +394,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(600);
     r.hush({ id: 0, samples: 7 * SAMPLES_PER_CHAR });
     await r.say();
-    expect(r.logged.join('\n')).not.toMatch(/secret|plans|follow|heard up to/iu);
+    expect(r.logged.join('\n')).not.toMatch(/secret|plans|follow|cut after/iu);
   });
 
   test('the wire: a bare hush still parses, and a position is carried in the same fixed-size frame', () => {
@@ -415,7 +422,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
       hold.resolve();
     }
     await r.talk(300);
-    expect(r.sent.filter(each => each.message.startsWith('[heard up to:'))).toHaveLength(1);
+    expect(r.sent.filter(each => each.message.startsWith('[cut after:'))).toHaveLength(1);
     // The note went once, alone; the utterance is plain (it was sent while the note was held, so it lands first).
     expect(r.sent.map(each => each.message)).toEqual([
       '(voice) please check the build',

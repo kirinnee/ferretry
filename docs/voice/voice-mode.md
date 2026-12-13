@@ -1,6 +1,6 @@
 # Voice: voice mode
 
-> Part of the voice docs: [index](../voice.md). Hands-free chat with one ferret: the Talk controls, the phone fallback, barge-in, first-run setup, pause detection, and the agent gate. The machine's engine is [host.md](host.md); the stream is [stream.md](stream.md); what is spoken back is [reply-voice.md](reply-voice.md).
+> Part of the voice docs: [index](../voice.md). Hands-free chat with one ferret: the Talk controls, machine-only listening, barge-in, first-run setup, pause detection, and the agent gate. The machine's engine is [host.md](host.md); the stream is [stream.md](stream.md); what is spoken back is [reply-voice.md](reply-voice.md).
 
 ### Voice works inline: the Talk controls (there is no overlay)
 
@@ -9,30 +9,30 @@ Hands-free chat with the ferret whose page you are on. **Voice mode** is a butto
 
 **There is no overlay, no panel and no "tap to wake" screen** (owner, 2026-12-12: "just remove the overlay, the chatting thing looks good without the overlay"). Voice works **in the ordinary chat**: what the machine hears arrives as the person's own message (the machine sends it after the pause), and the reply is read aloud from the transcript. The composer is **never hidden or replaced**: the same box, the same draft. The only thing voice mode draws is in the composer's row, where the Talk icon was (owner, same day: "a waveform that reacts to the user's voice would let them know their voice is being recorded"; "a button that can either mute the LLM speaking, or mute the mic"). While it is on, the one icon becomes four small controls, and **no word about listening or speaking is drawn** (the one sentence for a screen reader is clipped out of sight):
 
-1. **A live waveform** (`app/components/talk-waveform.tsx`, `aria-hidden`) that moves with the loudness of the sound this device is picking up, so the person _sees_ they are being recorded. The level is measured from the very samples that leave (`lib/voice-mode/mic-level.ts`: the runner calls `setLevel` on the store for each microphone unit; the phone's own engine reads its analyser), with the noise gate the dictation meter uses, so silence is flat and nothing moves it but the microphone. **Reduced motion** swaps the moving bars for one level bar (`paintInputLevel`'s own rule). On the phone's browser engine, which owns its microphone, there is no level to measure: the bars move only while words are arriving.
+1. **A live waveform** (`app/components/talk-waveform.tsx`, `aria-hidden`) that moves with the loudness of the sound this device is picking up, so the person _sees_ they are being recorded. The level is measured from the very samples that leave (`lib/voice-mode/mic-level.ts`: the runner calls `setLevel` on the store for each microphone unit), with the noise gate the dictation meter uses, so silence is flat and nothing moves it but the microphone. **Reduced motion** swaps the moving bars for one level bar (`paintInputLevel`'s own rule).
 2. **Mute microphone** (toggle, `aria-pressed`, name "Mute microphone"). The stream stays open and every unit that leaves is **silence: zero samples, never the room** (the microphone makes the silence where it captures; see [The stream](stream.md)); the waveform goes flat. The stream keeps its constant shape, so the track stays open and unmuting is instant. On = a different icon (the mic with a bar), a filled warn ring and `aria-pressed="true"`: never colour alone.
 3. **Mute reply voice** (toggle, `aria-pressed`, name "Mute reply voice"). The reply **text still arrives** in the chat and **nothing is spoken**, by the machine's voice or the device's: `ReadAloudController.setSilent` finishes a reading at once with no sound (so nothing reads it later), turning it on stops one under way with no word to the ferret, and the live-lines sink refuses a line at the door so nothing is sent to the machine's voice. The microphone is untouched. On = a speaker with an X, the same ring.
 4. **Stop** (name "Stop voice mode"). Ends the listening **and** the speaking: tells the machine, closes the stream, stops the microphone, stops a reading.
 
-Both toggles belong to the person and live in the voice-mode store with the session (`muted`, `replyMuted`), so a handoff between engines keeps them, the lock screen's Pause/Play are the microphone toggle, and a new voice mode starts with both off. Each control is the composer's own button size (44 px under a finger, 36 px for a mouse, like every other control in its row). On the **drawer-width (phone) composer** the four would leave the field about 40 px, so they take their own line inside the same box, under the field (`voice-mode.css`).
+Both toggles belong to the person and live in the voice-mode store with the session (`muted`, `replyMuted`), so a stream reopened under the same session keeps them, the lock screen's Pause/Play are the microphone toggle, and a new voice mode starts with both off. Each control is the composer's own button size (44 px under a finger, 36 px for a mouse, like every other control in its row). On the **drawer-width (phone) composer** the four would leave the field about 40 px, so they take their own line inside the same box, under the field (`voice-mode.css`).
 
 Voice's own code is `app/components/voice-mode-button.tsx` (the controls), `talk-waveform.tsx`, the runner `voice-mode-panel.tsx` (the file keeps its name; it is not a panel: it renders nothing of its own beyond the notices below), and `app/lib/voice-mode/voice-mode-store.ts`. The runner is mounted through Conversation's **`conversation.composer`** slot (it draws the chat's composer exactly as it was, plus the notices; the chat offers the slot only on a ferret's own page, never under an agenda item's reply box). It tells the store what it is doing (`setStatus`: the state, whose voice is heard, one sentence) and the Talk controls show it: the sentence is the Stop button's tooltip and a short word in its screen-reader live region.
 
-What is still drawn beside the composer, and only when it is needed: **a notice** when voice mode could not start or stopped by itself (with its buttons), **a one-line banner** while the loop is on the phone's own engine (why, and where the browser's speech sends the audio: a privacy disclosure, never dropped), **a Resume notice** while the microphone is paused and only a tap brings it back, and **the words the machine kept** ("Not sent: “…” · Send · Drop"). None of these is a status bar: they are absent in the normal course of a chat.
+What is still drawn beside the composer, and only when it is needed: **a notice** when voice mode could not start or stopped by itself (with its buttons), **a Resume notice** while the microphone is paused and only a tap brings it back, and **the words the machine kept** ("Not sent: “…” · Send · Drop"). None of these is a status bar: they are absent in the normal course of a chat.
 
-- **Pressing it** first reads `GET /v1/voice/engine`. Speech not installed or still installing leaves the composer where it
-  is and says why in one sentence above it, with ONE button: "Install speech (<size>) on <machine>" (`app/components/speech-install-offer.tsx`;
-  the same `POST /v1/voice/engine/install` Settings uses, then the machine's progress, then "Speech is ready … Press Talk to start"). It never
-  installs by itself: that download is the person's press, with its size shown. A machine that cannot be reached starts voice mode on the
-  phone's own engine instead ([Phone fallback](#phone-fallback-the-phones-own-engine)).
+- **Pressing it** is `app/components/begin-talk.ts`, the same function the notice's **Retry** runs. It reads `GET /v1/voice/engine`:
+  speech **ready** → voice mode starts; **not installed** → **Talk starts the install** (`POST /v1/voice/engine/install`, owner decision
+  D2, 2026-12-12) and the notice above the composer (`app/components/speech-install-offer.tsx`) shows the size (about 700 MB) and the machine's
+  progress, then **starts voice mode by itself** the moment speech is ready; an install that **failed** says why and offers Try again; the
+  machine **cannot be reached** → one sentence ("<machine> cannot be reached. Voice mode listens on your machine only, so nothing was
+  started.") with **Retry**. In every case the composer stays where it is, and nothing is started on this phone.
 - **The composer is never hidden or dropped.** The runner draws the chat's composer in the same place, shown, so the draft,
   caret and attachments are exactly as the person left them. Nothing is sent from the draft.
 - **One `chat` stream** (`purpose: 'chat'`, this ferret) opens as soon as voice mode is on, and every stream rule above holds:
   the **machine** sends each utterance once, right after the pause (owner decision O1), as the person's own `(voice) `
   message; a device that stops answering sends nothing; muted time is zero samples; the chat needs `voice.use` AND
   `fleet.use`. The runner only reports what the machine reports, as one sentence (the Stop button's tooltip): **Loading speech on <machine>…**, **Listening**, **Hearing
-  you…**, **Muted**, and **Working…** while the ferret's turn runs. The live words are not drawn: what was heard is the person's
-  message in the chat once the machine sends it. A turn that ended badly adds its sentence ("The machine could not turn that into words. Try again."). The ferret's turn is the chat's own live reading, handed to the slot, so an unread or cached turn is
+  you…**, **Muted**, and **Working…** while the ferret's turn runs. The live words are drawn as a **grey draft bubble** at the bottom of the chat, just above the composer (round 11, S1; `app/components/live-draft.tsx`, state in `app/lib/voice-mode/draft.ts`): "…" when the machine hears speech, each revision of the words REPLACING the last, the final text at the pause, and gone the moment the chat has the real message (the row whose send id is `<streamId>:<turn>`). It is screen-only: the ferret only ever gets the final text. A turn that is dropped, failed or cancelled, or Mute, leaves no bubble. Reduced motion: no fade. A turn that ended badly adds its sentence ("The machine could not turn that into words. Try again."). The ferret's turn is the chat's own live reading, handed to the slot, so an unread or cached turn is
   never claimed as working.
 - **Replies are spoken, by the machine's voice when it has one.** Voice mode turns **Auto-read** on for that ferret whatever the
   device's switch says (the switch itself is untouched); a `<voice>` reply is what it reads (unit 1). While voice mode is on, the
@@ -47,7 +47,7 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
   from the microphone, and the machine would send the reply back as the person's own words. The Talk button's sentence says which is on.
 - **It ends, and says why.** **Stop** tells the machine, closes the stream, stops the microphone and the reply voice. A refused permission (the machine's own sentence, or one for its close code: 4401 voice, 4403 fleet), a
   refused microphone, or a browser that cannot open a stream also give the composer back and leave one sentence above it until
-  dismissed. A machine that fails for any other reason does not end it: the loop moves to the phone. Leaving the
+  dismissed. A stream that is lost any other way does not end it: it is reopened (see below). Leaving the
   chat, or a question taking the composer's place, ends it; it never restarts by itself on return.
 - **Measured here (2026-11-24, real Chrome, real engine).** Chrome's fake microphone plays `clip-5s.wav` ("Please fix the
   login redirect and run the tests again", with 1 s of silence before it) into the shipped `browserMic`; the stream
@@ -64,74 +64,36 @@ What is still drawn beside the composer, and only when it is needed: **a notice*
   stream's to decide (unit 4's latency follow-up).
 - **Declared gaps.** A keyboard shortcut and a palette entry for it are not built.
 
-### Phone fallback: the phone's own engine
+### Machine only: no phone engine (r11 S3)
 
-**Built (voice mode unit 8).** Voice mode runs on the machine; the phone's own engine is only ever the fallback (owner
-decision 2026-11-23). The same controls and the same composer carry on, with a one-line banner above the composer
-(`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are four ways in, and
-nothing else starts it:
+**Built (voice round 11, slice S3; owner decision 2026-12-12: "…we dont need phone side transcription at all").** Voice mode listens
+on the machine and nowhere else. The phone's own recognition (the browser's `SpeechRecognition`, the on-device dictation engines) is
+**dictation's** (the mic in the composer, which keeps its own engine choices, decision D1) and **no code path reaches it from voice
+mode** (`tests/unit/app/voice-mode-machine-only.test.ts` reads the source). What the phone keeps in voice mode is its **reply voice**
+(`speechSynthesis`, [reply-voice.md](reply-voice.md#the-phones-own-voice-b5-12)) and the microphone it captures. The phone loop, the
+phone's own send, the "Keep audio on this phone" setting and the one-line phone banner are deleted.
 
-1. **The machine cannot be reached when Voice mode is pressed** (`GET /v1/voice/engine` fails): "Your machine cannot be
-   reached, so voice mode runs on this phone's own speech."
-2. **The machine's stream ends for any reason but a refused permission or a person's End** (the route dies mid-chat, a close
-   with no code, `4408` it stopped hearing the phone, `4429` busy, `4450` too slow, `1011` speech failed, a protocol
-   error). The loop moves to the phone and the banner says why, in the machine's own sentence when it gave one. A refused
-   permission (`4401`, `4403`) is **not** routed round: the owner said this device may not, and the phone would be doing it
-   anyway.
-3. **The person chose "Keep audio on this phone"** (Settings › Voice › Voice mode; `voiceModeOnPhone` in this browser's
-   live-voice settings, off by default). The machine is then not asked at all, and the banner says that is why.
-4. **The machine has no speech installed** (B5-26, owner 2026-12-12: "when users click talk, have a default that works"). Talk
-   never dead-ends and never makes the person download first: it starts on this phone and the banner says the machine has no
-   speech and where to install it (Settings › Voice mode). The person's own dictation engine listens when it can run here
-   (its model installed); otherwise the **browser's own speech** listens, which needs no download (`lib/voice-mode/phone-listener.ts`,
-   `phoneListenerSettings`). Because that engine can send what is said to the browser's vendor, **the phone's line says so on every
-   way in** (`data-voice-mode-browser-note`, under the banner: kept on the phone, a slow link, an unreachable or lost machine, no
-   speech on the machine), never only on this one.
-   The phone speaks replies in its own voice ([reply-voice.md](reply-voice.md#the-phones-own-voice-b5-12)).
-
-**When nothing can listen** (no dictation engine that runs here, no browser speech, and no speech on the machine, or a phone
-told to keep audio but with nothing to listen with) Talk starts nothing. The notice above the composer says so and carries
-**Open voice settings**, which opens that machine's settings at the control that fixes the reason given: no speech on the
-machine → Settings › Voice mode, the **Speech on this machine** row (`#settings-voice-mode-speech`), with the install button
-beside it; machine unreachable or a slow link → Settings › Voice (the dictation engines); the person chose to keep audio on the
-phone → the **Keep audio on this phone** row (`#settings-voice-mode-on-phone`). Each reason is said in its own words (an
-unreachable machine is never called "no speech installed").
-
-What the phone's engine is: the dictation engine the person already chose (Settings › Voice: Parakeet on this device, the
-browser's voice, the others), driven by `useDictation` as a person would drive it, into an empty draft that is never shown
-(`afterDictation: 'insert'`; the transcription log and debug ring are not written: voice mode is not a dictation the person
-asked to keep). The phone watches its own microphone level for the pause (`lib/voice-mode/phone-loop.ts`: speech heard, then
-**1.5 s** of quiet, the machine's own pause, so the rhythm is the same), or, for an engine that lends no microphone tap (the
-browser's voice), the words standing still for as long. Then it stops the take and **sends it itself**, through the ordinary
-`POST /v1/ferrets/:ferretId/send`, as `(voice) <words>` with a send id of its own (`phone-<uuid>:<n>`) in both the body and
-`x-fy-request-id`: a send that fails is tried once more with the **same** id, so a lost answer never sends twice, and one that
-still fails says "Not sent: <the route's sentence>" and keeps listening. Sends go out one at a time, in the order spoken. The
-send needs `fleet.use`, as a typed send does. Replies are read by the device's voice (Voice mode turns Auto-read on), and the
-microphone is off while one is read (the take is stopped, then restarted a moment after: no reply can be heard and sent back as
-the person's words). Mute microphone stops the take too, and Mute reply voice silences the device's reading.
-
-If the engine cannot listen at all (no dictation engine chosen yet, the microphone refused, the engine unavailable), voice mode
-**ends** with the engine's own sentence and the composer comes back: nothing else would ever send.
+| What happens                                                                                 | What voice mode does                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The machine cannot be reached on press                                                       | A notice that says so, with **Retry** (`data-voice-mode-retry`). No browser recognition is started.                                                                                                                                                                                                                                                                                                                                                                |
+| The machine has no speech installed                                                          | **Talk starts the install**, shows its size and progress, and starts listening when it is ready (D2).                                                                                                                                                                                                                                                                                                                                                              |
+| The stream is lost (a close with no code, `1006`, `1011`, `4408`, `4429`, `4450`, a restart) | The **same session** is reopened (`lib/voice-mode/turn-loss.ts`): the Talk button says "Reconnecting…" until the new stream's first snapshot; each try waits 0.5 s, 1 s, 2 s, 4 s, 4 s; a turn that was open when it dropped says so (`RESTART_SENTENCE`). Before each try the machine is asked about its speech: no speech → the install offer, not a loop of refused streams. After **5** tries in a row the notice says it could not reconnect, with **Retry**. |
+| A refused permission (`4401` voice, `4403` fleet) or the machine's own sentence              | Voice mode ends with that sentence. Not reopened: the machine would refuse again.                                                                                                                                                                                                                                                                                                                                                                                  |
+| A slow link (high performance mode, or a link that reads as B)                               | The machine is still asked and its stream is still opened, in the **smallest class (A)**. Never a hand-off.                                                                                                                                                                                                                                                                                                                                                        |
 
 **The stream's class follows the link (V-2).** The runner opens the machine stream in the class the device's link reads as
-(`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here) and
-re-asks on a **fixed 10 s timer**: a worse link takes the stream down a class at the next boundary (the stream is reopened under the
-same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary. The class change itself drains first: the old stream is closed only once the machine has looked at every unit already sent and no line of its voice is playing (bounded like the slow-link handoff; past the bound it is deferred to the next boundary, never forced).
-A backlog (more than 2 s of audio sent and not yet looked at for 5 s, while the machine is idle) steps clean to A and A to the phone,
-with the same wait for a turn in flight as the slow-link handoff. **The way back:** a loop that went to the phone **because of the link** (not
-by choice, not because the machine was lost) returns to the machine after 60 s of a better link, keeping its session and both mutes;
-anything else stays on the phone. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A:
-they have no phone to hand to).
+(`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here; a link that reads as B, or the
+slow-link mode, is class A) and re-asks on a **fixed 10 s timer**: a worse link takes the stream down a class at the next boundary (the stream is reopened under the
+same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary. The class change itself drains first: the old stream is closed only once the machine has looked at every unit already sent and no line of its voice is playing (bounded by `SWITCH_WAIT_MS`, 30 s; past the bound it is deferred to the next boundary, never forced).
+A backlog (more than 2 s of audio sent and not yet looked at for 5 s, while the machine is idle) steps clean to A; A stays A. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A).
 
-**Declared gaps.** A loop that left for the phone because the machine was lost or by choice does not go back by itself (End, then Voice mode again, asks
-the machine first). A machine that is wholly unreachable cannot take the phone's sends either: the Stop button's sentence says "Not sent" for each.
-The phone engine's waveform is measured from its analyser when the chosen engine lends one; the browser's voice does not, so there it moves only while words arrive. Real-device proof (a phone's own Parakeet in a real chat) is the owner's: the harness below scripts the engine.
+**Declared gaps.** A stream that dropped takes its open turn with it (the machine's memory held it): the notice says the turn may not have
+been sent, and the words the machine kept are offered back as "Not sent". Reconnecting is judged by the first snapshot, so a machine that
+accepts the socket and says nothing reads as "Reconnecting…" until the silent-phone rule closes it. Real-device proof is the owner's.
 
 **Measured here (2026-12-12, real Chrome).** `tests/integration/app/voice-mode-inline.visual.test.ts`: the machine's stream is
-dropped 600 ms into a chat (`1006`); the loop moves to the phone engine (banner "Lost Studio Mac, so voice mode carries on
-with this phone's own speech."), the machine's microphone is released, a scripted engine hears one sentence, the pause is found
-from the microphone level and `(voice) Please check the build` is sent once. A machine unreachable on press starts on the phone
-with no stream opened. At 390 and 1280 px, light and dark: no sideways scroll, controls at the composer's own size, the composer never hidden; the waveform moves with a loud microphone and is flat when it is muted (no loud unit leaves a muted microphone); reduced motion draws a level bar; a muted reply voice speaks nothing and sends the machine's voice no line.
+dropped 600 ms into a chat (`1006`); the panel reopens it under the same session and the controls carry on, with no line above
+the composer. A machine unreachable on press leaves a notice with Retry and starts nothing; a slow link opens the stream in class A. At 390 and 1280 px, light and dark: no sideways scroll, controls at the composer's own size, the composer never hidden; the waveform moves with a loud microphone and is flat when it is muted (no loud unit leaves a muted microphone); reduced motion draws a level bar; a muted reply voice speaks nothing and sends the machine's voice no line.
 
 ### Hands-free on the phone (V-7)
 
@@ -170,9 +132,8 @@ The owner asked (9 Dec): "can the voice mode exist in background (like we switch
   track unmutes) the capture is reopened by itself with no tap and the sentence says "Mic back" for 3 s; if the reopen fails the sentence gives
   the reason and a **Resume** button (the one notice drawn above the composer for this) reopens it from a tap. A pause on a page that is already visible (another app took the mic, an interruption whose unmute never came) shows **Resume** too, because nothing else would bring it back. No synthetic audio is sent while paused. **The machine still ends a stream that
   sends no unit at all for 5 s** (`SILENT_PHONE_MS`): a paused capture whose audio callbacks still run keeps it open (the units are the
-  mute's zeros), but a page iOS has truly suspended cannot send anything, and that stream is lost like any other (the phone's own engine
-  takes over, with its banner). The phone engine (its own dictation engine) has no such state: its engines cancel when hidden on
-  purpose and its loop restarts by itself when the page is back.
+  mute's zeros), but a page iOS has truly suspended cannot send anything, and that stream is lost like any other (it is reopened
+  under the same session, "Reconnecting…").
 
 Not testable without a real phone, and so not claimed (PR section `## Not testable without a real phone`): whether iOS keeps the mic,
 keeps the `<audio>` playing, honours `audioSession`, shows lock-screen controls; whether echo cancellation and latency still hold through a MediaStream `<audio>`; whether Android Chrome 139+ freezes the page after 1 min.
@@ -209,6 +170,21 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
   the first unit carrying sound leaves within one 200 ms downlink tick, against the 0.8 s bar. Fake voice and codec: this excludes
   the real Kokoro first-piece time and the network, which the V-8 rig measures on a live feed.
 
+### The markers are typed parts, and speech always wins (round 8)
+
+- **Markers.** The three notes voice mode puts in front of a person's words — the entry message `(voice mode on) …`, the cut note
+  `[cut after: "…"]` and `(voice) ` on a spoken turn — are one grammar, `contract/voice-markers.ts` in Conversation's contract (written by
+  Voice, read by every surface). The agent still gets the same words. The chat draws a spoken turn as quiet chips ("Spoken", "You cut in after: '…'")
+  above the words (Voice's `conversation.row-body` panel) and the entry message as one quiet row ("Voice mode on"); conversation lists and previews show the
+  words alone (the entry says nothing about a conversation); search matches and quotes the words. No notification carries a person's message text.
+- **Speech always wins.** The same local detector as barge-in (300 ms over a moving floor), armed while the ferret is WORKING as well as while it speaks, asks
+  `conversation.interrupt-turn` (the route behind "Interrupt turn": Claude Code interrupted, Codex's turn interrupted), once per working turn. Under the phone's
+  own voice nothing fires until the echo check has passed, and a failed echo check turns it off for the stream. The phone's own engine (the fallback) does not
+  interrupt work: it records only while nothing is spoken.
+- **After a cut, nothing of that turn is said.** Talking over the voice, speech while the ferret works, or Mute reply voice drops every line still waiting for good
+  (`dropped`, on the machine's voice and the phone's own), no later line of that turn is said (the page's reader and the machine's tail reader both stop), and the
+  end-of-turn reading of it is silent. The person's next message (typed or spoken) stops the voice of the turn before it and starts a clean one.
+
 ### Barge-in: talking over a reply
 
 While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
@@ -242,21 +218,20 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   about **a word or two either way**, and `instructions/voice.md` says so to the ferret. A line that was dropped, or that the
   machine could not speak (the device reads it itself), is not counted. The words live in the stream's memory only: never audio,
   never a log line (the log carries counts), gone when the stream ends. Then the note is
-  `[heard up to: "<last 12 words heard>"; not heard: "<first 30 words not heard>"]` (`heard up to: nothing` when nothing was; a
-  `…` marks a cut-short quote; a reply heard to its end makes no note). It is **prefixed to the person's next `(voice)` message**
-  (`[heard …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
+  `[cut after: "<last 6 words heard>"]` (`cut after: nothing` when nothing was; a `…` marks a cut-short quote; a reply heard to its end makes
+  no note). **Round 10: the note no longer repeats what was not heard** (the ferret has its own reply), only where the person's ears were — a typical
+  cut went from 210 to 42 characters, 43 words to 8 (about 5× fewer tokens; pinned in `stream-said.test.ts`). It is **prefixed to the person's next `(voice)` message**
+  (`[cut after: …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
   (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
   heard and keeps the newer place. **The phone's own voice tells it too (V4).** The machine made no sound to count, so the
   device (`createSpeechSynthesisSpeaker`) follows its own reading: each piece that finished, and, inside the piece being said,
   the word the engine last reported (`onboundary`; an engine that never reports one gives a **sentence-exact** cut: the sentence
   in progress counts as not heard, so the ferret says it again). When the PERSON stops that reading (the tap, "stop": never a
-  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 13 and first 31 words, trimmed to fit one
+  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 7 and first 31 words, trimmed to fit one
   frame (`speechCutOfWords`). On the machine's stream the hush frame carries that text form of the cut instead of samples and
-  `said.ts` builds the same note from it, sent exactly as above. On the phone's own engine (no stream) the app puts the same
-  note (`noteText`) in front of the person's next `(voice)` message itself, and a refused send gives it back. Declared gaps:
-  on the phone's own engine a cut with nothing spoken after it is not sent on its own (the next message carries it); a reply the
-  person talked over softly enough that barge-in never fired is not noted either; and a reading the phone voice says as live
+  `said.ts` builds the same note from it, sent exactly as above. Declared gaps: a reply the
+  person talked over softly enough that barge-in never fired is not noted; and a reading the phone voice says as live
   lines (V1) reports its position when that slice adopts `speechCutOfWords`.
 - **Speaking while the ferret works (V4).** A `<voice>` line the ferret finishes mid-turn is handed to the machine's voice at
   once, behind the piece that is playing, and never waits for the turn to end (`useLiveVoiceLines` reads the closed lines of
@@ -325,8 +300,7 @@ engine stays Ready and says it was kept).
 
 **What hears the person is said apart from the reply voice.** Choosing the phone's own reply voice only plays sound. When the
 browser's own speech listens, or would (nothing on-device can), the step says the browser sends what is said to its vendor, and
-"Keep audio on this phone" promises that the voice never leaves the phone only while an installed on-device transcriber is the one
-listening.
+voice mode itself never uses the phone's listening (there is no "Keep audio on this phone" setting any more).
 
 Nothing here is saved by Next, and the step never waits for an install (the machine downloads on its own). Each press is the
 machine's own install or setting; choosing the phone's own reply voice is the one thing written to this device, in the browser's
@@ -505,7 +479,7 @@ person and is not given the section), and any model other than Sonnet 5.5.
 ## Not built yet
 
 Voice mode itself **is built**: the machine's speech engine ([host.md](host.md)), the audio stream to it ([stream.md](stream.md)),
-the Talk controls, the phone fallback and barge-in (above), the machine's reply voices ([reply-voice.md](reply-voice.md)) and the
+the Talk controls, machine-only listening and barge-in (above), the machine's reply voices ([reply-voice.md](reply-voice.md)) and the
 first-run Voice step. What is still open:
 
 - **Codex and the voice teaching:** unmeasured. 5.0 cannot yet use a host Codex login in a test daemon, so the agent gate

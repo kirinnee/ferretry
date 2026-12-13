@@ -178,11 +178,11 @@ describe('stopping', () => {
     expect(f.stops()).toBe(0);
   });
 
-  test('a line talked over (hush) is told unplayed so the end-of-turn reading says it again', () => {
+  test('a line talked over (hush) is dropped for good: never finished, never read again', () => {
     const f = fake();
     f.say('a#0', 'One.', 'first');
     f.lines.hush();
-    expect(f.outcomes.get('a#0')).toBe('unplayed');
+    expect(f.outcomes.get('a#0')).toBe('dropped');
   });
 
   test('something else taking the voice leaves this line and what waits behind it unplayed', () => {
@@ -212,7 +212,7 @@ describe('with the reader of the rows: the end-of-turn reading says only what wa
     rows: [{ id: 'r1', text: '<v>Looking.</v><v>Found it.</v>' }],
   };
 
-  test('lines played live are not read again; a line talked over is', () => {
+  test('lines played live are not read again, and neither is a line talked over', () => {
     const reader = createReader(closed);
     const f = fake();
     const hand = (id: string, text: string, kind: 'first' | 'line'): void => {
@@ -224,7 +224,7 @@ describe('with the reader of the rows: the end-of-turn reading says only what wa
     hand('r1#1', 'Found it.', 'line');
     expect(reader.unsaid(reply)).toBe('');
     f.lines.hush();
-    expect(reader.unsaid(reply)).toBe('<voice>Found it.</voice>');
+    expect(reader.unsaid(reply)).toBe('');
   });
 });
 
@@ -253,5 +253,64 @@ describe('what a line is said with', () => {
       },
     };
     expect(deviceLineOptions(speaker, { voiceId: null, rate: 1 }, 'en-US').voice).toBeNull();
+  });
+});
+
+describe('the person talks over the phone’s own voice (round 9)', () => {
+  test('what was waiting is dropped for good, and the next reply’s lines start clean on the voice, never the old line', () => {
+    const f = fake();
+    f.say('a#0', 'The old line, half said.', 'first');
+    f.say('a#1', 'The old line, still waiting.');
+    f.lines.hush();
+    expect(f.outcomes.get('a#0')).toBe('dropped');
+    expect(f.outcomes.get('a#1')).toBe('dropped');
+    // The voice's own "stopped" for the cancelled line arrives late: it must not touch the next reply.
+    f.cancel();
+    f.say('b#0', 'The new reply.', 'first');
+    f.finish();
+    expect(f.spoken).toEqual(['The old line, half said.', 'The new reply.']);
+    expect(f.outcomes.get('b#0')).toBe('played');
+  });
+
+  test('any cut stops the line in progress in that same call (speechSynthesis.cancel), with no frame of it said after (round 10)', () => {
+    const f = fake();
+    f.say('a#0', 'The old line, half said.', 'first');
+    expect(f.stops()).toBe(0);
+    f.lines.hush();
+    // The speaker was told to stop before hush returned: nothing waits on a timer, so the stop is inside 150 ms by construction.
+    expect(f.stops()).toBe(1);
+    f.finish();
+    expect(f.spoken).toEqual(['The old line, half said.']);
+    // Muting the reply voice and a new message stop it the same way.
+    f.say('b#0', 'Another.', 'first');
+    f.lines.quiet();
+    expect(f.stops()).toBe(2);
+  });
+
+  test('a line that was talked over is never read at the end of the turn, and the rest of that turn is not said', () => {
+    const closed = (text: string): readonly string[] =>
+      [...text.matchAll(/<v>(.*?)<\/v>/gu)].map(match => match[1] ?? '');
+    const reader = createReader(closed);
+    const f = fake();
+    const live = { live: true, visible: true } as const;
+    const person = (id: string) => ({ id, kind: 'user', text: 'go' });
+    reader.observe([person('u0')], live);
+    const rows = [person('u1'), { id: 'r1', kind: 'assistant', text: '<v>Looking.</v>' }];
+    for (const line of reader.observe(rows, live).lines)
+      f.lines.say({ id: line.id, text: line.text, kind: line.kind }, reader.accepted(line.id));
+    f.lines.hush();
+    reader.cut();
+    // The ferret writes on: a later line of the interrupted turn is not handed to the voice.
+    const grown = [person('u1'), { id: 'r1', kind: 'assistant', text: '<v>Looking.</v><v>Found it.</v>' }];
+    expect(reader.observe(grown, live).lines).toEqual([]);
+    expect(
+      reader.unsaid({
+        markdown: '<v>Looking.</v><v>Found it.</v>',
+        rows: [{ id: 'r1', text: '<v>Looking.</v><v>Found it.</v>' }],
+      }),
+    ).toBe('');
+    // The next turn starts clean.
+    const next = [...grown, person('u2'), { id: 'r2', kind: 'assistant', text: '<v>Fresh.</v>' }];
+    expect(reader.observe(next, live).lines).toEqual([{ id: 'r2#0', text: 'Fresh.', kind: 'first' }]);
   });
 });

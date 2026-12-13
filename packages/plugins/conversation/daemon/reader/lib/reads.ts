@@ -41,6 +41,7 @@ import {
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
 import { appMarkerOf, callMarkerOf } from './transcript/app-marker.ts';
+import { quietVoiceText } from '../../../contract/voice-markers.ts';
 import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
 import { snippetAround } from './transcript/search.ts';
@@ -734,7 +735,11 @@ export class TranscriptReadService {
       const scrubbedBody = async (event: TranscriptEvent): Promise<string> => {
         let held = scrubbed.get(event);
         if (held === undefined) {
-          held = await scrub.text(body(await maskedEvent(event, scrub)));
+          const shownBody = body(await maskedEvent(event, scrub));
+          // A person's spoken turn is searched and quoted as its words (voice markers are typed parts, never text a match lands in).
+          held = await scrub.text(
+            event.kind === 'message' && event.role === 'user' ? quietVoiceText(shownBody) : shownBody,
+          );
           scrubbed.set(event, held);
         }
         return held;

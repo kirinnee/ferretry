@@ -36,6 +36,7 @@ describe('the feature, its routes and its settings entry', () => {
       'sign-in-step',
       'name-step',
       'permissions-step',
+      'host-tools-step',
       'appearance-step',
     ]);
     expect((manifest.ui?.panels ?? []).map(panel => `${panel.slot}.${panel.id}`)).toEqual([
@@ -44,6 +45,7 @@ describe('the feature, its routes and its settings entry', () => {
       'onboarding.step.sign-in-step',
       'onboarding.step.name-step',
       'onboarding.step.permissions-step',
+      'onboarding.step.host-tools-step',
       'onboarding.step.appearance-step',
     ]);
     // The flow is drawn alone: no drawer, bars or side column.
@@ -58,6 +60,7 @@ describe('the feature, its routes and its settings entry', () => {
       expect.objectContaining({ id: 'sign-in' }),
       expect.objectContaining({ id: 'name' }),
       expect.objectContaining({ id: 'permissions' }),
+      expect.objectContaining({ id: 'host-tools', informational: true }),
       expect.objectContaining({ id: 'appearance', side: 'client' }),
     ]);
   });

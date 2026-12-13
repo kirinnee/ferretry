@@ -98,7 +98,7 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
   };
 
   /** Silences the voice and tells every line it was not (fully) said. */
-  const stopAll = (outcome: 'unplayed' | 'hushed'): void => {
+  const stopAll = (outcome: 'unplayed' | 'hushed' | 'dropped'): void => {
     const left = entries;
     if (left.length === 0) return;
     entries = [];
@@ -127,7 +127,8 @@ export function createDeviceLiveLines(deps: DeviceLiveLinesDeps): DeviceLiveLine
       prune();
     },
     quiet: () => stopAll('hushed'),
-    hush: () => stopAll('unplayed'),
+    // The person talked over it: what was waiting is dropped for good, never finished and never read again.
+    hush: () => stopAll('dropped'),
     dispose: () => stopAll('unplayed'),
   };
 

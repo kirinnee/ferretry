@@ -78,6 +78,8 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real' } = {}) {
   const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
   const said: LiveLine[] = [];
   const quieted: number[] = [];
+  const newTurns: number[] = [];
+  const cutListeners = new Set<() => void>();
   const machine = realSink();
   const sink: LiveSink | undefined =
     options.sink === 'none'
@@ -100,6 +102,11 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real' } = {}) {
       live: true,
       visible: page.visible ?? true,
       sink: () => sink,
+      onCut: listener => {
+        cutListeners.add(listener);
+        return () => void cutListeners.delete(listener);
+      },
+      onNewTurn: () => void newTurns.push(1),
     });
     useAutoRead({
       scope: 'd/s',
@@ -121,7 +128,19 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real' } = {}) {
       </ReadAloudProvider>
     </LiveVoiceSettingsProvider>
   );
-  return { synth, said, quieted, tree, controller, machine };
+  return {
+    synth,
+    said,
+    quieted,
+    newTurns,
+    /** The person cuts the voice off (talking over it, typing, muting it). */
+    cut: () => {
+      for (const listener of [...cutListeners]) listener();
+    },
+    tree,
+    controller,
+    machine,
+  };
 }
 
 const settle = async (ms = 600): Promise<void> => {
@@ -130,6 +149,58 @@ const settle = async (ms = 600): Promise<void> => {
 
 /** A turn the page sees from its start: working, lines closing one by one, then your-turn. */
 const START: Page = { rows: [person('u0')], turn: 'your-turn', at: -1_000 };
+
+describe('the person cutting the voice off (round 9)', () => {
+  test('the rest of the interrupted turn is never said, live or at its end, and the next turn starts clean', async () => {
+    const r = rig();
+    mounted = await mount(r.tree(START));
+    const ask = person('u1');
+    const working = (text: string): Page => ({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 });
+    await mounted.render(r.tree(working('<voice>On it.</voice>')));
+    await interact(async () => r.cut());
+    // The ferret writes on and finishes: a later line, and the end of the turn with a line nobody said.
+    await mounted.render(r.tree(working('<voice>On it.</voice>\n\n<voice>Found the bug.</voice>')));
+    await mounted.render(
+      r.tree({
+        rows: [person('u0'), ask, ferret('<voice>On it.</voice>\n\n<voice>Found the bug.</voice>')],
+        turn: 'your-turn',
+        at: 10_000,
+      }),
+    );
+    await settle();
+    expect(r.said.map(line => line.text)).toEqual(['On it.']);
+    expect(r.synth.spoken).toHaveLength(0);
+    // The person's next message starts the next turn, which is said as usual.
+    const next = person('u2');
+    await mounted.render(
+      r.tree({
+        rows: [person('u0'), ask, ferret('<voice>On it.</voice>'), next, ferret('<voice>Fresh.</voice>', 'a2')],
+        turn: 'working',
+        at: 20_000,
+      }),
+    );
+    expect(r.said.map(line => line.text)).toEqual(['On it.', 'Fresh.']);
+  });
+
+  test('a message the person types or speaks stops the voice of the turn before it, once, before the new turn’s own lines', async () => {
+    const r = rig();
+    mounted = await mount(r.tree(START));
+    const ask = person('u1');
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>')], turn: 'working', at: 1_000 }),
+    );
+    expect(r.newTurns).toHaveLength(1);
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2')], turn: 'working', at: 2_000 }),
+    );
+    expect(r.newTurns).toHaveLength(2);
+    // The same message seen again says nothing more.
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2')], turn: 'working', at: 3_000 }),
+    );
+    expect(r.newTurns).toHaveLength(2);
+  });
+});
 
 describe('live voice lines on the page', () => {
   test('lines the ferret closes while it works are handed to the machine voice, first then progress then result; history is not', async () => {

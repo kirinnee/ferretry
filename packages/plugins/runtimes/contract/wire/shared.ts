@@ -9,8 +9,8 @@
  * owner's contract lands, the port compares and (where §2.4 allows) swaps to its import.
  *
  * COPIED, not loosened: HarnessKey (a harness plugin's key), CredentialStore, CredentialStatusWord, Disabled,
- * GrantRefusal, BrowserMode, BrowserFirewallFailure, BrowserPortsSetting, AutoResumeSummary, LocalModels, SecretName.
- * PLACEHOLDER (looser than today): BrowserProxySetting, CatalogProvenance, CredentialView.
+ * GrantRefusal, BrowserFirewallFailure, BrowserPortsSetting, AutoResumeSummary, LocalModels, SecretName.
+ * PLACEHOLDER (looser than today): CatalogProvenance, CredentialView.
  */
 import { InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
@@ -87,7 +87,6 @@ export type GrantRefusal = z.infer<typeof GrantRefusalSchema>;
 
 // ─── Browsers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const BrowserModeSchema = z.enum(['headless', 'window']);
 export const BrowserFirewallFailureSchema = z.enum(['warn', 'refuse']);
 
 const PortSchema = z.number().int().min(1024).max(65535);
@@ -100,19 +99,6 @@ export const BrowserPortsSettingSchema = z.union([
       message: 'browserPorts needs three different ports for cdp, relay and vnc',
     }),
 ]);
-
-/**
- * PLACEHOLDER (shape kept, address and bypass rules loosened). Today's schema also refuses a proxy address that is
- * not http/https/socks5 and checks each bypass entry; Browsers' contract owns those rules.
- */
-export const BrowserProxySettingSchema = z.strictObject({
-  url: z.string().trim().min(1).max(512),
-  bypass: z.array(z.string().trim().min(1).max(253)).max(64).default([]),
-  /** A `${secret:NAME}` reference, never a value. */
-  username: z.string().optional(),
-  password: z.string().optional(),
-});
-export type BrowserProxySetting = z.infer<typeof BrowserProxySettingSchema>;
 
 // ─── Ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────
 

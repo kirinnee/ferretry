@@ -36,6 +36,8 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'helpers',
       'skills',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'usage',
       'insights',
     ],
@@ -54,7 +56,7 @@ export const COMPACT_LAYOUT = LayoutSchema.parse({
   side: { show: 'never', holds: 'panels' },
   top: ['daemon-picker', 'search'],
   'composer.tools': ['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota'],
-  panels: { 'ferret.side': ['queue'] },
+  panels: { 'ferret.side': ['queue', 'ferret-info', 'ferret-runtime'] },
   density: 'compact',
 });
 

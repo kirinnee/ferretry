@@ -94,6 +94,26 @@ describe('tailRecordOf', () => {
   });
 });
 
+describe('tailRecordOf — the model Codex applied', () => {
+  test('a real turn_context line becomes a settings record with the model, effort and tier, and no text', () => {
+    expect(
+      records({
+        timestamp: AT,
+        type: 'turn_context',
+        payload: { model: 'gpt-6.1-sol', effort: 'high', service_tier: 'priority', cwd: '/SECRET/path' },
+      }),
+    ).toEqual([
+      { kind: 'settings', at: AT as Instant, model: 'gpt-6.1-sol', reasoningEffort: 'high', serviceTier: 'priority' },
+    ]);
+  });
+
+  test('a turn_context that states only the model carries only the model', () => {
+    expect(records({ timestamp: AT, type: 'turn_context', payload: { model: 'gpt-6.1-sol' } })).toEqual([
+      { kind: 'settings', at: AT as Instant, model: 'gpt-6.1-sol' },
+    ]);
+  });
+});
+
 describe('tailRecordOf over events of every kind', () => {
   const base = { harness: 'codex' as const, timestamp: AT };
   const INSTANT = AT as Instant;
@@ -171,12 +191,25 @@ describe('tailRecordOf over events of every kind', () => {
     expect(tailOf({ ...base, role: 'system', kind: 'compaction' })).toEqual({ kind: 'compaction', at: INSTANT });
   });
 
-  test('an error with no words has no notice, and what says nothing about a turn is dropped', () => {
+  test('settings keep only the model, effort and tier; an error with no words has no notice; an attachment is dropped', () => {
     expect(tailOf({ ...base, role: 'system', kind: 'error', error: { message: '   ', recoverable: true } })).toEqual({
       kind: 'error',
       at: INSTANT,
     });
-    expect(tailOf({ ...base, role: 'system', kind: 'settings', settings: { model: 'gpt-6.1-sol' } })).toBeUndefined();
+    expect(
+      tailOf({
+        ...base,
+        role: 'system',
+        kind: 'settings',
+        settings: { model: 'gpt-6.1-sol', reasoningEffort: 'high', serviceTier: 'priority' },
+      }),
+    ).toEqual({
+      kind: 'settings',
+      at: INSTANT,
+      model: 'gpt-6.1-sol',
+      reasoningEffort: 'high',
+      serviceTier: 'priority',
+    });
     expect(
       tailOf({ ...base, role: 'user', kind: 'attachment', attachment: { kind: 'image', data: 'QUJD' } }),
     ).toBeUndefined();

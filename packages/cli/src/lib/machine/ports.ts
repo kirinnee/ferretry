@@ -44,6 +44,10 @@ export interface IMachineGateway {
    * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
    */
   setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
+  agendaMode(): Promise<boolean | null>;
+  /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
+  setAgendaMode(on: boolean): Promise<'applied' | 'held'>;
 }
 
 /** The slice of the terminal these verbs print through. */

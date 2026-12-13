@@ -33,7 +33,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Up: a constant unit every 40 ms** — the Opus area (one packet, zero padded), then the control slot: a control byte (`none`,
   `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes) and the packet's length. A mute or silence is the phone encoding
   zeros (the encoder runs in the microphone, so a muted sample never reaches it), and an empty packet that is not an `end` is a protocol error. More than
-  1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch or a hand-off to the phone ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
+  1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
 - **The machine decodes in the voice host, never in `fyd`'s main thread.** Each stream has an `opus` channel of the Voice host
   ([host.md](host.md)), on its real-time lane, running the pinned libopus (opusscript 0.1.1, libopus 1.4, WebAssembly): the
   stream copies bytes and never decodes. A stream that never hears speech or a reply never starts it. A codec that stops ends the
@@ -53,7 +53,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **Which class, and when it changes.** The class is the device's link class (the rule is Connections' RTT and slow-link mode,
   read through `currentLinkClass`; this feature adds no threshold of its own): clean → `clean`, A → `a`, B → the phone. A class changes
   **only on a fixed 10 s timer boundary** (never when a turn ends, so open and close times say nothing of when anyone stopped
-  talking), and a turn in flight at a boundary settles first (the change waits for the next one). **A switch drains before it closes:** the boundary only decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no turn is in flight and no line of its voice is playing, bounded by the hand-off wait (30 s), after which the switch is given up, never forced, and the next boundary asks again. A hand-off to the phone drops a switch still waiting, and a reopened stream starts with its own counts (the old stream's `scanned` never stands in for it). Down is the next boundary, up needs
+  talking), and a turn in flight at a boundary settles first (the change waits for the next one). **A switch drains before it closes:** the boundary only decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no turn is in flight and no line of its voice is playing, bounded by `SWITCH_WAIT_MS` (30 s), after which the switch is given up, never forced, and the next boundary asks again. A reopened stream starts with its own counts (the old stream's `scanned` never stands in for it). Down is the next boundary, up needs
   **60 s** of a steadily better link, and a loop that went to the phone because of the link comes back the same way (B → A after 60 s
   reopens the machine stream, with the same session). **The backlog trigger**: units sent minus `scanned`, while the machine is
   idle, above 50 (2 s of audio) for 5 s means the link is not carrying the stream: clean steps down to A, A hands the loop to the phone.
@@ -71,8 +71,8 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   mode is turned on and keeps across reconnects (8–64 URL-safe characters); **without it the stream is exactly what it was** (no
   entry message), so a client that predates the field still streams. The ferret is told by **one message per chat, whoever is in
   voice mode there**: the machine holds a **claim per chat** (in memory, in the stream registry) that a stream and a phone's own
-  engine both enter. The one that finds no live claim sends the message as the owner, `(voice mode on) Speak first, narrate as
-you work, speak the result.`, with the stable id `voice-on:<session>`; every other tab, device or engine that enters while
+  engine both enter. The one that finds no live claim sends the message as the owner, `(voice mode on) Speak a short reply first, before any tool or
+long work (…). I am listening and not looking at the screen: …` (`VOICE_ENTRY_MESSAGE`; the chat draws it as one quiet row "Voice mode on"), with the stable id `voice-on:<session>`; every other tab, device or engine that enters while
   the claim is live (a second tab whose stream got `voice_busy` and fell back to the phone, a phone started while another
   device is on the machine) sends nothing. The claim is renewed by anyone still in voice mode (the stream every
   `ENTRY_RENEW_MS`, 60 s; a phone on its own speech by asking again) and lapses `ENTRY_LEASE_MS` (3 min) after the last
@@ -98,14 +98,16 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
     stays, marked sent, until it expires) and does not send or audit again. A refusal (`send_refused`, 502) keeps the words kept.
     Drop is idempotent. Neither route returns the words.
   - **A restart is said.** A stream that closes abnormally (no code, 1001, 1006, 1012…) with a turn open and no outcome loses
-    that turn; the phone's banner adds "The connection dropped — that turn may not have been sent. If it is offered back as “Not sent”, tap Send; if not, say it again." (it cannot know whether the machine kept the turn, so it never says it was lost) (`lostATurn`, `phone-loop.ts`).
-  - **The phone's own engine sends through Conversation's durable outbox.** `conversation.enqueue-send(ferret, text, sendId)`
-    (the same outbox writer `instant-send.ts` uses; one writer) stores the message on the device first and retries it, under id
-    `phone-<loopKey>:<n>` with a random key per loop instance, so a reload resends the same id and a new loop never reuses an old
-    one. The phone has no retry of its own. A machine that refuses (no `fleet.use`) is refused as a typed send is.
-- **Words while you speak.** The engine has no streaming decode, so a turn of at most 5 s is re-decoded about every 1.2 s
-  (5 s of speech decodes in about 1.9 s, above); a longer turn keeps its last words until the final decode. Past that the
-  final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
+    that turn; the Talk button's notice adds "The connection dropped — that turn may not have been sent. If it is offered back as “Not sent”, tap Send; if not, say it again." (it cannot know whether the machine kept the turn, so it never says it was lost) (`lostATurn`, `turn-loss.ts`); the same stream is then reopened under the same session (voice-mode.md › Machine only).
+- **Words while you speak.** The sherpa engines have no streaming decode, so the turn so far is re-decoded: the **first at 0.6 s
+  of speech, then every 1.2 s** (round 11, slice S2; the first words were at 1.3 s before). **Native** keeps this up for the
+  whole turn (it decodes 14 s in about 1 s; before, the words froze from 5 s to the end of the turn: 10 s on a 13 s clip):
+  past 12 s the words are **cut by time, never matched by text** (`settleWindow`): a word that ended 5.8 s before the end of
+  its decode is settled and never changes again, and each later decode is of about the last 8 s, starting 1 s before where
+  the settled words end (on the decoder's 80 ms frame grid) and keeping only the words the engine's own token times put after
+  that point, so no word is doubled or erased. An engine that reports no word times decodes the whole turn instead. An
+  interim decode that took over 1 s makes the next tick wait. **WebAssembly** (5 s of speech decodes in about 1.9 s, above) keeps the 5 s cap and
+  its last words until the final decode. Past that the final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
   runs the VAD cannot look, so the audio that arrived meanwhile is scanned in full afterwards (no voice is skipped, the
   pause is still heard) and is not counted as unseen; the engine is then left alone for as long as that decode took (a
   busy engine skips interim words, it never queues them); one that runs over its budget is dropped, not a lost turn.

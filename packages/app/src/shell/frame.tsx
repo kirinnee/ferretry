@@ -15,6 +15,7 @@ import { RightSide } from './side-column.tsx';
 import { isChatRoute, routeDaemon } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DaemonHomePage, DaemonListPage, DaemonSettingsPage, DeviceSettingsPage, NotFoundPage } from './pages.tsx';
 import { PageScrollRegion } from '../scroll/page-scroll-region.tsx';
@@ -23,14 +24,17 @@ import { NameThisMachine } from './name-machine.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
-import { ScreenView } from './views.tsx';
+import { useDrawerHoldsPage } from './side-column.tsx';
+import { ScreenView, ShellLine } from './views.tsx';
 
 /**
  * THE FRAME (§5.2): the shell's slots, placed by the layout: the left drawer (find, destinations, the list slot; an overlay on a phone) and, on a phone, the `bottom` bar; `main` (one screen at a time, by the router), `side` (wide screens, when the layout asks). Nothing
  * in the frame is a feature: every entry is a plugin's screen, or one of the shell's own items.
  */
 
-function Main({ route }: { readonly route: Route }) {
+function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon: string | undefined }) {
+  // The wide drawer already lists the ferrets: this page (the Ferrets page) points at it instead of drawing a second list.
+  const inTheDrawer = useDrawerHoldsPage(route, navDaemon);
   switch (route.kind) {
     case 'home':
       return <DaemonListPage />;
@@ -47,6 +51,7 @@ function Main({ route }: { readonly route: Route }) {
         />
       );
     case 'screen':
+      if (inTheDrawer) return <ShellLine>Your ferrets are in the side bar. Pick one to open it.</ShellLine>;
       return <ScreenView daemon={route.daemon} screen={route.screen} params={route.params} />;
     case 'not-found':
       return <NotFoundPage />;
@@ -62,6 +67,7 @@ function ShellCommandBar(props: {
 }) {
   const { runtime, views, routes, owner, layouts, offeredOn } = useShell();
   const router = useRouter();
+  const leave = useAskBeforeLeaving();
   const { route } = router;
   // The ferret whose page this is, for the entries that are about "this ferret" (Board's, S-0449).
   const ferret = route.kind === 'screen' ? route.params.ferret : undefined;
@@ -91,13 +97,13 @@ function ShellCommandBar(props: {
             surfaces: runtime.listedSurfaces(daemon),
             daemon,
             clientOf: plugin => runtime.client(daemon, plugin),
-            navigate: href => router.navigate(href),
+            navigate: href => leave(() => router.navigate(href)),
             screenHref: (...address) => screenHrefRef.current(...address),
             changed,
             ferret,
             appHook: name => runtime.appHook(daemon, name),
           }),
-    [daemon, props.open, runtime, router, changed, ferret, allowed],
+    [daemon, props.open, runtime, router, leave, changed, ferret, allowed],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `answers` re-lists when a plugin source's answer arrives.
   const sources = useMemo(
@@ -110,13 +116,17 @@ function ShellCommandBar(props: {
           screen => screen.path.startsWith('/') || offeredOn(daemon, screen.plugin),
         ),
         routes,
-        navigate: href => router.navigate(href),
+        navigate: href => leave(() => router.navigate(href)),
       }),
-      settingsSource({ daemon, surfaces: runtime.listedSurfaces(daemon), navigate: href => router.navigate(href) }),
+      settingsSource({
+        daemon,
+        surfaces: runtime.listedSurfaces(daemon),
+        navigate: href => leave(() => router.navigate(href)),
+      }),
       deviceLayoutSource(owner ?? DEFAULT_LAYOUT, layouts),
       ...pluginSources,
     ],
-    [daemons, daemon, views, routes, router, owner, layouts, pluginSources, answers, runtime, offeredOn],
+    [daemons, daemon, views, routes, router, leave, owner, layouts, pluginSources, answers, runtime, offeredOn],
   );
   return <CommandBar open={props.open} focusSignal={props.focusSignal} onClose={props.onClose} sources={sources} />;
 }
@@ -149,66 +159,72 @@ export function Frame() {
   const [frameRoot, setFrameRoot] = useState<HTMLElement | null>(null);
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <div
-        ref={setFrameRoot}
-        className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}
-        data-chrome={bare ? 'none' : undefined}
-        data-chat-chrome={chat ? '' : undefined}
-        data-layout={plan.layoutId}
-      >
-        {bare ? null : (
-          <Drawer
-            daemon={daemon}
-            navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
-            route={route}
-            findRef={findRef}
-            onFind={openBar}
-          />
-        )}
-        <div className="fy-body">
-          {bare ? null : <PhoneTitleBar />}
-          {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
+      <UnsavedChangesGuard>
+        <div
+          ref={setFrameRoot}
+          className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}
+          data-chrome={bare ? 'none' : undefined}
+          data-chat-chrome={chat ? '' : undefined}
+          data-layout={plan.layoutId}
+        >
+          {bare ? null : (
+            <Drawer
+              daemon={daemon}
+              navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
+              route={route}
+              findRef={findRef}
+              onFind={openBar}
+            />
+          )}
+          <div className="fy-body">
+            {bare ? null : <PhoneTitleBar />}
+            {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
       says ("Couldn't reach it through the relay…"), a banner. They sit here, a row above the
       columns, never as a child of the frame's own row: a line placed beside the body is a COLUMN of the frame and takes its
       width from the page (the agenda's item column fell from v4's ~680px to 350px at 1280). An overlay a view draws is
       fixed or portalled and does not care where it is mounted; an empty strip takes no room. */}
-          <div className="fy-status" data-slot="status">
-            {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
-            <DeviceViews />
-            {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
-            <BackgroundViews />
-            {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable). */}
-            {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
+            <div className="fy-status" data-slot="status">
+              {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
+              <DeviceViews />
+              {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
+              <BackgroundViews />
+              {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable). */}
+              {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
       so the strip would be a second name form above it, pushing Back/Next off screen. */}
-            {daemon !== undefined && !bare && runtime.daemons.namePending(daemon) ? (
-              <NameThisMachine key={daemon} daemon={daemon} />
+              {daemon !== undefined && !bare && runtime.daemons.namePending(daemon) ? (
+                <NameThisMachine key={daemon} daemon={daemon} />
+              ) : null}
+            </div>
+            <div className="fy-columns">
+              <main className="fy-main" data-slot="main">
+                {chat ? <ChatMenu /> : null}
+                <PageScrollRegion entryKey={entryKey} memory={scroll}>
+                  {stop === undefined ? (
+                    <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
+                  ) : (
+                    <MachineStopPage daemon={daemon} facts={stop} />
+                  )}
+                </PageScrollRegion>
+              </main>
+              {!bare ? <RightSide daemon={daemon} route={route} /> : null}
+            </div>
+            {plan.nav.side === 'bottom' && !bare ? (
+              <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
             ) : null}
           </div>
-          <div className="fy-columns">
-            <main className="fy-main" data-slot="main">
-              {chat ? <ChatMenu /> : null}
-              <PageScrollRegion entryKey={entryKey} memory={scroll}>
-                {stop === undefined ? <Main route={route} /> : <MachineStopPage daemon={daemon} facts={stop} />}
-              </PageScrollRegion>
-            </main>
-            {!bare ? <RightSide daemon={daemon} route={route} /> : null}
-          </div>
-          {plan.nav.side === 'bottom' && !bare ? (
-            <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
-          ) : null}
-        </div>
-        {bare ? null : (
-          <ShellCommandBar
-            daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
-            open={bar.open}
-            focusSignal={bar.signal}
-            onClose={closeBar}
-          />
-        )}
-        {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
+          {bare ? null : (
+            <ShellCommandBar
+              daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
+              open={bar.open}
+              focusSignal={bar.signal}
+              onClose={closeBar}
+            />
+          )}
+          {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
-        <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
-      </div>
+          <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
+        </div>
+      </UnsavedChangesGuard>
     </FrameRootContext.Provider>
   );
 }

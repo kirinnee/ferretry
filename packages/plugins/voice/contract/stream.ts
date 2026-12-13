@@ -130,7 +130,8 @@ export const VoiceSessionSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/u);
  * The one message the machine sends when voice mode is entered, so the ferret switches the grammar of `instructions/voice.md`
  * on for this conversation. It carries no words of the person's.
  */
-export const VOICE_ENTRY_MESSAGE = '(voice mode on) Speak first, narrate as you work, speak the result.';
+export const VOICE_ENTRY_MESSAGE =
+  '(voice mode on) Speak a short reply first, before any tool or long work ("Sure, checking the logs now."). I am listening and not looking at the screen: keep every spoken line short, never read out code, tables, long lists or paths, and when you point at something visual say "I\'ve put it in our chat".';
 
 /**
  * How long a chat's entry claim (the machine's) stands without being renewed, and how often a holder renews it: a tab or phone
@@ -326,13 +327,26 @@ export type ReplyState = z.infer<typeof ReplyStateSchema>;
  * What the audio slot of THIS unit holds: `samples` valid samples of line `id` (the rest of the slot is zeros). `last`
  * ends the line; `failed` (a fixed code) says the line could not be spoken, so the device reads it instead.
  */
-export const ReplyAudioSchema = z.strictObject({
+export const ReplyAudioPartSchema = z.strictObject({
   id: z.number().int().nonnegative(),
   samples: z.number().int().nonnegative().max(REPLY_AUDIO_SAMPLES),
   last: z.boolean(),
   failed: z.string().min(1).max(64).optional(),
 });
+export type ReplyAudioPart = z.infer<typeof ReplyAudioPartSchema>;
+
+/**
+ * The audio of a unit may END one line and START the next (`next`): a line's last unit is rarely full, and a unit that left the
+ * rest of its 200 ms empty would put a gap of up to 160 ms between two lines of one reply, since the downlink carries one unit per
+ * tick. `next` is only ever the first sound of the next line (never a failure), and only after a first part that ended its line.
+ * The packets are the first part's frames, then `next`'s.
+ */
+export const ReplyAudioSchema = ReplyAudioPartSchema.extend({ next: ReplyAudioPartSchema.optional() });
 export type ReplyAudio = z.infer<typeof ReplyAudioSchema>;
+
+/** How many frames the audio of a unit takes: its first part's, and `then`'s. */
+export const framesOfAudio = (audio: ReplyAudio | undefined): number =>
+  audio === undefined ? 0 : framesFor(audio.samples) + framesFor(audio.next?.samples ?? 0);
 
 /** Where the packets of THIS downlink unit's audio are: how many, and each one's length in bytes, so the browser can cut the audio area back into packets. */
 export const DownlinkPacketsSchema = z.strictObject({
@@ -347,12 +361,28 @@ export type DownlinkPackets = z.infer<typeof DownlinkPacketsSchema>;
 /** The longest caption fragment one downlink unit carries for a line; a longer line arrives over consecutive units. */
 export const LINE_CAPTION_MAX_CHARS = 256;
 
+/** The most word starts one caption carries (a piece is a dozen words): a longer list is not sent. */
+export const LINE_CAPTION_WORDS_MAX = 48;
+
+/** The latest a word may start, in milliseconds into a line (10 minutes): the cap keeps a bad number a bad number. */
+export const LINE_CAPTION_MS_MAX = 600_000;
+
 /** The line the audio of this unit belongs to, and the next piece of what it says (a caption), so the words show as they are spoken. */
 export const LineCaptionSchema = z.strictObject({
   id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
   offset: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
   text: z.string().max(LINE_CAPTION_MAX_CHARS),
+  /**
+   * Where each word of `text` starts, in milliseconds from the first sound of the LINE (estimated on the machine: the voice
+   * returns no word timings). Absent when there is none. Longer than {@link LINE_CAPTION_WORDS_MAX}, or not a list of
+   * whole milliseconds, it reads as absent rather than failing the unit: a timing is never worth a stream.
+   */
+  wordsMs: z
+    .array(z.number().int().nonnegative().max(LINE_CAPTION_MS_MAX))
+    .max(LINE_CAPTION_WORDS_MAX)
+    .optional()
+    .catch(undefined),
 });
 export type LineCaption = z.infer<typeof LineCaptionSchema>;
 
@@ -420,7 +450,7 @@ export function encodeDownlinkUnit(
   const total = packets.reduce((sum, packet) => sum + packet.length, 0);
   if (packets.length > DOWNLINK_PACKETS_MAX || total > sizes.downOpusBytes)
     throw new StreamProtocolError('a downlink packet does not fit its unit');
-  if (framesFor(snapshot.audio?.samples ?? 0) !== packets.length)
+  if (framesOfAudio(snapshot.audio) !== packets.length)
     throw new StreamProtocolError('a downlink audio area holds exactly the packets its snapshot says');
   const { packets: _described, ...rest } = snapshot;
   const described: StreamSnapshot = {
@@ -467,7 +497,7 @@ export function decodeDownlinkUnit(
   const lengths = snapshot.packets?.lengths ?? [];
   if (snapshot.packets !== undefined && snapshot.packets.count !== lengths.length)
     throw new StreamProtocolError('a downlink packet count does not match its lengths');
-  if (framesFor(snapshot.audio?.samples ?? 0) !== lengths.length)
+  if (framesOfAudio(snapshot.audio) !== lengths.length)
     throw new StreamProtocolError('a downlink audio area holds exactly the packets its snapshot says');
   const packets: Uint8Array[] = [];
   let at = 0;
@@ -629,8 +659,12 @@ export const SampleCutSchema = z.strictObject({
 });
 export type SampleCut = z.infer<typeof SampleCutSchema>;
 
-/** The note quotes this many of the last words heard, and this many of the first words not heard (one more of each is sent, so the note can say there was more). */
-export const NOTE_HEARD_WORDS = 12;
+/**
+ * The note quotes only the last {@link NOTE_HEARD_WORDS} words heard (the ferret has its own reply, so what was not heard is implied: round 10, a cut note
+ * of about a fifth of its old size). Up to {@link NOTE_UNHEARD_WORDS} words not heard are still kept, only to know the reply was cut (nothing is sent when all of it was heard).
+ * One more heard word than the note quotes is kept, so the note can say there was more.
+ */
+export const NOTE_HEARD_WORDS = 6;
 export const NOTE_UNHEARD_WORDS = 30;
 
 /**
@@ -648,19 +682,15 @@ export type TextCut = z.infer<typeof TextCutSchema>;
 export const SpeechCutSchema = z.union([SampleCutSchema, TextCutSchema]);
 export type SpeechCut = z.infer<typeof SpeechCutSchema>;
 
-const quoted = (words: readonly string[]): string => words.join(' ').replaceAll('"', "'");
-
 /**
- * The note that tells the ferret where its reply was cut off: the shape `instructions/voice.md` teaches. The machine builds it
+ * The note that tells the ferret where its reply was cut off, `[cut after: "…last words heard"]`: the shape `instructions/voice.md` teaches, read back by Conversation's `readVoiceMessage`. The machine builds it
  * from either kind of cut, and a device that sends the person's words itself (the phone's own engine) builds the same note.
  */
-export function noteText(heard: readonly string[], unheard: readonly string[]): string {
+export function noteText(heard: readonly string[]): string {
   const tail = heard.slice(-NOTE_HEARD_WORDS);
-  const head = unheard.slice(0, NOTE_UNHEARD_WORDS);
-  const before = heard.length > NOTE_HEARD_WORDS ? '… ' : '';
-  const after = unheard.length > NOTE_UNHEARD_WORDS ? ' …' : '';
-  const said = tail.length === 0 ? 'nothing' : `"${before}${quoted(tail)}"`;
-  return `[heard up to: ${said}; not heard: "${quoted(head)}${after}"]`;
+  if (tail.length === 0) return '[cut after: nothing]';
+  const before = heard.length > NOTE_HEARD_WORDS ? '…' : '';
+  return `[cut after: "${before}${tail.join(' ').replaceAll('"', "'")}"]`;
 }
 
 /** The bytes the two quoted strings of a text cut may use inside a frame (the rest is the frame's own JSON). */

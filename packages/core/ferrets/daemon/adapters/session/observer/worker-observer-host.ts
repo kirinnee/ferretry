@@ -185,7 +185,7 @@ export class WorkerObserverHost implements SessionObserverHost {
       for (const patch of patches) {
         const at = this.ports.clock.now();
         try {
-          if (patch.kind === 'turn') await this.ports.applier.apply(session, patch, at);
+          if (patch.kind !== 'question') await this.ports.applier.apply(session, patch, at);
           // Never written under a live answer drive: it owns the freshest state, and the facts it writes
           // bring the question back to the worker.
           else

@@ -17,7 +17,7 @@ import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { cn } from '../ui/lib/class-names.ts';
 import { groupTabs, type NewTabChoice, nextTab, type PhoneTab } from './ferret-workspace-model.ts';
-import { CHIP_CLASS, ICON_BUTTON_CLASS, phoneChipId } from './phone-tab-row.tsx';
+import { ICON_BUTTON_CLASS, phoneChipId } from './phone-tab-row.tsx';
 
 /** The tab last chosen in each group, kept for the visit (not saved), so a group opens where the person left it. */
 const lastInGroup = new Map<string, string>();
@@ -27,8 +27,19 @@ export const forgetSideTabs = (): void => {
   lastInGroup.clear();
 };
 
-const ACTIVE_CHIP = 'bg-surface-2 text-fg shadow-[inset_0_0_0_1px_var(--border-strong)]';
-const IDLE_CHIP = 'text-muted hover:text-fg';
+/**
+ * Two levels, drawn differently so a person reads them as two: the GROUPS are one quiet segmented control (a filled track, the
+ * active segment raised on the surface colour with a soft shadow, no outline), the TABS are plain text, smaller and lighter, the
+ * active one underlined 2px in the accent. Colours, radii and shadows are theme tokens only, so every style and palette draws them.
+ */
+const SEGMENT =
+  'flex h-7 max-w-[14rem] shrink-0 items-center rounded-control px-control-x text-cell font-semibold leading-none transition-colors max-md:h-11';
+const SEGMENT_ACTIVE = 'bg-surface text-fg shadow-control';
+const SEGMENT_IDLE = 'text-muted hover:text-fg';
+const TAB =
+  'flex h-8 max-w-[14rem] shrink-0 items-center border-b-2 px-2.5 text-meta font-medium leading-none transition-colors max-md:h-11';
+const TAB_ACTIVE = 'border-accent text-fg';
+const TAB_IDLE = 'border-transparent text-muted hover:text-fg';
 
 export interface SideTabRowProps {
   /** Instance id for the tab ids — two retained pages must not collide. */
@@ -105,24 +116,29 @@ export function SideTabRow({
 
   return (
     <div
-      className="relative flex min-w-0 shrink-0 flex-col border-b border-border-soft bg-surface px-3 py-0.5"
+      className="relative flex min-w-0 shrink-0 flex-col border-b border-border-soft bg-surface px-3 pt-2"
       data-phone-tab-row=""
       data-side-tab-row=""
     >
       {showGroups ? (
-        <nav aria-label="Tab groups" className="flex min-w-0 flex-wrap items-center gap-0.5" data-tab-groups="">
-          {groups.map(group => (
-            <button
-              aria-pressed={group === current}
-              className={cn(CHIP_CLASS, 'font-semibold', group === current ? ACTIVE_CHIP : IDLE_CHIP)}
-              data-tab-group={group.label}
-              key={group.label}
-              onClick={() => open(group)}
-              type="button"
-            >
-              <span className="truncate">{group.label}</span>
-            </button>
-          ))}
+        <nav aria-label="Tab groups" className="flex min-w-0 items-center gap-2 pb-1.5" data-tab-groups="">
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-0.5 rounded-control bg-surface-3 p-0.5"
+            data-tab-group-track=""
+          >
+            {groups.map(group => (
+              <button
+                aria-pressed={group === current}
+                className={cn(SEGMENT, group === current ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+                data-tab-group={group.label}
+                key={group.label}
+                onClick={() => open(group)}
+                type="button"
+              >
+                <span className="truncate">{group.label}</span>
+              </button>
+            ))}
+          </div>
           {plusButton}
         </nav>
       ) : null}
@@ -130,14 +146,14 @@ export function SideTabRow({
         <div
           aria-label={label}
           aria-orientation="horizontal"
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-1"
           data-tab-list=""
           role="tablist"
         >
           {own.map(tab => (
             <button
               aria-selected={tab.key === active}
-              className={cn(CHIP_CLASS, tab.key === active ? ACTIVE_CHIP : IDLE_CHIP)}
+              className={cn(TAB, tab.key === active ? TAB_ACTIVE : TAB_IDLE)}
               data-phone-chip={tab.key}
               id={phoneChipId(rowId, tab.key)}
               key={tab.key}

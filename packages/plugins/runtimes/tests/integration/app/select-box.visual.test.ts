@@ -295,13 +295,9 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
                 change: {
                   kind: 'machine.settings',
                   defaultRuntime: 'codex-team',
-                  browserMode: 'headless',
-                  browserProxy: null,
                   browserPorts: 'random',
                   browserFirewallFailure: 'warn',
                   autoResume: true,
-                  agendaMode: false,
-                  publicUsageFeed: false,
                 },
               },
             },

@@ -868,8 +868,8 @@ no file holds and no route returns.
   `PUT /v1/config/file`** against this machine's current etag; **a repeat copy merges them key by key**
   (below). Either way the loosening rule applies exactly as to any other editor: a copied file that loosens (a
   Warden that turns on the Jev guard) is written and **held** until the owner confirms it. Profiles,
-  components, runtimes and logins travel as the reviewed `clone.import` change, and agent controls and the
-  default runtime as one `machine.settings` change — `machine.yaml` is not copied whole, because its
+  components, runtimes and logins travel as the reviewed `clone.import` change, and the default runtime as a smaller
+  `machine.settings` change; the agent controls are `limits.yaml`'s and are written there — `machine.yaml` is not copied whole, because its
   `advanced` block names this machine's own paths. Before anything is written the preview lists
   every secret and sign-in the copied settings need (`${secret:NAME}` references, the Jev, Groq or Cerebras key
   a copied Warden or voice setting spends, a login that arrives empty), each marked when this machine already
@@ -896,9 +896,11 @@ no file holds and no route returns.
     `warden.yaml` for a device that could not. A relayed browser is a governed device for all of it. Review rows
     carry `loosens`, judged per key against what is in effect now. A loosening write is put into effect only
     when the caller is at the machine; from any other device it is **written and held** and confirmed as any held
-    edit is. The controls are a smaller `machine.settings` change with only the taken fields, in the copy's own
-    batch; turning something agents may control back **on** from a remote device still needs a passkey proved for
-    that act, and a ferret never can.
+    edit is. The controls are two keyed owners: the default runtime is a smaller `machine.settings` change with only the
+    taken field, in the copy's own batch, and the `agentControl.*` switches taken are edited into `limits.yaml` as text
+    and written through the same door as any settings file (Runtimes holds no copy of them). Turning something agents
+    may control back **on** is a loosening of `limits.yaml`, so from a remote device it is **written and held** for the
+    owner like any other; a ferret never can.
   - The record then holds the **digest of every key the source's document holds** (digests only, never a value;
     a `${secret:NAME}` stays a reference), once each write has landed or been held. A held change turned down
     later shows next time as _changed here_ — correct.

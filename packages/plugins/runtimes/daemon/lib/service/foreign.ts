@@ -22,7 +22,7 @@ import {
   unsupportedHarnessSentence,
 } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import type { BrowserModeSchema, BrowserPortsSettingSchema } from '../../../contract/index.ts';
+import type { BrowserPortsSettingSchema } from '../../../contract/index.ts';
 
 /** A runtime's old name and its new one (the edits that re-point every other file that names it). */
 // GAP(kernel): `fleet/src/lib/config-files/render.ts`.
@@ -89,8 +89,7 @@ export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
 // ── the browser settings a machine change carries ────────────────────────────────────────────────
 
-// GAP(browsers): the types are Browsers' (`BrowserMode`, `BrowserPortsSetting`); the runtimes contract holds the schemas.
-export type BrowserMode = z.infer<typeof BrowserModeSchema>;
+// GAP(browsers): the types are Browsers' (`BrowserPortsSetting`); the runtimes contract holds the schemas.
 export type BrowserPortsSetting = z.infer<typeof BrowserPortsSettingSchema>;
 
 // ── finding a harness command ────────────────────────────────────────────────────────────────────

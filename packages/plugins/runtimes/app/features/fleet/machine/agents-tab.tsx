@@ -3,21 +3,23 @@
  * what they may do (permissions, what they may control), then how they come back (auto-resume, agenda mode,
  * conversations). The Warden, learning and pack settings are their own plugins' tabs here.
  *
- * Auto-resume and agenda mode are each one `machine.settings` change (`machine-settings.ts`: the wire carries them all
+ * Auto-resume is one `machine.settings` change (`machine-settings.ts`: the wire carries them all
  * together, so a section that edits one never clobbers the rest), applied through the same preview-and-apply panel as
  * every Machines change. Whether a caller may save, and whether a loosening waits for the owner, is the daemon's answer
  * (`machine.authority`, `changes.authority`): this screen asks, it does not decide. A setting Runtimes holds no file
  * for is written to the file that owns it, through the kernel's config file routes: "Keep in sync" is
- * `conversation.yaml`, "What agents may control" is `limits.yaml`.
+ * `conversation.yaml`, "What agents may control" is `limits.yaml` and "Agenda mode" is `agenda.yaml`.
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { ChoiceCards, SettingRow, SettingSwitch } from '@ferretry/app';
+import { ChoiceCards, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
+  AGENDA_FILE,
+  AGENDA_PLUGIN,
   type AgentControl,
   LIMITS_FILE,
   LIMITS_PLUGIN,
@@ -26,6 +28,7 @@ import {
 } from '../../../../contract/index.ts';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
+import { readAgendaMode, saveAgendaMode } from '../../../lib/agenda-mode-file.ts';
 import { readAgentControl, saveAgentControl } from '../../../lib/agent-control-file.ts';
 import { CONVERSATION_FILE, readKeepInSyncDocument, saveKeepInSync } from '../../../lib/conversation-file.ts';
 import { reasonOf } from '../../../lib/config-files.ts';
@@ -286,6 +289,7 @@ function AgentControlSection({
             submitLabel="Save what agents may control"
             onSubmit={save}
           >
+            <UnsavedHint dirty />
             <Button type="button" data-agent-control-undo="" onClick={() => setDraft(saved)}>
               Undo
             </Button>
@@ -368,6 +372,7 @@ function AutoResumeSection({
               submitLabel="Save auto-resume"
               onSubmit={save}
             >
+              <UnsavedHint dirty />
               <Button type="button" data-auto-resume-undo="" onClick={() => setDraft(current)}>
                 Keep {AUTO_RESUME_WORDS[current].title}
               </Button>
@@ -379,43 +384,100 @@ function AutoResumeSection({
   );
 }
 
-function AgendaModeSection({ machine, machineName, changes, onSaved }: SectionProps) {
-  const current = machine.agendaMode ? 'on' : 'off';
-  const [draft, setDraft] = useState<'on' | 'off'>(current);
-  const pending = draft !== current;
+/**
+ * Settings › Agents › Agenda mode. The switch is `agendaMode` in `agenda.yaml` — the file the Agenda plugin reads at every
+ * ferret start (`agenda-mode-file.ts`) — so the page reads it from there and Save writes it there. It is never a
+ * loosening, so a save applies at once.
+ */
+function AgendaModeSection({
+  client,
+  machineName,
+  authority,
+}: {
+  readonly client: LiveRuntimesClient;
+  readonly machineName: string;
+  readonly authority: AccountChanges['authority'];
+}) {
+  const [saved, setSaved] = useState<'on' | 'off' | null>(null);
+  const [draft, setDraft] = useState<'on' | 'off' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const savedRef = useRef<'on' | 'off' | null>(null);
+
+  const read = useCallback((): (() => void) => {
+    let live = true;
+    readAgendaMode(client).then(
+      on => {
+        if (!live || on === null) return;
+        const next = on ? 'on' : 'off';
+        const before = savedRef.current;
+        savedRef.current = next;
+        setSaved(next);
+        // An edit in progress is the person's: only a draft that was not edited follows the file.
+        setDraft(now => (now === null || now === before ? next : now));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  useEffect(read, [read]);
+  useConfigFileChanges(client, AGENDA_FILE, () => void read(), AGENDA_PLUGIN);
+
+  const pending = saved !== null && draft !== null && draft !== saved;
   const save = (): void => {
-    void changes.apply(machineSettings(machine, { agendaMode: draft === 'on' })).then(result => {
-      if (result.kind !== 'applied') return;
-      onSaved();
-    });
+    if (draft === null) return;
+    setBusy(true);
+    setRefusal(null);
+    saveAgendaMode(client, draft === 'on').then(
+      result => {
+        setBusy(false);
+        if (result === 'broken') return setRefusal('agenda.yaml has a problem; fix it in the Files panel first.');
+        savedRef.current = draft;
+        setSaved(draft);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setRefusal(reasonOf(failure));
+      },
+    );
   };
   return (
     <FleetGroup label="Agenda mode" name="agenda-mode">
       <SwitchRow
         checked={draft === 'on'}
+        disabled={draft === null}
         label="Agenda mode for new ferrets"
-        explanation={AGENDA_MODE_WORDS[draft].detail}
+        explanation={AGENDA_MODE_WORDS[draft ?? 'on'].detail}
         onChange={on => {
           setDraft(on ? 'on' : 'off');
-          changes.clear();
+          setRefusal(null);
         }}
       />
-      {pending ? (
+      {pending && saved !== null ? (
         <Block>
           <ChangeApplyPanel
             machineName={machineName}
-            authority={changes.authority}
-            busy={changes.busy}
-            refusal={changes.refusal}
+            authority={authority}
+            busy={busy}
+            refusal={refusal}
             submitLabel="Save agenda mode"
             onSubmit={save}
           >
-            <Button type="button" data-agenda-mode-undo="" onClick={() => setDraft(current)}>
-              Keep {AGENDA_MODE_WORDS[current].title}
+            <UnsavedHint dirty />
+            <Button type="button" data-agenda-mode-undo="" onClick={() => setDraft(saved)}>
+              Keep {AGENDA_MODE_WORDS[saved].title}
             </Button>
           </ChangeApplyPanel>
         </Block>
-      ) : null}
+      ) : refusal === null ? null : (
+        <Block>
+          <p role="alert" className="m-0 text-cell leading-base text-err" data-change-refusal="">
+            {refusal}
+          </p>
+        </Block>
+      )}
     </FleetGroup>
   );
 }
@@ -510,7 +572,7 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
       <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
       <AgentControlSection client={client} machineName={machineName} authority={changes.authority} />
       <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} client={client} />
-      <AgendaModeSection key={`agenda-${String(machine.agendaMode)}`} {...props} />
+      <AgendaModeSection client={client} machineName={machineName} authority={changes.authority} />
       <ConversationsSection client={client} />
     </div>
   );

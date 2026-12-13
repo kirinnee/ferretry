@@ -60,7 +60,7 @@ function decidesTurn(record: HarnessTailRecord): boolean {
  * One parsed rollout event as the record the turn watch and the live readout read (`HarnessTailRecord`): kinds, roles,
  * instants and counts. NO text leaves this function except the first line of a turn failure (a `notice`), which
  * `mask` has seen WHOLE before the line is taken and cut: a vault value that crosses the cut would otherwise survive as a
- * prefix. Events that say nothing about a turn (settings, attachments) are dropped.
+ * prefix. Settings carry only ids and enum words (the served model, the effort, the tier). Attachments are dropped.
  */
 export function tailRecordOf(event: TranscriptEvent, mask: (text: string) => string): HarnessTailRecord | undefined {
   const at = event.timestamp === undefined ? {} : { at: event.timestamp as Instant };
@@ -90,6 +90,15 @@ export function tailRecordOf(event: TranscriptEvent, mask: (text: string) => str
           ? {}
           : { cacheCreationInputTokens: event.usage.cacheCreationInputTokens }),
         ...(event.usage.contextTokens === undefined ? {} : { contextTokens: event.usage.contextTokens }),
+        ...(event.usage.model === undefined ? {} : { model: event.usage.model }),
+      };
+    case 'settings':
+      return {
+        kind: 'settings',
+        ...at,
+        ...(event.settings.model === undefined ? {} : { model: event.settings.model }),
+        ...(event.settings.reasoningEffort === undefined ? {} : { reasoningEffort: event.settings.reasoningEffort }),
+        ...(event.settings.serviceTier === undefined ? {} : { serviceTier: event.settings.serviceTier }),
       };
     case 'compaction':
       return {
