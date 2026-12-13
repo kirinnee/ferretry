@@ -25,18 +25,21 @@
  */
 
 import { Terminal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useStickToBottom } from '@ferretry/app';
 import { JumpToLatest, useLinkBehaviour } from '@ferretry/app/ui';
 import { type DaemonConnection, type DaemonSessionScope, daemonSessionKey } from '../shell.ts';
 import { splitLinkedRuns } from '../lib/terminal-links.ts';
 import {
   describeSnapshotError,
+  type Ink,
   fitFontPx,
   fitIsReadable,
   formatSnapshotAge,
   formatSnapshotClock,
+  dimPieces,
   paneColumns,
+  readInk,
   trimBlankTail,
 } from './terminal-snapshot-model.ts';
 
@@ -84,6 +87,8 @@ export const TerminalSnapshotView = ({
   wrapLines = false,
 }: TerminalSnapshotViewProps) => {
   const [text, setText] = useState('');
+  // Where the capture's dim (SGR 2) runs sit in `text`: Claude Code's suggested prompt is dim, and drawn plain it reads as typed.
+  const [dim, setDim] = useState<Ink['dim']>([]);
   // `stale` is a failed read; whether it is "stale" or "unreadable" depends on whether a snapshot was ever read
   // (`lastUpdatedAt`): a failure before the first one has nothing to be stale.
   const [stale, setStale] = useState(false);
@@ -100,6 +105,7 @@ export const TerminalSnapshotView = ({
   if (renderedKey !== key) {
     setRenderedKey(key);
     setText('');
+    setDim([]);
     setStale(false);
     setErrorMessage(null);
     setLastUpdatedAt(null);
@@ -118,7 +124,9 @@ export const TerminalSnapshotView = ({
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const snapshot = await readSnapshot(daemon, scope);
-      setText(trimBlankTail(snapshot));
+      const ink = readInk(snapshot);
+      setText(trimBlankTail(ink.text));
+      setDim(ink.dim);
       setLastUpdatedAt(now());
       setStale(false);
       setErrorMessage(null);
@@ -272,9 +280,18 @@ export const TerminalSnapshotView = ({
             >
               {text === ''
                 ? '(no snapshot yet)'
-                : runs.map(run =>
-                    run.kind === 'text' ? (
-                      run.text
+                : runs.map(run => {
+                    const pieces = dimPieces(run.text, run.at, dim).map(piece =>
+                      piece.dim ? (
+                        <span className="text-muted" data-terminal-dim="" key={piece.at}>
+                          {piece.text}
+                        </span>
+                      ) : (
+                        piece.text
+                      ),
+                    );
+                    return run.kind === 'text' ? (
+                      <Fragment key={run.at}>{pieces}</Fragment>
                     ) : (
                       <a
                         className="text-accent underline-offset-2 hover:underline focus-visible:underline"
@@ -285,10 +302,10 @@ export const TerminalSnapshotView = ({
                         rel="noopener noreferrer"
                         target="_blank"
                       >
-                        {run.text}
+                        {pieces}
                       </a>
-                    ),
-                  )}
+                    );
+                  })}
             </pre>
             {links.sheet}
           </div>

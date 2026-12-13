@@ -3,7 +3,11 @@ import should from 'should';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import type { Redaction } from '@ferretry/kernel/contract';
-import { maskedText, redactCapture as redactWithScope } from '../../../../daemon/lib/terminal/redacted-capture.ts';
+import {
+  maskedInk,
+  maskedText,
+  redactCapture as redactWithScope,
+} from '../../../../daemon/lib/terminal/redacted-capture.ts';
 import type { TerminalCapture } from '../../../../daemon/lib/terminal/redraw.ts';
 
 const ESC = '\u001b';
@@ -291,5 +295,13 @@ describe('redactCapture pacing and maskedText', () => {
     should(await maskedText({ ...plain, textAsync: async (s: string) => `async:${s}` } as never, 'a hunter2')).equal(
       'async:a hunter2',
     );
+  });
+});
+
+describe('maskedInk', () => {
+  it('keeps the SGR codes and masks a known value cell for cell', async () => {
+    const ink = `${ESC}[2mtoken hunter2${ESC}[22m\n${RESET}plain${RESET}`;
+    const out = await redactorOf('hunter2').read(scope => maskedInk(scope, ink));
+    should(out).equal(`${ESC}[2mtoken *******${ESC}[22m\n${RESET}plain${RESET}`);
   });
 });

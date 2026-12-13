@@ -190,3 +190,12 @@ export async function redactCapture(capture: TerminalCapture, scope: RedactionSc
 export async function maskedText(scope: RedactionScope, text: string): Promise<string> {
   return scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 }
+
+/**
+ * A `capture-pane -e` text (rows with their SGR codes) masked cell for cell, for a viewer that draws the codes (the
+ * Console's dim ghost text). The codes stay, the secrets are overwritten in place, and a redactor that fails fails the read.
+ */
+export async function maskedInk(scope: RedactionScope, text: string): Promise<string> {
+  const capture = { lines: text.split('\n'), cols: 0, rows: 0, cursorX: 0, cursorY: 0, historySize: 0 };
+  return (await redactCapture(capture, scope)).lines.join('\n');
+}
