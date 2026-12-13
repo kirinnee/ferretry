@@ -530,9 +530,8 @@ export class ReplyOut {
     ) {
       const next = this.takePart(follow.id, packets, room);
       this.played(audio.samples + next.samples);
-      if (next.samples > 0)
-        return { audio: { ...audio, next }, packets, ...(room.line === undefined ? {} : { line: room.line }) };
-      return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
+      const line = room.line === undefined ? {} : { line: room.line };
+      return next.samples > 0 ? { audio: { ...audio, next }, packets, ...line } : { audio, packets, ...line };
     }
     this.played(audio.samples);
     return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
