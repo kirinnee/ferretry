@@ -4,7 +4,7 @@ import type { SendRecord } from '../../stores.ts';
 import { byHarnessFamily } from '../../harness-family.ts';
 
 /**
- * &B153 — PROVING A HARNESS TOOK A DELIVERED POINTER BACK, rather than a person recalling it.
+ * &B153 — PROVING A HARNESS TOOK DELIVERED TEXT BACK (a pointer or a message typed as itself), rather than a person recalling it.
  *
  * On 2026-11-06 a lead's turn-007 pointer was submitted and Claude Code wrote its user record — then, before
  * any reply, rewound it into the composer. The same pointer can sit in the box for a harmless reason too: a
@@ -15,8 +15,9 @@ import { byHarnessFamily } from '../../harness-family.ts';
  * a parent. Anything less — another harness, a record outside what was read, an unreadable file — is
  * `unknown`, and an unknown is never pressed: the text stays for a person.
  *
- * ONE REPAIR PER SEND. The send path presses a taken-back pointer once; taken back again it is flagged and escalated,
- * never pressed again — its earlier user records are no longer on the ledger to prove anything against.
+ * A BOUNDED REPAIR PER SEND. The send path presses taken-back text at most `RETRACTION_REPAIR_LIMIT` times (each press
+ * reopens the send, and only the NEW user record that press writes can settle it, so every proof is about the newest
+ * record); past that it is flagged and escalated, never pressed again. Inline text counts as well as a pointer.
  *
  * DECLARED GAP: the proof says the RECORD was never answered, not who put the text in the box now. A person who
  * clears a taken-back pointer and types or recalls exactly the same pointer gets it pressed. That text is byte for

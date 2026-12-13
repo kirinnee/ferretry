@@ -22,7 +22,8 @@ import {
   typedIntoBusyPane,
 } from '../../../contract/index.ts';
 import {
-  retractedPointer,
+  RETRACTION_REPAIR_LIMIT,
+  retractedText,
   sameComposerText,
   showsOwnText,
   strandablePointer,
@@ -1208,7 +1209,7 @@ export class SessionSendService {
       outcome,
       by,
       reason: retracted
-        ? 'pointer taken back into the composer by the harness'
+        ? 'taken back into the composer by the harness'
         : strandablePointer(record) === undefined
           ? 'typed but not submitted'
           : 'pointer typed but not submitted',
@@ -1252,9 +1253,8 @@ export class SessionSendService {
     // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
     if (record.evidence !== undefined && record.fate !== 'delivered') return false;
     if (record.fate !== 'delivered') return true;
-    // ONE repair per send: a pointer pressed once already and taken back again is escalated, never pressed again.
-    // Its earlier user records are no longer on the ledger, so a later recall could otherwise lean on a stale one.
-    return (record.submitNudges ?? 0) === 0 && (await this.ours(id, record));
+    // A BOUNDED repair (`RETRACTION_REPAIR_LIMIT`): taken back that often, it is escalated and never pressed again.
+    return (record.submitNudges ?? 0) < RETRACTION_REPAIR_LIMIT && (await this.ours(id, record));
   }
 
   /**
@@ -1269,13 +1269,13 @@ export class SessionSendService {
 
   /**
    * &B153: the delivered pointer of this session that the harness has put back in its composer, if an idle,
-   * undialogued pane shows exactly that (`retractedPointer`) — for the Warden's input-stuck sweep, which
+   * undialogued pane shows exactly that (`retractedText`) — for the Warden's input-stuck sweep, which
    * otherwise only sees sends the tracker still watches. Reads the pane; presses nothing.
    */
   async retractedDraft(id: SessionId): Promise<string | undefined> {
     return await this.ports.serial.run(id, async () => {
       const records = await this.ports.ledger.list(id);
-      if (!records.some(record => retractedPointer(record, records) !== undefined)) return undefined;
+      if (!records.some(record => retractedText(record, records) !== undefined)) return undefined;
       const pane = await this.ports.terminal.observe(id);
       if (!this.finishable(pane) || pane.draft === undefined) return undefined;
       const stranded = strandedSend(pane.draft, records);

@@ -33,6 +33,7 @@ import {
   type SendTarget,
   type SendTerminal,
   EntriesRetractionProof,
+  RETRACTION_REPAIR_LIMIT,
   type SendRetractionProof,
   type SendTracking,
   type SendTransition,
@@ -2680,7 +2681,7 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       should(built.ledger.records.get('send-0')?.fateAt).be.undefined();
       should(built.repository.journal_.at(0)).match({
         event: 'control.send_resubmitted',
-        data: { by: 'warden', reason: 'pointer taken back into the composer by the harness' },
+        data: { by: 'warden', reason: 'taken back into the composer by the harness' },
       });
       should(built.repository.transitions).be.empty();
       should(built.tracked).eql([ID]);
@@ -2706,10 +2707,23 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
       should(built.terminal.calls).not.containEql('submitComposer');
     });
 
-    it('repairs a send ONCE: taken back again, it is flagged and escalated but never pressed (review round 3)', async () => {
-      // Repair 1 re-opened it and the tracker settled it on its NEW user record; that one was taken back too.
+    it('repairs a send again when its NEW user record is taken back too (voice: speech wins over each repaired turn)', async () => {
+      // Repair 1 re-opened it and the tracker settled it on its NEW user record; the owner talked over that turn as well.
       const again = delivered({
         submitNudges: 1,
+        evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
+      });
+      const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
+
+      should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+      should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+      should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 2 });
+    });
+
+    it('repairs a send a BOUNDED number of times: past the limit it is flagged and escalated but never pressed', async () => {
+      // Every repair re-opened it and the tracker settled it on a NEW user record; the last one was taken back too.
+      const again = delivered({
+        submitNudges: RETRACTION_REPAIR_LIMIT,
         evidence: { ...delivered().evidence!, key: 'e7d3ded4-47ac-4b92-ac07-c5ebc422f393' },
       });
       const built = taken([pane({ draft: POINTER })], new FakeRetraction(true), again);
@@ -2770,6 +2784,66 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
 
       should(await built.service.resubmit(ID, 'send-0')).match({ fate: 'delivered' });
       should(built.terminal.calls).not.containEql('submitComposer');
+    });
+
+    describe('the stuck voice send (2026-12-13): delivered words the harness rewound into the box', () => {
+      // ~/.ferretry5 ferret mxlfef5n, send 16ad75f1f93f:5: submitted, recorded as a user record (turn 12), then voice mode's
+      // "speech wins" interrupted the turn before any reply and Claude Code put the words back in the prompt. The queue
+      // read them as a person's draft, so the owner's next words and the "voice mode off" marker waited behind them.
+      const WORDS = "(voice) Let's just have a normal conversation. I'm at on three D now.";
+      const spoken = (overrides: Partial<SendRecord> = {}): SendRecord =>
+        delivered({ path: 'direct', message: WORDS, matchText: WORDS, senderKind: 'human', ...overrides });
+
+      it('lets the queue finish them with one strict Enter, re-opening the send, instead of waiting on a "draft"', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+        should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(built.terminal.submitStrict).eql([true]);
+        should(built.ledger.records.get('send-0')).match({ fate: 'accepted', submitNudges: 1 });
+        should(built.repository.journal_.at(0)).match({
+          event: 'control.send_resubmitted',
+          data: { by: 'queue', reason: 'taken back into the composer by the harness' },
+        });
+      });
+
+      it('tells the Warden about them, so they are pressed even with nothing queued behind', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+        should(await built.service.retractedDraft(ID)).equal('send-0');
+        should(await built.service.resubmitStuck(ID, 'send-0')).equal('submitted');
+      });
+
+      it('leaves them alone when the transcript shows them answered: the person pressed Up to recall them', async () => {
+        const built = taken([pane({ draft: WORDS })], new FakeRetraction(false), spoken());
+
+        should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+        should(await built.service.retractedDraft(ID)).be.undefined();
+        should(built.terminal.calls).not.containEql('submitComposer');
+      });
+
+      it('never presses a short word, an edited copy or a send something was typed after', async () => {
+        const later = unconfirmed({
+          sendId: 'send-1',
+          path: 'direct',
+          acceptedAt: at('2026-08-01T12:00:00.000Z'),
+          attemptAt: at('2026-08-01T12:00:00.000Z'),
+          message: '(voice) Monterey B.',
+          matchText: '(voice) Monterey B.',
+          fate: 'delivered',
+        });
+        const cases = [
+          taken([pane({ draft: 'Stop.' })], new FakeRetraction(true), spoken({ message: 'Stop.', matchText: 'Stop.' })),
+          taken([pane({ draft: `${WORDS} And this.` })], new FakeRetraction(true), spoken()),
+          taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken(), later),
+        ];
+
+        for (const built of cases) {
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(built.terminal.calls).not.containEql('submitComposer');
+        }
+      });
     });
 
     it('never claims a countless paste chip after the fact: it could be a person’s replacement paste', async () => {

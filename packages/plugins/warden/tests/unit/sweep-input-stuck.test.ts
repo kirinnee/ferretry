@@ -276,10 +276,10 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     should(stuckInput.notices.get('annabeth')?.line).match(/send turn-007 .* Enter was pressed and it is still idle/);
   });
 
-  it('should not read the box when the newest send is not a delivered pointer, nor flag an empty box', async () => {
+  it('should not read the box when the newest send is not delivered text, nor flag an empty box', async () => {
     const stuckInput = new FakeStuckInput();
     stuckInput.sendsBy = {
-      annabeth: [delivered, { ...delivered, sendId: 'later', path: 'direct', acceptedAt: iso(NOW - MINUTE) }],
+      annabeth: [delivered, { ...delivered, sendId: 'later', path: 'revive', acceptedAt: iso(NOW - MINUTE) }],
     };
     const quiet = new FakeStuckInput();
     quiet.sendsBy = { annabeth: [delivered] };

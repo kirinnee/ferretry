@@ -3,7 +3,7 @@ import { queuedMessageInstruction, turnFileInstruction } from '../../../contract
 import should from 'should';
 import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
-  retractedPointer,
+  retractedText,
   sameComposerText,
   showsOwnPointer,
   strandablePointer,
@@ -187,7 +187,7 @@ describe('&B153: a pointer the harness took back after it was delivered', () => 
       record({ sendId: 'older', acceptedAt: at('2026-10-22T08:00:00.000Z'), fate: 'delivered' }),
       delivered(),
     ];
-    should(retractedPointer(delivered(), records)).equal(OURS);
+    should(retractedText(delivered(), records)).equal(OURS);
     should(strandableText(delivered(), records)).equal(OURS);
     should(strandedSend(wrapped(OURS, 40), records)?.sendId).equal('send-1');
   });
@@ -201,7 +201,7 @@ describe('&B153: a pointer the harness took back after it was delivered', () => 
       matchText: 'a later message typed as itself',
       fate: 'delivered',
     });
-    should(retractedPointer(delivered(), [delivered(), later])).be.undefined();
+    should(retractedText(delivered(), [delivered(), later])).be.undefined();
     should(strandedSend(OURS, [delivered(), later])).be.undefined();
   });
 
@@ -212,18 +212,24 @@ describe('&B153: a pointer the harness took back after it was delivered', () => 
       record({ sendId: 'untyped', acceptedAt: at, untyped: true }),
       record({ sendId: 'withdrawn', acceptedAt: at, fate: 'withdrawn' }),
     ])
-      should(retractedPointer(delivered(), [delivered(), other])).equal(OURS);
+      should(retractedText(delivered(), [delivered(), other])).equal(OURS);
   });
 
-  it('claims only a delivered POINTER — never a message typed as itself, nor any other fate', () => {
+  it('claims a delivered message typed as itself too (the stuck voice send, 2026-12-13), but no other fate', () => {
     const ENVELOPE = '[message from ferret lizzette — not from the owner]\nplease rerun the whole suite';
     const inline = delivered({ path: 'native-inline', message: ENVELOPE, matchText: ENVELOPE, turn: undefined });
-    should(retractedPointer(inline, [inline])).be.undefined();
-    should(strandableText(inline, [inline])).be.undefined();
+    should(retractedText(inline, [inline])).equal(ENVELOPE);
+    should(strandableText(inline, [inline])).equal(ENVELOPE);
+    // Too short to tell from a word a person typed: never claimed, delivered or not.
+    const short = delivered({ path: 'direct', message: 'ship it', matchText: 'ship it' });
+    should(retractedText(short, [short])).be.undefined();
+    // A revive's text is typed by a relaunch, never left behind by a send.
+    const revive = delivered({ path: 'revive', message: ENVELOPE, matchText: ENVELOPE });
+    should(retractedText(revive, [revive])).be.undefined();
     for (const fate of ['cancelled', 'timed_out', 'withdrawn'] as const)
-      should(retractedPointer(record({ fate }), [record({ fate })])).be.undefined();
-    should(retractedPointer(delivered({ held: true }), [delivered({ held: true })])).be.undefined();
-    should(retractedPointer(delivered({ matchText: 'Read the file now' }), [delivered()])).be.undefined();
+      should(retractedText(record({ fate }), [record({ fate })])).be.undefined();
+    should(retractedText(delivered({ held: true }), [delivered({ held: true })])).be.undefined();
+    should(retractedText(delivered({ matchText: 'Read the file now' }), [delivered()])).be.undefined();
   });
 
   it('keeps the tracker’s single-record reading unchanged: a delivered send is not watched', () => {
@@ -234,6 +240,41 @@ describe('&B153: a pointer the harness took back after it was delivered', () => 
     should(strandedSend('half a question', [delivered()])).be.undefined();
     should(strandedSend(`${OURS} and also this`, [delivered()])).be.undefined();
     should(strandedSend(THEIRS, [delivered()])).be.undefined();
+  });
+});
+
+describe('the stuck voice send (2026-12-13): delivered words the harness rewound into the box', () => {
+  // ~/.ferretry5 ferret mxlfef5n: send :5 was submitted and recorded (turn 12), then "speech wins" interrupted the turn
+  // before any reply and Claude Code put the words back in the prompt; every later message waited behind them as a "draft".
+  const WORDS = "(voice) Let's just have a normal conversation. I'm at on three D now.";
+  const stop = (n: number, words: string) =>
+    record({
+      sendId: `16ad75f1f93f:${n}`,
+      path: 'direct',
+      fate: 'delivered',
+      acceptedAt: at(`2026-12-13T05:56:2${n}.000Z`),
+      message: words,
+      matchText: words,
+    });
+  const rewound = record({
+    sendId: '16ad75f1f93f:5',
+    path: 'direct',
+    fate: 'delivered',
+    acceptedAt: at('2026-12-13T05:56:50.396Z'),
+    message: WORDS,
+    matchText: WORDS,
+  });
+  const ledger = [stop(3, '(voice) Stop.'), stop(4, '(voice) Stop, stop, stop.'), rewound];
+
+  it('names the rewound send as the one in the box, so the queue can finish it instead of waiting on a "draft"', () => {
+    should(strandedSend(WORDS, ledger)?.sendId).equal('16ad75f1f93f:5');
+    should(strandedSend(wrapped(WORDS, 30), ledger)?.sendId).equal('16ad75f1f93f:5');
+  });
+
+  it('claims it only whole: a clipped or edited copy is a person’s, and an earlier turn recalled is history', () => {
+    should(strandedSend(`${WORDS.slice(0, 30)}…`, ledger)).be.undefined();
+    should(strandedSend(`${WORDS} Also this.`, ledger)).be.undefined();
+    should(strandedSend('(voice) Stop, stop, stop.', ledger)).be.undefined();
   });
 });
 
@@ -266,7 +307,7 @@ describe('&B153: ordering by when a send was last typed (review)', () => {
       matchText: 'a message typed as itself',
     });
 
-    should(retractedPointer(pointerA, [pointerA, inlineB])).equal(OURS);
+    should(retractedText(pointerA, [pointerA, inlineB])).equal(OURS);
     should(strandedSend(OURS, [pointerA, inlineB])?.sendId).equal('send-1');
   });
 });

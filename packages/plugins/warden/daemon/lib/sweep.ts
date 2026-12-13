@@ -229,7 +229,7 @@ import {
 } from './report-overdue.ts';
 import {
   detectStuckInput,
-  mayHoldRetractedPointer,
+  mayHoldRetractedText,
   planStuckInput,
   type StuckInputPress,
   type StuckInputSend,
@@ -2853,11 +2853,11 @@ export class WardenSweepService {
       const sends = await port.sends(candidate.config.id).catch(() => undefined);
       if (sends === undefined) continue;
       ledgers.set(candidate.config.id, sends);
-      // &B153: a delivered pointer the harness took back is invisible to the ledger; only its box shows it.
+      // &B153: delivered text the harness took back is invisible to the ledger; only its box shows it.
       if (
         port.retracted === undefined ||
         stuckSendOf(sends, nowMs) !== undefined ||
-        !mayHoldRetractedPointer(sends, nowMs)
+        !mayHoldRetractedText(sends, nowMs)
       )
         continue;
       const sendId = await port.retracted(candidate.config.id).catch(() => undefined);

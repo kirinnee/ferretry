@@ -25,6 +25,12 @@ import type { SendPath, SendRecord } from '../../stores.ts';
 /** The transports that type a pointer rather than the message itself. */
 const POINTER_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['turn-file', 'native-file']);
 
+/** The transports that type the message itself rather than a pointer at it. */
+const INLINE_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['direct', 'native-inline']);
+
+/** Below this many characters (whitespace ignored) a message could be a person's own words, so it is never claimed. */
+const OWN_TEXT_MIN = 12;
+
 /** The fates of a send whose pointer may still be sitting typed: open, or settled without proof. */
 const UNSETTLED: ReadonlySet<SendRecord['fate']> = new Set<SendRecord['fate']>(['accepted', 'queued', 'unaccounted']);
 
@@ -42,14 +48,20 @@ export function strandablePointer(record: SendRecord): string | undefined {
 }
 
 /**
- * &B153 — A POINTER THE HARNESS TOOK BACK. On 2026-11-06 a lead's turn-007 pointer was typed, its Enter took,
+ * &B153 — TEXT THE HARNESS TOOK BACK. On 2026-11-06 a lead's turn-007 pointer was typed, its Enter took,
  * and Claude Code wrote the user record the tracker settles `delivered` on — then, a second later and before
  * any reply, put the text back into the composer (a background agent's permission prompt was still pending;
  * Claude rewinds a prompt cancelled before its first answer into the box). The ledger said `delivered`, so
  * nothing could ever claim the text again: the ferret sat three hours with its own turn in its box.
  *
+ * NOT ONLY A POINTER (2026-12-13, the stuck voice send). A message typed AS ITSELF is rewound the same way: the
+ * owner's voice turn was submitted and recorded, voice mode's "speech wins" interrupted the turn a second later
+ * because the owner kept talking, and Claude put the words back in the box — where every later message, the
+ * owner's next words and the "voice mode off" marker included, waited behind them as a person's "draft". So a
+ * delivered inline send counts too, under the same floor as an unsettled one ({@link OWN_TEXT_MIN}).
+ *
  * This is only the CANDIDATE rule, from the ledger: the NEWEST send this session typed (by when it was last
- * typed), so once anything was typed after it the pointer seen again is something else and is left alone. It
+ * typed), so once anything was typed after it the text seen again is something else and is left alone. It
  * cannot tell a harness's rewind from a person pressing Up to recall the last prompt, so the send path never
  * presses on it without the transcript's proof that its user record was never answered (`retraction.ts`).
  */
@@ -58,11 +70,26 @@ function lastTypedMs(record: SendRecord): number {
   return Date.parse(record.attemptAt ?? record.acceptedAt);
 }
 
-export function retractedPointer(record: SendRecord, records: readonly SendRecord[]): string | undefined {
-  if (record.fate !== 'delivered' || record.held === true || record.untyped === true || !POINTER_PATHS.has(record.path))
-    return undefined;
-  const pointer = record.matchText;
-  if (pointer === undefined || parseHandoffPointer(pointer) === null) return undefined;
+/** What a delivered send typed that the harness could have put back: its pointer, or its own text when long enough to claim. */
+function takenBackCandidate(record: SendRecord): string | undefined {
+  const typed = record.matchText ?? (INLINE_PATHS.has(record.path) ? record.message : undefined);
+  if (typed === undefined) return undefined;
+  if (POINTER_PATHS.has(record.path)) return parseHandoffPointer(typed) !== null ? typed : undefined;
+  return INLINE_PATHS.has(record.path) && squeezed(typed).length >= OWN_TEXT_MIN ? typed : undefined;
+}
+
+/**
+ * How many times the send path re-enters ONE delivered send the harness took back. It was once; a voice conversation
+ * proved that too few: "speech wins" interrupts every working turn the owner talks over, so the repaired turn can be
+ * rewound again, and a second rewind left the owner's own words blocking the queue for good. Past this the text is
+ * flagged and escalated (`input-stuck.ts`), never pressed again. Counted on the record (`submitNudges`) BEFORE each key.
+ */
+export const RETRACTION_REPAIR_LIMIT = 3;
+
+export function retractedText(record: SendRecord, records: readonly SendRecord[]): string | undefined {
+  if (record.fate !== 'delivered' || record.held === true || record.untyped === true) return undefined;
+  const text = takenBackCandidate(record);
+  if (text === undefined) return undefined;
   // Ordered by when each was last TYPED: a send retried after a later one was delivered is newer than it.
   const typedAt = lastTypedMs(record);
   const newer = records.some(
@@ -73,7 +100,7 @@ export function retractedPointer(record: SendRecord, records: readonly SendRecor
       other.fate !== 'withdrawn' &&
       lastTypedMs(other) >= typedAt,
   );
-  return newer ? undefined : pointer;
+  return newer ? undefined : text;
 }
 
 /**
@@ -124,23 +151,18 @@ export function sameComposerText(left: string, right: string): boolean {
  * a person who cleared our paste and pasted their own draft shows a placeholder too.
  */
 
-/** The transports that type the message itself rather than a pointer at it. */
-const INLINE_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['direct', 'native-inline']);
-
-/** Below this many characters (whitespace ignored) a message could be a person's own words, so it is never claimed. */
-const OWN_TEXT_MIN = 12;
-
 /**
  * The text a send typed that may still be sitting in the composer: its pointer, or — for a message typed as
  * itself — the message, when it is long enough to be told from a person's word. `undefined` when the send is
  * settled, held for a revive, was never typed, or is too short to claim.
  *
- * Given the session's whole ledger, a delivered pointer the harness took back counts too ({@link retractedPointer});
+ * Given the session's whole ledger, delivered text the harness took back counts too ({@link retractedText});
  * without it only unsettled sends do, which is what the tracker's own watch wants.
  */
 export function strandableText(record: SendRecord, records?: readonly SendRecord[]): string | undefined {
-  const pointer = strandablePointer(record) ?? (records === undefined ? undefined : retractedPointer(record, records));
+  const pointer = strandablePointer(record);
   if (pointer !== undefined) return pointer;
+  if (records !== undefined && record.fate === 'delivered') return retractedText(record, records);
   if (record.held === true || record.untyped === true || !UNSETTLED.has(record.fate)) return undefined;
   if (!INLINE_PATHS.has(record.path)) return undefined;
   const text = record.matchText ?? record.message;
@@ -173,7 +195,7 @@ export function strandedSend(draft: string, records: readonly SendRecord[]): Sen
   const matches = records.filter(record => {
     const text = strandableText(record, records);
     if (text === undefined) return false;
-    // &B153: a DELIVERED pointer is claimed only as the whole pointer, re-wrapped at most. The clip tolerance below
+    // &B153: DELIVERED text is claimed only whole, re-wrapped at most. The clip tolerance below
     // is for a send whose Enter never took; for one the harness took back it would claim a person's clipped or
     // edited copy, which no transcript proof covers.
     return record.fate === 'delivered' ? sameComposerText(draft, text) : showsOwnText(draft, text);

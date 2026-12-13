@@ -69,8 +69,11 @@ export interface StuckInputSend {
 
 /** Fates of a send not yet settled for good: still looked for, or typed and unproven. */
 const UNSETTLED = new Set(['accepted', 'queued', 'unaccounted']);
-/** The transports that type a pointer at a file rather than the message itself. */
-const POINTER_PATHS = new Set(['turn-file', 'native-file']);
+/**
+ * The transports whose delivered text a harness can take back into the box (&B153): a pointer, or — since the stuck voice
+ * send of 2026-12-13 — a message typed as itself. The send path's `retractedText` owns the full rule.
+ */
+const TAKEN_BACK_PATHS = new Set(['turn-file', 'native-file', 'direct', 'native-inline']);
 /** The transports a revive carries: their text is typed by a relaunch, never left behind by a send. */
 const REVIVE_PATHS = new Set(['revive', 'revive-queue']);
 
@@ -127,17 +130,17 @@ function stuckInputEpisode(sessionId: string, sendId: string): string {
 }
 
 /**
- * &B153: whether this ledger's NEWEST typed send is a delivered pointer — the only send a harness can have
- * taken back into the box after it was recorded (`retractedPointer` in the send path owns the full rule).
+ * &B153: whether this ledger's NEWEST typed send is a delivered pointer or message — the only send a harness can have
+ * taken back into the box after it was recorded (`retractedText` in the send path owns the full rule).
  * Cheap, from the ledger alone, so the pane is read only for a ferret where the answer could be yes.
  */
-export function mayHoldRetractedPointer(sends: readonly StuckInputSend[], nowMs: number): boolean {
+export function mayHoldRetractedText(sends: readonly StuckInputSend[], nowMs: number): boolean {
   let newest: StuckInputSend | undefined;
   for (const send of sends) {
     if (send.held === true || send.untyped === true || send.fate === 'withdrawn') continue;
     if (newest === undefined || typedAtMs(send) >= typedAtMs(newest)) newest = send;
   }
-  if (newest === undefined || newest.fate !== 'delivered' || !POINTER_PATHS.has(newest.path)) return false;
+  if (newest === undefined || newest.fate !== 'delivered' || !TAKEN_BACK_PATHS.has(newest.path)) return false;
   // Past the horizon it is history, like any stuck send: an old ferret's box is not read every sweep for good.
   return nowMs - typedAtMs(newest) <= STUCK_INPUT_HORIZON_MS;
 }
@@ -161,7 +164,7 @@ export function detectStuckInput(
     if (sends === undefined) continue;
     const typed = stuckSendOf(sends, nowMs, stuckMs);
     const takenBack = retracted.get(view.config.id);
-    // A working ferret is flagged only for a send the tracker has seen typed in its box (B187 C3), never for a taken-back pointer.
+    // A working ferret is flagged only for a send the tracker has seen typed in its box (B187 C3), never for taken-back text.
     const working = view.state.turnState === 'working';
     const stuck = typed ?? (working ? undefined : sends.find(send => send.sendId === takenBack));
     if (stuck === undefined) continue;
