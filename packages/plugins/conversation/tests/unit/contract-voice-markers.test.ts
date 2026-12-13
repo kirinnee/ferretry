@@ -4,6 +4,7 @@ import {
   quietVoiceText,
   readVoiceMessage,
   VOICE_ENTRY_PREFIX,
+  VOICE_EXIT_PREFIX,
   voiceMarkerLabel,
 } from '../../contract/index.ts';
 
@@ -12,6 +13,7 @@ import {
 /** The cut note Voice writes (its own test pins that `noteText` writes exactly this shape). */
 const CUT = (heard: string): string => `[cut after: ${heard}]`;
 const ENTRY = `${VOICE_ENTRY_PREFIX} Speak a short reply first. I am not looking at the screen.`;
+const EXIT = `${VOICE_EXIT_PREFIX} Voice mode is over: stop writing <voice> lines.`;
 
 describe('a spoken turn', () => {
   test('is the marker and the words, and the agent-bound text keeps both exactly', () => {
@@ -49,6 +51,21 @@ describe('the entry message', () => {
 
   test('is never read from behind a cut note (that is somebody typing it)', () => {
     expect(readVoiceMessage(`${CUT('nothing')} ${ENTRY}`)).toBeNull();
+  });
+});
+
+describe('the exit message', () => {
+  test('is one exit marker with no words of the person', () => {
+    expect(readVoiceMessage(EXIT)).toEqual({ markers: [{ kind: 'exit' }], words: '' });
+  });
+
+  test('is never read from behind a cut note (that is somebody typing it)', () => {
+    expect(readVoiceMessage(`${CUT('nothing')} ${EXIT}`)).toBeNull();
+  });
+
+  test('is one chip label in a list, preview or search, never its rules', () => {
+    expect(quietVoiceText(EXIT)).toBe('Voice mode off');
+    expect(voiceMarkerLabel({ kind: 'exit' })).toBe('Voice mode off');
   });
 });
 

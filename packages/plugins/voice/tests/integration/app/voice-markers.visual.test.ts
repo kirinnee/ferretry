@@ -89,6 +89,7 @@ describe('the voice markers in the chat', () => {
           const text = await tab.locator('.scene-chat').innerText();
           expect(text).toContain('(voice) check the logs');
           expect(text).toContain('[cut after:');
+          expect(text).toContain('(voice mode off)');
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `before-${viewport.name}-${mode}.png`) });
         } finally {
           await context.close();
@@ -102,12 +103,14 @@ describe('the voice markers in the chat', () => {
           expect(text).not.toContain('(voice');
           expect(text).not.toContain('[cut after');
           expect(text).toContain('Voice mode on');
+          expect(text).toContain('Voice mode off');
           const chips = await tab.locator('[data-voice-marker]').allInnerTexts();
           expect(chips).toEqual([
             'Voice mode on',
             'Spoken',
             "You cut in after: 'use the old name, and then'",
             'Spoken',
+            'Voice mode off',
           ]);
           expect(await tab.locator('[data-scene-spoken] p').allInnerTexts()).toEqual([
             'check the logs for the failing build',

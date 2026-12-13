@@ -328,6 +328,9 @@ function VoiceModeSession({
   /** The open stream, for the panel's slots (a ref cannot say it changed). */
   const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
+  /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
+  const place = useRef({ session, streamClass });
+  place.current = { session, streamClass };
 
   const reader = useReadAloudController();
   // "Mute reply voice": nothing is spoken by anyone (the reply text still arrives in the chat), and a reading under way stops.
@@ -708,7 +711,9 @@ function VoiceModeSession({
       if (speaker !== undefined) reader.attach(null);
       setMachineVoice(false);
       setDeviceLines(false);
-      opened.stop();
+      // A class switch reopens the SAME voice mode: it is not the person stopping, so the ferret is not told it is off.
+      if (place.current.session === session && place.current.streamClass !== streamClass) opened.reopen();
+      else opened.stop();
     };
   }, [client, createMic, device, ferretId, machine, player, reader, reconnectMs, reopens, session, store, streamClass]);
 

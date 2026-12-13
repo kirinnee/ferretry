@@ -17,7 +17,7 @@ import { turnsOver } from '../../support/daemon/turns.ts';
 import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
-import { ENTRY_LEASE_MS, VOICE_ENTRY_MESSAGE } from '../../../contract/index.ts';
+import { ENTRY_LEASE_MS, EXIT_GRACE_MS, VOICE_ENTRY_MESSAGE, VOICE_EXIT_MESSAGE } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
@@ -47,6 +47,8 @@ interface Rig {
   readonly sent: { ferretId: string; message: string; sendId: string }[];
   /** The entry messages ("(voice mode on) …") the stream sent when voice mode began: kept apart from the turns the person spoke. */
   readonly entered: { ferretId: string; message: string; sendId: string }[];
+  /** The exit messages ("(voice mode off) …") the stream sent when voice mode stopped. */
+  readonly exited: { ferretId: string; message: string; sendId: string }[];
   /** The ferret ids a send was audited for. */
   readonly audited: string[];
   readonly transcribed: number[];
@@ -86,6 +88,7 @@ async function rig(
   const closes: { code: number; reason: string }[] = [];
   const sent: Rig['sent'] = [];
   const entered: Rig['entered'] = [];
+  const exited: Rig['exited'] = [];
   const audited: string[] = [];
   const transcribed: number[] = [];
   let counter = 0;
@@ -127,7 +130,12 @@ async function rig(
       'send' in overrides
         ? overrides.send
         : async (ferretId, message, sendId) => {
-            (message.startsWith('(voice mode on)') ? entered : sent).push({ ferretId, message, sendId });
+            (message.startsWith('(voice mode on)')
+              ? entered
+              : message.startsWith('(voice mode off)')
+                ? exited
+                : sent
+            ).push({ ferretId, message, sendId });
             return { ok: true };
           },
     mayChat: overrides.mayChat ?? (() => true),
@@ -140,7 +148,13 @@ async function rig(
     },
     entry: {
       enter: ferret => registry.enterVoice(ferret, clock.nowMs()),
-      leave: ferret => registry.leaveVoice(ferret),
+      leave: ferret => void registry.leaveVoice(ferret),
+    },
+    exit: {
+      release: ferret => registry.leaveVoice(ferret),
+      hold: (ferret, session, run, cancel) => registry.holdExit(ferret, session, run, cancel),
+      expire: ferret => registry.expireExit(ferret),
+      resume: (ferret, session) => registry.resumeVoice(ferret, session),
     },
     onEnd: () => {
       ended += 1;
@@ -156,6 +170,7 @@ async function rig(
     closes,
     sent,
     entered,
+    exited,
     audited,
     transcribed,
     registry,
@@ -345,6 +360,141 @@ describe('V1: entering voice mode', () => {
     await thrown.talk(1_000);
     expect(thrown.closes).toEqual([]);
     expect(thrown.snapshot().state).toBe('listening');
+  });
+});
+
+describe('V1b: leaving voice mode', () => {
+  const OFF = { ferretId: 'fer-1', message: VOICE_EXIT_MESSAGE, sendId: 'voice-off:vm-test-session' };
+
+  test('Stop: the ferret is told voice mode is off, once, at once', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(400);
+    await r.talk(40, { control: 'end' });
+    expect(r.exited).toEqual([OFF]);
+    // The device's close after its end is not a second stop, and nothing more is said however long we wait.
+    r.stream.close({ code: 1000 } as never);
+    await r.clock.advance(EXIT_GRACE_MS * 2);
+    expect(r.exited).toHaveLength(1);
+  });
+
+  test('start again after a stop: "voice mode on" is sent again, and a second stop says "off" again', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await first.talk(400);
+    await first.talk(40, { control: 'end' });
+    expect(first.exited).toHaveLength(1);
+    const second = await rig({ registry });
+    second.start({ ...chat, session: 'vm-second-session' });
+    await second.talk(400);
+    expect(second.entered.map(each => each.sendId)).toEqual(['voice-on:vm-second-session']);
+    await second.talk(40, { control: 'end' });
+    expect(second.exited.map(each => each.sendId)).toEqual(['voice-off:vm-second-session']);
+  });
+
+  test('leaving the chat (the device closes normally) says it once', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(400);
+    r.stream.close({ code: 1000 } as never);
+    await settle();
+    expect(r.exited).toEqual([OFF]);
+  });
+
+  test('voice mode that never started says nothing: no session, Talk to test, a refused entry', async () => {
+    const noSession = await rig();
+    noSession.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
+    await noSession.talk(400);
+    await noSession.talk(40, { control: 'end' });
+    expect(noSession.exited).toEqual([]);
+
+    const testing = await rig();
+    testing.start(test_);
+    await testing.talk(400);
+    await testing.talk(40, { control: 'end' });
+    expect(testing.exited).toEqual([]);
+
+    const sent: string[] = [];
+    const refused = await rig({
+      send: async (_ferret, message) => {
+        sent.push(message);
+        return { ok: false, code: 'send_refused' };
+      },
+    });
+    refused.start(chat);
+    await refused.talk(400);
+    await refused.talk(40, { control: 'end' });
+    expect(sent).toEqual([VOICE_ENTRY_MESSAGE]);
+  });
+
+  test('an exit message the ferret cannot take is not fatal: the stream is over, and the next voice mode tells it afresh', async () => {
+    const registry = new StreamRegistry();
+    const asked: string[] = [];
+    const r = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        asked.push(message.slice(0, 16));
+        if (message.startsWith('(voice mode off)')) throw new Error('the conversation went away');
+        return { ok: true };
+      },
+    });
+    r.start(chat);
+    await r.talk(400);
+    await r.talk(40, { control: 'end' });
+    await settle();
+    expect(asked).toEqual(['(voice mode on) ', '(voice mode off)']);
+    expect(registry.enterVoice('fer-1', r.clock.nowMs())).toBe(true);
+  });
+
+  test('the machine lost: a stream that drops and never comes back says it once, after the grace', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(400);
+    r.stream.close(); // no status: the link went
+    await settle();
+    expect(r.exited).toEqual([]);
+    await r.clock.advance(EXIT_GRACE_MS - 1_000);
+    expect(r.exited).toEqual([]);
+    await r.clock.advance(2_000);
+    await settle();
+    expect(r.exited).toEqual([OFF]);
+    await r.clock.advance(EXIT_GRACE_MS * 2);
+    expect(r.exited).toHaveLength(1);
+  });
+
+  test('a blip is not a stop: the same session reopening inside the grace says nothing, and its later Stop says it once', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await first.talk(400);
+    first.stream.close();
+    await first.clock.advance(5_000);
+    const again = await rig({ registry });
+    again.start(chat);
+    await again.talk(400);
+    await first.clock.advance(EXIT_GRACE_MS * 2);
+    expect(first.exited).toEqual([]);
+    expect(again.exited).toEqual([]);
+    await again.talk(40, { control: 'end' });
+    expect(again.exited).toEqual([OFF]);
+  });
+
+  test('a lost stream followed by a NEW voice-mode session says the old one is off before the new one is on', async () => {
+    const registry = new StreamRegistry();
+    const order: string[] = [];
+    const log = (message: string): Promise<{ ok: true }> => {
+      order.push(message.slice(0, 16));
+      return Promise.resolve({ ok: true });
+    };
+    const first = await rig({ registry, send: async (_f, message) => log(message) });
+    first.start(chat);
+    await first.talk(400);
+    first.stream.close();
+    const next = await rig({ registry, send: async (_f, message) => log(message) });
+    next.start({ ...chat, session: 'vm-new-session' });
+    await next.talk(400);
+    expect(order).toEqual(['(voice mode on) ', '(voice mode off)', '(voice mode on) ']);
   });
 });
 

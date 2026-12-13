@@ -48,9 +48,37 @@ export class StreamRegistry {
     return !live;
   }
 
-  /** Gives the claim up (the entry message was refused), so the next to enter sends it instead. */
-  leaveVoice(ferret: string): void {
-    this.entries.delete(ferret);
+  /** Gives the claim up (voice mode is over, or the entry message was refused), so the next to enter sends it instead. `true` when a claim was held: only then was the ferret ever told. */
+  leaveVoice(ferret: string): boolean {
+    return this.entries.delete(ferret);
+  }
+
+  /** Per ferret, the exit message a lost stream owes once its grace passes without the session coming back. */
+  private readonly exits = new Map<
+    string,
+    { readonly session: string; readonly run: () => void; readonly cancel: () => void }
+  >();
+
+  /** A lost stream's exit message waits: `run` says it, `cancel` stops the timer that will. */
+  holdExit(ferret: string, session: string, run: () => void, cancel: () => void): void {
+    this.exits.get(ferret)?.cancel();
+    this.exits.set(ferret, { session, run, cancel });
+  }
+
+  /** The grace ran out: says the held exit, once. */
+  expireExit(ferret: string): void {
+    const held = this.exits.get(ferret);
+    this.exits.delete(ferret);
+    held?.run();
+  }
+
+  /** A stream opens for a ferret: the same session coming back means the loss was a blip (nothing is said); another session first says the old one is over. */
+  resumeVoice(ferret: string, session: string): void {
+    const held = this.exits.get(ferret);
+    if (held === undefined) return;
+    this.exits.delete(ferret);
+    held.cancel();
+    if (held.session !== session) held.run();
   }
 
   /** Starts the cool-down of a ferret whose entry send was just refused (a phone's ask only; the stream retries on its own renewal). */

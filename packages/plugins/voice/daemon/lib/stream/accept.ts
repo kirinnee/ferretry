@@ -142,7 +142,13 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         },
         entry: {
           enter: ferret => registry.enterVoice(ferret, deps.clock.nowMs()),
-          leave: ferret => registry.leaveVoice(ferret),
+          leave: ferret => void registry.leaveVoice(ferret),
+        },
+        exit: {
+          release: ferret => registry.leaveVoice(ferret),
+          hold: (ferret, session, run, cancel) => registry.holdExit(ferret, session, run, cancel),
+          expire: ferret => registry.expireExit(ferret),
+          resume: (ferret, session) => registry.resumeVoice(ferret, session),
         },
         onEnd: () => {
           try {

@@ -312,8 +312,8 @@ function compactionSummary(text: string): string | undefined {
 export function classifySystemText(text: string): SystemBlockInfo | null {
   if (!text) return null;
 
-  // 0. Voice mode's entry message: it carries no words of the person's, so it is one quiet row (`Voice mode on`), the rules kept behind the disclosure.
-  if (readVoiceMessage(text)?.markers.some(marker => marker.kind === 'entry') === true)
+  // 0. Voice mode's entry and exit messages: they carry no words of the person's, so each is one quiet row (`Voice mode on` / `Voice mode off`), the rules kept behind the disclosure.
+  if (readVoiceMessage(text)?.markers.some(marker => marker.kind === 'entry' || marker.kind === 'exit') === true)
     return { label: 'voice', summary: quietVoiceText(text), raw: text };
 
   // 1. task-notification — structured, with a status chip and a summary line.
