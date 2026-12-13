@@ -1,7 +1,7 @@
 /**
  * Voice mode's runner (`VoiceModeSlot`) and the Talk controls (`VoiceModeButton`: waveform, two mutes, Stop) beside a stand-in
  * composer, over a fake machine. There is no panel: the composer is always shown.
- * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow`. `slow`: the link is in high
+ * `?theme=<family>-<mode>&talk=hearing|working|refused|notinstalled|speaking|lost|unreachable|slow|stopped`. `stopped`: the ferret is stopped until Resume is pressed (the machine then reads it as running). `slow`: the link is in high
  * performance mode (what Connections publishes), and voice mode stays on the machine, in the smallest stream class. `lost`: the machine drops the first stream
  * mid-chat and the panel reopens it ("Reconnecting…"); `unreachable`: the machine cannot be reached on press (a notice with Retry).
  * Voice mode never uses this phone's own speech recognition. The stand-in composer is a text box holding the draft
@@ -149,8 +149,15 @@ const view = {
   loaded: false,
 };
 
+/** Whether Ferrets still reads the ferret as stopped (`talk=stopped`, until Resume). */
+let ferretStopped = talk === 'stopped';
 const client = {
   call: async (route: string, init?: { body?: { message?: string; ferretId?: string; session?: string } }) => {
+    if (route === 'GET /v1/ferrets/:ferretId') return { state: ferretStopped ? 'stopped' : 'idle' };
+    if (route === 'POST /v1/ferrets/:ferretId/resume') {
+      ferretStopped = false;
+      return {};
+    }
     if (route === 'POST /v1/voice/entry') {
       fake.entries.push({ ferretId: init?.body?.ferretId ?? '', session: init?.body?.session ?? '' });
       return { sent: true };
@@ -427,6 +434,16 @@ function StandInComposer({ working }: { readonly working: boolean }) {
   );
 }
 
+/** What the Talk button tells a screen reader and shows as its tooltip: drawn out loud only for `talk=stopped`, so a picture can show it. */
+function TalkSentence() {
+  const status = useVoiceMode(store, 'ferret-1');
+  return (
+    <p data-scene-sentence="" style={{ margin: 0 }}>
+      Talk button says: {status.active ? status.status.sentence : 'Start voice mode'}
+    </p>
+  );
+}
+
 function Scene() {
   const working = talk === 'working';
   return (
@@ -446,6 +463,7 @@ function Scene() {
         <div style={{ flex: 1 }}>
           <p>Ferret: I will look at the build.</p>
         </div>
+        {talk === 'stopped' ? <TalkSentence /> : null}
         <div className="fy-chat-input" style={{ width: narrow ? 360 : undefined }}>
           <VoiceModeSlot
             client={client as never}

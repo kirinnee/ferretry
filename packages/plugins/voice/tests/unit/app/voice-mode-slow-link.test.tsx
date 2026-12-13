@@ -123,7 +123,7 @@ describe('voice mode on a slow link (high performance mode) stays on the machine
     link('saver');
     const r = stub();
     const store = await press(r);
-    expect(r.asked).toEqual(['GET /v1/voice/engine']);
+    expect(r.asked).toEqual(['GET /v1/ferrets/:ferretId', 'GET /v1/voice/engine']);
     const state = store.get('ferret-1');
     expect(state).toMatchObject({ active: true, machine: 'desk', notice: null });
     expect('engine' in state).toBe(false);

@@ -3,6 +3,7 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { StreamSnapshot } from '../../../contract/index.ts';
+import type { VoicePluginClient } from '../../../app/shell-voice.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -34,7 +35,7 @@ const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
   downUnit({ nonce: NONCE, ...patch }, [], COLD_LINK_CLASS);
 
-const rig = () => {
+const rig = (call?: (route: string, init?: unknown) => Promise<unknown>) => {
   const sent: (string | Uint8Array)[] = [];
   const closes: (number | undefined)[] = [];
   let listeners!: PluginSocketListeners;
@@ -51,6 +52,7 @@ const rig = () => {
     close: code => void closes.push(code),
   };
   const client = {
+    ...(call === undefined ? {} : { call: call as VoicePluginClient['call'] }),
     socket: (route: string, _params: unknown, given: PluginSocketListeners) => {
       expect(route).toBe(VOICE_STREAM_ROUTE);
       opened += 1;
@@ -610,5 +612,90 @@ describe('voice mode on a server render', () => {
     const html = renderToString(tree(r));
     expect(html).toContain('data-composer');
     expect(html).not.toContain('data-voice-mode="on"');
+  });
+});
+
+describe('a ferret that is stopped', () => {
+  const REFUSED = { turn: 1, outcome: 'failed', code: 'send_refused' } as const;
+  /** A machine whose ferret reads as `state`; every call it gets is kept. */
+  const machine = (state: string) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      call: async (route: string) => {
+        calls.push(route);
+        return route === 'GET /v1/ferrets/:ferretId' ? { state } : {};
+      },
+    };
+  };
+
+  test('a send the machine refused, to a ferret that is stopped, says so with Resume (never "Listening.") and ends voice mode', async () => {
+    const m = machine('stopped');
+    const r = rig(m.call);
+    mounted = await mount(tree(r));
+    await start(r);
+    await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
+    await settle();
+    const state = r.store.get('ferret-1');
+    expect(state).toMatchObject({ active: false, notice: 'This ferret is stopped', stopped: true });
+    expect(text('[data-voice-mode-notice]')).toContain('This ferret is stopped');
+    expect(q('[data-voice-mode-ferret-resume]')).not.toBeNull();
+    expect(mounted.container.textContent).not.toContain('Listening');
+    expect(r.closes).toEqual([1000]);
+  });
+
+  test('a refused send to a ferret that is running is left as it was: still on, the turn says it could not be sent', async () => {
+    const m = machine('idle');
+    const r = rig(m.call);
+    mounted = await mount(tree(r));
+    await start(r);
+    await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
+    await settle();
+    expect(m.calls).toEqual(['GET /v1/ferrets/:ferretId']);
+    expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
+    expect(q('[data-voice-mode-ferret-resume]')).toBeNull();
+  });
+
+  test('a refused turn is looked into once, however many times the machine repeats it', async () => {
+    const m = machine('idle');
+    const r = rig(m.call);
+    mounted = await mount(tree(r));
+    await start(r);
+    for (let i = 0; i < 3; i += 1) await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
+    await settle();
+    expect(m.calls).toEqual(['GET /v1/ferrets/:ferretId']);
+  });
+
+  test('Resume brings the ferret back and voice mode then starts', async () => {
+    const m = machine('stopped');
+    const r = rig(async (route: string) => {
+      m.calls.push(route);
+      if (route === 'GET /v1/ferrets/:ferretId')
+        return { state: m.calls.includes('POST /v1/ferrets/:ferretId/resume') ? 'starting' : 'stopped' };
+      if (route === 'GET /v1/voice/engine')
+        return { state: 'ready', machine: 'desk', label: 'x', sizeBytes: 1, doneBytes: 1, loaded: false };
+      return {};
+    });
+    mounted = await mount(tree(r));
+    await interact(() => r.store.end('ferret-1', 'This ferret is stopped', undefined, undefined, true));
+    await settle();
+    expect(text('[data-voice-mode-notice]')).toContain('This ferret is stopped');
+    await interact(() => (q('[data-voice-mode-ferret-resume]') as HTMLButtonElement).click());
+    await settle();
+    expect(m.calls).toEqual(['POST /v1/ferrets/:ferretId/resume', 'GET /v1/ferrets/:ferretId', 'GET /v1/voice/engine']);
+    expect(r.store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
+  });
+
+  test('a resume the machine refuses keeps the notice, in words', async () => {
+    const r = rig(async (route: string) => {
+      if (route === 'POST /v1/ferrets/:ferretId/resume') throw new Error('refused');
+      return {};
+    });
+    mounted = await mount(tree(r));
+    await interact(() => r.store.end('ferret-1', 'This ferret is stopped', undefined, undefined, true));
+    await interact(() => (q('[data-voice-mode-ferret-resume]') as HTMLButtonElement).click());
+    await settle();
+    expect(r.store.get('ferret-1')).toMatchObject({ active: false, stopped: true });
+    expect(text('[data-voice-mode-notice]')).toContain('could not be resumed');
   });
 });

@@ -22,6 +22,8 @@
  * Talk button says "Reconnecting…" (`turn-loss.ts`), and after the last try it ends with a notice and Retry. Nothing is ever
  * handed to this phone's own speech recognition; only the REPLY voice (below) can be the phone's.
  *
+ * A STOPPED FERRET IS SAID, NEVER "LISTENING.": Talk checks it first (`begin-talk.ts`), and so does a refused send (`ferret-stopped.ts`).
+ *
  * THE REPLY IS SPOKEN BY THE MACHINE, ELSE BY THIS DEVICE. While the panel is on, the page's read-aloud controller speaks
  * through the machine's reply voice (Kokoro, over this same stream; {@link createMachineSpeaker}), and falls back to the
  * device's own voice when the machine has none or could not begin. Which replies are read, and when, is Auto-read's own rule
@@ -68,6 +70,8 @@ import {
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
 import { beginVoiceMode } from './begin-talk.ts';
+import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
+import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { createBargeInDetector, createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
@@ -200,6 +204,14 @@ export function VoiceModeSlot({
       ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
+          {state.stopped === true && client.call !== undefined ? (
+            <ResumeFerretButton
+              client={{ call: client.call, socket: client.socket }}
+              createPlayer={createPlayer}
+              ferretId={ferretId}
+              store={store}
+            />
+          ) : null}
           {state.retry === true && client.call !== undefined ? (
             <button
               className="kt-btn kt-btn--sm"
@@ -430,6 +442,7 @@ function VoiceModeSession({
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let turnNumber = 0;
+    const watchRefusal = createRefusalWatch(client, ferretId, store, () => disposed);
     let draftState: DraftState = NO_DRAFTS;
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
@@ -571,6 +584,7 @@ function VoiceModeSession({
             setOutcome(null);
           }
           if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
+          watchRefusal(snapshot.last);
         },
         // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
         onWords: words => showDrafts(draftOnWords(draftState, words)),
