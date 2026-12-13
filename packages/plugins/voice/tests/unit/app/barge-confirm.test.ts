@@ -5,36 +5,40 @@ import {
   type BargeConfirm,
   createBargeConfirm,
   MAX_PAUSE_MS,
-  OPENED_BEFORE_MS,
   RESUME_AFTER_MS,
 } from '../../../app/lib/voice-mode/barge-confirm.ts';
 
 /**
  * PAUSE ON SOUND, STOP ON WORDS, RESUME ON NOTHING (`barge-confirm.ts`). Time is the `now` it is fed, so a fake clock is just a
- * counter: no timers, nothing to wait for.
+ * counter: no timers, nothing to wait for. Microphone units are numbered from 0, as the machine counts them for `began`.
  */
 
 interface Run {
   readonly confirm: BargeConfirm;
   readonly actions: BargeAction[];
   /** One 40 ms unit: loud or not, with the detector having fired or not. */
-  tick(options?: { loud?: boolean; fired?: boolean; armed?: boolean; sounding?: boolean; newTurn?: number }): void;
+  tick(options?: { loud?: boolean; fired?: boolean; armed?: boolean; sounding?: boolean }): void;
   /** `ms` of units at the same loudness. */
-  run(ms: number, options?: { loud?: boolean; armed?: boolean }): void;
+  run(ms: number, options?: { loud?: boolean; armed?: boolean; sounding?: boolean }): void;
   words(turn: number, text: string): void;
+  /** The machine places `turn`'s speech as beginning in unit `unit` (by default, the unit the next tick will be). */
+  began(turn: number, unit?: number): void;
   readonly now: () => number;
+  /** The number of the next unit. */
+  readonly unit: () => number;
 }
 
 function rig(): Run {
   const confirm = createBargeConfirm();
   const actions: BargeAction[] = [];
-  let now = 0;
+  let units = 0;
   const note = (action: BargeAction | undefined): void => {
     if (action !== undefined) actions.push(action);
   };
-  const tick: Run['tick'] = ({ loud = false, fired = false, armed = true, sounding = armed, newTurn = 1 } = {}) => {
-    now += UNIT_MS;
-    note(confirm.unit({ now, armed, sounding, fired, loud, newTurn }));
+  const tick: Run['tick'] = ({ loud = false, fired = false, armed = true, sounding = armed } = {}) => {
+    const unit = units;
+    units += 1;
+    note(confirm.unit({ now: units * UNIT_MS, unit, armed, sounding, fired, loud }));
   };
   return {
     confirm,
@@ -44,12 +48,20 @@ function rig(): Run {
       for (let at = 0; at < ms; at += UNIT_MS) tick(options);
     },
     words: (turn, text) => note(confirm.words(turn, text)),
-    now: () => now,
+    began: (turn, unit = units) => confirm.began(turn, unit),
+    now: () => units * UNIT_MS,
+    unit: () => units,
   };
 }
 
 /** The sound fires the detector: the reply is paused, and the clock is at that unit. */
-const sound = (r: Run, newTurn = 1): void => r.tick({ loud: true, fired: true, newTurn });
+const sound = (r: Run): void => r.tick({ loud: true, fired: true });
+
+/** The reply has been playing for a moment, and the person's turn `turn` begins over it now. */
+const overReply = (r: Run, turn = 1): void => {
+  r.run(400);
+  r.began(turn);
+};
 
 describe('sound only pauses', () => {
   test('a fire while the reply plays pauses it, once; further fires while paused change nothing', () => {
@@ -125,6 +137,7 @@ describe('nothing for 1.5 s resumes', () => {
 describe('words stop', () => {
   test('two real words stop it, and the pause is over', () => {
     const r = rig();
+    overReply(r);
     sound(r);
     r.run(200, { loud: true });
     r.words(1, 'please change');
@@ -137,6 +150,7 @@ describe('words stop', () => {
 
   test('one stop word stops it', () => {
     const r = rig();
+    overReply(r);
     sound(r);
     r.words(1, 'wait');
     expect(r.actions).toEqual(['pause', 'stop']);
@@ -144,6 +158,7 @@ describe('words stop', () => {
 
   test('"mm-hm", "yeah", or a single real word do not stop it: the pause runs out and the reply resumes', () => {
     const r = rig();
+    overReply(r);
     sound(r);
     r.words(1, 'mm-hm');
     r.words(1, 'yeah okay');
@@ -153,16 +168,20 @@ describe('words stop', () => {
     expect(r.actions).toEqual(['pause', 'resume']);
   });
 
-  test('words with no pause (nothing was loud) never stop the reply by themselves', () => {
+  test('words of a turn the machine has not placed never stop the reply', () => {
     const r = rig();
+    r.run(400);
     r.words(1, 'please change the name');
     expect(r.actions).toEqual([]);
   });
 
   test('the late final words of the PREVIOUS turn are not an interruption', () => {
     const r = rig();
-    // The open turn at the pause is turn 4 (turn 3 was just sent and its final words are still arriving).
-    sound(r, 4);
+    // Turn 3 began before the reply was heard (it was just sent and its final words are still arriving); turn 4 began over it.
+    r.began(3, 0);
+    r.tick({ sounding: false });
+    overReply(r, 4);
+    sound(r);
     r.words(3, 'please change the name of the file');
     expect(r.actions).toEqual(['pause']);
     r.words(4, 'actually stop');
@@ -174,6 +193,7 @@ describe('words stop a playing reply on their own (no pause needed)', () => {
   test('a stop word or two real words stop it though the sound never reached 300 ms', () => {
     for (const said of ['Stop.', 'please change the name']) {
       const r = rig();
+      overReply(r);
       r.tick({ loud: true });
       r.words(1, said);
       expect(r.actions).toEqual(['stop']);
@@ -183,36 +203,26 @@ describe('words stop a playing reply on their own (no pause needed)', () => {
 
   test('a backchannel, or one real word, does not; nor do words of a turn before the reply, or with no reply playing', () => {
     const r = rig();
-    r.tick({ newTurn: 2 });
+    r.began(1, 0);
+    r.tick({ sounding: false });
+    overReply(r, 2);
     r.words(2, 'Mm-hm.');
     r.words(2, 'sure');
     r.words(1, 'please change the name');
     expect(r.actions).toEqual([]);
     const quiet = rig();
-    quiet.tick({ armed: false });
+    quiet.began(1, 0);
+    quiet.run(400, { armed: false });
     quiet.words(1, 'Stop.');
     expect(quiet.actions).toEqual([]);
   });
 
   test('once the reply has ended the words are no longer an interruption', () => {
     const r = rig();
-    r.tick();
+    overReply(r);
     r.tick({ armed: false });
     r.words(1, 'Stop.');
     expect(r.actions).toEqual([]);
-  });
-});
-
-describe('only turns that open after the first sound count (review 3358 fix1, 1)', () => {
-  test('a turn numbered before the first sound is not an interruption, even if the reader was already active', () => {
-    const r = rig();
-    // The reader is active from turn 1 on, but the first sound plays only once turn 2 would be the next to open.
-    r.tick({ sounding: false, newTurn: 1 });
-    r.tick({ newTurn: 2 });
-    r.words(1, 'Stop.');
-    expect(r.actions).toEqual([]);
-    r.words(2, 'Stop.');
-    expect(r.actions).toEqual(['stop']);
   });
 
   test('a fire before the first sound is not a pause', () => {
@@ -223,22 +233,85 @@ describe('only turns that open after the first sound count (review 3358 fix1, 1)
   });
 });
 
-describe('a turn told of right after the first sound began before it (review 3358 fix1, 1: the Chromium shape)', () => {
-  test('a turn the machine tells of within OPENED_BEFORE_MS of the first sound cannot stop it; one told of later can', () => {
+describe('whose words count is decided on the audio timeline (review 3358 fix2, 1)', () => {
+  test('speech that began before the first sound never cuts the reply, however late the news of its turn arrives', () => {
     const r = rig();
-    r.tick({ newTurn: 1 });
-    // 40 ms after the first sound the machine says turn 1 is open: its speech started 256 ms or more before that.
-    r.confirm.told(2);
+    // 280 ms of speech while the reader is active but nothing is in the player yet.
+    r.run(280, { loud: true, sounding: false });
+    const spoke = 0;
+    // The first sound plays; the microphone is quiet from here on.
+    r.run(400);
+    // 400 ms into playback the machine tells of turn 1 and places its speech where it really began, then sends its words.
+    r.began(1, spoke);
     r.words(1, 'please check the build');
+    r.words(1, 'please check the build, stop');
     expect(r.actions).toEqual([]);
-    // Well after the first sound, turn 2 opens over the reply: it stops it.
-    r.run(OPENED_BEFORE_MS + UNIT_MS);
-    r.confirm.told(3);
+  });
+
+  test('speech that began after the first sound cuts it, however SOON the news of its turn arrives', () => {
+    const r = rig();
+    r.run(400);
+    r.began(1);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('speech that began the unit before the first sound was in the player does not cut it; speech in that unit does', () => {
+    const r = rig();
+    r.tick({ sounding: false });
+    const heard = r.unit();
+    r.run(400);
+    r.began(1, heard - 1);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.began(2, heard);
     r.words(2, 'Stop.');
     expect(r.actions).toEqual(['stop']);
   });
 
-  test('the window is the machine’s shortest speech span: 256 ms', () => {
-    expect(OPENED_BEFORE_MS).toBe(256);
+  test('a gap between the reply’s lines does not move where it was first heard', () => {
+    const r = rig();
+    r.run(400);
+    r.run(200, { sounding: false });
+    // The person starts in the gap: still over the reply.
+    r.began(1);
+    r.run(200);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('only the newest 8 turns are remembered: words of a turn forgotten never stop the reply, the newest still do', () => {
+    const r = rig();
+    r.run(400);
+    // Nine turns, all begun over the reply: the first is forgotten when the ninth is told.
+    for (let turn = 1; turn <= 9; turn += 1) r.began(turn);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('a turn told again moves to the newest place, so it is the last forgotten', () => {
+    const r = rig();
+    r.run(400);
+    for (let turn = 1; turn <= 8; turn += 1) r.began(turn);
+    r.began(1);
+    r.began(9);
+    // Turn 2 was the oldest after turn 1 was told again: it is the one forgotten.
+    r.words(2, 'Stop.');
+    expect(r.actions).toEqual([]);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual(['stop']);
+  });
+
+  test('a new reply is heard afresh: speech before ITS first sound does not cut it', () => {
+    const r = rig();
+    r.run(400);
+    r.tick({ armed: false });
+    r.began(1);
+    r.run(200, { sounding: false });
+    r.run(400);
+    r.words(1, 'Stop.');
+    expect(r.actions).toEqual([]);
   });
 });

@@ -36,7 +36,8 @@ function rig() {
   const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
   };
-  return { effects, at, wiring, feed, feedAll, ms: () => units * UNIT_MS };
+  // `units` is also the number of the next microphone unit: the count the machine places a turn's `began` on.
+  return { effects, at, wiring, feed, feedAll, ms: () => units * UNIT_MS, unit: () => units };
 }
 
 const level = (rms: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(rms * 32768));
@@ -90,7 +91,7 @@ describe('words decide', () => {
   test('two real words stop the reply; the ferret is not working, so its work is untouched', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'please change' });
     expect(r.effects).toEqual(['pause', 'stop']);
@@ -102,7 +103,7 @@ describe('words decide', () => {
   test('"stop" alone stops it', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual(['pause', 'stop']);
@@ -111,7 +112,7 @@ describe('words decide', () => {
   test('words stop a playing reply on their own: 280 ms of sound (under the 300 ms rule, so NO pause) and a recognized "Stop."', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 7));
     expect(r.effects).toEqual([]);
     r.wiring.words({ turn: 3, text: 'Stop.' });
@@ -121,12 +122,14 @@ describe('words decide', () => {
   test('two real words stop a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
     const r = rig();
     // The person's turn 2 was just sent and the reply began; its final words are still arriving.
-    r.wiring.snapshot({ state: 'listening', turn: 2 });
+    r.wiring.snapshot({ state: 'listening', turn: 2, began: 0 });
+    // Its speech began a unit before the reply was first heard.
+    r.feed(ROOM, { sounding: false });
     quietRoom(r);
     r.wiring.words({ turn: 2, text: 'please change the name' });
     expect(r.effects).toEqual([]);
     // Turn 3 opens over the reply: "mm-hm" is no interruption, two real words are.
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.wiring.words({ turn: 3, text: 'Mm-hm.' });
     expect(r.effects).toEqual([]);
     r.wiring.words({ turn: 3, text: 'actually change it' });
@@ -136,7 +139,7 @@ describe('words decide', () => {
   test('words with no reply playing stop nothing', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(ROOM, 3), { armed: false });
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual([]);
@@ -145,7 +148,7 @@ describe('words decide', () => {
   test('"mm-hm" over the reply pauses it, and it resumes: the reply is never lost to a backchannel', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Mm-hm.' });
     r.feedAll(repeat(ROOM, 100));
@@ -155,7 +158,7 @@ describe('words decide', () => {
   test('three words while the ferret works interrupt its work (and stop the speech with it); two do not', () => {
     const r = rig();
     quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     // The ferret has been working since before the turn opened.
     r.feedAll(repeat(ROOM, 2), { working: true });
     r.feedAll(repeat(SPEECH, 10), { working: true });
@@ -195,14 +198,16 @@ describe('words decide', () => {
 describe('delayed words of a turn said before the reply was heard never cut it (review 3358 fix1, 1)', () => {
   test('turn 3 opened before playback; its words, delivered after playback armed, neither stop nor pause the reply', () => {
     const r = rig();
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: 0 });
+    // Its speech began a unit before the reply was first heard.
+    r.feed(ROOM, { sounding: false });
     // The reply begins to play while turn 3 is still open; the microphone is quiet (the Chromium shape: no hush at sample zero).
     quietRoom(r);
     r.wiring.words({ turn: 3, text: 'please change the name' });
     r.wiring.words({ turn: 3, text: 'please change the name, stop' });
     expect(r.effects).toEqual([]);
     // A turn that opens over the reply still stops it.
-    r.wiring.snapshot({ state: 'hearing', turn: 4 });
+    r.wiring.snapshot({ state: 'hearing', turn: 4, began: r.unit() });
     r.wiring.words({ turn: 4, text: 'Stop.' });
     expect(r.effects).toEqual(['stop']);
   });
@@ -212,7 +217,7 @@ describe('delayed words of a turn said before the reply was heard never cut it (
     r.wiring.snapshot({ state: 'listening', turn: 2 });
     // The reader is active, the machine is still making the first sound: nothing is in the player.
     r.feedAll(repeat(ROOM, 75), { sounding: false });
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() - 10 });
     // Now the first sound plays; turn 3's words arrive late.
     r.feedAll(repeat(ROOM, 5));
     r.wiring.words({ turn: 3, text: 'actually change it' });
@@ -235,9 +240,37 @@ describe('delayed words of a turn said before the reply was heard never cut it (
     quietRoom(r);
     // Between two lines nothing is in the player for a moment; the person starts talking then.
     r.feedAll(repeat(ROOM, 5), { sounding: false });
-    r.wiring.snapshot({ state: 'hearing', turn: 3 });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(ROOM, 5));
     r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['stop']);
+  });
+});
+
+describe('whose words count is decided on the audio timeline (review 3358 fix2, 1)', () => {
+  test('280 ms of speech before the player had any sound, then silence: its turn told of 400 ms into playback never cuts it', () => {
+    const r = rig();
+    // The reader is active, nothing is in the player; the person says "please check the build" over the silence.
+    r.feedAll(repeat(ROOM, 25), { sounding: false });
+    const spoke = r.unit();
+    r.feedAll(repeat(SPEECH, 7), { sounding: false });
+    // The first sound plays; from here the microphone is quiet.
+    r.feedAll(repeat(ROOM, 10));
+    // 400 ms into playback the machine tells of turn 1, placed where its speech began, and its words follow.
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: spoke });
+    r.wiring.words({ turn: 1, text: 'please check the build' });
+    r.feedAll(repeat(ROOM, 50));
+    r.wiring.words({ turn: 1, text: 'please check the build' });
+    expect(r.effects).toEqual([]);
+  });
+
+  test('a turn whose speech began over the reply still cuts it, even when its news comes the moment playback starts', () => {
+    const r = rig();
+    r.feedAll(repeat(ROOM, 25), { sounding: false });
+    r.feedAll(repeat(ROOM, 3));
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 7));
+    r.wiring.words({ turn: 1, text: 'Stop.' });
     expect(r.effects).toEqual(['stop']);
   });
 });

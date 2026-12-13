@@ -62,7 +62,7 @@ import type { LinkClass } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
-import type { PausableReplyPlayer } from '../lib/stream/pausable-player.ts';
+import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
@@ -669,15 +669,14 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local) => {
+        onMicUnit: (samples, local, heardAtCapture) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
-          // Only sound actually in the player counts as the reply being heard: its reader is active from before the first sound,
-          // and a turn that opened in between was said before anything was heard (its late words must not cut the reply).
-          const sounding = player !== undefined && (player.remainingMs() > 0 || player.paused?.() === true);
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding);
+          // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
+          // told after the encode): a turn said before the first sound must not cut the reply with its late words.
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, heardAtCapture ?? replyHeard(player));
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

@@ -64,6 +64,8 @@ const fake = {
   suspends: 0,
   /** The machine's live words for a turn the person is saying over the reply: the test calls it, as the speech engine would. */
   deliver: undefined as ((text: string) => void) | undefined,
+  /** The microphone unit (counted from the first this page ever made) in which the person began talking: where a speech engine would place it. */
+  loudFrom: undefined as number | undefined,
   /** The audio context's own time when last read: it stays 0 in a browser with no running audio clock (a headless one with no output). */
   clock: 0,
   /** The asks to the machine to tell the ferret (`POST /v1/voice/entry`), kept apart from what the person said. */
@@ -103,7 +105,7 @@ const flags = window as unknown as { __loud?: boolean; __read?: () => void; __re
 let replying = false;
 /**
  * The newest turn this fake machine has told of. A real machine's every snapshot carries it (a sound unit after turn 1 still says
- * turn 1), and the page decides from it which turns opened after the reply was first heard.
+ * turn 1); which turns were said over the reply the page decides from where their speech `began`, never from this number.
  */
 let machineTurn = 0;
 const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
@@ -140,6 +142,8 @@ const mic: MicSource = {
       fake.units += 1;
       // Like the real microphone: a muted one makes silence whatever is said in the room.
       const loud = flags.__loud === true && !fake.micMuted;
+      if (!loud) fake.loudFrom = undefined;
+      else fake.loudFrom ??= fake.units - 1;
       if (flags.__loud === true) {
         if (fake.micMuted) fake.loudWhileMuted += 1;
         else fake.loudUnits += 1;
@@ -204,10 +208,26 @@ const client = {
     let tone: ReturnType<typeof setInterval> | undefined;
     /** This socket has said its start record (a reopened stream is a new socket). */
     let started = false;
-    fake.deliver = text => listeners.onFrame(snapshot({ state: 'hearing', turn: 2, words: words(text, false, 2) }));
+    /** The page's microphone unit (on the count above) that was this stream's first: the machine counts a stream's units from 0. */
+    let firstUnit: number | undefined;
+    // Placed where the talking began, on this stream's count, as the real machine places a turn's speech (`began`).
+    fake.deliver = text => {
+      const began = fake.loudFrom === undefined || firstUnit === undefined ? undefined : fake.loudFrom - firstUnit;
+      listeners.onFrame(
+        snapshot({
+          state: 'hearing',
+          turn: 2,
+          ...(began === undefined ? {} : { began }),
+          words: words(text, false, 2),
+        }),
+      );
+    };
     return {
       send: (frame: string | Uint8Array) => {
-        if (typeof frame !== 'string') return;
+        if (typeof frame !== 'string') {
+          firstUnit ??= fake.units - 1;
+          return;
+        }
         if (started) {
           // After the start record, a text frame is a line to speak or a hush.
           const line = decodeLineFrame(frame);

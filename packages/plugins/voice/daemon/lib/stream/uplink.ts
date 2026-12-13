@@ -10,12 +10,18 @@ import type { StreamCodec } from './opus.ts';
  * phone's End closes the socket right after the `end` unit, and a close finishes the stream at once (a decode still pending is
  * dropped), so the phone's drain before a switch or hand-off, not this order, is what keeps the person's words.
  */
+/** A unit as it arrived, with its index on the phone's capture clock (`capture.ts`). */
+interface Arrived {
+  readonly unit: UplinkUnit;
+  readonly captured: number;
+}
+
 export class Uplink {
   /** Whether the device is muted: its units are silence by contract and never reach the buffer. */
   muted = false;
   /** How many units have been decoded and counted. */
   unitsIn = 0;
-  private readonly inbox: UplinkUnit[] = [];
+  private readonly inbox: Arrived[] = [];
   private pumping = false;
 
   constructor(
@@ -32,8 +38,9 @@ export class Uplink {
     },
   ) {}
 
-  push(unit: UplinkUnit): void {
-    this.inbox.push(unit);
+  /** One unit, `captured` its index on the phone's capture clock. */
+  push(unit: UplinkUnit, captured: number): void {
+    this.inbox.push({ unit, captured });
     void this.pump();
   }
 
@@ -43,14 +50,14 @@ export class Uplink {
     try {
       while (!this.deps.stopped() && this.inbox.length > 0) {
         const all = this.inbox.splice(0);
-        const endAt = all.findIndex(unit => unit.control === 'end');
+        const endAt = all.findIndex(entry => entry.unit.control === 'end');
         const batch = endAt < 0 ? all : all.slice(0, endAt);
         if (batch.length > 0) {
           const codec = this.deps.codec();
           if (codec === undefined) return;
           let decoded: Int16Array;
           try {
-            decoded = await codec.decode(batch.map(unit => unit.packet));
+            decoded = await codec.decode(batch.map(entry => entry.unit.packet));
           } catch {
             this.deps.failed();
             return;
@@ -72,16 +79,16 @@ export class Uplink {
     }
   }
 
-  private take(batch: readonly UplinkUnit[], decoded: Int16Array): void {
-    for (const [index, unit] of batch.entries()) {
+  private take(batch: readonly Arrived[], decoded: Int16Array): void {
+    for (const [index, { unit, captured }] of batch.entries()) {
       this.unitsIn += 1;
       if (unit.control === 'muted') this.muted = true;
       if (unit.control === 'unmuted') this.muted = false;
       if (this.muted || unit.control === 'muted') continue;
       const samples = decoded.subarray(index * UNIT_SAMPLES, (index + 1) * UNIT_SAMPLES);
       const room = this.deps.cap - this.deps.samples.length;
-      if (room >= samples.length) this.deps.samples.append(samples);
-      else if (room > 0) this.deps.samples.append(samples.subarray(0, room));
+      if (room >= samples.length) this.deps.samples.append(samples, captured);
+      else if (room > 0) this.deps.samples.append(samples.subarray(0, room), captured);
     }
   }
 }

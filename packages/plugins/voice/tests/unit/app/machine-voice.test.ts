@@ -164,6 +164,7 @@ describe('the machine as a dictation engine (V-6a)', () => {
       codec: 'opus',
       class: COLD_LINK_CLASS,
       purpose: 'dictate',
+      timeline: 1,
     });
     expect(r.events.started).toBe(1);
   });

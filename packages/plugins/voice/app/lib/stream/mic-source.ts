@@ -108,6 +108,11 @@ export function browserMic(
   let releasing = false;
   let afterRelease = false;
   let kept: MicUnit[] = [];
+  /**
+   * Asked once per captured block, before it is buffered or encoded: is the page's reply heard now? Its answer is the `heard` stamp of
+   * every unit that block completes (review 3361 fix2, 2). Units only leave after their encode, which can fall far behind the capture.
+   */
+  let heardNow: () => boolean = () => false;
   /** Queues the release behind every unit already being encoded; set by `start`. */
   let queueRelease: () => void = ignore;
   /** Pending samples and resampler state belong to one side of a mute edge: neither crosses it. */
@@ -186,6 +191,9 @@ export function browserMic(
   };
   return {
     resume: reopen,
+    markHeard(probe) {
+      heardNow = probe;
+    },
     setLocalOnly(next) {
       if (releasing) afterRelease = next;
       else {
@@ -242,21 +250,22 @@ export function browserMic(
       }
       /** Units go out in the order they were captured, each after its own encode. */
       let encoding: Promise<void> = Promise.resolve();
-      const emit = (samples: Int16Array, mutedAtCapture: boolean): void => {
+      const emit = (samples: Int16Array, mutedAtCapture: boolean, heard: boolean): void => {
         encoding = encoding
           .then(async () => {
             if (wanted !== generation) return;
             const packet = mutedAtCapture ? silence : await opened.encode(samples);
             if (wanted !== generation) return;
-            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence });
+            // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
+            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard });
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet });
+                kept.push({ samples, packet, heard });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples });
-            } else onUnit({ samples, packet });
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard });
+            } else onUnit({ samples, packet, heard });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -284,6 +293,7 @@ export function browserMic(
         lastBlockAt = environment.now();
         const raw = event.inputBuffer.getChannelData(0);
         const mutedAtCapture = muted || straddles;
+        const heardAtCapture = heardNow();
         const fresh = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
         straddles = false;
         const joined = new Float32Array(queue.length + fresh.length);
@@ -294,7 +304,7 @@ export function browserMic(
           const unitSamples = new Int16Array(UNIT_SAMPLES);
           for (let index = 0; index < UNIT_SAMPLES; index += 1)
             unitSamples[index] = Math.max(-32768, Math.min(32767, Math.round((joined[at + index] ?? 0) * 32768)));
-          emit(unitSamples, mutedAtCapture);
+          emit(unitSamples, mutedAtCapture, heardAtCapture);
         }
         queue = joined.slice(at);
       };

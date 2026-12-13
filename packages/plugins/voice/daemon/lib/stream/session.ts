@@ -37,6 +37,7 @@ import { logStreamEnd } from './end-log.ts';
 import { ReplyOut } from './reply-out.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
+import { CaptureClock, saidOverReply } from './capture.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
@@ -182,6 +183,13 @@ export class VoiceStream implements SocketHandler {
   private last: TurnOutcome | undefined;
   /** The turn that is open began while the reply was playing: a backchannel in it ("mm-hm") is not a message. */
   private overReply = false;
+  /**
+   * The uplink unit (on the phone's capture clock) in which the speech of the newest turn began: the page decides from it, and
+   * from when its own player first sounded, whether that turn was said over the reply (review 3358 fix2, 1).
+   */
+  private turnBegan: number | undefined;
+  /** When the phone captured each unit, on the stream clock: what places a speech onset against the reply's sound. */
+  private readonly capture = new CaptureClock();
   private failures = 0;
 
   constructor(private readonly parts: StreamParts) {
@@ -349,7 +357,7 @@ export class VoiceStream implements SocketHandler {
     // unless the peer's close (which the phone sends right after it) finishes the stream first.
     if (unit.control !== 'end' && unit.packet.length === 0)
       throw new StreamProtocolError('an uplink unit holds no sound');
-    this.uplink.push(unit);
+    this.uplink.push(unit, this.capture.arrive(now, unit.heard === true));
   }
 
   // ─── the loop ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -425,10 +433,13 @@ export class VoiceStream implements SocketHandler {
     this.seenLength = at - cut;
     if (first === undefined) return;
     this.turn += 1;
-    // Whether the reply was being heard when the person STARTED speaking (not when the turn was noticed, a scan later): the
-    // uplink arrives in real time, so the onset is as far back from now as its sample is from the newest one.
-    const onsetMs = this.parts.clock.nowMs() - ((this.samples.length - first.start) / SECOND) * 1_000;
-    this.overReply = this.replyOut.playingAt(onsetMs);
+    // Whether the reply was being heard when the person STARTED speaking: placed by WHEN THE PHONE CAPTURED that sound
+    // (`capture.ts`), never by when it arrived or when this scan got to it: a stalled or always-slow uplink cannot move a "yes"
+    // said before the reply inside it.
+    const began = this.samples.unitAt(first.start);
+    const timeline = this.start?.timeline === 1;
+    this.overReply = saidOverReply(began, this.capture, timeline, at => this.replyOut.playingAt(at));
+    this.turnBegan = began === undefined ? undefined : Math.floor(began);
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;
@@ -624,6 +635,8 @@ export class VoiceStream implements SocketHandler {
       state: this.state(),
       nonce,
       turn: this.turn,
+      // Only a device on the audio timeline reads `began`: an older page refuses a snapshot key it does not know (review 3361).
+      ...(this.turnBegan === undefined || this.start?.timeline !== 1 ? {} : { began: this.turnBegan }),
       ...(this.last === undefined ? {} : { last: this.last }),
       scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),

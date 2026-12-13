@@ -29,6 +29,7 @@ import {
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { replyHeard } from './pausable-player.ts';
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
@@ -41,6 +42,8 @@ export interface MicUnit {
   readonly packet: Uint8Array;
   /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
   readonly local?: Int16Array;
+  /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
+  readonly heard?: boolean;
 }
 
 /**
@@ -69,6 +72,8 @@ export interface MicSource {
    * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
    */
   setMuted(muted: boolean): void;
+  /** The question asked AT CAPTURE of each block: is the reply heard now? Its answer rides the units as `heard` (none: never marked). */
+  markHeard?(heardNow: () => boolean): void;
   /**
    * LOCAL ONLY (V3, under the phone's own voice): units still come every 40 ms with the real sound in `local`, but what is sent is
    * silence, and the last 600 ms of real units are kept. Leaving it without `release` drops what was kept.
@@ -153,9 +158,10 @@ export interface VoiceStreamOptions {
   /**
    * Told every unit of the microphone as it is SENT (silence while muted), so barge-in hears exactly what the machine hears
    * and nothing a muted person said. `local` is the real sound under the phone's own voice, where `samples` is silence (it is
-   * never sent). It must not keep either: they are the same buffer the microphone made.
+   * never sent). It must not keep either: they are the same buffer the microphone made. `heard`: the unit's CAPTURE mark,
+   * as sent upstream (the player now, after the encode, says nothing of it); `undefined` from a mic that cannot stamp.
    */
-  readonly onMicUnit?: (samples: Int16Array, local?: Int16Array) => void;
+  readonly onMicUnit?: (samples: Int16Array, local?: Int16Array, heard?: boolean) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -336,7 +342,8 @@ export function openVoiceStream(
     {},
     {
       onOpen: () => {
-        transmit(JSON.stringify(start));
+        // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
+        transmit(JSON.stringify({ ...start, timeline: 1 }));
         opened = true;
         const waiting = held;
         held = [];
@@ -345,20 +352,24 @@ export function openVoiceStream(
           events.onMicFailed(cause);
           handle.stop();
         };
+        mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
         mic
           .start(
             unit => {
               if (ended) return;
               // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
               try {
-                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo }));
+                // The mark the microphone stamped at CAPTURE: the player now may be long past that moment (review 3361 fix2, 2).
+                transmit(
+                  encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo, heard: unit.heard === true }),
+                );
               } catch {
                 // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
                 micFailed(new Error('the sound encoder made a packet that does not fit'));
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples, unit.local);
+              options.onMicUnit?.(unit.samples, unit.local, unit.heard);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },

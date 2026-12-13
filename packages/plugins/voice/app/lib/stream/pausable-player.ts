@@ -16,3 +16,11 @@ export interface PausableReplyPlayer extends ReplyPlayer {
   /** True between a `pause` and its `resume` (or a `stop`, which also gives a pause back so the next reply is heard). */
   paused?(): boolean;
 }
+
+/**
+ * Whether the reply is being HEARD now: sound actually in the player, or held there by a pause. Not the reader being active,
+ * which starts while the machine is still making the first sound. It is the one moment both voice-mode decisions read: whose words
+ * stop the reply (`barge-confirm.ts`), and the `heard` mark on each uplink unit that tells the machine a backchannel was said over it.
+ */
+export const replyHeard = (player: PausableReplyPlayer | undefined): boolean =>
+  player !== undefined && (player.remainingMs() > 0 || player.paused?.() === true);

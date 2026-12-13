@@ -178,6 +178,12 @@ const StartBase = {
   v: z.literal(2),
   codec: StreamCodecSchema,
   class: LinkClassSchema,
+  /**
+   * OPTIONAL (additive, review 3361): this device speaks the AUDIO TIMELINE — it reads `began` in a snapshot and marks each uplink
+   * unit captured while its reply was heard (`heard`). The machine sends `began` only to a device that says so, since an older
+   * page refuses a snapshot key it does not know; to one that does not, the stream is the one it always had.
+   */
+  timeline: z.literal(1).optional(),
 } as const;
 
 export const StreamStartSchema = z.discriminatedUnion('purpose', [
@@ -238,6 +244,11 @@ export interface UplinkUnit {
   readonly control: StreamControl;
   /** The newest nonce this device has seen, or `undefined` before the first downlink unit. */
   readonly echo: string | undefined;
+  /**
+   * The device's reply was HEARD while this unit was captured (only a device that declared `timeline`): evidence of playback on the
+   * phone's own clock, so the machine never has to place a turn against the reply by when its sound arrived (review 3361).
+   */
+  readonly heard?: boolean;
 }
 
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -249,10 +260,11 @@ function bytesOf(hex: string): Uint8Array {
   return out;
 }
 
-/** The control slot's layout: control, the echoed nonce, then the packet's real length (2 bytes, big endian). */
+/** The control slot's layout: control, the echoed nonce, the packet's real length (2 bytes, big endian), then `heard` (0 or 1). */
 const ECHO_AT = 1;
 const LENGTH_AT = ECHO_AT + NONCE_BYTES;
-const SLOT_USED = LENGTH_AT + 2;
+const HEARD_AT = LENGTH_AT + 2;
+const SLOT_USED = HEARD_AT + 1;
 
 /** One uplink unit of a class: the Opus area (the packet, zero padded), then the control slot. */
 export function encodeUplinkUnit(linkClass: LinkClass, unit: UplinkUnit): Uint8Array {
@@ -266,6 +278,7 @@ export function encodeUplinkUnit(linkClass: LinkClass, unit: UplinkUnit): Uint8A
     out.set(bytesOf(unit.echo), sizes.upOpusBytes + ECHO_AT);
   }
   new DataView(out.buffer).setUint16(sizes.upOpusBytes + LENGTH_AT, unit.packet.length);
+  if (unit.heard === true) out[sizes.upOpusBytes + HEARD_AT] = 1;
   return out;
 }
 
@@ -282,10 +295,13 @@ export function decodeUplinkUnit(linkClass: LinkClass, bytes: Uint8Array): Uplin
   if (length > sizes.upOpusBytes) throw new StreamProtocolError('an uplink packet is larger than its unit');
   for (let index = length; index < sizes.upOpusBytes; index += 1)
     if (bytes[index] !== 0) throw new StreamProtocolError('an uplink packet area is not zero padded');
+  const heard = bytes[sizes.upOpusBytes + HEARD_AT];
+  if (heard !== 0 && heard !== 1) throw new StreamProtocolError('an uplink heard mark is 0 or 1');
   for (let index = sizes.upOpusBytes + SLOT_USED; index < bytes.byteLength; index += 1)
     if (bytes[index] !== 0) throw new StreamProtocolError('an uplink control slot is not zero padded');
   const echo = hexOf(bytes.subarray(sizes.upOpusBytes + ECHO_AT, sizes.upOpusBytes + ECHO_AT + NONCE_BYTES));
-  return { packet: bytes.slice(0, length), control, echo: echo === ZERO_ECHO ? undefined : echo };
+  const unit = { packet: bytes.slice(0, length), control, echo: echo === ZERO_ECHO ? undefined : echo };
+  return heard === 1 ? { ...unit, heard: true } : unit;
 }
 
 /** What the machine is doing for this stream. */
@@ -421,6 +437,13 @@ export const StreamSnapshotSchema = z.strictObject({
   nonce: z.string().regex(NONCE_PATTERN),
   /** The turn in progress, or the next one to start. */
   turn: z.number().int().nonnegative(),
+  /**
+   * The uplink unit in which the speech of turn `turn` BEGAN, counted on the phone's capture clock: the stream's units from 0, 40 ms
+   * each, muted silence included (the same count as `scanned`). The page compares it with the unit it was capturing when its
+   * player first sounded, so whether a turn was said over a reply is decided from the audio, never from when the news of the
+   * turn arrived. Absent before the first turn, and where the machine could not place it.
+   */
+  began: z.number().int().nonnegative().optional(),
   words: WordsFragmentSchema.optional(),
   /** Words the machine kept because this device went silent at a send (V-5), a fragment at a time, once words are not pending. */
   kept: KeptFragmentSchema.optional(),
@@ -632,194 +655,3 @@ export const STREAM_CLOSES = {
   overloaded: { code: 4450, reason: 'the machine could not keep up' },
   failed: { code: 1011, reason: 'speech failed on the machine' },
 } as const;
-
-/** One line for the machine to speak: the browser's id for it (it counts up from 0) and its words. */
-export const SpeakFrameSchema = z.strictObject({
-  t: z.literal('speak'),
-  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
-  text: z.string().min(1),
-});
-export type SpeakFrame = z.infer<typeof SpeakFrameSchema>;
-
-const byteLength = (text: string): number => encoder.encode(text).byteLength;
-
-/**
- * One `speak` text frame: JSON, then spaces up to exactly {@link SPEAK_FRAME_BYTES}, so the machine's relay sees one size
- * for every line. JSON ignores trailing white space, so the frame still parses as the plain record it is.
- */
-export function encodeSpeakFrame(frame: SpeakFrame): string {
-  const json = JSON.stringify(SpeakFrameSchema.parse(frame));
-  const used = byteLength(json);
-  if (used > SPEAK_FRAME_BYTES) throw new StreamProtocolError('a speak frame does not fit its size');
-  return json + ' '.repeat(SPEAK_FRAME_BYTES - used);
-}
-
-export function decodeSpeakFrame(text: string): SpeakFrame {
-  if (byteLength(text) !== SPEAK_FRAME_BYTES) throw new StreamProtocolError('a speak frame is the wrong size');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new StreamProtocolError('a speak frame is not valid JSON');
-  }
-  const frame = SpeakFrameSchema.safeParse(parsed);
-  if (!frame.success) throw new StreamProtocolError('a speak frame is not one the stream defines');
-  return frame.data;
-}
-
-/**
- * WHERE THE PERSON'S EARS WERE when a reply was cut off (V2): line `id` had played `samples` samples (16 kHz) of its sound, and
- * every line before it had played whole. The device is the only one that knows, so it says; the machine, which knows each
- * line's words and how long each piece of it is, turns that into the words heard. Numbers only, never audio, never words.
- */
-export const SampleCutSchema = z.strictObject({
-  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
-  samples: z.number().int().nonnegative(),
-});
-export type SampleCut = z.infer<typeof SampleCutSchema>;
-
-/**
- * The note quotes only the last {@link NOTE_HEARD_WORDS} words heard (the ferret has its own reply, so what was not heard is implied: round 10, a cut note
- * of about a fifth of its old size). Up to {@link NOTE_UNHEARD_WORDS} words not heard are still kept, only to know the reply was cut (nothing is sent when all of it was heard).
- * One more heard word than the note quotes is kept, so the note can say there was more.
- */
-export const NOTE_HEARD_WORDS = 6;
-export const NOTE_UNHEARD_WORDS = 30;
-
-/**
- * THE SAME POSITION IN WORDS (V4), for a reply the DEVICE spoke in its own voice: the machine never made that sound, so it
- * cannot count samples; the device knows which words it said before the cut and says them. `heard` is the last words said,
- * `notHeard` the first words that were not. Words only, capped to the wire frame by {@link speechCutOfWords}.
- */
-export const TextCutSchema = z.strictObject({
-  heard: z.string().max(SPEAK_FRAME_BYTES),
-  notHeard: z.string().max(SPEAK_FRAME_BYTES),
-});
-export type TextCut = z.infer<typeof TextCutSchema>;
-
-/** Where the person's ears were: in samples of the machine's own sound, or in the words the device itself said. */
-export const SpeechCutSchema = z.union([SampleCutSchema, TextCutSchema]);
-export type SpeechCut = z.infer<typeof SpeechCutSchema>;
-
-/**
- * The note that tells the ferret where its reply was cut off, `[cut after: "…last words heard"]`: the shape `instructions/voice.md` teaches, read back by Conversation's `readVoiceMessage`. The machine builds it
- * from either kind of cut, and a device that sends the person's words itself (the phone's own engine) builds the same note.
- */
-export function noteText(heard: readonly string[]): string {
-  const tail = heard.slice(-NOTE_HEARD_WORDS);
-  if (tail.length === 0) return '[cut after: nothing]';
-  const before = heard.length > NOTE_HEARD_WORDS ? '…' : '';
-  return `[cut after: "${before}${tail.join(' ').replaceAll('"', "'")}"]`;
-}
-
-/** The bytes the two quoted strings of a text cut may use inside a frame (the rest is the frame's own JSON). */
-const CUT_TEXT_BYTES = SPEAK_FRAME_BYTES - 80;
-/** One word is never longer than this, so a run of long words cannot leave a frame with nothing quotable. */
-const clipWord = (word: string): string => word.slice(0, 48);
-
-/**
- * The text cut for the words said (`heard`, in order) and the words not said (`notHeard`): the newest words heard and the
- * first words not heard, as many as the note quotes and as fit one frame (the far ends are dropped first). `undefined` when
- * every word was said, because then the person was not cut off.
- */
-export function speechCutOfWords(heard: readonly string[], notHeard: readonly string[]): TextCut | undefined {
-  if (notHeard.length === 0) return undefined;
-  let said = heard.slice(-(NOTE_HEARD_WORDS + 1)).map(clipWord);
-  let unsaid = notHeard.slice(0, NOTE_UNHEARD_WORDS + 1).map(clipWord);
-  const size = (): number => byteLength(JSON.stringify(said.join(' '))) + byteLength(JSON.stringify(unsaid.join(' ')));
-  while (size() > CUT_TEXT_BYTES && (said.length > 0 || unsaid.length > 1)) {
-    if (unsaid.length > 1 && unsaid.length >= said.length) unsaid = unsaid.slice(0, -1);
-    else if (said.length > 0) said = said.slice(1);
-  }
-  return { heard: said.join(' '), notHeard: unsaid.join(' ') };
-}
-
-/**
- * BARGE-IN (unit 7): the person talked over the reply. The browser stops its own sound at once, and this tells the machine
- * to drop every line it has not yet spoken and to throw away the one it is making, so a long reply is not made and sent to
- * a device that has already stopped listening. It is a text frame of the same fixed size as a `speak` frame, so a relay
- * sees the same thing whichever it is.
- *
- * A hush that carries `cut` is the PERSON stopping the reply (talking over it, or "stop"): the machine then tells the ferret what
- * was heard and what was not (`daemon/lib/stream/said.ts`). Without `cut` it is only a reading being replaced, and nothing is told.
- */
-export const HushFrameSchema = z.strictObject({ t: z.literal('hush'), cut: SpeechCutSchema.optional() });
-export type HushFrame = z.infer<typeof HushFrameSchema>;
-
-export function encodeHushFrame(cut?: SpeechCut): string {
-  const json = JSON.stringify(HushFrameSchema.parse(cut === undefined ? { t: 'hush' } : { t: 'hush', cut }));
-  const used = byteLength(json);
-  if (used > SPEAK_FRAME_BYTES) throw new StreamProtocolError('a hush frame does not fit its size');
-  return json + ' '.repeat(SPEAK_FRAME_BYTES - used);
-}
-
-/**
- * "Do not speak this line": a progress line that a newer one has outdated while it still waits. A line the machine already
- * began to send is not taken back (the person has heard its start); one it has not is dropped, made or not. Same fixed size
- * as every other text frame.
- */
-export const DropFrameSchema = z.strictObject({
-  t: z.literal('drop'),
-  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
-});
-export type DropFrame = z.infer<typeof DropFrameSchema>;
-
-export function encodeDropFrame(id: number): string {
-  const json = JSON.stringify(DropFrameSchema.parse({ t: 'drop', id }));
-  return json + ' '.repeat(SPEAK_FRAME_BYTES - byteLength(json));
-}
-
-const LineFrameSchema = z.discriminatedUnion('t', [SpeakFrameSchema, HushFrameSchema, DropFrameSchema]);
-
-/** What a text frame after the start record can be: a line to speak, "stop speaking", or "do not speak that line". */
-export function decodeLineFrame(text: string): SpeakFrame | HushFrame | DropFrame {
-  if (byteLength(text) !== SPEAK_FRAME_BYTES) throw new StreamProtocolError('a speak frame is the wrong size');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new StreamProtocolError('a speak frame is not valid JSON');
-  }
-  const frame = LineFrameSchema.safeParse(parsed);
-  if (!frame.success) throw new StreamProtocolError('a speak frame is not one the stream defines');
-  return frame.data;
-}
-
-/**
- * Cuts a line into pieces that each fit one frame, at a space where it can. A `<voice>` line is one to three plain
- * sentences, so this is rare; a line that does not fit is spoken in pieces, in order, under one id each.
- */
-export function fitSpeakText(text: string): string[] {
-  const pieces: string[] = [];
-  let rest = text.trim().replace(/\s+/gu, ' ');
-  const fits = (candidate: string): boolean => {
-    try {
-      encodeSpeakFrame({ t: 'speak', id: SPEAK_ID_MAX, text: candidate });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  while (rest.length > 0) {
-    if (fits(rest)) {
-      pieces.push(rest);
-      break;
-    }
-    let low = 1;
-    let high = rest.length;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (fits(rest.slice(0, middle))) low = middle;
-      else high = middle - 1;
-    }
-    let cut = low;
-    const space = rest.lastIndexOf(' ', cut);
-    if (space > cut / 2) cut = space;
-    // Never cut a surrogate pair in half.
-    const edge = rest.charCodeAt(cut - 1);
-    if (cut > 1 && edge >= 0xd800 && edge <= 0xdbff) cut -= 1;
-    pieces.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).trim();
-  }
-  return pieces.filter(piece => piece.length > 0);
-}

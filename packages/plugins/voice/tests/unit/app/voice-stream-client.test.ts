@@ -90,7 +90,7 @@ describe('the browser end of the voice stream', () => {
     expect(r.sent).toEqual([]);
     r.listeners().onOpen?.();
     await Promise.resolve();
-    expect(JSON.parse(r.sent[0] as string)).toEqual(START);
+    expect(JSON.parse(r.sent[0] as string)).toEqual({ ...START, timeline: 1 });
     // The microphone is told the class the start named: it sets the size of the packets it makes.
     expect(r.micClass()).toBe('clean');
     r.pcm(100);
