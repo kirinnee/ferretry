@@ -66,14 +66,9 @@ const ferretEntry = (
     // The callsign under a task title; a ferret with no task already shows its callsign as the title.
     description: callsign ?? directory,
     ...(callsign === null ? {} : { detail: directory }),
-    keywords: [
-      ferret.name,
-      displayCallsign(ferret.name),
-      ferret.id,
-      ferret.folder,
-      ferret.label ?? '',
-      ferret.title ?? '',
-    ].filter(word => word !== ''),
+    keywords: [ferret.name, displayCallsign(ferret.name), ferret.id, ferret.folder, ferret.title ?? ''].filter(
+      word => word !== '',
+    ),
     resting: rank < RECENT_FERRET_COUNT,
     order: rank,
     ...(isStopped(ferret) ? { muted: true } : {}),

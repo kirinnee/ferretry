@@ -606,13 +606,14 @@ export function NewFerretPage({
             </div>
           </details>
 
-          <FerretField hint="optional — groups related ferrets" inputId={fieldId('label')} label="Label">
+          <FerretField hint="optional — one line" inputId={fieldId('title')} label="Task name">
             <input
               className="kt-input w-full"
-              id={fieldId('label')}
-              onChange={event => update('label', event.target.value)}
-              placeholder="e.g. website-redesign"
-              value={draft.label}
+              id={fieldId('title')}
+              maxLength={120}
+              onChange={event => update('title', event.target.value)}
+              placeholder="Named from your first message"
+              value={draft.title}
             />
           </FerretField>
 
