@@ -2,17 +2,18 @@
  * WHICH CLASS THE MACHINE STREAM IS IN, AND WHEN IT MAY CHANGE (V-2, PLAN §3.3).
  *
  * The device's link class (clean / A / B) is perf PR 11's `currentLinkClass`, read from Connections' port; this file adds NO
- * threshold of its own. It maps it onto the stream: clean → the clean unit sizes, A → the A sizes, B → no machine stream (the
- * phone's own engine). Pure: time and readings are given, so a suite drives it without a clock.
+ * threshold of its own. It maps it onto the stream: clean → the clean unit sizes, A and B → the A sizes (the smallest unit).
+ * VOICE MODE HAS NO PHONE ENGINE (r11 S3, owner 2026-12-12): a slow link, a bad link and a backlog all end in class A, never in
+ * a hand-off to this phone's own speech. Pure: time and readings are given, so a suite drives it without a clock.
  *
  *  - A CLASS CHANGES ONLY ON A FIXED TIMER BOUNDARY ({@link CLASS_SWITCH_MS}), never when a turn ends, so a relay sees streams open
  *    and close on a clock and learns nothing of when the person stopped talking. A turn in flight at a boundary is settled first:
  *    the change waits for the next boundary (declared residual: PLAN privacy table).
  *  - DOWN is quick (the next boundary), UP is slow ({@link REOPEN_AFTER_MS} of a steadily better link), so a link that flaps
- *    does not make the stream flap with it. B → A reopens the machine stream after 60 s.
+ *    does not make the stream flap with it.
  *  - THE BACKLOG TRIGGER (V-8's finding: the detector watches round trips, never throughput, so on a link the stream cannot carry
  *    it hands off only after a minute): units sent minus units the machine has looked at, while it is idle, above ~2 s of audio for
- *    ~5 s means the link is not carrying the stream. clean → A, and A → the phone.
+ *    ~5 s means the link is not carrying the stream. clean → A; A stays A.
  */
 import { currentLinkClass, type DeviceLinkClass } from '@ferretry/app';
 import { linkModePort } from '@ferretry/plugin-connections/contract';
@@ -20,25 +21,24 @@ import { CLASS_SWITCH_MS, type LinkClass, REOPEN_AFTER_MS, UNIT_MS } from '../..
 
 export { CLASS_SWITCH_MS, REOPEN_AFTER_MS };
 
-/** What a stream can be: a machine stream in a class, or no machine stream at all. */
-export type StreamPlace = LinkClass | 'phone';
+/** The most a class switch waits for the machine to look at the audio already sent (and for a line of its voice to end) before it is given up until the next boundary. */
+export const SWITCH_WAIT_MS = 30_000;
 
-/** The stream place the device's link class buys: B has no machine stream. */
-export const placeOf = (link: DeviceLinkClass): StreamPlace =>
-  link === 'clean' ? 'clean' : link === 'A' ? 'a' : 'phone';
+/** What a stream can be: a machine stream in a class. */
+export type StreamPlace = LinkClass;
 
-/** The class a stream with no phone behind it (Talk to test, the reply voice's sample) is opened in: B takes the smallest unit. */
-export const testClassOf = (link: DeviceLinkClass = currentLinkClass()): LinkClass => {
-  const place = placeOf(link);
-  return place === 'phone' ? 'a' : place;
-};
+/** The class the device's link buys: B takes the smallest unit, the same as A. */
+export const placeOf = (link: DeviceLinkClass): StreamPlace => (link === 'clean' ? 'clean' : 'a');
+
+/** The class a stream (voice mode, Talk to test, the reply voice's sample) is opened in. */
+export const testClassOf = (link: DeviceLinkClass = currentLinkClass()): LinkClass => placeOf(link);
 
 /**
  * Where the device's link says the stream should be now. The slow-link mode (Connections' detector, or the person's "always on")
- * is the phone: a stream is never opened or kept against it.
+ * stays on the machine in class A: a slow link never hands voice mode to this phone.
  */
 export const currentPlace = (): StreamPlace =>
-  linkModePort().linkMode() === 'saver' ? 'phone' : placeOf(currentLinkClass());
+  linkModePort().linkMode() === 'saver' ? 'a' : placeOf(currentLinkClass());
 
 /** Backlog: more than this many units sent and not yet looked at, with the machine idle, is "behind". */
 export const BACKLOG_UNITS = Math.round(2_000 / UNIT_MS);
@@ -79,13 +79,9 @@ export function backlogWatch(): {
 export type Decision =
   | { readonly kind: 'stay' }
   /** Close this stream and open the next in `to`. */
-  | { readonly kind: 'switch'; readonly to: LinkClass }
-  /** Hand the loop to the phone's own engine. */
-  | { readonly kind: 'phone' }
-  /** Leave the phone: open the machine stream in `to`. */
-  | { readonly kind: 'reopen'; readonly to: LinkClass };
+  | { readonly kind: 'switch'; readonly to: LinkClass };
 
-const RANK: Readonly<Record<StreamPlace, number>> = { phone: 0, a: 1, clean: 2 };
+const RANK: Readonly<Record<StreamPlace, number>> = { a: 1, clean: 2 };
 
 export interface BoundaryInput {
   /** Where the link says the stream should be (`currentPlace()`). */
@@ -111,29 +107,26 @@ export function createLinkSwitch(start: StreamPlace): {
     boundary(now, input) {
       // A turn in flight settles first: nothing changes at this boundary (the next one asks again).
       if (input.turnInFlight) return { kind: 'stay' };
-      const down = input.backlogged
+      const down: StreamPlace | undefined = input.backlogged
         ? place === 'clean'
           ? 'a'
-          : place === 'a'
-            ? 'phone'
-            : undefined
+          : undefined
         : RANK[input.reading] < RANK[place]
           ? input.reading
           : undefined;
       if (down !== undefined) {
         betterSince = undefined;
         place = down;
-        return down === 'phone' ? { kind: 'phone' } : { kind: 'switch', to: down };
+        return { kind: 'switch', to: down };
       }
       // Better than where it is: wait for the better link to hold for REOPEN_AFTER_MS before moving up.
       if (RANK[input.reading] > RANK[place] && !input.backlogged) {
         betterSince ??= now;
         if (now - betterSince >= REOPEN_AFTER_MS) {
-          const to = input.reading as LinkClass;
-          const was = place;
+          const to = input.reading;
           betterSince = undefined;
           place = to;
-          return was === 'phone' ? { kind: 'reopen', to } : { kind: 'switch', to };
+          return { kind: 'switch', to };
         }
         return { kind: 'stay' };
       }

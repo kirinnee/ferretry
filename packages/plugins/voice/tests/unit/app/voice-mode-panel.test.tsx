@@ -298,27 +298,32 @@ describe('voice mode in front of the composer', () => {
     expect(q('[data-voice-mode-notice]')).toBeNull();
   });
 
-  test('a close with no sentence still says why, by its code, naming the machine', async () => {
-    const r = rig();
-    mounted = await mount(tree(r));
-    await start(r);
-    await interact(() => r.listeners().onClose('the device went silent', 4408));
-    expect(text('[data-voice-mode-notice]')).toContain('desk stopped hearing this device');
-  });
-
   test.each([
-    [4429, 'desk is already serving voice chats.'],
-    [4450, 'desk could not keep up, so voice mode ended.'],
     [4401, 'This device may no longer use voice on this machine.'],
     [4403, 'Voice mode also needs permission to talk to ferrets on this machine.'],
-    [1011, 'Lost desk (closed 1011). Voice mode ended.'],
-  ])('a close with code %i and no sentence of its own is said in words', async (code, sentence) => {
-    const r = rig();
-    mounted = await mount(tree(r));
-    await start(r);
-    await interact(() => r.listeners().onClose('closed', code));
-    expect(text('[data-voice-mode-notice]')).toContain(sentence);
-  });
+  ])(
+    'a refused close with code %i and no sentence of its own is said in words, and not reopened',
+    async (code, sentence) => {
+      const r = rig();
+      mounted = await mount(tree(r));
+      await start(r);
+      await interact(() => r.listeners().onClose('closed', code));
+      expect(text('[data-voice-mode-notice]')).toContain(sentence);
+      expect(r.store.get('ferret-1').active).toBe(false);
+    },
+  );
+
+  test.each([4408, 4429, 4450, 1011])(
+    'a close with code %i is not the end: voice mode stays on and reopens the stream ("Reconnecting…"), never on the phone',
+    async code => {
+      const r = rig();
+      mounted = await mount(tree(r));
+      await start(r);
+      await interact(() => r.listeners().onClose('closed', code));
+      expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
+      expect(r.store.get('ferret-1').status.sentence).toBe('Reconnecting…');
+    },
+  );
 
   test('a microphone that is refused ends voice mode with what to do', async () => {
     const r = rig();
