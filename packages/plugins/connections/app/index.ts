@@ -16,6 +16,7 @@ import { CarrierRouter } from './carriers/router.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
+import { ConnectionStatsBlock } from './features/carrier/connection-stats-block.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
 import { ConnectionStatsLog } from './lib/connection-stats.ts';
@@ -275,6 +276,8 @@ export function buildConnectionsApp(
       },
     };
   })();
+  // The WebRTC path's own loss counters for this machine: one reader, shared by the card and the settings tab.
+  const measureLoss = webrtc === undefined || daemonId === undefined ? undefined : () => webrtc.lossPercent(daemonId);
   function useCarriers(): PublishedCarriers {
     return useSyncExternalStore(published.subscribe, published.snapshot);
   }
@@ -314,6 +317,15 @@ export function buildConnectionsApp(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
       createElement(CarrierInUse, { choice: measured, health: outage, relayFallback }),
+      // The same live figures the machine's Connection card holds, reachable here whatever the machine's page shows
+      // (a machine still in setup draws only its setup rail on its home page, never its Connection card).
+      stats === undefined
+        ? null
+        : createElement(ConnectionStatsBlock, {
+            source: stats,
+            daemon: daemonId,
+            ...(measureLoss === undefined ? {} : { loss: measureLoss }),
+          }),
       createElement(CarrierPreferenceSelector, {
         legend: 'Connection preference',
         value: settingOf(snapshot[daemonId]),
@@ -351,11 +363,6 @@ export function buildConnectionsApp(
       [],
     );
     const choice = useCarrierRtt(measured, webrtc === undefined ? undefined : measureRtt);
-    // The WebRTC path's own loss counters, read only while the live block is open on a WebRTC carrier.
-    const measureLoss = useMemo(
-      () => (webrtc === undefined || daemonId === undefined ? undefined : () => webrtc.lossPercent(daemonId)),
-      [],
-    );
     const relayFallback =
       daemonId === undefined ? undefined : relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     // One machine's outage: its lost-for time, the automatic attempt count and the cause (S-0145).
