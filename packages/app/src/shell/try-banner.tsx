@@ -1,10 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useShell } from './context.tsx';
-import { thisBuildTryBanner } from './try-banner.ts';
+import { tryBanner } from './try-banner.ts';
 import './try-banner.css';
 
 /**
- * The red "TEST INSTANCE · PR n" strip, on every page of a try app or of an app connected to a try daemon. A STATIC region,
+ * The red "TEST INSTANCE · PR n" strip, on every page while the selected machine says it is a test instance. A STATIC region,
  * not a live one: it is there from the first paint and is never announced again. The shell pays its height at the top
  * (`--try-banner-h`), so it covers nothing.
  */
@@ -27,6 +27,9 @@ export function TryBannerGate() {
   const { runtime } = useShell();
   useSyncExternalStore(runtime.subscribe, runtime.version, runtime.version);
   const selected = runtime.daemons.snapshot().selected;
-  const banner = thisBuildTryBanner(selected === null ? undefined : runtime.tryInstanceOf(selected));
+  const banner = tryBanner({
+    kind: selected === null ? undefined : runtime.testInstanceOf(selected),
+    pullRequest: selected === null ? undefined : runtime.tryInstanceOf(selected),
+  });
   return banner === undefined ? null : <TryBannerHost banner={banner} />;
 }

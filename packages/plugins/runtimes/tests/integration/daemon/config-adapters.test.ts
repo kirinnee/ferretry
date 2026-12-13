@@ -452,10 +452,10 @@ describe('the model in effect over Runtimes’ files', () => {
     expect(() =>
       files.editsFor(
         loaded,
-        { ...before, machine: { ...before.machine, browserMode: 'window' } } as AccountModel,
+        { ...before, machine: { ...before.machine, timeZone: 'Pacific/Auckland' } } as AccountModel,
         NO_MOVES,
       ),
-    ).toThrow(/browserMode.*no file of Runtimes holds/su);
+    ).toThrow(/timeZone.*no file of Runtimes holds/su);
     expect(() =>
       files.editsFor(
         loaded,

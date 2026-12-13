@@ -72,7 +72,7 @@ export interface LiveLinesDeps {
 export interface LiveLines extends LiveSink {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
-  /** The person talked over it (barge-in): everything waiting and playing is dropped, and what was not played is told as such. */
+  /** The person talked over it (barge-in): everything waiting and playing is dropped for good (told `dropped`, never read again). */
   hush(): void;
   /** The panel is going away: nothing is watched any more, and whatever was not played is told as such. */
   dispose(): void;
@@ -146,7 +146,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     }
   };
   /** Everything waiting or playing is over without having been played (or dropped on purpose). */
-  const abandon = (outcome: 'unplayed' | 'hushed' = 'unplayed'): void => {
+  const abandon = (outcome: 'unplayed' | 'hushed' | 'dropped' = 'unplayed'): void => {
     const left = entries;
     entries = [];
     stopWatch?.();
@@ -206,9 +206,10 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       }
     },
     hush() {
-      if (entries.length === 0 && !active) return;
+      // A line already handed to the player (its entry is gone, its sound is not) is still the line in progress: it stops too.
+      if (entries.length === 0 && !active && deps.player.remainingMs() <= 0) return;
       deps.stream()?.interrupt();
-      abandon();
+      abandon('dropped');
     },
     quiet() {
       // Nothing waits and no sound is draining (a later piece may have failed after earlier sound was handed over: the queue is

@@ -11,6 +11,7 @@ import {
   SettingSaveBar,
   SettingStatus,
   UnsavedChangesGuard,
+  UnsavedHint,
   useAskBeforeLeaving,
 } from '../../../src/compose/setting-form.tsx';
 import { SettingGroup, SettingRow } from '../../../src/compose/setting-row.tsx';
@@ -141,7 +142,7 @@ function Leave({ onLeave }: { readonly onLeave: () => void }) {
   const leave = useAskBeforeLeaving();
   return (
     <button type="button" onClick={() => leave(onLeave)}>
-      Leave
+      Back
     </button>
   );
 }
@@ -155,12 +156,12 @@ describe('UnsavedChangesGuard', () => {
         <Leave onLeave={() => (left += 1)} />
       </UnsavedChangesGuard>,
     );
-    await interact(() => button(mounted?.container as HTMLElement, 'Leave').click());
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
     expect(left).toBe(1);
-    expect(document.body.textContent).not.toContain('Discard unsaved changes?');
+    expect(document.body.textContent).not.toContain('Leave without saving?');
   });
 
-  it('asks before leaving a page whose Save bar is dirty; Keep editing stays, Discard leaves', async () => {
+  it('asks before leaving a page whose Save bar is dirty; Stay stays, Leave leaves', async () => {
     let left = 0;
     mounted = await mount(
       <UnsavedChangesGuard>
@@ -168,15 +169,15 @@ describe('UnsavedChangesGuard', () => {
         <Leave onLeave={() => (left += 1)} />
       </UnsavedChangesGuard>,
     );
-    await interact(() => button(mounted?.container as HTMLElement, 'Leave').click());
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
     expect(left, 'nothing left yet').toBe(0);
-    expect(document.body.textContent).toContain('Discard unsaved changes?');
-    await interact(() => button(document.body, 'Keep editing').click());
-    expect(left, 'Keep editing stays').toBe(0);
-    expect(document.body.textContent).not.toContain('Discard unsaved changes?');
-    await interact(() => button(mounted?.container as HTMLElement, 'Leave').click());
-    await interact(() => button(document.body, 'Discard').click());
-    expect(left, 'Discard leaves').toBe(1);
+    expect(document.body.textContent).toContain('Leave without saving?');
+    await interact(() => button(document.body, 'Stay').click());
+    expect(left, 'Stay stays').toBe(0);
+    expect(document.body.textContent).not.toContain('Leave without saving?');
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
+    await interact(() => button(document.body, 'Leave').click());
+    expect(left, 'Leave leaves').toBe(1);
   });
 
   it('forgets a form that is gone: leaving after it unmounts asks nothing', async () => {
@@ -192,7 +193,7 @@ describe('UnsavedChangesGuard', () => {
         <Leave onLeave={() => (left += 1)} />
       </UnsavedChangesGuard>,
     );
-    await interact(() => button(mounted?.container as HTMLElement, 'Leave').click());
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
     expect(left).toBe(1);
   });
 
@@ -204,7 +205,7 @@ describe('UnsavedChangesGuard', () => {
         <Leave onLeave={() => (left += 1)} />
       </>,
     );
-    await interact(() => button(mounted?.container as HTMLElement, 'Leave').click());
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
     expect(left).toBe(1);
   });
 });
@@ -241,5 +242,60 @@ describe('SettingStatus', () => {
     expect(alert.closest('[data-setting-row]')?.getAttribute('data-setting-row')).toBe('Ask');
     await mounted.render(<SettingStatus tone="ok">Ask: now on.</SettingStatus>);
     expect(must(mounted.container.querySelector('[role=status]'), 'the status').textContent).toBe('Ask: now on.');
+  });
+});
+
+/** What a reload or a closed tab does: the browser asks only when the event is cancelled. */
+const unload = (): BeforeUnloadEvent => {
+  const event = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+  window.dispatchEvent(event);
+  return event;
+};
+
+describe('UnsavedHint and the reload prompt', () => {
+  it('says "Unsaved changes" only while dirty, and asks the browser before a reload only then', async () => {
+    mounted = await mount(
+      <UnsavedChangesGuard>
+        <UnsavedHint dirty />
+      </UnsavedChangesGuard>,
+    );
+    expect(mounted.container.textContent).toContain('Unsaved changes');
+    expect(unload().defaultPrevented, 'a dirty page asks before a reload').toBe(true);
+    await mounted.render(
+      <UnsavedChangesGuard>
+        <UnsavedHint dirty={false} />
+      </UnsavedChangesGuard>,
+    );
+    expect(mounted.container.textContent).not.toContain('Unsaved changes');
+    expect(unload().defaultPrevented, 'a clean page never asks').toBe(false);
+  });
+
+  it('a Save bar page asks before a reload too, and stops asking once the form is clean', async () => {
+    mounted = await mount(
+      <UnsavedChangesGuard>
+        <SettingSaveBar dirty onSave={noop} onDiscard={noop} />
+      </UnsavedChangesGuard>,
+    );
+    expect(unload().defaultPrevented).toBe(true);
+    await mounted.render(
+      <UnsavedChangesGuard>
+        <SettingSaveBar dirty={false} onSave={noop} onDiscard={noop} />
+      </UnsavedChangesGuard>,
+    );
+    expect(unload().defaultPrevented).toBe(false);
+  });
+
+  it('asks before leaving through a hint, and Stay keeps the edit', async () => {
+    let left = 0;
+    mounted = await mount(
+      <UnsavedChangesGuard>
+        <UnsavedHint dirty />
+        <Leave onLeave={() => (left += 1)} />
+      </UnsavedChangesGuard>,
+    );
+    await interact(() => button(mounted?.container as HTMLElement, 'Back').click());
+    expect(document.body.textContent).toContain('Leave without saving?');
+    await interact(() => button(document.body, 'Stay').click());
+    expect(left).toBe(0);
   });
 });

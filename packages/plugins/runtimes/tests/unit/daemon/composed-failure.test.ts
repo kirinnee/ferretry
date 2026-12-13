@@ -156,14 +156,9 @@ describe('the remedy after a rolled-back change is true whether the landed file 
     const { landed, text } = await rolledBack({
       kind: 'machine.settings',
       defaultRuntime: 'claude-work',
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
-      browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: true,
-      publicUsageFeed: false,
     });
     expect(landed.map(path => path.split('/').pop())).toContain('runtimes.yaml');
     expect(text).not.toMatch(/remove (it|them)/u);

@@ -362,6 +362,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
         ...(cached === undefined ? {} : { cachedInputTokens: cached }),
         ...(created === undefined ? {} : { cacheCreationInputTokens: created }),
         contextTokens: (input ?? 0) + (cached ?? 0) + (created ?? 0),
+        ...(typeof message?.model === 'string' ? { model: message.model } : {}),
       });
     }
     if (message?.stop_reason === 'end_turn') records.push({ kind: 'turn', state: 'completed', ...when });

@@ -27,6 +27,8 @@ import initSherpaUntyped from './sherpa-glue.js';
 import { type SpeechReply, type SpeechRequest, SPEECH_SAMPLE_RATE } from '../lib/engine/protocol.ts';
 import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
+import { heardWords } from '../lib/engine/heard-words.ts';
+import type { HeardWord } from '../../contract/index.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 
 interface SherpaModule {
@@ -56,8 +58,20 @@ const FEATURE_DIM = 128; // Parakeet v3's mel bins (the 110M model uses 80)
 const CONTEXT = 64; // Silero v5 wants the previous 64 samples in front of each chunk
 const MEMORY_UNIT = 1_048_576;
 
+/** What one decode heard: the text, and each word's time when the engine reports token times. */
+interface Heard {
+  readonly text: string;
+  readonly words?: readonly HeardWord[];
+}
+
 /** Whichever engine is loaded: both turn 16 kHz samples into words, and say how many ms they took. */
-type Decode = (samples: Float32Array) => string;
+type Decode = (samples: Float32Array) => Heard;
+
+/** A sherpa result (either engine's): its text, and its words when it carries token times. */
+const heardOf = (result: { readonly text?: unknown }): Heard => {
+  const words = heardWords(result);
+  return { text: String(result.text ?? ''), ...(words === undefined ? {} : { words }) };
+};
 
 let decode: Decode | undefined;
 let vad: ort.InferenceSession | undefined;
@@ -121,7 +135,7 @@ async function loadWasm(request: Extract<SpeechRequest, { kind: 'load'; engine: 
     try {
       stream.acceptWaveform(SPEECH_SAMPLE_RATE, samples);
       recognizer.decode(stream);
-      return String(recognizer.getResult(stream).text ?? '');
+      return heardOf(recognizer.getResult(stream) as { text?: unknown });
     } finally {
       stream.free();
     }
@@ -158,7 +172,7 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
     const stream = addon.createOfflineStream(recognizer);
     addon.acceptWaveformOffline(stream, { sampleRate: SPEECH_SAMPLE_RATE, samples });
     addon.decodeOfflineStream(recognizer, stream);
-    return String((JSON.parse(addon.getOfflineStreamResultAsJson(stream)) as { text?: unknown }).text ?? '');
+    return heardOf(JSON.parse(addon.getOfflineStreamResultAsJson(stream)) as { text?: unknown });
   };
   await loadVad(await readPinned(request.files['ort-wasm']), await readPinned(request.files.vad));
   // The native engine's memory is the process's growth while it loaded (a worker shares its process's resident size).
@@ -166,11 +180,11 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
   return performance.now() - started;
 }
 
-function transcribe(samples: Float32Array): { text: string; decodeMs: number } {
+function transcribe(samples: Float32Array): { text: string; decodeMs: number; words?: readonly HeardWord[] } {
   if (decode === undefined) throw new Error('the speech models are not loaded');
   const started = performance.now();
-  const text = decode(samples).trim();
-  return { text, decodeMs: performance.now() - started };
+  const heard = decode(samples);
+  return { ...heard, text: heard.text.trim(), decodeMs: performance.now() - started };
 }
 
 async function detect(samples: Float32Array): Promise<readonly { start: number; end: number }[]> {

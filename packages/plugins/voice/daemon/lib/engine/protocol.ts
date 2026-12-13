@@ -1,4 +1,4 @@
-import type { VoiceSpan } from '../../../contract/index.ts';
+import type { HeardWord, VoiceSpan } from '../../../contract/index.ts';
 
 /**
  * What the daemon and the speech worker (in the voice host) say to each other. Audio moves as transferred buffers; model files
@@ -73,7 +73,13 @@ type SpeechAnswer =
   | { readonly kind: 'load'; readonly loadMs: number; readonly memoryMb: number }
   | { readonly kind: 'probe'; readonly version: string }
   | { readonly kind: 'release' }
-  | { readonly kind: 'transcribe'; readonly text: string; readonly decodeMs: number }
+  | {
+      readonly kind: 'transcribe';
+      readonly text: string;
+      readonly decodeMs: number;
+      /** Each word with its time in the samples sent, when the engine reports token times. */
+      readonly words?: readonly HeardWord[];
+    }
   | { readonly kind: 'detect'; readonly spans: readonly VoiceSpan[] };
 
 /** One reply per request, by `id`. A failure carries a sentence only: never audio, never text that was decoded. */

@@ -70,11 +70,6 @@ export interface LiveVoiceSettings {
   readonly maxSeconds: number | null;
   readonly whatToRead: WhatToReadId;
   /**
-   * Keep voice mode's audio on this phone: it runs on this device's own speech engine and voice and never asks the machine.
-   * OFF by default (voice mode runs on the machine), and independent of the others.
-   */
-  readonly voiceModeOnPhone: boolean;
-  /**
    * Voice mode's two small sounds: a tick when the machine starts working on what you said, and one when the first spoken line
    * starts. ON by default, and per device.
    */
@@ -96,7 +91,6 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   rate: DEFAULT_SPEECH_RATE,
   maxSeconds: DEFAULT_READING_SECONDS,
   whatToRead: 'last',
-  voiceModeOnPhone: false,
   voiceModeSounds: true,
   replyOnPhone: false,
   pauseStyle: 'quick',
@@ -120,7 +114,6 @@ const fieldsSchema = z.object({
     .nullable()
     .catch(DEFAULT_LIVE_VOICE_SETTINGS.maxSeconds),
   whatToRead: z.enum(['last', 'every']).catch(DEFAULT_LIVE_VOICE_SETTINGS.whatToRead),
-  voiceModeOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeOnPhone),
   voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),

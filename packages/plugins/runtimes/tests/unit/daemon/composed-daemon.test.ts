@@ -180,14 +180,9 @@ const put = (name: string, extra: Record<string, unknown> = {}) => ({
 const MACHINE_SETTINGS = (moved: Record<string, unknown>) => ({
   kind: 'machine.settings',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: true,
-  publicUsageFeed: false,
   ...moved,
 });
 
@@ -601,25 +596,20 @@ describe('a real apply through the composed daemon', () => {
     expect(JSON.stringify(staged.json())).toContain('guard');
   });
 
-  it('C1 refuses a machine.settings change of a field no file of Runtimes holds, saves nothing and writes no home with a loosened permission mode', async () => {
+  it('C1 refuses a machine.settings change that names a setting another plugin owns, saves nothing and writes no home', async () => {
     const { host, world } = await compose();
 
     const staged = await host.request('POST', '/v1/runtimes/proposals', {
-      body: { change: MACHINE_SETTINGS({ browserMode: 'window', publicUsageFeed: true }) },
+      body: { change: MACHINE_SETTINGS({ browserMode: 'window', publicUsageFeed: true, agendaMode: false }) },
     });
 
+    // The wire holds none of them: browsers.yaml, usage.yaml and agenda.yaml own them, so the change is refused as a shape.
     expect(staged.status).toBeGreaterThanOrEqual(400);
-    const sentence = JSON.stringify(staged.json());
-    expect(sentence).toContain('browserMode');
-    expect(sentence).toContain('publicUsageFeed');
-    expect(sentence).toContain('nothing was changed');
     // Nothing was reported applied, nothing saved, and no home or wrapper was published at all.
     expect(await readdir(world.fleet)).not.toContain('manifest.json');
-    const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{
-      browserMode: string;
-      publicUsageFeed: boolean;
-    }>();
-    expect(machine).toMatchObject({ browserMode: 'headless', publicUsageFeed: false });
+    const machine = (await host.request('GET', '/v1/runtimes/machine')).json<Record<string, unknown>>();
+    for (const key of ['browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+      expect(machine).not.toHaveProperty(key);
   });
 
   it('C1 refuses a stale agentPermissions field for the owner as for anyone (the machine no longer has one), and a later apply publishes the Skip default, never Auto', async () => {

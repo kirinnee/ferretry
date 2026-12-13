@@ -970,16 +970,11 @@ describe('machine.settings', () => {
   const settings = (over: object = {}) => ({
     kind: 'machine.settings',
     defaultRuntime: 'claude-default',
-    agentControl: { terminals: true, browsers: true, files: true },
     ...over,
   });
 
   it('should say nothing moved when nothing did', () => {
-    const edit = derive(
-      settings({
-        agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      }),
-    );
+    const edit = derive(settings());
     should(edit.summary).equal('Keep machine settings the same');
     should(edit.consequences).eql([]);
   });
@@ -991,41 +986,6 @@ describe('machine.settings', () => {
     const automatic = derive(settings({ defaultRuntime: null }));
     should(automatic.model.machine.defaultRuntime).be.undefined();
     should(automatic.summary).equal('Set the default runtime for new agents back to automatic');
-  });
-
-  it('should change what agents may control and say which', () => {
-    const edit = derive(
-      settings({ agentControl: { terminals: false, browsers: true, files: true, ferretrySettings: true } }),
-    );
-    should(edit.summary).equal('Set what agents may control (terminals off, ferretrySettings on)');
-    should(edit.consequences).eql(['Applies to an agent’s next action; nothing already running is interrupted.']);
-    should(edit.model.machine.agentControl).containEql({ terminals: false, ferretrySettings: true });
-  });
-
-  it('should change the browser mode', () => {
-    const edit = derive(settings({ browserMode: 'window' }));
-    should(edit.summary).equal('Set the browser mode to Real window');
-    should(edit.consequences).eql([
-      'Applies the next time the browser starts; a browser already running keeps its mode until it stops.',
-    ]);
-  });
-
-  it('should set, change and clear the browser proxy', () => {
-    const proxy = { url: 'http://proxy.invalid:3128' };
-    const set = derive(settings({ browserProxy: proxy }));
-    should(set.summary).equal('Set the browser proxy to http://proxy.invalid:3128');
-    should(set.model.machine.browserProxy).containEql(proxy);
-    should(set.consequences).eql([
-      'Applies the next time the browser starts; a browser already running keeps its network route until it stops.',
-    ]);
-    const withProxy = modelOf({ machine: { browserProxy: proxy } });
-    should(derive(settings({ browserProxy: withProxy.machine.browserProxy }), {}, withProxy).summary).equal(
-      'Keep machine settings the same',
-    );
-    const cleared = derive(settings({ browserProxy: null }), {}, withProxy);
-    should(cleared.summary).equal('Set the browser proxy off');
-    should(cleared.model.machine.browserProxy).be.undefined();
-    should(derive(settings({ browserProxy: null })).summary).equal('Keep machine settings the same');
   });
 
   it('should set browser ports in every spelling', () => {
@@ -1051,27 +1011,16 @@ describe('machine.settings', () => {
     should(derive(settings({ browserFirewallFailure: 'warn' })).summary).equal('Keep machine settings the same');
   });
 
-  it('should set auto-resume, agenda mode and the public usage feed', () => {
+  it('should set auto-resume', () => {
     const resume = derive(settings({ autoResume: false }));
     should(resume.summary).equal('Set auto-resume after restart off');
     should(resume.consequences).eql(['Applies the next time the daemon starts.']);
-    const agenda = derive(settings({ agendaMode: false }));
-    should(agenda.summary).equal('Set agenda mode for new ferrets off');
-    should(agenda.consequences).eql([
-      'Applies to ferrets started after this; ferrets that already exist keep their own switch.',
-    ]);
-    const on = derive(settings({ publicUsageFeed: true }));
-    should(on.summary).equal('Set the public usage feed on');
-    should(on.consequences[0]).match(/^Applies at once: any process on this host/u);
-    const off = derive(settings({ publicUsageFeed: false }), {}, modelOf({ machine: { publicUsageFeed: true } }));
-    should(off.summary).equal('Set the public usage feed off');
-    should(off.consequences).eql(['Applies at once: /usage and /metrics answer as paths the daemon does not have.']);
-    should(derive(settings({ autoResume: true, agendaMode: true })).summary).equal('Keep machine settings the same');
+    should(derive(settings({ autoResume: true })).summary).equal('Keep machine settings the same');
   });
 
   it('should join several moves into one summary', () => {
-    const edit = derive(settings({ browserMode: 'window', autoResume: false }));
-    should(edit.summary).equal('Set the browser mode to Real window; auto-resume after restart off');
+    const edit = derive(settings({ browserFirewallFailure: 'refuse', autoResume: false }));
+    should(edit.summary).equal('Set the loopback firewall failure policy to refuse; auto-resume after restart off');
   });
 });
 
@@ -1081,7 +1030,6 @@ describe('the schema and scope checks after a change', () => {
       refusalOf({
         kind: 'machine.settings',
         defaultRuntime: 'ghost',
-        agentControl: { terminals: true, browsers: true, files: true },
       }),
     ).match(/^this change would leave the setup invalid: .*ghost/u);
   });

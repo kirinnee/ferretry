@@ -242,8 +242,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     if (effectiveDisabled) closePanel();
   }, [closePanel, effectiveDisabled]);
 
-  // The mic is the one caller that opts in to the machine's transcriber (for a device with no fitting engine); voice mode's phone
-  // fallback never does, so "keep audio on this phone" is kept.
+  // The mic is the one caller that opts in to the machine's transcriber (for a device with no fitting engine).
   const machine = useMachineVoice(props.daemon.daemonName);
   const dictation = useDictation({
     daemon: props.daemon,

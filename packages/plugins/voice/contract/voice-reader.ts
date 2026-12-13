@@ -14,10 +14,15 @@
  * sentence a progress line said), so progress, playback and the end-of-turn reading all follow ids.
  *
  * `unsaid` answers one question for the end-of-turn reading: which of the reply's spoken lines were not said live? Each line
- * handed on is followed to what became of it: `played`, `hushed` (the tab went to the background) and `dropped` are never read again, `failed` and `unplayed` (a piece
- * failed, the person talked over it) are read, and a line still being said counts as said. When the answer is nothing only
+ * handed on is followed to what became of it: `played`, `hushed` (the tab went to the background) and `dropped` (outdated, or
+ * the person cut in) are never read again, `failed` and `unplayed` (a piece
+ * failed, the panel went away) are read, and a line still being said counts as said. When the answer is nothing only
  * because lines are still being made or said, the reader keeps the reading waiting: if one of them then FAILS, the reading is
  * handed back to be tried again with what is owed then (a late failure never silences a reply).
+ *
+ * THE PERSON CUTTING IN (`cut`): talking over the voice, typing, or Mute reply voice ends the turn for the voice. Every line still
+ * waiting is dropped for good, no later line of that turn is said, and its end-of-turn reading says nothing. The next turn, which
+ * starts with the person's next message, starts clean.
  */
 
 /**
@@ -55,6 +60,8 @@ interface LiveObservation {
 }
 
 interface LiveLooked {
+  /** A new turn began with this look (the person's message came, after the first look): whatever the voice was still saying is that of an earlier turn. */
+  readonly newTurn?: true;
   /** Lines finished since the last look, oldest first. */
   readonly lines: readonly { id: string; text: string; kind: LineKind }[];
   /** Lines (by id) that are now known to be progress, once each: the ferret went on working after them. */
@@ -75,6 +82,8 @@ export interface LiveReader {
    * only because some lines were still being said and one of them then failed: ask `unsaid` again then.
    */
   unsaid(pick: ReplyWords, again?: () => void): string;
+  /** The person cut in (talked over the voice, typed, muted it): the rest of this turn is never said. The next turn starts clean. */
+  cut(): void;
   /** Starts over (voice mode went off): the next look is a first look. */
   reset(): void;
 }
@@ -102,6 +111,8 @@ export function createReader(closedLines: ClosedLines): LiveReader {
   let seeded = false;
   let turnKey: string | undefined;
   let linesThisTurn = 0;
+  /** The person cut in on this turn: nothing more of it is said. */
+  let cutTurn = false;
   /** What became of each line handed to the voice this turn, by id. A line not here was not said. */
   let said = new Map<string, Said>();
   /** The reading that is waiting on lines still being said: told once when one of them fails. */
@@ -120,8 +131,12 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       const progress: string[] = [];
       // The first look, and any look at a copy the daemon has not confirmed, only learns what is already there.
       const silent = !seeded || !live;
+      const wasSeeded = seeded;
+      let newTurn = false;
       if (live) seeded = true;
       if (key !== turnKey) {
+        newTurn = wasSeeded && live && turnKey !== undefined;
+        cutTurn = false;
         turnKey = key;
         linesThisTurn = 0;
         said = new Map();
@@ -136,7 +151,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
         const from = consumed.get(row.id) ?? 0;
         consumed.set(row.id, Math.max(from, lines.length));
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
-        if (silent || index < lastPerson || !visible) return;
+        if (silent || index < lastPerson || !visible || cutTurn) return;
         lines.slice(from).forEach((text, offset) => {
           out.push({ id: lineId(row.id, from + offset), text, kind: linesThisTurn === 0 ? 'first' : 'line' });
           linesThisTurn += 1;
@@ -148,7 +163,11 @@ export function createReader(closedLines: ClosedLines): LiveReader {
           reported.set(row.id, lines.length);
         }
       });
-      return { lines: out, progress };
+      return { lines: out, progress, ...(newTurn ? { newTurn: true as const } : {}) };
+    },
+    cut() {
+      cutTurn = true;
+      waiting = undefined;
     },
     accepted(id) {
       said.set(id, 'pending');
@@ -167,6 +186,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       };
     },
     unsaid(pick, again) {
+      if (cutTurn) return '';
       const lines = (pick.rows ?? []).flatMap(row =>
         closedLines(row.text).map((text, index) => ({ id: lineId(row.id, index), text })),
       );
@@ -185,6 +205,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       seeded = false;
       turnKey = undefined;
       linesThisTurn = 0;
+      cutTurn = false;
       said = new Map();
       reported = new Map();
       waiting = undefined;
@@ -255,6 +276,8 @@ export interface TailReader {
   record(input: TailInput): TailLooked;
   /** The line was handed to the voice: it counts as said from now on (a piece that fails is shown as text, never retried). */
   accepted(id: string): void;
+  /** The person cut the voice off: the rest of this turn is never said, and its end says nothing. The next turn starts clean. */
+  cut(): void;
   /** The tail was rebuilt or the reader is starting over: forget everything and wait for the next turn to begin. */
   reset(): void;
 }
@@ -313,6 +336,9 @@ export function createTailReader(closedLines: ClosedLines): TailReader {
     },
     accepted(id) {
       reader.accepted(id)('played');
+    },
+    cut() {
+      reader.cut();
     },
     reset() {
       reader.reset();

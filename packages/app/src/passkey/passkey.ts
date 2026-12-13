@@ -96,7 +96,7 @@ export interface PasskeyAsk {
 /** Access's side of the seam: reads a refusal, raises the one prompt, and says which machines wait on an unlock. */
 export interface PasskeyHandler {
   /** Whether this refusal is a passkey need, and which. `undefined` is any other refusal, returned as it came. */
-  need(refusal: PasskeyRefusal): PasskeyNeed | undefined;
+  need(refusal: PasskeyRefusal, daemon: string): PasskeyNeed | undefined;
   /** Raises the one prompt for this machine; `true` once the person confirmed and the daemon accepted it. */
   confirm(daemon: PairedDaemon, need: PasskeyNeed, origin: PromptOrigin): Promise<boolean>;
   /** A bound step-up asked before a press ({@link PasskeyAsk}); always `explicit`. */
@@ -119,6 +119,15 @@ export interface PasskeyPorts {
   readonly daemons: Pick<DaemonList, 'snapshot' | 'subscribe'>;
   readonly origin: string;
   readonly credentials: Pick<CredentialsContainer, 'create' | 'get'>;
+  /**
+   * Which machines are TEST instances that ask no passkey: each machine's own say on `GET /v1/health`, `false` until that is read. A
+   * per-MACHINE runtime fact, not a build flag, so one app serves the owner's preview and a real install together. `subscribe` is
+   * told when any answer may have changed (the health read lands) and returns the unsubscribe.
+   */
+  readonly testMachines?: {
+    readonly skips: (daemon: string) => boolean;
+    readonly subscribe: (listener: () => void) => () => void;
+  };
 }
 
 /** What the provider gives: the handler the client consults, and the prompts the shell mounts once at its root. */

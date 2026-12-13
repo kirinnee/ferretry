@@ -12,13 +12,13 @@ afterEach(() => {
 const guard = join(import.meta.dir, 'try-instance.sh');
 const name = 'FY_TRY_INSTANCE';
 
-/** A throwaway tree whose try and preview workflows set the switch, plus any extra files. */
-function tree(extra: Readonly<Record<string, string>> = {}, tryWorkflow = `env:\n  ${name}: "1"\n`): string {
+/** A throwaway tree whose try and preview app workflows do NOT set the switch (no hosted app is a test build), plus any extra files. */
+function tree(extra: Readonly<Record<string, string>> = {}, tryWorkflow = 'env:\n  OTHER: 1\n'): string {
   const root = mkdtempSync(join(tmpdir(), 'fy-try-instance-'));
   temporary.push(root);
   const files: Record<string, string> = {
     '.github/workflows/pwa-pages-try.yaml': tryWorkflow,
-    '.github/workflows/pwa-pages-v5.yaml': `env:\n  ${name}: "1"\n`,
+    '.github/workflows/pwa-pages-v5.yaml': 'env:\n  OTHER: 1\n',
     ...extra,
   };
   for (const [path, text] of Object.entries(files)) {
@@ -39,7 +39,7 @@ test('the real repository passes (the guard first plants and catches each violat
   expect(result.status).toBe(0);
 });
 
-test('a tree where only the try workflow and the owning script name the switch passes', () => {
+test('a tree where only the owning script names the switch passes', () => {
   expect(run(tree({ 'scripts/ci/hosted-app-origin.sh': `# ${name}\n` })).code).toBe(0);
 });
 
@@ -61,6 +61,7 @@ test.each([
   'scripts/ci/sign-pwa-release.sh',
   'packages/core/kernel/host/fyd.ts',
   '.releaserc.yaml',
+  'packages/app/vite.config.ts',
 ])('%s naming the switch fails the guard and is named', path => {
   const result = run(tree({ [path]: `x: ${name}\n` }));
   expect(result.code).toBe(1);
@@ -81,17 +82,12 @@ test('the nix preview block may set the switch; a release derivation or anything
   expect(run(tree({ 'nix/ferretry.nix': `export ${name}=1\n` })).code).toBe(1);
 });
 
-test('the preview workflow may set the switch, and must: its app would have no banner and still ask a passkey', () => {
-  expect(run(tree({ '.github/workflows/pwa-pages-v5.yaml': `env:\n  ${name}: "1"\n` })).code).toBe(0);
-  const result = run(tree({ '.github/workflows/pwa-pages-v5.yaml': 'env:\n  OTHER: 1\n' }));
-  expect(result.code).toBe(1);
-  expect(result.err).toContain('pwa-pages-v5.yaml');
-});
-
-test('a try workflow that does not set the switch fails: the try app would have no banner', () => {
-  const result = run(tree({}, 'env:\n  OTHER: 1\n'));
-  expect(result.code).toBe(1);
-  expect(result.err).toContain('pwa-pages-try.yaml');
+test("NEITHER hosted-app workflow may set the switch: an app built with it would skip every machine's passkey", () => {
+  for (const path of ['.github/workflows/pwa-pages-v5.yaml', '.github/workflows/pwa-pages-try.yaml']) {
+    const result = run(tree({ [path]: `env:\n  ${name}: "1"\n` }));
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(path);
+  }
 });
 
 test('tests and docs may describe the switch', () => {

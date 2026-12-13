@@ -8,22 +8,20 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
+  ConversationRowBodyProps,
   ConversationRowProps,
 } from '@ferretry/plugin-conversation/contract';
 import { AutoReadChip } from './components/auto-read-chip.tsx';
+import { VoiceMarkerBody } from './components/voice-markers.tsx';
+import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerAck } from './lib/voice-mode/ack-listener.tsx';
-import { type PhoneSlotProps, VoiceModeSlot } from './components/voice-mode-panel.tsx';
-import { PhoneSession } from './components/voice-mode-phone.tsx';
-import { DictationControl } from './components/dictation-control.tsx';
+import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
-import { DictationDebugSettings } from './features/settings/dictation-debug-settings.tsx';
-import { DictationSettings } from './features/settings/dictation-settings.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
 import { SpeedupKeysSettings } from './features/settings/speedup-keys-settings.tsx';
 import { VoiceCleanupSettings } from './features/settings/voice-cleanup-settings.tsx';
-import { TranscriptionLogSettings } from './features/settings/transcription-log-settings.tsx';
 import {
   MachineVoiceStepContainer,
   SpeedupsStepContainer,
@@ -33,21 +31,12 @@ import { SpeedupsSurface } from './features/speedups/speedups-surface.tsx';
 import { useAutoRead } from './hooks/use-auto-read.ts';
 import { useLiveVoiceLines } from './hooks/use-live-voice-lines.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from './hooks/use-live-voice-settings.ts';
-import { useSttSettings } from './hooks/use-stt-settings.ts';
 import { needsInputOf } from './lib/voice-chat/reply-picker.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
-import {
-  createVoiceStore,
-  StoreProvider,
-  useOnDeviceVoices,
-  useSttSettingsStore,
-  type VoiceStore,
-} from './lib/voice-store.tsx';
-import { browserRecognitionProvider } from './lib/stt/browser-recognition.ts';
-import { phoneListenerSettings, usesBrowserDefault } from './lib/voice-mode/phone-listener.ts';
-import { useComposerDraft } from '@ferretry/app';
-import { daemonConnection, SettingGroup, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
+import { createVoiceStore, StoreProvider, type VoiceStore } from './lib/voice-store.tsx';
+import { DictationPanelBody, DictationSettingsBody } from './surfaces-dictation.tsx';
+import { daemonConnection, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
 
 /** The daemon every call goes to is the one the shell's client is for; the connection only carries an identity. */
 const THIS_DAEMON = daemonConnection({
@@ -116,44 +105,16 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
   }
 
-  /** Settings › Audio › Dictation: the microphone and engine, what it learns, the log it keeps. */
-  function DictationSettingsBody({ part }: { readonly part: 'input' | 'reply' }) {
-    const stt = useSttSettingsStore();
-    if (stt === null) return null;
-    return <DictationSettingsSections store={stt} part={part} />;
-  }
-
-  function DictationSettingsSections({
-    store: sttStore,
-    part,
-  }: {
-    readonly store: NonNullable<ReturnType<typeof useSttSettingsStore>>;
-    readonly part: 'input' | 'reply';
-  }) {
-    const dictation = useSttSettings(sttStore);
-    return (
-      <div className="fy-vs">
-        <DictationSettings {...dictation} daemon={THIS_DAEMON} part={part} />
-        {part === 'reply' ? null : (
-          <SettingGroup label="Privacy and debugging">
-            <TranscriptionLogSettings />
-            <DictationDebugSettings />
-          </SettingGroup>
-        )}
-      </div>
-    );
-  }
-
   const VoiceTab = () => (
     <Boundary>
-      <DictationSettingsBody part="input" />
+      <DictationSettingsBody part="input" daemon={THIS_DAEMON} />
     </Boundary>
   );
 
   /** Settings › Audio › Read aloud: whether and how replies are spoken. */
   const VoiceReplyTab = () => (
     <Boundary>
-      <DictationSettingsBody part="reply" />
+      <DictationSettingsBody part="reply" daemon={THIS_DAEMON} />
     </Boundary>
   );
 
@@ -189,38 +150,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     </Boundary>
   );
 
-  function DictationPanelBody({ subject }: { readonly subject?: string }) {
-    const stt = useSttSettingsStore();
-    const binding = useComposerDraft();
-    if (stt === null || binding === null) return null;
-    return <DictationPanelControl store={stt} binding={binding} subject={subject} />;
-  }
-
-  function DictationPanelControl({
-    store: sttStore,
-    binding,
-    subject,
-  }: {
-    readonly store: NonNullable<ReturnType<typeof useSttSettingsStore>>;
-    readonly binding: NonNullable<ReturnType<typeof useComposerDraft>>;
-    readonly subject?: string | undefined;
-  }) {
-    const { settings } = useSttSettings(sttStore);
-    const sessionId = subject ?? binding.ferretId;
-    return (
-      <DictationControl
-        daemon={THIS_DAEMON}
-        {...(sessionId === undefined ? {} : { sessionId })}
-        {...(binding.readConversation === undefined ? {} : { readConversation: binding.readConversation })}
-        draft={binding.draft}
-        {...(binding.selectionRef === undefined ? {} : { selectionRef: binding.selectionRef })}
-        {...(binding.composerRef === undefined ? {} : { composerRef: binding.composerRef })}
-        onDraftChange={binding.onDraftChange}
-        settings={settings}
-      />
-    );
-  }
-
   // First run's two client steps and the machine's own voice step (Onboarding's steps screen hands each its host as `props.step`).
   // The client Voice step is this device's dictation alone: the machine's speech and reply voice are the machine step's.
   const VoiceStepPanel = (props: PanelProps) => (
@@ -239,9 +168,15 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     </Boundary>
   );
 
+  /** While voice mode is on with this ferret the dictation mic is not drawn: the whole composer is voice's (the Talk controls say what is left). */
+  function DictationGate(props: { readonly subject?: string }) {
+    const voiceModeOn = useVoiceMode(voiceMode, props.subject ?? '').active;
+    return voiceModeOn ? null : <DictationPanelBody {...props} daemon={THIS_DAEMON} />;
+  }
+
   const DictationPanel = (props: { readonly subject?: string }) => (
     <Boundary>
-      <DictationPanelBody {...props} />
+      <DictationGate {...props} />
     </Boundary>
   );
 
@@ -263,6 +198,13 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   /**
+   * A person's own message in the chat (`conversation.row-body`): the voice markers in it (`(voice)`, the cut note) are drawn as quiet
+   * chips above the words; any other message is the chat's own words (`fallback`), untouched.
+   */
+  const VoiceMarkersPanel = ({ entry, fallback }: { readonly subject?: string } & Partial<ConversationRowBodyProps>) =>
+    entry === undefined ? null : <VoiceMarkerBody fallback={fallback as ReactNode} text={entry.text} />;
+
+  /**
    * "Read replies aloud" (`conversation.above-composer`): the chat hands the rows, whose turn it is, what the ferret waits
    * on and the send ledger's ids, and the auto-read hook reads a finished reply (or the question a ferret asks) aloud while
    * the device setting is on. It draws the "Reading the reply" chip only while a reading it started is going on.
@@ -274,7 +216,8 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     needsInput,
     sends,
   }: { readonly subject: string } & ConversationAboveComposerProps) {
-    const voiceModeOn = useVoiceMode(voiceMode, subject).active;
+    const voiceModeState = useVoiceMode(voiceMode, subject);
+    const voiceModeOn = voiceModeState.active;
     // Voice mode speaks each `<voice>` line as the ferret finishes it; the reading at the end of the turn skips what was said.
     const lines = useLiveVoiceLines({
       active: voiceModeOn,
@@ -282,6 +225,11 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       live: turn.live,
       visible: useDocumentVisible(),
       sink: () => voiceMode.live(subject),
+      onCut: listener => voiceMode.onCut(subject, listener),
+      onNewTurn: () => {
+        voiceMode.live(subject)?.quiet();
+        handle.stop();
+      },
     });
     const handle = useAutoRead({
       scope: subject,
@@ -295,7 +243,13 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       question: needsInputOf(needsInput),
       sends,
     });
-    return <AutoReadChip onStop={handle.stop} reading={handle.reading} />;
+    return (
+      <>
+        <AutoReadChip onStop={handle.stop} reading={handle.reading} />
+        {/* What the machine hears while the person talks: grey, at the bottom of the chat, until the real message lands. */}
+        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} rows={rows} />
+      </>
+    );
   }
 
   const AutoReadPanel = ({
@@ -316,28 +270,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   function VoiceModeButtonBody({ subject }: { readonly subject: string }) {
-    const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
-    const sttStore = useSttSettingsStore();
-    const voices = useOnDeviceVoices();
-    /** What this phone can listen with, read when Talk is pressed. */
-    const phoneListens = (): 'none' | 'browser' | 'own' => {
-      const own = sttStore?.get();
-      if (own === undefined) return 'own';
-      const used = phoneListenerSettings(own, {
-        browserAvailable: browserRecognitionProvider().support.available,
-        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
-      });
-      return used === null ? 'none' : usesBrowserDefault(own, used) ? 'browser' : 'own';
-    };
-    return (
-      <VoiceModeButton
-        client={client}
-        ferretId={subject}
-        keepOnPhone={settings.voiceModeOnPhone}
-        phoneListens={phoneListens}
-        store={voiceMode}
-      />
-    );
+    return <VoiceModeButton client={client} ferretId={subject} store={voiceMode} />;
   }
 
   /** The Voice mode button in the composer's tools (`composer.tools`), for this ferret only. */
@@ -347,32 +280,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
         <VoiceModeButtonBody subject={subject} />
       </Boundary>
     );
-
-  /** Voice mode on this phone's own engine (the fallback), inside the voice stores the dictation engine needs. */
-  function PhoneModePanelBody(props: PhoneSlotProps) {
-    const sttStore = useSttSettingsStore();
-    if (sttStore === null) return null;
-    return <PhoneModePanelRun {...props} sttStore={sttStore} />;
-  }
-  function PhoneModePanelRun({
-    sttStore,
-    ...props
-  }: PhoneSlotProps & { readonly sttStore: NonNullable<ReturnType<typeof useSttSettingsStore>> }) {
-    const { settings } = useSttSettings(sttStore);
-    const voices = useOnDeviceVoices();
-    // The person's own engine when it can run here; else the browser's own speech, which needs no download (B5-26).
-    const listening =
-      phoneListenerSettings(settings, {
-        browserAvailable: browserRecognitionProvider().support.available,
-        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
-      }) ?? settings;
-    return <PhoneSession {...props} client={client} daemon={THIS_DAEMON} settings={listening} />;
-  }
-  const renderPhone = (props: PhoneSlotProps): ReactNode => (
-    <Boundary>
-      <PhoneModePanelBody {...props} />
-    </Boundary>
-  );
 
   /**
    * Voice mode's panel in front of the composer (`conversation.composer`): the composer as it was while voice mode is off, hidden
@@ -390,7 +297,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
         client={client}
         fallback={fallback as ReactNode}
         ferretId={subject}
-        renderPhone={renderPhone}
         store={voiceMode}
         turn={turn}
       />
@@ -405,6 +311,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     SpeedupsTab,
     DictationPanel,
     ReadAloudPanel,
+    VoiceMarkersPanel,
     AutoReadPanel,
     VoiceModeButtonPanel,
     VoiceModePanel,

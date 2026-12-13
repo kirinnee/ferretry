@@ -97,17 +97,20 @@ const runtime = {
   sameAs: [],
 } satisfies RuntimeView;
 
+const MACHINE_VIEW_CONTROL = {
+  terminals: true,
+  browsers: true,
+  files: true,
+  ferretrySettings: false,
+  pageScripts: false,
+};
+
 const MACHINE_SETTINGS = {
   kind: 'machine.settings',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 } as const;
 
 const change = {
@@ -166,13 +169,9 @@ const cases: readonly SchemaCase[] = [
       setUp: false,
       defaultRuntime: null,
       agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      browserMode: 'headless',
-      browserProxy: null,
       browserPorts: 'random',
       browserFirewallFailure: 'warn',
       autoResume: true,
-      agendaMode: false,
-      publicUsageFeed: false,
       lastAutoResume: null,
       tools: [{ harness: 'claude-code', label: 'Claude Code', installed: true, command: '/usr/bin/claude' }],
       nativeModels: [{ login: 'deepseek-key', harness: 'opencode', models: ['deepseek/deepseek-v4-pro'] }],
@@ -451,11 +450,7 @@ describe('the account-model catalogue wire contract', () => {
       { kind: 'credential.signout', id: 'codex-work' },
       { ...MACHINE_SETTINGS, defaultRuntime: 'claude-default' },
       { ...MACHINE_SETTINGS, browserPorts: { cdp: 9222, relay: 9223, vnc: 5901 } },
-      {
-        ...MACHINE_SETTINGS,
-        browserProxy: { url: 'http://proxy.example.test:3128', bypass: [] },
-        browserMode: 'window',
-      },
+      { ...MACHINE_SETTINGS, browserFirewallFailure: 'refuse', autoResume: false },
       { kind: 'setup.import', acceptedUpdates: ['instructions/main'], addDuplicates: true },
       { kind: 'clone.import', mode: 'alongside', bundle: { version: 1 } },
       {
@@ -554,16 +549,32 @@ describe('the account-model catalogue wire contract', () => {
   it('should require every machine setting in what a caller sends, so one change never clobbers a field it was not shown', () => {
     // Arrange
     const { browserPorts: _ports, ...withoutPorts } = MACHINE_SETTINGS;
-    const { ferretrySettings: _setting, ...control } = MACHINE_SETTINGS.agentControl;
+    const { ferretrySettings: _setting, ...control } = MACHINE_VIEW_CONTROL;
 
     // Assert
     should(catalog.AccountChangeSchema.safeParse(MACHINE_SETTINGS).success).be.true();
     assertRejects([
       rejects('a send that omits browserPorts', catalog.AccountChangeSchema, withoutPorts),
       rejects('a machine report that omits ferretrySettings', catalog.AgentControlSchema, control),
-      rejects('a send that makes ferretrySettings a string', catalog.AccountChangeSchema, {
+      rejects('a send that names agentControl, which limits.yaml owns', catalog.AccountChangeSchema, {
         ...MACHINE_SETTINGS,
-        agentControl: { ...MACHINE_SETTINGS.agentControl, ferretrySettings: 'yes' },
+        agentControl: MACHINE_VIEW_CONTROL,
+      }),
+      rejects('a send that names agendaMode, which agenda.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        agendaMode: false,
+      }),
+      rejects('a send that names browserMode, which browsers.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        browserMode: 'window',
+      }),
+      rejects('a send that names browserProxy, which browsers.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        browserProxy: null,
+      }),
+      rejects('a send that names publicUsageFeed, which usage.yaml owns', catalog.AccountChangeSchema, {
+        ...MACHINE_SETTINGS,
+        publicUsageFeed: true,
       }),
     ]);
   });

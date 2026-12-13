@@ -2,6 +2,8 @@
  * Pure catalog projections and usage counts (K1, K7, P6, E20, E21): every view and deletion warning share one model.
  * Layering owns stack composition; this module expresses the machine, component, profile and runtime views (§4.2).
  */
+import { effectiveAgentControl } from '@ferretry/core-ferrets/contract';
+import type { AgentControl } from '../../../contract/index.ts';
 import {
   type AccountModel,
   type ComponentKind,
@@ -199,6 +201,8 @@ export interface CatalogFacts {
   readonly modelCatalogs?: ModelCatalogSources;
   /** What the last auto-resume pass did, or `null`/absent when none has run. */
   readonly lastAutoResume?: AutoResumeSummary | null;
+  /** What agents may control, as `limits.yaml` (Ferrets' file) says now; absent, Ferrets' own defaults. Runtimes holds no copy. */
+  readonly agentControl?: AgentControl;
   /** The instant (ms) a `disabled.until` is read against; absent, no switch has expired. */
   readonly now?: number;
   /** The logins their spend budget holds now (docs/budgets.md); absent, none. */
@@ -220,14 +224,10 @@ export function machineView(model: AccountModel, facts: CatalogFacts, authority:
     format: facts.format,
     setUp: runtimeCount > 0,
     defaultRuntime: resolveDefaultRuntime(model) ?? null,
-    agentControl: { ...model.machine.agentControl },
-    browserMode: model.machine.browserMode,
-    browserProxy: model.machine.browserProxy ?? null,
+    agentControl: { ...(facts.agentControl ?? effectiveAgentControl(undefined)) },
     browserPorts: model.machine.browserPorts,
     browserFirewallFailure: model.machine.browserFirewallFailure,
     autoResume: model.machine.autoResume,
-    agendaMode: model.machine.agendaMode,
-    publicUsageFeed: model.machine.publicUsageFeed,
     lastAutoResume: facts.lastAutoResume ?? null,
     tools: HARNESSES.map(harness => {
       const command = facts.tools[harness];

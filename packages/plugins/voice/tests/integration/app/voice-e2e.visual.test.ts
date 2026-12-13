@@ -17,7 +17,7 @@
  *      result play in full; nothing is read again at the end of the turn. Turn four pins the timing: the ferret goes quiet
  *      after the newer progress line, so only its arrival can take the older one back.
  *   4. A BARGE-IN MID-PIECE MAKES EXACTLY ONE NOTE. The person talks over a long line; the stop is a person's stop; the
- *      next `(voice)` message carries ONE `[heard up to: "…"; not heard: "…"]` note whose split is the arithmetic of where
+ *      next `(voice)` message carries ONE `[cut after: "…"]` note whose split is the arithmetic of where
  *      the person's ears were (exact), and agrees with the wall clock (±2 words). Nothing of the unheard rest is read again, and
  *      no second note goes alone.
  *   5. BACKGROUNDING IS A PLAIN HUSH. A reading in progress when the tab goes to the background is stopped with a hush that
@@ -563,7 +563,8 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
 
       // The note: exactly the split the arithmetic says, carried by the person's next message; ONE note in the whole run.
       const split = heardWords(LINES.long2, samples);
-      const note = `[heard up to: "${split.heard.join(' ')}"; not heard: "${split.unheard.join(' ')}"]`;
+      const tail = split.heard.slice(-6);
+      const note = `[cut after: "${split.heard.length > 6 ? '…' : ''}${tail.join(' ')}"]`;
       expect(utteranceSends()[2]?.message).toBe(`${note} (voice) skip the logout one`);
       expect(utteranceSends()[2]?.sendId).toBe('e2e:3');
       // …and it agrees with the wall clock to within two words.
@@ -573,7 +574,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(split.unheard.length).toBeGreaterThan(0);
       // The rest of the line was not read again, and no second note went alone.
       expect(speaksWhenSent.get('e2e:3')).toBe(ID.long2 + 1);
-      expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
+      expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
       expect(sends.filter(item => item.sendId.includes(':heard:'))).toHaveLength(0);
 
       // ── 5. TURN THREE: a reading under way when the tab goes to the background ─────────────────────────────────
@@ -609,7 +610,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(finalRecord.audible).toHaveLength(soundsAfterHush);
       expect(speaks()).toHaveLength(speaksAfterHush);
       expect(sends).toHaveLength(sendsAfterHush);
-      expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
+      expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
       expect(sends.filter(item => item.sendId.includes(':heard:'))).toHaveLength(0);
 
       const lineId = (text: string): number => {
@@ -696,7 +697,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(sends).toHaveLength(sendsAfterHush5);
       // Only the part that was already scheduled was heard: the line was cut short by the hush.
       expect(playedSamples(back5, id5)).toBeLessThan(total5);
-      expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
+      expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
       expect(sends.filter(item => item.sendId.includes(':heard:'))).toHaveLength(0);
 
       // ── 9. TURN SIX: the next message carries NO heard-note for it (a plain hush tells the ferret nothing) ────────
@@ -706,7 +707,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(utteranceSends()[5]?.sendId).toBe('e2e:6');
       await scripts[5];
       await until('the sound stopped after turn six', idle);
-      expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
+      expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
 
       // ── 10. TURN SEVEN: hidden DURING a live line and shown again BEFORE the turn ends: the line is never replayed ──────
       await sleep(1_000);
@@ -736,7 +737,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(back7.audible).toHaveLength(hidden7.audible.length);
       expect(speaks().filter(item => item.frame.text === LINES.first7)).toHaveLength(1);
       expect(lineFrames.filter(item => item.frame.t === 'hush')).toHaveLength(hushesBefore7 + 1);
-      expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
+      expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
       // ── the whole run: entry exactly once, then only what the person said ──────────────────────────────────────
       await tab.locator('[data-voice-mode-start]').click();
       await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });

@@ -61,6 +61,8 @@ export default provideToShell(
         name: panel('header', 'createNamePanel', client),
         status: panel('header', 'createStatusPanel', client),
         info: panel('info', 'createInfoPanel', client),
+        'ferret-info': panel('info', 'createInfoOverviewPanel', client),
+        'ferret-runtime': panel('info', 'createInfoRuntimePanel', client),
         actions: panel('header', 'createActionsPanel', client),
         files: panel('files', 'createFilesPanel', client),
         instructions: panel('instructions', 'createInstructionsPanel', client),

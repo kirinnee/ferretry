@@ -12,6 +12,8 @@ import {
   type AgentControl,
   type CloneBundle,
   CloneBundleSchema,
+  AGENDA_FILE,
+  LIMITS_FILE,
   type MachineView,
   type SetupTool,
   type ToolInstallOutcome,
@@ -52,7 +54,7 @@ const agentControlWords = (control: AgentControl): string =>
     .join(', ');
 
 /** The machine's facts: its tools and whether it is set up yet. */
-export function renderMachine(machine: MachineView, binaryName: string): string {
+export function renderMachine(machine: MachineView, binaryName: string, agendaMode: boolean | null): string {
   const format = machine.format === 'none' ? 'not set up yet' : 'the account model';
   return [
     machine.name,
@@ -61,7 +63,7 @@ export function renderMachine(machine: MachineView, binaryName: string): string 
       `Default runtime for new agents: ${machine.defaultRuntime ?? 'none set, and no claude-default runtime exists yet'}`,
       `What agents may control: ${agentControlWords(machine.agentControl)}`,
       ...autoResumeLines(machine),
-      `Agenda mode for new ferrets: ${machine.agendaMode ? 'on' : 'off'}`,
+      `Agenda mode for new ferrets: ${agendaMode === null ? 'unreadable (agenda.yaml has a problem)' : agendaMode ? 'on' : 'off'}`,
       `Ferrets running: ${String(machine.runningSessions)}`,
       'Tools:',
       ...machine.tools.map(
@@ -187,14 +189,9 @@ export function machineSettingsEdit(
   const base: MachineSettings = {
     kind: 'machine.settings',
     defaultRuntime: current.defaultRuntime,
-    agentControl: { ...current.agentControl },
-    browserMode: current.browserMode,
-    browserProxy: current.browserProxy,
     browserPorts: current.browserPorts,
     browserFirewallFailure: current.browserFirewallFailure,
     autoResume: current.autoResume,
-    agendaMode: current.agendaMode,
-    publicUsageFeed: current.publicUsageFeed,
   };
   const onOff = (): boolean => {
     const [state] = value;
@@ -210,22 +207,28 @@ export function machineSettingsEdit(
     }
     return { ...base, defaultRuntime: next === 'automatic' ? null : next };
   }
-  if (setting === 'agent-control') {
-    const [kind, state] = value;
-    if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
-      throw new MachineCommandError(
-        `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
-      );
-    }
-    if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
-    const field = AGENT_CONTROL_FIELDS[kind as AgentControlWord];
-    return { ...base, agentControl: { ...base.agentControl, [field]: state === 'on' } };
-  }
   if (setting === 'auto-resume') return { ...base, autoResume: onOff() };
-  if (setting === 'agenda-mode') return { ...base, agendaMode: onOff() };
   throw new MachineCommandError(
     `"${setting}" is not a machine setting. Try: ${binaryName} machine set default-runtime claude-default`,
   );
+}
+
+/**
+ * `machine set agent-control <kind> on|off`: the one switch it names. It is `agentControl` in `limits.yaml`, Ferrets' file,
+ * so it is not a `machine.settings` change (Runtimes holds no copy of it and refuses one that moves it).
+ */
+export function agentControlEdit(
+  value: readonly string[],
+  binaryName: string,
+): { readonly field: keyof AgentControl; readonly on: boolean } {
+  const [kind, state] = value;
+  if (kind === undefined || !Object.hasOwn(AGENT_CONTROL_FIELDS, kind)) {
+    throw new MachineCommandError(
+      `"${kind}" is not one of ${Object.keys(AGENT_CONTROL_FIELDS).join(', ')}. Try: ${binaryName} machine set agent-control terminals on`,
+    );
+  }
+  if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
+  return { field: AGENT_CONTROL_FIELDS[kind as AgentControlWord], on: state === 'on' };
 }
 
 /** The flags `machine clone` takes, as the shell parsed them. */
@@ -259,7 +262,7 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
     const { io } = world;
     const prompt = world.prompt;
     const deps: MachineDeps = {
-      gateway: new ClientMachineGateway(ctx.client('runtimes')),
+      gateway: new ClientMachineGateway(ctx.client('runtimes'), ctx.client('kernel')),
       out: {
         success: message => io.out(`${message}\n`),
         report: message => io.out(`${message}\n`),
@@ -289,9 +292,45 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
 export const machineShowVerb = withMachine(async (deps, ctx) => {
   const view = await deps.gateway.machine();
   deps.out.report(
-    optionOn(ctx.invocation, 'json') ? JSON.stringify(view, null, 2) : renderMachine(view, deps.binaryName),
+    optionOn(ctx.invocation, 'json')
+      ? JSON.stringify(view, null, 2)
+      : renderMachine(view, deps.binaryName, await deps.gateway.agendaMode()),
   );
 });
+
+/** `machine set agent-control <kind> on|off`: one switch, written where it lives (see {@link agentControlEdit}). */
+export async function setAgentControl(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const { field, on } = agentControlEdit(value, deps.binaryName);
+  const [kind] = value;
+  const state = on ? 'on' : 'off';
+  if (dryRun) {
+    deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
+    return;
+  }
+  const result = await deps.gateway.setAgentControl(field, on);
+  if (result === 'held')
+    deps.out.warn(
+      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
+    );
+  else
+    deps.out.success(
+      `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+    );
+}
+
+/** `machine set agenda-mode on|off`: `agendaMode` in `agenda.yaml`, the Agenda plugin's file (Runtimes holds no copy). */
+export async function setAgendaMode(deps: MachineDeps, value: readonly string[], dryRun: boolean): Promise<void> {
+  const [state] = value;
+  if (state !== 'on' && state !== 'off') throw new MachineCommandError('Say on or off.');
+  if (dryRun) {
+    deps.out.report(`Would turn agenda mode for new ferrets ${state} (${AGENDA_FILE}). Nothing was changed.`);
+    return;
+  }
+  await deps.gateway.setAgendaMode(state === 'on');
+  deps.out.success(
+    `Agenda mode for new ferrets: ${state}. Applies to ferrets started after this; ferrets that already exist keep their own switch.`,
+  );
+}
 
 /** How many values each machine setting takes after its name. */
 const VALUES_TAKEN: Readonly<Record<string, number>> = {
@@ -311,6 +350,8 @@ export const machineSetVerb = withMachine(async (deps, ctx) => {
     throw new MachineCommandError(
       `Name the setting: ${deps.binaryName} machine set <setting> <value...> (default-runtime, agent-control, auto-resume, agenda-mode).`,
     );
+  if (setting === 'agent-control') return await setAgentControl(deps, value, optionOn(ctx.invocation, 'dry-run'));
+  if (setting === 'agenda-mode') return await setAgendaMode(deps, value, optionOn(ctx.invocation, 'dry-run'));
   const current = await deps.gateway.machine();
   const change = machineSettingsEdit(setting, value, current, deps.binaryName);
   await runChange(deps, { change, destructive: true, options: writeFlags(ctx.invocation) });

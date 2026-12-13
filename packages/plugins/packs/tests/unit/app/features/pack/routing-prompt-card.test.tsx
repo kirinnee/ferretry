@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import type { Instant } from '@ferretry/std';
 import {
   MAX_IDEA_CHARS,
@@ -50,7 +51,55 @@ const action = (root: HTMLElement, name: string) =>
 const byHand = async (root: HTMLElement) => await click(action(root, 'by-hand'));
 const sourceOf = (root: HTMLElement) => must(root.querySelector('[data-routing-source]'), 'source');
 
+/** The shell's Back: it leaves through the guard. */
+function Back({ onLeave }: { readonly onLeave: () => void }) {
+  const leave = useAskBeforeLeaving();
+  return (
+    <button type="button" data-test-back="" onClick={() => leave(onLeave)}>
+      Back
+    </button>
+  );
+}
+
+const reloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 describe('the routing prompt card', () => {
+  it('says "Unsaved changes" while the words differ from the saved prompt, asks before leaving or reloading, and is quiet once put back', async () => {
+    const left: string[] = [];
+    shown = await mount(
+      <UnsavedChangesGuard>
+        <RoutingPromptCard view={OWNER_VIEW} state={IDLE_ROUTING_API} pollMs={5} />
+        <Back onLeave={() => left.push('left')} />
+      </UnsavedChangesGuard>,
+    );
+    const root = shown.container;
+    expect(root.querySelector('[data-unsaved-hint]'), 'nothing typed, no hint').toBeNull();
+    expect(reloadAsks()).toBe(false);
+
+    await typeInto(field(root), 'Opus for everything.');
+    expect(must(root.querySelector('[data-unsaved-hint]'), 'hint').textContent).toBe('Unsaved changes');
+    expect(reloadAsks(), 'typed words ask before a reload').toBe(true);
+    await click(must(root.querySelector<HTMLElement>('[data-test-back]'), 'back'));
+    expect(document.body.textContent).toContain('Leave without saving?');
+    await click(
+      must(
+        [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === 'Stay'),
+        'Stay',
+      ),
+    );
+    expect(left, 'Stay keeps the words').toEqual([]);
+
+    await typeInto(field(root), OWNER_PROMPT);
+    expect(root.querySelector('[data-unsaved-hint]'), 'back to the saved words, no hint').toBeNull();
+    expect(reloadAsks()).toBe(false);
+    await click(must(root.querySelector<HTMLElement>('[data-test-back]'), 'back'));
+    expect(left).toEqual(['left']);
+  });
+
   it('shows the prompt, where it came from, and who reads it', async () => {
     let root = await card(PACK_VIEW);
     await byHand(root);

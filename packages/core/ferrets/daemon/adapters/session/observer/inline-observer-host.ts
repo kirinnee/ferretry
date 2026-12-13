@@ -4,12 +4,14 @@ import type { ClockPort } from '../../../lib/ports.ts';
 import { type ObserverFacts, observerFactsOf } from '../../../lib/session/observer/facts.ts';
 import type { SessionObserverHost } from '../../../lib/session/observer/host.ts';
 import { LIVENESS_TAIL_LINES, lookAtPaneProcesses } from '../../../lib/session/observer/liveness.ts';
+import { observedModelStatePatch, projectObservedModel } from '../../../lib/session/observer/observed-runtime.ts';
 import { INITIAL_OBSERVER_STATE, type SessionObserver } from '../../../lib/session/observer/observer.ts';
 import { QUESTION_TAIL_EVENTS } from '../../../lib/session/observer/question.ts';
 import { TURN_TAIL_EVENTS, turnLeftToSettle } from '../../../lib/session/observer/turn.ts';
 import type { AnswerLedger, AskedQuestion } from '../../../lib/session/peers/question.ts';
 import type { SessionTranscriptTail } from '../../../lib/session/peers/reads.ts';
 import type { SendEvidenceReading, SendEvidenceSource } from '../../../lib/session/peers/send.ts';
+import type { TranscriptEvent } from '../../../lib/session/peers/transcript.ts';
 import type { PaneState } from '../../../lib/session/peers/tmux.ts';
 import type {
   SessionTurnPorts,
@@ -218,12 +220,25 @@ export class InlineObserverHost implements SessionObserverHost {
       sessions: roster,
       transcript: async id => {
         const read = await this.ports.tail.tail(id, QUESTION_TAIL_EVENTS);
-        return read.kind === 'read' ? read.events.slice(-TURN_TAIL_EVENTS) : undefined;
+        if (read.kind !== 'read') return undefined;
+        await this.recordServedModel(id, read.events);
+        return read.events.slice(-TURN_TAIL_EVENTS);
       },
       pane: async id => await this.ports.pane(id),
       record: async (id, change, at) => await this.ports.applier.apply(id, { kind: 'turn', change }, at),
       clock: this.ports.clock,
     };
+  }
+
+  /**
+   * The model the provider SERVED, read off the tail this look already holds and recorded when the document does not
+   * hold it yet. Never throws and never blocks the turn: a patch the document refuses is its verdict, and the next
+   * look decides again.
+   */
+  private async recordServedModel(id: SessionId, events: readonly TranscriptEvent[]): Promise<void> {
+    const observed = projectObservedModel(events);
+    if (Object.keys(observedModelStatePatch(this.facts.get(id) ?? {}, observed)).length === 0) return;
+    await this.ports.applier.apply(id, { kind: 'runtime', observed }, this.ports.clock.now()).catch(() => false);
   }
 
   /**

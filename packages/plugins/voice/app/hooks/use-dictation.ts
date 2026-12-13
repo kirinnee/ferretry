@@ -305,7 +305,7 @@ export interface UseDictationOptions {
   readonly voices?: OnDeviceVoices | null;
   /**
    * The paired machine's transcriber, for a device on which no on-device engine fits. OPT-IN: omitted means `null` (never the machine,
-   * so no caller sends audio to it unasked, as voice mode's phone fallback would after "keep audio on this phone"). Only the dictation
+   * so no caller sends audio to it unasked). Only the dictation
    * control passes one, from `useMachineVoice`.
    */
   readonly machine?: MachineVoice | null;
