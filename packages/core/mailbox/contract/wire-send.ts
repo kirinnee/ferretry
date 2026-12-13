@@ -248,7 +248,17 @@ export const FerretQueueSchema = z.strictObject({
 });
 export type FerretQueue = z.infer<typeof FerretQueueSchema>;
 
-export const InterruptRequestSchema = z.strictObject({ toolUseId: z.string().min(1).optional() });
+/**
+ * Why a turn is being stopped, when the caller is a machine rule rather than a person: only voice mode's "speech wins"
+ * (`speech-wins`), whose stop the send path may undo by pressing Enter on the words Claude Code rewinds into the box. A
+ * stop without a cause is a person's (the menu's Interrupt turn, the CLI), and what it rewinds is left as their draft.
+ */
+export const InterruptCauseSchema = z.enum(['speech-wins']);
+export type InterruptCause = z.infer<typeof InterruptCauseSchema>;
+export const InterruptRequestSchema = z.strictObject({
+  toolUseId: z.string().min(1).optional(),
+  cause: InterruptCauseSchema.optional(),
+});
 export type InterruptRequest = z.infer<typeof InterruptRequestSchema>;
 
 export const COMPOSER_DRAFT_MAX_CHARS = 20_000;

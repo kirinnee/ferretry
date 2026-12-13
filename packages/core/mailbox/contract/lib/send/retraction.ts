@@ -1,6 +1,7 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { SessionId } from '../../session-id.ts';
 import type { SendRecord } from '../../stores.ts';
+import type { InterruptCause } from '../../wire-send.ts';
 import { byHarnessFamily } from '../../harness-family.ts';
 
 /**
@@ -127,4 +128,58 @@ export class EntriesRetractionProof implements SendRetractionProof {
  */
 function chainsByParent(harness: string | undefined): boolean {
   return byHarnessFamily(harness, { claude: () => true, codex: () => false, unknown: () => false });
+}
+
+/**
+ * WHO STOPPED THE TURN (review of PR 3357, 2026-12-13). Claude Code rewinds a prompt cancelled before its first answer into
+ * the box whoever cancelled it, so "unanswered" alone cannot tell voice mode's "speech wins" — a machine rule that stopped
+ * the turn because the owner kept talking, whose rewound words the send path should finish — from a person who pressed
+ * Interrupt turn (or sent with "now") because they did NOT want that message answered. So every stop the daemon makes is
+ * recorded here with its cause, and the send path reads the NEWEST stop made since the send was last typed:
+ *
+ *   * a message typed AS ITSELF is repaired only when that stop is speech wins; a person's, or none recorded, leaves the
+ *     text in the box as the person's draft;
+ *   * a pointer (a ferret's turn file, never a person's words) keeps its &B153 rule — a rewind needs no stop at all, as
+ *     the first one came from a pending permission prompt — except that a PERSON's stop since it leaves it alone too.
+ *
+ * Held in memory: a daemon that restarts forgets every stop, and so repairs no rewound message typed as itself.
+ */
+export interface SendInterruptCauses {
+  /** Whose the newest stop of this session's turn made at or after `sinceMs` was; `undefined` when none was recorded. */
+  stoppedSince(id: SessionId, sinceMs: number): StopCause | undefined;
+}
+
+/** Whose a stop was: a machine rule's that named itself, or a person's (every stop that named no cause). */
+export type StopCause = InterruptCause | 'person';
+
+/** One recorded stop: when it was pressed, and whose it was. */
+export interface RecordedStop {
+  readonly atMs: number;
+  readonly cause: StopCause;
+}
+
+/** The record of the daemon's own turn stops, newest per session: written by every stop, read by the send path. */
+export class InterruptCauseLog implements SendInterruptCauses {
+  private readonly last = new Map<SessionId, RecordedStop>();
+
+  /**
+   * A stop pressed at `atMs`; `undefined` is a person's (or any caller's that named no cause). Answers the stop it
+   * replaced, for {@link restore} when this one turns out never to have been pressed.
+   */
+  stopped(id: SessionId, atMs: number, cause: InterruptCause | undefined): RecordedStop | undefined {
+    const before = this.last.get(id);
+    this.last.set(id, { atMs, cause: cause ?? 'person' });
+    return before;
+  }
+
+  /** Puts back the stop recorded before one that was refused. */
+  restore(id: SessionId, before: RecordedStop | undefined): void {
+    if (before === undefined) this.last.delete(id);
+    else this.last.set(id, before);
+  }
+
+  stoppedSince(id: SessionId, sinceMs: number): StopCause | undefined {
+    const stop = this.last.get(id);
+    return stop !== undefined && stop.atMs >= sinceMs ? stop.cause : undefined;
+  }
 }

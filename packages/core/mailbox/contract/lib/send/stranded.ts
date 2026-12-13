@@ -1,3 +1,4 @@
+import { sameTypedText } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
 import { composerTransport, lonePasteOf } from './composer.ts';
 import type { SendPath, SendRecord } from '../../stores.ts';
@@ -24,6 +25,9 @@ import type { SendPath, SendRecord } from '../../stores.ts';
 
 /** The transports that type a pointer rather than the message itself. */
 const POINTER_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['turn-file', 'native-file']);
+
+/** Whether a send typed a pointer at its message (a turn file), never the words themselves. */
+export const typesPointer = (record: Pick<SendRecord, 'path'>): boolean => POINTER_PATHS.has(record.path);
 
 /** The transports that type the message itself rather than a pointer at it. */
 const INLINE_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['direct', 'native-inline']);
@@ -66,7 +70,7 @@ export function strandablePointer(record: SendRecord): string | undefined {
  * presses on it without the transcript's proof that its user record was never answered (`retraction.ts`).
  */
 /** When a send was last typed: its current attempt, else its acceptance. */
-function lastTypedMs(record: SendRecord): number {
+export function lastTypedMs(record: SendRecord): number {
   return Date.parse(record.attemptAt ?? record.acceptedAt);
 }
 
@@ -82,7 +86,8 @@ function takenBackCandidate(record: SendRecord): string | undefined {
  * How many times the send path re-enters ONE delivered send the harness took back. It was once; a voice conversation
  * proved that too few: "speech wins" interrupts every working turn the owner talks over, so the repaired turn can be
  * rewound again, and a second rewind left the owner's own words blocking the queue for good. Past this the text is
- * flagged and escalated (`input-stuck.ts`), never pressed again. Counted on the record (`submitNudges`) BEFORE each key.
+ * flagged and escalated (`input-stuck.ts`), never pressed again. Counted PER SEND (`retractionRepairs`, apart from an
+ * attempt's `submitNudges`) BEFORE each key.
  */
 export const RETRACTION_REPAIR_LIMIT = 3;
 
@@ -195,10 +200,10 @@ export function strandedSend(draft: string, records: readonly SendRecord[]): Sen
   const matches = records.filter(record => {
     const text = strandableText(record, records);
     if (text === undefined) return false;
-    // &B153: DELIVERED text is claimed only whole, re-wrapped at most. The clip tolerance below
-    // is for a send whose Enter never took; for one the harness took back it would claim a person's clipped or
-    // edited copy, which no transcript proof covers.
-    return record.fate === 'delivered' ? sameComposerText(draft, text) : showsOwnText(draft, text);
+    // &B153: DELIVERED text is claimed only exactly as typed, re-wrapped at most (`sameTypedText`: a whitespace edit is a
+    // person's edit too, review of PR 3357). The clip tolerance below is for a send whose Enter never took; for one the
+    // harness took back it would claim a person's clipped or edited copy, which no transcript proof covers.
+    return record.fate === 'delivered' ? sameTypedText(draft, text) : showsOwnText(draft, text);
   });
   return matches.length === 1 ? matches[0] : undefined;
 }

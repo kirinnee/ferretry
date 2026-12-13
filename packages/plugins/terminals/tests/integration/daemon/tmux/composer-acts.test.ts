@@ -313,6 +313,18 @@ describe('ComposerActs', () => {
       should(actual).equal('submitted');
     });
 
+    it('should press nothing strictly for a draft that differs from the payload only by whitespace (review of PR 3357)', async () => {
+      // Arrange: our rewound "123456" was edited by a person into "123 456"; ignoring whitespace pressed it.
+      const server = new FakeTmuxServer();
+      server.composer = 'Please compare item 123 456';
+
+      // Act
+      const actual = await acts(server).submitComposer('Please compare item 123456', true);
+
+      // Assert
+      should(actual).equal('absent');
+    });
+
     it('should report holding when the harness never reads the Enter', async () => {
       // Arrange
       const server = new FakeTmuxServer();

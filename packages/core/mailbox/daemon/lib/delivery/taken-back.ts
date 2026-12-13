@@ -1,0 +1,98 @@
+import { sameTypedText } from '@ferretry/std';
+import {
+  type ClockPort,
+  lastTypedMs,
+  RETRACTION_REPAIR_LIMIT,
+  type SendInterruptCauses,
+  type SendLedger,
+  type SendRetractionProof,
+  type SessionId,
+  typesPointer,
+} from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
+
+/**
+ * &B153 — THE SEND PATH'S RULES FOR TEXT A HARNESS TOOK BACK: a delivered send whose words (or pointer) Claude Code rewound
+ * into the composer, which the queue, the Warden and the next send may press Enter on again. `SessionSendService` asks these
+ * rules; they read the ports it was built with and press nothing themselves.
+ */
+
+/** The proofs these rules read. */
+export interface TakenBackPorts {
+  readonly retraction?: SendRetractionProof | undefined;
+  readonly interruptCauses?: SendInterruptCauses | undefined;
+}
+
+/**
+ * Whether the box's text is provably a send of ours at all: any unsettled one, or a delivered send the transcript proves
+ * was never answered (&B153). WHO STOPPED IT decides too (review of PR 3357): a delivered message typed AS ITSELF is ours
+ * only when the newest stop since it was typed was voice mode's speech wins, and no delivered send is ours after a person's
+ * stop — the rewind looks the same, and a person who stopped a message meant it to stay unsent. Ours is not the same as
+ * pressable — see {@link provablyStranded}.
+ */
+export async function oursInTheBox(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
+  if (record.fate !== 'delivered') return true;
+  const stop = ports.interruptCauses?.stoppedSince(id, lastTypedMs(record));
+  if (typesPointer(record) ? stop === 'person' : stop !== 'speech-wins') return false;
+  const proof = ports.retraction;
+  return proof !== undefined && (await proof.unanswered(id, record).catch(() => false));
+}
+
+/**
+ * Whether a send the box holds may be finished by the daemon: any unsettled send of ours, and a DELIVERED one only when it
+ * is {@link oursInTheBox} and has repairs left. A delivered send that was answered and sits there again was put there by a
+ * person (a history recall), and an unprovable one is treated the same: nothing is pressed.
+ */
+export async function provablyStranded(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
+  // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
+  // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
+  if (record.evidence !== undefined && record.fate !== 'delivered') return false;
+  if (record.fate !== 'delivered') return true;
+  // A BOUNDED repair PER SEND (`RETRACTION_REPAIR_LIMIT`, counted in `retractionRepairs` and nowhere else — the Enters an
+  // earlier attempt needed are not repairs): taken back that often, it is escalated and never pressed again.
+  return (record.retractionRepairs ?? 0) < RETRACTION_REPAIR_LIMIT && (await oursInTheBox(ports, id, record));
+}
+
+/** Taken-back text is pressed only when the box is EXACTLY it, re-wrapped at most: never clipped or edited, whitespace included. */
+export const showsWholeTakenBack = (draft: string, text: string): boolean => sameTypedText(draft, text);
+
+/** The count an Enter on stranded text spends, counted BEFORE the key: a repair of taken-back text, or a nudge. */
+export function countedEnter(
+  record: SendRecord,
+): Pick<SendRecord, 'retractionRepairs'> | Pick<SendRecord, 'submitNudges'> {
+  return record.fate === 'delivered'
+    ? { retractionRepairs: (record.retractionRepairs ?? 0) + 1 }
+    : { submitNudges: (record.submitNudges ?? 0) + 1 };
+}
+
+/**
+ * &B153: delivered text the harness took back, Entered again, is OPEN again: its delivery was the user record the harness
+ * rewound, and only the record this Enter writes can prove it now. Left `delivered` on the old record, it would read "never
+ * answered" for good — the new turn answers the NEW record — and a person's later Up-arrow recall of it would qualify for
+ * another press.
+ *
+ * The old evidence STAYS on the record while it is open, so the tracker never settles it on that record again. Its turn is
+ * not started again (it already was), and the attempt clock restarts now, like any Enter that took.
+ *
+ * THE NEWEST RECORD ONLY (review of PR 3357). A claimed key is not enough after a SECOND repair: the ledger keeps one
+ * evidence key per send, so the first rewound record is unclaimed again once the second replaced it, and the tracker —
+ * taking the earliest unclaimed match from acceptance — settled the send on that ORIGINAL record. So the repair writes a
+ * durable floor at its own press (`evidenceNotBefore`, `pressedAt` read BEFORE the key): only a user record written after
+ * this Enter can prove it.
+ */
+export async function reopenedRetraction(
+  ports: { readonly ledger: SendLedger; readonly clock: ClockPort },
+  id: SessionId,
+  record: SendRecord,
+  pressedAt: string,
+): Promise<SendRecord> {
+  const settled = await ports.ledger.settle(id, record.sendId, {
+    fate: 'accepted',
+    fateAt: undefined,
+    typedNotSent: undefined,
+    deadlineAt: undefined,
+    attemptAt: ports.clock.now(),
+    evidenceNotBefore: pressedAt,
+  });
+  return settled ?? record;
+}

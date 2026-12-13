@@ -22,7 +22,6 @@ import {
   typedIntoBusyPane,
 } from '../../../contract/index.ts';
 import {
-  RETRACTION_REPAIR_LIMIT,
   retractedText,
   sameComposerText,
   showsOwnText,
@@ -31,7 +30,9 @@ import {
   strandedSend,
 } from '../../../contract/index.ts';
 import { heldForTyping, isOpenSend, type SendRetractionProof } from '../../../contract/index.ts';
-import { type LedgerPath as SendPath, type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { SendInterruptCauses } from '../../../contract/index.ts';
+import * as takenBack from './taken-back.ts';
+import type { LedgerPath as SendPath, LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerDraftAction,
   type ComposerDraftOutcome,
@@ -91,6 +92,8 @@ export interface SessionSendPorts {
    * recalled by a person. Without it no delivered send is ever pressed.
    */
   readonly retraction?: SendRetractionProof | undefined;
+  /** Who stopped the turn a delivered send was rewound by (`taken-back.ts`); without it no rewound words are pressed. */
+  readonly interruptCauses?: SendInterruptCauses | undefined;
 }
 
 /** One ferret's message inside a combined delivery (`SendMessageRequest.parts`). */
@@ -1041,7 +1044,8 @@ export class SessionSendService {
       if (pane.draft === undefined) return { kind: 'clear' as const };
       const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
       // A delivered pointer nothing proves the harness took back is a person's to deal with (&B153): a recall.
-      if (stranded === undefined || !(await this.ours(id, stranded))) return { kind: 'foreign' as const };
+      if (stranded === undefined || !(await takenBack.oursInTheBox(this.ports, id, stranded)))
+        return { kind: 'foreign' as const };
       const outcome = await this.enterOwnText(id, stranded, 'queue', STRANDED_ENTER_LIMIT, pane);
       return outcome.outcome === 'submitted'
         ? { kind: 'clear' as const }
@@ -1086,17 +1090,19 @@ export class SessionSendService {
     if (isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
     const records = await this.ports.ledger.list(id);
     const text = strandableText(record, records);
-    if (text === undefined || (record.submitNudges ?? 0) >= limit) return { outcome: 'refused', record };
+    const retracted = record.fate === 'delivered';
+    // Taken-back text counts its repairs apart (`taken-back.ts`): the Enters an earlier attempt needed do not spend them.
+    if (text === undefined || (!retracted && (record.submitNudges ?? 0) >= limit))
+      return { outcome: 'refused', record };
     const pane = observed ?? (await this.ports.terminal.observe(id));
     const draft = !this.finishable(pane) || heldForTyping(pane, 'daemon') ? undefined : pane.draft;
     if (draft === undefined || !showsOwnText(draft, text)) return { outcome: 'refused', record };
     // The same uniqueness every caller gets: when another unsettled send could equally be what the box holds
     // (two pastes whose placeholders read alike), neither is provably this one, and nothing is pressed.
     if (strandedSend(draft, records)?.sendId !== record.sendId) return { outcome: 'refused', record };
-    if (!(await this.provablyStranded(id, record))) return { outcome: 'refused', record };
-    // A taken-back pointer is pressed only when the box is the WHOLE pointer — never a clipped or edited drawing of it.
-    if (record.fate === 'delivered' && !sameComposerText(draft, text)) return { outcome: 'refused', record };
-    const counted = await this.ports.ledger.settle(id, record.sendId, { submitNudges: (record.submitNudges ?? 0) + 1 });
+    if (!(await takenBack.provablyStranded(this.ports, id, record))) return { outcome: 'refused', record };
+    if (retracted && !takenBack.showsWholeTakenBack(draft, text)) return { outcome: 'refused', record };
+    const counted = await this.ports.ledger.settle(id, record.sendId, takenBack.countedEnter(record));
     return await this.finishStranded(await this.require(id), counted ?? record, by);
   }
 
@@ -1203,6 +1209,7 @@ export class SessionSendService {
   ): Promise<{ readonly outcome: ComposerSubmitOutcome; readonly record: SendRecord }> {
     const retracted = record.fate === 'delivered';
     const text = record.matchText ?? record.message;
+    const pressedAt = this.ports.clock.now(); // BEFORE the key: its user record can be written before the press returns
     const outcome = await this.ports.terminal.submitComposer(target.id, text, retracted, 'daemon');
     await this.ports.repository.journal(target.id, 'control.send_resubmitted', {
       sendId: record.sendId,
@@ -1215,56 +1222,11 @@ export class SessionSendService {
           : 'pointer typed but not submitted',
     });
     if (outcome !== 'submitted') return { outcome, record };
-    return {
-      outcome,
-      record: retracted ? await this.reopenedRetraction(target.id, record) : await this.entered(target, record),
-    };
-  }
-
-  /**
-   * &B153: a delivered pointer the harness took back, Entered again, is OPEN again: its delivery was the user record
-   * the harness rewound, and only the record this Enter writes can prove it now. Left `delivered` on the old record,
-   * it would read "never answered" for good — the new turn answers the NEW record — and a person's later Up-arrow
-   * recall of it would qualify for another press.
-   *
-   * The old evidence STAYS on the record while it is open: every key on the ledger is claimed, so the tracker can
-   * only settle it on a new user record, never on the rewound one again. Its turn is not started again (it already
-   * was), and the attempt clock restarts now, like any Enter that took.
-   */
-  private async reopenedRetraction(id: SessionId, record: SendRecord): Promise<SendRecord> {
-    const settled = await this.ports.ledger.settle(id, record.sendId, {
-      fate: 'accepted',
-      fateAt: undefined,
-      typedNotSent: undefined,
-      deadlineAt: undefined,
-      attemptAt: this.ports.clock.now(),
-    });
-    return settled ?? record;
-  }
-
-  /**
-   * Whether a send the box holds may be finished by the daemon: any unsettled send of ours, and a DELIVERED pointer
-   * only when the transcript proves its user record was never answered — the harness took it back (&B153). A
-   * delivered pointer that was answered and sits there again was put there by a person (a history recall), and an
-   * unprovable one is treated the same: nothing is pressed.
-   */
-  private async provablyStranded(id: SessionId, record: SendRecord): Promise<boolean> {
-    // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
-    // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
-    if (record.evidence !== undefined && record.fate !== 'delivered') return false;
-    if (record.fate !== 'delivered') return true;
-    // A BOUNDED repair (`RETRACTION_REPAIR_LIMIT`): taken back that often, it is escalated and never pressed again.
-    return (record.submitNudges ?? 0) < RETRACTION_REPAIR_LIMIT && (await this.ours(id, record));
-  }
-
-  /**
-   * Whether the box's text is provably a send of ours at all: any unsettled one, or a delivered pointer the transcript
-   * proves was never answered (&B153). Ours is not the same as pressable — see {@link provablyStranded}.
-   */
-  private async ours(id: SessionId, record: SendRecord): Promise<boolean> {
-    if (record.fate !== 'delivered') return true;
-    const proof = this.ports.retraction;
-    return proof !== undefined && (await proof.unanswered(id, record).catch(() => false));
+    // Taken-back text is OPEN again, settled only by a user record written after this press (`reopenedRetraction`).
+    const after = retracted
+      ? await takenBack.reopenedRetraction(this.ports, target.id, record, pressedAt)
+      : await this.entered(target, record);
+    return { outcome, record: after };
   }
 
   /**
@@ -1281,7 +1243,9 @@ export class SessionSendService {
       const stranded = strandedSend(pane.draft, records);
       // Flagged when provably ours, so one already repaired once is still reported and the Warden escalates it —
       // `resubmitStuck` refuses to press it again (`provablyStranded`).
-      return stranded?.fate === 'delivered' && (await this.ours(id, stranded)) ? stranded.sendId : undefined;
+      return stranded?.fate === 'delivered' && (await takenBack.oursInTheBox(this.ports, id, stranded))
+        ? stranded.sendId
+        : undefined;
     });
   }
 

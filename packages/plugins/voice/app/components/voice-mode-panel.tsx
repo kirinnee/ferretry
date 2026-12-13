@@ -456,7 +456,9 @@ function VoiceModeSession({
     let turnOpen = false;
     const detector = createBargeInDetector();
     const speechWins = createSpeechWins(() => {
-      void interruptNow.current?.(ferretId);
+      // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
+      // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
+      void interruptNow.current?.(ferretId, 'speech-wins');
       // The turn is being stopped: whatever it still had to say is dropped with it.
       reader.stop('person');
       lines?.hush();

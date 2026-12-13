@@ -237,6 +237,16 @@ describe('POST interrupt', () => {
     expect(calls[0]).toEqual({ method: 'interrupt', args: ['f1'] });
   });
 
+  it('passes on a stop’s machine cause (voice mode’s speech wins), and refuses any other word for one', async () => {
+    const { subsystem, calls } = build({ value: { status: 'idle' } });
+    const routes = sessionSendRoutes(subsystem);
+    await answerOf(routes, 'POST', INTERRUPT, { params: ID, body: { cause: 'speech-wins' } });
+    expect(calls[0]).toEqual({ method: 'interrupt', args: ['f1', 'speech-wins'] });
+    const refusal = await refusalOf(routes, 'POST', INTERRUPT, { params: ID, body: { cause: 'person' } });
+    expect(refusal.status).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+
   it('declines to abandon a rendered question rather than stop the turn and call it done', async () => {
     const refusal = await refusalOf(sessionSendRoutes(build().subsystem), 'POST', INTERRUPT, {
       params: ID,

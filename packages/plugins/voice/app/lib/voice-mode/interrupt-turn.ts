@@ -5,8 +5,8 @@ import {
 } from '@ferretry/plugin-conversation/contract';
 import { useAppHook, useViewPlace } from '@ferretry/app';
 
-/** Conversation's `interrupt-turn`: stop the ferret's turn now, with no message. */
-export type InterruptTurn = (ferretId: string) => Promise<InterruptTurnResult>;
+/** Conversation's `interrupt-turn`: stop the ferret's turn now, with no message (`speech-wins`: voice mode's rule stopped it). */
+export type InterruptTurn = (ferretId: string, cause?: 'speech-wins') => Promise<InterruptTurnResult>;
 
 /**
  * The stop of the machine this view is drawn for, from Conversation's app hook (`undefined` while it is not offered, so voice

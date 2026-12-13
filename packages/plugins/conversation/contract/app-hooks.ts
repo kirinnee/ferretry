@@ -104,6 +104,9 @@ export interface ConversationEnqueueSend {
  * actions menu's "Interrupt turn": Claude Code is interrupted, Codex's turn is interrupted). Voice mode's "speech always wins"
  * is the first caller: a person who starts talking while the ferret works stops it, and their words follow as the next turn.
  * Runs over Conversation's client on the caller's daemon, so the daemon's own grant (`fleet.use`) decides, as for the menu.
+ * `cause: 'speech-wins'` says the stop is that machine rule, not a person's choice: only then may the daemon press Enter on
+ * the words Claude Code rewinds into the box when it cancels the turn. A stop without it is a person's, and what it rewinds
+ * stays as their draft.
  */
 export const CONVERSATION_INTERRUPT_TURN_HOOK = 'conversation.interrupt-turn' as const;
 
@@ -111,7 +114,7 @@ export const CONVERSATION_INTERRUPT_TURN_HOOK = 'conversation.interrupt-turn' as
 export type InterruptTurnResult = { readonly interrupted: true } | { readonly refused: string };
 
 export interface ConversationInterruptTurn {
-  readonly interruptTurn: (ferretId: string) => Promise<InterruptTurnResult>;
+  readonly interruptTurn: (ferretId: string, cause?: 'speech-wins') => Promise<InterruptTurnResult>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
