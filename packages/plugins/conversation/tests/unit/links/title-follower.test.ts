@@ -298,3 +298,29 @@ describe('every title is scrubbed before it is offered to the ferret', () => {
     expect(offered).toEqual([]);
   });
 });
+
+describe('a voice marker never names a ferret', () => {
+  const ENTRY = '(voice mode on) Speak a short reply first, before any tool or long work. I am listening.';
+
+  test('a CLI title made from the voice-on marker alone is not offered; the real message then titles the ferret', async () => {
+    const { transcript, offered, tick } = setup();
+    transcript.append(`${claudeRecord('user', ENTRY, AT)}\n${aiTitle('Voice Mode on Speak First')}`);
+    await tick();
+    expect(offered).toEqual([]);
+    transcript.append(talk('rewrite the release notes for the mobile app'));
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*release/iu);
+    expect(offered[0]).not.toMatch(/voice/iu);
+  });
+
+  test('a marker first, then a real message: the title comes from the real message, never the marker', async () => {
+    const { transcript, offered, tick } = setup();
+    transcript.append(
+      `${claudeRecord('user', ENTRY, AT)}\n${talk('can you look at why the deploy script fails on mac?')}`,
+    );
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*deploy/iu);
+  });
+});
