@@ -27,7 +27,7 @@ export function createStepperPanel(client: PluginClient) {
     const row = useEveryDaemon().find(candidate => candidate.daemon === daemon);
     const router = useOptionalRouter();
     const screenHref = useScreenHref();
-    const reading = useStepper(client, daemon ?? '', row?.locked ?? false);
+    const reading = useStepper(client, daemon ?? '', row?.locked ?? false, undefined, row?.testInstance !== undefined);
     const current = reading.steps?.find(step => step.state === 'current');
     const action = useMemo((): StepperAction | undefined => {
       if (daemon === undefined || current === undefined) return undefined;

@@ -1,3 +1,4 @@
+import type { TestInstanceKind } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import type { ScreenRef } from '../layout/engine.ts';
@@ -29,6 +30,7 @@ export function fakeReachRow(row: {
   readonly machine?: string;
   readonly online?: boolean;
   readonly locked?: boolean;
+  readonly testInstance?: TestInstanceKind;
   readonly hook?: (name: string) => unknown;
 }): DaemonReach {
   return Object.freeze({
@@ -36,6 +38,7 @@ export function fakeReachRow(row: {
     machine: row.machine ?? row.daemon,
     online: row.online ?? true,
     locked: row.locked ?? false,
+    ...(row.testInstance === undefined ? {} : { testInstance: row.testInstance }),
     authority: () => (row.locked === true ? LOCKED : OPEN),
     authorityOf: () => (row.locked === true ? LOCKED : OPEN),
     unlock: async () => false,

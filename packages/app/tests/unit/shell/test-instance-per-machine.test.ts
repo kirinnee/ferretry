@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { DaemonReachCache } from '../../../src/shell/every-daemon.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { tryBanner } from '../../../src/shell/try-banner.ts';
@@ -78,5 +79,16 @@ describe('the test-instance kind is read per machine', () => {
     off();
     expect(heard).toBeGreaterThan(0);
     expect(runtime.testInstanceOf('d-try')).toBe('try');
+  });
+});
+
+describe('a plugin sees the test-instance kind on its machine row', () => {
+  test('a test machine row carries its kind and a real machine row carries none', async () => {
+    const runtime = await runtimeOf({ 'd-preview': { testInstance: 'preview' }, 'd-real': {} });
+    const rows = new DaemonReachCache(runtime).reach('kernel', 'ordinary').rows();
+    const kindOf = (id: string) => rows.find(row => row.daemon === id)?.testInstance;
+    expect(kindOf('d-preview')).toBe('preview');
+    expect(kindOf('d-real')).toBeUndefined();
+    expect(rows.map(row => row.daemon).sort()).toEqual(['d-preview', 'd-real']);
   });
 });
