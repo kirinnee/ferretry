@@ -23,13 +23,14 @@ export interface HarnessFallbackFacts {
 
 const under = (folder: string, relative: string): string => `${folder.replace(/\/+$/u, '')}/${relative}`;
 
-/** The folders to search after `PATH`, in order, each once. Bounded: at most seven. */
+/** The folders to search after `PATH`, in order, each once. Bounded: at most eight. */
 export function harnessFallbackDirectories(facts: HarnessFallbackFacts): readonly string[] {
   const home = facts.home.startsWith('/') ? facts.home : '';
   const xdg = facts.xdgStateHome?.trim() ?? '';
   const stateHome = xdg.startsWith('/') ? xdg : home === '' ? '' : under(home, '.local/state');
   const directories = [
     ...(home === '' ? [] : [under(home, '.local/bin'), under(home, '.npm-global/bin'), under(home, '.bun/bin')]),
+    '/nix/var/nix/profiles/default/bin',
     ...(home === '' ? [] : [under(home, '.nix-profile/bin')]),
     ...(stateHome === '' ? [] : [under(stateHome, 'nix/profile/bin')]),
     '/usr/local/bin',
