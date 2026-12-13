@@ -1,5 +1,5 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
-import type { EventDef } from '@ferretry/kernel/contract';
+import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
   type HeldStore,
@@ -69,6 +69,7 @@ const HealthEnvelopeSchema = z.object({
   version: z.string().max(64),
   build: z.number().int().nonnegative().optional(),
   tryInstance: z.number().int().positive().optional(),
+  testInstance: z.enum(['try', 'preview']).optional(),
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
@@ -143,6 +144,12 @@ export interface DaemonClientOptions {
    * ask and every refusal is returned as it came.
    */
   readonly passkey?: { readonly daemon: PairedDaemon; readonly handler: PasskeyHandler };
+  /**
+   * The identity (the fingerprint the pairing pinned) of the daemon this client reaches. What the health answer said about
+   * its test-instance kind is kept ONLY for that identity: {@link DaemonClient.testInstanceFor} says nothing for another,
+   * so a different daemon never inherits a machine's warning. Absent, the client claims no identity and answers for any.
+   */
+  readonly identity?: string;
   /**
    * The plugin list this device remembered from the last LIVE read of this machine (`shell/shape-memory.ts`). It is only
    * what to DRAW until the live read answers: no route, tool, subscription or socket is admitted on it, and the live
@@ -292,6 +299,8 @@ export class DaemonClient {
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
   #daemonTryInstance: number | undefined;
+  #daemonTestInstance: TestInstanceKind | undefined;
+  readonly #identity: string | undefined;
   /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
   #readCount = 0;
   #ready: Promise<void>;
@@ -346,6 +355,7 @@ export class DaemonClient {
   constructor(options: DaemonClientOptions) {
     this.#backoff = new StepUpBackoff(options.now);
     this.#personActing = options.personActing ?? browserActivation;
+    this.#identity = options.identity;
     this.#transport = options.transport;
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
@@ -488,6 +498,21 @@ export class DaemonClient {
   /** The pull request the daemon says it is a TRY build for (`GET /v1/health`); `undefined` for every other daemon. */
   get daemonTryInstance(): number | undefined {
     return this.#daemonTryInstance;
+  }
+
+  /** Which kind of TEST instance the daemon says it is (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTestInstance(): TestInstanceKind | undefined {
+    return this.#daemonTestInstance;
+  }
+
+  /** The test-instance kind this client learned for the daemon with this identity; nothing for any other identity. */
+  testInstanceFor(identity: string): TestInstanceKind | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTestInstance : undefined;
+  }
+
+  /** The pull request this client learned for the daemon with this identity; nothing for any other identity. */
+  tryInstanceFor(identity: string): number | undefined {
+    return this.#identity === undefined || this.#identity === identity ? this.#daemonTryInstance : undefined;
   }
 
   standing(id: string): Standing {
@@ -653,30 +678,39 @@ export class DaemonClient {
     return this.#bootstrapDeadlineMs ?? LINK_BUDGETS[this.#linkClass()].deadlineMs;
   }
 
-  /** The health read, started beside the plugin list: what it learns lands when it answers and never gates a call. */
+  /**
+   * The health read, started beside the plugin list: what it learns lands when it answers and never gates a call.
+   *
+   * Only a VALID answer changes what the client knows. A read that failed on the way (a 503, a dropped carrier, a
+   * deadline) or answered something this client cannot read says nothing about the daemon's mode, so the last known
+   * version, build and test-instance kind stay: a known test machine never loses its warning to a hiccup. A daemon that
+   * answers validly without a field does say it has none (an ordinary daemon), and a replaced daemon is a new client.
+   */
   async #readHealth(read: number): Promise<void> {
-    let version: string | undefined;
-    let build: number | undefined;
-    let tryInstance: number | undefined;
+    let answer: z.infer<typeof HealthEnvelopeSchema> | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
         this.#bootstrapDeadline(),
       );
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
-      version = parsed.success ? parsed.data.version : undefined;
-      build = parsed.success ? parsed.data.build : undefined;
-      tryInstance = parsed.success ? parsed.data.tryInstance : undefined;
+      if (parsed.success) answer = parsed.data;
     } catch {
-      // no version is told: the sentence for which side is newer simply is not said
+      // no answer: what was known stays, and the sentence for which side is newer is said only when it was
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
-    if (this.#stopped || read !== this.#readCount) return;
-    if (version === this.#daemonVersion && build === this.#daemonBuild && tryInstance === this.#daemonTryInstance)
+    if (this.#stopped || read !== this.#readCount || answer === undefined) return;
+    if (
+      answer.version === this.#daemonVersion &&
+      answer.build === this.#daemonBuild &&
+      answer.tryInstance === this.#daemonTryInstance &&
+      answer.testInstance === this.#daemonTestInstance
+    )
       return;
-    this.#daemonVersion = version;
-    this.#daemonBuild = build;
-    this.#daemonTryInstance = tryInstance;
+    this.#daemonVersion = answer.version;
+    this.#daemonBuild = answer.build;
+    this.#daemonTryInstance = answer.tryInstance;
+    this.#daemonTestInstance = answer.testInstance;
     for (const listener of [...this.#versionListeners]) listener();
   }
 
@@ -983,7 +1017,7 @@ export class DaemonClient {
   /** The handler's reading of a refusal; a handler that throws reads it as no passkey need at all. */
   #need(answer: TransportAnswer): PasskeyNeed | undefined {
     try {
-      return this.#passkey?.handler.need({ status: answer.status, body: answer.body });
+      return this.#passkey?.handler.need({ status: answer.status, body: answer.body }, this.#passkey.daemon.daemon);
     } catch {
       return undefined;
     }
