@@ -3,7 +3,7 @@
  *
  * Done ONCE, in the shared kit, so every settings form (Security, Warden, Budgets, and the next page) is covered without a line of its own:
  *   - `SettingSaveBar` reports its form's `dirty` here (`useReportUnsaved`), so a page never wires it;
- *   - the shell wraps a settings page in `UnsavedChangesGuard`, and the shell's `Link` and the phone's Back go through `useAskBeforeLeaving`;
+ *   - the frame wraps the WHOLE shell in `UnsavedChangesGuard`, and every way out (the shell's `Link`, the phone's Back and bottom tabs, the command bar) goes through `useAskBeforeLeaving`;
  *   - leaving with a dirty form opens "Leave without saving?" (Stay / Leave); leaving a clean page never asks;
  *   - a reload or a closed tab gets the browser's own prompt (`beforeunload`), only while a form is dirty;
  *   - a form that has no Save bar (a draft behind a "Save …" button of its own) opts in with `<UnsavedHint dirty={…} />`: it says
