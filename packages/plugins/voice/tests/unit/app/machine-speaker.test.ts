@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ReplyState, SampleCut } from '../../../contract/index.ts';
+import { fitSpeakText, type ReplyState, type SampleCut } from '../../../contract/index.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { createMachineSpeaker } from '../../../app/lib/voice-mode/machine-speaker.ts';
@@ -24,7 +24,8 @@ function rig(
         : {
             speak: text => {
               sent.push(text);
-              return [{ id: ids++, text }];
+              // The stream cuts a line over one frame into several pieces, each with its own id.
+              return fitSpeakText(text).map(piece => ({ id: ids++, text: piece }));
             },
             hush: () => {
               hushes += 1;
@@ -107,6 +108,32 @@ describe('the machine speaker: which word is sounding', () => {
     expect(r.speaker.heardWord()).toMatchObject({ word: 3, charEnd: 17 });
     r.playAt(0, 1_400);
     expect(r.speaker.heardWord()).toMatchObject({ word: 4, charEnd: 21 });
+  });
+
+  test('a segment the stream cut into pieces: the mark adds the start of each piece, so it only moves forward', () => {
+    const r = rig();
+    const segment = Array.from({ length: 480 }, (_, index) => `word${index % 10}`).join(' ');
+    const pieces = fitSpeakText(segment);
+    expect(pieces.length).toBe(3);
+    r.start([segment]);
+    let before = 0;
+    const ends: number[] = [];
+    for (const [id, piece] of pieces.entries()) {
+      const words = [...piece.matchAll(/\S+/gu)];
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onWords({ id, offset: 0, text: piece, wordsMs: words.map((_, index) => index * 100) });
+      for (const word of [0, Math.floor(words.length / 2), words.length - 1]) {
+        r.playAt(id, word * 100 + 1);
+        const heard = r.speaker.heardWord();
+        const whole = [...segment.matchAll(/\S+/gu)][before + word];
+        expect(heard).toMatchObject({ caption: 0, line: id, word });
+        expect(heard?.charEnd).toBe((whole?.index ?? 0) + (whole?.[0].length ?? 0));
+        ends.push(heard?.charEnd ?? -1);
+      }
+      before += words.length;
+    }
+    expect(ends).toEqual([...ends].sort((a, b) => a - b));
+    expect(ends.at(-1)).toBe(segment.length);
   });
 
   test('no word is named when nothing is being read, the line has no timings, or the player cannot say where it is', () => {

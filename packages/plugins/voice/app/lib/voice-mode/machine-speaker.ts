@@ -73,6 +73,8 @@ interface Reading {
   readonly onEvent: (event: SpeakerEvent) => void;
   /** Stream line id → the caption it belongs to. */
   readonly captions: ReadonlyMap<number, number>;
+  /** Stream line id → where that piece starts in its caption: a piece's word positions are its own, so the mark adds this. */
+  readonly starts: ReadonlyMap<number, number>;
   readonly pending: Set<number>;
   heard: boolean;
   caption: number;
@@ -118,7 +120,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     const caption = reading.captions.get(at.id);
     const sounding = reading.timed.at(at.id, at.samples);
     if (caption === undefined || sounding === undefined) return undefined;
-    return { caption, line: at.id, ...sounding };
+    return { caption, line: at.id, ...sounding, charEnd: (reading.starts.get(at.id) ?? 0) + sounding.charEnd };
   };
 
   return {
@@ -139,8 +141,15 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         return;
       }
       const captions = new Map<number, number>();
+      const starts = new Map<number, number>();
       request.segments.forEach((segment, index) => {
-        for (const line of stream.speak(segment)) captions.set(line.id, index);
+        // The pieces are the segment cut at spaces and joined by one space again: each starts after the pieces before it and their space.
+        let start = 0;
+        for (const line of stream.speak(segment)) {
+          captions.set(line.id, index);
+          starts.set(line.id, start);
+          start += line.text.length + 1;
+        }
       });
       if (captions.size === 0) {
         onEvent({ type: 'error', reason: 'unavailable' });
@@ -149,6 +158,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       const reading: Reading = {
         onEvent,
         captions,
+        starts,
         pending: new Set(captions.keys()),
         heard: false,
         caption: -1,
