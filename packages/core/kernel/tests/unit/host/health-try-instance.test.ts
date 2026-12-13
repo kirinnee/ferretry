@@ -33,3 +33,24 @@ describe('health and the try build', () => {
       expect(HealthSchema.safeParse({ ...base, tryInstance: bad }).success).toBe(false);
   });
 });
+
+describe('health and the test-instance kind (the app skips passkeys per machine from it)', () => {
+  test('an ordinary daemon has no testInstance field at all', async () => {
+    const answer = await health({});
+    expect('testInstance' in answer).toBe(false);
+  });
+
+  test('a try or preview build says which kind it is', async () => {
+    for (const kind of ['try', 'preview'] as const) {
+      const answer = await health({ testInstance: kind });
+      expect(answer.testInstance).toBe(kind);
+      expect(HealthSchema.safeParse(answer).success).toBe(true);
+    }
+  });
+
+  test('the field is one of the two kinds, nothing else', () => {
+    const base = { protocol: 1, version: '5.0.0' };
+    for (const bad of ['', 'real', true, 1])
+      expect(HealthSchema.safeParse({ ...base, testInstance: bad }).success).toBe(false);
+  });
+});

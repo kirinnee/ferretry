@@ -381,7 +381,7 @@ pull request. It is the only build in which a pairing code lives **two hours** i
 connect link on his agenda and use it when he gets to it (`fy-try link`, [scripts/local/try/README.md](../scripts/local/try/README.md)).
 
 - **What changes:** the code's lifetime (`pairingCodeTtlSeconds()`, 7 200 s), the daemon says `tryInstance: <pr>` on
-  `GET /v1/health`, and the app shows a red "TEST INSTANCE · PR n" banner. Nothing else about pairing moves.
+  `GET /v1/health`, and an app connected to it shows a red "TEST INSTANCE · PR n" banner (the daemon says `testInstance: "try"` on `/v1/health` too; the app reads it per machine, see [grants.md](grants.md#test-builds-ask-no-passkey)). Nothing else about pairing moves.
 - **What does not change:** a code still works **once**; the next mint still replaces it; the budget is still **five
   guesses per code** (and the separate five on the relay path) — a **count**, not a rate, so two hours give an attacker no more guesses
   than two minutes did; a daemon still grants at most 10 redemptions an hour and holds at most 32 devices. A device that pairs
@@ -389,16 +389,17 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   seeded with no passkey, so on it that is a full device grant until revoked or one day idle.
 - **How it stays off a real install:** it is a **compile-time define** (`__FY_TRY_INSTANCE__`), not a setting. No file,
   environment variable or route turns it on. Only `fy-try`'s in-container compile (**every** fy-try instance, real logins or not) and
-  `pwa-pages-try.yaml`'s build job set it (through `scripts/ci/hosted-app-origin.sh`, which requires a try origin too), and
-  `scripts/validate/try-instance.sh` fails if any release, nix-release or other CI route can. A daemon built with it **refuses to
+  the preview's own daemon compile set it (through `scripts/ci/hosted-app-origin.sh`, which requires a test origin too), and
+  `scripts/validate/try-instance.sh` fails if any release, nix-release, hosted-app workflow or other CI route can. A daemon built with it **refuses to
   boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
   and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
 - **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
-  `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and the app says "TEST INSTANCE · PREVIEW · no passkey".
-  The define is set by `pwa-pages-v5.yaml`'s build step (the app) and by the preview's daemon compile (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
+  `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
+  The define is set by the preview's daemon compile only (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
 FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
-  try origin. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
+  try origin. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
+  so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
   field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
 - **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
   ask no passkey and its codes last two hours. `--owner-asked` is still accepted and does nothing. The only thing that keeps the define off a real install is
