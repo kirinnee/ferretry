@@ -73,7 +73,7 @@ export function ConsoleSurface({
   const whom = agentName === '' ? 'the agent' : agentName;
   const whose = `${whom}’s`;
   const reader = useMemo<PaneSnapshotReader>(
-    () => readSnapshot ?? ((daemon, at) => readPaneSnapshot(client, daemon, at, undefined, true)),
+    () => readSnapshot ?? ((daemon, at) => readPaneSnapshot(client, daemon, at, undefined, true, 'history', true)),
     [client, readSnapshot],
   );
   const typer = useMemo<ConsoleTyper>(

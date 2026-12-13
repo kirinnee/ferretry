@@ -7,6 +7,8 @@
  *
  *   ?theme=<family>-<mode>   ?w=<px> ?h=<px>   the box the Console fills (default 366 x 640)
  *   ?lines=<n>               real lines (default 14)      ?blank=<n>   trailing empty rows (default 20)
+ *   ?dim=ink|plain           a composer holding Claude Code's DIM suggested prompt: `ink` is the capture as the daemon now
+ *                            sends it (SGR 2 kept), `plain` the same screen as it was sent before (codes gone)
  *
  * `window.__console` is set once the first capture is on screen.
  */
@@ -31,7 +33,21 @@ const LINES = [
   '  bypass permissions on (shift+tab to cycle)',
   'Not logged in · run /login',
 ];
-const real = Array.from({ length: number('lines', 14) }, (_, row) => LINES[row % LINES.length] as string);
+const ESC = '\u001b';
+const dim = params.get('dim');
+const DIM_ROWS = [
+  '❯ Fix the console',
+  '  ⏵⏵ bypass permissions on',
+  `❯ ${ESC}[2m(voice mode on) Stop${ESC}[22m`,
+  `❯ ${ESC}[2mrun the tests${ESC}[0m`,
+  '❯ typed by the person',
+];
+const real =
+  dim === null
+    ? Array.from({ length: number('lines', 14) }, (_, row) => LINES[row % LINES.length] as string)
+    : dim === 'ink'
+      ? DIM_ROWS
+      : DIM_ROWS.map(row => row.replaceAll(new RegExp(`${ESC}\\[[0-9;]*m`, 'gu'), ''));
 const capture = `${[...real, ...Array.from({ length: number('blank', 20) }, () => '')].join('\n')}\n`;
 
 const daemon = daemonConnection('scene-daemon');

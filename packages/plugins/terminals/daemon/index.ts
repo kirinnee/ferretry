@@ -57,7 +57,7 @@ import {
 } from '../contract/index.ts';
 import manifest, { JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
-import { maskedText } from './lib/terminal/redacted-capture.ts';
+import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
 import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
@@ -878,19 +878,21 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
-          capture: async (ferret, extent) => {
+          capture: async (ferret, extent, ink) => {
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
-              const args =
-                extent === 'screen'
-                  ? ['capture-pane', '-p']
-                  : ['capture-pane', '-p', '-S', `-${String(SNAPSHOT_HISTORY_LINES)}`];
+              // `-e` keeps the SGR codes, for a viewer that draws them; they are masked cell for cell, never stripped.
+              const args = [
+                'capture-pane',
+                ...(ink ? ['-e', '-p'] : ['-p']),
+                ...(extent === 'screen' ? [] : ['-S', `-${String(SNAPSHOT_HISTORY_LINES)}`]),
+              ];
               const captured = await tmux.execute([...args, '-t', pane.paneId]);
               if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
               return await kernel.redaction.read(async scope => ({
                 kind: 'content' as const,
-                text: await maskedText(scope, captured.stdout),
+                text: await (ink ? maskedInk : maskedText)(scope, captured.stdout),
               }));
             });
             if (!answer.ok) throw new ApiError(423, 'the pane is held; it cannot be read now', 'held');
