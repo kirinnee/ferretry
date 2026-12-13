@@ -170,6 +170,21 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
   the first unit carrying sound leaves within one 200 ms downlink tick, against the 0.8 s bar. Fake voice and codec: this excludes
   the real Kokoro first-piece time and the network, which the V-8 rig measures on a live feed.
 
+### The markers are typed parts, and speech always wins (round 8)
+
+- **Markers.** The three notes voice mode puts in front of a person's words — the entry message `(voice mode on) …`, the cut note
+  `[cut after: "…"]` and `(voice) ` on a spoken turn — are one grammar, `contract/voice-markers.ts` in Conversation's contract (written by
+  Voice, read by every surface). The agent still gets the same words. The chat draws a spoken turn as quiet chips ("Spoken", "You cut in after: '…'")
+  above the words (Voice's `conversation.row-body` panel) and the entry message as one quiet row ("Voice mode on"); conversation lists and previews show the
+  words alone (the entry says nothing about a conversation); search matches and quotes the words. No notification carries a person's message text.
+- **Speech always wins.** The same local detector as barge-in (300 ms over a moving floor), armed while the ferret is WORKING as well as while it speaks, asks
+  `conversation.interrupt-turn` (the route behind "Interrupt turn": Claude Code interrupted, Codex's turn interrupted), once per working turn. Under the phone's
+  own voice nothing fires until the echo check has passed, and a failed echo check turns it off for the stream. The phone's own engine (the fallback) does not
+  interrupt work: it records only while nothing is spoken.
+- **After a cut, nothing of that turn is said.** Talking over the voice, speech while the ferret works, or Mute reply voice drops every line still waiting for good
+  (`dropped`, on the machine's voice and the phone's own), no later line of that turn is said (the page's reader and the machine's tail reader both stop), and the
+  end-of-turn reading of it is silent. The person's next message (typed or spoken) stops the voice of the turn before it and starts a clean one.
+
 ### Barge-in: talking over a reply
 
 While the **machine's** voice speaks, the microphone stays open and the page listens for the person: **300 ms of speech**
@@ -203,16 +218,17 @@ machine hears the same speech and sends it after the pause as usual, so the pers
   about **a word or two either way**, and `instructions/voice.md` says so to the ferret. A line that was dropped, or that the
   machine could not speak (the device reads it itself), is not counted. The words live in the stream's memory only: never audio,
   never a log line (the log carries counts), gone when the stream ends. Then the note is
-  `[heard up to: "<last 12 words heard>"; not heard: "<first 30 words not heard>"]` (`heard up to: nothing` when nothing was; a
-  `…` marks a cut-short quote; a reply heard to its end makes no note). It is **prefixed to the person's next `(voice)` message**
-  (`[heard …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
+  `[cut after: "<last 6 words heard>"]` (`cut after: nothing` when nothing was; a `…` marks a cut-short quote; a reply heard to its end makes
+  no note). **Round 10: the note no longer repeats what was not heard** (the ferret has its own reply), only where the person's ears were — a typical
+  cut went from 210 to 42 characters, 43 words to 8 (about 5× fewer tokens; pinned in `stream-said.test.ts`). It is **prefixed to the person's next `(voice)` message**
+  (`[cut after: …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
   (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
   heard and keeps the newer place. **The phone's own voice tells it too (V4).** The machine made no sound to count, so the
   device (`createSpeechSynthesisSpeaker`) follows its own reading: each piece that finished, and, inside the piece being said,
   the word the engine last reported (`onboundary`; an engine that never reports one gives a **sentence-exact** cut: the sentence
   in progress counts as not heard, so the ferret says it again). When the PERSON stops that reading (the tap, "stop": never a
-  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 13 and first 31 words, trimmed to fit one
+  Mute, a replaced reading or a hidden tab) it reports `{heard, notHeard}`, the last 7 and first 31 words, trimmed to fit one
   frame (`speechCutOfWords`). On the machine's stream the hush frame carries that text form of the cut instead of samples and
   `said.ts` builds the same note from it, sent exactly as above. Declared gaps: a reply the
   person talked over softly enough that barge-in never fired is not noted; and a reading the phone voice says as live

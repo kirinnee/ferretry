@@ -595,6 +595,87 @@ describe('NewFerretPage › the offered runtime slot', () => {
     expect(post(harness)?.body).toMatchObject({ runtime: 'claude-a', model: 'fresh-1' });
   });
 
+  describe('the model follows the runtime (a model typed for one provider never reaches another)', () => {
+    const zai: ChosenFerretAccount = {
+      ...CLAUDE,
+      wrapper: 'claude-zai',
+      displayName: 'Claude Z.ai',
+      defaultModel: 'glm-5.4',
+      models: [
+        { id: 'glm-5.3', available: true },
+        { id: 'glm-5.4', available: true },
+      ],
+      modelCatalog: { id: 'zai', label: 'Z.ai', customIds: false },
+    };
+    const minimax: ChosenFerretAccount = {
+      ...CLAUDE,
+      wrapper: 'claude-minimax',
+      displayName: 'Claude MiniMax',
+      defaultModel: 'MiniMax-M4',
+      models: [
+        { id: 'MiniMax-M4', available: true },
+        { id: 'MiniMax-M3', available: true },
+      ],
+      modelCatalog: { id: 'minimax', label: 'MiniMax', customIds: false },
+    };
+    const choose = (h: Harness, account: ChosenFerretAccount): void =>
+      run(() => {
+        h.slot()!.onValueChange(account.wrapper);
+        h.slot()!.onChosen(account);
+      });
+    const select = (h: Harness): ReactTestInstance =>
+      h.view.root.find(
+        node =>
+          typeof node.type !== 'string' && node.props.id === 'fy-new-ferret-model' && Array.isArray(node.props.options),
+      );
+    const readyToStart = (h: Harness): void => {
+      change(h.view, 'fy-new-ferret-folder', '/work/x');
+      change(h.view, 'fy-new-ferret-prompt', 'Go');
+    };
+
+    it('drops glm-5.3 when the runtime changes to a MiniMax login: the box says Login default and the start carries no model', async () => {
+      const h = page();
+      choose(h, zai);
+      run(() => select(h).props.onChange('glm-5.3'));
+      readyToStart(h);
+      choose(h, minimax);
+      expect(select(h).props.value).toBe('');
+      expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
+      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(post(h)?.body).toMatchObject({ runtime: 'claude-minimax' });
+      expect(post(h)?.body).not.toHaveProperty('model');
+    });
+
+    it('keeps a typed custom id on a runtime that takes any id', async () => {
+      const custom: ChosenFerretAccount = {
+        ...minimax,
+        modelCatalog: { id: 'minimax', label: 'MiniMax', customIds: true },
+      };
+      const h = page();
+      choose(h, zai);
+      run(() => select(h).props.onChange('glm-5.3'));
+      readyToStart(h);
+      choose(h, custom);
+      // A typed id shows in the box's own custom mode, and is what the start carries.
+      expect(select(h).props.value).toBe(' custom');
+      expect(button(h.view, 'Create ferret').props.disabled).toBeFalse();
+      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(post(h)?.body).toMatchObject({ runtime: 'claude-minimax', model: 'glm-5.3' });
+    });
+
+    it('keeps the model when both runtimes offer it', async () => {
+      const zaiToo: ChosenFerretAccount = { ...zai, wrapper: 'claude-zai-two', displayName: 'Claude Z.ai two' };
+      const h = page();
+      choose(h, zai);
+      run(() => select(h).props.onChange('glm-5.3'));
+      readyToStart(h);
+      choose(h, zaiToo);
+      expect(select(h).props.value).toBe('glm-5.3');
+      await runAsync(async () => button(h.view, 'Create ferret').props.onClick());
+      expect(post(h)?.body).toMatchObject({ runtime: 'claude-zai-two', model: 'glm-5.3' });
+    });
+  });
+
   it('takes the Remote Control box away from a Codex runtime, says why, and never sends it', async () => {
     const harness = page({ panel: slot => <StubPicker account={CODEX} slot={slot} /> });
     run(() => harness.view.root.findByProps({ 'data-stub-runtime': 'codex-b' }).props.onClick());

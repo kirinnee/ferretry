@@ -5,6 +5,7 @@ import {
   decodeParameter,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { KEPT_WORDS_MAX_BYTES, type KeptFragment, type KeptWords, utf8Bytes } from '../../../contract/index.ts';
 import type { StreamRegistry } from './registry.ts';
 import type { SendMessage } from './deliver.ts';
@@ -15,7 +16,7 @@ import type { SendMessage } from './deliver.ts';
  * replaces the older. At most 4 KiB of UTF-8 BYTES (the review's L1): a longer turn is not kept at all, because half a
  * message offered for Send would be a worse thing than a lost one.
  *
- * The words live in daemon memory only. A restart loses them, and the phone says so (`phone-loop.ts`).
+ * The words live in daemon memory only. A restart loses them, and the phone says so (`turn-loss.ts`).
  */
 
 /** How long a turn stays offered back. */
@@ -193,7 +194,7 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
     entry.state = 'sending';
     let accepted = false;
     try {
-      accepted = (await send(ferretId, `(voice) ${entry.words}`, `${entry.streamId}:${entry.turn}`)).ok;
+      accepted = (await send(ferretId, formatSpokenTurn(entry.words), `${entry.streamId}:${entry.turn}`)).ok;
     } catch {
       accepted = false;
     }

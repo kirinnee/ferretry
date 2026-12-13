@@ -10,6 +10,7 @@ import {
   CONVERSATION_ABOVE_COMPOSER_SLOT,
   CONVERSATION_COMPOSER_SLOT,
   CONVERSATION_ROW_ACTIONS_SLOT,
+  CONVERSATION_ROW_BODY_SLOT,
 } from '@ferretry/plugin-conversation/contract';
 import { fragment } from '../kit.ts';
 
@@ -19,6 +20,8 @@ export default fragment({
       panel('composer.tools', { id: 'dictation', order: 20 }),
       // "Read aloud" in an assistant message's footer (Conversation's `conversation.row-actions` slot).
       panel(CONVERSATION_ROW_ACTIONS_SLOT, { id: 'read-aloud', order: 10 }),
+      // A spoken turn's markers ("Spoken", "You cut in after: '…'") drawn as quiet chips in place of the raw `(voice)` text (Conversation's `conversation.row-body` slot).
+      panel(CONVERSATION_ROW_BODY_SLOT, { id: 'voice-markers', order: 20 }),
       // "Read replies aloud": reads a finished reply (or a question) while the device setting is on (Conversation's `conversation.above-composer` slot).
       panel(CONVERSATION_ABOVE_COMPOSER_SLOT, { id: 'auto-read', order: 40 }),
       // Voice mode: its button in the composer's tools, and its panel standing in front of the composer (Conversation's `conversation.composer` slot).

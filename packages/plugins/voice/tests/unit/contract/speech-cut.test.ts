@@ -45,10 +45,8 @@ describe("the position of the device's own voice, in words (V4)", () => {
   test('what the device sends makes the note the machine would make: with the "…" marks when there was more', () => {
     const cut = speechCutOfWords(words(40), words(60, 'n'));
     const heard = cut?.heard.split(' ') ?? [];
-    const notHeard = cut?.notHeard.split(' ') ?? [];
-    expect(noteText(heard, notHeard)).toBe(noteText(words(40), words(60, 'n')));
-    expect(noteText(heard, notHeard)).toContain('"… ');
-    expect(noteText(heard, notHeard)).toContain(' …"');
+    expect(noteText(heard)).toBe(noteText(words(40)));
+    expect(noteText(heard)).toContain('"…');
   });
 
   test('the longest cut of the longest words still fits a frame, with multi-byte words too', () => {

@@ -109,12 +109,17 @@ export interface VoiceModeStore {
   attachLive(ferretId: string, sink: LiveSink | null): void;
   /** The machine voice live lines go to, while the panel has one. */
   live(ferretId: string): LiveSink | undefined;
+  /** The person cut the voice off (talked over it, typed, or muted it): everything the turn still had to say is dropped, on every listener. */
+  cutLive(ferretId: string): void;
+  /** Hears {@link cutLive} for this ferret. Returns how to stop. */
+  onCut(ferretId: string, listener: () => void): () => void;
   subscribe(listener: () => void): () => void;
 }
 
 export function createVoiceModeStore(mint: () => string = newVoiceSession): VoiceModeStore {
   let states: ReadonlyMap<string, VoiceModeState> = new Map();
   const sinks = new Map<string, LiveSink>();
+  const cutListeners = new Map<string, Set<() => void>>();
   const levels = new Map<string, number>();
   const listeners = new Set<() => void>();
   const set = (ferretId: string, next: VoiceModeState): void => {
@@ -199,6 +204,17 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       else sinks.set(ferretId, sink);
     },
     live: ferretId => sinks.get(ferretId),
+    cutLive: ferretId => {
+      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) listener();
+    },
+    onCut: (ferretId, listener) => {
+      const held = cutListeners.get(ferretId) ?? new Set<() => void>();
+      held.add(listener);
+      cutListeners.set(ferretId, held);
+      return () => {
+        held.delete(listener);
+      };
+    },
     subscribe: listener => {
       listeners.add(listener);
       return () => listeners.delete(listener);
