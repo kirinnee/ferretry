@@ -10,6 +10,8 @@
  *
  *   entry   `(voice mode on) …`                      the one message that switches voice mode on for a conversation; it
  *                                                    carries no words of the person's, only the rules for the ferret.
+ *   exit    `(voice mode off) …`                     the one message that tells the ferret voice mode is gone; like the entry it carries no
+ *                                                    words of the person's.
  *   cut     `[cut after: "…last words heard"]`       where the person cut a reply off: only the last few words heard (the ferret has its own
  *                                                    reply, so the rest is implied); nothing is sent when all of it was heard.
  *   spoken  `(voice) words`                          the person's words were spoken aloud and transcribed.
@@ -22,12 +24,15 @@
 export const VOICE_SPOKEN_PREFIX = '(voice) ';
 /** What the entry message starts with; the rest of it is the rules the ferret is given. */
 export const VOICE_ENTRY_PREFIX = '(voice mode on)';
+/** What the exit message starts with; the rest of it tells the ferret to answer in normal text. */
+export const VOICE_EXIT_PREFIX = '(voice mode off)';
 
 /** The most of a cut note's quoted text a chip shows. */
 const CHIP_QUOTE_CHARS = 60;
 
 export type VoiceMarker =
   | { readonly kind: 'entry' }
+  | { readonly kind: 'exit' }
   | { readonly kind: 'spoken' }
   | { readonly kind: 'cut'; readonly heard: string | null };
 
@@ -64,6 +69,8 @@ export function readVoiceMessage(text: string): VoiceMessage | null {
     // A cut note never rides the entry message; one in front of it is somebody's own text.
     return markers.length === 0 ? { markers: [{ kind: 'entry' }], words: '' } : null;
   }
+  if (rest.startsWith(VOICE_EXIT_PREFIX))
+    return markers.length === 0 ? { markers: [{ kind: 'exit' }], words: '' } : null;
   if (rest.startsWith(VOICE_SPOKEN_PREFIX)) {
     markers.push({ kind: 'spoken' });
     rest = rest.slice(VOICE_SPOKEN_PREFIX.length);
@@ -80,17 +87,18 @@ const clip = (words: string): string =>
 /** What a quiet chip says for one marker. */
 export function voiceMarkerLabel(marker: VoiceMarker): string {
   if (marker.kind === 'entry') return 'Voice mode on';
+  if (marker.kind === 'exit') return 'Voice mode off';
   if (marker.kind === 'spoken') return 'Spoken';
   return marker.heard === null ? 'You cut in before it was heard' : `You cut in after: '${clip(marker.heard)}'`;
 }
 
 /**
- * The text a LIST, PREVIEW or SEARCH shows for a message: the person's words when there are any, else the entry's one chip
+ * The text a LIST, PREVIEW or SEARCH shows for a message: the person's words when there are any, else the entry's or exit's one chip
  * label. A message with no voice marker comes back exactly as it was.
  */
 export function quietVoiceText(text: string): string {
   const message = readVoiceMessage(text);
   if (message === null) return text;
-  const entry = message.markers.find(marker => marker.kind === 'entry');
-  return entry === undefined ? message.words : voiceMarkerLabel(entry);
+  const quiet = message.markers.find(marker => marker.kind === 'entry' || marker.kind === 'exit');
+  return quiet === undefined ? message.words : voiceMarkerLabel(quiet);
 }

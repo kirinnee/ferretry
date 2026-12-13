@@ -42,6 +42,12 @@ describe('VoiceMarkerBody', () => {
     expect(view.container.querySelector('p')).toBeNull();
   });
 
+  test('draws the exit message as one chip with no words, like the entry', async () => {
+    const view = await draw('(voice mode off) Voice mode is over: stop writing <voice> lines.');
+    expect(view.container.querySelector('[data-voice-marker="exit"]')?.textContent).toBe('Voice mode off');
+    expect(view.container.querySelector('p')).toBeNull();
+  });
+
   test('leaves any other message as the chat’s own words', async () => {
     const view = await draw('(voice mail) call me back');
     expect(view.container.querySelector('[data-fallback]')?.textContent).toBe('plain words');

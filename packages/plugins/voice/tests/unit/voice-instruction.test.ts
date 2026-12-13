@@ -17,7 +17,7 @@ const TEXT = read('instructions/voice.md')?.trim() ?? '';
 describe('the Voice instruction', () => {
   test('says exactly this', () => {
     expect(TEXT).toBe(
-      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Your very first output must be `<voice>one short line</voice>` like "Sure, checking the logs now", before you call any tool, even a read. While you work, add one short `<voice>` line at each real step, at most one every 15 seconds, never filler. End the turn with `<voice>1-3 plain sentences</voice>` that give the result. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
+      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Your very first output must be `<voice>one short line</voice>` like "Sure, checking the logs now", before you call any tool, even a read. While you work, add one short `<voice>` line at each real step, at most one every 15 seconds, never filler. End the turn with `<voice>1-3 plain sentences</voice>` that give the result. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. After `(voice mode off)` voice mode is gone: stop writing `<voice>` lines and answer in normal text. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
     );
   });
 
@@ -37,6 +37,8 @@ describe('the Voice instruction', () => {
       'Never wait for speech to finish',
       'no code, tables, long lists, paths or IDs',
       'say it is put in our chat',
+      'After `(voice mode off)` voice mode is gone',
+      'stop writing `<voice>` lines and answer in normal text',
       'If a message begins with `[cut after: "…"]`',
       'do not repeat what they heard',
     ];
@@ -50,7 +52,7 @@ describe('the Voice instruction', () => {
 
   test('is one paragraph, short enough to read every turn, with nothing `printf` would eat', () => {
     expect(TEXT).not.toContain('\n');
-    expect(TEXT.length).toBeLessThan(1_000);
+    expect(TEXT.length).toBeLessThan(1_100);
     expect(TEXT).not.toMatch(/['%]/u);
   });
 

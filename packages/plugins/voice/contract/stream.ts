@@ -143,6 +143,22 @@ export const ENTRY_RENEW_MS = 60_000;
 /** The send id of a session's entry message: stable for the session, so a reconnect sends it again as the same message. */
 export const entrySendId = (session: string): string => `voice-on:${session}`;
 
+/**
+ * The one message the machine sends when voice mode stops, so the ferret stops writing `<voice>` lines and answers in normal
+ * text. Like the entry it carries no words of the person's.
+ */
+export const VOICE_EXIT_MESSAGE =
+  '(voice mode off) Voice mode is over: stop writing <voice> lines and answer in normal text.';
+
+/**
+ * How long a stream that was lost (not ended by the person) is waited for before the ferret is told voice mode is off: the
+ * device reopens the same session inside this, and then nothing was said. Well inside {@link ENTRY_LEASE_MS}.
+ */
+export const EXIT_GRACE_MS = 30_000;
+
+/** The send id of a session's exit message: stable for the session, so it is never a second message. */
+export const exitSendId = (session: string): string => `voice-off:${session}`;
+
 /** What a phone's own voice mode asks of the machine (`POST /v1/voice/entry`): tell this ferret once, under this session. */
 export const VoiceEntryRequestSchema = z.strictObject({
   ferretId: z.string().min(1).max(128),

@@ -21,13 +21,16 @@ import {
   backlogLimitBytesOf,
   uplinkUnitBytesOf,
   ENTRY_RENEW_MS,
+  EXIT_GRACE_MS,
   VOICE_ENTRY_MESSAGE,
+  VOICE_EXIT_MESSAGE,
   WORDS_MAX_CHARS,
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
   decodeUplinkUnit,
   entrySendId,
+  exitSendId,
 } from '../../../contract/index.ts';
 import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
@@ -104,6 +107,15 @@ export interface StreamParts {
     readonly enter: (ferretId: string) => boolean;
     readonly leave: (ferretId: string) => void;
   };
+  /** Telling the ferret voice mode is off. Without it (a suite) a stopped stream says nothing. */
+  readonly exit?: {
+    /** Gives the chat's claim up; `true` when one was held (the ferret was told voice mode is on). */
+    readonly release: (ferretId: string) => boolean;
+    /** Holds a lost stream's exit message until {@link expire} says it or {@link resume} takes it back. */
+    readonly hold: (ferretId: string, session: string, run: () => void, cancel: () => void) => void;
+    readonly expire: (ferretId: string) => void;
+    readonly resume: (ferretId: string, session: string) => void;
+  };
   /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
    */
   readonly reply?: ReplySpeakerApi | undefined;
@@ -144,7 +156,10 @@ export class VoiceStream implements SocketHandler {
     codec: () => this.codec,
     stopped: () => this.ended,
     failed: () => this.refuse('codec_failed'),
-    ended: () => this.endWith(STREAM_CLOSES.ended),
+    ended: () => {
+      this.leftOnPurpose = true;
+      this.endWith(STREAM_CLOSES.ended);
+    },
     samples: this.samples,
     cap: SAMPLES_CAP,
   });
@@ -158,6 +173,10 @@ export class VoiceStream implements SocketHandler {
   private start: StreamStart | undefined;
   private releaseFerret: (() => void) | undefined;
   private ferretId: string | undefined;
+  /** The voice-mode session this chat stream told the ferret about; set once it has entered. */
+  private enteredSession: string | undefined;
+  /** The person ended it (Stop, or left the chat): the device said `end` or closed normally. A dropped link is neither. */
+  private leftOnPurpose = false;
   private phase: Phase = 'loading';
   private ended = false;
   private stepping = false;
@@ -230,6 +249,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   close(ended?: SocketEnded): void {
+    if (!this.ended && ended?.code === STREAM_CLOSES.ended.code) this.leftOnPurpose = true;
     // 1005 is "no status was given": the peer went without saying why.
     this.finish(ended?.code ?? 1005);
   }
@@ -302,6 +322,8 @@ export class VoiceStream implements SocketHandler {
     this.followTail(id);
     // A client that named no session is one that predates the entry message: it gets the stream it always had.
     if (session === undefined) return;
+    this.enteredSession = session;
+    this.parts.exit?.resume(id, session);
     // A renewal keeps a live claim live; one that finds none (a refused first entry gave it up) takes it AND tells the ferret.
     this.cancels.push(
       this.parts.clock.every(milliseconds(ENTRY_RENEW_MS), () => {
@@ -694,6 +716,40 @@ export class VoiceStream implements SocketHandler {
     this.codec = undefined;
     this.replyOut.end();
     this.parts.onEnd();
+    this.tellOff();
+  }
+
+  /**
+   * Voice mode stopped: tell the ferret once. A stream the person ended says it at once; one that was lost waits
+   * {@link EXIT_GRACE_MS} for the device to reopen the same session (it retries inside that), and says it only if none does.
+   * Only a chat that told the ferret voice mode is on says anything, and the chat's claim being given up is what makes it once.
+   */
+  private tellOff(): void {
+    const { exit } = this.parts;
+    const ferretId = this.ferretId;
+    const session = this.enteredSession;
+    if (exit === undefined || ferretId === undefined || session === undefined) return;
+    const say = (): void => void this.sendExit(ferretId, session);
+    if (this.leftOnPurpose) {
+      say();
+      return;
+    }
+    const cancel = this.parts.clock.after(milliseconds(EXIT_GRACE_MS), () => exit.expire(ferretId));
+    exit.hold(ferretId, session, say, cancel);
+  }
+
+  private async sendExit(ferretId: string, session: string): Promise<void> {
+    if (this.parts.exit?.release(ferretId) !== true) return;
+    if (this.parts.send === undefined || !this.parts.mayChat()) return;
+    let result: SendResult;
+    try {
+      result = await this.parts.send(ferretId, VOICE_EXIT_MESSAGE, exitSendId(session));
+    } catch {
+      result = { ok: false, code: 'send_refused' };
+    }
+    this.parts.log.info(result.ok ? 'voice.stream.exited' : 'voice.stream.exit_refused', {
+      stream: this.parts.streamId,
+    });
   }
 }
 

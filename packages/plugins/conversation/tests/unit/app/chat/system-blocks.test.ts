@@ -618,6 +618,11 @@ describe('Voice mode’s entry message', () => {
     should(classifySystemText(text)).deepEqual({ label: 'voice', summary: 'Voice mode on', raw: text });
   });
 
+  test('the exit message is one quiet row too (Voice mode off)', () => {
+    const text = '(voice mode off) Voice mode is over: stop writing <voice> lines and answer in normal text.';
+    should(classifySystemText(text)).deepEqual({ label: 'voice', summary: 'Voice mode off', raw: text });
+  });
+
   test('is not a system row when it is somebody’s own sentence', () => {
     should(classifySystemText('(voice mail) call me')).be.null();
     should(classifySystemText('(voice) check the logs')).be.null();
