@@ -14,6 +14,7 @@ import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-
 import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { apiClientOver, type VoicePluginClient } from '../shell-voice.ts';
+import { ferretIsStopped, STOPPED_SENTENCE } from '../lib/voice-mode/ferret-stopped.ts';
 import { unreachableSentence } from '../lib/voice-mode/turn-loss.ts';
 import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 
@@ -40,6 +41,11 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
   const player = tryPlayer(createPlayer);
   let taken = false;
   try {
+    // A stopped ferret takes no message: say so, with Resume, instead of listening to nobody.
+    if (await ferretIsStopped(client, ferretId)) {
+      store.end(ferretId, STOPPED_SENTENCE, undefined, undefined, true);
+      return;
+    }
     const api = apiClientOver(client as VoicePluginClient);
     let view = await readVoiceEngine(api);
     // D2: the machine has no speech, so Talk starts the install (an install already going is just followed).

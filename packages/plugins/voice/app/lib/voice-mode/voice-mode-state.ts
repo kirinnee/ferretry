@@ -37,6 +37,8 @@ export interface VoiceModeState {
   readonly offer?: SpeechOffer;
   /** With `notice`: the notice carries a Retry button (the machine could not be reached, or the stream could not be reopened). */
   readonly retry?: true;
+  /** With `notice`: the ferret is stopped, and the notice carries a Resume button that brings it back and then starts voice mode. */
+  readonly stopped?: true;
   /** The sound output created inside the tap that started voice mode; the panel plays the machine's voice through it. */
   readonly player?: ReplyPlayer;
   /**
@@ -89,7 +91,7 @@ export interface VoiceModeStore {
   /** The runner says which live drafts to draw now (none: `[]`). The same list again re-renders nothing. */
   setDrafts(ferretId: string, drafts: readonly LiveDraft[]): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
-  end(ferretId: string, notice?: string, offer?: SpeechOffer, retry?: boolean): void;
+  end(ferretId: string, notice?: string, offer?: SpeechOffer, retry?: boolean, stopped?: boolean): void;
   dismiss(ferretId: string): void;
   /** The panel's machine voice for live lines (`null` when it goes). Not part of what is drawn, so it never re-renders anything. */
   attachLive(ferretId: string, sink: LiveSink | null): void;

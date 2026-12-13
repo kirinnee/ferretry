@@ -16,6 +16,9 @@ afterEach(async () => {
   mounted = null;
 });
 
+/** Pressing Talk first asks Ferrets whether the ferret is stopped. */
+const FERRET_READ = 'GET /v1/ferrets/:ferretId';
+
 const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' } as const;
 
 const view = (patch: Partial<VoiceEngineView> = {}): VoiceEngineView => ({
@@ -48,7 +51,7 @@ const press = async (answer: (route: string) => Promise<unknown>) => {
 describe('the Voice mode button', () => {
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
     const { calls, store } = await press(async () => view());
-    expect(calls).toEqual(['GET /v1/voice/engine']);
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
     expect(store.get('ferret-1')).toEqual({
       active: true,
       machine: 'desk',
@@ -62,6 +65,20 @@ describe('the Voice mode button', () => {
     const stop = mounted?.container.querySelector('[data-voice-mode-start]') as HTMLButtonElement;
     expect(stop.disabled).toBe(false);
     expect(stop.getAttribute('aria-label')).toBe('Stop voice mode');
+  });
+
+  test('a ferret that is stopped: Talk says so and offers Resume, asks the machine for no speech, and never starts "Listening."', async () => {
+    const { calls, store } = await press(async route => (route === FERRET_READ ? { state: 'stopped' } : view()));
+    expect(calls).toEqual([FERRET_READ]);
+    expect(store.get('ferret-1')).toMatchObject({ active: false, notice: 'This ferret is stopped', stopped: true });
+  });
+
+  test('a ferret that cannot be read is not taken for a stopped one: voice mode starts', async () => {
+    const { store } = await press(async route => {
+      if (route === FERRET_READ) throw new Error('no');
+      return view();
+    });
+    expect(store.get('ferret-1')).toMatchObject({ active: true, notice: null });
   });
 
   test('the button is an icon alone (no "Talk" word taking the box), and keeps its name and a 44 px target', async () => {
@@ -86,7 +103,7 @@ describe('the Voice mode button', () => {
         ? view({ state: 'installing', doneBytes: 1 })
         : view({ state: 'not_installed', doneBytes: 0 }),
     );
-    expect(calls).toEqual(['GET /v1/voice/engine', 'POST /v1/voice/engine/install']);
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/engine/install']);
     const state = store.get('ferret-1');
     expect(state.active).toBe(false);
     expect(state.notice).toBe('Installing speech on desk…');
@@ -110,7 +127,7 @@ describe('the Voice mode button', () => {
 
   test('D2: an install that is already going is followed, not started a second time', async () => {
     const { calls, store } = await press(async () => view({ state: 'installing', doneBytes: 1 }));
-    expect(calls).toEqual(['GET /v1/voice/engine']);
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
     expect(store.get('ferret-1').notice).toContain('Installing speech on desk');
     expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: true });
   });
@@ -150,7 +167,7 @@ describe('the Voice mode button', () => {
     const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
     try {
       const { calls, store } = await press(async () => view());
-      expect(calls).toEqual(['GET /v1/voice/engine']);
+      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
       expect(store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
     } finally {
       withdraw();

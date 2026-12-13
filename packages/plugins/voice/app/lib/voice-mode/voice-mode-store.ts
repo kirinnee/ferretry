@@ -84,7 +84,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       const { drafts: _old, ...rest } = current;
       set(ferretId, drafts.length === 0 ? rest : { ...rest, drafts });
     },
-    end: (ferretId, notice, offer, retry) => {
+    end: (ferretId, notice, offer, retry, stopped) => {
       const current = states.get(ferretId);
       levels.delete(ferretId);
       if (current === undefined && notice === undefined) return;
@@ -103,6 +103,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
               replyMuted: false,
               ...(offer === undefined ? {} : { offer }),
               ...(retry === true ? { retry: true as const } : {}),
+              ...(stopped === true ? { stopped: true as const } : {}),
             },
       );
     },

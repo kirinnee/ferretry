@@ -510,6 +510,35 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
+      it(`a stopped ferret says so with Resume, never "Listening.", and Resume then starts voice mode (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('stopped');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          // Wait for the stream's first words too: on a build that starts voice mode anyway, "Listening." would be there by now.
+          await tab.waitForTimeout(1_000);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${viewport.name}-${theme}-stopped-${process.env.FY_STOPPED_PHASE ?? 'after'}.png`),
+            });
+          const notice = tab.locator('[data-voice-mode-notice]');
+          await notice.waitFor({ state: 'visible', timeout: 3_000 });
+          expect(await notice.innerText()).toContain('This ferret is stopped');
+          expect(await tab.locator('[data-voice-mode-ferret-resume]').isVisible()).toBe(true);
+          expect(await tab.locator('[data-voice-mode-controls]').count()).toBe(0);
+          expect(await tab.locator('[data-scene-sentence]').innerText()).not.toContain('Listening');
+          expect((await fakeOf(tab)).starts).toEqual([]);
+          expect(await overflow(tab)).toBeLessThanOrEqual(0);
+          // The Resume button is a 44 px target on a phone, and inside the screen.
+          const resume = await tab.locator('[data-voice-mode-ferret-resume]').boundingBox();
+          expect((resume?.x ?? -1) + (resume?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
+          await tab.locator('[data-voice-mode-ferret-resume]').click();
+          await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-notice]').count()).toBe(0);
+        } finally {
+          await context.close();
+        }
+      });
+
       it(`the "Talk to this ferret" bubble is the person's hover or Tab, never there at load nor from a script's focus (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('hearing');
         try {

@@ -22,6 +22,11 @@
  * Talk button says "Reconnecting…" (`turn-loss.ts`), and after the last try it ends with a notice and Retry. Nothing is ever
  * handed to this phone's own speech recognition; only the REPLY voice (below) can be the phone's.
  *
+ * A STOPPED FERRET IS SAID, NEVER "LISTENING." The machine cannot hand a stopped ferret a message, so Talk first asks Ferrets for the
+ * ferret's state (`begin-talk.ts`), and a send the machine refuses (`send_refused`) is looked into the same way
+ * (`ferret-stopped.ts`): a stopped ferret ends voice mode with one notice, "This ferret is stopped", and a Resume button that
+ * resumes it and starts voice mode again.
+ *
  * THE REPLY IS SPOKEN BY THE MACHINE, ELSE BY THIS DEVICE. While the panel is on, the page's read-aloud controller speaks
  * through the machine's reply voice (Kokoro, over this same stream; {@link createMachineSpeaker}), and falls back to the
  * device's own voice when the machine has none or could not begin. Which replies are read, and when, is Auto-read's own rule
@@ -68,6 +73,7 @@ import {
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
 import { beginVoiceMode } from './begin-talk.ts';
+import { ferretIsStopped, resumeFerret, STOPPED_SENTENCE } from '../lib/voice-mode/ferret-stopped.ts';
 import { createBargeInDetector, createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
@@ -200,6 +206,25 @@ export function VoiceModeSlot({
       ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
+          {state.stopped === true && client.call !== undefined ? (
+            <button
+              className="kt-btn kt-btn--sm"
+              data-variant="primary"
+              data-voice-mode-ferret-resume=""
+              onClick={() => {
+                const call = client.call as never;
+                const asked = { call, socket: client.socket };
+                // Resume brings the ferret back, then voice mode starts as if Talk had just been pressed; a refusal keeps the notice.
+                void resumeFerret(asked, ferretId).then(
+                  () => beginVoiceMode({ store, ferretId, client: asked, createPlayer }),
+                  () => store.end(ferretId, 'This ferret could not be resumed. Try again.', undefined, undefined, true),
+                );
+              }}
+              type="button"
+            >
+              Resume
+            </button>
+          ) : null}
           {state.retry === true && client.call !== undefined ? (
             <button
               className="kt-btn kt-btn--sm"
@@ -430,6 +455,8 @@ function VoiceModeSession({
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let turnNumber = 0;
+    /** The turn whose refused send was already looked into (a snapshot repeats until the next turn starts). */
+    let refusalChecked = -1;
     let draftState: DraftState = NO_DRAFTS;
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
@@ -571,6 +598,17 @@ function VoiceModeSession({
             setOutcome(null);
           }
           if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
+          // The machine could not hand the words to the ferret: a stopped one is told, with Resume, not left "Listening.".
+          if (
+            snapshot.last?.code === 'send_refused' &&
+            snapshot.last.turn !== refusalChecked &&
+            client.call !== undefined
+          ) {
+            refusalChecked = snapshot.last.turn;
+            void ferretIsStopped({ call: client.call }, ferretId).then(stopped => {
+              if (stopped && !disposed) store.end(ferretId, STOPPED_SENTENCE, undefined, undefined, true);
+            });
+          }
         },
         // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
         onWords: words => showDrafts(draftOnWords(draftState, words)),
