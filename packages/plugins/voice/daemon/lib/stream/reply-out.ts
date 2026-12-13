@@ -83,6 +83,9 @@ const none = (id: number, failed?: string): Outgoing => ({
   ...(failed === undefined ? {} : { failed }),
 });
 
+/** How long after the last sound went down the reply still counts as playing: what the phone holds, plus its output delay. */
+const SOUND_TAIL_MS = 1_000;
+
 /** What the reply voice needs from the stream that owns it. */
 export interface ReplyOutHost {
   readonly reply: ReplySpeakerApi | undefined;
@@ -128,6 +131,8 @@ export class ReplyOut {
    */
   private nextId = 0;
   private readonly began = new Set<number>();
+  /** When the last sound went down (the stream clock), for {@link sounding}. */
+  private lastSoundAt = Number.NEGATIVE_INFINITY;
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
 
@@ -141,6 +146,20 @@ export class ReplyOut {
 
   get state(): ReplyState | undefined {
     return this.replyState;
+  }
+
+  /**
+   * Whether the person can be hearing a reply right now: a line waiting, being made or with sound still to send, or sound that went
+   * down in the last {@link SOUND_TAIL_MS} (the phone is still playing what it holds). A turn that OPENS while this is true was
+   * said over the reply; a "mm-hm" in it is a backchannel, not a message.
+   */
+  get sounding(): boolean {
+    return (
+      this.spokenQueue.length > 0 ||
+      this.outgoingSamples > 0 ||
+      this.making !== undefined ||
+      this.host.clock.nowMs() - this.lastSoundAt < SOUND_TAIL_MS
+    );
   }
 
   /** Lines the machine finished making, for the stream's end log. */
@@ -455,6 +474,7 @@ export class ReplyOut {
     | undefined {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
+    if (head.packets.length > head.at) this.lastSoundAt = this.host.clock.nowMs();
     const packets: Uint8Array[] = [];
     const room: Room = { bytes: 0, area: this.host.areaBytes() };
     const audio = this.takePart(head.id, packets, room);

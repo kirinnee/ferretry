@@ -1,49 +1,48 @@
 /**
- * SPEECH ALWAYS WINS (voice mode, round 8). When the person starts talking while the ferret is WORKING — running tools,
- * thinking, not only while it speaks — the ferret's turn is interrupted, so what they say next is heard as the next turn
- * and not queued behind work they no longer want. It is the same local detector as talking over the reply (`barge-in.ts`,
- * the same 300 ms of speech over a moving floor), fed the same microphone units, and it asks the same stop the actions
- * menu's "Interrupt turn" does (`conversation.interrupt-turn`: Claude Code is interrupted, Codex's turn is interrupted).
+ * SPEECH WINS OVER WORK (voice mode, round 8; words only since the noise plan, N1). When the person starts talking while the
+ * ferret is WORKING — running tools, thinking, not only while it speaks — the ferret's turn is interrupted, so what they say
+ * next is heard as the next turn and not queued behind work they no longer want. It asks the same stop the actions menu's
+ * "Interrupt turn" does (`conversation.interrupt-turn`: Claude Code is interrupted, Codex's turn is interrupted).
  *
- * THE SAME ECHO SAFETY. Under the phone's OWN voice the microphone can hear that voice, so nothing fires there until the echo
- * check has passed, and an echo check that FAILED turns this off for the stream: a room whose echo is as loud as speech would
- * otherwise stop the ferret by itself. The machine's voice is echo-cancelled in the browser and is not held to the check.
+ * WORDS ONLY, NEVER SOUND. Stopping work is expensive (the ferret redoes what it was stopped in), so a cough, a fan or typing
+ * must never do it: it takes the machine's own words for the open turn — at least {@link INTERRUPT_WORK_WORDS} that are not
+ * backchannel, or one stop word (`contract/backchannel.ts`). There is no energy path at all. Under the phone's own voice the
+ * machine is sent zeros, so there are no words and nothing fires until talking over it has released the microphone.
  *
- * ONCE PER WORKING TURN. A stop is asked for once however long the person goes on talking; the next turn of work arms it
- * again. Nothing here keeps or sends audio: it reads the units and says "now" once.
+ * ONLY WORDS OF A TURN THAT OPENED WHILE THE FERRET WORKED. The words of the turn that just SENT the work still arrive after the
+ * ferret began (the machine finishes streaming the final text after the send): they are the person's own message, not an
+ * interruption, so only turns from {@link SpeechWinsState.openTurn} at the moment work began are read.
+ *
+ * ONCE PER WORKING TURN. A stop is asked for once however long the person goes on talking; the next turn of work arms it again.
  */
-import { createBargeInDetector } from './barge-in.ts';
+import { interruptsWork } from '../../../contract/index.ts';
 
-export interface SpeechWinsState {
+interface SpeechWinsState {
   /** The ferret is working (a live turn in its `working` state) and the microphone is not muted. */
   readonly working: boolean;
-  /** The phone's own voice is speaking, so the microphone may hear it. */
-  readonly deviceVoice: boolean;
-  /** The stream's echo check. */
-  readonly echo: 'checking' | 'passed' | 'failed';
+  /** The first turn number that would count as opened now: the open turn while one is being heard, else the next one. */
+  readonly openTurn: number;
 }
 
 export interface SpeechWins {
-  /** One 40 ms unit of what the microphone hears. True at the unit that asked for the stop. */
-  push(samples: Int16Array, state: SpeechWinsState): boolean;
+  /** What is true now. Call it every unit and before each `words`: it is how the start of a working turn is seen. */
+  observe(state: SpeechWinsState): void;
+  /** The words so far of a turn (a whole revision). True when this is what asked for the stop. */
+  words(turn: number, text: string): boolean;
 }
 
 export function createSpeechWins(interrupt: () => void): SpeechWins {
-  const detector = createBargeInDetector();
+  let from: number | undefined;
   let asked = false;
   return {
-    push(samples, { working, deviceVoice, echo }) {
+    observe({ working, openTurn }) {
       if (!working) {
+        from = undefined;
         asked = false;
-        detector.push(samples, false);
-        return false;
-      }
-      const safe = echo !== 'failed' && (!deviceVoice || echo === 'passed');
-      if (!safe || asked) {
-        detector.push(samples, false);
-        return false;
-      }
-      if (!detector.push(samples, true)) return false;
+      } else if (from === undefined) from = openTurn;
+    },
+    words(turn, text) {
+      if (from === undefined || asked || turn < from || !interruptsWork(text)) return false;
       asked = true;
       interrupt();
       return true;

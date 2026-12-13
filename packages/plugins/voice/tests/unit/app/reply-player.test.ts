@@ -35,7 +35,7 @@ const flush = async (): Promise<void> => {
 function fakeContext() {
   const started: { at: number; seconds: number; level: number }[] = [];
   const stopped: number[] = [];
-  const state = { time: 10, state: 'suspended', resumes: 0, closes: 0, stopFails: false };
+  const state = { time: 10, state: 'suspended', resumes: 0, suspends: 0, closes: 0, stopFails: false };
   const context: PlayerContext = {
     get currentTime() {
       return state.time;
@@ -47,6 +47,10 @@ function fakeContext() {
     resume: async () => {
       state.resumes += 1;
       state.state = 'running';
+    },
+    suspend: async () => {
+      state.suspends += 1;
+      state.state = 'suspended';
     },
     close: async () => {
       state.closes += 1;
@@ -349,5 +353,70 @@ describe('the reply player', () => {
     const { player } = make(context);
     expect(() => player.play(sound(10), 10, 0)).not.toThrow();
     await flush();
+  });
+});
+
+describe('pausing the reply in place (noise plan N1)', () => {
+  const make = (context: PlayerContext) => createReplyPlayer(context, fakeDecoder().open);
+
+  test('pause freezes the audio clock, drops nothing, and resume carries on from the same place', async () => {
+    const { context, started, stopped, state } = fakeContext();
+    const player = make(context);
+    player.play(sound(3_200, 64), 3_200, 0);
+    await flush();
+    expect(state.resumes).toBe(1);
+    expect(player.paused?.()).toBe(false);
+    player.pause?.();
+    expect(player.paused?.()).toBe(true);
+    expect(state.suspends).toBe(1);
+    // Nothing was stopped or forgotten: what was scheduled is still there, and a second pause is one pause.
+    expect(stopped).toEqual([]);
+    player.pause?.();
+    expect(state.suspends).toBe(1);
+    expect(started).toHaveLength(1);
+    player.resume?.();
+    expect(player.paused?.()).toBe(false);
+    expect(state.resumes).toBe(2);
+    expect(stopped).toEqual([]);
+    // A resume with no pause is nothing.
+    player.resume?.();
+    expect(state.resumes).toBe(2);
+  });
+
+  test('sound that arrives while paused is scheduled but does NOT wake the context', async () => {
+    const { context, started, state } = fakeContext();
+    const player = make(context);
+    player.play(sound(3_200, 64), 3_200, 0);
+    await flush();
+    player.pause?.();
+    const resumes = state.resumes;
+    player.play(sound(3_200, 64), 3_200, 0);
+    await flush();
+    expect(started).toHaveLength(2);
+    expect(state.resumes).toBe(resumes);
+    expect(state.state).toBe('suspended');
+  });
+
+  test('a stop gives the pause back, so the next reply is heard', async () => {
+    const { context, state } = fakeContext();
+    const player = make(context);
+    player.play(sound(3_200, 64), 3_200, 0);
+    await flush();
+    player.pause?.();
+    const resumes = state.resumes;
+    player.stop();
+    expect(player.paused?.()).toBe(false);
+    expect(state.resumes).toBe(resumes + 1);
+  });
+
+  test('a context that cannot suspend leaves the player unpaused', async () => {
+    const { context, state } = fakeContext();
+    const bare: PlayerContext = { ...context, suspend: undefined };
+    const player = make(Object.assign(bare, { state: 'running' }));
+    player.play(sound(3_200, 64), 3_200, 0);
+    await flush();
+    player.pause?.();
+    expect(player.paused?.()).toBe(false);
+    expect(state.suspends).toBe(0);
   });
 });

@@ -91,8 +91,17 @@ export interface ReplyPlayer {
    * were heard (every line before it whole), or the newest line wholly heard, or `undefined` when nothing has played.
    */
   position(): SampleCut | undefined;
-  /** Silences everything queued at once. */
+  /** Silences everything queued at once. It also gives back a pause, so the next reply is heard. */
   stop(): void;
+  /**
+   * Freezes the sound where it is (the audio clock stops: what was scheduled holds its place and `position()` stays put) while the
+   * machine goes on sending; sound that arrives meanwhile waits. Nothing is dropped. A player that cannot pause leaves it out.
+   */
+  pause?(): void;
+  /** Carries on from exactly where `pause` froze it. */
+  resume?(): void;
+  /** True between a `pause` and its `resume` (or a `stop`). */
+  paused?(): boolean;
   /** How much sound is still waiting to be heard, in milliseconds. */
   remainingMs(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */

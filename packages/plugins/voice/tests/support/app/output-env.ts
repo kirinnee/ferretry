@@ -6,6 +6,7 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
     contexts: 0,
     elements: 0,
     resumes: 0,
+    suspends: 0,
     closes: 0,
     plays: 0,
     pauses: 0,
@@ -46,6 +47,9 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
         state: 'suspended',
         resume: async () => {
           log.resumes += 1;
+        },
+        suspend: async () => {
+          log.suspends += 1;
         },
         close: async () => {
           log.closes += 1;

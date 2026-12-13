@@ -78,6 +78,8 @@ interface Fake {
   installs: number;
   lines: string[];
   hushes: number;
+  suspends: number;
+  deliver?: (text: string) => void;
   cuts: ({ id: number; samples: number } | null)[];
   sent: string[];
   composed: { words: string; files: string[] }[];
@@ -380,6 +382,14 @@ describe('Voice mode inline: no overlay', () => {
           await tab.evaluate(() => {
             (window as unknown as { __loud: boolean }).__loud = true;
           });
+          // Sound only PAUSES the reply in place: the machine is told nothing and the reply is still being read.
+          await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.suspends >= 1);
+          expect((await fakeOf(tab)).hushes).toBe(0);
+          expect(await tab.evaluate(() => (window as unknown as { __reading: () => string }).__reading())).toBe(
+            'reading',
+          );
+          // The machine's words prove it was speech (two real words): now it is stopped and the machine is hushed.
+          await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake.deliver?.('please change that'));
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.hushes === 1);
           expect(await tab.evaluate(() => (window as unknown as { __reading: () => string }).__reading())).toBe(
             'stopped',

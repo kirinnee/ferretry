@@ -15,3 +15,4 @@ export * from './reply-elevenlabs.ts';
 export * from './stream.ts';
 export * from './voice-reader.ts';
 export * from './opus-core.ts';
+export * from './backchannel.ts';

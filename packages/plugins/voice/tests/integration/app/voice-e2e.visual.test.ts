@@ -149,6 +149,8 @@ interface PageRecord {
   readonly marks: Record<string, number>;
   readonly positions: readonly { at: number; id: number; samples: number }[];
   readonly stops: readonly number[];
+  readonly pauses: readonly number[];
+  readonly resumes: readonly number[];
 }
 
 let browser: Awaited<ReturnType<typeof sharedChromium>>;
@@ -417,6 +419,8 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
               marks: win.marks,
               positions: win.positions,
               stops: win.stops,
+              pauses: win.pauses,
+              resumes: win.resumes,
             }),
           ) as PageRecord;
         });
@@ -546,14 +550,24 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       const cut = (hushes[0]?.frame as HushFrame | undefined)?.cut as SampleCut | undefined;
       expect(cut?.id).toBe(long2Id);
       const samples = cut?.samples ?? Number.NaN;
-      // Where the person's ears were agrees with the wall clock: the player's own answer, taken when it was stopped.
+      // The reply went quiet a barge-in's length after the person started (300 ms of SOUND, not before, not long after) and was
+      // PAUSED in place: the machine was told nothing until the person's words proved it (the stop, below).
+      const pausedAt = afterCut.pauses.at(-1) ?? Number.NaN;
+      expect(afterCut.pauses).toHaveLength(1);
+      expect(afterCut.resumes).toHaveLength(0);
+      expect(pausedAt - loudAt).toBeGreaterThanOrEqual(250);
+      expect(pausedAt - loudAt).toBeLessThan(900);
+      // Where the person's ears were agrees with the wall clock at the PAUSE (the audio clock stood still from there): the
+      // player's own answer, taken when it was stopped.
       const position = afterCut.positions.at(-1);
       expect(position?.id).toBe(long2Id);
-      expect(Math.abs((samples / SAMPLE_RATE) * 1000 - ((position?.at ?? 0) - audibleAt))).toBeLessThan(120);
-      // The stop came a barge-in's length after the person started: 300 ms of speech, not before, not long after.
+      expect(Math.abs((samples / SAMPLE_RATE) * 1000 - (pausedAt - audibleAt))).toBeLessThan(120);
+      // The words stopped it: the machine's first interim words come after about 0.6 s of speech, so the stop follows the
+      // pause, and does not wait for the person to finish.
       const stoppedAt = afterCut.stops.at(-1) ?? Number.NaN;
-      expect(stoppedAt - loudAt).toBeGreaterThanOrEqual(250);
-      expect(stoppedAt - loudAt).toBeLessThan(900);
+      expect(stoppedAt).toBeGreaterThan(pausedAt);
+      expect(stoppedAt - loudAt).toBeGreaterThanOrEqual(500);
+      expect(stoppedAt - loudAt).toBeLessThan(2_500);
       // Mid-piece: after the whole first piece, before the end of the second.
       const pieces = splitForSpeech(LINES.long2);
       expect(pieces).toHaveLength(3);

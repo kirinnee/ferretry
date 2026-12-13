@@ -22,6 +22,7 @@ import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
+import { encodeSpeakFrame } from '../../../contract/index.ts';
 
 const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 
@@ -81,6 +82,8 @@ async function rig(
     streamId?: string;
     buffered?: number;
     codecs?: ReturnType<typeof fakeCodecs>;
+    /** The machine's reply voice, for a stream that asks for it. */
+    reply?: StreamParts['reply'];
   } = {},
 ): Promise<Rig> {
   const clock = fixedClock();
@@ -122,6 +125,7 @@ async function rig(
       detectSpeech: overrides.engine?.detectSpeech ?? (async samples => fakeSpans(samples)),
       openTurn: overrides.engine?.openTurn ?? turnsOver(decode),
     },
+    ...(overrides.reply === undefined ? {} : { reply: overrides.reply }),
     clock,
     downstream,
     streamId: overrides.streamId ?? 'abc123',
@@ -1758,5 +1762,70 @@ describe('V-2: the v2 wire, per link class', () => {
     await r.talk(1_200, { loud: true });
     await r.talk(2_000);
     expect(r.snapshots().some(snapshot => snapshot.words?.final === true)).toBe(true);
+  });
+});
+
+describe('a backchannel said over the reply is not a message (noise plan, N1)', () => {
+  /** The machine's voice: 0.1 s of sound per character, so a line's length is read off its text. */
+  const voice = (): NonNullable<StreamParts['reply']> => ({
+    view: async () => ({ state: 'ready' }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
+    warm: async () => undefined,
+    speak: async text => ({ samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 }),
+  });
+  const chatWithVoice = { ...chat, reply: 'machine' } as const;
+  const say = (r: Rig, text: string): void => r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text }));
+  /** The person talks for 2.5 s, then pauses until the turn ends. */
+  const talkThenPause = async (r: Rig): Promise<void> => {
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+  };
+  const decoding = (text: string) => ({
+    engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
+  });
+  const LONG =
+    'This is a long reply that the machine is still speaking while the person says something over it, so it plays on.';
+
+  test('"Mm-hm." over a playing reply is dropped as a backchannel, and the ferret is told nothing', async () => {
+    const r = await rig({ ...decoding('Mm-hm.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'backchannel' });
+  });
+
+  test('the very same "Mm-hm." once the reply is over is a real answer and is sent', async () => {
+    const r = await rig({ ...decoding('Mm-hm.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Done.');
+    // The line is 0.6 s of sound; everything it held has gone down and played out long before the person speaks.
+    await r.talk(4_000);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice) Mm-hm.');
+  });
+
+  test('real words over the reply are sent as always, and so is a lone "stop"', async () => {
+    for (const said of ['Actually change the name instead', 'Stop.']) {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, LONG);
+      await r.talk(1_000);
+      await talkThenPause(r);
+      expect(r.sent).toHaveLength(1);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    }
+  });
+
+  test('a stream with no machine voice never drops a "yeah": there is no reply of its to talk over', async () => {
+    const r = await rig(decoding('Yeah.'));
+    r.start(chat);
+    await r.talk(600);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
   });
 });

@@ -1,80 +1,81 @@
 import { describe, expect, test } from 'bun:test';
-import { UNIT_SAMPLES } from '../../../contract/index.ts';
-import { createSpeechWins, type SpeechWinsState } from '../../../app/lib/voice-mode/speech-wins.ts';
+import { createSpeechWins, type SpeechWins } from '../../../app/lib/voice-mode/speech-wins.ts';
 
 /**
- * SPEECH ALWAYS WINS (`speech-wins.ts`): the person talking while the ferret WORKS stops its turn, once, through the stop the
- * actions menu's "Interrupt turn" uses. A fake harness stands behind `interrupt`: it counts how many times it was asked.
+ * SPEECH WINS OVER WORK, ON WORDS ONLY (`speech-wins.ts`): the person's words, not any sound, stop the ferret's turn, once, through
+ * the stop the actions menu's "Interrupt turn" uses. A fake harness stands behind `interrupt`: it counts how many times it was asked.
  */
 
-const unit = (level: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(level * 32768));
-const SPEECH = unit(0.1);
-const ROOM = unit(0.002);
-
-const WORKING: SpeechWinsState = { working: true, deviceVoice: false, echo: 'passed' };
-
-/** A room for a second, then `ms` of speech, fed unit by unit; the harness's call count after. */
-function talk(state: SpeechWinsState, ms = 600): number {
+function rig(): { readonly wins: SpeechWins; readonly asked: () => number } {
   let calls = 0;
-  const wins = createSpeechWins(() => {
-    calls += 1;
-  });
-  for (let index = 0; index < 25; index += 1) wins.push(ROOM, state);
-  for (let index = 0; index < ms / 40; index += 1) wins.push(SPEECH, state);
-  return calls;
+  return {
+    wins: createSpeechWins(() => {
+      calls += 1;
+    }),
+    asked: () => calls,
+  };
 }
 
-describe('talking while the ferret is working', () => {
-  test('stops its turn, once however long the person goes on', () => {
-    expect(talk(WORKING, 600)).toBe(1);
-    expect(talk(WORKING, 4_000)).toBe(1);
+describe('words while the ferret is working', () => {
+  test('three real words interrupt it, once however long the person goes on', () => {
+    const { wins, asked } = rig();
+    wins.observe({ working: true, openTurn: 5 });
+    expect(wins.words(5, 'please change')).toBe(false);
+    expect(wins.words(5, 'please change the')).toBe(true);
+    expect(wins.words(5, 'please change the name of the file')).toBe(false);
+    expect(asked()).toBe(1);
   });
 
-  test('does nothing for less than 300 ms of speech (a cough, a click)', () => {
-    expect(talk(WORKING, 200)).toBe(0);
+  test('one stop word interrupts it', () => {
+    const { wins, asked } = rig();
+    wins.observe({ working: true, openTurn: 5 });
+    expect(wins.words(5, 'stop')).toBe(true);
+    expect(asked()).toBe(1);
   });
 
-  test('does nothing while the ferret is not working', () => {
-    expect(talk({ ...WORKING, working: false })).toBe(0);
+  test('two words do not (that stops the SPOKEN reply, never the work), and neither does backchannel', () => {
+    const { wins, asked } = rig();
+    wins.observe({ working: true, openTurn: 5 });
+    wins.words(5, 'change that');
+    wins.words(5, 'mm-hm yeah okay right');
+    wins.words(5, 'yeah');
+    expect(asked()).toBe(0);
   });
 
-  test('stops again for the next turn of work, not for the same one', () => {
-    let calls = 0;
-    const wins = createSpeechWins(() => {
-      calls += 1;
-    });
-    for (let index = 0; index < 25; index += 1) wins.push(ROOM, WORKING);
-    for (let index = 0; index < 30; index += 1) wins.push(SPEECH, WORKING);
-    expect(calls).toBe(1);
-    wins.push(ROOM, { ...WORKING, working: false });
-    for (let index = 0; index < 30; index += 1) wins.push(SPEECH, WORKING);
-    expect(calls).toBe(2);
+  test('nothing is asked while the ferret is not working', () => {
+    const { wins, asked } = rig();
+    wins.observe({ working: false, openTurn: 5 });
+    expect(wins.words(5, 'please change the name')).toBe(false);
+    expect(asked()).toBe(0);
+  });
+
+  test('sound alone has no way in at all: there is no unit path', () => {
+    const { wins } = rig();
+    expect('push' in wins).toBe(false);
   });
 });
 
-describe('the echo check keeps it safe', () => {
-  test('a failed echo check never auto-interrupts', () => {
-    expect(talk({ ...WORKING, echo: 'failed' })).toBe(0);
-    expect(talk({ ...WORKING, echo: 'failed', deviceVoice: true })).toBe(0);
+describe('only a turn that opened while the ferret worked counts', () => {
+  test('the final words of the message that SENT the work (an earlier turn) are not an interruption', () => {
+    const { wins, asked } = rig();
+    // Turn 4 was just sent; work begins and the next turn to open would be 5.
+    wins.observe({ working: true, openTurn: 5 });
+    expect(wins.words(4, 'please change the name of the file')).toBe(false);
+    expect(asked()).toBe(0);
+    expect(wins.words(5, 'actually do something else')).toBe(true);
+    expect(asked()).toBe(1);
   });
 
-  test('under the phone’s own voice nothing fires until the echo check has passed', () => {
-    expect(talk({ working: true, deviceVoice: true, echo: 'checking' })).toBe(0);
-    expect(talk({ working: true, deviceVoice: true, echo: 'passed' })).toBe(1);
-  });
-
-  test('the machine’s own voice (echo-cancelled) is not held to the check', () => {
-    expect(talk({ working: true, deviceVoice: false, echo: 'checking' })).toBe(1);
-  });
-
-  test('a check that fails midway stops it from then on', () => {
-    let calls = 0;
-    const wins = createSpeechWins(() => {
-      calls += 1;
-    });
-    for (let index = 0; index < 25; index += 1) wins.push(ROOM, WORKING);
-    for (let index = 0; index < 5; index += 1) wins.push(SPEECH, WORKING);
-    for (let index = 0; index < 30; index += 1) wins.push(SPEECH, { ...WORKING, echo: 'failed' });
-    expect(calls).toBe(0);
+  test('stops again for the next turn of work, not for the same one', () => {
+    const { wins, asked } = rig();
+    wins.observe({ working: true, openTurn: 5 });
+    wins.words(5, 'one two three');
+    wins.words(5, 'one two three four');
+    expect(asked()).toBe(1);
+    wins.observe({ working: false, openTurn: 6 });
+    wins.observe({ working: true, openTurn: 7 });
+    expect(wins.words(6, 'one two three')).toBe(false);
+    expect(wins.words(7, 'one two three')).toBe(true);
+    expect(asked()).toBe(2);
   });
 });

@@ -21,6 +21,7 @@ interface OutputAudioContext {
   /** The hardware, where sound goes when the element cannot play. */
   readonly destination: unknown;
   resume(): Promise<void>;
+  suspend?(): Promise<void>;
   close(): Promise<void>;
   createBuffer: PlayerContext['createBuffer'];
   createBufferSource: PlayerContext['createBufferSource'];
@@ -103,6 +104,7 @@ export function createVoiceOutput(
         return routed;
       },
       resume: () => real.resume(),
+      ...(real.suspend === undefined ? {} : { suspend: () => real.suspend?.() ?? Promise.resolve() }),
       // The page's one output outlives any one player or panel: nothing that is handed it can close it.
       close: async () => undefined,
       createBuffer: (channels, length, sampleRate) => real.createBuffer(channels, length, sampleRate),

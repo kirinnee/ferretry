@@ -14,6 +14,8 @@ export interface PlayerContext {
   readonly state: string;
   readonly destination: unknown;
   resume(): Promise<void>;
+  /** Freezes the audio clock (`AudioContext.suspend`); a context that cannot leaves it out and the player does not pause. */
+  suspend?(): Promise<void>;
   close(): Promise<void>;
   createBuffer(
     channels: number,
@@ -64,6 +66,8 @@ export function createReplyPlayer(
   /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
   let decoding: Promise<void> = Promise.resolve();
   let nextAt = 0;
+  /** The person's sound is paused: the context is suspended and nothing may wake it until `resume` or `stop`. */
+  let paused = false;
   /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
   let scheduledPieces = 0;
   const playing = new Set<{ stop(): void }>();
@@ -86,7 +90,7 @@ export function createReplyPlayer(
   const schedule = (samples: Float32Array, id: number): void => {
     if (samples.length === 0) return;
     prune(heardNow());
-    if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    if (!paused && context.state === 'suspended') void context.resume().catch(() => undefined);
     const buffer = context.createBuffer(1, samples.length, STREAM_SAMPLE_RATE);
     buffer.copyToChannel(samples, 0);
     const source = context.createBufferSource();
@@ -128,7 +132,22 @@ export function createReplyPlayer(
       const into = Math.min(head.samples, Math.max(0, Math.round((now - head.at) * STREAM_SAMPLE_RATE)));
       return { id: head.id, samples: (done?.id === head.id ? done.samples : 0) + into };
     },
+    pause() {
+      if (paused || context.suspend === undefined) return;
+      paused = true;
+      void context.suspend().catch(() => undefined);
+    },
+    resume() {
+      if (!paused) return;
+      paused = false;
+      void context.resume().catch(() => undefined);
+    },
+    paused: () => paused,
     stop() {
+      if (paused) {
+        paused = false;
+        void context.resume().catch(() => undefined);
+      }
       generation += 1;
       for (const source of playing) {
         try {
@@ -171,7 +190,8 @@ export function createVoiceModePlayer(openDecoder?: OpenDecoder): ReplyPlayer {
   return {
     ...inner,
     play(packets, soundSamples, id) {
-      wakeVoiceOutput();
+      // A paused output is asleep on purpose: new sound waits for the resume, it must not wake the page's output.
+      if (inner.paused?.() !== true) wakeVoiceOutput();
       inner.play(packets, soundSamples, id);
     },
   };

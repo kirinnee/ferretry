@@ -260,7 +260,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(told).toEqual(['unplayed']);
   });
 
-  test('talking over a live line stops the sound at 300 ms and hushes the machine', async () => {
+  test('talking over a live line pauses the sound at 300 ms, and its words stop it and hush the machine', async () => {
     const r = rig();
     await begin(r);
     await interact(
@@ -275,6 +275,16 @@ describe('V4: voice mode speaks while the ferret works', () => {
     await talk(r, SPEECH, needed - 1);
     expect(r.stops()).toBe(stopsBefore);
     await talk(r, SPEECH, 1);
+    expect(r.stops()).toBe(stopsBefore);
+    await interact(() =>
+      r.listeners().onFrame?.(
+        unit({
+          state: 'hearing',
+          turn: 1,
+          words: { turn: 1, rev: 0, offset: 0, total: 13, text: 'please change', final: false },
+        }),
+      ),
+    );
     expect(r.stops()).toBeGreaterThan(stopsBefore);
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
     expect(said(r).sentence).toContain('Stopped');

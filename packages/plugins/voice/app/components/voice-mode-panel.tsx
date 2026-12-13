@@ -37,13 +37,14 @@
  * queue rule; the microphone is local only for as long as one is being said (below).
  *
  * BARGE-IN. The microphone stays open while the MACHINE's voice speaks (echo cancellation is on in the browser's own
- * capture). Talking over it, for `BARGE_IN_MS` (300 ms), stops the sound at once and tells the machine to drop the rest; the
- * machine hears the same words and sends them after the pause as usual, so the person just carries on talking.
+ * capture). Sound over it, for `BARGE_IN_MS` (300 ms), only PAUSES it in place; the machine is told nothing. Its own words for
+ * the open turn then decide (`barge-confirm.ts`): two real words or a stop word stop the reply and tell it to drop the rest (it
+ * sends those words after the pause as usual); no words within 1.5 s give the reply back. A cough or a fan costs a moment only.
  *
  * THE MICROPHONE IS LOCAL ONLY WHILE THE DEVICE'S OWN VOICE READS (V3). A speech-synthesis voice is not part of the page's audio
  * graph, so nothing proves the browser can take it out of the microphone, and an open microphone under it would send the
  * reply back as the person's own words. So the page listens and the machine is sent ZERO samples (the stream's contract, not a
- * flag the machine is trusted to honour) until the page's own detector hears 300 ms of speech and fires: the voice is
+ * flag the machine is trusted to honour) until the page's own detector hears 500 ms of speech and fires: the voice is
  * cancelled in that unit, the last 600 ms kept on the device goes up in order, then live audio. A per-stream ECHO CHECK
  * (`createPhoneBargeIn`) listens to the first 2 s of the phone's voice first; if that would already have fired, talking over it
  * stays off for the stream and "Mute reply voice" stops the reading at once instead (and counts as a cut). The waveform keeps
@@ -72,7 +73,9 @@ import {
 import { beginVoiceMode } from './begin-talk.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
-import { createBargeInDetector, createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
+import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
+import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
+import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
@@ -108,7 +111,6 @@ import {
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
-import { createSpeechWins, type SpeechWinsState } from '../lib/voice-mode/speech-wins.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -127,13 +129,6 @@ const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
   hearing: () => 'Hearing you…',
   working: machine => `${machine} is turning that into words…`,
   muted: () => 'Muted. Nothing you say leaves this device.',
-};
-
-/** What the machine says about a turn that ended badly. A good turn needs no sentence: the chat shows the message. */
-const OUTCOME_SENTENCE: Record<string, string> = {
-  dropped: 'No words that time.',
-  failed: 'The machine could not turn that into words. Try again.',
-  cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
 
 export interface VoiceModeSlotProps {
@@ -371,7 +366,8 @@ function VoiceModeSession({
   const interruptTurn = useInterruptTurn();
   const interruptNow = useRef(interruptTurn);
   interruptNow.current = interruptTurn;
-  const workNow = useRef<SpeechWinsState>({ working: false, deviceVoice: false, echo: 'checking' });
+  const workNow = useRef({ working: false });
+  const bargeRef = useRef<BargeWiring | null>(null);
   /** Who is making the machine's voice heard: the reading of a whole reply, and the lines said while the ferret works. */
   const voices = useRef({ reading: false, lines: false });
 
@@ -454,16 +450,22 @@ function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
-    const detector = createBargeInDetector();
-    const speechWins = createSpeechWins(() => {
-      void interruptNow.current?.(ferretId);
-      // The turn is being stopped: whatever it still had to say is dropped with it.
+    const cutSpeech = (): void => {
       reader.stop('person');
       lines?.hush();
+      // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
       deviceLive.hush();
       store.cutLive(ferretId);
       setInterrupted(true);
+    };
+    const barge = createBargeWiring({
+      pause: () => player?.pause?.(),
+      resume: () => player?.resume?.(),
+      stop: cutSpeech,
+      // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
+      interruptWork: () => void interruptNow.current?.(ferretId),
     });
+    bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
     setEcho('checking');
     const phoneBarge = createPhoneBargeIn(result => {
@@ -562,6 +564,7 @@ function VoiceModeSession({
         },
         onSnapshot: (snapshot: StreamSnapshot) => {
           if (disposed) return;
+          barge.snapshot(snapshot);
           showDrafts(draftOnSnapshot(draftState, snapshot));
           setState(snapshot.state);
           turnOpen = turnInFlight(snapshot);
@@ -586,11 +589,14 @@ function VoiceModeSession({
             turnNumber = snapshot.turn;
             setOutcome(null);
           }
-          if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
+          if (snapshot.last !== undefined) setOutcome(outcomeSentence(snapshot.last));
           watchRefusal(snapshot.last);
         },
         // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
-        onWords: words => showDrafts(draftOnWords(draftState, words)),
+        onWords: words => {
+          showDrafts(draftOnWords(draftState, words));
+          barge.words(words);
+        },
         onEnded: ended => {
           if (disposed) return;
           handle.current = null;
@@ -665,15 +671,7 @@ function VoiceModeSession({
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
-          if (detector.push(samples, live.current.machineVoice)) {
-            reader.stop('person');
-            lines?.hush();
-            // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
-            deviceLive.hush();
-            store.cutLive(ferretId);
-            setInterrupted(true);
-          }
-          speechWins.push(heard, workNow.current);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
@@ -698,6 +696,7 @@ function VoiceModeSession({
     return () => {
       unlistenCut();
       cutPhone.current = null;
+      barge.release();
       disposed = true;
       clearTimeout(retryTimer);
       handle.current = null;
@@ -732,6 +731,7 @@ function VoiceModeSession({
   useEffect(() => {
     if (applied.current === muted) return;
     applied.current = muted;
+    if (muted) bargeRef.current?.release(); // a muted or paused microphone cannot time a pause out
     handle.current?.setMuted(muted);
   }, [muted]);
 
@@ -739,7 +739,7 @@ function VoiceModeSession({
   useEffect(() => stream?.setLocalOnly(deviceVoice), [stream, deviceVoice]);
 
   const working = turn?.live === true && turn.state === 'working' && !muted;
-  workNow.current = { working, deviceVoice, echo };
+  workNow.current = { working };
   const shown: StreamState = muted ? 'muted' : state;
   const speaking = reading || machineVoice || deviceLines;
   const status = reconnecting

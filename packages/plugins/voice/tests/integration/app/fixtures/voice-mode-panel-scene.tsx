@@ -60,6 +60,10 @@ const fake = {
   composed: [] as { words: string; files: string[] }[],
   /** How many sounds the page's player has scheduled on its own audio context so far (decoding is async and can be slow on a loaded runner). */
   sounds: 0,
+  /** How many times the page paused the reply in place (`AudioContext.suspend`): sound over the reply only pauses it. */
+  suspends: 0,
+  /** The machine's live words for a turn the person is saying over the reply: the test calls it, as the speech engine would. */
+  deliver: undefined as ((text: string) => void) | undefined,
   /** The audio context's own time when last read: it stays 0 in a browser with no running audio clock (a headless one with no output). */
   clock: 0,
   /** The asks to the machine to tell the ferret (`POST /v1/voice/entry`), kept apart from what the person said. */
@@ -87,6 +91,11 @@ AudioContext.prototype.createBufferSource = function createBufferSource(this: Au
   };
   Object.defineProperty(fake, 'clock', { configurable: true, enumerable: true, get: () => this.currentTime });
   return source;
+};
+const suspendContext = AudioContext.prototype.suspend;
+AudioContext.prototype.suspend = function suspend(this: AudioContext) {
+  fake.suspends += 1;
+  return suspendContext.call(this);
 };
 const flags = window as unknown as { __loud?: boolean; __read?: () => void; __reading?: () => string };
 
@@ -187,6 +196,7 @@ const client = {
     let tone: ReturnType<typeof setInterval> | undefined;
     /** This socket has said its start record (a reopened stream is a new socket). */
     let started = false;
+    fake.deliver = text => listeners.onFrame(snapshot({ state: 'hearing', turn: 2, words: words(text, false) }));
     return {
       send: (frame: string | Uint8Array) => {
         if (typeof frame !== 'string') return;
