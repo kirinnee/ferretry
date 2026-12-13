@@ -103,6 +103,8 @@ interface Entry {
   done: boolean;
   /** The ids the stream gave the line (one unless it was cut to fit a frame). */
   readonly ids: readonly number[];
+  /** Where each stream piece starts in the whole line: a piece's word positions are its own, so the mark adds this. */
+  readonly starts: ReadonlyMap<number, number>;
   readonly open: Set<number>;
   started: boolean;
 }
@@ -134,7 +136,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     if (at === undefined || entry === undefined || sounding === undefined) return;
     if (marked !== null && marked.entry === entry && marked.line === at.id && marked.word === sounding.word) return;
     marked = { entry, line: at.id, word: sounding.word };
-    deps.onMark?.({ text: entry.text, charEnd: sounding.charEnd });
+    deps.onMark?.({ text: entry.text, charEnd: (entry.starts.get(at.id) ?? 0) + sounding.charEnd });
   };
 
   const settle = (): void => {
@@ -199,6 +201,13 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       const lines = stream.speak(line.text);
       if (lines.length === 0) return false;
       const ids = lines.map(each => each.id);
+      // The pieces are the line cut at spaces and joined by one space again: each starts after the pieces before it and their space.
+      const starts = new Map<number, number>();
+      let start = 0;
+      for (const each of lines) {
+        starts.set(each.id, start);
+        start += each.text.length + 1;
+      }
       entries.push({
         id: line.id,
         text: line.text,
@@ -209,6 +218,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
         failed: false,
         done: false,
         ids,
+        starts,
         open: new Set(ids),
         started: false,
       });
