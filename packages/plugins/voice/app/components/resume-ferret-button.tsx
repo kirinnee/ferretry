@@ -1,0 +1,35 @@
+/**
+ * The Resume button of the "This ferret is stopped" notice: it resumes the ferret (Ferrets' own resume), then starts voice mode
+ * as if Talk had just been pressed. A refusal keeps the notice and says the ferret could not be resumed.
+ */
+import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
+import { resumeFerret } from '../lib/voice-mode/ferret-stopped.ts';
+import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-state.ts';
+import type { VoicePluginClient } from '../shell-voice.ts';
+import { beginVoiceMode } from './begin-talk.ts';
+
+export interface ResumeFerretButtonProps {
+  readonly ferretId: string;
+  readonly store: VoiceModeStore;
+  readonly client: Pick<VoicePluginClient, 'call' | 'socket'>;
+  readonly createPlayer: () => ReplyPlayer;
+}
+
+export function ResumeFerretButton({ ferretId, store, client, createPlayer }: ResumeFerretButtonProps) {
+  return (
+    <button
+      className="kt-btn kt-btn--sm"
+      data-variant="primary"
+      data-voice-mode-ferret-resume=""
+      onClick={() =>
+        void resumeFerret(client, ferretId).then(
+          () => beginVoiceMode({ store, ferretId, client, createPlayer }),
+          () => store.end(ferretId, 'This ferret could not be resumed. Try again.', undefined, undefined, true),
+        )
+      }
+      type="button"
+    >
+      Resume
+    </button>
+  );
+}

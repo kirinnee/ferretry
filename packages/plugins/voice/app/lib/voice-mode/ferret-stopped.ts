@@ -7,7 +7,9 @@
  * A ferret that cannot be read is NOT taken for a stopped one: voice mode goes on as it always did.
  */
 import { z } from 'zod';
+import type { TurnOutcome } from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
+import type { VoiceModeStore } from './voice-mode-state.ts';
 
 /** What the notice says. */
 export const STOPPED_SENTENCE = 'This ferret is stopped';
@@ -30,4 +32,24 @@ export async function ferretIsStopped(client: CallClient, ferretId: string): Pro
 /** Resumes a stopped ferret on the same conversation. Rejects when the machine refuses. */
 export async function resumeFerret(client: CallClient, ferretId: string): Promise<void> {
   await client.call('POST /v1/ferrets/:ferretId/resume', { params: { ferretId }, body: {} });
+}
+
+/**
+ * Looks into a turn the machine could not send (`send_refused`), once per turn however many snapshots repeat it: a stopped
+ * ferret ends voice mode with the stopped notice and its Resume button; a running one is left exactly as it was.
+ */
+export function createRefusalWatch(
+  client: Partial<CallClient>,
+  ferretId: string,
+  store: VoiceModeStore,
+  disposed: () => boolean,
+): (last: TurnOutcome | undefined) => void {
+  let looked = -1;
+  return last => {
+    if (last?.code !== 'send_refused' || last.turn === looked || client.call === undefined) return;
+    looked = last.turn;
+    void ferretIsStopped({ call: client.call }, ferretId).then(stopped => {
+      if (stopped && !disposed()) store.end(ferretId, STOPPED_SENTENCE, undefined, undefined, true);
+    });
+  };
 }
