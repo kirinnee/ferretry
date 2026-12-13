@@ -102,7 +102,9 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/phone-loop.ts';
+import { useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
+import { createSpeechWins, type SpeechWinsState } from '../lib/voice-mode/speech-wins.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -338,6 +340,7 @@ function VoiceModeSession({
     if (live.current.deviceVoice) cutPhone.current?.(false);
     reader.setSilent(true);
     store.live(ferretId)?.quiet();
+    store.cutLive(ferretId);
     return () => reader.setSilent(false);
   }, [reader, replyMuted, store, ferretId]);
   const isReading = (): boolean => reader.getState().status === 'reading';
@@ -360,6 +363,11 @@ function VoiceModeSession({
   const [echo, setEcho] = useState<'checking' | 'passed' | 'failed'>('checking');
   const live = useRef({ reading, machineVoice, deviceVoice });
   live.current = { reading, machineVoice, deviceVoice };
+  // Speech always wins: talking while the ferret WORKS stops its turn (`speech-wins.ts`). `working` is known further down.
+  const interruptTurn = useInterruptTurn();
+  const interruptNow = useRef(interruptTurn);
+  interruptNow.current = interruptTurn;
+  const workNow = useRef<SpeechWinsState>({ working: false, deviceVoice: false, echo: 'checking' });
   /** Who is making the machine's voice heard: the reading of a whole reply, and the lines said while the ferret works. */
   const voices = useRef({ reading: false, lines: false });
 
@@ -485,6 +493,15 @@ function VoiceModeSession({
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
     const detector = createBargeInDetector();
+    const speechWins = createSpeechWins(() => {
+      void interruptNow.current?.(ferretId);
+      // The turn is being stopped: whatever it still had to say is dropped with it.
+      reader.stop('person');
+      lines?.hush();
+      deviceLive.hush();
+      store.cutLive(ferretId);
+      setInterrupted(true);
+    });
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
     setEcho('checking');
     const phoneBarge = createPhoneBargeIn(result => {
@@ -637,8 +654,12 @@ function VoiceModeSession({
           if (detector.push(samples, live.current.machineVoice)) {
             reader.stop('person');
             lines?.hush();
+            // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
+            deviceLive.hush();
+            store.cutLive(ferretId);
             setInterrupted(true);
           }
+          speechWins.push(heard, workNow.current);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
@@ -648,10 +669,12 @@ function VoiceModeSession({
     // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
     // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
     cutPhone.current = talked => {
+      // The lines first: the speaker's own "stopped" must not reach them as "something else took the voice" (that is read again).
+      if (talked) deviceLive.hush();
       reader.stop('person');
+      store.cutLive(ferretId);
       // A tap on Mute reply voice quiets the lines itself (told as hushed, never read again): only talking over them hushes here.
       if (!talked) return;
-      deviceLive.hush();
       opened.release();
       setInterrupted(true);
     };
@@ -712,6 +735,7 @@ function VoiceModeSession({
   useEffect(() => stream?.setLocalOnly(deviceVoice), [stream, deviceVoice]);
 
   const working = turn?.live === true && turn.state === 'working' && !muted;
+  workNow.current = { working, deviceVoice, echo };
   const shown: StreamState = muted ? 'muted' : state;
   const speaking = reading || machineVoice || deviceLines;
   const status = waitingForTurn

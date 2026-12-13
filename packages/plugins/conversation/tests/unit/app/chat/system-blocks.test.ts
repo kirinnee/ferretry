@@ -611,3 +611,15 @@ describe('classifySystemText — never demote a human message', () => {
     should(info).be.null();
   });
 });
+
+describe('Voice mode’s entry message', () => {
+  test('is one quiet row (Voice mode on) with its rules kept behind the disclosure', () => {
+    const text = '(voice mode on) Speak a short reply first, before any tool or long work.';
+    should(classifySystemText(text)).deepEqual({ label: 'voice', summary: 'Voice mode on', raw: text });
+  });
+
+  test('is not a system row when it is somebody’s own sentence', () => {
+    should(classifySystemText('(voice mail) call me')).be.null();
+    should(classifySystemText('(voice) check the logs')).be.null();
+  });
+});

@@ -139,3 +139,24 @@ describe('TranscriptReadService.logSearch', () => {
     should(answer).containEql({ query: 'hello', truncated: false, file: 'f' });
   });
 });
+
+describe('TranscriptReadService.logSearch over voice markers', () => {
+  it('should search and quote a spoken turn as its words, never as the raw markers', async () => {
+    const reads = withSearch(async () => ({
+      kind: 'read',
+      events: [
+        event({ role: 'user', text: '(voice) check the logs now', byteOffset: 3 }),
+        event({ role: 'user', text: '(voice mode on) Speak a short reply first.', byteOffset: 5 }),
+      ],
+      truncated: false,
+      file: 'f',
+    }));
+    const spoken = await reads.logSearch('s1', { q: 'logs' });
+    should(spoken.matches.map(match => match.snippet)).deepEqual(['check the logs now']);
+    // The raw marker is no text of the chat any more: it is not found, and the entry is found by its chip's words.
+    const marker = await reads.logSearch('s1', { q: '(voice' });
+    should(marker.matches).have.length(0);
+    const entry = await reads.logSearch('s1', { q: 'voice mode on' });
+    should(entry.matches.map(match => match.snippet)).deepEqual(['Voice mode on']);
+  });
+});

@@ -376,9 +376,7 @@ describe('the panel on the phone’s own engine', () => {
     await p.cut({ heard: 'First sentence.', notHeard: 'Second one goes on.' });
     await say(p, 'wait stop');
     await until(() => p.calls.length === 1, 'the utterance to be sent');
-    expect(p.calls[0]?.message).toBe(
-      '[heard up to: "First sentence."; not heard: "Second one goes on."] (voice) wait stop',
-    );
+    expect(p.calls[0]?.message).toBe('[cut after: "First sentence."] (voice) wait stop');
     // The note is spent: the next message is plain.
     await say(p, 'and run the tests');
     await until(() => p.calls.length === 2, 'the second utterance');
@@ -395,7 +393,7 @@ describe('the panel on the phone’s own engine', () => {
     p.refusals.count = 1;
     await say(p, 'first try');
     await until(() => p.calls.length === 1, 'the refused utterance');
-    const note = '[heard up to: "One two"; not heard: "three four. Five six."]';
+    const note = '[cut after: "One two"]';
     expect(p.calls[0]?.message).toBe(`${note} (voice) first try`);
     await say(p, 'second try');
     await until(() => p.calls.length === 2, 'the next utterance');

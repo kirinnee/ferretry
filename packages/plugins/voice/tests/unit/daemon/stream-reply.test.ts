@@ -4,6 +4,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
   REPLY_AUDIO_SAMPLES,
+  UNIT_SAMPLES,
   SPEAK_QUEUE_MAX,
   STREAM_CLOSES,
   type StreamSnapshot,
@@ -15,6 +16,11 @@ import {
   downlinkUnitBytesOf,
 } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
+import type { PluginSocketListeners } from '@ferretry/kernel/manifest';
+import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
+import { silentMic } from '../../../app/lib/stream/mic-source.ts';
+import { createReplyPlayer, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
+import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 
 /** The unit every stream of the class sends, whatever it asked for. */
@@ -28,7 +34,7 @@ const settle = async (): Promise<void> => {
 };
 
 /** 0.1 s of sound per character, at level 0.5: the length of a made line is easy to read off its text. */
-const sound = (text: string): Float32Array => new Float32Array(text.length * 1_600).fill(0.5);
+const sound = (text: string, perChar = 1_600): Float32Array => new Float32Array(text.length * perChar).fill(0.5);
 
 interface Fake {
   state: 'ready' | 'not_installed';
@@ -42,6 +48,8 @@ interface Fake {
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
   failOn?: string;
+  /** Samples a character takes (default 1,600: a tenth of a second). */
+  samplesPerChar?: number;
   /** How much sound `speak` makes for a text, when a test needs a length the 0.1 s per character cannot give. */
   soundOf?: (text: string) => Float32Array;
 }
@@ -58,6 +66,8 @@ async function rig(
 ) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
+  /** When (clock ms) each frame was sent: the time the phone received it. */
+  const frameTimes: number[] = [];
   const closes: { code: number; reason: string }[] = [];
   const fake: Fake = {
     state: options.ready === false ? 'not_installed' : 'ready',
@@ -72,6 +82,7 @@ async function rig(
   const downstream: SocketDownstream = {
     send(frame) {
       frames.push(frame as Uint8Array);
+      frameTimes.push(clock.nowMs());
       return (frame as Uint8Array).byteLength;
     },
     close(code, reason) {
@@ -99,7 +110,7 @@ async function rig(
             fake.spoken.push(text);
             await fake.gate;
             if (fake.failOn !== undefined && text.includes(fake.failOn)) throw new Error('speak crashed');
-            return { samples: (fake.soundOf ?? sound)(text), speakMs: 100 };
+            return { samples: (fake.soundOf ?? ((t: string) => sound(t, fake.samplesPerChar)))(text), speakMs: 100 };
           },
         };
   let ended = 0;
@@ -140,11 +151,12 @@ async function rig(
   const units = (): { snapshot: StreamSnapshot; packets: readonly Uint8Array[]; samples: number }[] =>
     frames.map(frame => {
       const { snapshot, packets } = decodeDownlinkUnit('clean', frame);
-      return { snapshot, packets, samples: snapshot.audio?.samples ?? 0 };
+      return { snapshot, packets, samples: (snapshot.audio?.samples ?? 0) + (snapshot.audio?.next?.samples ?? 0) };
     });
   return {
     clock,
     frames,
+    frameTimes,
     closes,
     stream,
     fake,
@@ -279,17 +291,164 @@ describe('the voice stream: the reply voice', () => {
     expect(logged.filter(message => message === 'voice.stream.spoke')).toHaveLength(2);
   });
 
-  test('two lines are spoken one after the other, and a unit never carries the end of one and the start of the next', async () => {
+  test('two lines are spoken in order, and a line that ends part way through a unit hands the rest of it to the next line', async () => {
     const r = await rig();
     await r.run(400);
-    r.speak(0, 'Short one.');
+    // 9 characters = 0.9 s = 14,400 samples: four full units and a fifth of 1,600 samples (three frames), so two frames are free.
+    r.speak(0, 'Hi there.');
     r.speak(1, 'And another.');
     await r.run(3_000);
-    const ids = r.audio().map(unit => unit.snapshot.audio?.id);
-    expect(ids).toEqual([...Array(5).fill(0), ...Array(6).fill(1)].slice(0, ids.length));
-    expect(new Set(ids)).toEqual(new Set([0, 1]));
-    expect(ids.indexOf(1)).toBeGreaterThan(ids.lastIndexOf(0));
-    expect(r.audio().filter(unit => unit.snapshot.audio?.last === true)).toHaveLength(2);
+    const audio = r.audio();
+    const ends = audio.find(unit => unit.snapshot.audio?.last === true);
+    expect(ends?.snapshot.audio).toMatchObject({ id: 0, samples: 1_600, last: true });
+    expect(ends?.snapshot.audio?.next).toMatchObject({ id: 1, last: false });
+    expect(ends?.packets).toHaveLength(5);
+    // Every unit but the last is a whole 200 ms of sound: nothing of the downlink's pace is lost at a line boundary.
+    for (const unit of audio.slice(0, -1)) expect(unit.packets).toHaveLength(5);
+    expect(
+      audio.filter(unit => unit.snapshot.audio?.last === true || unit.snapshot.audio?.next?.last === true),
+    ).toHaveLength(2);
+    expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe((9 + 12) * 1_600);
+  });
+
+  test('two lines of one reply reach the ear back to back: the pause between them is under 150 ms', async () => {
+    // A character is 640 samples, so each line of six is a unit and a frame: it ends 40 ms into a unit, and a unit left part empty would cost the
+    // downlink's pace 160 ms at every boundary.
+    const r = await rig({ fake: { samplesPerChar: UNIT_SAMPLES } });
+    await r.run(400);
+    for (let id = 0; id < 8; id += 1) r.speak(id, 'Hi all');
+    await r.run(4_000);
+    // The phone: the real client and the real player over every frame the stream sent, each on the clock it was sent at.
+    const clock = { now: 0 };
+    const started: { at: number; seconds: number }[] = [];
+    const context: PlayerContext = {
+      get currentTime() {
+        return clock.now;
+      },
+      state: 'running',
+      destination: {},
+      resume: async () => undefined,
+      close: async () => undefined,
+      createBuffer: (_channels, length, rate) =>
+        ({ duration: length / rate, copyToChannel: () => undefined }) as unknown as ReturnType<
+          PlayerContext['createBuffer']
+        >,
+      createBufferSource: () => {
+        const source = {
+          buffer: undefined as unknown,
+          connect: () => undefined,
+          onended: null as (() => void) | null,
+          start: (at: number) => void started.push({ at, seconds: (source.buffer as { duration: number }).duration }),
+          stop: () => undefined,
+        };
+        return source;
+      },
+    };
+    const decoder: PacketDecoder = {
+      engine: 'wasm',
+      decode: async () => new Float32Array(UNIT_SAMPLES),
+      close: () => undefined,
+    };
+    const player = createReplyPlayer(context, async () => decoder);
+    let listeners!: PluginSocketListeners;
+    openVoiceStream(
+      {
+        socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+          listeners = given;
+          return { send: () => undefined, close: () => undefined };
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      silentMic(),
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      { player },
+    );
+    for (const [index, frame] of r.frames.entries()) {
+      clock.now = (r.frameTimes[index] ?? 0) / 1_000;
+      listeners.onFrame?.(frame);
+      await settle();
+    }
+    expect(started.length).toBeGreaterThan(10);
+    const gaps = started
+      .slice(1)
+      .map((piece, index) => piece.at - ((started[index]?.at ?? 0) + (started[index]?.seconds ?? 0)));
+    expect(Math.max(...gaps)).toBeLessThan(0.15);
+  });
+
+  test('a cut stops the line in progress at once, and sound the machine still had in flight is never played (round 10)', async () => {
+    const r = await rig({ fake: { samplesPerChar: UNIT_SAMPLES } });
+    await r.run(400);
+    for (let id = 0; id < 4; id += 1) r.speak(id, 'Hi all');
+    await r.run(4_000);
+    const clock = { now: 0 };
+    const started: { at: number; seconds: number }[] = [];
+    /** How many of the sources that were started have been stopped, and when (the phone's clock). */
+    const stops: number[] = [];
+    const context: PlayerContext = {
+      get currentTime() {
+        return clock.now;
+      },
+      state: 'running',
+      destination: {},
+      resume: async () => undefined,
+      close: async () => undefined,
+      createBuffer: (_channels, length, rate) =>
+        ({ duration: length / rate, copyToChannel: () => undefined }) as unknown as ReturnType<
+          PlayerContext['createBuffer']
+        >,
+      createBufferSource: () => {
+        const source = {
+          buffer: undefined as unknown,
+          connect: () => undefined,
+          onended: null as (() => void) | null,
+          start: (at: number) => void started.push({ at, seconds: (source.buffer as { duration: number }).duration }),
+          stop: () => void stops.push(clock.now),
+        };
+        return source;
+      },
+    };
+    const decoder: PacketDecoder = {
+      engine: 'wasm',
+      decode: async () => new Float32Array(UNIT_SAMPLES),
+      close: () => undefined,
+    };
+    const player = createReplyPlayer(context, async () => decoder);
+    let listeners!: PluginSocketListeners;
+    const handle = openVoiceStream(
+      {
+        socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+          listeners = given;
+          return { send: () => undefined, close: () => undefined };
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      silentMic(),
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      { player },
+    );
+    // The person cuts in a second into the reply: the line in progress and everything scheduled behind it stops in that call.
+    const firstAt = r.frameTimes[r.frames.findIndex((_, index) => r.units()[index]?.snapshot.audio !== undefined)] ?? 0;
+    const cutAt = firstAt + 1_000;
+    let cutStartedCount = -1;
+    let cutClock = 0;
+    for (const [index, frame] of r.frames.entries()) {
+      const at = r.frameTimes[index] ?? 0;
+      if (cutStartedCount < 0 && at >= cutAt) {
+        clock.now = at / 1_000;
+        cutClock = clock.now;
+        handle.interrupt();
+        cutStartedCount = started.length;
+      }
+      clock.now = at / 1_000;
+      listeners.onFrame?.(frame);
+      await settle();
+    }
+    expect(cutStartedCount).toBeGreaterThan(1);
+    // Every source the player had started was stopped, within 150 ms of the cut (the same call, in fact).
+    expect(stops.length).toBeGreaterThanOrEqual(cutStartedCount);
+    expect(stops.every(at => at - cutClock < 0.15)).toBe(true);
+    // The machine kept sending (its hush frame had not arrived): none of that sound, made before the cut, is played.
+    expect(started.length).toBe(cutStartedCount);
   });
 
   test('the first sentence reaches the wire while the second sentence is still being made', async () => {
@@ -725,6 +884,24 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
 });
 
 describe('the voice stream: word timings in the line caption', () => {
+  test('a line that ends part way through a unit hands the rest to the next line, and that line’s caption rides the unit that holds its first sound: one caption per unit, none lost', async () => {
+    const r = await rig();
+    await r.run(400);
+    // 9 characters = 14,400 samples: the last unit of line 0 has room, so line 1's first sound rides it as `next`.
+    r.speak(0, 'Hi there.');
+    r.speak(1, 'And another.');
+    await r.run(3_000);
+    const units = r.units();
+    const ends = units.find(unit => unit.snapshot.audio?.last === true);
+    expect(ends?.snapshot.audio?.next).toMatchObject({ id: 1 });
+    // Line 0's caption rode its own first unit, so line 1's rides the unit that joined its first sound to line 0's end.
+    expect(ends?.snapshot.line?.id).toBe(1);
+    const captions = units.flatMap(unit => (unit.snapshot.line === undefined ? [] : [unit.snapshot.line]));
+    expect(captions.map(caption => caption.id)).toEqual([0, 1]);
+    for (const unit of units)
+      expect([unit.snapshot.line].filter(line => line !== undefined).length).toBeLessThanOrEqual(1);
+  });
+
   test('the first unit of a line carries its caption with the start of each word, in milliseconds from the first sound of the line', async () => {
     const r = await rig();
     await r.run(400);
