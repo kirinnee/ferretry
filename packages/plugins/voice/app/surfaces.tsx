@@ -18,14 +18,10 @@ import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerAck } from './lib/voice-mode/ack-listener.tsx';
 import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
-import { DictationControl } from './components/dictation-control.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
-import { DictationDebugSettings } from './features/settings/dictation-debug-settings.tsx';
-import { DictationSettings } from './features/settings/dictation-settings.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
 import { SpeedupKeysSettings } from './features/settings/speedup-keys-settings.tsx';
 import { VoiceCleanupSettings } from './features/settings/voice-cleanup-settings.tsx';
-import { TranscriptionLogSettings } from './features/settings/transcription-log-settings.tsx';
 import {
   MachineVoiceStepContainer,
   SpeedupsStepContainer,
@@ -35,13 +31,12 @@ import { SpeedupsSurface } from './features/speedups/speedups-surface.tsx';
 import { useAutoRead } from './hooks/use-auto-read.ts';
 import { useLiveVoiceLines } from './hooks/use-live-voice-lines.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from './hooks/use-live-voice-settings.ts';
-import { useSttSettings } from './hooks/use-stt-settings.ts';
 import { needsInputOf } from './lib/voice-chat/reply-picker.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
-import { createVoiceStore, StoreProvider, useSttSettingsStore, type VoiceStore } from './lib/voice-store.tsx';
-import { useComposerDraft } from '@ferretry/app';
-import { daemonConnection, SettingGroup, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
+import { createVoiceStore, StoreProvider, type VoiceStore } from './lib/voice-store.tsx';
+import { DictationPanelBody, DictationSettingsBody } from './surfaces-dictation.tsx';
+import { daemonConnection, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
 
 /** The daemon every call goes to is the one the shell's client is for; the connection only carries an identity. */
 const THIS_DAEMON = daemonConnection({
@@ -110,44 +105,16 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
   }
 
-  /** Settings › Audio › Dictation: the microphone and engine, what it learns, the log it keeps. */
-  function DictationSettingsBody({ part }: { readonly part: 'input' | 'reply' }) {
-    const stt = useSttSettingsStore();
-    if (stt === null) return null;
-    return <DictationSettingsSections store={stt} part={part} />;
-  }
-
-  function DictationSettingsSections({
-    store: sttStore,
-    part,
-  }: {
-    readonly store: NonNullable<ReturnType<typeof useSttSettingsStore>>;
-    readonly part: 'input' | 'reply';
-  }) {
-    const dictation = useSttSettings(sttStore);
-    return (
-      <div className="fy-vs">
-        <DictationSettings {...dictation} daemon={THIS_DAEMON} part={part} />
-        {part === 'reply' ? null : (
-          <SettingGroup label="Privacy and debugging">
-            <TranscriptionLogSettings />
-            <DictationDebugSettings />
-          </SettingGroup>
-        )}
-      </div>
-    );
-  }
-
   const VoiceTab = () => (
     <Boundary>
-      <DictationSettingsBody part="input" />
+      <DictationSettingsBody part="input" daemon={THIS_DAEMON} />
     </Boundary>
   );
 
   /** Settings › Audio › Read aloud: whether and how replies are spoken. */
   const VoiceReplyTab = () => (
     <Boundary>
-      <DictationSettingsBody part="reply" />
+      <DictationSettingsBody part="reply" daemon={THIS_DAEMON} />
     </Boundary>
   );
 
@@ -183,38 +150,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     </Boundary>
   );
 
-  function DictationPanelBody({ subject }: { readonly subject?: string }) {
-    const stt = useSttSettingsStore();
-    const binding = useComposerDraft();
-    if (stt === null || binding === null) return null;
-    return <DictationPanelControl store={stt} binding={binding} subject={subject} />;
-  }
-
-  function DictationPanelControl({
-    store: sttStore,
-    binding,
-    subject,
-  }: {
-    readonly store: NonNullable<ReturnType<typeof useSttSettingsStore>>;
-    readonly binding: NonNullable<ReturnType<typeof useComposerDraft>>;
-    readonly subject?: string | undefined;
-  }) {
-    const { settings } = useSttSettings(sttStore);
-    const sessionId = subject ?? binding.ferretId;
-    return (
-      <DictationControl
-        daemon={THIS_DAEMON}
-        {...(sessionId === undefined ? {} : { sessionId })}
-        {...(binding.readConversation === undefined ? {} : { readConversation: binding.readConversation })}
-        draft={binding.draft}
-        {...(binding.selectionRef === undefined ? {} : { selectionRef: binding.selectionRef })}
-        {...(binding.composerRef === undefined ? {} : { composerRef: binding.composerRef })}
-        onDraftChange={binding.onDraftChange}
-        settings={settings}
-      />
-    );
-  }
-
   // First run's two client steps and the machine's own voice step (Onboarding's steps screen hands each its host as `props.step`).
   // The client Voice step is this device's dictation alone: the machine's speech and reply voice are the machine step's.
   const VoiceStepPanel = (props: PanelProps) => (
@@ -236,7 +171,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** While voice mode is on with this ferret the dictation mic is not drawn: the whole composer is voice's (the Talk controls say what is left). */
   function DictationGate(props: { readonly subject?: string }) {
     const voiceModeOn = useVoiceMode(voiceMode, props.subject ?? '').active;
-    return voiceModeOn ? null : <DictationPanelBody {...props} />;
+    return voiceModeOn ? null : <DictationPanelBody {...props} daemon={THIS_DAEMON} />;
   }
 
   const DictationPanel = (props: { readonly subject?: string }) => (
