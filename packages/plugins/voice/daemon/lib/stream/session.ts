@@ -22,6 +22,7 @@ import {
   uplinkUnitBytesOf,
   WORDS_MAX_CHARS,
   isBackchannel,
+  isStopWordOnly,
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
@@ -513,6 +514,10 @@ export class VoiceStream implements SocketHandler {
     // words said once the reply is over ("yes" to a question) are sent as always.
     if (this.overReply && this.start?.purpose === 'chat' && isBackchannel(text))
       return this.settle({ turn, outcome: 'dropped', code: 'backchannel' });
+    // A bare "Stop." said over the reply is the cut itself (the page stopped the reply on it): sending it too would make the
+    // ferret answer a "stop". "Stop, use the other file" has more in it and is sent; so is a stop word said with nothing playing.
+    if (this.overReply && this.start?.purpose === 'chat' && isStopWordOnly(text))
+      return this.settle({ turn, outcome: 'dropped', code: 'stop_word' });
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);

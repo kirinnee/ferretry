@@ -93,6 +93,21 @@ export function hasStopWord(text: string): boolean {
   return words.some((word, at) => STOP_WORDS.has(word) || startsPhrase(words, at, STOP_PHRASES));
 }
 
+/**
+ * True when the words are NOTHING BUT stop words (`Stop.`, `wait`, `hold on`, `stop stop`). Said over the reply, such a turn is
+ * the cut itself: the page has already stopped the reply on it, so it is not also a message. "Stop, use the other file" has
+ * more in it, so it is not this.
+ */
+export function isStopWordOnly(text: string): boolean {
+  const words = wordsOf(text);
+  if (words.length === 0) return false;
+  for (let at = 0; at < words.length; at += 1) {
+    if (startsPhrase(words, at, STOP_PHRASES)) at += 1;
+    else if (!STOP_WORDS.has(words[at] ?? '')) return false;
+  }
+  return true;
+}
+
 /** Real words that stop the SPOKEN reply. */
 export const STOP_SPEECH_WORDS = 2;
 /** Real words that interrupt the ferret's WORK: the stricter bar, because the ferret redoes what it was stopped in. */
