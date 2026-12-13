@@ -201,6 +201,59 @@ describe('onboarding daemon half', () => {
     expect((await onboardingConformance(() => host.provided(OnboardingPort))).ok).toBe(true);
   });
 
+  describe('the host tools card over the kernel ports the daemon hands the plugin', () => {
+    const rowsOf = async (options: {
+      readonly platform?: string;
+      readonly spawn?: Parameters<typeof testHost>[0]['spawn'];
+      readonly operatorVariables?: Record<string, string>;
+    }) => {
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: {
+          platform: options.platform ?? 'darwin',
+          io: async () => '',
+          stat: async () => '',
+        },
+        ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+        ...(options.operatorVariables === undefined ? {} : { operatorVariables: options.operatorVariables }),
+      });
+      const view = HostToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/host-tools')).json());
+      return new Map(view.tools.map(row => [row.id, row]));
+    };
+
+    test('a Mac asks `xcode-select -p` for git: exit 0 is present, another exit is missing, a spawn that cannot run is unknown', async () => {
+      const ran: string[] = [];
+      const answering = (exitCode: number) => async (program: string, args: readonly string[]) => {
+        ran.push(`${program} ${args.join(' ')}`);
+        return { exitCode, signal: null, stdout: '', stderr: '' };
+      };
+      const installed = await rowsOf({ spawn: answering(0) });
+      const absent = await rowsOf({ spawn: answering(2) });
+      const unrunnable = await rowsOf({
+        spawn: async () => {
+          throw new Error('xcode-select could not be started');
+        },
+      });
+      expect([installed, absent, unrunnable].map(rows => rows.get('git')?.state)).toEqual([
+        'present',
+        'missing',
+        'unknown',
+      ]);
+      expect(ran).toEqual(['xcode-select -p', 'xcode-select -p']);
+    });
+
+    test('cloudflared is the tunnel’s own answer: the operator’s FY_CLOUDFLARED path, or an override that cannot run', async () => {
+      const unusable = await rowsOf({
+        platform: 'linux',
+        operatorVariables: { FY_CLOUDFLARED: '/nowhere/cloudflared' },
+      });
+      expect(unusable.get('cloudflared')?.state).toBe('missing');
+      expect(unusable.get('cloudflared')?.fix).toBe('Point FY_CLOUDFLARED at the cloudflared program, or unset it.');
+      expect(unusable.get('cloudflared')?.found).toBeUndefined();
+    });
+  });
+
   test.todo('an answered step shows on the next read, and every step answered completes the run (kernel-testing GAP)');
   test.todo('reset forgets every answer and announces each step it cleared (kernel-testing GAP)');
   test.todo('progress survives a daemon restart (kernel-testing GAP)');
