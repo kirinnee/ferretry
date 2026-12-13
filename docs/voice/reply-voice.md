@@ -275,6 +275,19 @@ spoken line is.
 
 - **Drawn:** the chat shows each line as a **speaker line** (a speaker mark, an accent tint with a soft outline, italic words) and never the tag
   (`app/hypermedia/voice-line.tsx`). A line is plain text, never Markdown or HTML.
+- **At the bottom, and read as it is said:** all of a message's spoken lines are drawn BELOW its prose, in the order they were said
+  (`voice-pieces.tsx`; owner decision 2026-12-12). While the voice reads one, the words not said yet are drawn at 70% strength and the
+  words said at full strength, so a reader sees where the voice is (`voice-line.tsx`). The text is never rewritten: the said words are a
+  CSS Custom Highlight over the same text node (`read-highlight.ts`; Chrome 105+, Safari 17.2+; where the browser has none the line stays
+  plain). It is colour only, so reduced motion changes nothing. The reading controller feeds one store (`app/lib/voice-chat/reading-mark.ts`)
+  from the voice's own word position (`SpeakerPort.onWord`): the phone voice from the engine's `onboundary`, else an estimate of 15
+  characters a second at the reading speed from `onstart` (`word-clock.ts`); the machine's voice from the word timings of its pieces
+  (`machine-speaker.ts`, polled every 100 ms). **Mid-turn lines are marked too:** the machine's live queue reads the same timings
+  (`live-lines.ts`, via `line-timings.ts`) and this phone's own voice reports through `onWord` (`device-live-lines.ts`); each publishes to
+  that one store, and clears it when its line ends or is hushed. Voice provides it to Conversation as the read-only `conversation.reading-mark` app hook and
+  only the sentence being read and how far the voice is cross. A line finds the sentence in its own words (`reading-range.ts`); a sentence
+  worded differently on screen (numbers written out, say) leaves the line plain rather than marked wrong. **Declared gap:** two lines
+  holding the same sentence are both marked.
 - **Said:** when a reply holds at least one **closed** line, Read aloud and Auto-read say **only those lines** (same sentence splitting,
   same one-minute cap) and none of the written work around them. A reply with no closed line is read exactly as before.
 - **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); an

@@ -320,7 +320,7 @@ release-daemon)
   # The installer intentionally derives install names from verified archive contents. Requiring two
   # executable files stops a CLI-only archive from being reported as a complete normal install.
   rg -qF 'for artifact in "${contents}"/*; do' scripts/release/install.sh
-  rg -qF '[ "${#installed[@]}" -ge 2 ]' scripts/release/install.sh
+  rg -qF '[ "${installed_count}" -lt 2 ]' scripts/release/install.sh
   ;;
 release-helpers)
   # The daemon's browser worker ships beside it on every channel (round 2 of the Browsers port: no build

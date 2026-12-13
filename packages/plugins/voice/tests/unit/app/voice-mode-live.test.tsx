@@ -17,7 +17,8 @@ import type { MicSource, MicUnit, ReplyPlayer } from '../../../app/lib/stream/vo
 import { BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
-import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
+import type { SpeakerPort, SpokenWord } from '../../../app/lib/voice-chat/ports.ts';
+import { readingMark } from '../../../app/lib/voice-chat/reading-mark.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
 
@@ -99,6 +100,10 @@ function rig() {
   /** This phone's own voice for the live lines (V1): what it was handed, and what stopped it. */
   const said: string[] = [];
   const phone = { stops: 0, supported: true };
+  /** Who is told where this phone's own voice has got to in the line it says. */
+  const wordListeners = new Set<(word: SpokenWord) => void>();
+  /** Every mark the page was told, in order (`null`: nothing marked any more). */
+  const marks: ({ readonly text: string; readonly charEnd: number } | null)[] = [];
   const liveVoice: SpeakerPort = {
     get supported() {
       return phone.supported;
@@ -109,8 +114,17 @@ function rig() {
     stop: () => {
       phone.stops += 1;
     },
+    onWord: listener => {
+      wordListeners.add(listener);
+      return () => void wordListeners.delete(listener);
+    },
   };
   return {
+    marks,
+    wordListeners: () => wordListeners.size,
+    phoneSays: (word: SpokenWord) => {
+      for (const listener of [...wordListeners]) listener(word);
+    },
     cut: (cut: TextCut) => {
       for (const listener of [...cutListeners]) listener(cut);
     },
@@ -127,7 +141,11 @@ function rig() {
     client,
     mic,
     fakePlayer,
-    controller: createReadAloud({ speaker: device, language: () => 'en-US' }),
+    controller: createReadAloud({
+      speaker: device,
+      language: () => 'en-US',
+      onMark: mark => void marks.push(mark),
+    }),
     store: createVoiceModeStore(),
     listeners: () => listeners,
     pcm: (pcm: Int16Array) => onUnit?.(unitOf(pcm, micMuted)),
@@ -440,6 +458,108 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(r.store.live('ferret-1')).toBeDefined();
     await interact(() => r.store.end('ferret-1'));
     expect(r.store.live('ferret-1')).toBeUndefined();
+  });
+});
+
+/**
+ * A timed frame: `samples` of sound of line 0, and, on the first, the line's one piece with where each of its three words starts
+ * (0, 30 and 50 ms). The fake player reports half of what was played: after one 640-sample frame it is 20 ms in, after two 40 ms,
+ * after three 60 ms, which is word one, two and three.
+ */
+const timedFrame = (samples: number, text: string | null): Uint8Array =>
+  unit({
+    audio: { id: 0, samples, last: false },
+    ...(text === null ? {} : { line: { id: 0, offset: 0, total: text.length, text, wordsMs: [0, 30, 50] } }),
+  });
+/** A mark is read off the player on a tick of 100 ms. */
+const TEXT = 'Fix the build';
+const tick = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 160)));
+
+describe('S5: the words said are marked on the page, whichever voice says them', () => {
+  test('a live line in the machine voice marks each word, in order, from the S4 timings, and clears when it ends', async () => {
+    const r = rig();
+    const heard: ({ readonly text: string; readonly charEnd: number } | null)[] = [];
+    const stop = readingMark.subscribe(() => heard.push(readingMark.current()));
+    try {
+      await begin(r);
+      await interact(
+        () => void r.store.live('ferret-1')?.say({ id: 'Fix', text: 'Fix the build', kind: 'first' }, () => undefined),
+      );
+      await interact(() => r.listeners().onFrame?.(timedFrame(640, TEXT)));
+      await tick();
+      await interact(() => r.listeners().onFrame?.(timedFrame(640, null)));
+      await tick();
+      await interact(() => r.listeners().onFrame?.(timedFrame(640, null)));
+      await tick();
+      expect(r.played).toHaveLength(3);
+      expect(heard).toEqual([
+        { text: 'Fix the build', charEnd: 3 },
+        { text: 'Fix the build', charEnd: 7 },
+        { text: 'Fix the build', charEnd: 13 },
+      ]);
+      // Hushing it (the person talks over it) clears the mark.
+      await interact(() => r.store.live('ferret-1')?.quiet());
+      expect(heard.at(-1)).toBeNull();
+    } finally {
+      stop();
+      readingMark.set(null);
+    }
+  });
+
+  test('the end-of-turn reading in the machine voice marks each word, in order, from the S4 timings', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.controller.read('k', '<voice>Fix the build.</voice>'));
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Fix the build.' }]);
+    await interact(() => r.listeners().onFrame?.(timedFrame(640, 'Fix the build.')));
+    await tick();
+    await interact(() => r.listeners().onFrame?.(timedFrame(640, null)));
+    await tick();
+    await interact(() => r.listeners().onFrame?.(timedFrame(640, null)));
+    await tick();
+    expect(r.marks).toEqual([
+      { text: 'Fix the build.', charEnd: 3 },
+      { text: 'Fix the build.', charEnd: 7 },
+      { text: 'Fix the build.', charEnd: 14 },
+    ]);
+  });
+
+  test("a live line in this phone's own voice marks the words that voice says, and only while it says that line", async () => {
+    const r = rig();
+    const settings = new LiveVoiceSettingsStore(null);
+    settings.update({ replyOnPhone: true });
+    const heard: ({ readonly text: string; readonly charEnd: number } | null)[] = [];
+    const stop = readingMark.subscribe(() => heard.push(readingMark.current()));
+    try {
+      mounted = await mount(<LiveVoiceSettingsProvider store={settings}>{tree(r)}</LiveVoiceSettingsProvider>);
+      await interact(() => r.store.start('ferret-1', 'desk'));
+      await interact(() => r.listeners().onOpen?.());
+      await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+      // Before a line is handed to the voice nobody listens to its words.
+      expect(r.wordListeners()).toBe(0);
+      await interact(
+        () => void r.store.live('ferret-1')?.say({ id: 'Fix', text: 'Fix the build', kind: 'first' }, () => undefined),
+      );
+      expect(r.said).toEqual(['Fix the build']);
+      expect(r.wordListeners()).toBe(1);
+      await interact(() => {
+        r.phoneSays({ segment: 0, charEnd: 3 });
+        r.phoneSays({ segment: 0, charEnd: 7 });
+        r.phoneSays({ segment: 0, charEnd: 13 });
+      });
+      expect(heard).toEqual([
+        { text: 'Fix the build', charEnd: 3 },
+        { text: 'Fix the build', charEnd: 7 },
+        { text: 'Fix the build', charEnd: 13 },
+      ]);
+      // Stopping the line stops listening and clears the mark.
+      await interact(() => r.store.live('ferret-1')?.quiet());
+      expect(r.wordListeners()).toBe(0);
+      expect(heard.at(-1)).toBeNull();
+    } finally {
+      stop();
+      readingMark.set(null);
+    }
   });
 });
 

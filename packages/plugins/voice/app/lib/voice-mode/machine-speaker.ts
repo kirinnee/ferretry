@@ -17,9 +17,9 @@
  * replaced, the tab going to the background) is a plain hush. Nothing here keeps the words.
  */
 import type { ReplyState } from '../../../contract/index.ts';
-import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../voice-chat/ports.ts';
+import type { SpeakerEvent, SpeakerPort, SpeakRequest, SpokenWord } from '../voice-chat/ports.ts';
 import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
-import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { createLineTimings, type LineTimings } from './line-timings.ts';
 
 export interface MachineSpeakerDeps {
   /** The open stream, once there is one. */
@@ -57,12 +57,6 @@ export interface MachineSpeaker extends SpeakerPort {
   heardWord(): HeardWord | undefined;
 }
 
-/** One word of a line: where its sound starts and where its text ends in the line. */
-interface Timed {
-  readonly startMs: number;
-  readonly charEnd: number;
-}
-
 /**
  * How long a reading may wait for its first sound before the device's own voice reads it instead. Measured: the first sound
  * comes 0.4 to 0.6 s after a line is sent; a reply voice stuck loading would otherwise leave the reading pending for ever.
@@ -72,6 +66,9 @@ const FIRST_SOUND_LIMIT_MS = 8_000;
 /** How often a finished line is checked for having been heard to its end. */
 const DRAIN_CHECK_MS = 100;
 
+/** How often the word sounding now is read off the player, for whoever marks the words said. */
+const WORD_CHECK_MS = 100;
+
 interface Reading {
   readonly onEvent: (event: SpeakerEvent) => void;
   /** Stream line id → the caption it belongs to. */
@@ -80,8 +77,9 @@ interface Reading {
   heard: boolean;
   caption: number;
   /** Stream line id → its words in order, as the pieces' captions arrive. */
-  readonly timed: Map<number, { readonly offsets: Set<number>; readonly words: Timed[] }>;
+  readonly timed: LineTimings;
   stopDrain: (() => void) | null;
+  stopWords: (() => void) | null;
   stopFirstSound: (() => void) | null;
 }
 
@@ -99,11 +97,13 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
   const every = deps.every ?? setIntervalClock;
   const after = deps.after ?? setTimeoutClock;
   let current: Reading | null = null;
+  const wordListeners = new Set<(word: SpokenWord) => void>();
 
   const finish = (reading: Reading, event: SpeakerEvent, hush: 'none' | 'flush' | 'person'): void => {
     if (current !== reading) return;
     current = null;
     reading.stopDrain?.();
+    reading.stopWords?.();
     reading.stopFirstSound?.();
     if (hush === 'person') deps.stream()?.interrupt();
     else if (hush === 'flush') deps.stream()?.hush();
@@ -111,9 +111,25 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     reading.onEvent(event);
   };
 
+  const heardWord = (): HeardWord | undefined => {
+    const reading = current;
+    const at = reading === null ? undefined : deps.player.position?.();
+    if (reading === null || at === undefined) return undefined;
+    const caption = reading.captions.get(at.id);
+    const sounding = reading.timed.at(at.id, at.samples);
+    if (caption === undefined || sounding === undefined) return undefined;
+    return { caption, line: at.id, ...sounding };
+  };
+
   return {
     supported: true,
     voices: () => [],
+    onWord: heard => {
+      wordListeners.add(heard);
+      return () => {
+        wordListeners.delete(heard);
+      };
+    },
     unlock: () => undefined,
     speak(request: SpeakRequest, onEvent) {
       if (current !== null) finish(current, { type: 'stopped' }, 'flush');
@@ -136,11 +152,23 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         pending: new Set(captions.keys()),
         heard: false,
         caption: -1,
-        timed: new Map(),
+        timed: createLineTimings(),
         stopDrain: null,
+        stopWords: null,
         stopFirstSound: null,
       };
       current = reading;
+      // The word sounding now, told when it changes (what marks the words said on the page).
+      let told = -1;
+      let toldLine = -1;
+      reading.stopWords = every(() => {
+        if (current !== reading) return;
+        const heard = heardWord();
+        if (heard === undefined || (heard.word === told && heard.line === toldLine)) return;
+        told = heard.word;
+        toldLine = heard.line;
+        for (const listener of [...wordListeners]) listener({ segment: heard.caption, charEnd: heard.charEnd });
+      }, WORD_CHECK_MS);
       // No sound in time: the machine's voice is stuck, so nothing was heard and the device's own voice may read it all.
       reading.stopFirstSound = after(
         () => finish(reading, { type: 'error', reason: 'unavailable' }, 'flush'),
@@ -154,28 +182,9 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     onWords(words) {
       const reading = current;
       if (reading === null || !reading.captions.has(words.id)) return;
-      const line = reading.timed.get(words.id) ?? { offsets: new Set<number>(), words: [] };
-      reading.timed.set(words.id, line);
-      // A piece's caption can repeat (a unit is sent again, or two pieces share one): each is counted once.
-      if (line.offsets.has(words.offset)) return;
-      line.offsets.add(words.offset);
-      const ends = [...words.text.matchAll(/\S+/gu)].map(match => (match.index ?? 0) + match[0].length);
-      words.wordsMs.forEach((startMs, index) => {
-        line.words.push({ startMs, charEnd: words.offset + (ends[index] ?? words.text.length) });
-      });
+      reading.timed.add(words);
     },
-    heardWord() {
-      const reading = current;
-      const at = reading === null ? undefined : deps.player.position?.();
-      if (reading === null || at === undefined) return undefined;
-      const caption = reading.captions.get(at.id);
-      const words = reading.timed.get(at.id)?.words;
-      if (caption === undefined || words === undefined || words.length === 0) return undefined;
-      const ms = (at.samples / STREAM_SAMPLE_RATE) * 1000;
-      let word = 0;
-      for (const [index, each] of words.entries()) if (each.startMs <= ms) word = index;
-      return { caption, line: at.id, word, charEnd: words[word]?.charEnd ?? 0 };
-    },
+    heardWord,
     onSpeech(event) {
       const reading = current;
       const caption = reading?.captions.get(event.id);

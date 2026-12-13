@@ -74,4 +74,16 @@ export interface SpeakerPort {
    * said. A voice whose sound is made elsewhere (the machine's) has none: its position is counted in sound.
    */
   onCut?(listener: (cut: TextCut) => void): () => void;
+  /**
+   * Told, as a reading goes, how far into its caption the voice is (word by word): what lets the page mark the words already said. A
+   * voice that cannot tell has none. Told only while a reading of this speaker is going, and never for a reading it did not make.
+   */
+  onWord?(listener: (word: SpokenWord) => void): () => void;
+}
+
+/** How far a reading got in the caption being said: the end of the last word that is being or has been said (`charEnd`, in the caption's own text). */
+export interface SpokenWord {
+  /** The caption (the `segments` entry of the request). */
+  readonly segment: number;
+  readonly charEnd: number;
 }
