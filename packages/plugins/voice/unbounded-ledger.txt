@@ -3,3 +3,4 @@
 
 1 packages/plugins/voice/daemon/worker/bulk-ops.ts::walk  # .part-* sweep: opendir stops after SWEEP_MAX_ENTRIES (1024), so the folder is never listed whole
 1 packages/plugins/voice/daemon/worker/pinned.ts::whole-read  # bounded: the binary's own embedded .wasm, refused before the read unless its size is the pinned one (readEmbeddedPinned)
+2 packages/plugins/voice/daemon/worker/reply-lexicon.ts::whole-read  # bounded: the pinned lexicon (6 MB) and the model's sounds file (under 1 KB) are read once per load, refused unless at most 16 MiB (MAX_LEXICON_BYTES) and 1 MiB (MAX_TOKENS_BYTES)
