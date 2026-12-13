@@ -539,6 +539,7 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       close: () => undefined,
     });
     let remaining = 0;
+    const told: (boolean | undefined)[] = [];
     const player: ReplyPlayer = {
       play: () => undefined,
       position: () => undefined,
@@ -561,7 +562,7 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
       { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
       browserMic(f.environment, held),
       { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
-      { player },
+      { player, onMicUnit: (_samples, _local, heard) => void told.push(heard) },
     );
     await new Promise(resolve => setTimeout(resolve, 5)); // the socket opens and the microphone starts
     f.process(new Float32Array(1280).fill(0.5)); // "yes", two units, said BEFORE the reply: held in the encoder
@@ -572,6 +573,8 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
     release(); // the encoder catches up, and all four leave while the reply sounds
     await flush();
     expect(frames.map(frame => sentUnit(frame).heard === true)).toEqual([false, false, true, true]);
+    // The page's own barge-in is told the same capture marks, never the player's state after the encode (review 3361 fix3, 1).
+    expect(told).toEqual([false, false, true, true]);
   });
 
   test('an encoder that fails after the start is said once, and nothing more is sent', async () => {

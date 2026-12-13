@@ -55,7 +55,7 @@ const deferred = (): { promise: Promise<void>; open: () => void } => {
   return { promise, open };
 };
 
-describe('a reconnect keeps admitting on the held live plugin list while it is re-read', () => {
+describe('a reconnect keeps admitting calls on the held live plugin list while it is re-read; sockets wait for it', () => {
   test('a call made during a reconnect’s inventory read is sent at once', async () => {
     const { gate, transport, client } = gated();
     await client.start();
@@ -71,18 +71,92 @@ describe('a reconnect keeps admitting on the held live plugin list while it is r
     client.stop();
   });
 
-  test('a socket opened during a reconnect’s re-read opens at once', async () => {
+  test('a socket opened during a reconnect’s re-read waits for it, then opens on a matching build', async () => {
     const { gate, transport, client } = gated();
     await client.start();
     const slow = deferred();
     gate.plugins = slow.promise;
     transport.reconnect();
     await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the re-read to be sent');
-    client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
-    expect(transport.sockets).toHaveLength(1);
+    const handle = client
+      .forPackage('board')
+      .socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+    // Its first frame would reach whichever build answered the reconnect: nothing is dialled, and a frame is dropped.
+    handle.send('start');
+    await wait(20);
+    expect(transport.sockets).toHaveLength(0);
     slow.open();
-    await client.refresh();
+    await until(() => transport.sockets.length === 1, 'the socket to open on the fresh list');
+    expect(transport.sockets[0]?.closed).toBe(false);
     client.stop();
+  });
+
+  test('a reconnect to another build: a socket opened while the re-read is held never reaches it', async () => {
+    const { gate, transport, client } = gated();
+    await client.start();
+    const slow = deferred();
+    gate.plugins = slow.promise;
+    // The daemon restarted as another build of Board: its contract hash moved.
+    gate.inventory = inventoryOf(compiled, { board: { contract: 'older' } });
+    transport.reconnect();
+    await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the re-read to be sent');
+    const closes: { reason: string; code: number | undefined }[] = [];
+    client
+      .forPackage('board')
+      .socket(
+        'GET /v1/board/stream',
+        {},
+        { onFrame: () => {}, onClose: (reason, code) => closes.push({ reason, code }) },
+      );
+    await wait(20);
+    expect(transport.sockets).toHaveLength(0);
+    slow.open();
+    await until(() => closes.length === 1, 'the socket to be refused');
+    expect(closes).toEqual([{ reason: 'plugin_paused', code: 1008 }]);
+    expect(transport.sockets).toHaveLength(0);
+    // Calls were never held by it; the fresh list now refuses them unsent.
+    expect(client.standing('board')).toEqual({ state: 'blocked', reason: 'different' });
+    client.stop();
+  });
+
+  test('a reconnect during a read already in flight: sockets wait for a read sent after the reconnect', async () => {
+    const { gate, transport, client } = gated();
+    await client.start();
+    const first = deferred();
+    gate.plugins = first.promise;
+    // A read sent BEFORE the reconnect (a refresh), answered by the daemon that was there.
+    void client.refresh();
+    await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the refresh to be sent');
+    transport.reconnect();
+    client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+    const second = deferred();
+    gate.plugins = second.promise;
+    first.open();
+    await until(
+      () => transport.paths().filter(p => p === 'GET /v1/plugins').length === 3,
+      'the read after the reconnect',
+    );
+    await wait(20);
+    expect(transport.sockets).toHaveLength(0);
+    second.open();
+    await until(() => transport.sockets.length === 1, 'the socket to open on the read after the reconnect');
+    client.stop();
+  });
+
+  test('stopping the client while a socket waits for the re-read closes it once, never dialled', async () => {
+    const { gate, transport, client } = gated();
+    await client.start();
+    gate.plugins = new Promise(() => {});
+    transport.reconnect();
+    await until(() => transport.paths().filter(p => p === 'GET /v1/plugins').length === 2, 'the re-read to be sent');
+    const codes: (number | undefined)[] = [];
+    client
+      .forPackage('board')
+      .socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: (_r, c) => codes.push(c) });
+    client.stop();
+    await wait(20);
+    expect(codes).toEqual([1008]);
+    expect(transport.sockets).toHaveLength(0);
   });
 
   test('a standing the re-read narrows closes the open socket and refuses the next call, unsent', async () => {

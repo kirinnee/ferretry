@@ -47,6 +47,15 @@ function rig() {
   /** The microphone's local-only mode (V3), as the real one makes it: silence upstream, the real unit kept for a release. */
   let localOnly = false;
   let kept: MicUnit[] = [];
+  /** The stream's probe: the real microphone stamps each unit with it at CAPTURE (`markHeard`), so does this one. */
+  let heardNow: (() => boolean) | undefined;
+  /** While set, captured units wait here, as behind a slow Opus encoder; `flush` sends them on, in order. */
+  let encoding: MicUnit[] | undefined;
+  const stamp = (each: MicUnit): MicUnit => (heardNow === undefined ? each : { ...each, heard: heardNow() });
+  const deliver = (each: MicUnit): void => {
+    if (encoding === undefined) onUnit?.(each);
+    else encoding.push(each);
+  };
   /** How many samples each play call was told are sound. */
   const played: number[] = [];
   /** Sound is in the player: it was played and not stopped since (the panel counts only that as the reply being heard). */
@@ -87,6 +96,9 @@ function rig() {
   const mic: MicSource = {
     start: async next => {
       onUnit = next;
+    },
+    markHeard: probe => {
+      heardNow = probe;
     },
     // The real microphone makes the silence of a mute itself: so does this one.
     setMuted: muted => {
@@ -136,10 +148,19 @@ function rig() {
     deviceStops: () => deviceStops - stopsAtSpeak,
     listeners: () => listeners,
     pcm: (pcm: Int16Array) => {
-      if (!localOnly || micMuted) return onUnit?.(unitOf(pcm, micMuted));
-      kept.push(unitOf(pcm, false));
+      if (!localOnly || micMuted) return deliver(stamp(unitOf(pcm, micMuted)));
+      kept.push(stamp(unitOf(pcm, false)));
       if (kept.length > 15) kept.shift();
-      onUnit?.({ ...unitOf(pcm, true), local: pcm });
+      deliver(stamp({ ...unitOf(pcm, true), local: pcm }));
+    },
+    /** The encoder stalls: units are still captured (and stamped) but none is sent until {@link flush}. */
+    hold: () => {
+      encoding ??= [];
+    },
+    flush: () => {
+      const waiting = encoding ?? [];
+      encoding = undefined;
+      for (const each of waiting) onUnit?.(each);
     },
     uplinks: () =>
       sent
@@ -334,6 +355,47 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.controller.getState().status).toBe('reading');
     expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
   });
+  test('HELD encoding: speech captured before the first sound never cuts the reply, however late it is sent (review 3361 fix3, 1)', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.controller.read('k', REPLY));
+    // "please check the build", 280 ms said while the player is still silent, stuck behind a slow encoder.
+    const spoke = r.uplinks().length;
+    r.hold();
+    await talk(r, SPEECH, 7);
+    expect(r.uplinks()).toHaveLength(spoke);
+    // The first sound plays, THEN the encoder catches up: all seven go out while the reply is sounding.
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    expect(r.played.length).toBeGreaterThan(0);
+    await interact(() => r.flush());
+    expect(
+      r
+        .uplinks()
+        .slice(spoke)
+        .map(sent => sent.heard === true),
+    ).toEqual(Array(7).fill(false));
+    await talk(r, QUIET, 10);
+    // The machine places the turn where its speech began (unit `spoke`, before the reply), and its words arrive.
+    await interact(() => r.listeners().onFrame?.(unit(heard('please check the build, wait', 1, spoke))));
+    await talk(r, QUIET, 5);
+    expect(r.controller.getState().status).toBe('reading');
+    expect(r.player.stops).toBe(0);
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
+    // Speech captured over the reply, also behind the slow encoder, still stops it.
+    const over = r.uplinks().length;
+    r.hold();
+    await talk(r, SPEECH, 3);
+    await interact(() => r.flush());
+    expect(
+      r
+        .uplinks()
+        .slice(over)
+        .map(sent => sent.heard === true),
+    ).toEqual([true, true, true]);
+    await interact(() => r.listeners().onFrame?.(unit(heard('wait', 2, over))));
+    expect(r.controller.getState().status).toBe('stopped');
+  });
+
   test('speech while no reply is playing never stops anything', async () => {
     const r = rig();
     await begin(r);

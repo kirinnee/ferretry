@@ -55,8 +55,10 @@ import {
  *    subscription is never made, and no decoder for that package is installed: an event for a package the client did
  *    not subscribe to, or one that is blocked, is dropped unparsed.
  * 3. **Re-checked on change.** On a plain reconnect to the same daemon the inventory is re-read while the held LIVE one
- *    keeps admitting (the daemon still decides every call); the answer replaces it, closes the sockets of every package
- *    now blocked, and a refused or replaced daemon is never admitted on it. On `kernel.plugins-changed` the list is
+ *    keeps admitting CALLS (the daemon still decides every call); the answer replaces it, closes the sockets of every
+ *    package now blocked, and a refused or replaced daemon is never admitted on it. A SOCKET opened meanwhile waits for
+ *    that answer: a reconnect is how a restarted daemon of another build is met, and a socket's first frame goes straight
+ *    to that build's parser, so the hash is checked against the list read AFTER the reconnect before anything is sent. On `kernel.plugins-changed` the list is
  *    known stale: it is dropped and calls wait for the new one, and subscriptions of packages now allowed resume (their
  *    listeners simply start hearing again).
  * 4. **A passkey refusal is a pause, not a failure** (G105). A call the daemon refused for want of an unlock or a
@@ -306,6 +308,13 @@ export class DaemonClient {
   #ready: Promise<void>;
   #settle: () => void = () => {};
   #reading: Promise<void> | undefined;
+  /**
+   * Set by a reconnect: no socket opens until a read numbered ABOVE this one has answered (a read already in flight was
+   * sent before the reconnect and may describe the daemon that was there). Calls are not held by it.
+   */
+  #socketsAfterRead: number | undefined;
+  /** A reconnect arrived while a read was in flight: one more read follows it. */
+  #rereadAfterRead = false;
   #stopEvents: (() => void) | undefined;
   #feedLive = false;
   readonly #liveListeners = new Set<(live: boolean) => void>();
@@ -429,14 +438,29 @@ export class DaemonClient {
    * client was refused (`4403`) or found the daemon replaced.
    */
   #reread(reconnect: boolean): Promise<void> {
-    if (this.#reading !== undefined) return this.#reading;
+    if (this.#reading !== undefined) {
+      if (reconnect) {
+        this.#holdSockets();
+        this.#rereadAfterRead = true;
+      }
+      return this.#reading;
+    }
     const keep = reconnect && !this.#refused && this.#inventory?.kind === 'read' && !this.#provisional;
     if (this.#inventory !== undefined && !this.#provisional && !keep) {
       this.#inventory = undefined;
       this.#standings = standings(undefined, this.#surfaces);
       this.#ready = this.#pending();
     }
+    if (reconnect) this.#holdSockets();
     return this.#startRead(false);
+  }
+
+  /** Sockets wait for a read sent after now. Only a SETTLED wait is replaced, so nobody already waiting is orphaned. */
+  #holdSockets(): void {
+    if (this.#stopped) return;
+    if (this.#socketsAfterRead === undefined && this.#inventory !== undefined && !this.#provisional)
+      this.#ready = this.#pending();
+    this.#socketsAfterRead = this.#readCount;
   }
 
   /** Starts the one read in flight. Whatever signal arrived while it ran is answered the moment it settles. */
@@ -445,7 +469,11 @@ export class DaemonClient {
     this.#reading = this.#read().finally(() => {
       this.#reading = undefined;
       this.#recovering = false;
-      if (this.#latched) {
+      if (this.#rereadAfterRead && !this.#stopped) {
+        this.#rereadAfterRead = false;
+        this.#latched = false;
+        void this.#reread(true);
+      } else if (this.#latched) {
         this.#latched = false;
         this.retryNow();
       }
@@ -733,6 +761,7 @@ export class DaemonClient {
     if (this.#stopped) return;
     this.#provisional = false;
     this.#inventory = inventory;
+    if (this.#socketsAfterRead !== undefined && read > this.#socketsAfterRead) this.#socketsAfterRead = undefined;
     try {
       this.#onRead?.(inventory);
     } catch {
@@ -743,6 +772,8 @@ export class DaemonClient {
     this.#closeBlockedSockets();
     this.#ensureEvents();
     this.#settle();
+    // A read sent before the reconnect answered: sockets still wait, now for the read that follows it.
+    if (this.#socketsAfterRead !== undefined) this.#ready = this.#pending();
     for (const listener of this.#changeListeners) listener();
     this.#planReread(inventory);
   }
@@ -1185,7 +1216,8 @@ export class DaemonClient {
     // A remembered list only DRAWS: no socket opens on it. The handle is returned at once and the socket opens only when
     // the LIVE list has answered (or closes as paused if that list says no), so a view that opens its socket in an
     // effect on a reload is never thrown at while the live read is still on its way.
-    if (this.#provisional || this.#inventory === undefined || this.#inventory.kind === 'unreadable')
+    // A reconnect's re-read is waited for too (§3 above): the held list says nothing about the build now answering.
+    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable')
       return this.#deferSocket(caller, owner, key, params, listeners, query);
     return this.#openSocket(caller, owner, key, params, listeners, query);
   }
@@ -1207,7 +1239,7 @@ export class DaemonClient {
     };
     this.#waitingSockets.add(abandon);
     void (async () => {
-      while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+      while (this.#socketsHeld() && !this.#stopped) await this.#ready;
       this.#waitingSockets.delete(abandon);
       if (closed || this.#stopped) return;
       try {
@@ -1232,6 +1264,11 @@ export class DaemonClient {
         inner?.close(code, reason);
       },
     };
+  }
+
+  /** No live list yet, or a reconnect's re-read has not answered. */
+  #socketsHeld(): boolean {
+    return this.#inventory === undefined || this.#provisional || this.#socketsAfterRead !== undefined;
   }
 
   #openSocket(
