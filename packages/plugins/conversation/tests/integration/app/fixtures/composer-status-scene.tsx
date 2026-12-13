@@ -30,6 +30,8 @@ const style = params.get('style');
 if (style !== null) document.documentElement.dataset.style = style;
 const compact = params.get('compact') === '1';
 const usage = params.get('usage') ?? 'unknown';
+// `?busy=1` draws the composer while a turn runs (the Interrupt & send button joins the row).
+const busy = params.get('busy') === '1';
 
 class MemoryStorage implements DraftStorage {
   readonly values = new Map<string, string>();
@@ -133,6 +135,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
             <WithSlotPanels slots={slots}>
               <Composer
                 api={api}
+                busy={busy}
                 compact={compact}
                 daemon={daemon}
                 draftStore={store}

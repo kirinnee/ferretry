@@ -10,6 +10,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { createLiveReader, type LiveReader, type LiveRow, type ReplyWords } from '../lib/voice-mode/live-reader.ts';
+import type { LineKind } from '../../contract/index.ts';
 import type { LiveSink } from '../lib/voice-mode/live-lines.ts';
 
 export interface LiveVoiceLinesInput {
@@ -19,6 +20,14 @@ export interface LiveVoiceLinesInput {
   /** The daemon's live word on whose turn it is (`turn.live`) and the state itself. */
   readonly live: boolean;
   readonly visible: boolean;
+  /**
+   * "Speak progress" (device setting, off by default in the app). Off: while the ferret is `working` its lines are HELD, a line
+   * that proves to be progress (the ferret used a tool after it) is dropped and never said, and the lines still held when the
+   * turn ends (its one reply) are said then. Absent or on: every line is said as it closes, as before.
+   */
+  readonly speakProgress?: boolean;
+  /** The ferret is working on a turn (the daemon's `working`). Only read while `speakProgress` is off. */
+  readonly working?: boolean;
   /** The voice-mode panel's machine voice, or `undefined` while there is none (the panel is not up yet, or it went to the phone). */
   readonly sink: () => LiveSink | undefined;
   /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
@@ -35,6 +44,9 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const latest = useRef(input);
   latest.current = input;
   const { active, rows, live, visible } = input;
+  const holding = input.speakProgress === false && input.working === true;
+  /** Lines the reader has handed out that are held back until the turn ends (Speak progress off). */
+  const held = useRef<{ id: string; text: string; kind: LineKind }[]>([]);
 
   // The rows and the turn are what say the conversation moved; the sink is read through `latest`.
   useEffect(() => {
@@ -42,24 +54,39 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     if (current === null) return;
     if (!active) {
       current.reset();
+      held.current = [];
       return;
     }
     const sink = latest.current.sink();
     const looked = current.observe(rows, { live, visible });
     // The person typed or spoke a new message: the voice stops saying the turn before it (before this turn's own lines are handed on).
     if (looked.newTurn === true) latest.current.onNewTurn?.();
-    for (const line of looked.lines) {
+    // A new turn drops what the turn before still held.
+    if (looked.newTurn === true) held.current = [];
+    // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said.
+    if (looked.progress.length > 0) {
+      const gone = new Set(looked.progress);
+      for (const line of held.current) if (gone.has(line.id)) current.accepted(line.id)('dropped');
+      held.current = held.current.filter(line => !gone.has(line.id));
+    }
+    // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
+    const due = holding ? [] : held.current.splice(0);
+    for (const line of [...due, ...looked.lines.filter(() => !holding)]) {
       // A voice that cannot take the line leaves it to the reading at the end of the turn. One that can is told what became of it.
       const settled = current.accepted(line.id);
       if (sink?.say(line, settled) !== true) settled('unplayed');
     }
+    if (holding) held.current.push(...looked.lines);
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
-  }, [active, rows, live, visible]);
+  }, [active, rows, live, visible, holding]);
 
   // The person cut the voice off: the rest of this turn is never said (a line still being written is consumed, the end of the turn says nothing).
   useEffect(() => {
     if (!active) return undefined;
-    return latest.current.onCut?.(() => reader.current?.cut());
+    return latest.current.onCut?.(() => {
+      held.current = [];
+      reader.current?.cut();
+    });
   }, [active]);
 
   // The tab goes to the background: a line waiting or playing stops the way a reading does (a plain hush, no cut, no note).

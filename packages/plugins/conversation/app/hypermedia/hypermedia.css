@@ -83,12 +83,12 @@
   content: ' …';
 }
 
-/* The voice is reading this line (`voice-line.tsx`): the words not said yet are dimmer (70%), the words said are the highlight's, at
+/* The voice is reading this line (`voice-line.tsx`): the words not said yet are dimmer (40%), the words said are the highlight's, at
    full strength. Colour only, so nothing moves and reduced motion changes nothing. A highlight inherits from the line's words, so the
    full ink is a variable both read. */
 .fy-voice-line__words[data-fy-reading='on'] {
   --fy-voice-ink: var(--fg, CanvasText);
-  color: color-mix(in srgb, var(--fy-voice-ink) 70%, transparent);
+  color: color-mix(in srgb, var(--fy-voice-ink) 40%, transparent);
 }
 
 ::highlight(fy-voice-read) {

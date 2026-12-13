@@ -696,7 +696,7 @@ button.fy-receipt {
 .fy-composer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   position: relative;
 }
@@ -752,15 +752,17 @@ button.fy-receipt {
   border-radius: var(--radius-input, 12px);
   box-shadow: var(--rule-inset, none);
   display: flex;
-  gap: 4px;
+  gap: 2px;
   outline: var(--outline-always, none);
   outline-offset: calc(-1 * var(--stroke-control, 1px));
   /* THE INSET IS THE THEME'S: a control's own horizontal padding plus the stroke it is drawn with, so the
      +, the mic and send keep the same breathing room from the frame in every family. A thick Neo or
      Contrast border (and a heavy outline) would otherwise swallow the old flat 4px and leave the
-     controls hugging it. Vertical follows the theme's small gap on the same stroke. */
-  --composer-inset-x: calc(var(--pad-control-x, 10px) + var(--stroke-control, 1px));
-  --composer-inset-y: calc(var(--gap-sm, 6px) + var(--stroke-control, 1px));
+     controls hugging it. PACKED (owner 2026-12-13: "composer need to be more concise and packed properly"): the inset is the
+     theme's SMALLEST gap on that stroke, both ways, since the 44px touch target is itself the breathing room around a 16px
+     icon; the controls sit 2px apart and the box is only as tall as its tallest control plus the frame. */
+  --composer-inset-x: calc(var(--gap-xs, 4px) + var(--stroke-control, 1px));
+  --composer-inset-y: calc(2px + var(--stroke-control, 1px));
   padding: var(--composer-inset-y) var(--composer-inset-x);
 }
 .fy-composer-row:focus-within {
@@ -1457,13 +1459,13 @@ button.fy-receipt {
      - its text is the phone body size, 17px, never below the 16px iOS focus-zoom floor. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   align-items: stretch;
-  gap: var(--flow-1, 4px);
+  gap: 2px;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   justify-content: flex-end;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock[data-composer-dock='start'] {
@@ -1524,6 +1526,25 @@ button.fy-receipt {
   .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(.fy-dls__composer) .fy-composer-dock {
     align-items: center;
     flex-direction: column;
+  }
+}
+/* PACKED (owner 2026-12-13: "composer need to be more concise and packed properly"; the + and the mic were far apart). Two 44px
+   targets side by side leave a 16px icon with 28px of air to its neighbour, so the start dock's controls after the first overlap
+   the one before by 6px (centres 38px apart, not 44). EACH CONTROL IS STILL A REAL 44 x 44 BOX (nothing shrinks, so the touch
+   floor is the box itself); only the 6px seam is shared, and it goes to the later control, 16px away from the earlier one's icon.
+   Where the sides stack as columns (a folded cover, the rule above) nothing overlaps. */
+@container fy-composer-row (min-width: 341px) {
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+    .fy-composer-dock[data-composer-dock='start']
+    .fy-slot
+    > .fy-panel:not(:first-child)
+    > *,
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]
+    .fy-composer-dock[data-composer-dock='start']
+    .fy-slot
+    > .fy-panel:not(:first-child)
+    > * {
+    margin-inline-start: -6px;
   }
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {

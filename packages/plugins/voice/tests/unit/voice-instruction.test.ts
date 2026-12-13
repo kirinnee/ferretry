@@ -17,7 +17,7 @@ const TEXT = read('instructions/voice.md')?.trim() ?? '';
 describe('the Voice instruction', () => {
   test('says exactly this', () => {
     expect(TEXT).toBe(
-      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Your very first output must be `<voice>one short line</voice>` like "Sure, checking the logs now", before you call any tool, even a read. While you work, add one short `<voice>` line at each real step, at most one every 15 seconds, never filler. End the turn with `<voice>1-3 plain sentences</voice>` that give the result. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. After `(voice mode off)` voice mode is gone: stop writing `<voice>` lines and answer in normal text. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
+      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Never open with an acknowledgement like "OK" or "Sure", and say nothing before you start. Reply once, with something real, in one block: `<voice>up to 6 plain sentences</voice>` with the answer. If unsure what the person wants, ask one short question. Only if the work will take over 30 seconds, add at most one `<voice>one short line</voice>`, never filler. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. After `(voice mode off)` voice mode is gone: stop writing `<voice>` lines and answer in normal text. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
     );
   });
 
@@ -26,14 +26,13 @@ describe('the Voice instruction', () => {
       'was spoken aloud',
       'is not looking at the screen',
       'message that starts with `(voice mode on)` switches this on',
-      'Your very first output must be',
-      'Sure, checking the logs now',
-      'before you call any tool',
-      'add one short `<voice>` line at each real step',
-      'at most one every 15 seconds',
+      'Never open with an acknowledgement like "OK" or "Sure"',
+      'say nothing before you start',
+      'Reply once, with something real, in one block',
+      'up to 6 plain sentences',
+      'If unsure what the person wants, ask one short question',
+      'Only if the work will take over 30 seconds, add at most one `<voice>one short line</voice>`',
       'never filler',
-      'End the turn with',
-      '1-3 plain sentences',
       'Never wait for speech to finish',
       'no code, tables, long lists, paths or IDs',
       'say it is put in our chat',
@@ -48,6 +47,13 @@ describe('the Voice instruction', () => {
       expect(found).toBeGreaterThan(at);
       at = found;
     }
+  });
+
+  test('V2: never opens with an acknowledgement, and gives no example of one', () => {
+    expect(TEXT).toContain('Never open with an acknowledgement');
+    expect(TEXT).not.toContain('Sure, checking');
+    expect(TEXT).not.toContain('very first output');
+    expect(TEXT).not.toContain('before you call any tool');
   });
 
   test('is one paragraph, short enough to read every turn, with nothing `printf` would eat', () => {

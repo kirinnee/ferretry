@@ -31,6 +31,26 @@ function EarconRow() {
   );
 }
 
+/** "Speak progress": this device's choice, kept in this browser. Off by default: the ferret replies once, when it is done. */
+function SpeakProgressRow() {
+  const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+  return (
+    <SettingRow
+      settingId="voice-mode-speak-progress"
+      name="Speak progress"
+      hint="Say the short updates while the ferret works"
+      explanation="Off (the default): the ferret works quietly and then says its answer once, in one go. On: it may also say a short update at a real step while it works. This is this device's choice only."
+      control={labelId => (
+        <SettingSwitch
+          checked={settings.speakProgress}
+          labelledBy={labelId}
+          onChange={speakProgress => update({ speakProgress })}
+        />
+      )}
+    />
+  );
+}
+
 /** Draws nothing: while a stream is open for the panel it listens for the two moments and sounds them. */
 function EarconListener({ ferretId, stream, store }: PanelSlotProps & { readonly store: VoiceModeStore }) {
   const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
@@ -58,6 +78,7 @@ function EarconListener({ ferretId, stream, store }: PanelSlotProps & { readonly
 /** Puts the Sounds row in Settings and the listener in the voice-mode panel. Returns the call that takes both out again. */
 export function registerEarcons(store: VoiceModeStore): () => void {
   const offRow = voiceModeSettingsRows.register('earcons', () => <EarconRow />, 100);
+  const offProgress = voiceModeSettingsRows.register('speak-progress', () => <SpeakProgressRow />, 110);
   const offListener = voiceModeSlots.banner.register(
     'earcons',
     props => <EarconListener {...props} store={store} />,
@@ -65,6 +86,7 @@ export function registerEarcons(store: VoiceModeStore): () => void {
   );
   return () => {
     offRow();
+    offProgress();
     offListener();
   };
 }
