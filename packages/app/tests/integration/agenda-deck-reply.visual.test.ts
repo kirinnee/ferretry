@@ -7,7 +7,8 @@
  * read "Message this fe…" or "Message t…". 5.0 has no deck (the ask page's conversation panel is paused, see the Agenda
  * README), so the same guard now stands on the one place a ferret's reply field is drawn: Conversation's composer on the
  * ferret's chat. Idle and busy, light and dark, on a phone and a desktop, it must be wide enough for the whole
- * "Message this ferret" line.
+ * placeholder line (idle "Message this ferret"; a running turn, whose send queues, "Add to the queue": the busy row keeps its
+ * five 44px targets in one row and leaves a 390px field 139px, so the shorter line is what fits).
  *
  * Needs fonts in the browser (a font-less Chromium draws zero-width text; the test says so). Set
  * `FY_DECK_REPLY_SHOTS_DIR` to keep `<width>-<theme>-<state>.png`.
@@ -93,7 +94,8 @@ describe('the chat reply field shows its whole placeholder', () => {
             }, COMPOSER);
             if (shotsDir !== '')
               await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${theme}-${state.name}.png`) });
-            expect(reading.placeholder).toBe('Message this ferret');
+            // A running turn queues the send, and its shorter line is what the 390 phone's one row has room for.
+            expect(reading.placeholder).toBe(state.busy === '' ? 'Message this ferret' : 'Add to the queue');
             expect(reading.whole, 'the browser has fonts, so the text has a width').toBeGreaterThan(0);
             expect(reading.field, 'the field is wide enough for the whole placeholder').toBeGreaterThanOrEqual(
               reading.whole,
