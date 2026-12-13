@@ -83,7 +83,6 @@ export function InfoOverview({
           )}
         </InfoRow>
         {ferret.title === undefined ? null : <InfoRow label="Task">{ferret.title}</InfoRow>}
-        {ferret.label === undefined ? null : <InfoRow label="Label">{ferret.label}</InfoRow>}
         <InfoRow hint={INFO_HINT.state} label="State">
           <span data-info-state={ferret.state}>{STATE_WORD[ferret.state]}</span>
           {ferret.waiting === undefined ? null : (
