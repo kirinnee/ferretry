@@ -122,8 +122,14 @@ export class StepperHarness {
     );
   };
 
-  readonly Component = ({ locked = false }: { readonly locked?: boolean }): React.ReactNode => {
-    const reading = useStepper(this.#client, 'd1', locked, () => this.storage);
+  readonly Component = ({
+    locked = false,
+    skipsPasskey = false,
+  }: {
+    readonly locked?: boolean;
+    readonly skipsPasskey?: boolean;
+  }): React.ReactNode => {
+    const reading = useStepper(this.#client, 'd1', locked, () => this.storage, skipsPasskey);
     return reading.visible && reading.steps !== undefined ? (
       <StepperView onDismiss={reading.dismiss} steps={reading.steps} />
     ) : null;

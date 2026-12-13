@@ -42,6 +42,8 @@ export function useStepper(
   daemon: string,
   locked: boolean,
   storage: () => StepperStorage | undefined = browserStepperStorage,
+  /** The machine asks no passkey (a test instance says so on its health): the rail has no Passkey step. */
+  skipsPasskey = false,
 ): StepperReading {
   const remembered = useMemo(() => readStepperMemory(storage(), daemon), [storage, daemon]);
   const [facts, setFacts] = useState<StepperFacts | undefined>(remembered?.facts);
@@ -72,7 +74,10 @@ export function useStepper(
     };
   }, [client, locked]); // an unlock changes the passkey fact with no step changing on the machine
 
-  const steps = useMemo(() => (facts === undefined ? undefined : deriveSteps(facts)), [facts]);
+  const steps = useMemo(
+    () => (facts === undefined ? undefined : deriveSteps(facts, skipsPasskey)),
+    [facts, skipsPasskey],
+  );
   // A step opening again ends an old dismissal: the stepper has something to say.
   const open = steps !== undefined && hasOpenStep(steps);
   // "Seen open" is earned by work the machine said is not done; an Unlock card alone is not work (after the unlock a
