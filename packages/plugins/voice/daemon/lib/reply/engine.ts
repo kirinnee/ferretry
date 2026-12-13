@@ -56,6 +56,10 @@ export interface ReplyEngineParts {
 }
 
 const SUPERSEDED = 'The reply voice was stopped while it was loading.';
+/** Why words were left out of a line: Kokoro has sounds for English letters and digits, and none for any other script or symbol. */
+const UNSPOKEN_WORDS = 'some words had no letter or digit the reply voice can say, so they were left out';
+/** A line of nothing the voice can say is not handed to it: the native engine crashes on a line with no word in it. */
+const UNSPOKEN_LINE = 'the line had no letter or digit the reply voice can say, so it was skipped';
 
 const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   download_failed: 'The reply voice could not be downloaded. Check this machine’s internet and try again.',
@@ -425,6 +429,12 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     const reply = await loaded.thread.call({ kind: 'speak', text, speaker: REPLY_SPEAKER_ID });
     if (reply.kind !== 'speak') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
     this.stops.clear();
+    // A count and a reason only: what was said never reaches a log.
+    if ((reply.unspoken ?? 0) > 0)
+      this.parts.log.warn('voice.reply.unspoken', {
+        words: reply.unspoken ?? 0,
+        reason: reply.samples.length === 0 ? UNSPOKEN_LINE : UNSPOKEN_WORDS,
+      });
     return { samples: reply.samples, speakMs: reply.speakMs };
   }
 

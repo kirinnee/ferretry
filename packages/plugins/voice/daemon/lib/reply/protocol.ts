@@ -48,8 +48,12 @@ type ReplyAnswer =
   | { readonly kind: 'load'; readonly loadMs: number; readonly memoryMb: number }
   | { readonly kind: 'probe'; readonly version: string }
   | { readonly kind: 'release' }
-  /** `samples` are at 16 kHz (the worker resamples the model's 24 kHz), mono, in [-1, 1]. */
-  | { readonly kind: 'speak'; readonly samples: Float32Array; readonly speakMs: number };
+  /**
+   * `samples` are at 16 kHz (the worker resamples the model's 24 kHz), mono, in [-1, 1]. `unspoken` counts the words the
+   * voice had no sounds for (a script or symbol with no letter it can say, `lexicon-extra.ts`): left out, never the words
+   * themselves. A line of nothing else is no samples at all.
+   */
+  | { readonly kind: 'speak'; readonly samples: Float32Array; readonly speakMs: number; readonly unspoken?: number };
 
 /** One reply per request, by `id`. A failure carries a sentence only: never the text that was being spoken. */
 export type ReplyReply =

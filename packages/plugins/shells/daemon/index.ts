@@ -2,6 +2,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import manifest from '../manifest.ts';
 import { nixTool } from './adapters/nix.ts';
+import { nixLocator } from './lib/nix-locator.ts';
 import { shellsRoutes } from './lib/routes.ts';
 import { createShellsService } from './lib/service.ts';
 
@@ -14,7 +15,7 @@ export default implementDaemon(manifest, {
     const service = createShellsService({
       config: kernel.config,
       state: kernel.state,
-      nix: nixTool(kernel.spawn),
+      nix: nixTool(kernel.spawn, nixLocator(kernel)),
       clock: kernel.clock,
       events: kernel.events,
       log: kernel.log,

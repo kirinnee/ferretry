@@ -75,6 +75,16 @@ class FakeThread implements ReplyThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'speak':
         if (this.failSpeak) throw new Error('speak crashed');
+        // The worker's answer to a line with nothing it can say: no sound, and a count of what it left out.
+        if (request.text === '日本。')
+          return {
+            id: 1,
+            ok: true as const,
+            kind: 'speak' as const,
+            samples: new Float32Array(0),
+            speakMs: 1,
+            unspoken: 1,
+          };
         // 16,000 samples = one second of sound, made in 3 s.
         return {
           id: 1,
@@ -103,6 +113,7 @@ function build(
   const threads: FakeThread[] = [];
   const timers: { delay: number; fn: () => void; cancelled: boolean }[] = [];
   const logged: string[] = [];
+  const fields: string[] = [];
   const engine = new ReplyVoiceEngine({
     http: {
       request: async () =>
@@ -126,10 +137,16 @@ function build(
       threads.push(thread);
       return thread;
     },
-    log: { info: message => void logged.push(message), warn: message => void logged.push(message) },
+    log: {
+      info: message => void logged.push(message),
+      warn: (message, said) => {
+        logged.push(message);
+        fields.push(JSON.stringify(said ?? {}));
+      },
+    },
     catalog: CATALOG,
   });
-  return { engine, files, threads, timers, logged, hold };
+  return { engine, files, threads, timers, logged, fields, hold };
 }
 
 describe('the reply voice: the shipped catalog', () => {
@@ -233,6 +250,18 @@ describe('the reply voice: use', () => {
       { kind: 'speak', text: 'Let me check.', speaker: REPLY_SPEAKER_ID },
       { kind: 'speak', text: 'And again.', speaker: REPLY_SPEAKER_ID },
     ]);
+  });
+
+  test('a line the voice can say nothing of is no sound and one log line with a count and a reason, never the words', async () => {
+    const { engine, logged, fields } = await ready();
+    const made = await engine.speak('日本。');
+    expect(made.samples).toHaveLength(0);
+    expect(logged).toContain('voice.reply.unspoken');
+    expect(fields.join(' ')).toContain('"words":1');
+    expect(fields.join(' ')).toContain('so it was skipped');
+    expect(fields.join(' ')).not.toContain('日本');
+    await engine.speak('Let me check.');
+    expect(logged.filter(message => message === 'voice.reply.unspoken')).toHaveLength(1);
   });
 
   test('the model is read by its path, never sent: only the runtime crosses to the worker', async () => {

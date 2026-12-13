@@ -104,22 +104,41 @@ describe('FileTranscriptChanges', () => {
     const file = join(root, 'session.jsonl');
     await writeFile(file, '{"type":"user"}\n');
     const heard: string[] = [];
-    const { files, seen } = observing(hub());
+    const events = hub();
+    const { files, seen } = observing(events);
+    // The watch ignores a notice that arrives while its own stat is still running, so a test that appends again
+    // too early can have its append swallowed by the late duplicate notice of the one before.
+    let statting = 0;
     const changes = new FileTranscriptChanges({
       file: async () => file,
-      stat: stamp,
+      stat: async path => {
+        statting += 1;
+        try {
+          return await stamp(path);
+        } finally {
+          statting -= 1;
+        }
+      },
       files,
       clock: { now: () => NOW },
     });
     const watch = changes.watch('s1', at => heard.push(at));
     cleanups.add(() => watch.close());
+    const probe = await probeOn(events, root);
     // The hub's own first report of the path has come and been looked at (the watch's look, then the report's).
     await waitFor(() => seen.subscriptions >= 1, 'the watch to be subscribed to the transcript');
     const beforeAppend = heard.length;
+    /** The hub has been through every notice for what was written, and the watch has finished looking at each. */
+    const settled = async (): Promise<void> => {
+      await probe();
+      await waitFor(() => statting === 0, 'the watch to finish looking at the notices');
+    };
+    await settled();
 
-    // Act — the second append waits for the first to be heard, so the hub has finished its pass.
+    // Act — each append waits for the hub to settle, so no notice of one lands while the look at the other runs.
     await appendFile(file, '{"type":"assistant"}\n');
     const afterFirst = await heardAtLeast(heard, 1);
+    await settled();
     await appendFile(file, '{"type":"assistant","n":2}\n');
     const afterSecond = await heardAtLeast(heard, 2);
 

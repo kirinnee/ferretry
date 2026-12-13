@@ -216,6 +216,7 @@ describe('claude and codex in the folders their installers write to, PATH held f
       '/h/.local/bin',
       '/h/.npm-global/bin',
       '/h/.bun/bin',
+      '/nix/var/nix/profiles/default/bin',
       '/h/.nix-profile/bin',
       '/h/.local/state/nix/profile/bin',
       '/usr/local/bin',
@@ -223,8 +224,9 @@ describe('claude and codex in the folders their installers write to, PATH held f
     expect(harnessFallbackDirectories({ home: '/h', platform: 'linux', xdgStateHome: '/s' })).toContain(
       '/s/nix/profile/bin',
     );
-    // A relative XDG value or no home is never searched against the working folder.
+    // A relative XDG value or no home is never searched against the working folder (absolute folders remain).
     expect(harnessFallbackDirectories({ home: '', platform: 'linux', xdgStateHome: 'rel' })).toEqual([
+      '/nix/var/nix/profiles/default/bin',
       '/usr/local/bin',
     ]);
   });
