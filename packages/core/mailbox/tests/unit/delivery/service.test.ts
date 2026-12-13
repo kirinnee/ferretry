@@ -2932,6 +2932,48 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
         should(stopped.terminal.calls).not.containEql('submitComposer');
       });
 
+      it('never presses identical words a person types after the rewind LEFT the box (review of PR 3357, fix 2)', async () => {
+        // The reviewer's repro, through the production parsed-transcript proof: the service saw the rewind, then an empty
+        // composer, then the person's replacement draft reading the same. The newest stop is still speech wins and the
+        // user record is still unanswered, but the rewound words left the prompt: that repair is over for good.
+        const key = spoken().evidence!.key;
+        const proof = (): SendRetractionProof =>
+          new EntriesRetractionProof({ entries: async () => [{ id: key, role: 'user' as const }] });
+        // Seen by the Warden's look (it presses nothing), or by the queue's while a person types (it waits).
+        const looks: Array<[SendPaneObservation, (built: Parts) => Promise<unknown>, unknown]> = [
+          [pane({ draft: WORDS }), async built => await built.service.retractedDraft(ID), 'send-0'],
+          [
+            pane({ draft: WORDS, typing: true }),
+            async built => await built.service.finishOwnDraft(ID),
+            { kind: 'stuck', sendId: 'send-0', tried: false },
+          ],
+        ];
+        for (const [first, look, saw] of looks) {
+          const built = taken([first, pane({}), pane({ draft: WORDS })], proof(), spoken());
+
+          should(await look(built)).eql(saw);
+          should(built.ledger.records.get('send-0')).match({ rewind: 'seen' });
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+
+          // The person's own identical draft: every path leaves it alone.
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'foreign' });
+          should(await built.service.retractedDraft(ID)).be.undefined();
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(await built.service.send(request()).catch((error: unknown) => error)).be.instanceof(SendRefused);
+          should(built.terminal.calls).not.containEql('submitComposer');
+          should(built.ledger.records.get('send-0')).match({ fate: 'delivered', rewind: 'cleared' });
+          should(built.ledger.records.get('send-0')?.retractionRepairs).be.undefined();
+        }
+
+        // Without the empty box in between, the same rewind is still repaired.
+        const kept = taken([pane({ draft: WORDS })], proof(), spoken());
+        should(await kept.service.retractedDraft(ID)).equal('send-0');
+        should(await kept.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+        should(kept.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        should(kept.ledger.records.get('send-0')?.rewind).be.undefined();
+      });
+
       it('settles each repair on its OWN new user record, over two full repair-and-settle cycles (review of PR 3357, 2)', async () => {
         // Through the real repair (`reopenedRetraction`) and the tracker's real matcher (`judgeWatchedSends`).
         const record = (key: string, observedAt: string): ObservedHumanInput => ({

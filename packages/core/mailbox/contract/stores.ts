@@ -144,6 +144,14 @@ export interface SendRecord {
    */
   readonly retractionRepairs?: number | undefined;
   /**
+   * What the send path has SEEN of this delivered send's text rewound into the composer (&B153): `seen` once an idle box
+   * showed it exactly, `cleared` once a later idle box no longer did. Cleared is final for that rewind — the words left the
+   * prompt, so text reading the same that appears later is a person's, and no path presses it (review of PR 3357). A repair
+   * Enter resets it, since the send is open again and only a NEW rewind of its new record can be seen. The daemon's own
+   * bookkeeping: it never leaves the daemon.
+   */
+  readonly rewind?: 'seen' | 'cleared' | undefined;
+  /**
    * A re-attempt typed it into a BUSY pane. With a first transport that rode a harness queue, this
    * is what `typedIntoBusyPane` reads, and the daemon's own bookkeeping: it never leaves the daemon.
    */
@@ -193,6 +201,7 @@ export type SendSettlement = Partial<
     | 'typedNotSent'
     | 'submitNudges'
     | 'retractionRepairs'
+    | 'rewind'
     | 'busyTyped'
     | 'untyped'
     | 'stuckAt'

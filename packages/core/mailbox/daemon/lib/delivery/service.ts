@@ -1041,6 +1041,7 @@ export class SessionSendService {
   > {
     const result = await this.ports.serial.run(id, async () => {
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (pane.draft === undefined) return { kind: 'clear' as const };
       const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
       // A delivered pointer nothing proves the harness took back is a person's to deal with (&B153): a recall.
@@ -1065,6 +1066,7 @@ export class SessionSendService {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) return 'refused';
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (this.finishable(pane) && pane.draft === undefined) return 'absent';
       return (await this.enterOwnText(id, current, 'warden', STRANDED_ENTER_LIMIT + 1, pane)).outcome;
     });
@@ -1173,6 +1175,7 @@ export class SessionSendService {
     pane: SendPaneObservation,
     except?: string,
   ): Promise<{ readonly target: SendTarget; readonly pane: SendPaneObservation }> {
+    await this.noteRewinds(target.id, pane);
     if (pane.draft === undefined) return { target, pane };
     const draft = pane.draft;
     const records = (await this.ports.ledger.list(target.id)).filter(record => record.sendId !== except);
@@ -1192,6 +1195,17 @@ export class SessionSendService {
    */
   private refuseWhileParked(id: SessionId, pane: SendPaneObservation): void {
     if (pane.startupParked === true) throw startupParkedPending(id);
+  }
+
+  /**
+   * Records what this look at the box proves about rewound text (`rewindMarks`), under the caller's lock and before any
+   * decision reads the ledger: a rewind SEEN, or one that has since left the prompt and is CLEARED for good (review of
+   * PR 3357, fix 2). Only an idle, undialogued pane is read — a busy or dialogued one may not draw the composer at all.
+   */
+  private async noteRewinds(id: SessionId, pane: SendPaneObservation): Promise<void> {
+    if (!this.finishable(pane)) return;
+    for (const mark of takenBack.rewindMarks(pane.draft, await this.ports.ledger.list(id)))
+      await this.ports.ledger.settle(id, mark.sendId, { rewind: mark.rewind });
   }
 
   /** A pane where Enter submits the composer: alive, not mid-turn, not parked on a dialog, and not holding a submission until startup ends. */
@@ -1236,11 +1250,12 @@ export class SessionSendService {
    */
   async retractedDraft(id: SessionId): Promise<string | undefined> {
     return await this.ports.serial.run(id, async () => {
-      const records = await this.ports.ledger.list(id);
-      if (!records.some(record => retractedText(record, records) !== undefined)) return undefined;
+      const before = await this.ports.ledger.list(id);
+      if (!before.some(record => retractedText(record, before) !== undefined)) return undefined;
       const pane = await this.ports.terminal.observe(id);
+      await this.noteRewinds(id, pane);
       if (!this.finishable(pane) || pane.draft === undefined) return undefined;
-      const stranded = strandedSend(pane.draft, records);
+      const stranded = strandedSend(pane.draft, await this.ports.ledger.list(id));
       // Flagged when provably ours, so one already repaired once is still reported and the Warden escalates it —
       // `resubmitStuck` refuses to press it again (`provablyStranded`).
       return stranded?.fate === 'delivered' && (await takenBack.oursInTheBox(this.ports, id, stranded))

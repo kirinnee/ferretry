@@ -3,6 +3,7 @@ import {
   type ClockPort,
   lastTypedMs,
   RETRACTION_REPAIR_LIMIT,
+  retractedText,
   type SendInterruptCauses,
   type SendLedger,
   type SendRetractionProof,
@@ -32,6 +33,9 @@ export interface TakenBackPorts {
  */
 export async function oursInTheBox(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
   if (record.fate !== 'delivered') return true;
+  // The rewound words LEFT the prompt once (`rewindMarks`): that repair is over for good, and the same text seen
+  // again — retyped or recalled — is the person's (review of PR 3357, fix 2). Nothing else ties the box to the rewind.
+  if (record.rewind === 'cleared') return false;
   const stop = ports.interruptCauses?.stoppedSince(id, lastTypedMs(record));
   if (typesPointer(record) ? stop === 'person' : stop !== 'speech-wins') return false;
   const proof = ports.retraction;
@@ -51,6 +55,31 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   // A BOUNDED repair PER SEND (`RETRACTION_REPAIR_LIMIT`, counted in `retractionRepairs` and nowhere else — the Enters an
   // earlier attempt needed are not repairs): taken back that often, it is escalated and never pressed again.
   return (record.retractionRepairs ?? 0) < RETRACTION_REPAIR_LIMIT && (await oursInTheBox(ports, id, record));
+}
+
+/** One change to a send's {@link SendRecord.rewind} mark that a look at the box makes. */
+export interface RewindMark {
+  readonly sendId: string;
+  readonly rewind: 'seen' | 'cleared';
+}
+
+/**
+ * What one look at an IDLE, undialogued box (the caller checks) proves about every delivered send whose text could have
+ * been taken back (`retractedText`): the box showing it exactly (`sameTypedText`) is a rewind SEEN; a box without it after
+ * one was seen — empty, or holding other words — means the rewound text LEFT the prompt, and that rewind is CLEARED. A
+ * cleared rewind is never repaired: the person took the words out, and anything reading the same that appears after is
+ * theirs. Pure: the caller writes the marks.
+ */
+export function rewindMarks(draft: string | undefined, records: readonly SendRecord[]): readonly RewindMark[] {
+  return records.flatMap((record): RewindMark[] => {
+    if (record.rewind === 'cleared') return [];
+    const text = retractedText(record, records);
+    if (text === undefined) return [];
+    const shown = draft !== undefined && sameTypedText(draft, text);
+    if (shown && record.rewind === undefined) return [{ sendId: record.sendId, rewind: 'seen' }];
+    if (!shown && record.rewind === 'seen') return [{ sendId: record.sendId, rewind: 'cleared' }];
+    return [];
+  });
 }
 
 /** Taken-back text is pressed only when the box is EXACTLY it, re-wrapped at most: never clipped or edited, whitespace included. */
@@ -93,6 +122,8 @@ export async function reopenedRetraction(
     deadlineAt: undefined,
     attemptAt: ports.clock.now(),
     evidenceNotBefore: pressedAt,
+    // This rewind is answered by the Enter; only a NEW rewind of the record it writes can be seen (or cleared) next.
+    rewind: undefined,
   });
   return settled ?? record;
 }
