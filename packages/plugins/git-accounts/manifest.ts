@@ -65,6 +65,15 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/git-accounts/ssh/check', {
+        minimum: 'operator',
+        naturallyIdempotent: 'a repeated check reads the current project and returns SSH options; it never runs Git',
+        caller: 'any',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: { skip: 'an SSH authorization check; no remote operation runs on the daemon' },
+        guard: { none: 'public SSH paths and pinned options, or a refusal sentence; no key or token' },
+      }),
       route('POST /v1/git-accounts/:provider/device', {
         minimum: 'operator',
         caller: 'person',
@@ -156,6 +165,11 @@ export default definePlugin({
       }),
     ],
     cli: [
+      verb('git-ssh', {
+        summary: 'check a Git remote command against this ferret’s project, then run pinned SSH',
+        args: [{ name: 'args', help: 'SSH arguments from git, after --', variadic: true }],
+        options: [],
+      }),
       verb('gh', {
         summary:
           "Ferretry's gh: runs gh as the GitHub account this folder's project is linked to (the `gh` on a ferret's PATH calls it)",

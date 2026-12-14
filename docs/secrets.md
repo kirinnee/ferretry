@@ -2475,8 +2475,15 @@ repository's own account, else the project's first account. A link to an account
   from anywhere): `SSH_AUTH_SOCK`, and `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
   registered: `gpg.format=ssh`, `user.signingkey=<public key file>`, `commit.gpgsign`, `tag.gpgsign`, and
-  `core.sshCommand=ssh -F none -o IdentitiesOnly=yes -o IdentityFile=<public key file> -o IdentityAgent=<socket> -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<pinned> -o GlobalKnownHostsFile=none`
-  with `url.git@github.com:.insteadOf=https://github.com/`. `-F none` means the person's `~/.ssh/config` (a
+  `core.sshCommand=<managed git-ssh helper>`, `GIT_SSH_COMMAND` with the same helper, and `ssh.variant=ssh`,
+  with `url.git@github.com:.insteadOf=https://github.com/`. Recorded nickname hosts are rewritten too. The helper
+  calls `fy git-ssh -- <args>`, which asks `POST /v1/git-accounts/ssh/check` on the ferret's own credential.
+  The daemon resolves that ferret's project and permits only exact Git pack or LFS remote commands. Fetches and LFS
+  downloads may name any repository the account can read. Pushes and LFS uploads must name a recorded project repo;
+  a repo's account pin must match too. Unknown commands and unresolved repos are refused, with no default repo.
+  On approval the client streams git's protocol directly through SSH with the same pinned public key, agent socket,
+  known-hosts file, `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes`, `GlobalKnownHostsFile=none` and `-F none`.
+  `-F none` means the person's `~/.ssh/config` (a
   `ProxyCommand`, an `IdentityFile`, `ForwardAgent`, a host alias) is never read, and `IdentitiesOnly` with that one
   public `IdentityFile` offers exactly this account's key from the agent and no key from the host.
 - **No secret is in the environment.** The socket path and the public key file are not secrets; the agent signs and
@@ -2512,8 +2519,9 @@ not a sandbox. A process of the ferret can set its own environment or pass its o
 an ssh agent socket a login set stays in the environment (ignored by `IdentityAgent=none`, not removed). A slot that
 holds the person's OWN key is not blocked: it was never Ferretry's. An account with no key Ferretry made (none, or the
 person's own) is launched exactly as before and gets no sentence. Only the unavailable-key case changes the
-environment; a served key is unchanged, so a login's own `GIT_SSH_COMMAND` can still outrank the account's
-`core.sshCommand` there (a declared GAP).
+environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`, so a login's own command cannot
+accidentally bypass the helper. Projects without a connected account and plain folders keep their own Git setup,
+unchecked, until setup.
 
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.
@@ -2583,15 +2591,18 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
 **What it does NOT protect against:**
 
 - **Use.** Any ferret in a linked project can do whatever the `repo` scope allows through the commands that pass both
-  lists, as the person: read every private repository, comment, merge, close, re-run. That is the feature. A
+  lists, as the person: read every private repository, and comment, merge, close or re-run in the project's repos. That is the feature. A
   prompt-injected ferret can use it the same way.
 - **A child can still see its own environment.** The `gh` child holds the token, and so does anything `gh` starts. The
   known ways are closed (no extensions, aliases, editor, browser or pager; no `git` in the agent's folder; the daemon's
   `PATH`), but `gh` is a large program and a new flag on an allowed command is not checked here.
 - **An agent reading the state home.** Like every holder here: a ferret's own shell runs as the same user.
-- **GAP: the scope is the whole account.** OAuth apps cannot narrow `repo` to some repositories. So `-R OWNER/NAME`, and
-  a `gh api repos/x/y/…` endpoint, reach **any repository the account can see**, not only the project's: the project's
-  repository is only the default, never a fence.
+- **The credential's scope is the whole account.** GitHub cannot narrow this account's credential to a project.
+  Ferretry fences SSH pushes and `gh` writes against the project's recorded repositories and their account pins.
+  `-R`, positional PR/issue URLs and non-GET REST endpoints are checked; fields without an explicit method mean POST.
+  An unresolved write target is refused. Reads remain open to any repo the account can read.
+  **This stops accidents, not a hostile ferret using the person's own keys by full path**, or deliberately invoking
+  SSH itself with an already available agent socket. It is an application check, not a process sandbox.
 - **GAP: a folder decides the account, and a ferret's folder can be broad.** A ferret may name only its own work folder
   or one below it, and `gh` runs as the account of the ferret's **own** work folder (the first account the resolver
   finds for it), the same as B4's SSH. A ferret whose work folder is a **parent of several projects** cannot select a

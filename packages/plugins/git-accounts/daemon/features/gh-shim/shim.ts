@@ -23,12 +23,12 @@ const PANE_CONFIG_MODE = 0o500;
 const word = (text: string): string => (/^[A-Za-z0-9_./-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 /** The shim's text. Only a bound canonical installed client and its trusted identity verifier are accepted. */
-export const shimScript = (client: BoundProgram): string => `#!/bin/sh
+export const shimScript = (client: BoundProgram, command = 'gh'): string => `#!/bin/sh
 if [ -L ${word(client.program)} ] || [ "$(LC_ALL=C ${client.check.argv.map(word).join(' ')} 2>/dev/null)" != ${word(client.check.expected)} ]; then
   printf '%s\\n' 'GitHub client unavailable' >&2
   exit 1
 fi
-exec ${word(client.program)} gh -- "$@"
+exec ${word(client.program)} ${word(command)} -- "$@"
 `;
 
 export interface GhShimFolders {
@@ -59,6 +59,7 @@ export async function closeGhConfig(folder: RunFolder): Promise<string> {
 export async function installGhShim(folder: RunFolder, client: BoundProgram): Promise<GhShimFolders | undefined> {
   if (!(await folder.isPrivate())) return undefined;
   await folder.publish(`${SHIM_FOLDER}/${SHIM_NAME}`, shimScript(client), 0o755);
+  await folder.publish(`${SHIM_FOLDER}/git-ssh`, shimScript(client, 'git-ssh'), 0o755);
   await folder.emptyDirectory(PANE_CONFIG_FOLDER, PANE_CONFIG_MODE);
   return ghShimFolders(folder);
 }
