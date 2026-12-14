@@ -60,25 +60,60 @@ const hasError = (text: string): boolean => text.startsWith('##[error]');
 const FAILED = new Set(['failure', 'timed_out']);
 
 interface Bucket {
-  readonly step: ActionsStepInput | undefined;
+  /** The job's steps this part of the log belongs to: one, or several when the log cannot tell them apart. */
+  readonly members: readonly ActionsStepInput[];
   readonly name: string;
   readonly lines: string[];
   errored: boolean;
 }
 
+/** One answer holds at most this many steps (the wire's own bound is one more, for the folded rest). */
+const MAX_STEPS = 1000;
+const MAX_NAMES = 3;
+
+const isFailed = (step: ActionsStepInput): boolean => FAILED.has(step.conclusion ?? '');
+
+const bucketOf = (members: readonly ActionsStepInput[], name: string): Bucket => ({
+  members,
+  name,
+  lines: [],
+  errored: false,
+});
+
+/** The names of steps the log could not tell apart: the failed ones first, so the one that matters is never cut off. */
+function joinedName(members: readonly ActionsStepInput[]): string {
+  const ordered = [...members.filter(isFailed), ...members.filter(step => !isFailed(step))];
+  const shown = ordered.slice(0, MAX_NAMES).map(step => step.name);
+  return ordered.length > MAX_NAMES ? `${shown.join(' + ')} + ${ordered.length - MAX_NAMES} more` : shown.join(' + ');
+}
+
+/** More parts than the wire allows: the rest is folded into one last part (its lines stay, a failure in it stays marked). */
+function folded(buckets: readonly Bucket[]): Bucket[] {
+  if (buckets.length <= MAX_STEPS) return [...buckets];
+  const rest = buckets.slice(MAX_STEPS);
+  const last = bucketOf(
+    rest.flatMap(bucket => bucket.members),
+    `The rest of the log (${rest.length} more parts)`,
+  );
+  for (const bucket of rest) {
+    last.lines.push(`▸ ${bucket.name}`, ...bucket.lines);
+    last.errored ||= bucket.errored;
+  }
+  return [...buckets.slice(0, MAX_STEPS), last];
+}
+
 function finish(buckets: readonly Bucket[], jobFailed: boolean): CiLogStep[] {
-  const named = buckets.some(bucket => bucket.step !== undefined && FAILED.has(bucket.step.conclusion ?? ''));
-  return buckets
-    .filter(bucket => bucket.lines.length > 0)
-    .map(bucket => {
-      const failed = named ? FAILED.has(bucket.step?.conclusion ?? '') : jobFailed && bucket.errored;
-      return {
-        ...(bucket.step === undefined ? {} : { number: bucket.step.number }),
-        name: bucket.name.slice(0, 500),
-        failed,
-        text: bucket.lines.join('\n'),
-      };
-    });
+  const named = buckets.some(bucket => bucket.members.some(isFailed));
+  return folded(buckets.filter(bucket => bucket.lines.length > 0)).map(bucket => {
+    const failed = named ? bucket.members.some(isFailed) : jobFailed && bucket.errored;
+    const lead = bucket.members.find(isFailed) ?? bucket.members[0];
+    return {
+      ...(lead === undefined ? {} : { number: lead.number }),
+      name: bucket.name.slice(0, 500),
+      failed,
+      text: bucket.lines.join('\n'),
+    };
+  });
 }
 
 const seconds = (instant: string | null): number | undefined => {
@@ -98,31 +133,81 @@ export function splitJobLog(raw: string, steps: readonly ActionsStepInput[], job
   return timed.length > 0 ? byTime(lines, timed, jobFailed) : byGroup(lines, jobFailed);
 }
 
+/** The steps that started in the same second, in order, with the lines of that stretch of the log. */
+interface Run {
+  readonly start: number;
+  readonly steps: ActionsStepInput[];
+  readonly lines: Line[];
+}
+
 function byTime(
   lines: readonly Line[],
   timed: readonly { step: ActionsStepInput; start: number }[],
   jobFailed: boolean,
 ): CiLogStep[] {
-  const buckets: Bucket[] = timed.map(({ step }) => ({ step, name: step.name, lines: [], errored: false }));
+  const runs: Run[] = [];
+  for (const { step, start } of timed) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.start === start) last.steps.push(step);
+    else runs.push({ start, steps: [step], lines: [] });
+  }
   let at = 0;
   for (const line of lines) {
     if (line.at !== undefined) {
-      // Steps run one after another: move on while the next step has already started by this line's time.
-      while (at + 1 < timed.length && (timed[at + 1] as { start: number }).start <= line.at) at += 1;
+      // Steps run one after another: move on while the next run has already started by this line's time.
+      while (at + 1 < runs.length && (runs[at + 1] as Run).start <= line.at) at += 1;
     }
+    (runs[at] as Run).lines.push(line);
+  }
+  return finish(
+    runs.flatMap(run => bucketsOf(run)),
+    jobFailed,
+  );
+}
+
+/**
+ * One run's lines, as one bucket per step. A single step takes them all. Steps that started in the same second share a
+ * stretch of log that has no marker of its own: when the number of top-level `##[group]` sections is exactly the number
+ * of steps, each step takes one (the lines before the first go to the first step). Otherwise the boundary is
+ * ambiguous, and the stretch stays ONE part named for all of its steps, failed if any of them failed.
+ */
+function bucketsOf(run: Run): Bucket[] {
+  const fill = (bucket: Bucket, line: Line): void => {
     const text = shown(line.text);
-    const bucket = buckets[at] as Bucket;
     if (text !== undefined) bucket.lines.push(text);
     if (hasError(line.text)) bucket.errored = true;
+  };
+  if (run.steps.length === 1) {
+    const only = bucketOf(run.steps, (run.steps[0] as ActionsStepInput).name);
+    for (const line of run.lines) fill(only, line);
+    return [only];
   }
-  return finish(buckets, jobFailed);
+  const opens: number[] = [];
+  let depth = 0;
+  run.lines.forEach((line, index) => {
+    if (line.text.startsWith(GROUP)) {
+      if (depth === 0) opens.push(index);
+      depth += 1;
+    } else if (line.text.startsWith(END_GROUP)) depth = Math.max(0, depth - 1);
+  });
+  if (opens.length === run.steps.length) {
+    const buckets = run.steps.map(step => bucketOf([step], step.name));
+    let current = 0;
+    run.lines.forEach((line, index) => {
+      if (opens.includes(index)) current = opens.indexOf(index);
+      fill(buckets[current] as Bucket, line);
+    });
+    return buckets;
+  }
+  const together = bucketOf(run.steps, joinedName(run.steps));
+  for (const line of run.lines) fill(together, line);
+  return [together];
 }
 
 function byGroup(lines: readonly Line[], jobFailed: boolean): CiLogStep[] {
-  const buckets: Bucket[] = [{ step: undefined, name: 'Log', lines: [], errored: false }];
+  const buckets: Bucket[] = [bucketOf([], 'Log')];
   for (const line of lines) {
-    if (line.text.startsWith(GROUP))
-      buckets.push({ step: undefined, name: line.text.slice(GROUP.length), lines: [], errored: false });
+    if (line.text.startsWith(GROUP)) buckets.push(bucketOf([], line.text.slice(GROUP.length)));
     const text = shown(line.text);
     const bucket = buckets.at(-1) as Bucket;
     if (text !== undefined) bucket.lines.push(text);

@@ -12,6 +12,15 @@ const MAX_CHARS = 16 * 1024 * 1024;
 export class JobLogCache {
   readonly #entries = new Map<string, { log: CiJobLog; size: number }>();
   #size = 0;
+  #generation = 0;
+
+  /**
+   * Counts every clearing. A read takes it BEFORE its first await and gives it back with its answer: an answer read
+   * across a clearing (an account removed, maybe reconnected under the same id) is neither kept nor served.
+   */
+  get generation(): number {
+    return this.#generation;
+  }
 
   get(key: string): CiJobLog | undefined {
     const found = this.#entries.get(key);
@@ -21,7 +30,8 @@ export class JobLogCache {
     return found.log;
   }
 
-  put(key: string, log: CiJobLog): void {
+  put(key: string, log: CiJobLog, generation: number): void {
+    if (generation !== this.#generation) return;
     const size = log.steps.reduce((sum, step) => sum + step.text.length, 0);
     if (size > MAX_CHARS) return;
     this.#drop(key);
@@ -35,6 +45,7 @@ export class JobLogCache {
   }
 
   clear(): void {
+    this.#generation += 1;
     this.#entries.clear();
     this.#size = 0;
   }
@@ -56,6 +67,7 @@ export const jobLogRoute =
   (deps: CiRouteDeps, cache: JobLogCache): RouteHandler =>
   async call => {
     onlyParameters(call.request, []);
+    const generation = cache.generation;
     const jobId = positiveInt(decodeParameter(call.params.get('jobId') ?? '') ?? '', 'the job id');
     const scope = await scopeOf(deps, call.params);
     const key = `${scope.project}|${scope.account}|${scope.repo.owner}/${scope.repo.name}|${jobId}`;
@@ -78,14 +90,21 @@ export const jobLogRoute =
       if (error.status === 403) throw new ApiError(502, error.message, PULLS_CODES.denied);
       throw new ApiError(502, error.message, PULLS_CODES.github);
     }
+    if (cache.generation !== generation)
+      throw new ApiError(
+        409,
+        'the GitHub account changed while the log was being read; open it again',
+        PULLS_CODES.noAccount,
+      );
     const failedJob =
       job.value.conclusion !== null && job.value.conclusion !== 'success' && job.value.conclusion !== 'skipped';
     const log: CiJobLog = {
       jobId,
       steps: splitJobLog(fetched.text, job.value.steps, failedJob),
       truncated: fetched.truncated,
+      endMissing: fetched.endMissing,
       totalBytes: fetched.totalBytes,
     };
-    if (job.value.status === 'completed') cache.put(key, log);
+    if (job.value.status === 'completed') cache.put(key, log, generation);
     return jsonResponse(log);
   };

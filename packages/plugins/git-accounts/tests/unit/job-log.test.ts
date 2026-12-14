@@ -48,7 +48,10 @@ describe('a job log', () => {
       'productionresultssa7.blob.core.windows.net': () => new Response('step one\nstep two\n'),
     });
     const answer = await ask(http);
-    expect(answer).toEqual({ status: 200, log: { text: 'step one\nstep two\n', truncated: false, totalBytes: 18 } });
+    expect(answer).toEqual({
+      status: 200,
+      log: { text: 'step one\nstep two\n', truncated: false, totalBytes: 18, endMissing: false },
+    });
     expect(seen.map(each => new URL(each.url).host)).toEqual([
       'api.github.com',
       'productionresultssa7.blob.core.windows.net',
@@ -158,5 +161,93 @@ describe('a job log', () => {
       'https://evil.example/repos/o/r/actions/jobs/1/logs',
     ])
       await expect(http.logText({ url, bearer: TOKEN, maxBytes: 1024 })).rejects.toBeInstanceOf(TypeError);
+  });
+
+  test('keeps every ordinary line of a long timestamped log and masks only the lines that hold the token', async () => {
+    const stamped = Array.from(
+      { length: 10_000 },
+      (_, at) => `2026-12-01T10:00:00.${String(at % 1000).padStart(3, '0')}1234Z PASS test ${at}`,
+    );
+    stamped[5000] = `2026-12-01T10:00:00.0000000Z token is ${TOKEN} here`;
+    stamped[7000] = `2026-12-01T10:00:00.0000000Z encoded ${Buffer.from(TOKEN).toString('base64')} here`;
+    const body = `${stamped.join('\n')}\n`;
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(body),
+    });
+    const text = (await ask(http, 8 * 1024 * 1024)).log?.text ?? '';
+    const out = text.split('\n');
+    expect(out).toHaveLength(10_001);
+    expect(out[0]).toBe(stamped[0]);
+    expect(out[4999]).toBe(stamped[4999]);
+    expect(out[9999]).toBe(stamped[9999]);
+    expect(out[5000]).toBe('[redacted]');
+    expect(out[7000]).toBe('[redacted]');
+    expect(out.filter(line => line === '[redacted]')).toHaveLength(2);
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain(Buffer.from(TOKEN).toString('base64'));
+  });
+
+  test('a very long line is checked in windows: the token inside it (on a window seam too) blanks that line only', async () => {
+    const filler = 'x '.repeat(40_000);
+    const seam = 'y'.repeat(16 * 1024 - 1024 - 10);
+    const body = [`${filler}${TOKEN}${filler}`, 'ordinary', `${seam}${TOKEN}${seam}`, 'after'].join('\n');
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(body),
+    });
+    const text = (await ask(http, 8 * 1024 * 1024)).log?.text ?? '';
+    expect(text).toBe('[redacted]\nordinary\n[redacted]\nafter');
+  });
+
+  test('a chunk bigger than the cap is copied from its end only, and the tail is the log’s real end', async () => {
+    const whole = 'a'.repeat(5000) + '\n' + lines(100);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(whole));
+        controller.close();
+      },
+    });
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(body),
+    });
+    const log = (await ask(http, 2048)).log;
+    expect(log?.endMissing).toBe(false);
+    expect(whole.endsWith(log?.text ?? 'x')).toBe(true);
+    expect(log?.text.endsWith('line 99\n')).toBe(true);
+  });
+
+  test('a tail with no line break is one long line: it is kept, not erased', async () => {
+    const whole = 'b'.repeat(10_000);
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(whole),
+    });
+    const log = (await ask(http, 1024)).log;
+    expect(log?.truncated).toBe(true);
+    expect(log?.text).toBe('b'.repeat(1024));
+  });
+
+  test('a log past the read ceiling says its end was NOT read, and a log of exactly that size does not', async () => {
+    const chunk = new Uint8Array(1024 * 1024).fill(0x61);
+    const stream = (megabytes: number) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let each = 0; each < megabytes; each += 1) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+    const over = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(stream(65)),
+    });
+    const past = (await ask(over.http, 4096)).log;
+    expect(past).toMatchObject({ truncated: true, endMissing: true, totalBytes: 64 * 1024 * 1024 });
+    const exact = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(stream(64)),
+    });
+    expect((await ask(exact.http, 4096)).log).toMatchObject({ truncated: true, endMissing: false });
   });
 });

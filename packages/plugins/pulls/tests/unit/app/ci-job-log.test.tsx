@@ -11,6 +11,7 @@ const SCOPE = { project: PROJECT, repo: { owner: 'octo', name: 'hello' } };
 const LOG: CiJobLog = {
   jobId: 0,
   truncated: true,
+  endMissing: false,
   totalBytes: 5_000_000,
   steps: [
     { number: 1, name: 'Set up job', failed: false, text: 'Runner 2.1\nready' },
@@ -79,5 +80,50 @@ describe('Show log on a failed job', () => {
     await settleUntil(() => mounted.container.querySelector('[data-ci-log-failed-read]') !== null, 'failure', interact);
     expect(mounted.container.textContent).toContain('may have expired');
     expect(mounted.container.textContent).toContain('Try again');
+  });
+
+  const open = async (log: CiJobLog) => {
+    const client: CiClient = {
+      call: async <Answer,>(route: string, init?: { params?: Readonly<Record<string, string>> }): Promise<Answer> =>
+        (route === JOB_LOG_ROUTE ? { ...log, jobId: Number(init?.params?.jobId) } : failedRun()) as Answer,
+    };
+    const mounted = await mount(
+      <RouterProvider>
+        <CiRunPage client={client} scope={SCOPE} runId={1} nowMs={NOW} />
+      </RouterProvider>,
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-ci-log]') !== null, 'log control', interact);
+    await click(
+      must(
+        [...mounted.container.querySelectorAll('button')].find(each => (each.textContent ?? '').includes('Show log')),
+        'Show log',
+      ),
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-ci-log-ready]') !== null, 'log ready', interact);
+    return mounted;
+  };
+
+  test('a dense log mounts only the rows near the viewport, however many lines it has, and says how to reach the end', async () => {
+    const text = Array.from({ length: 100_000 }, (_, index) => `line ${index + 1}`).join('\n');
+    const mounted = await open({
+      ...LOG,
+      truncated: false,
+      steps: [{ number: 2, name: 'Run tests', failed: true, text }],
+    });
+    const rows = mounted.container.querySelectorAll('[data-ci-log-line]');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(200);
+    expect(mounted.container.querySelectorAll('*').length).toBeLessThan(1000);
+    expect(rows[0]?.getAttribute('data-ci-log-line')).toBe('1');
+    expect(mounted.container.textContent).toContain('Go to the end (100000 lines)');
+  });
+
+  test('says when the END of a huge log was never read, apart from a cut front', async () => {
+    const mounted = await open({ ...LOG, truncated: true, endMissing: true, totalBytes: 64 * 1024 * 1024 });
+    const note = must(mounted.container.querySelector('[data-ci-log-cut]'), 'the note');
+    expect(note.getAttribute('data-ci-log-cut')).toBe('end');
+    expect(note.textContent).toContain('too large to read to its end');
+    expect(note.textContent).toContain('64 MiB');
+    expect(note.textContent).not.toContain('only its end is shown');
   });
 });

@@ -27,7 +27,12 @@ export interface GithubLogRequest {
 /** `log` is set only on a 200 (the tail of the text, cut when it was longer than `maxBytes`); another status is GitHub's own answer. */
 export interface GithubLogResponse {
   readonly status: number;
-  readonly log?: { readonly text: string; readonly truncated: boolean; readonly totalBytes: number };
+  readonly log?: {
+    readonly text: string;
+    readonly truncated: boolean;
+    readonly totalBytes: number;
+    readonly endMissing: boolean;
+  };
 }
 export interface GithubHttp {
   request(request: GithubRequest): Promise<GithubResponse>;
