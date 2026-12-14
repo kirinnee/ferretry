@@ -2255,6 +2255,37 @@ describe('the voice stream: speech back before the hold ends is joined, and held
     expect(r.sent[0]?.message).toContain(JOINED);
   });
 
+  test('RED→GREEN: a 2.96 s pause, then the first scan of the resumed speech is held while 480 ms more arrives, is ONE send', async () => {
+    const lag = gateOf();
+    let lagging = false;
+    let lagged = false;
+    const r = await rig({
+      engine: {
+        ...takes(budget),
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          // The first scan that holds a little resumed speech (under 256 ms: no span yet) is answered late.
+          if (lagging && !lagged && spans.length === 0 && samples.some(sample => Math.abs(sample) * 32768 >= 1_000)) {
+            lagged = true;
+            await lag.wait;
+          }
+          return spans;
+        },
+      },
+    });
+    r.start(chat);
+    await firstHalf(r, 2_960);
+    lagging = true;
+    await r.talk(160, { loud: true });
+    await r.talk(480, { loud: true }); // buffers while that scan is out, past the end of the detection window
+    expect(lagged).toBe(true);
+    lag.open();
+    await r.talk(1_000, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
   test('RED→GREEN: speech back at 1.5 s for 400 ms, then 2.4 s of Mute before the decode is released, is ONE send', async () => {
     const gate = gateOf();
     const r = await rig({ engine: takes(budget, gate) });

@@ -376,9 +376,11 @@ export class VoiceStream implements SocketHandler {
         if (this.held.due(this.parts.clock.nowMs(), holdMs, this.uplink.muted)) {
           // Audio already here that began before the deadline (or the mute) is the rest of the sentence: look at it first, and
           // give the detector the time it needs to see a voice that began just before the deadline.
+          // Whether the window has run out (or the person muted) is read BEFORE the scan takes its input: a scan that began inside the
+          // window may have left audio that arrived while it ran unseen, and that audio is looked at on the next pass before anything goes.
+          const settled = this.held.settled(this.parts.clock.nowMs(), holdMs, this.uplink.muted);
           const late = this.samples.length > this.seenLength && (await this.scanIdle(this.held.deadline(holdMs)));
-          if (this.phase === 'idle' && (late || this.held.settled(this.parts.clock.nowMs(), holdMs, this.uplink.muted)))
-            await this.sendHeld();
+          if (this.phase === 'idle' && (late || settled)) await this.sendHeld();
         } else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
         else await this.scanIdle();
         // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
