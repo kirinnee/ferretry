@@ -87,6 +87,41 @@ describe('echo canceller', () => {
     });
   }
 
+  /** The microphone's echo of `ref` when the delay starts at `delayMs` and grows by `driftMsPerSecond` (two clocks that disagree). */
+  const drifting = (ref: Float32Array, delayMs: number, driftMsPerSecond: number): Float32Array => {
+    const mic = new Float32Array(ref.length);
+    for (let index = 0; index < mic.length; index += 1) {
+      const position = index - (delayMs + (driftMsPerSecond * index) / ECHO_RATE) * (ECHO_RATE / 1000);
+      const whole = Math.floor(position);
+      const fraction = position - whole;
+      let sum = 0;
+      for (let tap = -7; tap <= 8; tap += 1) {
+        const u = tap - fraction;
+        const sinc = Math.abs(u) < 1e-9 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u);
+        sum += (ref[whole + tap] ?? 0) * sinc * (0.5 + 0.5 * Math.cos((Math.PI * u) / 8.5));
+      }
+      mic[index] = 0.5 * sum;
+    }
+    return mic;
+  };
+
+  for (const driftMsPerSecond of [0.5, -0.5, 0.1]) {
+    test(`keeps cancelling an echo whose delay drifts ${driftMsPerSecond} ms every second (two clocks that disagree): 20 dB or better once it has learned the drift`, () => {
+      const ref = speechLike(14, 11);
+      const mic = drifting(ref, 80, driftMsPerSecond);
+      const { out } = run(mic, ref);
+      expect(erle(mic, out, 7, 14)).toBeGreaterThanOrEqual(20);
+    });
+  }
+
+  test('a fixed delay stays as exact as it was before the drift was followed', () => {
+    const ref = speechLike(14, 11);
+    const mic = echoOf(ref, 60, 0.5);
+    const { out, canceller } = run(mic, ref);
+    expect(erle(mic, out, 10, 14)).toBeGreaterThanOrEqual(60);
+    expect(canceller.stats().delayMs).toBeCloseTo(60, 0);
+  });
+
   test('takes out at least 12 dB of a room echo through a clipping speaker', () => {
     const ref = speechLike(10, 7);
     const mic = echoOf(ref, 80, 0.6, true);
