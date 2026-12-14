@@ -36,7 +36,10 @@ export function servePosts(fake: FakeGithub, repo = 'octo/demo', number = 7): Fa
   fake.on('POST', `/repos/${repo}/pulls/${number}/comments`, rest('line'));
   fake.on('POST', `/repos/${repo}/pulls/${number}/reviews`, request => {
     if (state.status !== 201) return { status: state.status, body: { message: 'fake refusal with GitHub words' } };
-    const body = request.body as { body?: string };
+    const body = request.body as { body?: string; event?: string };
+    // What GitHub documents: `body` is required for COMMENT and REQUEST_CHANGES.
+    if (body.event !== 'APPROVE' && (body.body ?? '').trim() === '')
+      return { status: 422, body: { message: 'Unprocessable Entity: body is required' } };
     next += 1;
     state.posted.push({ kind: 'review', body: body.body ?? '', payload: request.body, id: String(next) });
     // A review answers 200, not 201.

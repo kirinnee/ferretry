@@ -74,7 +74,8 @@ export function ReviewSheet({
   const verdict = own ? 'COMMENT' : event;
   const busy = phase.status === 'posting';
   const over = body.length > MAX_POST_BODY;
-  const hasWords = body.trim() !== '' || pending.length > 0;
+  // GitHub requires a summary for a comment and a change request; only an approval may go without one.
+  const hasWords = body.trim() !== '';
   const ready =
     login !== undefined &&
     login !== null &&
@@ -132,7 +133,7 @@ export function ReviewSheet({
         )}
 
         <label className="grid gap-xs text-meta text-muted">
-          Summary{verdict === 'APPROVE' ? ' (optional)' : ''}
+          Summary{verdict === 'APPROVE' ? ' (optional)' : ' (needed)'}
           <textarea
             className="kt-input min-h-[6rem] resize-y"
             data-review-body=""

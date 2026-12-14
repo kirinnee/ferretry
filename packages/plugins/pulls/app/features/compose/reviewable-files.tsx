@@ -9,6 +9,7 @@ import type { PullAddress, PullsClient } from './api.ts';
 import { useMaybeCompose } from './context.tsx';
 import { DiffSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';
+import { ResolveButton } from './resolve-button.tsx';
 
 /** Which rows the files' hunks draw: asked of the parser E5 owns, one file's patch read once and only when asked. */
 function rowsOf(files: readonly PullFile[]): DiffRows {
@@ -98,7 +99,14 @@ export function ReviewableFiles({
       </DiffSelectionScope>
       {placement !== undefined && (
         <div data-compose-extras="">
-          <OutdatedThreads placement={placement} />
+          <OutdatedThreads
+            actions={thread => (
+              <div className="flex flex-wrap items-center gap-xs px-sm pb-xs">
+                <ResolveButton thread={thread} />
+              </div>
+            )}
+            placement={placement}
+          />
         </div>
       )}
     </div>

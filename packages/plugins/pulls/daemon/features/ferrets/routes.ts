@@ -13,6 +13,7 @@ import {
   FerretChoicesAnswerSchema,
   type FerretRef,
   MAX_FERRET_CHOICES,
+  PULLS_CAPS,
   PULLS_CODES,
   type RepoRef,
 } from '../../../contract/index.ts';
@@ -25,10 +26,45 @@ export interface FerretChoiceServices {
   readonly projects: Pick<ProjectsApi, 'find'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   /** Ferrets, or nothing when it is not there: then no ferret is offered and the quote can still go to the comment. */
-  readonly ferrets: () => Pick<FerretsApi, 'list' | 'repoWorktrees'> | undefined;
+  readonly ferrets: () => Pick<FerretsApi, 'list' | 'repoWorktrees' | 'workFolder'> | undefined;
 }
 
 const param = (call: CallContext, name: string): string => decodeParameter(call.params.get(name) ?? '') ?? '';
+
+/** What a pull request's `head` says: its branch and the repository that branch lives in (absent when a fork was deleted). */
+interface PullHead {
+  readonly ref?: unknown;
+  readonly repo?: { readonly name?: unknown; readonly owner?: { readonly login?: unknown } } | null;
+}
+
+const sameName = (a: unknown, b: string): boolean => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+
+/** The head branch is in the base repository itself (a branch of a fork, or of a deleted fork, is not). */
+function headIsInRepo(head: PullHead | undefined, repo: RepoRef): boolean {
+  const held = head?.repo;
+  return held != null && sameName(held.owner?.login, repo.owner) && sameName(held.name, repo.name);
+}
+
+/** `folder` is `root` or below it (both are absolute paths the daemon itself recorded). */
+function within(root: string, folder: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(folder));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * The picker names a private pull request's head branch and the checkouts a repository has, which are each read only with
+ * `filesystem.use` (the PR read and the worktree read), on top of the `fleet.use` this route declares for the ferrets.
+ */
+function mayReadPrivateCode(call: CallContext): void {
+  const governance = call.governance;
+  if (governance?.governed !== true) return;
+  if (!governance.decide(PULLS_CAPS.read).allowed)
+    throw new NoEffectError(
+      403,
+      'this device may not read the project’s code, so it may not pick a ferret from it',
+      PULLS_CODES.denied,
+    );
+}
 
 /** The repository's common git directory: the identity its checkouts share (the same rule Tidy lists worktrees by). */
 function commonDirectoryOf(project: ProjectInfo, repo: RepoRef): string | undefined {
@@ -50,6 +86,7 @@ export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler
     const number = Number(param(call, 'number'));
     if (named === undefined || !Number.isSafeInteger(number) || number < 1 || number > 2_147_483_647)
       throw new NoEffectError(400, 'that is not a repository and pull request number', PULLS_CODES.refused);
+    mayReadPrivateCode(call);
     const repo = { provider: 'github', ...named } as const;
     const target = await resolveTarget(services, param(call, 'project'), repo);
     if (!target.ok) throw new NoEffectError(target.status, target.message, target.code);
@@ -59,8 +96,10 @@ export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler
       account: target.account,
       path: `/repos/${repo.owner}/${repo.name}/pulls/${String(number)}`,
     });
-    const ref = pull.ok ? (pull.value.body as { head?: { ref?: unknown } } | null)?.head?.ref : undefined;
-    const branch = typeof ref === 'string' ? ref.slice(0, 255) : '';
+    const head = pull.ok ? (pull.value.body as { head?: PullHead } | null)?.head : undefined;
+    const branch = typeof head?.ref === 'string' ? head.ref.slice(0, 255) : '';
+    // A checkout of the same branch NAME proves nothing for a fork: only a head in this very repository can be matched.
+    const provable = branch !== '' && headIsInRepo(head, repo);
 
     const ferrets = services.ferrets();
     const project = await services.projects.find(target.project as never);
@@ -81,14 +120,28 @@ export function ferretChoicesRoute(services: FerretChoiceServices): RouteHandler
         if (!stood.active || !names.has(stood.id)) continue;
         const before = standing.get(stood.id);
         standing.set(stood.id, {
-          onBranch: (before?.onBranch ?? false) || (branch !== '' && row.live.branch === branch),
+          onBranch: (before?.onBranch ?? false) || (provable && row.live.branch === branch),
           working: (before?.working ?? false) || stood.activity === 'working',
         });
       }
-    // A live ferret of this project that stands in no listed checkout is still the project's: it can be picked.
-    for (const ferret of live)
-      if (!standing.has(ferret.id) && (ferret.projectId as string | undefined) === project.id)
+    // A live ferret of this project that stands in no listed checkout is still the project's: it can be picked. Its
+    // membership is its stamp or, because the stamp is not always set, where it works: inside the project's own folder.
+    const unplaced = live.filter(ferret => !standing.has(ferret.id));
+    const folders = await Promise.all(
+      unplaced.map(async ferret =>
+        (ferret.projectId as string | undefined) === project.id
+          ? project.path
+          : (await ferrets.workFolder(ferret.id).catch(() => undefined))?.folder,
+      ),
+    );
+    unplaced.forEach((ferret, index) => {
+      const folder = folders[index];
+      if (
+        (ferret.projectId as string | undefined) === project.id ||
+        (folder !== undefined && within(project.path, folder))
+      )
         standing.set(ferret.id, { onBranch: false, working: false });
+    });
 
     const choices: FerretRef[] = [...standing.entries()]
       .map(([id, state]) => ({ id, name: names.get(id) ?? id, ...state }))

@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  FakeGate,
+  ferretStanding,
+  ownerStanding,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import { ApiError, type CallStanding } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
@@ -40,12 +46,16 @@ interface FakeFerret {
   readonly id: string;
   readonly name: string;
   readonly projectId?: string;
+  /** Where it works (the fleet's own record, which the stamp above does not always carry). */
+  readonly folder?: string;
 }
 
 async function boot(
   options: {
     author?: string;
     headRef?: string;
+    /** The repository the head branch lives in: the base one when absent; `null` for a deleted fork. */
+    headRepo?: string | null;
     api?: GitAccountsApi['api'];
     rows?: readonly FakeRow[];
     live?: readonly FakeFerret[];
@@ -58,12 +68,26 @@ async function boot(
   github.set('/repos/octo/demo/pulls/7', {
     number: 7,
     user: { login: options.author ?? 'someone-else' },
-    head: { ref: options.headRef ?? 'feat/review', sha: 'abc1234def5678' },
+    head: {
+      ref: options.headRef ?? 'feat/review',
+      sha: 'abc1234def5678',
+      repo:
+        options.headRepo === null
+          ? null
+          : {
+              name: (options.headRepo ?? 'octo/demo').split('/')[1],
+              owner: { login: (options.headRepo ?? 'octo/demo').split('/')[0] },
+            },
+    },
   });
   const gate = options.gate ?? new FakeGate();
   let standing: CallStanding = ownerStanding();
   const ferrets = {
-    list: async () => (options.live ?? []).map(each => ({ ...each })),
+    list: async () => (options.live ?? []).map(({ folder: _folder, ...each }) => ({ ...each })),
+    workFolder: async (id: string) => {
+      const folder = (options.live ?? []).find(each => each.id === id)?.folder;
+      return folder === undefined ? undefined : { folder };
+    },
     repoWorktrees: async (commonDirectory: string) => ({
       commonDirectory,
       total: (options.rows ?? []).length,
@@ -158,7 +182,7 @@ describe('POST …/review', () => {
     });
   });
 
-  test('a review needs words or a line comment, unless it is an approval; a bad commit or too many comments is refused', async () => {
+  test('a comment or a change request needs a summary, even with line comments; an approval does not; a bad commit or too many comments is refused', async () => {
     const w = await boot();
     const comments = Array.from({ length: MAX_REVIEW_COMMENTS + 1 }, (_, index) => ({
       path: 'a.ts',
@@ -176,15 +200,29 @@ describe('POST …/review', () => {
     ])
       expect((await w.post('review', review({ requestId: 'req-bbbbbbbbbbbbbbbb', ...bad }))).status).toBe(400);
     expect(w.github.seen).toHaveLength(0);
-    const justLines = await w.post(
+    // GitHub requires the summary for these two events: line comments alone are refused here, before GitHub is asked.
+    for (const event of ['COMMENT', 'REQUEST_CHANGES'])
+      expect(
+        (
+          await w.post(
+            'review',
+            review({
+              requestId: 'req-cccccccccccccccc',
+              event,
+              comments: [{ path: 'a.ts', side: 'right', line: 5, body: 'x' }],
+            }),
+          )
+        ).status,
+      ).toBe(400);
+    expect(w.github.seen).toHaveLength(0);
+    const approveWithLines = await w.post(
       'review',
       review({
-        requestId: 'req-cccccccccccccccc',
-        event: 'COMMENT',
+        requestId: 'req-dddddddddddddddd',
         comments: [{ path: 'a.ts', side: 'right', line: 5, body: 'x' }],
       }),
     );
-    expect(justLines.status).toBe(201);
+    expect(approveWithLines.status).toBe(201);
   });
 
   test('a ferret is refused owner_only, and nothing reaches GitHub or the log', async () => {
@@ -417,6 +455,64 @@ describe('GET …/ferrets', () => {
     expect(ids(await w.host.request('GET', `${BASE}/ferrets`)).ferrets).toEqual([]);
     const bare = await boot({ ferrets: 'absent' });
     expect(ids(await bare.host.request('GET', `${BASE}/ferrets`))).toEqual({ branch: 'feat/review', ferrets: [] });
+  });
+
+  test('a device that may not read the project’s code cannot ask, even with the fleet grant', async () => {
+    let filesystem = false;
+    const w = await boot({
+      rows: [{ branch: 'feat/review', ferrets: [{ id: 'f1', active: true, activity: 'working' }] }],
+      live: [{ id: 'f1', name: 'anya' }],
+    });
+    w.as({
+      ...deviceStanding('phone', undefined, true),
+      governance: {
+        governed: true,
+        decide: demand => ({
+          allowed: demand.capability !== 'filesystem' || filesystem,
+          refusal: filesystem ? 'granted' : 'device-not-granted',
+        }),
+      },
+    } as CallStanding);
+    const refused = await w.host.request('GET', `${BASE}/ferrets`);
+    expect(refused.status).toBe(403);
+    // Not a word of the branch or a ferret leaves with the refusal.
+    expect(JSON.stringify(refused.json())).not.toContain('feat/review');
+    expect(JSON.stringify(refused.json())).not.toContain('anya');
+    // The pull request itself was never asked of GitHub.
+    expect(w.github.seen).toHaveLength(0);
+    filesystem = true;
+    expect(ids(await w.host.request('GET', `${BASE}/ferrets`)).preferred).toBe('f1');
+  });
+
+  test('a branch of a fork never picks the base repository’s checkout of the same name', async () => {
+    const rows = [{ branch: 'patch-1', ferrets: [{ id: 'f1', active: true, activity: 'working' as const }] }];
+    const live = [{ id: 'f1', name: 'anya' }];
+    const fork = await boot({ headRef: 'patch-1', headRepo: 'stranger/demo', rows, live });
+    const answer = ids(await fork.host.request('GET', `${BASE}/ferrets`));
+    expect(answer.branch).toBe('patch-1');
+    expect(answer.preferred).toBeUndefined();
+    expect(answer.ferrets).toEqual([{ id: 'f1', name: 'anya', onBranch: false, working: true }]);
+    // A deleted fork cannot be proved either; a head in the repository itself can (case does not matter).
+    const gone = await boot({ headRef: 'patch-1', headRepo: null, rows, live });
+    expect(ids(await gone.host.request('GET', `${BASE}/ferrets`)).preferred).toBeUndefined();
+    const own = await boot({ headRef: 'patch-1', headRepo: 'Octo/Demo', rows, live });
+    expect(ids(await own.host.request('GET', `${BASE}/ferrets`)).preferred).toBe('f1');
+  });
+
+  test('a ferret that works in the project’s folder, above its repositories, is offered though nothing stamped it', async () => {
+    const w = await boot({
+      rows: [],
+      live: [
+        { id: 'f1', name: 'anya', folder: '/work/demo' },
+        { id: 'f2', name: 'bo', folder: '/work/demo/sub/dir' },
+        { id: 'f3', name: 'cy', folder: '/work/demo-other' },
+        { id: 'f4', name: 'di', folder: '/work/elsewhere' },
+        { id: 'f5', name: 'ed' },
+      ],
+    });
+    const answer = ids(await w.host.request('GET', `${BASE}/ferrets`));
+    expect(answer.preferred).toBeUndefined();
+    expect(answer.ferrets.map(each => each.id)).toEqual(['f1', 'f2']);
   });
 
   test('a ferret may not ask, and a project without the repository is a 404', async () => {

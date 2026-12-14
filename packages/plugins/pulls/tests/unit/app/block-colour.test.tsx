@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { interact, mount, must } from '@ferretry/app/testing';
+import type { PullFile } from '../../../contract/index.ts';
+import { DiffFile } from '../../../app/features/diff/diff-file.tsx';
 import { parsePatch } from '../../../contract/diff-hunks.ts';
 import { colourOf, highlightBlock, hunkColour, splitHighlighted } from '../../../app/features/diff/block-colour.ts';
 import { SplitHunk, UnifiedHunk } from '../../../app/features/diff/diff-rows.tsx';
@@ -101,6 +103,47 @@ describe('the drawn rows', () => {
     const mounted = await mount(<UnifiedHunk hunk={tricky} lang="typescript" path="src/a.ts" />);
     expect(mounted.container.querySelector('[data-diff-control="U+202E"]')).not.toBeNull();
     expect(mounted.container.innerHTML).not.toContain('‮');
+    await mounted.unmount();
+  });
+});
+
+describe('"Show more" keeps what is already coloured', () => {
+  /** One added hunk: a comment of `count` lines, `width` characters each, then code. */
+  const longComment = (count: number, width: number): PullFile => {
+    const body = Array.from({ length: count }, (_, index) => `+ line ${String(index)} ${'x'.repeat(width)}`);
+    const patch = [`@@ -0,0 +1,${String(count + 2)} @@`, '+/*', ...body, '+*/'].join('\n');
+    return { path: 'src/a.ts', status: 'added', additions: count + 2, deletions: 0, patch } as PullFile;
+  };
+  const drawn = async (file: PullFile) => {
+    const mounted = await mount(
+      <DiffFile anchor="a" file={file} onViewed={() => undefined} split={false} viewed={false} />,
+    );
+    const second = () => mounted.container.querySelectorAll('[data-diff-line]')[2]?.innerHTML ?? '';
+    return { mounted, second };
+  };
+  const more = async (mounted: { container: HTMLElement }) => {
+    const button = must(
+      [...mounted.container.querySelectorAll('button')].find(b => b.textContent === 'Show more'),
+      'Show more',
+    );
+    await interact(() => button.click());
+  };
+
+  it('a comment that fits is coloured on the same lines before and after', async () => {
+    const { mounted, second } = await drawn(longComment(300, 40));
+    const before = second();
+    expect(before).toContain('hljs-comment');
+    await more(mounted);
+    expect(mounted.container.querySelectorAll('[data-diff-line]').length).toBeGreaterThan(200);
+    expect(second()).toBe(before);
+    await mounted.unmount();
+  });
+
+  it('a comment too long for the highlighter to take whole looks the same before and after, not coloured then bare', async () => {
+    const { mounted, second } = await drawn(longComment(302, 240));
+    const before = second();
+    await more(mounted);
+    expect(second()).toBe(before);
     await mounted.unmount();
   });
 });

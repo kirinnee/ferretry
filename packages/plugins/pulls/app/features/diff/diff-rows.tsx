@@ -104,13 +104,17 @@ export function UnifiedHunk({
   path,
   lang,
   extras,
+  colour: given,
 }: {
   readonly hunk: DiffHunk;
   readonly path: string;
   readonly lang: string | undefined;
   readonly extras?: LineExtras | undefined;
+  /** The colour of the WHOLE hunk, so a longer window of it never recolours the lines already drawn. */
+  readonly colour?: HunkColour | undefined;
 }) {
-  const colour = useMemo(() => hunkColour(hunk, lang), [hunk, lang]);
+  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const colour = given ?? (own as HunkColour);
   return (
     <div className="grid grid-cols-[3rem_3rem_minmax(0,1fr)] font-mono text-code leading-base" data-diff-view="unified">
       <HunkHeader hunk={hunk} />
@@ -195,14 +199,18 @@ export function SplitHunk({
   path,
   lang,
   extras,
+  colour: given,
 }: {
   readonly hunk: DiffHunk;
   readonly path: string;
   readonly lang: string | undefined;
   readonly extras?: LineExtras | undefined;
+  /** The colour of the WHOLE hunk, so a longer window of it never recolours the lines already drawn. */
+  readonly colour?: HunkColour | undefined;
 }) {
   const rows = useMemo(() => splitRows(hunk), [hunk]);
-  const colour = useMemo(() => hunkColour(hunk, lang), [hunk, lang]);
+  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const colour = given ?? (own as HunkColour);
   return (
     <div
       className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)] font-mono text-code leading-base"

@@ -142,19 +142,26 @@ describe('the Review button and sheet', () => {
     await mounted.unmount();
   });
 
-  it('an approval needs no words; a comment or a change request needs words or a line comment', async () => {
+  it('an approval needs no words; a comment or a change request needs a summary, held line comments or not', async () => {
     const { client, calls } = scripted(() => SENT);
     const mounted = await open(client);
+    await press(mounted, '[data-probe="hold"]');
     await press(mounted, '[data-review-open]');
     await readyAs();
+    expect(find('[data-review-held]')).toBeDefined();
+    // One line comment is held, and still the two summary-less events cannot be sent (GitHub requires the summary).
     expect(submit().disabled).toBe(true);
     await choose('REQUEST_CHANGES');
+    expect(submit().disabled).toBe(true);
+    await typeInto('[data-review-body]', 'Summary.');
+    expect(submit().disabled).toBe(false);
+    await typeInto('[data-review-body]', '');
     expect(submit().disabled).toBe(true);
     await choose('APPROVE');
     expect(submit().disabled).toBe(false);
     await interact(() => submit().click());
     await settleUntil(() => calls.length === 1, 'the approval', interact);
-    expect(calls[0]?.body).toMatchObject({ event: 'APPROVE', body: '', comments: [] });
+    expect(calls[0]?.body).toMatchObject({ event: 'APPROVE', body: '' });
     await mounted.unmount();
   });
 
@@ -270,6 +277,9 @@ describe('Add to review', () => {
     expect(calls).toHaveLength(0);
     await press(mounted, '[data-review-open]');
     await readyAs();
+    // The held comment alone is not a review GitHub takes: the summary comes first.
+    expect(submit().disabled).toBe(true);
+    await typeInto('[data-review-body]', 'See the line comment.');
     await interact(() => submit().click());
     await settleUntil(() => calls.length === 1, 'the review', interact);
     expect(calls[0]?.body?.comments).toEqual([
@@ -431,6 +441,32 @@ describe('Send to ferret', () => {
     expect(sent[0]?.[2]).toMatch(/.{16,}/u);
     await settleUntil(() => document.querySelector('[data-ferret-sent]') !== null, 'sent', interact);
     expect(find('[data-ferret-sent]').textContent).toBe('Sent to anya.');
+    await mounted.unmount();
+  });
+
+  it('a second tap after the message was queued is not a second message; editing makes a new send', async () => {
+    const sent: Array<readonly [string, string, string]> = [];
+    const { client } = scripted(() => SENT, { ferrets: ONE });
+    const mounted = await open(client, {
+      enqueue: async (ferret, text, id) => {
+        sent.push([ferret, text, id]);
+        return { queued: true };
+      },
+    });
+    await press(mounted, '[data-probe="ferret"]');
+    await settleUntil(() => document.querySelector('[data-ferret-target="f1"]') !== null, 'the target', interact);
+    await interact(() => sendButton().click());
+    await settleUntil(() => document.querySelector('[data-ferret-sent]') !== null, 'sent', interact);
+    // The first promise has settled: the same words and target must not be queued again.
+    expect(sendButton().disabled).toBe(true);
+    await interact(() => sendButton().click());
+    expect(sent).toHaveLength(1);
+    // A new message is a new send, under a new id.
+    await typeInto('[data-ferret-box]', `${find<HTMLTextAreaElement>('[data-ferret-box]').value}And one more thing.`);
+    expect(sendButton().disabled).toBe(false);
+    await interact(() => sendButton().click());
+    await settleUntil(() => sent.length === 2, 'the second message', interact);
+    expect(sent[1]?.[2]).not.toBe(sent[0]?.[2]);
     await mounted.unmount();
   });
 

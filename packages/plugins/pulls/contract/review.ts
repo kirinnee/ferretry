@@ -56,15 +56,15 @@ export const SubmitReviewRequestSchema = z
   .strictObject({
     account: Account,
     event: z.enum(REVIEW_EVENTS),
-    /** May be empty for an approval; a comment or a change request needs words or line comments. */
+    /** May be empty for an approval only: GitHub requires a summary for a comment and for a change request. */
     body: z.string().max(MAX_POST_BODY),
     /** The head commit the person looked at: the review is made against THAT commit, never a later one. */
     commitId: z.string().regex(/^[0-9a-f]{7,64}$/u),
     comments: z.array(PendingCommentSchema).max(MAX_REVIEW_COMMENTS).default([]),
     postAnyway: z.boolean().optional(),
   })
-  .refine(request => request.event === 'APPROVE' || request.body.trim() !== '' || request.comments.length > 0, {
-    message: 'a review needs some text, or a line comment',
+  .refine(request => request.event === 'APPROVE' || request.body.trim() !== '', {
+    message: 'a comment or a change request needs a summary',
     path: ['body'],
   });
 export type SubmitReviewRequest = z.infer<typeof SubmitReviewRequestSchema>;

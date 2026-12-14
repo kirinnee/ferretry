@@ -85,13 +85,19 @@ export function FerretComposer({
   const name = answer?.ferrets.find(ferret => ferret.id === target)?.name;
   const over = value.length > MAX_FERRET_MESSAGE;
   const ready =
-    enqueueSend !== undefined && target !== undefined && value.trim() !== '' && !over && sending.status !== 'sending';
+    enqueueSend !== undefined &&
+    target !== undefined &&
+    value.trim() !== '' &&
+    !over &&
+    sending.status !== 'sending' &&
+    sending.status !== 'sent';
 
   const send = async (): Promise<void> => {
     if (busy.current || enqueueSend === undefined || target === undefined || name === undefined) return;
     busy.current = true;
     setSending({ status: 'sending' });
     // The same words to the same ferret keep one id, so a second tap after a lost answer is a repeat, not a second message.
+    // Once it is queued the send is over: Send stays off until the person edits or picks again, so a second tap cannot queue it twice.
     const key = JSON.stringify([target, value]);
     if (held.current?.key !== key) held.current = { key, id: mintRequestId() };
     try {
@@ -137,7 +143,10 @@ export function FerretComposer({
             <SelectBox
               id="ferret-target"
               label="To"
-              onChange={next => setPicked(next === '' ? undefined : next)}
+              onChange={next => {
+                if (sending.status === 'sent') setSending({ status: 'idle' });
+                setPicked(next === '' ? undefined : next);
+              }}
               options={answer.ferrets.map(ferret => ({
                 value: ferret.id,
                 label: ferretNote(ferret) === '' ? ferret.name : `${ferret.name} (${ferretNote(ferret)})`,
