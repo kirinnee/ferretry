@@ -585,6 +585,86 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
       expect(r.synth.spoken).toHaveLength(0);
     });
+
+    /** The row the harness's own end of a turn follows in the transcript (Conversation's `endsTurn`). */
+    const ends = (row: PickerRow): PickerRow => Object.assign({}, row, { endsTurn: true as const });
+
+    test('a fast turn the daemon never saw working keeps the PREVIOUS turn’s date: the transcript’s own turn end plays the answer', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      mounted = await mount(r.tree(START));
+      const opener = ferret(OPENER);
+      // The daemon's `your-turn` is the previous turn's, dated before this turn's message, and it never moves: the turn
+      // started and ended between two of its looks, so nothing about the state changed.
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'your-turn', at: -1_000 }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(
+        r.tree({ rows: [person('u0'), ask, opener, tool(), ends(answer)], turn: 'your-turn', at: -1_000 }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      // The next message starts the next turn: nothing of this one is said again.
+      await mounted.render(
+        r.tree({
+          rows: [person('u0'), ask, opener, tool(), ends(answer), person('u2')],
+          turn: 'your-turn',
+          at: -1_000,
+        }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+
+    test('an earlier turn’s end in the rows says nothing of the new turn: its narration is still held, then dropped', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      const before = ends(ferret('<voice>Done before.</voice>', 'a0'));
+      mounted = await mount(r.tree({ rows: [person('u0'), before], turn: 'your-turn', at: -1_000 }));
+      const opener = ferret(OPENER);
+      await mounted.render(r.tree({ rows: [person('u0'), before, ask, opener], turn: 'your-turn', at: -1_000 }));
+      await mounted.render(
+        r.tree({ rows: [person('u0'), before, ask, opener, tool(), step], turn: 'your-turn', at: -1_000 }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      const rows = [person('u0'), before, ask, opener, tool(), step, tool('t2'), ends(answer)];
+      await mounted.render(r.tree({ rows, turn: 'your-turn', at: -1_000 }));
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+
+    test('a line still held when the next message comes was never proved progress: it is said, not lost', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      mounted = await mount(r.tree(START));
+      const opener = ferret(OPENER);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'your-turn', at: -1_000 }));
+      // Neither the transcript nor the state ever says this turn ended.
+      await mounted.render(
+        r.tree({ rows: [person('u0'), ask, opener, tool(), answer], turn: 'your-turn', at: -1_000 }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(
+        r.tree({ rows: [person('u0'), ask, opener, tool(), answer, person('u2')], turn: 'your-turn', at: -1_000 }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+
+    test('a held line a tool proved progress is not said when the next message comes', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      mounted = await mount(r.tree(START));
+      const opener = ferret(OPENER);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'working', at: 1_000 }));
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener, tool(), step], turn: 'working', at: 1_000 }));
+      await mounted.render(
+        r.tree({
+          rows: [person('u0'), ask, opener, tool(), step, tool('t2'), person('u2')],
+          turn: 'working',
+          at: 1_000,
+        }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+    });
   });
 
   test('a ferret that starts with a tool skipped the opener: its first tagged line is progress, held, not said at once', async () => {

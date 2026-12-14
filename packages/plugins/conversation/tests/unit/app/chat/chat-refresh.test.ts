@@ -193,6 +193,36 @@ describe('transcriptEntriesFromLog', () => {
     ]);
   });
 
+  test('marks the row the harness’s own end of a turn follows (`endsTurn`), and no other', () => {
+    const entries = transcriptEntriesFromLog(
+      [
+        'user/message: check the build',
+        'assistant/message: On it.',
+        'assistant/tool-call: Bash({"command":"bun test"})',
+        'tool/tool-result: ok',
+        'assistant/message: The build passes.',
+        'assistant/usage: in=1 out=2',
+        'system/turn: completed',
+        'user/message: and the lint?',
+        'system/turn: started',
+        'assistant/tool-call: Bash({"command":"bun lint"})',
+        'tool/tool-result: failed',
+        'system/turn: aborted',
+        'user/message: why?',
+      ].join('\n'),
+    );
+    expect(entries.map(entry => [entry.kind, entry.text, entry.endsTurn])).toEqual([
+      ['user', 'check the build', undefined],
+      ['assistant', 'On it.', undefined],
+      ['tool', 'ran a tool', undefined],
+      ['assistant', 'The build passes.', true],
+      ['user', 'and the lint?', undefined],
+      // A turn that ends on a tool run still open: the run's row is the one that ended it.
+      ['tool', 'ran a tool', true],
+      ['user', 'why?', undefined],
+    ]);
+  });
+
   test('dates a tool call from its wall clock so a running tool can show how long it has run', () => {
     const now = Date.parse('2026-10-16T10:00:41.000Z');
     const [today] = transcriptEntriesFromLog('[10:00:00] assistant/tool-call: Bash({"command":"bun test"})', now);

@@ -52,6 +52,8 @@ export interface LiveRow {
   readonly sent?: unknown;
   readonly pack?: unknown;
   readonly peer?: unknown;
+  /** True on the row the harness's own end of a turn follows in the transcript (Conversation's `endsTurn`). */
+  readonly endsTurn?: true;
 }
 
 interface LiveObservation {

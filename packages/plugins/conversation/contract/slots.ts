@@ -82,6 +82,12 @@ export interface ConversationRowEntry {
   /** True on a `user` row another ferret sent (a peer), not the person: it is never the person's own message. */
   readonly peer?: true;
   /**
+   * True on the row the harness's own end of a turn follows in the transcript (Claude's `end_turn`, Codex's `task_complete`
+   * or an abort): the transcript's word that the turn ended, read from the same rows, so it can never be an older turn's
+   * the way a turn state dated before the latest message can.
+   */
+  readonly endsTurn?: true;
+  /**
    * A `tool` row's shell calls whose whole script is exactly one plain command of a program named `fy`, and what they
    * printed, for a contributor that reads what a ferret asked of it (Packs draws the helpers a ferret started). Only a
    * call to a shell tool (Bash, exec_command, shell, local_shell) is offered, only when the script is that one command

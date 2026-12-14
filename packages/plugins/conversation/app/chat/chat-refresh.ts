@@ -572,7 +572,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     const offset = offsetOf(record);
     return { calls: [], anchors: [], ...(offset === undefined ? {} : { offset }) };
   };
+  /** The rows (by index) the harness's own end of a turn follows: Claude's `end_turn`, Codex's `task_complete` or an abort. */
+  const turnEnds = new Set<number>();
   records.forEach((record, index) => {
+    // The end of a turn is bookkeeping, never a row of its own, but it says the row before it (or the tool run still open) ended one.
+    if (isTurnRecord(record) && record.lines.join('\n').trim() !== 'started') {
+      const ends = entries.length + (run === null ? 0 : 1) - 1;
+      if (ends >= 0) turnEnds.add(ends);
+    }
     // A copy is left out like bookkeeping: it is not a row, and it does not end a tool run.
     if (isHiddenRecord(record) || copies.has(index)) return;
     current = index;
@@ -666,7 +673,9 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     else push(entryFor(record, id, at), record);
   });
   flush();
-  return entries;
+  return turnEnds.size === 0
+    ? entries
+    : entries.map((entry, index) => (turnEnds.has(index) ? { ...entry, endsTurn: true as const } : entry));
 };
 
 /**

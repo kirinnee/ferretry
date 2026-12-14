@@ -18,13 +18,33 @@ interface LiveTurn {
   readonly at?: string;
 }
 
-/** The turn that owns the latest rows is over: the state is not `working`, and was not set before that turn's person message. */
+/**
+ * The turn that owns the latest rows is over. The transcript's own word decides first: the harness ended a turn at or after the
+ * person's latest message and the ferret wrote nothing after it. That holds even when the daemon never saw the turn working
+ * (it ended between two looks), so the state and its date still are the previous turn's. Otherwise the state decides: it is not
+ * `working`, and was not set before that turn's person message.
+ */
 function turnOver(rows: readonly LiveRow[], turn: LiveTurn | undefined): boolean {
+  const asked = rows.findLastIndex(row => row.kind === 'user' && row.peer === undefined);
+  const ended = rows.findLastIndex(row => row.endsTurn === true);
+  if (
+    ended >= asked &&
+    ended >= 0 &&
+    !rows.slice(ended + 1).some(row => row.kind === 'assistant' || row.kind === 'tool')
+  )
+    return true;
   if (turn === undefined || turn.state === null) return true;
   if (turn.state === 'working') return false;
   const began = rows.findLast(row => row.kind === 'user' && row.peer === undefined)?.at;
   const set = turn.at === undefined ? Number.NaN : Date.parse(turn.at);
   return began === undefined || !Number.isFinite(set) || set >= began;
+}
+
+/** The ferret used a tool after the row this line (`<row id>#<n>`, the reader's line id) came from, before the person's latest message. */
+function workedAfter(rows: readonly LiveRow[], lineId: string): boolean {
+  const from = rows.findIndex(row => row.id === lineId.slice(0, lineId.lastIndexOf('#')));
+  const asked = rows.findLastIndex(row => row.kind === 'user' && row.peer === undefined);
+  return from !== -1 && rows.slice(from + 1, asked === -1 ? undefined : asked).some(row => row.kind === 'tool');
 }
 
 export interface LiveVoiceLinesInput {
@@ -84,8 +104,6 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     const looked = current.observe(rows, { live, visible });
     // The person typed or spoke a new message: the voice stops saying the turn before it (before this turn's own lines are handed on).
     if (looked.newTurn === true) latest.current.onNewTurn?.();
-    // A new turn drops what the turn before still held.
-    if (looked.newTurn === true) held.current = [];
     // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said. A line that
     // arrives in the same update as the tool call after it is progress too, so it is judged here as well (the opener never is).
     const gone = new Set(looked.progress);
@@ -93,12 +111,16 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       for (const line of held.current) if (gone.has(line.id)) current.accepted(line.id)('dropped');
       held.current = held.current.filter(line => !gone.has(line.id));
     }
+    // A new turn while lines of the turn before are still held. One the ferret used a tool after (before the new message) was
+    // progress: the reader starts the new turn afresh and never reports it, so it is judged here and dropped. Any other may be
+    // that turn's answer, whose end was never seen: it is said now rather than lost, an extra line being the lesser evil.
+    const orphaned = looked.newTurn === true ? held.current.splice(0).filter(line => !workedAfter(rows, line.id)) : [];
     const sameUpdate = (line: { id: string; kind: LineKind }): boolean => line.kind !== 'first' && gone.has(line.id);
     // This holds in ANY turn state: the transcript can be drawn before the turn state moves, so `your-turn` is no proof it is the answer.
     const progressNow = (line: { id: string; kind: LineKind }): boolean => quiet && sameUpdate(line);
     for (const line of looked.lines) if (progressNow(line)) current.accepted(line.id)('dropped');
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
-    const due = holding ? [] : held.current.splice(0);
+    const due = [...orphaned, ...(holding ? [] : held.current.splice(0))];
     const flushed = new Set(due.map(line => line.id));
     // The opener is never held: it is what tells the person the ferret has started, before any tool runs.
     const said = looked.lines.filter(line => !progressNow(line) && (!holding || line.kind === 'first'));

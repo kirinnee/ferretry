@@ -85,6 +85,8 @@ export interface TranscriptEntry {
   readonly images?: readonly TranscriptImageMarker[];
   /** A failure the reader must see. A notice without it is daemon bookkeeping and is never shown. */
   readonly alert?: boolean;
+  /** The harness's own end of a turn (Claude's `end_turn`, Codex's `task_complete`) follows this row in the transcript. */
+  readonly endsTurn?: true;
 }
 
 /**
