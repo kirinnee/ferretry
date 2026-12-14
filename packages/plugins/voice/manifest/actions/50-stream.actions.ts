@@ -1,24 +1,10 @@
-/** Voice mode: the voice stream, the entry a phone's own voice mode asks, and the kept words of a turn the person has not heard sent. */
+/** Voice mode: the voice stream and the kept words of a turn the person has not heard sent. */
 import { cap } from '@ferretry/core-gate/contract';
 import { route, socket } from '@ferretry/kernel/manifest';
 import { fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
-    // A phone's own voice mode asks the machine to tell the ferret once; the machine's stream does the same from its own side.
-    route('POST /v1/voice/entry', {
-      minimum: 'operator',
-      caller: 'person',
-      // Voice chat needs BOTH use grants, as the stream does: this is the voice half, and the handler asks for `fleet.use`.
-      capability: cap('voice', 'use'),
-      noStore: true,
-      audit: {
-        skip: "a fixed sentence of the machine's own, with none of the person's words; a stream sends it unrecorded as well",
-      },
-      guard: { none: 'a ferret name and a session name in; a boolean out; no pane, page or vault text' },
-      naturallyIdempotent:
-        "the registry's claim answers sent:false for a chat already announced, and the send carries entrySendId(session), which the Mailbox ledger dedups",
-    }),
     route('POST /v1/voice/kept/:turn/send', {
       minimum: 'operator',
       caller: 'person',

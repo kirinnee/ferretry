@@ -4,7 +4,6 @@ import {
   quietVoiceText,
   readVoiceMessage,
   VOICE_ENTRY_PREFIX,
-  VOICE_EXIT_PREFIX,
   voiceMarkerLabel,
 } from '../../contract/index.ts';
 
@@ -12,8 +11,6 @@ import {
 
 /** The cut note Voice writes (its own test pins that `noteText` writes exactly this shape). */
 const CUT = (heard: string): string => `[cut after: ${heard}]`;
-const ENTRY = `${VOICE_ENTRY_PREFIX} Speak a short reply first. I am not looking at the screen.`;
-const EXIT = `${VOICE_EXIT_PREFIX} Voice mode is over: stop writing <voice> lines.`;
 
 describe('a spoken turn', () => {
   test('is the marker and the words, and the agent-bound text keeps both exactly', () => {
@@ -44,28 +41,46 @@ describe('a spoken turn', () => {
   });
 });
 
-describe('the entry message', () => {
-  test('is one entry marker with no words of the person', () => {
-    expect(readVoiceMessage(ENTRY)).toEqual({ markers: [{ kind: 'entry' }], words: '' });
+describe('the ON marker', () => {
+  test('rides the first spoken turn, between the cut note and (voice)', () => {
+    const text = formatSpokenTurn('check the build', undefined, true);
+    expect(text).toBe('(voice mode on) (voice) check the build');
+    expect(readVoiceMessage('(voice mode on) (voice) hello')).toEqual({
+      markers: [{ kind: 'entry' }, { kind: 'spoken' }],
+      words: 'hello',
+    });
   });
 
-  test('is never read from behind a cut note (that is somebody typing it)', () => {
-    expect(readVoiceMessage(`${CUT('nothing')} ${ENTRY}`)).toBeNull();
+  test('comes after a cut note', () => {
+    const note = CUT('"two files"');
+    const text = formatSpokenTurn('use the other one', note, true);
+    expect(text).toBe(`${note} ${VOICE_ENTRY_PREFIX} (voice) use the other one`);
+    expect(readVoiceMessage(text)).toEqual({
+      markers: [{ kind: 'cut', heard: 'two files' }, { kind: 'entry' }, { kind: 'spoken' }],
+      words: 'use the other one',
+    });
+  });
+
+  test('is one chip label with the person’s words kept: a list, preview or search shows the words', () => {
+    expect(voiceMarkerLabel({ kind: 'entry' })).toBe('Voice mode on');
+    expect(quietVoiceText('(voice mode on) (voice) check the build')).toBe('check the build');
+  });
+
+  test('a bare (voice mode on) followed by anything else reads as an entry with no words, shown as its label', () => {
+    expect(readVoiceMessage('(voice mode on) hello')).toEqual({ markers: [{ kind: 'entry' }], words: '' });
+    expect(quietVoiceText('(voice mode on) hello')).toBe('Voice mode on');
+  });
+
+  test('is never read from behind a cut note unless a spoken turn follows', () => {
+    expect(readVoiceMessage(`${CUT('nothing')} ${VOICE_ENTRY_PREFIX} hello`)).toBeNull();
   });
 });
 
-describe('the exit message', () => {
-  test('is one exit marker with no words of the person', () => {
-    expect(readVoiceMessage(EXIT)).toEqual({ markers: [{ kind: 'exit' }], words: '' });
-  });
-
-  test('is never read from behind a cut note (that is somebody typing it)', () => {
-    expect(readVoiceMessage(`${CUT('nothing')} ${EXIT}`)).toBeNull();
-  });
-
-  test('is one chip label in a list, preview or search, never its rules', () => {
-    expect(quietVoiceText(EXIT)).toBe('Voice mode off');
-    expect(voiceMarkerLabel({ kind: 'exit' })).toBe('Voice mode off');
+describe('voice mode off', () => {
+  test('is implicit: a (voice mode off) message is plain text, never a marker', () => {
+    const text = '(voice mode off) back to normal';
+    expect(readVoiceMessage(text)).toBeNull();
+    expect(quietVoiceText(text)).toBe(text);
   });
 });
 
@@ -85,12 +100,12 @@ describe('what a list, preview or search shows', () => {
     expect(quietVoiceText(formatSpokenTurn('use the other', CUT('"a"')))).toBe('use the other');
   });
 
-  test('is one chip label for the entry message, never its rules', () => {
-    expect(quietVoiceText(ENTRY)).toBe('Voice mode on');
+  test('is one chip label for a bare entry marker, never raw text', () => {
+    expect(quietVoiceText('(voice mode on) hello')).toBe('Voice mode on');
   });
 
   test('never prints the raw markers', () => {
-    for (const text of [ENTRY, '(voice) hi', formatSpokenTurn('hi', CUT('"a"'))]) {
+    for (const text of ['(voice mode on) (voice) hi', '(voice) hi', formatSpokenTurn('hi', CUT('"a"'))]) {
       expect(quietVoiceText(text)).not.toContain('(voice');
       expect(quietVoiceText(text)).not.toContain('[cut after');
     }

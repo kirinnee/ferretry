@@ -121,7 +121,6 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
       const started: unknown[] = [];
       let firstAudioAt = 0;
       const outcomes: string[] = [];
-      const claimed = new Set<string>();
       const page = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div><script>window.__bridge=location.origin</script><script type="module" src="/app.js"></script></body></html>`;
       const streams = new Map<unknown, VoiceStream>();
       server = Bun.serve({
@@ -175,10 +174,6 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
               resolveFerret: async reference => reference,
               recordSent: () => undefined,
               claimFerret: () => () => undefined,
-              entry: {
-                enter: ferret => !claimed.has(ferret) && !!claimed.add(ferret),
-                leave: ferret => void claimed.delete(ferret),
-              },
               onEnd: () => undefined,
               log: { info: () => undefined },
             });
@@ -268,8 +263,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
         console.log('start records', JSON.stringify(started));
         // The fake microphone starts with the stream: 1 s of silence, then the clip. Speech ended that long after the first unit.
         const speechEndedAt = firstAudioAt + 1_000 + (clip.length / 16_000) * 1_000;
-        // The entry message and the utterance are two different sends: each is asserted on its own, and the utterance is timed by its id.
-        const entry = sent.filter(item => item.message.startsWith('(voice mode on)'));
+        // Nothing is sent when voice mode begins: the one send is the first utterance, which carries the ON marker.
         const utterance = sent.filter(item => item.sendId === 'real:1');
         console.log('speech ended → utterance sent (ms)', Math.round((utterance[0]?.at ?? 0) - speechEndedAt));
         expect(started).toEqual([
@@ -285,12 +279,11 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
           },
         ]);
         console.log('outcomes', JSON.stringify([...new Set(outcomes)]));
-        expect(entry).toHaveLength(1);
-        expect(entry[0]?.sendId).toMatch(/^voice-on:vm-/u);
         expect(utterance).toHaveLength(1);
-        expect(sent).toHaveLength(2);
+        expect(sent).toHaveLength(1);
+        expect(utterance[0]?.message).toStartWith('(voice mode on) (voice) ');
         expect((utterance[0]?.message ?? '').toLowerCase().replace(/[^a-z ]/gu, '')).toBe(
-          'voice please fix the login redirect and run the tests again',
+          'voice mode on voice please fix the login redirect and run the tests again',
         );
 
         await tab.locator('[data-voice-mode-start]').click();

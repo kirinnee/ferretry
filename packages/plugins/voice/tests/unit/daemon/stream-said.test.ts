@@ -86,7 +86,6 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
     streamId: 'abc123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
     send: async (_ferretId, message, sendId) => {
-      if (message.startsWith('(voice mode on)')) return { ok: true };
       attempts.push({ message, sendId });
       if (sendId === 'abc123:heard:1') await options.hold;
       if (refusals > 0) {
@@ -296,7 +295,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.say();
     expect(r.sent).toEqual([
       {
-        message: `${NOTE('"Checking the build now. It takes"', 'a while.')} (voice) please check the build`,
+        message: `${NOTE('"Checking the build now. It takes"', 'a while.')} (voice mode on) (voice) please check the build`,
         sendId: 'abc123:1',
       },
     ]);
@@ -311,7 +310,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     r.speak(0, 'Hold on.');
     r.hush({ id: 0, samples: 0 });
     await r.say();
-    expect(r.sent[0]?.message).toBe(`${NOTE('nothing', 'Hold on.')} (voice) please check the build`);
+    expect(r.sent[0]?.message).toBe(`${NOTE('nothing', 'Hold on.')} (voice mode on) (voice) please check the build`);
   });
 
   test('a reply heard to its end is not a cut-off: no note', async () => {
@@ -321,7 +320,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(600);
     r.hush({ id: 0, samples: 9 * SAMPLES_PER_CHAR });
     await r.say();
-    expect(r.sent.map(each => each.message)).toEqual(['(voice) please check the build']);
+    expect(r.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) please check the build']);
   });
 
   test('a hush with no position is only a reading being replaced: the ferret is told nothing', async () => {
@@ -331,7 +330,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(600);
     r.hush();
     await r.say();
-    expect(r.sent.map(each => each.message)).toEqual(['(voice) please check the build']);
+    expect(r.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) please check the build']);
   });
 
   test('a line taken back, or one the machine could not speak, is not told as unheard', async () => {
@@ -344,7 +343,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(800);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
     await r.say();
-    expect(r.sent[0]?.message).toBe(`${NOTE('"First"', 'part.')} (voice) please check the build`);
+    expect(r.sent[0]?.message).toBe(`${NOTE('"First"', 'part.')} (voice mode on) (voice) please check the build`);
   });
 
   test('a cut with nothing said after it goes alone, once, under its own id, when the pause has passed', async () => {
@@ -381,7 +380,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent).toEqual([]);
     await r.say();
     expect(r.sent.map(each => each.message)).toEqual([
-      `${NOTE('"Almost"', 'there now.')} (voice) please check the build`,
+      `${NOTE('"Almost"', 'there now.')} (voice mode on) (voice) please check the build`,
     ]);
     await r.talk(6_000);
     expect(r.sent).toHaveLength(1);
@@ -425,7 +424,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent.filter(each => each.message.startsWith('[cut after:'))).toHaveLength(1);
     // The note went once, alone; the utterance is plain (it was sent while the note was held, so it lands first).
     expect(r.sent.map(each => each.message)).toEqual([
-      '(voice) please check the build',
+      '(voice mode on) (voice) please check the build',
       NOTE('"Almost"', 'there now.'),
     ]);
   });
@@ -477,7 +476,10 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     r.hush({ id: 1, samples: 7 * SAMPLES_PER_CHAR });
     await r.say();
     expect(r.sent).toEqual([
-      { message: `${NOTE('"Current"', 'line keeps going.')} (voice) please check the build`, sendId: 'abc123:1' },
+      {
+        message: `${NOTE('"Current"', 'line keeps going.')} (voice mode on) (voice) please check the build`,
+        sendId: 'abc123:1',
+      },
     ]);
   });
 });
@@ -490,7 +492,7 @@ describe("V4: the device's own voice says where it was, in words", () => {
     await r.say();
     expect(r.sent).toEqual([
       {
-        message: `${NOTE('"Checking the build now."', 'It takes a while.')} (voice) please check the build`,
+        message: `${NOTE('"Checking the build now."', 'It takes a while.')} (voice mode on) (voice) please check the build`,
         sendId: 'abc123:1',
       },
     ]);
@@ -504,7 +506,7 @@ describe("V4: the device's own voice says where it was, in words", () => {
     await r.talk(600);
     r.hush({ heard: '', notHeard: 'Hold on.' });
     await r.say();
-    expect(r.sent[0]?.message).toBe(`${NOTE('nothing', 'Hold on.')} (voice) please check the build`);
+    expect(r.sent[0]?.message).toBe(`${NOTE('nothing', 'Hold on.')} (voice mode on) (voice) please check the build`);
   });
 
   test('a text cut with every word heard is no cut-off: no note', async () => {
@@ -512,7 +514,7 @@ describe("V4: the device's own voice says where it was, in words", () => {
     await r.talk(600);
     r.hush({ heard: 'All done.', notHeard: '' });
     await r.say();
-    expect(r.sent.map(each => each.message)).toEqual(['(voice) please check the build']);
+    expect(r.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) please check the build']);
   });
 
   test('with nobody speaking after it, the note goes to the ferret on its own', async () => {
