@@ -141,9 +141,15 @@ export class ConnectionStatsLog {
   }
 
   /** The session carried `bytes` in or out. */
-  carried(daemonId: string, kind: ConnectionMethod['kind'], direction: 'in' | 'out', bytes: number): void {
+  carried(
+    daemonId: string,
+    kind: ConnectionMethod['kind'],
+    direction: 'in' | 'out',
+    bytes: number,
+    relay?: string,
+  ): void {
     if (!Number.isFinite(bytes) || bytes <= 0) return;
-    const record = this.#record(daemonId, kind);
+    const record = this.#record(daemonId, kind, relay);
     const now = this.deps.now();
     const second = Math.floor(now / 1_000) * 1_000;
     const bucket = record.traffic.get(second) ?? { inBytes: 0, outBytes: 0 };

@@ -225,6 +225,26 @@ test('Direct samples then a relay sample: the relay figure uses only the relay s
   expect(log.read('d1')).toMatchObject({ carrier: 'relay', pingMs: 70, medianMs: 70, relayLegIncluded: true });
 });
 
+test('ordinary relay request and response bytes after a pong keep the relay identity: no Direct pongs pooled in', () => {
+  const same = legRig([{ url: RELAY_A, nowMs: 40, medianMs: 40 }]);
+  const other = legRig([{ url: RELAY_B, nowMs: 40, medianMs: 40 }]);
+  for (const { clock, log } of [same, other]) {
+    for (const ms of [280, 300, 320]) {
+      log.pinged('d1', 'direct');
+      clock.at += ms;
+      log.ponged('d1', 'direct', ms);
+      clock.at += 100;
+    }
+    log.pinged('d1', 'relay', RELAY_A);
+    clock.at += 30;
+    log.ponged('d1', 'relay', 30, RELAY_A);
+    log.carried('d1', 'relay', 'out', 400, RELAY_A);
+    log.carried('d1', 'relay', 'in', 2_000, RELAY_A);
+  }
+  expect(same.log.read('d1')).toMatchObject({ pingMs: 70, medianMs: 70, relayLegIncluded: true });
+  expect(other.log.read('d1')).toMatchObject({ pingMs: 30, medianMs: 30, relayLegIncluded: false });
+});
+
 test("a machine's sample for a different relay is not used: the label stays", () => {
   const { clock, log } = legRig([{ url: RELAY_B, nowMs: 40, medianMs: 40 }]);
   log.pinged('d1', 'relay', RELAY_A);
