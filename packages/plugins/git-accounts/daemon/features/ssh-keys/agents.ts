@@ -17,13 +17,14 @@
  *   socket path when it exits and would otherwise remove the new agent's.
  *
  * - An agent is a child of the daemon, so a clean stop kills every one. After an UNCLEAN daemon death (SIGKILL) nobody
- *   stopped them: the next boot finds this daemon's own leftovers (an `ssh-agent -D -a <this folder>/gha_<id>.sock` of its
+ *   stopped them: the next boot finds this daemon's own leftovers (an `ssh-agent -D -a <this folder>/<provider>-<id>.sock` of its
  *   own uid, `sweep.ts`) and ends them BEFORE the first new agent starts. A power loss takes them with the machine.
  */
 import type { ChildHandle, Clock, Log, SpawnPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { GIT_ACCOUNT_CODES, type GitAccountId, githubKnownHosts } from '../../../contract/index.ts';
+import { GIT_ACCOUNT_CODES, GIT_PROVIDERS, type GitAccountId } from '../../../contract/index.ts';
+import { forgeFor } from '../../forges/index.ts';
 import { type LeftoverAgents, sweepLeftoverAgents } from './sweep.ts';
 
 /** The whole wait for an agent to listen: it holds the account's queue, so it is bounded in wall-clock time. */
@@ -33,6 +34,9 @@ const READY_PROBE_MS = 1_000;
 const KNOWN_HOSTS_NAME = 'known_hosts';
 /** A unix socket path is limited (104 bytes on macOS, 108 on Linux): a longer one is refused up front, in words. */
 const MAX_SOCKET_PATH = 100;
+/** The longest account id there is: the longest provider name, a hyphen, and the longest host user id (`GitAccountIdSchema`). */
+const LONGEST_ACCOUNT_ID =
+  `${'p'.repeat(Math.max(...GIT_PROVIDERS.map(provider => provider.length)))}-${'9'.repeat(20)}` as GitAccountId;
 /** The longest an agent that is stopping is waited for before its replacement starts. */
 const STOP_WAIT_MS = 3_000;
 
@@ -151,11 +155,15 @@ export class AgentSupervisor {
     return `${this.folder.path}/${id}.pub`;
   }
 
-  /** A `known_hosts` file pinning GitHub's published keys, kept beside the sockets (read-only to everyone but this user). */
+  /** A `known_hosts` file pinning every forge's published keys, kept beside the sockets (read-only to everyone but this user). */
   knownHostsFile(): Promise<string> {
     this.#knownHosts ??= (async () => {
       await this.#ready();
-      await this.folder.publish(KNOWN_HOSTS_NAME, githubKnownHosts(), 0o600);
+      await this.folder.publish(
+        KNOWN_HOSTS_NAME,
+        GIT_PROVIDERS.map(provider => forgeFor(provider).knownHosts()).join(''),
+        0o600,
+      );
       return `${this.folder.path}/${KNOWN_HOSTS_NAME}`;
     })();
     const known = this.#knownHosts;
@@ -253,7 +261,7 @@ export class AgentSupervisor {
   /** The folder is private and the longest socket path fits; otherwise nothing starts. */
   async #ready(): Promise<void> {
     if (this.#stopped) throw unavailable();
-    if (this.socketPath('gha_99999999999999999999').length > MAX_SOCKET_PATH || !(await this.folder.isPrivate())) {
+    if (this.socketPath(LONGEST_ACCOUNT_ID).length > MAX_SOCKET_PATH || !(await this.folder.isPrivate())) {
       this.log.warn('git-accounts: the agent folder is not private or its path is too long for a socket');
       throw unavailable();
     }

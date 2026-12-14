@@ -9,7 +9,7 @@ import { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
 import { programLocator } from '../../daemon/lib/program-locator.ts';
 import { bareNames, tmpRunFolder } from './run-folder.ts';
 
-const ID = 'gha_77' as GitAccountId;
+const ID = 'github-77' as GitAccountId;
 const HAVE_TOOLS = ['ssh-agent', 'ssh-add', 'ssh-keygen'].every(
   tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0,
 );
@@ -94,7 +94,7 @@ describe('an agent that is slow, hung or in the way of a stop (fake processes)',
       return result(probes === 2 ? 2 : 1);
     });
     const supervisor = new AgentSupervisor(tools, folder, stubClock(false).clock, quiet, bareNames);
-    expect(await supervisor.socketFor(ID, key)).toBe(`${folder.path}/gha_77.sock`);
+    expect(await supervisor.socketFor(ID, key)).toBe(`${folder.path}/github-77.sock`);
     expect(probes).toBe(3);
     await supervisor.stopAll();
   });
@@ -266,9 +266,9 @@ describe('a stable path (fake processes)', () => {
     const known = await first.knownHostsFile();
     const pub = await first.publicKeyFile(ID, 'ssh-ed25519 AAAA key');
     expect([socket, known, pub]).toEqual([
-      `${folder.path}/gha_77.sock`,
+      `${folder.path}/github-77.sock`,
       `${folder.path}/known_hosts`,
-      `${folder.path}/gha_77.pub`,
+      `${folder.path}/github-77.pub`,
     ]);
     await first.stopAll();
     // The daemon restarts: a new supervisor, the same paths; nothing was removed with the old one.

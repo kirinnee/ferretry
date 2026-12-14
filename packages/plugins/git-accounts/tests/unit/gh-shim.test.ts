@@ -642,7 +642,7 @@ describe('the daemon half', () => {
               id: 'synthetic',
               name: 'synthetic',
               path: '/linked',
-              accounts: ['gha_4242'],
+              accounts: ['github-4242'],
               source: 'existing-folder',
               createdAt: '2026-11-19T00:00:00.000Z',
             },

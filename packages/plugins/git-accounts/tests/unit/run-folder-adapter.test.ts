@@ -50,11 +50,11 @@ describe('the agent folder over the plugin’s own downloads root', () => {
 
   test('a stale socket is removed only when something is there; a file is published with exactly its mode', async () => {
     const gone = root();
-    await gone.folder.remove('gha_1.sock');
-    expect(gone.calls).toEqual(['lstat /home/o/.ferretry/state/git-accounts/downloads/gha_1.sock']);
+    await gone.folder.remove('github-1.sock');
+    expect(gone.calls).toEqual(['lstat /home/o/.ferretry/state/git-accounts/downloads/github-1.sock']);
     const there = root({ exists: true });
-    await there.folder.remove('gha_1.sock');
-    expect(there.calls.at(-1)).toBe('remove /home/o/.ferretry/state/git-accounts/downloads/gha_1.sock');
+    await there.folder.remove('github-1.sock');
+    expect(there.calls.at(-1)).toBe('remove /home/o/.ferretry/state/git-accounts/downloads/github-1.sock');
     await there.folder.publish('known_hosts', 'github.com x\n', 0o600);
     expect(there.calls.at(-1)).toBe(
       'publish /home/o/.ferretry/state/git-accounts/downloads/known_hosts github.com x\n 600',

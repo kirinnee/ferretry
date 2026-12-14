@@ -2220,8 +2220,15 @@ import-create`, `detail.plugin`, the secret's NAME as the subject; `refused` whe
 A person connects a GitHub account to the machine with GitHub's **device flow** (Settings › GitHub accounts, or
 `fy git account add`): the screen shows a short code, the person types it at `github.com/login/device`, and the daemon
 polls GitHub until it is authorized. **There is no client secret anywhere**: the OAuth app's _client id_ (public) is
-a constant in the plugin's contract, overridable in `config/git-accounts.yaml` (`github.clientId`; changing it is held
+a constant in the plugin's contract, overridable in `config/git-accounts.yaml` (`providers.github.clientId`; changing it is held
 for the owner, because it names a different app to authorize).
+
+**An account is provider-neutral.** Its id is `<provider>-<host user id>` (`github-15990242`: letters, digits and `_`, at most 20
+after the hyphen, so it is safe in a file or socket name), and it records `provider`, `host` (`github.com`) and `hostUserId` (text).
+What differs per host (sign-in endpoints, who-am-I, key endpoints, API rules, `known_hosts`, the commit address, the SSH rewrite)
+lives in one `Forge` per provider under the plugin's `daemon/forges/`; GitHub is the only one built. The sign-in routes are
+`/v1/git-accounts/:provider/device` (an unknown provider is a 404), the setting is `providers.<provider>.clientId`, and the one
+provider list is Projects' `GIT_PROVIDERS`. Nothing about use-never-read changes: a forge never sees a token.
 
 **This is a named holder, and it is deliberately NOT the shared secret list.** Every agent can `fy secret use` any shared
 secret ("Per-session scoping" above), and a GitHub token is too strong for that. So:
@@ -2354,7 +2361,7 @@ key, as for every secret here ([threat model](#threat-model)).
 **An unclean daemon death, and the boot sweep.** The agent is a child of the daemon. After a `SIGKILL` nothing stops it: it
 keeps the key in its memory, behind a `0600` socket in a `0700` folder of this user. The next boot ends it, before any new
 agent starts: it lists the machine's processes once and sends `SIGTERM`, by pid, to each process that is **all of**
-`ssh-agent -D -a <this plugin's own folder>/gha_<digits>.sock` (the exact command line the daemon starts, in its own
+`ssh-agent -D -a <this plugin's own folder>/<provider>-<id>.sock` (the exact command line the daemon starts, in its own
 folder, so another install's agents, the person's login agent and any other `ssh-agent` have other paths), owned by the
 daemon's own uid, and not the daemon itself; it waits for each to exit, then removes its socket. A list that cannot be
 read ends the sweep with a warning (nothing is guessed). **The process table is never read through a program found on
@@ -2372,7 +2379,7 @@ are dropped, the kernel resolves the name in what is left, an answer still insid
 program is run by that absolute path. `ssh-add -` receives the account's PRIVATE KEY on stdin, so a planted `ssh-add` would
 read it; with no trusted `ssh-agent` or `ssh-add` found no agent starts, the key is sent nowhere and the ask answers 503. A clean stop ends every agent; the folder stays (a surviving ferret's paths must keep their meaning), holding no key.
 
-**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/gha_<id>.sock`: any process of the
+**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/<provider>-<id>.sock`: any process of the
 same OS user can connect to it (the folder is `0700` and the socket `0600`, so no other user can). That is "use", above.
 
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
@@ -2397,10 +2404,10 @@ Ferretry only deletes its own registrations. An SSH-only connection must reconne
   same-user limitation still applies: someone who can read both its ciphertext and its encryption key can decrypt it.
 - **An account socket and a public-only keyring.** A launch receives `gpg.format=openpgp`, `gpg.program` pointing to a tiny
   signing shim, `user.signingkey` (the public fingerprint), `commit.gpgsign` and `tag.gpgsign`. The shim forwards Git's
-  payload over `<state>/git-accounts/downloads/gha_<id>.gpg.sock` to the in-memory signer and returns only its detached
+  payload over `<state>/git-accounts/downloads/<provider>-<id>.gpg.sock` to the in-memory signer and returns only its detached
   signature and Git's status line. The socket lives in the same private `0700` parent as SSH's sockets. It exposes signing,
   never export, and bounds request bytes, time and concurrency. A same-user caller who can open it can ask it to sign,
-  just as with SSH; it is not a per-process sandbox. `GNUPGHOME` names `gha_<id>.gpg-public`, which contains public keys only;
+  just as with SSH; it is not a per-process sandbox. `GNUPGHOME` names `<provider>-<id>.gpg-public`, which contains public keys only;
   `git verify-commit` delegates to the real GnuPG with that keyring. GnuPG never imports a private key or starts a private
   key agent. The person's keyring is not used.
 - **The key's user id is the account's noreply address** (`<id>+<login>@users.noreply.github.com`, which is also `user.email`):

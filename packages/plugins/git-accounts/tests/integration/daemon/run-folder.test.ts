@@ -82,7 +82,7 @@ describe('the agents’ folder over the downloads root', () => {
     await folder.remove('known_hosts');
     expect(existsSync(join(w.downloads, 'known_hosts'))).toBe(false);
     await folder.remove('known_hosts');
-    await folder.remove('gha_1.sock');
+    await folder.remove('github-1.sock');
   });
 
   test('emptyDirectory makes a missing folder, clears what is in one, and leaves it at the mode asked', async () => {

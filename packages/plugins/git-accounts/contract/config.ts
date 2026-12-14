@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * The OAuth app's public client id for the GitHub device flow. A client id is public by design; there is NO client
  * secret anywhere in Ferretry, because the device flow needs none (the owner enabled "Device Flow" on the app).
- * A fork points `config/git-accounts.yaml` `github.clientId` at its own app.
+ * A fork points `config/git-accounts.yaml` `providers.github.clientId` at its own app.
  */
 export const GITHUB_DEVICE_CLIENT_ID = 'Ov23liHZjkFulWlicHXd';
 
@@ -38,14 +38,19 @@ export const GITHUB_CONSENT = [
 ] as const;
 
 export const GitAccountsConfigSchema = z.strictObject({
-  github: z
+  /** One entry per provider in `GIT_PROVIDERS`; each names the OAuth app its device sign-in asks. */
+  providers: z
     .strictObject({
-      clientId: z
-        .string()
-        .regex(/^[A-Za-z0-9._-]{0,64}$/u)
-        .default(GITHUB_DEVICE_CLIENT_ID),
+      github: z
+        .strictObject({
+          clientId: z
+            .string()
+            .regex(/^[A-Za-z0-9._-]{0,64}$/u)
+            .default(GITHUB_DEVICE_CLIENT_ID),
+        })
+        .default({ clientId: GITHUB_DEVICE_CLIENT_ID }),
     })
-    .default({ clientId: GITHUB_DEVICE_CLIENT_ID }),
+    .default({ github: { clientId: GITHUB_DEVICE_CLIENT_ID } }),
 });
 export type GitAccountsConfig = z.infer<typeof GitAccountsConfigSchema>;
 
@@ -54,8 +59,8 @@ export type GitAccountsConfig = z.infer<typeof GitAccountsConfigSchema>;
  * any change of the client id is held for the owner.
  */
 export function gitAccountsLoosens(before: GitAccountsConfig | undefined, after: GitAccountsConfig): readonly string[] {
-  const was = before?.github.clientId ?? GITHUB_DEVICE_CLIENT_ID;
-  return was === after.github.clientId
+  const was = before?.providers.github.clientId ?? GITHUB_DEVICE_CLIENT_ID;
+  return was === after.providers.github.clientId
     ? []
     : ['a different GitHub OAuth app would be asked to authorize this machine’s Git accounts'];
 }

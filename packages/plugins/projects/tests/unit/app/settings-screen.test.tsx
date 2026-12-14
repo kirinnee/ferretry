@@ -371,14 +371,14 @@ describe('ProjectSettings (B5-19 S11)', () => {
     const { client } = daemon(
       {
         [LIST]: () => [withRepos],
-        'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+        'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
         'POST /v1/git-accounts/owner-map/proposals': {
           id: 'proposal-0000000001',
           status: 'done',
           checks: [],
-          rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi' }],
+          rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'github-1', repos: 2, via: 'github-atomi' }],
         },
-        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['gha_1'] },
+        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['github-1'] },
       },
       calls,
     );
@@ -392,7 +392,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await press(byLabel(c, 'Use these github'));
     await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
-    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['gha_1'] });
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['github-1'] });
     // One write of the owner map; the project's own settings file and the name were not touched.
     expect(sent(calls, PUT).map(call => (call.body as { path: string }).path)).not.toContain(
       `projects/${PROJECT.id}.yaml`,
@@ -408,12 +408,12 @@ describe('ProjectSettings (B5-19 S11)', () => {
     };
     const { client } = daemon({
       [LIST]: () => [withRepos],
-      'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+      'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
       'POST /v1/git-accounts/owner-map/proposals': {
         id: 'proposal-0000000001',
         status: 'done',
         checks: [],
-        rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 1, via: 'github.com' }],
+        rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'github-1', repos: 1, via: 'github.com' }],
       },
       'PUT /v1/projects/:id/accounts': refusal(403, 'Linking needs the passkey.'),
     });

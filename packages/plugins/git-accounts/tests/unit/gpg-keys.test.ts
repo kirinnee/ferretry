@@ -32,7 +32,7 @@ import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
 import { tmpRunFolder } from './run-folder.ts';
 
-const ACCOUNT = 'gha_4242';
+const ACCOUNT = 'github-4242';
 const EMAIL = '4242+octo-fake@users.noreply.github.com';
 const CLIENT = 'Ov23FAKECLIENTID';
 const HAVE_SSH = ['ssh-agent', 'ssh-add'].every(tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0);
@@ -41,7 +41,8 @@ const HAVE_GPG = ['gpg', 'curl', 'git'].every(tool => spawnSync('which', [tool],
 const account = (extra: Partial<GitAccount> = {}): GitAccount => ({
   id: ACCOUNT as GitAccount['id'],
   provider: 'github',
-  githubId: 4242,
+  host: 'github.com',
+  hostUserId: '4242',
   login: 'octo-fake',
   name: 'Octo Fake',
   scopes: [],
@@ -51,13 +52,13 @@ const account = (extra: Partial<GitAccount> = {}): GitAccount => ({
 });
 
 const GPG_KIT: GpgKit = {
-  home: '/run/fy/gha_4242.gpg-public',
+  home: '/run/fy/github-4242.gpg-public',
   fingerprint: 'A'.repeat(40),
-  program: '/run/fy/gha_4242.gpg-sign',
+  program: '/run/fy/github-4242.gpg-sign',
 };
 const SSH_KIT: AccountKit = {
-  socket: '/run/fy/gha_4242.sock',
-  publicKeyFile: '/run/fy/gha_4242.pub',
+  socket: '/run/fy/github-4242.sock',
+  publicKeyFile: '/run/fy/github-4242.pub',
   knownHosts: '/run/fy/known_hosts',
   auth: true,
   signing: false,
@@ -94,7 +95,7 @@ describe('what git is told for a GPG key (the launch environment)', () => {
     const env = gitEnvironment(account(), SSH_KIT, GPG_KIT);
     const settings = new Map(settingsOf(env));
     expect(settings.get('gpg.format')).toBe('openpgp');
-    expect(settings.get('core.sshCommand')).toContain('IdentityAgent=/run/fy/gha_4242.sock');
+    expect(settings.get('core.sshCommand')).toContain('IdentityAgent=/run/fy/github-4242.sock');
     expect(env['SSH_AUTH_SOCK']).toBe(SSH_KIT.socket);
     expect(env['GNUPGHOME']).toBe(GPG_KIT.home);
   });
@@ -337,7 +338,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     ...ghHost('/usr/bin', ['/usr/bin/gpg', '/usr/bin/curl', '/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
     spawn: real.spawn,
     start: real.start,
-    config: { 'git-accounts.yaml': { github: { clientId: CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -644,7 +645,7 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
       });
       expect(held.status).toBe(200);
       const after = (await world.request('GET', '/v1/git-accounts')).json<GitAccount[]>();
-      expect(after[0]?.keys.signing?.githubKeyId).toBeUndefined();
+      expect(after[0]?.keys.signing?.hostKeyId).toBeUndefined();
       expect(after[0]?.keys.signing?.format).toBe('gpg');
       await world.request('DELETE', `/v1/git-accounts/${ACCOUNT}/keys/signing`);
       expect(github.deleted).toEqual([]);

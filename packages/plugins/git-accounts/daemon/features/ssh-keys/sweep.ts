@@ -8,7 +8,7 @@
  *
  * What is ever signalled is decided by three facts that must ALL hold, so a stranger's `ssh-agent` is never touched:
  *
- * - its command line is exactly what {@link AgentSupervisor} starts: `ssh-agent -D -a <this folder>/gha_<digits>.sock`
+ * - its command line is exactly what {@link AgentSupervisor} starts: `ssh-agent -D -a <this folder>/<provider>-<id>.sock`
  *   (the folder is this daemon's own private `downloads` folder, so another daemon, another install and the person's
  *   own login agent have other paths);
  * - its owner is this daemon's own uid;
@@ -52,7 +52,7 @@ export interface LeftoverAgents {
 /** The longest the killed agents are waited for: each removes its own socket path as it exits. */
 const GONE_WAIT_MS = 3_000;
 const GONE_POLL_MS = 50;
-const SOCKET_NAME = /^(gha_[0-9]{1,20})\.sock$/u;
+const SOCKET_NAME = /^([a-z]{2,20}-[A-Za-z0-9_]{1,20})\.sock$/u;
 
 /** The account whose agent `args` is, when it is exactly an agent this plugin starts in `folder`; otherwise `undefined`. */
 export function ownAgentAccount(args: string, folder: string): GitAccountId | undefined {

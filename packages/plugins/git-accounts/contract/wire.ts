@@ -6,16 +6,25 @@
  * daemon half's sealed document and nowhere else; the device code GitHub issues is a bearer for the token too, so it
  * stays inside the daemon and only OUR flow id and the short user code cross the wire.
  */
+import { GIT_PROVIDERS, type GitProvider } from '@ferretry/std';
 import { z } from 'zod';
 
-/** A closed union so GitLab can be added later without reshaping an account. */
-export const GIT_PROVIDERS = ['github'] as const;
+// ONE owner of the provider list: `@ferretry/std`, shared with Projects (neither contract may import the other).
+export { GIT_PROVIDERS, type GitProvider };
 export const GitProviderSchema = z.enum(GIT_PROVIDERS);
-export type GitProvider = z.infer<typeof GitProviderSchema>;
 
-/** `gha_<GitHub's numeric user id>`: one connection per GitHub user, re-connecting replaces the token. */
-export const GitAccountIdSchema = z.string().regex(/^gha_[0-9]{1,20}$/u, 'a git account id is gha_ and digits');
+/** The host's own id for a user, as text (`15990242`): letters, digits and `_`, so it is safe in a file or socket name. */
+export const GitHostUserIdSchema = z.string().regex(/^[A-Za-z0-9_]{1,20}$/u, 'a host user id is letters, digits and _');
+
+/** `<provider>-<host user id>` (`github-15990242`): one connection per host user, re-connecting replaces the token. */
+export const GitAccountIdSchema = z
+  .string()
+  .regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u, 'a git account id is a provider, a hyphen and the host user id');
 export type GitAccountId = z.infer<typeof GitAccountIdSchema>;
+
+/** The account id for a host user. */
+export const gitAccountIdOf = (provider: GitProvider, hostUserId: string): GitAccountId =>
+  `${provider}-${hostUserId}` as GitAccountId;
 
 /** The public half of an SSH key, as one OpenSSH line: `ssh-ed25519 AAAA…` (a comment may follow). */
 export const SshPublicKeySchema = z
@@ -38,8 +47,8 @@ export const OpenpgpFingerprintSchema = z
  * `keys.json` and never leaves the daemon.
  */
 export const GitAccountKeySchema = z.strictObject({
-  /** GitHub's id of the registered key (to delete it again). Absent for a key the person already had (never deleted by us). */
-  githubKeyId: z
+  /** The host's id of the registered key (to delete it again). Absent for a key the person already had (never deleted by us). */
+  hostKeyId: z
     .string()
     .regex(/^[0-9]{1,20}$/u)
     .optional(),
@@ -73,8 +82,10 @@ export type GitAccountKeys = z.infer<typeof GitAccountKeysSchema>;
 export const GitAccountSchema = z.strictObject({
   id: GitAccountIdSchema,
   provider: GitProviderSchema,
-  /** GitHub's numeric user id. Public (it is in the noreply address `<id>+<login>@users.noreply.github.com`). */
-  githubId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  /** The host this account signs in to (`github.com`); room for a self-hosted forge. */
+  host: z.string().regex(/^[a-z0-9.-]{3,253}$/u, 'a host name'),
+  /** The host's own user id, as text. Public (GitHub puts it in the noreply address `<id>+<login>@users.noreply.github.com`). */
+  hostUserId: GitHostUserIdSchema,
   login: z.string().min(1).max(100),
   name: z.string().max(200).optional(),
   avatarUrl: z.url().max(500).optional(),
@@ -136,6 +147,7 @@ export type GitAccountRemoved = z.infer<typeof GitAccountRemovedSchema>;
 
 export const GIT_ACCOUNT_CODES = {
   clientIdUnset: 'client_id_unset',
+  unknownProvider: 'unknown_provider',
   unknownFlow: 'unknown_flow',
   unknownAccount: 'unknown_account',
   tooManyFlows: 'too_many_flows',

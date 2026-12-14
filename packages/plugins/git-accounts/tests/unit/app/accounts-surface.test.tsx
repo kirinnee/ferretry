@@ -31,7 +31,7 @@ async function open(options: ScriptOptions = {}) {
   return { ...script, root: mounted.container };
 }
 
-const posted = (calls: readonly Call[]) => calls.filter(c => c.route === 'POST /v1/git-accounts/github/device');
+const posted = (calls: readonly Call[]) => calls.filter(c => c.route === 'POST /v1/git-accounts/:provider/device');
 
 describe('the accounts list', () => {
   for (const format of ['ssh', 'gpg'] as const)
@@ -236,7 +236,7 @@ describe('connecting an account', () => {
   it('shows a refusal to start in the page’s words', async () => {
     const { root } = await open({
       failures: {
-        'POST /v1/git-accounts/github/device': Object.assign(new Error('x'), { code: 'provider_unreachable' }),
+        'POST /v1/git-accounts/:provider/device': Object.assign(new Error('x'), { code: 'provider_unreachable' }),
       },
     });
     await click(buttonNamed(root, 'Connect a GitHub account'));
@@ -256,11 +256,12 @@ describe('connecting an account', () => {
     clock = Date.parse(EXPIRES) + 1;
     await settleUntil(() => mounted.container.querySelector('[data-testid="git-expired"]') !== null);
     expect(mounted.container.querySelector('[data-testid="git-expired"]')).not.toBeNull();
-    expect(script.calls.filter(c => c.route.startsWith('GET /v1/git-accounts/github/device'))).toHaveLength(0);
+    expect(script.calls.filter(c => c.route.startsWith('GET /v1/git-accounts/:provider/device'))).toHaveLength(0);
   });
 });
 
-const polls = (calls: readonly Call[]) => calls.filter(c => c.route === 'GET /v1/git-accounts/github/device/:flowId');
+const polls = (calls: readonly Call[]) =>
+  calls.filter(c => c.route === 'GET /v1/git-accounts/:provider/device/:flowId');
 
 /** Opens the code card on a daemon that wants the passkey for every unattended poll, and waits for the button. */
 async function waitForStepUp(options: ScriptOptions) {
@@ -275,7 +276,7 @@ describe('failures along the way', () => {
   it('says a failed poll in the page’s words, not as a lost step-up', async () => {
     const { root } = await open({
       failures: {
-        'GET /v1/git-accounts/github/device/:flowId': Object.assign(new Error('x'), { code: 'provider_refused' }),
+        'GET /v1/git-accounts/:provider/device/:flowId': Object.assign(new Error('x'), { code: 'provider_refused' }),
       },
     });
     await click(buttonNamed(root, 'Connect a GitHub account'));
@@ -345,7 +346,10 @@ describe('a daemon that wants the passkey for every step (per-action confirmatio
     // One flow, ever: the press polled the flow it had, it never started another.
     expect(posted(calls)).toHaveLength(1);
     expect(polls(calls)).toHaveLength(2);
-    expect(polls(calls)[1]?.init).toEqual({ params: { flowId: 'flow_0123456789abcdef' }, quiet: false });
+    expect(polls(calls)[1]?.init).toEqual({
+      params: { provider: 'github', flowId: 'flow_0123456789abcdef' },
+      quiet: false,
+    });
     expect(accounts.map(each => each.id)).toEqual([hubot.id]);
   });
 

@@ -17,7 +17,7 @@ import {
   type GitApiCall,
 } from '@ferretry/plugin-git-accounts/contract';
 
-export const FAKE_ACCOUNT = 'gha_4242' as GitAccountId;
+export const FAKE_ACCOUNT = 'github-4242' as GitAccountId;
 
 export interface FakeSeen {
   readonly method: string;
@@ -90,7 +90,8 @@ export class FakeGithub {
   readonly account: GitAccount = {
     id: FAKE_ACCOUNT,
     provider: 'github',
-    githubId: 4242,
+    host: 'github.com',
+    hostUserId: '4242',
     login: 'octo-fake',
     scopes: ['read:user', 'repo'],
     keys: {},

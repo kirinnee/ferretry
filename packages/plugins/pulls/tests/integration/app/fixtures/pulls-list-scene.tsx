@@ -65,7 +65,7 @@ const watched = (pulls: unknown[], over: Record<string, unknown> = {}) => ({
   watch: true,
   watchedBy: 'you',
   notify: NOTIFY,
-  repos: [{ repo: REPO, account: 'gha_1', login: 'me-fake', checkedAt: '2026-02-03T11:59:00Z', pulls }],
+  repos: [{ repo: REPO, account: 'github-1', login: 'me-fake', checkedAt: '2026-02-03T11:59:00Z', pulls }],
   needsAccount: [],
   ...over,
 });
@@ -139,7 +139,7 @@ const defaultOverview = () => ({
       watchedBy: settings.watchedBy,
       notify: settings.notify,
       repos: settings.watch
-        ? [{ repo: REPO, account: 'gha_1', login: 'me-fake', checkedAt: '2026-02-03T11:59:00Z', pulls }]
+        ? [{ repo: REPO, account: 'github-1', login: 'me-fake', checkedAt: '2026-02-03T11:59:00Z', pulls }]
         : [],
       needsAccount: [],
     };

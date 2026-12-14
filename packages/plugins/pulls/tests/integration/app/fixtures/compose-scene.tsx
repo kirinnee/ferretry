@@ -91,7 +91,7 @@ let secretStopped = false;
 
 const client: PullsClient = {
   call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
-    if (route.endsWith('/poster')) return { id: 'gha_4242', login: 'octo-fake' };
+    if (route.endsWith('/poster')) return { id: 'github-4242', login: 'octo-fake' };
     if (route.endsWith('/files'))
       return {
         files: [
