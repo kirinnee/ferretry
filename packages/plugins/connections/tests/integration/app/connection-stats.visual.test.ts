@@ -165,30 +165,47 @@ describe('the live connection block lays out by its own width', () => {
       scope,
     );
 
+  // Labels (and figures) whose text reaches past their own cell, the container, or the window.
+  const outsideTheirCell = (tab: Awaited<ReturnType<typeof open>>['tab'], scope: string) =>
+    tab.evaluate(selector => {
+      const container = (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+      return [...document.querySelectorAll(`${selector} [data-stat]`)].flatMap(cell => {
+        const cellBox = cell.getBoundingClientRect();
+        return [...cell.querySelectorAll('dt, dd')]
+          .filter(label => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const text = range.getBoundingClientRect();
+            return (
+              text.right > cellBox.right + 0.5 || text.right > container.right + 0.5 || text.right > window.innerWidth
+            );
+          })
+          .map(label => label.textContent);
+      });
+    }, scope);
+
   it('keeps two columns in the narrow popover and every label inside its cell, at enlarged text', async () => {
     const { context, tab } = await open(true);
     try {
       await tab.locator('[data-link-indicator-button]').click();
       const panel = tab.locator('[data-link-indicator-panel]');
+      await panel.locator('[data-link-indicator-info]').click();
       await panel.locator('[data-connection-stats]').waitFor({ state: 'visible' });
       expect(await columns(tab, '[data-link-indicator-panel]')).toBe(2);
-      const outside = await tab.evaluate(() => {
-        const panelBox = (document.querySelector('[data-link-indicator-panel]') as HTMLElement).getBoundingClientRect();
-        return [...document.querySelectorAll('[data-link-indicator-panel] [data-stat]')].flatMap(cell => {
-          const cellBox = cell.getBoundingClientRect();
-          return [...cell.querySelectorAll('dt, dd')]
-            .filter(label => {
-              const range = document.createRange();
-              range.selectNodeContents(label);
-              const text = range.getBoundingClientRect();
-              return (
-                text.right > cellBox.right + 0.5 || text.right > panelBox.right + 0.5 || text.right > window.innerWidth
-              );
-            })
-            .map(label => label.textContent);
-        });
-      });
+      const outside = await outsideTheirCell(tab, '[data-link-indicator-panel]');
       expect(outside, 'labels that leave their cell').toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('keeps every label of the relay figure inside its cell on the Home card at enlarged text', async () => {
+    const { context, tab } = await open(true);
+    try {
+      await tab.locator('[data-connection-details-toggle]').click();
+      await tab.locator('[data-active-carrier] [data-connection-stats]').waitFor({ state: 'visible' });
+      expect(await tab.locator('[data-active-carrier] [data-stat="ping"] dt').innerText()).toContain('(to Cloudflare)');
+      expect(await outsideTheirCell(tab, '[data-active-carrier]'), 'labels that leave their cell').toEqual([]);
     } finally {
       await context.close();
     }
