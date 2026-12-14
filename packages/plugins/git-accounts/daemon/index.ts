@@ -36,6 +36,8 @@ import { AccountLocks } from './lib/account-locks.ts';
 import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
+import { GitSshCheck } from './features/push-check/check.ts';
+import { gitSshRoutes } from './features/push-check/routes.ts';
 
 /**
  * Git accounts (daemon half): connects GitHub accounts by device flow and holds each token in its own sealed document.
@@ -82,6 +84,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         bindProgram: (path: string) => kernel.paths.bindProgram(path),
       };
       const sshPrograms = {
+        ssh: programLocator({ name: 'ssh', trustedWith: 'a project Git connection' }, locatorPorts),
         'ssh-agent': programLocator({ name: 'ssh-agent', trustedWith: 'an account key' }, locatorPorts),
         'ssh-add': programLocator({ name: 'ssh-add', trustedWith: 'an account key' }, locatorPorts),
       };
@@ -198,6 +201,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         audit: async draft => await needs.gate.audit(draft),
       });
+      const ssh = new GitSshCheck({
+        accounts: service,
+        projects: async () => (await projects.current()?.list()) ?? [],
+        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+        kit: account => keyService.launchKit(account),
+        ssh: async () => (await sshPrograms.ssh()).program,
+      });
       const ownerProposals = new OwnerProposals({
         ssh: args => kernel.spawn.run('ssh', args, { timeout: milliseconds(15_000) }),
         accounts: () => service.list(),
@@ -225,6 +235,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft), reconcile),
           ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
+          ...gitSshRoutes(ssh),
           ...ownerMapRoutes(ownerProposals, async draft => await needs.gate.audit(draft)),
         },
         hooks: {
@@ -238,6 +249,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
+                sshHelper: async () => {
+                  const folders = await shimFolders();
+                  return folders === undefined ? undefined : `${folders.shims}/git-ssh`;
+                },
               }),
             },
             {
