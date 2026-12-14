@@ -61,6 +61,7 @@ import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/ind
 import type { LinkClass } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
@@ -89,18 +90,18 @@ import {
 } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
-import { createLiveLines, type PendingLine } from '../lib/voice-mode/live-lines.ts';
+import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
-import { createMachineSpeaker, isVoiceGone } from '../lib/voice-mode/machine-speaker.ts';
+import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
+import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   RECONNECT_ATTEMPTS,
-  RECONNECTING_SENTENCE,
   reconnectDelayMs,
   reconnectFailedSentence,
   RESTART_SENTENCE,
@@ -122,15 +123,6 @@ const NAMED_CLOSES: ReadonlySet<number> = new Set([4408, 4429, 4450]);
 
 /** How long "Mic back" stays. */
 const MIC_NOTE_MS = 3_000;
-
-/** What each machine state says. `working` here is the MACHINE turning the pause into words, not the ferret. */
-const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
-  loading: machine => `Loading speech on ${machine}…`,
-  listening: () => 'Listening. Just talk.',
-  hearing: () => 'Hearing you…',
-  working: machine => `${machine} is turning that into words…`,
-  muted: () => 'Muted. Nothing you say leaves this device.',
-};
 
 export interface VoiceModeSlotProps {
   readonly ferretId: string;
@@ -385,23 +377,8 @@ function VoiceModeSession({
   });
   useEffect(() => () => player?.close(), [player]);
   const replyState = useRef<ReplyState | undefined>(undefined);
-  /**
-   * WHOSE VOICE READS THIS SESSION, chosen once from the first thing the stream says about the machine's reply voice and kept across
-   * every stream the session opens (a reopen never resets it). It only ever moves machine → device, and only when the machine's voice
-   * is GONE (the stream says absent, a line fails as absent or slow, or the player's decoder failed). Late sound never moves it.
-   */
-  const sessionVoice = useRef<{ readonly session: string; voice: 'machine' | 'device' | undefined }>({
-    session,
-    voice: undefined,
-  });
-  if (sessionVoice.current.session !== session) sessionVoice.current = { session, voice: undefined };
-  /** The machine's voice stopped working mid-session: said once, in the status sentence. */
-  const [goneNote, setGoneNote] = useState(false);
-  /** A reading or a live line has waited for its first sound: the sentence says it is catching up. */
-  const [catchingUp, setCatchingUp] = useState(false);
-  const waiting = useRef({ reading: false, lines: false });
-  /** The lines that waited for a stream when it was lost, for the next stream's lines to say. */
-  const carried = useRef<readonly PendingLine[]>([]);
+  // One voice for the whole session, kept across every stream it opens (see `use-session-voice.ts`).
+  const { voice: sessionVoice, waiting, catchingUp, carry, goneSentence } = useSessionVoice(machine);
   // This device's own voice reads the replies when the person chose it (Settings › Voice mode › Reply voice source): the machine's
   // voice is then never asked, exactly as for a device that cannot play it, and nothing is said about a failure.
   const voiceSettings = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings;
@@ -495,23 +472,8 @@ function VoiceModeSession({
     // The reading and the live lines say through one stream view, so a stop both make together is one hush.
     const stream = shareStream(() => handle.current ?? undefined);
     // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
-    /** The machine's voice is gone: the lock moves to the phone for the rest of the session. `say`: the status sentence tells it. */
-    const lockDevice = (reason: string, say: boolean): void => {
-      const lock = sessionVoice.current;
-      if (lock.voice === 'device') return;
-      const wasMachine = lock.voice === 'machine';
-      lock.voice = 'device';
-      if (!wasMachine) return;
-      console.info('[voice-mode] reply voice', { from: 'machine', to: 'device', reason });
-      if (say && !disposed) setGoneNote(true);
-    };
-    const wholeVoice = (): 'machine' | 'device' => {
-      // The person chose the phone's voice: it reads, and the lock is left alone (they can choose the machine's again).
-      if (phoneVoice.current) return 'device';
-      // A device that cannot decode the machine's sound hears none of it (its own note says so).
-      if (player?.failed?.() === true) lockDevice('decoder_failed', false);
-      return sessionVoice.current.voice === 'device' ? 'device' : 'machine';
-    };
+    const wholeVoice = (): 'machine' | 'device' =>
+      sessionVoice.reading({ phone: phoneVoice.current, decoderFailed: player?.failed?.() === true });
     const machineReply = (): ReplyState | undefined => (wholeVoice() === 'device' ? 'absent' : replyState.current);
     const speaker =
       player === undefined
@@ -520,10 +482,7 @@ function VoiceModeSession({
             stream,
             replyState: machineReply,
             player,
-            onWaiting: now => {
-              waiting.current.reading = now;
-              if (!disposed) setCatchingUp(waiting.current.reading || waiting.current.lines);
-            },
+            onWaiting: waiting.reading,
             onActive: active => {
               voices.current.reading = active;
               if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
@@ -537,10 +496,7 @@ function VoiceModeSession({
             replyState: machineReply,
             player,
             onMark: readingMark.set,
-            onWaiting: now => {
-              waiting.current.lines = now;
-              if (!disposed) setCatchingUp(waiting.current.reading || waiting.current.lines);
-            },
+            onWaiting: waiting.lines,
             onActive: active => {
               voices.current.lines = active;
               if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
@@ -596,12 +552,10 @@ function VoiceModeSession({
       {
         onReply: state => {
           replyState.current = state;
-          const lock = sessionVoice.current;
-          if (lock.voice === undefined) lock.voice = state === 'absent' ? 'device' : 'machine';
-          else if (state === 'absent') lockDevice('reply_absent', true);
+          sessionVoice.onReply(state);
         },
         onSpeech: line => {
-          if (line.event === 'failed' && isVoiceGone(line.code)) lockDevice(line.code ?? 'reply_voice_absent', true);
+          sessionVoice.onSpeech(line);
           speaker?.onSpeech(line);
           lines?.onSpeech(line);
         },
@@ -728,9 +682,7 @@ function VoiceModeSession({
     );
     handle.current = opened;
     setStream(opened);
-    // What waited for a stream while the last one was lost is said by the machine now, in the order it came.
-    lines?.adopt(carried.current);
-    carried.current = [];
+    carry.give(lines);
     // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
     // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
     cutPhone.current = talked => {
@@ -756,12 +708,10 @@ function VoiceModeSession({
       micRef.current = null;
       setStream(null);
       store.attachLive(ferretId, null);
-      // A line still waiting for a stream goes on to the next one (see below); any other is told it was not played.
-      carried.current = lines?.takePending() ?? [];
+      carry.keep(lines);
       // The panel leaves with a line still waiting or playing: nothing is polled any more, and the reader is told it was not played.
       lines?.dispose();
-      waiting.current = { reading: false, lines: false };
-      setCatchingUp(false);
+      waiting.clear();
       deviceLive.dispose();
       voices.current = { reading: false, lines: false };
       if (speaker !== undefined) reader.attach(null);
@@ -772,15 +722,6 @@ function VoiceModeSession({
       else opened.stop();
     };
   }, [client, createMic, device, ferretId, machine, player, reader, reconnectMs, reopens, session, store, streamClass]);
-
-  // The panel leaving for good (not a reopen): a line that waited for a stream is told it was not played.
-  useEffect(
-    () => () => {
-      for (const each of carried.current) each.ended('unplayed');
-      carried.current = [];
-    },
-    [],
-  );
 
   useEffect(() => {
     if (micNote === null) return undefined;
@@ -808,28 +749,24 @@ function VoiceModeSession({
   workNow.current = { working };
   const shown: StreamState = muted ? 'muted' : state;
   const speaking = reading || machineVoice || deviceLines;
-  const status = reconnecting
-    ? RECONNECTING_SENTENCE
-    : micState.paused
-      ? (micState.failure ??
-        (pageVisible
-          ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
-          : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.'))
-      : speaking
-        ? machineVoice || echo === 'passed'
-          ? 'Speaking. Talk any time to interrupt.'
-          : 'Reading the reply. Tap Mute reply voice to stop it.'
-        : interrupted
-          ? 'Stopped. Go ahead, I am listening.'
-          : working && (state === 'listening' || state === 'hearing')
-            ? 'Working… you can keep talking.'
-            : STATE_SENTENCE[shown](machine);
+  const status = statusSentence({
+    machine,
+    reconnecting,
+    micState,
+    pageVisible,
+    speaking,
+    machineVoice,
+    echoPassed: echo === 'passed',
+    interrupted,
+    working,
+    state,
+    shown,
+  });
   const playerNote =
     player?.failed?.() === true && !replyOnPhone
       ? ` This device cannot play ${machine}'s voice, so its own voice reads the replies.`
       : '';
   const catchingNote = catchingUp && !reconnecting ? ' Catching up…' : '';
-  const goneSentence = goneNote ? ` ${machine}'s voice stopped working, so this phone's voice reads the rest.` : '';
   const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${playerNote}${goneSentence}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
   const shownState: StreamState = working ? 'working' : shown;
