@@ -336,7 +336,7 @@ describe('listing, removing and the port', () => {
     const port = host.provided(GitAccountsPort);
     github.logText = 'one\ntwo\n';
     const log = await port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 7 });
-    expect(log).toEqual({ text: 'one\ntwo\n', truncated: false, totalBytes: 8 });
+    expect(log).toEqual({ text: 'one\ntwo\n', truncated: false, totalBytes: 8, endMissing: false });
     const sent = github.seen.slice(-2);
     expect(sent.map(call => new URL(call.url).host)).toEqual([
       'api.github.com',
