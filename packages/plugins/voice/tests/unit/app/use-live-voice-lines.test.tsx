@@ -332,7 +332,7 @@ describe('live voice lines on the page', () => {
       expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('Build is green');
     });
 
-    test('a line the machine REFUSED (queue_full, reply_voice_failed) is skipped: the voice is not gone, so the phone never reads it at the end of the turn', async () => {
+    test('a line the machine REFUSED or choked on (queue_full, reply_voice_failed) is still read by the end-of-turn reading: never silence', async () => {
       for (const code of ['queue_full', 'reply_voice_failed']) {
         const r = rig({ sink: 'real' });
         mounted = await mount(r.tree(START));
@@ -342,7 +342,8 @@ describe('live voice lines on the page', () => {
         r.machine.heard(0, 'failed', code);
         await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
         await settle();
-        expect(r.synth.spoken.map(each => each.text).join(' ')).not.toContain('Build is green');
+        // The reading's own voice says it (in voice mode the session's one voice, the machine's: the phone never takes a refusal).
+        expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('Build is green');
         await mounted.unmount();
         mounted = null;
       }

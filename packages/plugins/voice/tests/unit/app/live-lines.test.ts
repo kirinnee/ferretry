@@ -197,18 +197,10 @@ describe('live lines: speaking while the ferret works', () => {
     expect(t.outcomes).toEqual({ 'Step one.': 'played' });
   });
 
-  test('a line the machine refuses (queue_full, reply_voice_failed) ends dropped: skipped, never read by another voice', () => {
-    for (const code of ['queue_full', 'reply_voice_failed']) {
-      const f = fake();
-      const t = track();
-      f.lines.say({ id: 'Step one.', text: 'Step one.', kind: 'first' }, t.ended('Step one.'));
-      f.lines.onSpeech({ id: 0, event: 'failed', code });
-      expect(t.outcomes).toEqual({ 'Step one.': 'dropped' });
-    }
-  });
-
-  test('a line whose voice is gone (reply_voice_absent, reply_voice_slow) ends failed: the end-of-turn reading says it', () => {
-    for (const code of ['reply_voice_absent', 'reply_voice_slow']) {
+  test('a line the machine did not say, for any reason, ends failed: owed, so the end-of-turn reading says it (never silence)', () => {
+    // A refusal (queue_full), a line the voice choked on (reply_voice_failed) and a voice that is gone all leave the line owed; the
+    // reading says it in the session's one voice. Ending it dropped would mark it said, and the person would never hear it.
+    for (const code of ['queue_full', 'reply_voice_failed', 'reply_voice_absent', 'reply_voice_slow']) {
       const f = fake();
       const t = track();
       f.lines.say({ id: 'Step one.', text: 'Step one.', kind: 'first' }, t.ended('Step one.'));

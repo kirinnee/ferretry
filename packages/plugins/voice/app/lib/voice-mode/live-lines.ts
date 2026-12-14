@@ -24,8 +24,9 @@
  * ONE VOICE. A line is refused at the door (`say` is false) only when the machine's voice is ABSENT. While there is no stream (a
  * reopen after a lost link) the line waits, up to 32 lines (the oldest told `dropped` past it), and the panel hands it to the
  * next stream's lines (`takePending`, `adopt`); so does a line handed to a stream that went away before playing it (a retry that
- * never opened), and the line the ears were in goes on from the word after the last one heard, never from its start again. A line the machine refuses for any reason but its voice being gone (`queue_full`,
- * `reply_voice_failed`) ends `dropped`: it is skipped and never read by another voice. Late sound never ends a line: after 1.5 s with
+ * never opened), and the line the ears were in goes on from the word after the last one heard, never from its start again. A line the machine refuses or fails to make, for any reason
+ * (`queue_full`, `reply_voice_failed`, or its voice being gone), ends `failed`: it is owed, and the end-of-turn reading says it
+ * once, in the session's one voice (the machine's unless that voice is gone; never the phone's for a refusal alone). Late sound never ends a line: after 1.5 s with
  * no sound `onWaiting` tells the panel it is catching up.
  *
  * WHAT BECAME OF EACH LINE is told to whoever handed it over (`ended`): `played` (every piece finished playing), `dropped`
@@ -40,7 +41,7 @@
 import { staleProgress, type LineKind, type LineOutcome, type ReplyState } from '../../../contract/index.ts';
 import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
 import { createLineTimings, type LineTimings } from './line-timings.ts';
-import { CATCHING_UP_MS, isVoiceGone } from './machine-speaker.ts';
+import { CATCHING_UP_MS } from './machine-speaker.ts';
 
 export interface LiveLine {
   /** The reader's identity of the line (its row and place in it): what `outdate` names. */
@@ -129,8 +130,6 @@ interface Entry {
   failed: boolean;
   /** Every piece has been handed to the player; it is PLAYED once the player has no sound left. */
   done: boolean;
-  /** A piece was refused for a reason other than the machine's voice being gone: the line is skipped, never read by another voice. */
-  skipped: boolean;
   /** Handed to the stream; until then it waits for one to open and has no ids. */
   sent: boolean;
   /** The ids the stream gave the line (one unless it was cut to fit a frame); empty until it is sent. */
@@ -293,7 +292,6 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
         ended,
         progress: false,
         failed: false,
-        skipped: false,
         done: false,
         sent: false,
         ids: [],
@@ -362,18 +360,15 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
         entry.started = true;
         unwait(entry);
       } else {
-        if (event.event === 'failed') {
-          // Only a voice that is gone is a failure the end-of-turn reading may say; any other refusal skips the line for good.
-          if (isVoiceGone(event.code)) entry.failed = true;
-          else entry.skipped = true;
-        }
+        // A line the machine did not say is owed: the end-of-turn reading says it, in the session's voice (never silence).
+        if (event.event === 'failed') entry.failed = true;
         entry.open.delete(event.id);
         if (entry.open.size === 0) {
-          if (entry.failed || entry.skipped) {
+          if (entry.failed) {
             entries = entries.filter(each => each !== entry);
             unwait(entry);
             if (marked?.entry === entry) unmark();
-            entry.ended(entry.failed ? 'failed' : 'dropped');
+            entry.ended('failed');
           } else entry.done = true;
           flush();
           settle();
