@@ -45,7 +45,7 @@ describe('backchannel', () => {
 });
 
 describe('stop words', () => {
-  test.each(['stop', 'Stop!', 'wait', 'no', 'pause', 'cancel', 'hold on', 'Hold on a second', 'shut up'])(
+  test.each(['stop', 'Stop!', 'wait', 'no', 'pause', 'cancel', 'hold on', 'Hold on a second', 'shut up', 'Hang on'])(
     '%p stops the reply by itself, and the ferret’s work too',
     text => {
       expect(hasStopWord(text)).toBe(true);
@@ -87,9 +87,12 @@ describe('how many real words it takes', () => {
 });
 
 describe('a turn that is only a stop word', () => {
-  test.each(['Stop.', 'stop', 'Wait!', 'hold on', 'Shut up.', 'stop stop'])('%p is only a stop word', text => {
-    expect(isStopWordOnly(text)).toBe(true);
-  });
+  test.each(['Stop.', 'stop', 'Wait!', 'hold on', 'Shut up.', 'stop stop', 'Hang on.', 'Wait a sec.', 'wait a second'])(
+    '%p is only a stop word',
+    text => {
+      expect(isStopWordOnly(text)).toBe(true);
+    },
+  );
 
   test.each([
     'no',

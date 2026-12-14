@@ -1,6 +1,7 @@
 import {
   ECHO_TAIL_MS,
   ECHO_WORDS_KEPT,
+  echoWordsOf,
   isBackchannel,
   isStopWordOnly,
   splitEcho,
@@ -35,7 +36,8 @@ export class EchoMemory {
 
   /** A piece of reply `reply` went down as sound at `startMs`, projected to finish at `endMs`. */
   line(text: string, reply: number, startMs: number, endMs: number): void {
-    const words = wordsOf(text).slice(-ECHO_WORDS_KEPT);
+    // Each piece read on its own: a number never runs on across two pieces, and its names keep their capitals.
+    const words = echoWordsOf(text).slice(-ECHO_WORDS_KEPT);
     if (words.length === 0) return;
     this.pieces.push({ words, reply, startMs, endMs });
     this.kept += words.length;

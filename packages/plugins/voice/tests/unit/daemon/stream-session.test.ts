@@ -18,6 +18,7 @@ import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { turnsOver } from '../../support/daemon/turns.ts';
 import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { FRESH_CUT, FRESH_ECHO, FRESH_PERSON, R3_CUT, R3_ECHO, R3_PERSON } from '../../support/echo-pairs.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { CaptureClock } from '../../../daemon/lib/stream/capture.ts';
@@ -2092,6 +2093,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   });
   test.each(R2)('just after %p, %p (3397 r2)', async (line, said, message) => {
     const r = await heardBack(said, { line, waitMs: line.length * 100 });
+    if (r.snapshot().last === undefined) await r.talk(4_000);
     const sent = sends(said, message);
     if (sent === undefined) {
       expect(r.sent).toEqual([]);
@@ -2144,6 +2146,39 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(over.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     const after = await heardBack(said, { line, waitMs: line.length * 100 });
     expect(after.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) Pause']);
+  });
+
+  // Review 3397 round 3, both verdicts, and fresh pairs of the round (`tests/support/echo-pairs.ts`): every pair through the send
+  // path, over the reply and in the tail just after its last sound. `undefined` sends the turn whole, '' drops it as an echo,
+  // and any other text is what is sent; over the reply, a kept bare cut is the cut itself.
+  const R3_ALL: readonly (readonly [string, string, string | undefined])[] = [
+    ...[...R3_PERSON, ...FRESH_PERSON].map(([line, said]) => [line, said, undefined] as const),
+    ...[...R3_CUT, ...FRESH_CUT].map(([line, said, kept]) => [line, said, kept] as const),
+    ...[...R3_ECHO, ...FRESH_ECHO].map(([line, said]) => [line, said, ''] as const),
+  ];
+  const isCut = (kept: string | undefined): boolean =>
+    kept !== undefined && /^(hold on|shut up|hang on|wait)$/iu.test(kept);
+  test.each(R3_ALL)('over %p, %p (3397 r3)', async (line, said, message) => {
+    const r = await heardBack(said, { line, waitMs: onsetIn(line) });
+    // A turn that reads as unfinished ("…the chart in?") is held first (#3391); quiet then sends it.
+    if (r.snapshot().last === undefined) await r.talk(4_000);
+    const sent = sends(said, message);
+    if (isCut(message)) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    } else if (sent === undefined) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+  });
+  test.each(R3_ALL)('just after %p, %p (3397 r3)', async (line, said, message) => {
+    const r = await heardBack(said, { line, waitMs: line.length * 100 });
+    await r.talk(4_000);
+    const sent = sends(said, message);
+    if (sent === undefined) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
   });
 
   test.each([

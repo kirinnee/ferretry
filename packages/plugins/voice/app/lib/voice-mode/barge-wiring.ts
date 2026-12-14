@@ -17,7 +17,14 @@
  * makes a pause run out by itself; the panel releases a pause when the microphone goes away.
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
-import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, type EchoSplit, UNIT_MS, splitEcho, wordsOf } from '../../../contract/index.ts';
+import {
+  ECHO_TAIL_MS,
+  ECHO_WORDS_KEPT,
+  type EchoSplit,
+  UNIT_MS,
+  echoWordsOf,
+  splitEcho,
+} from '../../../contract/index.ts';
 import { createBargeInDetector } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
@@ -155,7 +162,7 @@ function createHeardReplies() {
       if (ended || replies.length === 0) replies = [...replies.slice(-1), { from: unit, words: [] }];
       ended = false;
       const newest = replies.at(-1);
-      if (newest !== undefined) newest.words = [...newest.words, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
+      if (newest !== undefined) newest.words = [...newest.words, ...echoWordsOf(text)].slice(-ECHO_WORDS_KEPT);
     },
     /** The words of the reply being read when `turn`'s speech began (the newest, when the machine has not placed it). */
     of(turn: number): readonly string[] {

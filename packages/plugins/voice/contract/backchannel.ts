@@ -4,7 +4,8 @@
  *
  *   - A BACKCHANNEL is the little noise a listener makes to say "I am here" (`mm-hm`, `yeah`, `okay`, `got it`). It is not a
  *     turn: said over the reply it must not stop it, and a turn that is nothing else, said over the reply, is dropped.
- *   - A STOP WORD (`stop`, `wait`, `hold on`, `no`, `pause`, `cancel`, `shut up`) is one word that is enough to stop the reply.
+ *   - A STOP WORD (`stop`, `wait`, `no`, `pause`, `cancel`) or STOP PHRASE (`hold on`, `hang on`, `shut up`, `wait a sec`) is
+ *     enough to stop the reply.
  *   - A REAL WORD is any other word. Two of them stop the reply; three stop the ferret's work.
  *
  * ENGLISH ONLY, on purpose: another language has no entry here, so every word of it is a real word and the "two real words"
@@ -38,7 +39,7 @@ const BACKCHANNEL_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Two-word backchannels, read before the single words. */
-const BACKCHANNEL_PHRASES: readonly (readonly [string, string])[] = [
+const BACKCHANNEL_PHRASES: readonly (readonly string[])[] = [
   ['got', 'it'],
   ['i', 'see'],
 ];
@@ -46,9 +47,15 @@ const BACKCHANNEL_PHRASES: readonly (readonly [string, string])[] = [
 const STOP_WORDS: ReadonlySet<string> = new Set(['stop', 'wait', 'no', 'pause', 'cancel']);
 /** Stop words that are ONLY a cut. "no" is left out: it stops the reply, but it is also a real answer, so it is still sent. */
 const CUT_ONLY_WORDS: ReadonlySet<string> = new Set(['stop', 'wait', 'pause', 'cancel']);
-const STOP_PHRASES: readonly (readonly [string, string])[] = [
+/** Stop phrases: a cut only as the whole phrase, word for word (the echo check reads them as one locked unit too). */
+export const STOP_PHRASES: readonly (readonly string[])[] = [
   ['hold', 'on'],
+  ['hang', 'on'],
   ['shut', 'up'],
+  ['wait', 'a', 'sec'],
+  ['wait', 'a', 'second'],
+  ['wait', 'a', 'moment'],
+  ['wait', 'a', 'minute'],
 ];
 
 /** Lower-case letters and digits; an apostrophe stays inside a word, and everything else (a hyphen, punctuation) splits. */
@@ -60,8 +67,9 @@ export function wordsOf(text: string): readonly string[] {
     .filter(word => word.length > 0);
 }
 
-const startsPhrase = (words: readonly string[], at: number, phrases: readonly (readonly [string, string])[]): boolean =>
-  phrases.some(([first, second]) => words[at] === first && words[at + 1] === second);
+/** How many words of `words` from `at` are one of `phrases`, word for word (0: none). */
+export const phraseAt = (words: readonly string[], at: number, phrases: readonly (readonly string[])[]): number =>
+  phrases.find(phrase => phrase.every((word, step) => words[at + step] === word))?.length ?? 0;
 
 /** The words that are NOT backchannel, in order. */
 function realWords(text: string): readonly string[] {
@@ -70,8 +78,9 @@ function realWords(text: string): readonly string[] {
   for (let at = 0; at < words.length; at += 1) {
     const word = words[at];
     if (word === undefined) continue;
-    if (startsPhrase(words, at, BACKCHANNEL_PHRASES)) {
-      at += 1;
+    const phrase = phraseAt(words, at, BACKCHANNEL_PHRASES);
+    if (phrase > 0) {
+      at += phrase - 1;
       continue;
     }
     if (!BACKCHANNEL_WORDS.has(word)) real.push(word);
@@ -92,7 +101,7 @@ export function isBackchannel(text: string): boolean {
 /** True when the words hold a word that stops the reply by itself. */
 export function hasStopWord(text: string): boolean {
   const words = wordsOf(text);
-  return words.some((word, at) => STOP_WORDS.has(word) || startsPhrase(words, at, STOP_PHRASES));
+  return words.some((word, at) => STOP_WORDS.has(word) || phraseAt(words, at, STOP_PHRASES) > 0);
 }
 
 /**
@@ -104,7 +113,8 @@ export function isStopWordOnly(text: string): boolean {
   const words = wordsOf(text);
   if (words.length === 0) return false;
   for (let at = 0; at < words.length; at += 1) {
-    if (startsPhrase(words, at, STOP_PHRASES)) at += 1;
+    const phrase = phraseAt(words, at, STOP_PHRASES);
+    if (phrase > 0) at += phrase - 1;
     else if (!CUT_ONLY_WORDS.has(words[at] ?? '')) return false;
   }
   return true;
