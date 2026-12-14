@@ -137,8 +137,33 @@ describe('ProjectSuggestions', () => {
     await unread.unmount();
 
     const none = await mount(view([]));
-    expect(none.container.innerHTML).toBe('');
+    expect(none.container.querySelector('[data-project-suggestions-state="empty"]')?.textContent).toContain(
+      'No folders to suggest',
+    );
     await none.unmount();
+  });
+
+  it('with nothing found it still offers Look again and says why the look stopped early (finding 4)', async () => {
+    let asked = 0;
+    const mounted = await mount(view([], { stoppedBy: 'names', onLookAgain: () => (asked += 1) }));
+    expect(
+      must(mounted.container.querySelector('[data-project-suggestions-stopped="names"]'), 'the note').textContent,
+    ).toContain('more names than it looks through');
+    const again = must(
+      mounted.container.querySelector<HTMLButtonElement>('[aria-label="Look for folders again"]'),
+      'the button',
+    );
+    expect(again.disabled).toBe(false);
+    await press(again);
+    expect(asked).toBe(1);
+    await mounted.unmount();
+  });
+
+  it('with nothing found and nothing missed it offers Look again with no stop note', async () => {
+    const mounted = await mount(view([]));
+    expect(mounted.container.querySelector('[aria-label="Look for folders again"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-suggestions-stopped]')).toBeNull();
+    await mounted.unmount();
   });
 
   it('names the reason when nothing could be read', async () => {

@@ -11,16 +11,24 @@ import { ProjectPathSchema } from './wire.ts';
  * person's confirmation (`POST /v1/projects` `confirmed-discovery`) makes one a project; "Not now" is remembered here.
  */
 
-/** The most suggestions one answer carries; past it `stoppedBy` is `suggestions`. */
+/** The most suggestions one answer carries, counted AFTER what was put off is taken out; past it `stoppedBy` is `suggestions`. */
 export const MAX_SUGGESTIONS = 200;
 /** The most repository names one suggestion lists: enough to recognise the folder, never the whole tree. */
 export const MAX_SUGGESTION_REPO_NAMES = 5;
 /** The most folders "Not now" remembers (the oldest is forgotten first) and the most folders ferrets are remembered in. */
 export const MAX_DISMISSED_SUGGESTIONS = 500;
 export const MAX_SEEN_FOLDERS = 100;
+/**
+ * The most candidates a scan keeps. It is more than one answer plus everything that can be put off, so saying "Not now" to
+ * the rows shown always lets the next candidate in (the answer's limit is applied after the put-off folders are removed).
+ */
+export const MAX_SUGGESTION_CANDIDATES = MAX_SUGGESTIONS + MAX_DISMISSED_SUGGESTIONS;
 
-/** Why a scan did not look at everything: it opened as many folders as it may, ran out of time, or found more than are kept. */
-export const SUGGESTION_STOP_REASONS = ['folders', 'time', 'suggestions'] as const;
+/**
+ * Why a scan did not look at everything: it looked at as many folders as it may, ran out of time (or was stopped), a folder
+ * held more names than it reads, or there are more folders than fit.
+ */
+export const SUGGESTION_STOP_REASONS = ['folders', 'time', 'names', 'suggestions'] as const;
 export type SuggestionStopReason = (typeof SUGGESTION_STOP_REASONS)[number];
 
 export const ProjectSuggestionSchema = z.strictObject({

@@ -45,6 +45,7 @@ const HEADING_ID = 'project-suggestions-heading';
 const STOPPED: Readonly<Record<SuggestionStopReason, string>> = {
   folders: 'It stopped early: your home has more folders than it looks through. Some may be missing.',
   time: 'It stopped early to stay quick. Some folders may be missing. Look again to try once more.',
+  names: 'A folder has more names than it looks through, so some repos in it may be missing.',
   suggestions: 'There are more folders than fit here. Make some projects, or say “Not now”, to see the rest.',
 };
 
@@ -86,12 +87,40 @@ export function ProjectSuggestions({
       </section>
     );
 
-  // Nothing to say is nothing drawn, unless a look is running: then one quiet line says so.
+  // Nothing found is still said, with the way to look again and why the look stopped early: a repository cloned after the
+  // last look (or one a limit hid) must always be findable from here.
   if (rows.length === 0 && !scanning)
-    return refused === null ? null : (
-      <div className="grid gap-sm" data-project-suggestions="">
+    return (
+      <section
+        className="grid gap-sm"
+        aria-labelledby={HEADING_ID}
+        data-project-suggestions=""
+        data-project-suggestions-state="empty"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-sm">
+          <div className="grid min-w-0 gap-0.5">
+            <h2 className="m-0 text-ui font-semibold text-fg" id={HEADING_ID}>
+              Suggested
+            </h2>
+            <p className="m-0 text-meta leading-base text-muted">No folders to suggest right now.</p>
+          </div>
+          <button
+            type="button"
+            className="kt-btn kt-btn--sm shrink-0"
+            onClick={onLookAgain}
+            aria-label="Look for folders again"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            Look again
+          </button>
+        </div>
         {refused}
-      </div>
+        {stoppedBy !== undefined && (
+          <p className="m-0 text-meta leading-base text-faint" data-project-suggestions-stopped={stoppedBy}>
+            {STOPPED[stoppedBy]}
+          </p>
+        )}
+      </section>
     );
 
   const shown = all ? rows : rows.slice(0, SUGGESTIONS_SHOWN);

@@ -295,9 +295,10 @@ describe('the Projects list reads as cards', () => {
         await shot('suggestions');
       }));
 
-  it('draws no suggested section when there are none, and keeps cards without a sideways scroll', () =>
+  it('draws only the quiet "none right now" line when there are none, and keeps cards without a sideways scroll', () =>
     withTab(VIEWPORTS[1], 'dark', 'projects=2&discoveries=0', async tab => {
-      expect(await tab.locator('[data-project-suggestions]').count()).toBe(0);
+      expect(await tab.locator('[data-project-suggestion]').count()).toBe(0);
+      expect(await tab.locator('[data-project-suggestions-state="empty"]').count()).toBe(1);
       const width = await tab.evaluate(() => [
         document.documentElement.scrollWidth,
         document.documentElement.clientWidth,

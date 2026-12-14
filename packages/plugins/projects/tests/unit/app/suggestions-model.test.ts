@@ -85,3 +85,13 @@ describe('suggestionLine', () => {
     expect(suggestionLine({ ...folder, kind: 'recent' })).toBe('A folder ferrets used');
   });
 });
+
+describe('suggestedRows: a put-off group (finding 5)', () => {
+  it('leaves out a ferret folder INSIDE a folder that was put off, not only the folder itself', () => {
+    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/group'] }), [
+      recent('/h/group/checkout'),
+      recent('/h/group-other'),
+    ]);
+    expect(rows?.map(row => row.path)).toEqual(['/h/group-other']);
+  });
+});

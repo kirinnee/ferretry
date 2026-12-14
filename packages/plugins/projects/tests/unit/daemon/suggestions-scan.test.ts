@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import type { WorkBudget } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
+import { MAX_DISMISSED_SUGGESTIONS, MAX_SUGGESTION_CANDIDATES, MAX_SUGGESTIONS } from '../../../contract/index.ts';
 import { scanSuggestions } from '../../../daemon/features/suggestions/scan.ts';
 
 const HOME = '/home/me';
@@ -15,7 +17,20 @@ function treeBrowser(tree: {
   readonly plain?: readonly string[];
   /** A folder that holds a sign-in file, so the policy refuses it. */
   readonly signIn?: readonly string[];
-}): FolderBrowser & { readonly opened: string[] } {
+  /** A name that resolves to somewhere else NOW (a link swapped in after the folder was listed): path -> real path. */
+  readonly links?: Readonly<Record<string, string>>;
+  /** The disk each held folder says it is on, answered in order and then the last one again (default `d1`). */
+  readonly devices?: Readonly<Record<string, readonly string[]>>;
+  /** Folders whose listing says there are more names than were read. */
+  readonly wide?: readonly string[];
+  /** Folders whose listing never answers. */
+  readonly hang?: readonly string[];
+}): FolderBrowser & {
+  readonly opened: string[];
+  readonly probed: string[];
+  readonly signInBudgets: (WorkBudget | undefined)[];
+  readonly listBudgets: (WorkBudget | undefined)[];
+} {
   const children = new Map<string, Set<string>>();
   const add = (path: string): void => {
     const segments = path.split('/').filter(Boolean);
@@ -36,35 +51,58 @@ function treeBrowser(tree: {
   for (const path of [...repos, ...gitFiles.keys(), ...(tree.plain ?? [])]) add(path);
   add(HOME);
   const opened: string[] = [];
+  const probed: string[] = [];
+  const signInBudgets: (WorkBudget | undefined)[] = [];
+  const listBudgets: (WorkBudget | undefined)[] = [];
+  const sequences = new Map(Object.entries(tree.devices ?? {}).map(([path, list]) => [path, [...list]]));
+  const deviceOf = (path: string): string => {
+    const list = sequences.get(path);
+    if (list === undefined) return 'd1';
+    return list.length > 1 ? list.shift()! : list[0]!;
+  };
   return {
     opened,
+    probed,
+    signInBudgets,
+    listBudgets,
     home: async () => HOME,
-    holdsSignIn: async path => (tree.signIn ?? []).includes(path),
+    holdsSignIn: async (path, budget) => {
+      signInBudgets.push(budget);
+      return (tree.signIn ?? []).includes(path);
+    },
     leaf: async () => 'present',
     realPaths: async paths => [...paths],
     open: async (path, verdict) => {
-      if ((await verdict(path)) !== undefined) return { ok: false, reason: 'private' };
-      opened.push(path);
-      const names = children.get(path) ?? new Set<string>();
+      const real = tree.links?.[path] ?? path;
+      if ((await verdict(real)) !== undefined) return { ok: false, reason: 'outside' };
+      opened.push(real);
+      const names = children.get(real) ?? new Set<string>();
       return {
         ok: true,
         folder: {
-          real: path,
-          entries: async () => ({
-            entries: [...names].sort().map(name => ({
-              name,
-              kind: 'directory' as const,
-              modified: '2026-12-14T00:00:00.000Z' as Instant,
-            })),
-            more: false,
-          }),
+          real,
+          entries: async (_limit, budget) => {
+            listBudgets.push(budget);
+            if (tree.hang?.includes(real)) return await new Promise<never>(() => undefined);
+            return {
+              entries: [...names].sort().map(name => ({
+                name,
+                kind: 'directory' as const,
+                modified: '2026-12-14T00:00:00.000Z' as Instant,
+              })),
+              more: tree.wide?.includes(real) ?? false,
+            };
+          },
           lookup: async () => 'missing',
           readText: async rel => {
             const name = /^(.+)\/\.git$/u.exec(rel)?.[1];
-            return name === undefined ? undefined : gitFiles.get(`${path}/${name}`);
+            return name === undefined ? undefined : gitFiles.get(`${real}/${name}`);
           },
-          hasGit: async name => repos.has(`${path}/${name}`) || gitFiles.has(`${path}/${name}`),
-          device: async () => 'd1',
+          hasGit: async name => repos.has(`${real}/${name}`) || gitFiles.has(`${real}/${name}`),
+          device: async rel => {
+            if (rel !== '') probed.push(`${real}/${rel}`);
+            return deviceOf(rel === '' ? real : `${real}/${rel}`);
+          },
           makeLeaf: async () => ({ kind: 'failed' }),
           close: async () => undefined,
         },
@@ -192,7 +230,7 @@ describe('scanSuggestions: the caps', () => {
     const tree = { repos: ['a', 'b', 'c', 'd'].map(name => `${HOME}/${name}/inner/repo`) };
     const result = await found(tree, [], { maxFolders: 3 });
     expect(result.stoppedBy).toBe('folders');
-    // Only the home and two of its children were opened: breadth first, so nothing deep was reached.
+    // The home and two of its children were inspected: breadth first, so nothing deep was reached.
     expect(result.suggestions).toEqual([]);
   });
 
@@ -204,5 +242,124 @@ describe('scanSuggestions: the caps', () => {
   test('a scan that finishes inside its bounds does not say it stopped', async () => {
     const result = await found({ repos: [`${HOME}/a/repo`] }, [], { maxFolders: 100, expired: () => false });
     expect(result.stoppedBy).toBeUndefined();
+  });
+});
+
+describe('scanSuggestions: the walk never leaves the home (finding 1)', () => {
+  test('a queued folder that is a link out of the home by the time it is opened is not read, and nothing from it is said', async () => {
+    const tree = {
+      plain: [`${HOME}/ws/shortcut`],
+      repos: ['/srv/outside/secret-repo', `${HOME}/ws/real`],
+      links: { [`${HOME}/ws/shortcut`]: '/srv/outside' },
+    };
+    const browser = treeBrowser(tree);
+    const result = await scanSuggestions({ browser, projects: [] });
+    expect(browser.opened).not.toContain('/srv/outside');
+    expect(JSON.stringify(result)).not.toContain('/srv/outside');
+    expect(view(result)).toEqual([`folder ${HOME}/ws 1`]);
+  });
+
+  test('a queued folder that now resolves to ANOTHER place inside the home is refused too: the real path must be the one named', async () => {
+    const browser = treeBrowser({
+      plain: [`${HOME}/ws/a`],
+      repos: [`${HOME}/elsewhere/repo`],
+      links: { [`${HOME}/ws/a`]: `${HOME}/elsewhere` },
+    });
+    await scanSuggestions({ browser, projects: [] });
+    // `elsewhere` is found as itself (it is its own folder under the home); what is refused is reading it AS `ws/a`.
+    expect(browser.opened.filter(path => path === `${HOME}/elsewhere`)).toHaveLength(1);
+  });
+
+  test('a queued folder whose held object is on another disk than the home is not listed', async () => {
+    // Its parent saw `d1` for it; opened, the held folder says `d2` (a mount put over it since).
+    const browser = treeBrowser({
+      repos: [`${HOME}/ws/mnt/repo`, `${HOME}/ws/ok/repo`],
+      devices: { [`${HOME}/ws/mnt`]: ['d1', 'd2'] },
+    });
+    const result = await scanSuggestions({ browser, projects: [] });
+    expect(browser.opened).toContain(`${HOME}/ws/mnt`);
+    expect(view(result)).toEqual([`folder ${HOME}/ws/ok 1`]);
+  });
+});
+
+describe('scanSuggestions: one cap and one clock cover every folder it inspects (finding 3)', () => {
+  test('every child probed is charged to the cap, not only the folders opened: a wide folder stops at the cap', async () => {
+    const repos = Array.from({ length: 40 }, (_, n) => `${HOME}/r${String(n).padStart(2, '0')}`);
+    const browser = treeBrowser({ repos });
+    const result = await scanSuggestions({ browser, projects: [], maxFolders: 10 });
+    expect(result.stoppedBy).toBe('folders');
+    // The home open is one inspection, so at most nine children were probed.
+    expect(browser.probed.length).toBeLessThanOrEqual(9);
+    expect(browser.probed.length).toBeGreaterThan(0);
+  });
+
+  test('the clock reaches the privacy looks and the listing: both are handed a budget that goes false to true with it', async () => {
+    let over = false;
+    const browser = treeBrowser({ repos: [`${HOME}/ws/repo`] });
+    await scanSuggestions({ browser, projects: [], expired: () => over });
+    expect(browser.signInBudgets.length).toBeGreaterThan(0);
+    expect(browser.listBudgets.length).toBeGreaterThan(0);
+    for (const budget of [...browser.signInBudgets, ...browser.listBudgets]) {
+      expect(budget).toBeDefined();
+      over = false;
+      expect(budget?.expired()).toBe(false);
+      over = true;
+      expect(budget?.expired()).toBe(true);
+    }
+  });
+
+  test('a spent clock probes no more children: nothing is started after it', async () => {
+    let asked = 0;
+    const browser = treeBrowser({ repos: Array.from({ length: 40 }, (_, n) => `${HOME}/r${n}`) });
+    // True from the fourth question on: the home is opened, then only part of a batch may be charged.
+    const result = await scanSuggestions({ browser, projects: [], expired: () => ++asked > 3 });
+    expect(result.stoppedBy).toBe('time');
+    expect(browser.probed.length).toBeLessThan(40);
+  });
+
+  test('a listing that never answers is given up on past the deadline: the scan ends and says time', async () => {
+    let gaveUp = false;
+    const browser = treeBrowser({ repos: [`${HOME}/ws/repo`], hang: [HOME] });
+    const result = await scanSuggestions({
+      browser,
+      projects: [],
+      expired: () => gaveUp,
+      within: work =>
+        Promise.race([
+          work,
+          new Promise<undefined>(resolve =>
+            setTimeout(() => {
+              gaveUp = true;
+              resolve(undefined);
+            }, 20),
+          ),
+        ]),
+    });
+    expect(result.stoppedBy).toBe('time');
+    expect(result.suggestions).toEqual([]);
+  });
+});
+
+describe('scanSuggestions: what it could not see is said (finding 4)', () => {
+  test('a folder with more names than were read says so, and keeps what it did read', async () => {
+    const result = await found({ repos: [`${HOME}/a`, `${HOME}/b`], wide: [HOME] });
+    expect(result.stoppedBy).toBe('names');
+    expect(view(result)).toEqual([`repo ${HOME}/a 1`, `repo ${HOME}/b 1`]);
+  });
+
+  test('a scan with nothing found and a wide home still says why it stopped', async () => {
+    const result = await found({ plain: [`${HOME}/empty`], wide: [HOME] });
+    expect(result.suggestions).toEqual([]);
+    expect(result.stoppedBy).toBe('names');
+  });
+});
+
+describe('scanSuggestions: the candidate cache (finding 6)', () => {
+  test('it keeps more candidates than one answer holds plus everything that can be put off, and says when it kept the first of more', async () => {
+    const repos = Array.from({ length: 750 }, (_, n) => `${HOME}/r${String(n).padStart(3, '0')}`);
+    const result = await found({ repos });
+    expect(result.suggestions).toHaveLength(MAX_SUGGESTION_CANDIDATES);
+    expect(MAX_SUGGESTION_CANDIDATES).toBeGreaterThan(MAX_SUGGESTIONS + MAX_DISMISSED_SUGGESTIONS - 1);
+    expect(result.stoppedBy).toBe('suggestions');
   });
 });
