@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { DiskFiles } from '../../realworld/disk-files.ts';
 import {
   allocatePrivateEngineDirs,
   canonicalDestination,
@@ -97,5 +98,44 @@ describe('the accuracy harness never gets the shared engine cache', () => {
     const env2: Record<string, string | undefined> = { FY_REPLY_VOICE_DIR: `${SHARED_ENGINE_CACHE}/real/reply` };
     expect(() => allocatePrivateEngineDirs(env2)).toThrow();
     expect(env2.FY_VOICE_ENGINE_DIR).toBeUndefined();
+  });
+
+  test('a symlinked or hard-linked pin is replaced itself: what it linked to is never written', async () => {
+    const bytes = new TextEncoder().encode('the pinned bytes');
+    const file = {
+      role: 'pin',
+      label: 'pin',
+      url: 'x',
+      bytes: bytes.byteLength,
+      sha256: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'accuracy-link-'));
+    try {
+      const shared = join(dir, 'shared');
+      writeFileSync(shared, 'shared cache bytes');
+      for (const [kind, link] of [
+        ['symlink', symlinkSync],
+        ['hardlink', linkSync],
+      ] as const) {
+        const folder = join(dir, `private-${kind}`);
+        rmSync(folder, { recursive: true, force: true });
+        const priv = new DiskFiles(folder);
+        await priv.write({ role: 'seed' }, new Uint8Array());
+        link(shared, join(folder, 'pin'));
+        await priv.put(
+          file,
+          (async function* () {
+            yield bytes;
+          })(),
+        );
+        expect(readFileSync(shared, 'utf8')).toBe('shared cache bytes');
+        expect(readFileSync(join(folder, 'pin'), 'utf8')).toBe('the pinned bytes');
+        link(shared, join(folder, 'other'));
+        await priv.write({ role: 'other' }, bytes);
+        expect(readFileSync(shared, 'utf8')).toBe('shared cache bytes');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

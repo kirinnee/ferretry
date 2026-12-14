@@ -20,7 +20,7 @@ type Row = readonly [pattern: RegExp, replacement: string];
 /** Aliases that are not an everyday English phrase. */
 const SURE: readonly Row[] = [
   [/\b(?:furry|ferret|ferry|fairy)[ -]?(?:tri|trie)\b(?!-)/giu, 'Ferretry'],
-  [/\b(?:clod|clawed)[ -]code\b|\bclod[ -](?:caught|coat)\b/giu, 'Claude Code'],
+  [/\b(?:clod|clawed)[ -]code\b/giu, 'Claude Code'],
   [/\b(?:cokero|cocrow|cocro|cocoro)\b/giu, 'Kokoro'],
 ];
 
@@ -31,7 +31,7 @@ const NEEDS_CONTEXT: readonly Row[] = [
     'Ferretry',
   ],
   [/\bdemons?\b/giu, 'daemon'],
-  [/\b(?:cloud|clock|clawed)[ -](?:code|caught|coat)\b/giu, 'Claude Code'],
+  [/\b(?:cloud|clock|clawed|clod)[ -](?:code|caught|coat)\b/giu, 'Claude Code'],
   [/\bcoke of\b/giu, 'Kokoro'],
 ];
 

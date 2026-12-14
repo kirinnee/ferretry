@@ -7,7 +7,6 @@ describe("the product's own words (voice accuracy)", () => {
     ['Furry-trie', 'Ferretry'],
     ['clod code', 'Claude Code'],
     ['clawed code', 'Claude Code'],
-    ['clod coat', 'Claude Code'],
     ['cokero', 'Kokoro'],
     ['Cocrow', 'Kokoro'],
     ['cocro', 'Kokoro'],
@@ -29,10 +28,17 @@ describe("the product's own words (voice accuracy)", () => {
     ['clock caught', 'Claude Code'],
     ['cloud coat', 'Claude Code'],
     ['clawed caught', 'Claude Code'],
+    ['clod caught', 'Claude Code'],
+    ['clod coat', 'Claude Code'],
     ['coke of', 'Kokoro'],
   ])('%s is everyday English: it becomes %s only next to a STRONG product word', (heard, right) => {
     expect(applyGlossary(`the ${heard} again`)).toBe(`the ${heard} again`);
     expect(applyGlossary(`push the commit, the ${heard} again`)).toBe(`push the commit, the ${right} again`);
+  });
+
+  test('everyday speech with a clod in it is left exactly as spoken', () => {
+    const mower = 'A clod caught in the mower blade and stalled it.';
+    expect(applyGlossary(mower)).toBe(mower);
   });
 
   test('generic words are not context: only the strong list is', () => {
