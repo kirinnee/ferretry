@@ -369,6 +369,37 @@ describe('a first message that reached the CLI as a turn-file pointer', () => {
     expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
   });
 
+  test('a paraphrased wrapper title never wins over the document', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(`${claudeRecord('user', POINTER, AT)}\n${aiTitle('Read and Execute Assigned Task')}`);
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+    expect(offered[0]).not.toMatch(/assigned|execute/iu);
+  });
+
+  test('generated titles never change the name: valid, other, then wrapper over three ticks', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(`${claudeRecord('user', POINTER, AT)}\n${aiTitle('Ledger Migration Plan')}`);
+    await tick();
+    transcript.append(aiTitle('Fix flaky billing script'));
+    await tick();
+    transcript.append(aiTitle('Turn-001.md instructions'));
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+    expect(offered.join('\n')).not.toMatch(/turn-001|flaky/iu);
+  });
+
+  test('an owner rename after a file-backed opening still wins', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(claudeRecord('user', POINTER, AT) + '\n');
+    await tick();
+    transcript.append(customTitle('My Chosen Name'));
+    await tick();
+    expect(offered.at(-1)).toBe('ms-1:My Chosen Name');
+  });
+
   test('the owner’s own name still outranks the document, and an inline first message is unchanged', async () => {
     const named = setup(undefined, undefined, documents);
     named.transcript.append(`${claudeRecord('user', POINTER, AT)}\n${customTitle('My Chosen Name')}`);

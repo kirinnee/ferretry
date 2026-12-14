@@ -1,6 +1,7 @@
 import type { HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { HarnessTranscriptReplaced } from '@ferretry/core-ferrets/contract';
 import { type HandoffPointer, parseHandoffPointer } from '@ferretry/core-mailbox/contract';
+import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import type { TranscriptEvent, TranscriptHarness } from '../../reader/lib/transcript/types.ts';
 import { type IndexParser, type ScrubBatch, completeRecordsEnd } from './conversation-index.ts';
 import { transcriptNames } from './conversation-name.ts';
@@ -9,6 +10,7 @@ import {
   type HandoffDocuments,
   isWrapperTitle,
   SOURCE_TEXT_MAX,
+  spokenText,
   wrapperOnlyWords,
 } from './conversation-text.ts';
 import { fileTitle } from './conversation-title.ts';
@@ -93,6 +95,8 @@ interface Memo {
   /** The hand-off documents the head's pointers named, by pointer path (read once, kept until the head is released). */
   documents: Map<string, string>;
   wrapperWords: ReadonlySet<string>;
+  /** The opening reached the CLI as a hand-off pointer: the document's words are then the ONLY source of the generated name. */
+  fileBacked: boolean;
   chosen: string | undefined;
   generated: string | undefined;
   /** The title last offered to the ferret: an unchanged title is not offered again. */
@@ -107,6 +111,16 @@ export interface TitleFollowerNeeds {
   readonly adoptTitle: (ferret: string, title: string) => Promise<'adopted' | 'kept'>;
   /** The document a hand-off pointer names, from the ferret's own turn store; `undefined` when it cannot be read. */
   readonly handoffDocument?: (ferret: string, pointer: HandoffPointer) => Promise<string | undefined>;
+}
+
+/** Whether the first message that says anything (or, unread, the first pointer) reached the CLI as a hand-off pointer. */
+function openedByPointer(events: readonly TranscriptEvent[], documents: HandoffDocuments): boolean {
+  for (const event of events) {
+    if (!isOwnerMessage(event)) continue;
+    if (parseHandoffPointer(event.text) !== null) return true;
+    if (spokenText(event.text, documents) !== undefined) return false;
+  }
+  return false;
 }
 
 const decode = (bytes: Uint8Array): string => new TextDecoder('utf-8').decode(bytes);
@@ -154,6 +168,7 @@ export class TitleFollower {
             brief: undefined,
             documents: new Map(),
             wrapperWords: new Set(),
+            fileBacked: false,
             chosen: undefined,
             generated: undefined,
             offered: memo?.offered,
@@ -172,8 +187,12 @@ export class TitleFollower {
     if (held.head !== undefined) await this.#lookForFirstMessage(ferret, held, read.format, text);
 
     const title = await this.needs.scrubbing(scrub => {
+      // A file-backed opening is named from the owner's recovered message alone: the CLI's title of it (a paraphrase of the
+      // wrapper, or a later one) never counts, so it can neither win over the message nor undo a name already offered.
       const generated =
-        held.generated === undefined || isWrapperTitle(held.generated, held.wrapperWords) ? undefined : held.generated;
+        held.fileBacked || held.generated === undefined || isWrapperTitle(held.generated, held.wrapperWords)
+          ? undefined
+          : held.generated;
       const name = held.chosen ?? generated;
       return fileTitle(
         {
@@ -203,6 +222,7 @@ export class TitleFollower {
       held.brief = firstSpokenBrief(events, SOURCE_TEXT_MAX, documents);
       // Read before any real message too: a CLI title made from a voice marker alone (`Voice Mode on Speak First`) describes the wrapper.
       held.wrapperWords = wrapperOnlyWords(events, documents);
+      held.fileBacked = openedByPointer(events, documents);
     }
     if (held.brief !== undefined || piece.length < text.length) held.head = undefined;
   }
