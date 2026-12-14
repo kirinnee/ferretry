@@ -10,11 +10,12 @@ import {
   LOSS_REFRESH_MS,
   MISSED_PINGS_NOTE,
   RELAY_PING_NOTE,
+  RELAY_SUM_NOTE,
   STATS_REFRESH_MS,
   type StatsClock,
 } from '../../../app/features/carrier/connection-stats-block.tsx';
 import { linkIndicatorView, newVisitForTest } from '../../../app/features/link-quality/link-indicator.tsx';
-import { ConnectionStatsLog } from '../../../app/lib/connection-stats.ts';
+import { ConnectionStatsLog, RELAY_LEG_STALE_MS } from '../../../app/lib/connection-stats.ts';
 import { chooseConnection } from '../../../app/lib/connection.ts';
 import { SLOW_FOR_MS } from '../../../app/features/link-quality/detector.ts';
 import { LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
@@ -107,6 +108,50 @@ test('a relay ping says it is the time to Cloudflare, and no other carrier does'
   expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
 });
 
+const RELAY_A = 'wss://relay-a.example';
+
+test("a relay with the machine's leg heard shows the plain labels, the sum and the one note", async () => {
+  const now = { at: 1_000_000 };
+  const log = new ConnectionStatsLog({ now: () => now.at, drops: { snapshot: () => [] } });
+  const { clock, turn } = handClock();
+  log.pinged('d1', 'relay', RELAY_A);
+  now.at += 30;
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  log.heardRelayLegs('d1', [{ url: RELAY_A, nowMs: 40, medianMs: 40 }]);
+  view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
+  await act(async () => turn(STATS_REFRESH_MS));
+  expect(label('ping')).toBe('Ping now');
+  expect(label('median')).toBe('Ping median');
+  expect(stat('ping')).toBe('70 ms');
+  expect(stat('median')).toBe('70 ms');
+  expect(document.body.textContent).toContain(RELAY_SUM_NOTE);
+  expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
+});
+
+test('showing relay figures never starts a request: the block has nothing to ask with, and an old sample just goes back to the label', async () => {
+  const now = { at: 1_000_000 };
+  const log = new ConnectionStatsLog({ now: () => now.at, drops: { snapshot: () => [] } });
+  const { clock, turn } = handClock();
+  // Any read of the machine would go through the client a half holds; none is ever handed to the block or the log.
+  const calls: string[] = [];
+  const spy = { call: (path: string) => void calls.push(path) };
+  expect(spy).toBeDefined();
+  log.pinged('d1', 'relay', RELAY_A);
+  now.at += 30;
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  log.heardRelayLegs('d1', [{ url: RELAY_A, nowMs: 40, medianMs: 40 }]);
+  view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
+  for (let tick = 0; tick < 12; tick += 1) await act(async () => turn(STATS_REFRESH_MS));
+  expect(calls).toEqual([]);
+  // Nothing refreshed the sample, so past its age the figure is the labelled edge figure again.
+  now.at += RELAY_LEG_STALE_MS + 1;
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  await act(async () => turn(STATS_REFRESH_MS));
+  expect(stat('ping')).toBe('30 ms');
+  expect(document.body.textContent).toContain(RELAY_PING_NOTE);
+  expect(calls).toEqual([]);
+});
+
 test('it follows the link: a refresh every second reads the model again', async () => {
   const { now, log } = rig();
   const { clock, turn } = handClock();
@@ -165,6 +210,7 @@ test('the slow-connection panel shows it for the whole device, under the reason'
   const Indicator = linkIndicatorView(() => ({ mode: store, stats: log }));
   view = await mount(<Indicator />);
   await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-button]')?.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
   const panel = document.querySelector('[data-link-indicator-panel]');
   expect(panel?.querySelector('[data-link-indicator-why]')).not.toBeNull();
   expect(panel?.querySelector('[data-connection-stats]')).not.toBeNull();

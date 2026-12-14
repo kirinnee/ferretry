@@ -1,0 +1,17 @@
+/* The live figures lay out by the width of the BLOCK they sit in, never the window's: the same block fills the Connection
+   card on a machine's Home and the 288px slow-connection popover, and a wide window says nothing about the popover.
+   Two columns by default; three once the block has room for them (the card on a roomy Home). */
+[data-connection-stats] {
+  container-type: inline-size;
+  min-width: 0;
+}
+.fy-cstats__grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 400px) {
+  .fy-cstats__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

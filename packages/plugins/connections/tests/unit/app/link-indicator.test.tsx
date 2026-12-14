@@ -8,6 +8,7 @@ import { act } from 'react';
 import { type Mounted, mount } from '@ferretry/app/testing';
 import { SLOW_FOR_MS } from '../../../app/features/link-quality/detector.ts';
 import {
+  LINK_INDICATOR_DETAIL,
   LINK_INDICATOR_LABEL,
   LINK_INDICATOR_TEXT,
   linkIndicatorView,
@@ -71,7 +72,13 @@ test('a tap opens the measured reason; a second tap closes it', async () => {
   await act(async () => icon()?.click());
   expect(icon()?.getAttribute('aria-expanded')).toBe('true');
   expect(panel()?.getAttribute('id')).toBe(icon()?.getAttribute('aria-controls') ?? 'none');
+  // One line and an (i): the reason and what the mode does wait behind the (i).
   expect(panel()?.textContent).toContain(LINK_INDICATOR_TEXT);
+  expect(panel()?.textContent).not.toContain('Shown because');
+  expect(document.querySelector('[data-link-indicator-info]')?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
+  expect(document.querySelector('[data-link-indicator-info]')?.getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelector('[data-link-indicator-detail]')?.textContent).toContain(LINK_INDICATOR_DETAIL);
   expect(document.querySelector('[data-link-indicator-why]')?.textContent).toBe(
     'Shown because replies take about 1.5\u00a0s.',
   );
@@ -117,6 +124,7 @@ test('Hide for this visit removes it from every place it is drawn; a reload show
   );
   expect(document.querySelectorAll('[data-link-indicator-button]')).toHaveLength(2);
   await act(async () => icon()?.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
   await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-hide]')?.click());
   expect(document.querySelectorAll('[data-link-indicator-button]')).toHaveLength(0);
   // The same visit draws again: still hidden.
@@ -129,6 +137,7 @@ test('Hide for this visit removes it from every place it is drawn; a reload show
   expect(icon()).not.toBeNull();
   // Hidden again, then a reload (a new document): back while the link is still slow.
   await act(async () => icon()?.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
   await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-hide]')?.click());
   expect(icon()).toBeNull();
   await view.unmount();

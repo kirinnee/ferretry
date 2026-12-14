@@ -287,6 +287,7 @@ describe('Offline does not hide the icon, and a browser that remembers does not 
     });
     expect(iconNow()).not.toBeNull();
     await act(async () => iconNow()?.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-hide]')?.click());
     expect(iconNow()).toBeNull();
     // The other lane of the same cut, a second later: the same outage, nothing new to say.
@@ -304,6 +305,7 @@ describe('Offline does not hide the icon, and a browser that remembers does not 
     expect(iconNow()).not.toBeNull();
     // Hidden again, then a reload (a new visit) brings it back with nothing new.
     await act(async () => iconNow()?.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-hide]')?.click());
     expect(iconNow()).toBeNull();
     await act(async () => newVisitForTest());
