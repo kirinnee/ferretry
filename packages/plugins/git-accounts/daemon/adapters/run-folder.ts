@@ -70,8 +70,8 @@ export function rootGhShimFolder(roots: Pick<RootsPort, 'root'>): RunFolder {
       throw new Error('git-accounts: shim removal is not supported');
     },
     publish: async (name, text, mode) => {
-      if (name !== 'shims/gh') throw new Error('git-accounts: unexpected shim name');
-      await shims.publish(locate(shims, 'gh'), new TextEncoder().encode(text), { mode });
+      if (name !== 'shims/gh' && name !== 'shims/git-ssh') throw new Error('git-accounts: unexpected shim name');
+      await shims.publish(locate(shims, name.slice('shims/'.length)), new TextEncoder().encode(text), { mode });
     },
     emptyDirectory: async (name, mode) => {
       if (name !== 'pane-gh-config') throw new Error('git-accounts: unexpected config folder');
