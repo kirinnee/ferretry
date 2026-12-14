@@ -139,11 +139,91 @@ describe('the GitHub step body', () => {
     expect(calls.some(call => call.route === WRITE)).toBe(false);
     expect(calls.some(call => call.route.includes('owner-map'))).toBe(false);
     // Once linked, the words say who ferrets push as, and that the check is still to come.
-    expect(must(mounted.container.querySelector('[data-github-picked]'), 'the line').textContent).toContain(
+    expect(must(mounted.container.querySelector('[data-github-saved]'), 'the line').textContent).toContain(
       'Ferrets here push as @hubot.',
     );
     expect(must(mounted.container.querySelector('[data-github-check-line]'), 'the line').textContent).toContain(
       'push check is coming',
+    );
+    expect(mounted.container.querySelector('[data-github-skip-line]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('keeps a save in flight when a connection finishes meanwhile, and says the account the daemon saved', async () => {
+    let connected = false;
+    let release: (answer: unknown) => void = () => undefined;
+    const linked: string[][] = [];
+    const { mounted, calls } = await open(
+      {
+        [ACCOUNTS]: () => [account('acc_1', 'octocat'), ...(connected ? [account('acc_3', 'newcomer')] : [])],
+        [SET_ACCOUNTS]: () => new Promise(resolve => (release = resolve)),
+      },
+      { provided: card([]), linked },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(must(mounted.container.querySelector('[data-github-more]'), 'the button'));
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.textContent?.includes('Linking account…') === true, 'the save in flight');
+    // The connection for another account finishes while the save is still out.
+    connected = true;
+    await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the card'));
+    await settled(mounted, () => radio(mounted, 'acc_3').checked, 'the new account picked');
+    // The save is still busy: the draft did not cancel it, and it was not sent twice.
+    expect(mounted.container.textContent).toContain('Linking account…');
+    expect(calls.filter(call => call.route === SET_ACCOUNTS)).toHaveLength(1);
+    await interact(async () => release({ ...ANSWERED, accounts: ['acc_1'] }));
+    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    const saved = must(mounted.container.querySelector('[data-github-saved]'), 'the saved line').textContent ?? '';
+    expect(saved).toContain('Ferrets here push as @octocat.');
+    expect(saved).not.toContain('newcomer');
+    expect(linked).toEqual([['acc_1']]);
+    await mounted.unmount();
+  });
+
+  it('links an account with no push key without claiming ferrets push as it, and keeps the key control', async () => {
+    const { mounted } = await open({
+      [ACCOUNTS]: [account('acc_1', 'octocat', false)],
+      [KEYS]: { fingerprint: 'SHA256:abc', registered: ['auth', 'signing'] },
+    });
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    const line = must(mounted.container.querySelector('[data-github-saved]'), 'the saved line');
+    expect(line.getAttribute('data-github-pushes')).toBe('false');
+    expect(line.textContent).not.toContain('push as');
+    expect(line.textContent).toContain('no push key yet');
+    expect(mounted.container.querySelector('[data-github-key="missing"]')).not.toBeNull();
+    // Once the key is made, the claim is true and is said.
+    await press(button(mounted, 'Set up push and signing'));
+    await settled(mounted, c => c.querySelector('[data-github-pushes="true"]') !== null, 'the claim');
+    expect(must(mounted.container.querySelector('[data-github-saved]'), 'the line').textContent).toContain(
+      'Ferrets here push as @octocat.',
+    );
+    await mounted.unmount();
+  });
+
+  it('treats a signing-only account as having no push key, and offers the key', async () => {
+    const signingOnly = { id: 'acc_1', login: 'octocat', keys: { signing: { id: 2 } } };
+    const { mounted } = await open({ [ACCOUNTS]: [signingOnly] });
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    expect(mounted.container.querySelector('[data-github-saved]')?.textContent).not.toContain('push as');
+    expect(mounted.container.querySelector('[data-github-key="missing"]')).not.toBeNull();
+    expect(button(mounted, 'Set up push and signing').disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('keeps showing the saved account while a different one is previewed', async () => {
+    const { mounted } = await open({}, { project: { ...ANSWERED, accounts: ['acc_1'] } });
+    await listed(mounted);
+    await pick(mounted, 'acc_2');
+    expect(radio(mounted, 'acc_2').checked).toBe(true);
+    expect(must(mounted.container.querySelector('[data-github-saved]'), 'the saved line').textContent).toContain(
+      'Ferrets here push as @octocat.',
     );
     expect(mounted.container.querySelector('[data-github-skip-line]')).toBeNull();
     await mounted.unmount();

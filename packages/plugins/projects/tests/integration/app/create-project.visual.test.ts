@@ -170,7 +170,7 @@ describe('create a project', () => {
           await tab.locator('[data-choice="gha_202"]').click();
           await tab.getByRole('button', { name: 'Use this account' }).click();
           await tab.waitForSelector('[data-github-linked]');
-          expect(await tab.innerText('[data-github-picked]')).toContain('Ferrets here push as @sam-at-work.');
+          expect(await tab.innerText('[data-github-saved]')).toContain('Ferrets here push as @sam-at-work.');
           await shot('flow-github-linked');
           await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="defaults"]');
