@@ -907,7 +907,7 @@
   }
 }
 
-/* COMPACT PANEL DENSITY on a machine's Home and beside a chat. The owner on a roomy look: "why so baggy?" — a card there
+/* COMPACT PANEL DENSITY on a machine's Home and beside a chat. On a roomy look the cards read as too loose — a card there
    carried the look's full panel air (28px on Exaggerated) around two lines of text. These two places are glance surfaces,
    so a card inside them takes the composer's own desktop padding, `--gap-sm` (`.kt-composer`), instead of `--pad-panel-want`.
    Only the WANT changes: `--pad-panel` is restated with the same round-safe floor (half the corner radius), so a round look

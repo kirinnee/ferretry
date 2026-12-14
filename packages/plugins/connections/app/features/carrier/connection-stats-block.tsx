@@ -4,11 +4,13 @@
  * this only draws it, once a second, while it is on screen. It spends nothing on the link: it reads what the session and
  * the 5 s ping already measured, and — on WebRTC only — the browser's own counters for the path.
  *
- * Two columns of label-over-value, so it stays readable in the popover's 288 px and at a 390 px phone.
+ * Two columns of label-over-value, so it stays readable in the popover's 288 px and at a 390 px phone; three once the block's
+ * own width has room (`connection-stats-block.css`), whatever the window's.
  */
 
 import { useEffect, useState } from 'react';
 import type { ConnectionMethod } from '../../lib/connection.ts';
+import './connection-stats-block.css';
 import {
   type ConnectionStats,
   type ConnectionStatsLog,
@@ -92,7 +94,7 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
   return (
     <div className="mt-3" data-connection-stats="">
       <h4 className="m-0 text-cell font-semibold text-fg">Live connection</h4>
-      <dl className="m-0 mt-2 grid max-w-xl grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+      <dl className="fy-cstats__grid m-0 mt-2 max-w-xl gap-x-4 gap-y-1">
         <Stat id="carrier" label="Carrier">
           {stats.carrier === undefined ? '—' : CARRIER_WORDS[stats.carrier]}
         </Stat>

@@ -135,3 +135,71 @@ describe('the live connection block', () => {
         }
       });
 });
+
+describe('the live connection block lays out by its own width', () => {
+  const open = async (enlarged: boolean) => {
+    const context = await browser.newContext({ viewport: { width: 1_280, height: 900 } });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const tab = await context.newPage();
+    await tab.goto(`${origin}/?theme=studio-light`);
+    if (enlarged)
+      // The Accessible look with the browser's 24px minimum font size: every small step is lifted to 24px.
+      await tab.evaluate(() => {
+        document.documentElement.dataset.style = 'accessible';
+        document.documentElement.style.setProperty('--text-xs', '24px');
+        document.documentElement.style.setProperty('--text-sm', '24px');
+      });
+    return { context, tab };
+  };
+  const columns = (tab: Awaited<ReturnType<typeof open>>['tab'], scope: string) =>
+    tab.evaluate(
+      selector =>
+        getComputedStyle(document.querySelector(`${selector} [data-connection-stats] dl`) as Element)
+          .gridTemplateColumns.split(' ')
+          .filter(part => part !== '').length,
+      scope,
+    );
+
+  it('keeps two columns in the narrow popover and every label inside its cell, at enlarged text', async () => {
+    const { context, tab } = await open(true);
+    try {
+      await tab.locator('[data-link-indicator-button]').click();
+      const panel = tab.locator('[data-link-indicator-panel]');
+      await panel.locator('[data-connection-stats]').waitFor({ state: 'visible' });
+      expect(await columns(tab, '[data-link-indicator-panel]')).toBe(2);
+      const outside = await tab.evaluate(() => {
+        const panelBox = (document.querySelector('[data-link-indicator-panel]') as HTMLElement).getBoundingClientRect();
+        return [...document.querySelectorAll('[data-link-indicator-panel] [data-stat]')].flatMap(cell => {
+          const cellBox = cell.getBoundingClientRect();
+          return [...cell.querySelectorAll('dt, dd')]
+            .filter(label => {
+              const range = document.createRange();
+              range.selectNodeContents(label);
+              const text = range.getBoundingClientRect();
+              return (
+                text.right > cellBox.right + 0.5 || text.right > panelBox.right + 0.5 || text.right > window.innerWidth
+              );
+            })
+            .map(label => label.textContent);
+        });
+      });
+      expect(outside, 'labels that leave their cell').toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it('gives the Connection card on a wide Home three columns', async () => {
+    const { context, tab } = await open(false);
+    try {
+      await tab.locator('[data-connection-details-toggle]').click();
+      await tab.locator('[data-active-carrier] [data-connection-stats]').waitFor({ state: 'visible' });
+      expect(await columns(tab, '[data-active-carrier]')).toBe(3);
+    } finally {
+      await context.close();
+    }
+  });
+});

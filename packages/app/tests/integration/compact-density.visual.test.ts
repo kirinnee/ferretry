@@ -1,7 +1,7 @@
 /**
  * THE MACHINE HOME IS COMPACT, in a real browser, over a fake machine (`fixtures/calmer-machine-scene.tsx`).
  *
- * The owner on a roomy look: "why so baggy?" A card on a machine's Home took the look's full panel air (28px on Exaggerated)
+ * On a roomy look the cards read as too loose. A card on a machine's Home took the look's full panel air (28px on Exaggerated)
  * around two lines of text. The Home column (`daemon.status`) and the ferret side slot now take the composer's own padding,
  * `--gap-sm`, floored at half the corner radius so a round look stays round-safe (`styles/shell.css`, "COMPACT PANEL DENSITY").
  *
