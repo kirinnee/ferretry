@@ -79,9 +79,19 @@ export const newVisitForTest = (): void => {
   hiddenAt = undefined;
 };
 
-/** Where the panel opens: under the icon, kept on screen with a 16 px gutter. */
+/** Where the panel opens: in the drawer's notices row when the icon is in the drawer (its own row, covering nothing, inside the
+ * phone drawer's focus trap); otherwise under the icon, kept on screen with a 16 px gutter. */
 const PANEL_WIDTH = 288;
-const placeUnder = (button: HTMLElement): { top: number; left: number; width: number } => {
+interface PanelPlace {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  /** The drawer's notices row, when the icon is drawn in the drawer. */
+  readonly row?: HTMLElement;
+}
+const placeUnder = (button: HTMLElement): PanelPlace => {
+  const row = button.closest('[data-slot="drawer"]')?.querySelector<HTMLElement>('[data-slot="drawer-notices"]');
+  if (row !== null && row !== undefined) return { top: 0, left: 0, width: 0, row };
   const box = button.getBoundingClientRect();
   const width = Math.min(PANEL_WIDTH, window.innerWidth - 32);
   const left = Math.min(Math.max(16, box.right - width), window.innerWidth - width - 16);
@@ -99,7 +109,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
   // Hidden only for the outage it was hidden at: a new one is news.
   const hidden = hiddenWhen !== undefined && outages <= hiddenWhen;
   const saver = mode === 'saver';
-  const [open, setOpen] = useState<{ top: number; left: number; width: number } | undefined>(undefined);
+  const [open, setOpen] = useState<PanelPlace | undefined>(undefined);
   const [detail, setDetail] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -169,9 +179,14 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
               role: 'dialog',
               'aria-label': 'Slow connection',
               'data-link-indicator-panel': '',
-              style: { position: 'fixed', top: open.top, left: open.left, width: open.width, zIndex: 60 },
+              style:
+                open.row === undefined
+                  ? { position: 'fixed', top: open.top, left: open.left, width: open.width, zIndex: 60 }
+                  : undefined,
               className:
-                'flex flex-col gap-1 rounded-control border border-border bg-surface py-0 pl-3 pr-1 text-meta text-fg shadow-lg',
+                open.row === undefined
+                  ? 'flex flex-col gap-1 rounded-control border border-border bg-surface py-0 pl-3 pr-1 text-meta text-fg shadow-lg'
+                  : 'flex flex-col gap-1 rounded-control border border-border bg-surface py-0 pl-3 pr-1 text-meta text-fg',
             },
             createElement(
               'div',
@@ -221,7 +236,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
                 )
               : null,
           ),
-          document.body,
+          open.row ?? document.body,
         ),
   );
 }
