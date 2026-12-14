@@ -265,13 +265,11 @@ const PANE_RULE = /^[─━]+$/u;
  * The visible END of a Claude draft taller than its pane, or `undefined` — a SHAPE check only.
  *
  * A long draft in a short pane (a phone viewer narrows it) pushes the `❯` row off the top, so `readComposer` finds no
- * composer and the box read as unreadable: every later send was refused each second for two hours. This reads such a
- * frame, and nothing else: no prompt row at all; from the top row down, only blank rows or indented continuation rows
- * (a blank top row is a paragraph break, item 3 of the PR 3381 review); then a rule of rule glyphs as wide as the pane
- * (`width`); then at least one footer row, every one indented as Claude draws it; and the cursor, which must be
- * reported, on one of the draft rows. The text is the visible rows only: the head is NOT here, so this is never the
- * draft, and it never feeds `readComposer` — a caller must also have the evidence this frame IS a Claude composer
- * (`DeliveryFrame.clippedDraft`, set only by `captureFrame`).
+ * composer and the box reads as unreadable. This recognises such a frame, and nothing else: no prompt row at all; from
+ * the top row down, only blank rows or indented continuation rows (a blank top row is a paragraph break); then a rule of
+ * rule glyphs as wide as the pane (`width`); then at least one footer row, every one indented as Claude draws it; and
+ * the cursor, which must be reported, on one of the draft rows. The head is NOT here, so the text is never the draft and
+ * never feeds any reader: `captureFrame` only marks the frame (`DeliveryFrame.draftClipped`), and nothing keys on it.
  */
 export function claudeHeadClip(
   visible: string,
