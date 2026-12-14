@@ -52,7 +52,11 @@ export function filesRoutes(
       'POST /v1/projects/:id/files/rescan': filesRescanRoute(registry, cache, place),
     },
     refresh: new FilesRefresh(cache, {
-      projects: () => registry.list(),
+      projects: async () =>
+        (await registry.list()).flatMap(project => [
+          project,
+          ...(project.extraRepos ?? []).map(extra => ({ id: project.id, path: extra.path })),
+        ]),
       folderOf,
       resolve: path => place.resolve(path),
     }),
