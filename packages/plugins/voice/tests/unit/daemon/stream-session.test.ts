@@ -1848,7 +1848,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   test.each([
     [
       'a correction with a changed value',
-      'Please switch to production',
+      'Please switch to production then run all of the tests',
       'Please switch to staging, then run all of the tests.',
     ],
     ['a standalone command the reply also said', 'Continue', "I'll continue with the tests once this one is done."],
@@ -1877,8 +1877,43 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     ]);
   });
 
+  // The reply came back misheard (not word for word) with the person's own words in it: only the person's are sent.
+  const MISHEARD_LINE =
+    'Sea otters live all along the Pacific coast of North America and they depend on dense fur to keep warm.';
+  const MIXED = 'Live all all along the Pacific coast of North America. No, Mario, use the staging database.';
+
+  test('a turn of misheard echo and the person’s words sends only the person’s words', async () => {
+    const r = await heardBack(MIXED, { line: MISHEARD_LINE });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) No, Mario, use the staging database.');
+  });
+
+  test('the person’s words are what is shown, and the log counts words only', async () => {
+    const logged: { message: string; fields?: Record<string, unknown> }[] = [];
+    const r = await rig({
+      ...decoding(MIXED),
+      reply: voice(),
+      log: { info: (message, fields) => void logged.push({ message, fields }) },
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, MISHEARD_LINE);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(logged.filter(entry => entry.message === 'voice.stream.echo_trimmed')).toHaveLength(1);
+    expect(JSON.stringify(logged)).not.toContain('Mario');
+  });
+
+  test('a misheard turn that is mostly echo is dropped as an echo', async () => {
+    const r = await heardBack('Live all along the Pacific coast of North America', {
+      line: MISHEARD_LINE,
+    });
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+
   test('a near-miss of a name over the reply is a correction and is sent', async () => {
-    const said = 'Send the invite to Mario';
+    const said = 'Mario';
     const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);

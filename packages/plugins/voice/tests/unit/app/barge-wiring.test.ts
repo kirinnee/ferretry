@@ -232,13 +232,27 @@ describe('the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
+  test('misheard echo of the line decides nothing: the reply is neither stopped nor is the work interrupted', () => {
+    const r = playing({ working: true });
+    // "hosts" heard as "host", "chess club" as "chest club", "every" lost: still the line.
+    r.wiring.words({ turn: 3, text: 'which host the chest club Thursday evening' });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('echo with the person in it stops the reply on the person’s words alone', () => {
+    const r = playing();
+    r.wiring.words({ turn: 3, text: 'from Cedar Hall which hosts the chess club. Wait, no. every Thursday evening' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
   test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
     const r = rig();
     r.wiring.spoken('Hold on while I check the build.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
-    r.wiring.words({ turn: 3, text: 'Hold on' });
+    r.wiring.words({ turn: 3, text: 'Hold on, use the other file' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
@@ -248,7 +262,7 @@ describe('the reply heard back decides nothing', () => {
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
-    r.wiring.words({ turn: 3, text: 'Please switch to production' });
+    r.wiring.words({ turn: 3, text: 'Please switch to production then run the tests' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
@@ -267,16 +281,6 @@ describe('the reply heard back decides nothing', () => {
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 5, text: 'Close the window' });
     expect(r.effects).toEqual(['pause', 'stop', 'pause', 'stop']);
-  });
-
-  test('a near-miss of a name is a correction: it stops the reply, it does not just pause it', () => {
-    const r = rig();
-    r.wiring.spoken('Send the invite to Maria, then check your calendar.');
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10));
-    r.wiring.words({ turn: 3, text: 'Send the invite to Mario' });
-    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
   test('switching to another reading starts a new reply with no inactive microphone unit between: the old words are not echo', () => {

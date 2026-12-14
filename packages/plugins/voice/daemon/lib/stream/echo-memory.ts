@@ -2,8 +2,8 @@ import {
   ECHO_TAIL_MS,
   ECHO_WORDS_KEPT,
   isBackchannel,
-  isEchoOf,
   isStopWordOnly,
+  splitEcho,
   wordsOf,
 } from '../../../contract/index.ts';
 
@@ -64,7 +64,12 @@ export class EchoMemory {
 }
 
 /** Why a turn said over the reply is not a message: the code its outcome carries, or `undefined` when it is sent. */
-export type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo';
+type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo';
+
+/** What becomes of a turn said over the reply: it is dropped (with why), or what is left of it after the reply's own words go is sent. */
+export type OverReply =
+  | { readonly drop: OverReplyDrop; readonly send?: undefined }
+  | { readonly send: string; readonly drop?: undefined };
 
 export interface OverReplyInput {
   readonly text: string;
@@ -85,18 +90,25 @@ export interface OverReplyInput {
 /**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), or the
  * reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
+ * A turn that is the reply's words AND the person's ("mixed") sends the person's words alone. `undefined`: send the turn as heard.
  */
-export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined {
+export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
   if (!input.chat) return undefined;
-  if (input.over && isBackchannel(input.text)) return 'backchannel';
-  if (input.over && isStopWordOnly(input.text)) return 'stop_word';
-  if ((input.over || input.near) && isEchoOf(input.text, input.recent)) {
-    input.log.info('voice.stream.echo_dropped', {
-      stream: input.stream,
-      turn: input.turn,
-      words: wordsOf(input.text).length,
-    });
-    return 'echo';
+  if (input.over && isBackchannel(input.text)) return { drop: 'backchannel' };
+  if (input.over && isStopWordOnly(input.text)) return { drop: 'stop_word' };
+  if (!input.over && !input.near) return undefined;
+  const split = splitEcho(input.text, input.recent);
+  if (split.verdict === 'person') return undefined;
+  const words = wordsOf(input.text).length;
+  if (split.verdict === 'echo') {
+    input.log.info('voice.stream.echo_dropped', { stream: input.stream, turn: input.turn, words });
+    return { drop: 'echo' };
   }
-  return undefined;
+  input.log.info('voice.stream.echo_trimmed', {
+    stream: input.stream,
+    turn: input.turn,
+    words,
+    kept: wordsOf(split.kept).length,
+  });
+  return { send: split.kept };
 }
