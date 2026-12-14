@@ -11,14 +11,18 @@ set -euo pipefail
 #       `preview.txt`, so the installer can prove the commit it prints. It builds nothing and talks to nobody.
 #
 #   preview.sh publish <out-dir> <sha>
-#       Moves the tag to <sha> and replaces the release's files with <out-dir>'s. Needs `gh` and GH_TOKEN with
-#       `contents: write` (GITHUB_REPOSITORY names the repository). Never touches a `v*.*.*` tag, never marks the release
-#       latest, never touches Casks/, Gemfury or apt. It refuses to move the tag BACKWARDS: an older commit that finishes
-#       after a newer one is skipped, not published.
+#       Replaces the release's files with <out-dir>'s. Needs `gh` and GH_TOKEN with `contents: write` (GITHUB_REPOSITORY
+#       names the repository). The TAG IS NEVER MOVED: it is created once, with the release, at a commit already on the default
+#       branch (a tag at a commit that changes workflow files would need the `workflows` permission, which a job token lacks);
+#       the commit a build was made from lives in `preview.txt` and the release body. Never touches a `v*.*.*` tag, never
+#       marks the release latest, never touches Casks/, Gemfury or apt. NEVER BACKWARDS: from GitHub's own answers it requires
+#       <sha> to be on rebuild/5.0-after now and to descend from the commit the published preview.txt names; ANY failed read
+#       (other than a confirmed 404 on the first publish) stops BEFORE any write, and an older commit is skipped, not published.
 #
 # The tag is written once, here; install.sh spells it too and scripts/release/tests/preview.test.ts holds the two together.
 
 PREVIEW_TAG='v5-preview'
+BASE_BRANCH='rebuild/5.0-after'
 ARCHIVES=(fy_linux_amd64.tar.gz fy_linux_arm64.tar.gz fy_darwin_arm64.tar.gz)
 
 fail() {
@@ -58,43 +62,115 @@ assemble() {
 # One line per fact a reader of the release page needs.
 notes() {
   local sha="$1" version="$2" run_url="$3"
-  cat <<EOF
+  cat <<EOT
 **Rolling test build of Ferretry 5.0 — not a release.** Commit \`${sha}\` (\`${version}\`), built by ${run_url}.
 
-This page is replaced on every green build of \`rebuild/5.0-after\`; the tag \`${PREVIEW_TAG}\` moves with it. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
+This page's files are replaced on every green build of \`rebuild/5.0-after\`; \`preview.txt\` names the commit they were built from. The tag \`${PREVIEW_TAG}\` is created once and never moved, so it does NOT name that commit. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
 
 **Unsigned.** It carries SHA-256 checksums only, no release signature, so it does not update itself. Install or update it with:
 
 \`\`\`bash
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh
 \`\`\`
-EOF
+EOT
+}
+
+# Reads that must tell "GitHub says it is not there" (a 404) from "I could not find out": the first is an answer, the second stops
+# the publish before any write. Prints the body on success; on a 404 prints nothing and returns 3; any other failure is fatal.
+read_or_404() {
+  local err out
+  err="$(mktemp)"
+  if out="$("$@" 2>"${err}")"; then
+    rm -f "${err}"
+    printf '%s' "${out}"
+    return 0
+  fi
+  if grep -q 'HTTP 404' "${err}"; then
+    rm -f "${err}"
+    return 3
+  fi
+  echo "❌ could not read from GitHub ($*): $(cat "${err}")" >&2
+  rm -f "${err}"
+  exit 1
+}
+
+# Decides, from GitHub's own answers and nothing cached, whether <sha> may replace what the release holds. Prints `proceed` or
+# `skip`; every doubt (any failed read that is not a confirmed 404 on the first publish) is a fatal error BEFORE any write.
+#   - <sha> must be on rebuild/5.0-after as it stands NOW (the branch contains it);
+#   - the commit named by the published preview.txt, when there is one, must be an ancestor of <sha> (or <sha> itself).
+# "Ahead", "identical", "behind" and "diverged" are GitHub's compare statuses; only the first two move forward.
+freshness() {
+  local repo="$1" sha="$2" status assets published rc=0
+  status="$(gh api "repos/${repo}/compare/${sha}...${BASE_BRANCH}" --jq .status)" ||
+    fail "could not compare ${sha} with ${BASE_BRANCH}; publishing nothing"
+  [[ ${status} == ahead || ${status} == identical ]] ||
+    fail "${sha} is not on ${BASE_BRANCH} (compare says '${status}'); the preview is only cut from there"
+  assets="$(read_or_404 gh api "repos/${repo}/releases/tags/${PREVIEW_TAG}" --jq '.assets[].name')" || rc=$?
+  [[ ${rc} -eq 0 || ${rc} -eq 3 ]] || fail "could not read the published release; publishing nothing"
+  if [[ ${rc} -eq 3 ]] || ! grep -qx 'preview.txt' <<<"${assets}"; then
+    # Confirmed: nothing is published (no release, or a release that never got its metadata).
+    echo proceed
+    return 0
+  fi
+  published="$(gh release download "${PREVIEW_TAG}" --repo "${repo}" --pattern preview.txt --output -)" ||
+    fail "could not read the published preview.txt; publishing nothing"
+  published="$(awk -F= '$1 == "commit" { print $2 }' <<<"${published}")"
+  require_sha "${published}"
+  [[ ${published} == "${sha}" ]] && {
+    echo proceed
+    return 0
+  }
+  status="$(gh api "repos/${repo}/compare/${published}...${sha}" --jq .status)" ||
+    fail "could not compare the published ${published} with ${sha}; publishing nothing"
+  case "${status}" in
+  ahead | identical) echo proceed ;;
+  behind | diverged) echo skip ;;
+  *) fail "GitHub answered '${status}' comparing the published ${published} with ${sha}; publishing nothing" ;;
+  esac
 }
 
 publish() {
   [[ $# -eq 2 ]] || fail "usage: preview.sh publish <out-dir> <sha>"
-  local out="$1" sha="$2" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" current version run_url file name
+  local out="$1" sha="$2" repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}" version run_url file name verdict latest
   require_sha "${sha}"
   [[ ${PREVIEW_TAG} == v5-preview ]] || fail "this script moves only the tag v5-preview"
   grep -qx "commit=${sha}" "${out}/preview.txt" || fail "${out}/preview.txt does not name ${sha}"
   version="$(awk -F= '$1 == "version" { print $2 }' "${out}/preview.txt")"
   run_url="$(awk -F= '$1 == "run" { sub(/^run=/, ""); print }' "${out}/preview.txt")"
 
-  # NEVER BACKWARDS. Two runs can end out of order; only a commit that descends from what the tag holds may move it.
-  if current="$(gh api "repos/${repo}/git/ref/tags/${PREVIEW_TAG}" --jq .object.sha 2>/dev/null)" && [[ -n ${current} ]]; then
-    if [[ ${current} != "${sha}" ]] && git cat-file -e "${current}^{commit}" 2>/dev/null &&
-      ! git merge-base --is-ancestor "${current}" "${sha}"; then
-      echo "::notice::${PREVIEW_TAG} already holds ${current}, which ${sha} does not descend from; a newer build is published, so this one is skipped"
-      return 0
-    fi
+  # NEVER BACKWARDS, and nothing is written until this passes. A run that finishes after a newer one is skipped, not published.
+  verdict="$(freshness "${repo}" "${sha}")"
+  if [[ ${verdict} == skip ]]; then
+    echo "::notice::a newer build than ${sha} is already published; this one is skipped"
+    return 0
   fi
 
   local notes_file
   notes_file="$(mktemp)"
   notes "${sha}" "${version}" "${run_url}" >"${notes_file}"
-  if ! gh release view "${PREVIEW_TAG}" --repo "${repo}" >/dev/null 2>&1; then
-    gh release create "${PREVIEW_TAG}" --repo "${repo}" --target "${sha}" --prerelease --latest=false \
-      --title "5.0 preview (rolling)" --notes-file "${notes_file}"
+
+  # THE TAG IS NEVER MOVED. It is created once, by the release's creation, at a commit already on the default branch: a tag at a
+  # commit that changes workflow files would need the `workflows` permission, which the job's token does not have. The commit a
+  # build was made from is in preview.txt and the release body, not in the tag.
+  local rc=0
+  read_or_404 gh api "repos/${repo}/releases/tags/${PREVIEW_TAG}" --jq .id >/dev/null || rc=$?
+  if [[ ${rc} -eq 3 ]]; then
+    local tag_rc=0
+    read_or_404 gh api "repos/${repo}/git/ref/tags/${PREVIEW_TAG}" --jq .ref >/dev/null || tag_rc=$?
+    if [[ ${tag_rc} -eq 3 ]]; then
+      gh release create "${PREVIEW_TAG}" --repo "${repo}" --target "$(gh api "repos/${repo}" --jq .default_branch)" \
+        --prerelease --latest=false --title "5.0 preview (rolling)" --notes-file "${notes_file}"
+    else
+      gh release create "${PREVIEW_TAG}" --repo "${repo}" --verify-tag \
+        --prerelease --latest=false --title "5.0 preview (rolling)" --notes-file "${notes_file}"
+    fi
+  fi
+
+  # Last look before the first replacement: the checks above are minutes old by now if this run queued.
+  verdict="$(freshness "${repo}" "${sha}")"
+  if [[ ${verdict} == skip ]]; then
+    echo "::notice::a newer build than ${sha} was published meanwhile; this one is skipped"
+    return 0
   fi
 
   # Every file but checksums.txt first, checksums.txt LAST: a reader that races the replacement sees an archive that does
@@ -112,24 +188,18 @@ publish() {
     gh release delete-asset "${PREVIEW_TAG}" "${name}" --repo "${repo}" --yes
   done < <(gh release view "${PREVIEW_TAG}" --repo "${repo}" --json assets --jq '.assets[].name')
 
-  # Move the one non-semver tag (force on THIS tag only), then make the page say what it holds.
-  if [[ -n ${current:-} ]]; then
-    gh api -X PATCH "repos/${repo}/git/refs/tags/${PREVIEW_TAG}" -f "sha=${sha}" -F force=true >/dev/null
-  else
-    gh api -X POST "repos/${repo}/git/refs" -f "ref=refs/tags/${PREVIEW_TAG}" -f "sha=${sha}" >/dev/null
-  fi
   gh release edit "${PREVIEW_TAG}" --repo "${repo}" --prerelease --latest=false --notes-file "${notes_file}" \
     --title "5.0 preview (rolling)"
   rm -f "${notes_file}"
 
-  # PROVE IT: a pre-release, on this commit, and GitHub's "latest" (what every v4 updater reads) is not it.
+  # PROVE IT: a pre-release, holding this commit's metadata, and GitHub's "latest" (what every v4 updater reads) is not it.
   [[ "$(gh release view "${PREVIEW_TAG}" --repo "${repo}" --json isPrerelease --jq .isPrerelease)" == true ]] ||
     fail "${PREVIEW_TAG} is not marked as a pre-release; run: gh release edit ${PREVIEW_TAG} --prerelease"
-  [[ "$(gh api "repos/${repo}/git/ref/tags/${PREVIEW_TAG}" --jq .object.sha)" == "${sha}" ]] ||
-    fail "${PREVIEW_TAG} does not point at ${sha}"
+  gh release download "${PREVIEW_TAG}" --repo "${repo}" --pattern preview.txt --output - | grep -qx "commit=${sha}" ||
+    fail "the published preview.txt does not name ${sha}"
   latest="$(gh api "repos/${repo}/releases/latest" --jq .tag_name 2>/dev/null || true)"
   [[ ${latest} != "${PREVIEW_TAG}" ]] || fail "GitHub names ${PREVIEW_TAG} as the latest release; v4 machines would be offered it"
-  echo "✅ ${PREVIEW_TAG} now holds ${sha} (${version}); GitHub's latest release is still '${latest}'"
+  echo "✅ ${PREVIEW_TAG} now holds the build of ${sha} (${version}); GitHub's latest release is still '${latest}'"
 }
 
 case "${1:-}" in

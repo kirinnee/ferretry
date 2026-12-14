@@ -3,10 +3,19 @@
  * that records every call. The release path itself (GitHub) is proven by the first real run; what is held here is every
  * decision the script makes: the file set and its checksums, that only the tag `v5-preview` is ever touched, that the
  * release is created and kept a pre-release and never latest, that checksums.txt is uploaded last, that stale assets go,
- * and that the tag never moves backwards.
+ * and that the preview never goes backwards and the tag is never moved.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -100,30 +109,25 @@ describe('preview.sh assemble', () => {
 });
 
 describe('preview.sh publish', () => {
-  /** A `gh` that records its arguments and answers the few reads the script makes from env switches. */
+  const STUB = join(import.meta.dir, 'gh-stub.sh');
+
+  /** The stateful gh (gh-stub.sh): a directory of state, and a log of every call. */
   const stub = (dir: string): string => {
-    const log = join(dir, 'gh.log');
-    writeFileSync(log, '');
+    const state = join(dir, 'gh-state');
+    mkdirSync(join(state, 'assets'), { recursive: true });
     mkdirSync(join(dir, 'bin'), { recursive: true });
-    const body = `#!/bin/sh
-echo "$*" >>"$GH_LOG"
-case "$*" in
-  "api repos/o/r/git/ref/tags/v5-preview --jq .object.sha")
-    if [ -f "$GH_LOG.moved" ]; then cat "$GH_LOG.moved"; exit 0; fi
-    if [ -n "\${TAG_AT:-}" ]; then echo "\${TAG_AT}"; exit 0; fi
-    exit 1 ;;
-  "api -X PATCH repos/o/r/git/refs/tags/v5-preview -f sha="*|"api -X POST repos/o/r/git/refs -f ref=refs/tags/v5-preview -f sha="*)
-    echo "\${*##*sha=}" | cut -d' ' -f1 >"$GH_LOG.moved"; exit 0 ;;
-  "release view v5-preview --repo o/r") [ "\${NO_RELEASE:-}" = 1 ] && exit 1; exit 0 ;;
-  "release view v5-preview --repo o/r --json assets --jq .assets[].name") printf '%s\\n' \${ASSETS:-} ; exit 0 ;;
-  "release view v5-preview --repo o/r --json isPrerelease --jq .isPrerelease") echo "\${PRERELEASE:-true}"; exit 0 ;;
-  "api repos/o/r/releases/latest --jq .tag_name") echo "\${LATEST:-v4.297.0}"; exit 0 ;;
-esac
-exit 0
-`;
-    writeFileSync(join(dir, 'bin', 'gh'), body);
+    writeFileSync(join(dir, 'bin', 'gh'), readFileSync(STUB));
     chmodSync(join(dir, 'bin', 'gh'), 0o755);
-    return log;
+    return state;
+  };
+
+  /** A release that is already published for `commit`, with the tag and an extra stale asset. */
+  const published = (state: string, commit: string, extra: readonly string[] = []): void => {
+    writeFileSync(join(state, 'release'), '');
+    writeFileSync(join(state, 'tag'), '');
+    writeFileSync(join(state, 'assets', 'preview.txt'), `commit=${commit}\n`);
+    writeFileSync(join(state, 'assets', 'checksums.txt'), 'old');
+    for (const name of extra) writeFileSync(join(state, 'assets', name), 'stale');
   };
 
   const assembled = (dir: string, sha: string): string => {
@@ -133,103 +137,156 @@ exit 0
     return out;
   };
 
-  const publish = (dir: string, out: string, sha: string, log: string, env: Record<string, string> = {}) =>
-    bash(dir, ['publish', out, sha], { GITHUB_REPOSITORY: 'o/r', GH_LOG: log, ...env });
-  const calls = (log: string): string[] => readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  const publish = (dir: string, out: string, sha: string, state: string, env: Record<string, string> = {}) =>
+    bash(dir, ['publish', out, sha], { GITHUB_REPOSITORY: 'o/r', GH_STATE: state, ...env });
+  const calls = (state: string): string[] =>
+    existsSync(join(state, 'calls.log'))
+      ? readFileSync(join(state, 'calls.log'), 'utf8').split('\n').filter(Boolean)
+      : [];
+  const writes = (state: string): string[] =>
+    calls(state).filter(call => /^(release (upload|create|edit|delete-asset)|api -X)/u.test(call));
+  const assetNames = (state: string): string[] => readdirSync(join(state, 'assets')).sort();
 
-  test('a first publish creates a pre-release that is not latest, uploads checksums.txt last and creates the tag', () => {
+  test('a FIRST publish succeeds: the release creates the tag once on the default branch, and nothing else touches a ref', () => {
     const { dir, next } = repository();
-    const log = stub(dir);
+    const state = stub(dir);
     const out = assembled(dir, next);
-    const done = publish(dir, out, next, log, { NO_RELEASE: '1' });
+    const done = publish(dir, out, next, state);
+    expect(done.err).toBe('');
     expect(done.code).toBe(0);
-    const all = calls(log);
+    const all = calls(state);
     const create = all.find(call => call.startsWith('release create'));
     expect(create).toContain('v5-preview');
     expect(create).toContain('--prerelease');
     expect(create).toContain('--latest=false');
-    expect(create).toContain(`--target ${next}`);
+    expect(create).toContain('--target main');
+    expect(create).not.toContain(next);
+    expect(all.some(call => call.includes('git/refs'))).toBe(false);
     const uploads = all.filter(call => call.startsWith('release upload'));
     expect(uploads).toHaveLength(ARCHIVES.length + 3);
     expect(uploads.at(-1)).toContain('checksums.txt');
     expect(uploads.every(call => call.includes('--clobber'))).toBe(true);
-    expect(
-      all.some(call => call.startsWith(`api -X POST repos/o/r/git/refs -f ref=refs/tags/v5-preview -f sha=${next}`)),
-    ).toBe(true);
-    const edit = all.find(call => call.startsWith('release edit'));
-    expect(edit).toContain('--prerelease');
-    expect(edit).toContain('--latest=false');
-    expect(done.out).toContain(`v5-preview now holds ${next}`);
+    expect(all.find(call => call.startsWith('release edit'))).toContain('--latest=false');
+    expect(assetNames(state)).toEqual(['checksums.txt', 'install.sh', 'preview.txt', ...ARCHIVES].sort());
+    expect(done.out).toContain(next);
   });
 
-  test('only the tag v5-preview is ever named, and no v*.*.* tag, cask or other release', () => {
-    const { dir, next } = repository();
-    const log = stub(dir);
+  test('the tag is never moved: a later publish makes no ref call, names only v5-preview and deletes stale assets', () => {
+    const { dir, old, next } = repository();
+    const state = stub(dir);
+    published(state, old, ['fy_old_thing.deb']);
     const out = assembled(dir, next);
-    expect(publish(dir, out, next, log, { NO_RELEASE: '1' }).code).toBe(0);
-    for (const call of calls(log)) {
+    const done = publish(dir, out, next, state);
+    expect(done.code).toBe(0);
+    const all = calls(state);
+    for (const call of all) {
       expect(call).not.toMatch(/\bv\d+\.\d+\.\d+/u);
       expect(call).not.toContain('Casks');
+      expect(call).not.toContain('git/refs');
     }
-    const script = readFileSync(SCRIPT, 'utf8');
-    expect(script).not.toMatch(/git push|git tag/u);
-  });
-
-  test('a later publish moves the tag forward (force) and deletes assets the new set does not name', () => {
-    const { dir, old, next } = repository();
-    const log = stub(dir);
-    const out = assembled(dir, next);
-    const done = publish(dir, out, next, log, {
-      TAG_AT: old,
-      ASSETS: 'fy_linux_amd64.tar.gz fy_old_thing.deb checksums.txt',
-    });
-    expect(done.code).toBe(0);
-    const all = calls(log);
-    expect(
-      all.some(call => call.startsWith(`api -X PATCH repos/o/r/git/refs/tags/v5-preview -f sha=${next} -F force=true`)),
-    ).toBe(true);
+    expect(all.some(call => call.startsWith('release create'))).toBe(false);
     expect(all.filter(call => call.startsWith('release delete-asset'))).toEqual([
       'release delete-asset v5-preview fy_old_thing.deb --repo o/r --yes',
     ]);
-    expect(all.some(call => call.startsWith('release create'))).toBe(false);
+    expect(readFileSync(join(state, 'assets', 'preview.txt'), 'utf8')).toContain(`commit=${next}`);
+    expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/git push|git tag|git\/refs/u);
   });
 
-  test('NEVER BACKWARDS: an older commit does not replace a newer one, and publishes nothing', () => {
+  test('a release whose tag already exists is created with --verify-tag and no --target', () => {
+    const { dir, next } = repository();
+    const state = stub(dir);
+    writeFileSync(join(state, 'tag'), '');
+    const out = assembled(dir, next);
+    expect(publish(dir, out, next, state).code).toBe(0);
+    const create = calls(state).find(call => call.startsWith('release create'));
+    expect(create).toContain('--verify-tag');
+    expect(create).not.toContain('--target');
+  });
+
+  test('a 503 on the metadata read stops with NO write at all (only a confirmed 404 counts as "nothing published")', () => {
     const { dir, old, next } = repository();
-    const log = stub(dir);
+    const state = stub(dir);
+    published(state, old);
+    const out = assembled(dir, next);
+    const done = publish(dir, out, next, state, { FAIL_READ: '1' });
+    expect(done.code).toBe(1);
+    expect(done.err).toContain('HTTP 503');
+    expect(writes(state)).toEqual([]);
+    expect(readFileSync(join(state, 'assets', 'preview.txt'), 'utf8')).toContain(`commit=${old}`);
+  });
+
+  test('NEVER BACKWARDS: a commit that does not descend from the published one writes nothing and replaces nothing', () => {
+    const { dir, old, next } = repository();
+    const state = stub(dir);
+    published(state, next);
     const out = assembled(dir, old);
-    const done = publish(dir, out, old, log, { TAG_AT: next });
+    const done = publish(dir, out, old, state, { PUB_STATUS: 'behind' });
     expect(done.code).toBe(0);
-    expect(done.out).toContain('a newer build is published');
-    expect(calls(log).filter(call => /^(release (upload|create|edit|delete-asset)|api -X)/u.test(call))).toEqual([]);
+    expect(done.out + done.err).toContain('a newer build');
+    expect(writes(state)).toEqual([]);
+    expect(readFileSync(join(state, 'assets', 'preview.txt'), 'utf8')).toContain(`commit=${next}`);
+    expect(publish(dir, out, old, state, { PUB_STATUS: 'diverged' }).code).toBe(0);
+    expect(writes(state)).toEqual([]);
+  });
+
+  test('a commit that is not on rebuild/5.0-after now writes nothing and fails', () => {
+    const { dir, next } = repository();
+    const state = stub(dir);
+    const out = assembled(dir, next);
+    const done = publish(dir, out, next, state, { BRANCH_STATUS: 'diverged' });
+    expect(done.code).toBe(1);
+    expect(done.err).toContain('is not on rebuild/5.0-after');
+    expect(writes(state)).toEqual([]);
+  });
+
+  test('a published preview.txt that cannot be read as a commit stops before any write', () => {
+    const { dir, next } = repository();
+    const state = stub(dir);
+    published(state, next);
+    writeFileSync(join(state, 'assets', 'preview.txt'), 'commit=garbage\n');
+    const out = assembled(dir, next);
+    expect(publish(dir, out, next, state).code).toBe(1);
+    expect(writes(state)).toEqual([]);
   });
 
   test('the same commit again is a clean re-publish, not a refusal', () => {
     const { dir, next } = repository();
-    const log = stub(dir);
+    const state = stub(dir);
+    published(state, next);
     const out = assembled(dir, next);
-    expect(publish(dir, out, next, log, { TAG_AT: next }).code).toBe(0);
-    expect(calls(log).some(call => call.startsWith('release upload'))).toBe(true);
+    expect(publish(dir, out, next, state).code).toBe(0);
+    expect(calls(state).some(call => call.startsWith('release upload'))).toBe(true);
   });
 
   test('it fails loudly when GitHub would name v5-preview the latest release, or it is not a pre-release', () => {
-    const { dir, next } = repository();
-    const log = stub(dir);
+    const { dir, old, next } = repository();
+    const state = stub(dir);
+    published(state, old);
     const out = assembled(dir, next);
-    const latest = publish(dir, out, next, log, { LATEST: 'v5-preview' });
+    const latest = publish(dir, out, next, state, { LATEST: 'v5-preview' });
     expect(latest.code).toBe(1);
     expect(latest.err).toContain('latest release');
-    const notPre = publish(dir, out, next, log, { PRERELEASE: 'false' });
+    const notPre = publish(dir, out, next, state, { PRERELEASE: 'false' });
     expect(notPre.code).toBe(1);
     expect(notPre.err).toContain('not marked as a pre-release');
   });
 
   test('a preview.txt for another commit is refused before any call', () => {
     const { dir, old, next } = repository();
-    const log = stub(dir);
+    const state = stub(dir);
     const out = assembled(dir, next);
-    expect(publish(dir, out, old, log).code).toBe(1);
-    expect(calls(log)).toEqual([]);
+    expect(publish(dir, out, old, state).code).toBe(1);
+    expect(calls(state)).toEqual([]);
+  });
+
+  test('the stub is faithful: a duplicate ref POST is the 422 GitHub answers', () => {
+    const { dir } = repository();
+    const state = stub(dir);
+    writeFileSync(join(state, 'tag'), '');
+    const done = Bun.spawnSync([join(dir, 'bin', 'gh'), 'api', '-X', 'POST', 'repos/o/r/git/refs', '-f', 'ref=x'], {
+      env: { ...process.env, GH_STATE: state },
+    });
+    expect(done.exitCode).toBe(1);
   });
 });
 

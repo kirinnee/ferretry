@@ -65,9 +65,11 @@ set -euo pipefail
 #   4e. The rolling preview (`rolling-preview.yaml`, called by `int-after.yaml`'s `preview` job; docs/standards/ci-cd, "Rolling preview")
 #      publishes the `v5-preview` pre-release and nothing else. It has no push, tag or schedule trigger; ONLY its `publish` job can
 #      write, and that job (and int-after's `preview` job, the only job of that file that can write) opens its `if` with the one
-#      ref `rebuild/5.0-after`; neither uses an environment or reads a secret; `preview` also needs a green executed run
-#      (`int` and `verdict` both success); and the workflow names no `Casks/` or semantic-release. `scripts/release/preview.sh`
-#      moves the one tag `v5-preview`, marks the release a pre-release and never latest, and never pushes or creates another tag.
+#      ref `rebuild/5.0-after` and needs the caller's `inputs.publish == true`, an input of `workflow_call` ONLY (default false; a
+#      dispatch has none, so no standalone entry can write); neither uses an environment or reads a secret; `preview` also needs a
+#      green executed run (`int`, `verdict` AND `guard` all success); and the workflow names no `Casks/` or semantic-release.
+#      `scripts/release/preview.sh` names only the tag `v5-preview`, marks the release a pre-release and never latest, and never
+#      pushes, creates or moves a ref or tag itself (the release creates it once, on the default branch: no `git/refs` call).
 #      `v5-preview` does not match cd.yaml's `v*.*.*`.
 #   6. Nothing but CD and the Release workflow's own steps names `Casks/` or semantic-release.
 
@@ -197,8 +199,10 @@ if [[ -f ${rolling} ]]; then
     fail "${rolling} may be triggered only by workflow_call, workflow_dispatch and pull_request (no push, tag or schedule)"
   json "${rolling}" | jq -e '[.jobs | to_entries[] | select(.value | tostring | '"${can_write}"') | .key] == ["publish"]' >/dev/null ||
     fail "${rolling}: only the publish job may write, use an environment or read a secret"
-  json "${rolling}" | jq -e --arg ref "${rolling_ref_guard}" '.jobs.publish.if | tostring | startswith("${{ " + $ref + " && github.event_name != '"'"'pull_request'"'"'")' >/dev/null ||
-    fail "${rolling}: the publish job's if must OPEN with ${rolling_ref_guard} && github.event_name != 'pull_request'"
+  json "${rolling}" | jq -e --arg ref "${rolling_ref_guard}" '(.jobs.publish.if | tostring) as $if | ($if | startswith("${{ " + $ref + " && github.event_name != '"'"'pull_request'"'"'")) and ($if | contains("inputs.publish == true"))' >/dev/null ||
+    fail "${rolling}: the publish job's if must OPEN with ${rolling_ref_guard} && github.event_name != 'pull_request' and require inputs.publish == true"
+  triggers "${rolling}" | jq -e '(.workflow_call.inputs.publish.default == false) and ((.workflow_dispatch.inputs // {}) | has("publish") | not) and ((.pull_request // {}) | has("inputs") | not)' >/dev/null ||
+    fail "${rolling}: publish must be an input of workflow_call alone, defaulting to false (a dispatch or pull_request run must not be able to write)"
   json "${rolling}" | jq -e '(.jobs.publish | has("environment") | not) and (tostring | test("secrets\\.") | not)' >/dev/null ||
     fail "${rolling}: the publish job uses no environment and no secret (the job's own token, contents: write, is enough)"
   json "${rolling}" | jq -e '[.. | strings | select(test("Casks/|semantic-release"))] | length == 0' >/dev/null ||
@@ -206,7 +210,8 @@ if [[ -f ${rolling} ]]; then
   # Like .goreleaser.yaml above, the script is read where it exists: a tree of workflows alone (the other guard tests') checks the
   # workflow rules and not the script's.
   if [[ -f scripts/release/preview.sh ]]; then
-    rg -qx "PREVIEW_TAG='v5-preview'" scripts/release/preview.sh || fail "scripts/release/preview.sh must move the one tag v5-preview"
+    rg -qx "PREVIEW_TAG='v5-preview'" scripts/release/preview.sh || fail "scripts/release/preview.sh must name only the tag v5-preview"
+    ! { rg -v '^[[:space:]]*#' scripts/release/preview.sh | rg -q 'git/refs'; } || fail "scripts/release/preview.sh must not create or move a ref: the release creates the tag once, on the default branch"
     rg -q -- '--prerelease --latest=false' scripts/release/preview.sh || fail "scripts/release/preview.sh must create and keep the release a pre-release that is not latest"
     ! { rg -v '^[[:space:]]*#' scripts/release/preview.sh | rg -q 'git push|git tag|Casks/|fury|semantic-release'; } || fail "scripts/release/preview.sh must not push or create a tag, or touch Casks/, Gemfury or semantic-release"
   fi
@@ -219,8 +224,10 @@ if [[ -f ${rolling} ]]; then
       .jobs.preview as $p
       | ($p.uses == "./.github/workflows/rolling-preview.yaml")
         and ($p.if | tostring | contains($ref) and contains("needs.int.result == '"'"'success'"'"'") and contains("needs.verdict.result == '"'"'success'"'"'"))
-        and ($p.needs | index("int") != null and index("verdict") != null)' >/dev/null ||
-      fail "${int_after}: the preview job must call rolling-preview.yaml only on ${rolling_ref_guard} after int AND verdict succeeded"
+        and ($p.if | tostring | contains("needs.guard.result == '"'"'success'"'"'"))
+        and ($p.needs | index("int") != null and index("verdict") != null and index("guard") != null)
+        and ($p.with.publish == true)' >/dev/null ||
+      fail "${int_after}: the preview job must call rolling-preview.yaml only on ${rolling_ref_guard} after int, verdict AND guard succeeded"
   else
     fail "${rolling} is called by ${int_after}, which is missing"
   fi

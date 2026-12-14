@@ -232,15 +232,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # THE ROLLING PREVIEW. A GREEN, EXECUTED run (the set ran, the judge and the verdict both succeeded; a skipped push never
+  # THE ROLLING PREVIEW. A GREEN, EXECUTED run (the set ran, the judge, the verdict and the Guard all succeeded; a skipped push never
   # qualifies) on `rebuild/5.0-after` builds and publishes the `v5-preview` pre-release (.github/workflows/rolling-preview.yaml,
   # docs/standards/ci-cd "Rolling preview"). A reusable workflow called from here, because `workflow_run` and `schedule` fire only for
   # a file on the default branch, and this file is not on `main`. `contents: write` is granted to THIS job alone (the called
   # workflow's own `publish` job is the only one that uses it); the integration jobs above stay read-only.
   preview:
     name: Rolling preview
-    needs: [gate, int, verdict]
-    if: ${{ needs.gate.outputs.run == 'true' && needs.int.result == 'success' && needs.verdict.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after' }}
+    needs: [gate, int, verdict, guard]
+    if: ${{ needs.gate.outputs.run == 'true' && needs.int.result == 'success' && needs.verdict.result == 'success' && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after' }}
     permissions:
       contents: write
     uses: ./.github/workflows/rolling-preview.yaml

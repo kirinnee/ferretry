@@ -82,10 +82,32 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         edit(
           directory,
           rolling,
-          "github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name != 'pull_request' && inputs.publish",
-          'inputs.publish',
+          "github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name != 'pull_request' && inputs.publish == true",
+          'inputs.publish == true',
         ),
       "the publish job's if must OPEN with",
+    );
+    refused(
+      directory => edit(directory, rolling, ' && inputs.publish == true }}', ' }}'),
+      'require inputs.publish == true',
+    );
+  });
+
+  test('a standalone entry that could write is refused: a dispatch with a publish input, or a publish that defaults to true', () => {
+    refused(
+      directory =>
+        edit(
+          directory,
+          rolling,
+          "        default: ''\n  pull_request:",
+          "        default: ''\n      publish:\n        type: boolean\n        default: true\n  pull_request:",
+        ),
+      'publish must be an input of workflow_call alone',
+    );
+    refused(
+      directory =>
+        edit(directory, rolling, 'type: boolean\n        default: false', 'type: boolean\n        default: true'),
+      'publish must be an input of workflow_call alone',
     );
   });
 
@@ -109,6 +131,19 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
   });
 
+  test('a preview.sh that creates or moves a ref itself is refused', () => {
+    refused(
+      directory =>
+        edit(
+          directory,
+          previewScript,
+          "PREVIEW_TAG='v5-preview'\n",
+          "PREVIEW_TAG='v5-preview'\ngh api -X PATCH repos/o/r/git/refs/tags/v5-preview\n",
+        ),
+      'must not create or move a ref',
+    );
+  });
+
   test('a preview.sh that pushes a tag, or does not keep the release a non-latest pre-release, is refused', () => {
     refused(
       directory =>
@@ -126,7 +161,7 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
     );
     refused(
       directory => edit(directory, previewScript, "PREVIEW_TAG='v5-preview'", "PREVIEW_TAG='v5.0.0'"),
-      'must move the one tag v5-preview',
+      'must name only the tag v5-preview',
     );
   });
 
@@ -136,8 +171,8 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
         edit(
           directory,
           intAfter,
-          " && needs.verdict.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after'",
-          " && github.ref == 'refs/heads/rebuild/5.0-after'",
+          " && needs.verdict.result == 'success' && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after'",
+          " && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after'",
         ),
       'the preview job must call rolling-preview.yaml only on',
     );
@@ -150,6 +185,21 @@ describe('the rolling preview (rolling-preview.yaml, called by int-after.yaml)',
           ' }}\n    permissions:\n      contents: write',
         ),
       'the preview job must call rolling-preview.yaml only on',
+    );
+  });
+
+  test("int-after's preview job must wait for a green Guard too, and be the gated call with publish: true", () => {
+    refused(
+      directory => edit(directory, intAfter, " && needs.guard.result == 'success'", ''),
+      'after int, verdict AND guard succeeded',
+    );
+    refused(
+      directory => edit(directory, intAfter, 'needs: [gate, int, verdict, guard]', 'needs: [gate, int, verdict]'),
+      'after int, verdict AND guard succeeded',
+    );
+    refused(
+      directory => edit(directory, intAfter, '      publish: true', '      publish: false'),
+      'after int, verdict AND guard succeeded',
     );
   });
 
