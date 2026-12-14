@@ -179,6 +179,25 @@ describe('tmux pane policy', () => {
 });
 
 describe('TmuxController', () => {
+  it('should read whether the pane is in a tmux mode only from an exact `0` or `1`', async () => {
+    // Arrange: in no mode, in copy mode, a failed command, an odd answer, and a port that throws.
+    const fake = new FakeTmux([ok('0\n'), ok('1\n'), { code: 1, stdout: '', stderr: 'no pane' }, ok('yes\n')]);
+    const throwing: TmuxCommandPort = {
+      execute: async () => {
+        throw new Error('tmux is gone');
+      },
+    };
+
+    // Act
+    const actual = [];
+    for (let read = 0; read < 4; read++) actual.push(await new TmuxController(fake).inMode('work-1'));
+    actual.push(await new TmuxController(throwing).inMode('work-1'));
+
+    // Assert
+    should(actual).deepEqual([false, true, undefined, undefined, undefined]);
+    should(fake.received[0]).deepEqual(['display-message', '-p', '-t', sessionTarget('work-1'), '#{pane_in_mode}']);
+  });
+
   it('should orchestrate lifecycle, capture, state, and key delivery through its injected port', async () => {
     // Arrange
     const fake = new FakeTmux([
