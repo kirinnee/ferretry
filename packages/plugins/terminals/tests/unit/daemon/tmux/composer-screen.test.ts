@@ -777,3 +777,99 @@ describe('B187: a daemon message drawn with a quoted or tree line is still read 
     should(composerRows(promptNotUnderRule)).deepEqual({ first: 2, last: 2 });
   });
 });
+
+/**
+ * A tall Claude draft in a short pane (a phone viewer narrows the pane): the prompt row has scrolled off the top,
+ * so the composer reads as `…<tail>` instead of "no prompt line", which refused every later send for two hours.
+ */
+describe('a Claude draft taller than a short pane: its prompt row is off the top', () => {
+  const NOTE = Array.from(
+    { length: 12 },
+    (_, index) => `Sentence ${index} is about a made-up garden with a quiet fountain.`,
+  ).join(' ');
+  const WIDTH = 45;
+  const HEIGHT = 12;
+
+  /** The frame a Claude pane of `WIDTH`×`HEIGHT` shows for `text` typed in its composer, and where the cursor sits. */
+  function claudeFrame(text: string, options: { rule?: boolean; stray?: boolean; glyph?: string } = {}) {
+    const rows: string[] = [];
+    const wrapAt = WIDTH - 2;
+    for (let at = 0; at < text.length; at += wrapAt) rows.push(text.slice(at, at + wrapAt));
+    const drawn = rows.map((row, index) => (index === 0 ? `${options.glyph ?? '❯'} ${row}` : `  ${row}`));
+    if (options.stray === true) drawn.splice(drawn.length - 3, 0, 'a row drawn flush left');
+    const all = [
+      '● The sleep finished.',
+      '',
+      '─'.repeat(WIDTH),
+      ...drawn,
+      ...(options.rule === false ? [] : ['─'.repeat(WIDTH)]),
+      '  ? for shortcuts',
+    ];
+    const cut = Math.max(0, all.length - HEIGHT);
+    const lines = all.slice(cut);
+    const cursor = { x: 2 + (rows.at(-1) ?? '').length, y: 3 + drawn.length - 1 - cut };
+    return { visible: lines.join('\n'), cursor, tail: rows.slice(-8).join('') };
+  }
+
+  it('should read the visible rows as `…<tail>`, typed input, and the state as input (before: unreadable)', () => {
+    const { visible, cursor, tail } = claudeFrame(NOTE);
+    should(NOTE.length).be.above(600);
+    should(visible.includes('❯')).be.false();
+
+    const reading = readComposer(visible, cursor);
+    const frame: DeliveryFrame = {
+      alive: true,
+      dead: false,
+      promptReady: false,
+      visible,
+      cursorX: cursor.x,
+      cursorY: cursor.y,
+    };
+
+    should(reading?.placeholder).equal(false);
+    should(reading?.pasted).equal(false);
+    should(reading?.text.startsWith('…')).be.true();
+    should(reading?.text.replace(/\s+/gu, '').endsWith(tail.replace(/\s+/gu, ''))).be.true();
+    should(composerState(frame).kind).equal('input');
+  });
+
+  it('should read it with no cursor reported too, still as typed input', () => {
+    should(readComposer(claudeFrame(NOTE).visible)?.placeholder).equal(false);
+  });
+
+  it('should stay unreadable with no closing rule, a flush-left row between, or a cursor far outside the rows', () => {
+    should(
+      readComposer(claudeFrame(NOTE, { rule: false }).visible, claudeFrame(NOTE, { rule: false }).cursor),
+    ).be.undefined();
+    const stray = claudeFrame(NOTE, { stray: true });
+    should(readComposer(stray.visible, stray.cursor)).be.undefined();
+    const { visible } = claudeFrame(NOTE);
+    should(readComposer(visible, { x: 5, y: HEIGHT - 1 })).be.undefined();
+  });
+
+  it('should leave a Codex frame alone: Codex draws no rule, so nothing proves a clip', () => {
+    const { visible, cursor } = claudeFrame(NOTE, { glyph: '›' });
+    const codex = visible.replaceAll('─'.repeat(WIDTH), '');
+    should(readComposer(codex, cursor)).be.undefined();
+  });
+
+  it('should leave a frame whose top row is not an indented continuation alone', () => {
+    should(readComposer(['● The sleep finished.', '─'.repeat(WIDTH), '  ? for shortcuts'].join('\n'))).be.undefined();
+  });
+});
+
+describe('showsPayload for a head-clipped draft', () => {
+  const FULL = 'Open the made-up garden gate, walk past the quiet fountain, and then count the lanterns by the wall.';
+
+  it('should match `…<suffix>` of the payload, however it was wrapped', () => {
+    should(showsPayload('…walk past the quiet\nfountain, and then count the lanterns by the wall.', FULL)).be.true();
+  });
+
+  it('should not match text that is not the payload’s end', () => {
+    should(showsPayload('…walk past the quiet fountain, and then count the lanterns', FULL)).be.false();
+  });
+
+  it('should not match a suffix below the clipped-match floor', () => {
+    should(showsPayload('…the wall.', FULL)).be.false();
+  });
+});

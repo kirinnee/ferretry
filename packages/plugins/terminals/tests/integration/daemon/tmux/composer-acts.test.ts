@@ -354,6 +354,38 @@ describe('ComposerActs', () => {
       should(actual).equal('absent');
     });
 
+    describe('a draft of ours taller than the pane (its prompt row scrolled off the top)', () => {
+      const LONG = Array.from({ length: 12 }, (_, index) => `Sentence ${index} is about a made-up garden.`).join(' ');
+
+      it('should press Enter once for it, since the clipped reading is still our own text', async () => {
+        // Arrange
+        const server = new FakeTmuxServer();
+        server.headClipped = true;
+        server.composer = LONG;
+
+        // Act
+        const actual = await acts(server).submitComposer(LONG);
+
+        // Assert
+        should(actual).equal('submitted');
+        should(server.submitted).deepEqual([LONG]);
+      });
+
+      it('should press nothing when pressing strictly: a clipped draft is never the whole of what was typed', async () => {
+        // Arrange
+        const server = new FakeTmuxServer();
+        server.headClipped = true;
+        server.composer = LONG;
+
+        // Act
+        const actual = await acts(server).submitComposer(LONG, true);
+
+        // Assert
+        should(actual).equal('absent');
+        should(server.calls.some(call => call.at(-1) === 'Enter')).equal(false);
+      });
+    });
+
     it('should report holding when the harness never reads the Enter', async () => {
       // Arrange
       const server = new FakeTmuxServer();

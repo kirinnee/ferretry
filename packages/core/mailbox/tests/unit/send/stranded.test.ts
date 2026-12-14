@@ -326,3 +326,37 @@ describe('&B153: a taken-back pointer is claimed only whole (review round 4)', (
     should(strandedSend(clipped, [record()])?.sendId).equal('send-1');
   });
 });
+
+describe('a tall draft of ours in a short pane: its head scrolls off and the box reads `…<end>`', () => {
+  const LONG = Array.from(
+    { length: 30 },
+    (_, index) => `Sentence number ${index} about a made-up garden and its quiet fountain.`,
+  ).join(' ');
+  const inline = (overrides: Partial<SendRecord> = {}) =>
+    record({ path: 'direct', message: LONG, matchText: LONG, turn: undefined, ...overrides });
+
+  it('claims a head-clipped draft that ends the message by at least 40 characters, and no shorter one', () => {
+    should(showsOwnText(`…${LONG.slice(-300)}`, LONG)).be.true();
+    should(showsOwnText(`…${LONG.slice(-60)}`, LONG)).be.true();
+    should(showsOwnText(`…${LONG.slice(-20)}`, LONG)).be.false();
+  });
+
+  it('refuses a head-clipped draft that does not end the message', () => {
+    should(showsOwnText(`…${LONG.slice(20, 320)}`, LONG)).be.false();
+    should(showsOwnText(`…${LONG.slice(-300)} and a person added this`, LONG)).be.false();
+  });
+
+  it('never claims a head clip for a pointer: its identity is its path, which a head clip cuts off', () => {
+    should(showsOwnText(`…${OURS.slice(-30)}`, OURS)).be.false();
+  });
+
+  it('picks the one typed-not-sent inline send for a head-clipped draft', () => {
+    const stranded = inline({ sendId: 'stranded', fate: 'unaccounted', typedNotSent: true });
+    should(strandedSend(`…${LONG.slice(-300)}`, [stranded])?.sendId).equal('stranded');
+  });
+
+  it('ignores a delivered send with the same text: a clipped copy is never proof for it', () => {
+    const delivered = inline({ sendId: 'delivered', fate: 'delivered' });
+    should(strandedSend(`…${LONG.slice(-300)}`, [delivered])).be.undefined();
+  });
+});

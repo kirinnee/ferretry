@@ -46,6 +46,11 @@ export class FakeTmuxServer implements TmuxCommandPort {
   working = false;
   /** What the composer currently holds, as the pane renders it. */
   composer = '';
+  /**
+   * A narrow, short pane (45 columns, 12 rows) in which a Claude draft is taller than the pane: its prompt row has
+   * scrolled off the top, leaving indented rows, the closing rule and the footer, with the cursor on the last row.
+   */
+  headClipped = false;
   /** Local-command mode: Enter consumes the payload without starting a turn. */
   localCommand = false;
   /**
@@ -215,12 +220,24 @@ export class FakeTmuxServer implements TmuxCommandPort {
 
   /** The pane as it renders, one entry per line, with the composer last. */
   private lines(): readonly string[] {
+    if (this.headClipped && this.composer !== '') return this.clippedFrame();
     const rendered = [...this.transcript.split('\n')];
     if (this.modal !== undefined) rendered.push(...this.modal.split('\n'));
     if (this.working) rendered.push('✻ Lollygagging… (34s · ⚒ 2.1k tokens)');
     if (this.nowMs < this.startupWaitUntilMs) return [...rendered, 'Waiting for startup · esc cancel'];
     if (this.modal !== undefined && this.modalReplacesComposer) return rendered;
     return [...rendered, `> ${this.composer === '' ? this.placeholder : this.composer}`];
+  }
+
+  /** The rows a 45-column, 12-row pane keeps of a tall Claude draft: the tail of its rows, the rule, the footer. */
+  private clippedFrame(): readonly string[] {
+    return [...this.draftRows().map(row => `  ${row}`), '─'.repeat(45), '  ? for shortcuts'].slice(-12);
+  }
+
+  private draftRows(): readonly string[] {
+    const rows: string[] = [];
+    for (let at = 0; at < this.composer.length; at += 43) rows.push(this.composer.slice(at, at + 43));
+    return rows.slice(-10);
   }
 
   private frame(): string {
@@ -251,6 +268,8 @@ export class FakeTmuxServer implements TmuxCommandPort {
   private metadata(): string {
     // The cursor sits after whatever the composer holds, which is exactly what keeps a pane with
     // text still in it from reading as an idle prompt.
+    if (this.headClipped && this.composer !== '')
+      return `${this.dead ? 1 : 0}|${this.exitCode}|${2 + (this.draftRows().at(-1) ?? '').length}|${this.draftRows().length - 1}|12|45\n`;
     const row = this.lines().join('\n').split('\n').length - 1;
     return `${this.dead ? 1 : 0}|${this.exitCode}|${this.cursorHome ? 2 : 2 + (this.composer.split('\n').at(-1) ?? '').length}|${row}|24|80\n`;
   }

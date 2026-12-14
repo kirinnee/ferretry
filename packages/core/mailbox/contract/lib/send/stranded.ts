@@ -34,6 +34,8 @@ const INLINE_PATHS: ReadonlySet<SendPath> = new Set<SendPath>(['direct', 'native
 
 /** Below this many characters (whitespace ignored) a message could be a person's own words, so it is never claimed. */
 const OWN_TEXT_MIN = 12;
+/** A head clip shows only the END of a message, which could be a person's own words, so it must show more. */
+const HEAD_CLIP_MIN = 40;
 
 /** The fates of a send whose pointer may still be sitting typed: open, or settled without proof. */
 const UNSETTLED: ReadonlySet<SendRecord['fate']> = new Set<SendRecord['fate']>(['accepted', 'queued', 'unaccounted']);
@@ -176,7 +178,7 @@ export function strandableText(record: SendRecord, records?: readonly SendRecord
 
 /**
  * Whether `draft` is exactly what this send typed, as a TUI may draw it: the pointer re-wrapped or clipped
- * after its path; the message re-wrapped, or clipped with `…` past {@link OWN_TEXT_MIN} characters; or, for a
+ * after its path; the message re-wrapped, or clipped with `…` past {@link OWN_TEXT_MIN} characters, or at its head past {@link HEAD_CLIP_MIN}; or, for a
  * message that travelled as a paste, one collapsed placeholder alone whose count agrees with it.
  */
 export function showsOwnText(draft: string, text: string): boolean {
@@ -186,9 +188,12 @@ export function showsOwnText(draft: string, text: string): boolean {
   if (wanted.length < OWN_TEXT_MIN || shown === '') return false;
   if (shown === wanted) return true;
   if (composerTransport(text) === 'paste' && lonePasteOf(draft, text)) return true;
-  if (!shown.endsWith('…')) return false;
-  const visible = shown.slice(0, -1);
-  return visible.length >= OWN_TEXT_MIN && wanted.startsWith(visible);
+  if (shown.endsWith('…')) {
+    const visible = shown.slice(0, -1);
+    if (visible.length >= OWN_TEXT_MIN && wanted.startsWith(visible)) return true;
+  }
+  // A head clip: a tall draft in a short pane scrolls its first rows off the top, leaving `…<end>`.
+  return shown.startsWith('…') && shown.length - 1 >= HEAD_CLIP_MIN && wanted.endsWith(shown.slice(1));
 }
 
 /**
