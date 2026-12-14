@@ -39,7 +39,9 @@ function RunView({
   run,
   nowMs,
   refreshFailed,
+  logs,
 }: {
+  readonly logs: { readonly client: CiClient; readonly scope: CiScope };
   readonly run: CiRun;
   readonly nowMs: number;
   readonly refreshFailed: string | undefined;
@@ -122,6 +124,7 @@ function RunView({
                 setChosen(previous => new Map(previous).set(job.id, !(previous.get(job.id) ?? byDefault.has(job.id))))
               }
               slowestStep={slowest?.job.id === job.id ? slowest.step.number : undefined}
+              logs={logs}
             />
           ))}
         </div>
@@ -149,5 +152,7 @@ export function CiRunPage({ client, scope, runId, attempt, nowMs: fixedNow }: Ci
   const now = useSecondClock(state.kind === 'ready' && isLive(state.value), fixedNow);
   if (state.kind === 'loading') return <Loading kind="page" compact label="Reading this run…" />;
   if (state.kind === 'failed') return <CiFailedPanel failure={state.failure} onRetry={reload} />;
-  return <RunView run={state.value} nowMs={now} refreshFailed={state.refreshFailed?.message} />;
+  return (
+    <RunView logs={{ client, scope }} run={state.value} nowMs={now} refreshFailed={state.refreshFailed?.message} />
+  );
 }

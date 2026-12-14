@@ -2,6 +2,7 @@ import { Loading, UnderlineTabs } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { budgetSentence, type PullPage } from '../../../contract/index.ts';
+import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
 import { type PullAddress, type PullsClient, readPullPage, reasonOf } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { useEnqueueSend } from '../../lib/enqueue-send.ts';
@@ -107,7 +108,17 @@ function Body({
       />
       {tab === 'conversation' && <Conversation page={page} />}
       {tab === 'files' && <FilesTab address={address} client={client} daemon={daemon} pull={pull} />}
-      {tab === 'ci' && <CiTab checks={page.checks} pull={pull} />}
+      {tab === 'ci' && (
+        <div className="grid gap-panel">
+          <CiTab checks={page.checks} pull={pull} />
+          <CiRunsTab
+            client={client}
+            daemon={daemon}
+            scope={{ project: address.project, repo: { owner: address.owner, name: address.name } }}
+            target={{ pr: address.number }}
+          />
+        </div>
+      )}
     </ComposeDock>
   );
 }

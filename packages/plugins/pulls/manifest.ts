@@ -74,7 +74,7 @@ export default definePlugin({
         audit: audit(PULLS_AUDIT.watchChanged),
         guard: PULLS_GUARD,
       }),
-      // E8 (CI data): a person's read of a project repository's CI. Names, statuses and times; logs are never read.
+      // E8 (CI data): a person's read of a project repository's CI. Names, statuses and times.
       route('GET /v1/pulls/:project/:repo/runs', {
         minimum: 'operator',
         caller: 'person',
@@ -90,6 +90,17 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of one CI run’s job and step names, statuses and times' },
         guard: { none: 'job and step names, statuses and times only; no pane, page or vault text' },
+      }),
+      // P4: one job's log. Build output is private (it can name anything), so: person only, read on demand, never stored on disk.
+      route('GET /v1/pulls/:project/:repo/jobs/:jobId/log', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: "a read of one job's log from a repository the project holds; nothing is changed" },
+        guard: {
+          none: 'build output text of a repository the project holds, colours and timestamps removed; no pane, page or vault text, and no token',
+        },
       }),
       // G3 U5: the latest PR of each head branch, any state (ids, states, times, a commit id and a CI word; no text).
       route('GET /v1/pulls/:project/:repo/branches', {

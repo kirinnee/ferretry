@@ -9,6 +9,7 @@ import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
+import { JobLogCache } from './features/ci/index.ts';
 import { pullsRoutes } from './routes.ts';
 
 const RECONCILE_EVERY = milliseconds(10 * 60_000);
@@ -21,6 +22,7 @@ export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
     const cache = new PullsCache(kernel.state, () => kernel.clock.nowMs(), kernel.log);
     // Later units read GitHub through this one client (one budget, one cache).
+    const jobLogs = new JobLogCache();
     const github = new GithubClient(needs.gitAccounts, cache, () => kernel.clock.nowMs(), kernel.log);
 
     // A removed project and a removed account take their cached private code with them, at once, on their events. The
@@ -62,6 +64,7 @@ export default implementDaemon(manifest, {
         {
           github,
           cache,
+          logs: jobLogs,
           projects: needs.projects,
           accounts: needs.gitAccounts,
           nowMs: () => kernel.clock.nowMs(),
@@ -80,12 +83,14 @@ export default implementDaemon(manifest, {
       subscribers: {
         'projects.removed': async payload => {
           const id = (payload as { id: string }).id;
+          jobLogs.clear();
           await cache.purgeProject(id);
           await watch.service.forgetProject(id);
         },
         // A reconnect of the same GitHub user reuses the id, so the old cache must be gone before it can be read again.
         'git-accounts.removed': async payload => {
           const id = (payload as { id: GitAccountId }).id;
+          jobLogs.clear();
           await cache.purgeAccount(id);
           await watch.service.forgetAccount(id);
         },
