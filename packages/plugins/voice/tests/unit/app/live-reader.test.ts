@@ -128,6 +128,44 @@ describe('which lines are KNOWN to be progress', () => {
   });
 });
 
+describe('a closed block followed by an answer whose closing tag never came', () => {
+  const row = '<voice>On it.</voice>\n\nWork is done. Everything passes.\n\n<voice>All three checks pass.';
+  const pick = (markdown: string) => ({ markdown, rows: [{ id: 'a1', text: markdown }] });
+
+  test('while the row is the last one it is still arriving: only the closed block is said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret(row)], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'On it.', kind: 'first' },
+    ]);
+  });
+
+  test('a row with anything after it is finished: its unclosed answer is a line of its own, once', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    reader.observe([person('u0'), ask, ferret(row)], LIVE);
+    const looked = reader.observe([person('u0'), ask, ferret(row), tool()], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'All three checks pass.', kind: 'line' }]);
+    expect(reader.observe([person('u0'), ask, ferret(row), tool()], LIVE).lines).toEqual([]);
+  });
+
+  test('at the end of the turn the answer is read once, with what was said live left out', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    expect(reader.unsaid(pick(row))).toBe('<voice>All three checks pass.</voice>');
+    expect(reader.unsaid(pick(row))).toBe('');
+  });
+
+  test('an answer that is only an unclosed block is read whole at the end of the turn', () => {
+    const reader = createLiveReader();
+    const only = '<voice>The whole answer, never closed.';
+    expect(reader.unsaid(pick(only))).toBe(only);
+  });
+});
+
 describe('what the end-of-turn reading still has to say', () => {
   const text = '<voice>On it.</voice>\n\n<voice>All green.</voice>';
   /** The reply the reading picked: one row, `a1`, whose lines are `a1#0` and `a1#1`. */

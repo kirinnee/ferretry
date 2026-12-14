@@ -100,6 +100,37 @@ describe('a spoken line in a reply', () => {
     await unmount();
   });
 
+  it('never flashes the opener: a chunk that ends in it, then words, then the closer', async () => {
+    for (const chunk of [
+      'Before.\n\n<voice>',
+      'Before.\n\n<voice>\n',
+      'Before.\n\n<voice>\n\nOn it',
+      'Before.\n\n<voice>On it.</voi',
+      'Before.\n\n<voice>On it.</voice>',
+    ]) {
+      const { container, unmount } = await draw(chunk, true);
+      expect(container.textContent).not.toMatch(/<\/?voi?c?e?>?/u);
+      expect(container.textContent).toContain('Before.');
+      await unmount();
+    }
+  });
+
+  it('keeps the code of a wrapped answer in the chat, open and finished, and says only the words', async () => {
+    const answer = `<voice>Run this command.\n\n${FENCE}sh\ngit status --short\n${FENCE}\n\nThen tell me.</voice>`;
+    for (const arriving of [true, false]) {
+      const { container, unmount } = await draw(answer, arriving);
+      expect(container.textContent).toContain('git status --short');
+      expect(container.querySelector('pre, code')).not.toBeNull();
+      expect(lines(container)).toEqual([{ words: 'Run this command. Then tell me.', state: 'closed' }]);
+      expect(container.textContent).not.toMatch(/<\/?voice>/u);
+      await unmount();
+    }
+    const open = await draw(`<voice>Run this.\n\n${FENCE}sh\ngit status`, true);
+    expect(open.container.textContent).toContain('git status');
+    expect(open.container.textContent).not.toContain('<voice>');
+    await open.unmount();
+  });
+
   it('is a plain document when there is no voice line', async () => {
     const { container, unmount } = await draw('Just a reply.');
     expect(lines(container)).toEqual([]);

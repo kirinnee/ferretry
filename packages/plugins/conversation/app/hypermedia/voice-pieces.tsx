@@ -19,7 +19,8 @@ interface PieceProps {
  * comes first and what was spoken sits below it (owner decision 2026-12-12). The prose keeps its own order.
  *
  * A block with no closing tag is an open speaker line while the message arrives (drawn as it grows, never spoken); a finished message
- * draws it as the spoken line it was meant to be. A raw `<voice>` tag is never drawn.
+ * draws it as the spoken line it was meant to be. A raw `<voice>` tag is never drawn. A block that holds a code block is ALSO drawn
+ * as written (markdown, code included): the speaker line has only the words that are said, so code would otherwise be lost.
  */
 export function VoicePieces({
   text,
@@ -33,14 +34,24 @@ export function VoicePieces({
   );
   const mark = useReadingMark();
   const own = className === undefined ? {} : { className };
-  if (pieces === null || !pieces.some(piece => piece.kind === 'voice')) {
-    return <Document arriving={arriving} text={text} {...own} />;
-  }
+  // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
+  // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
+  if (pieces === null) return <Document arriving={arriving} text={text} {...own} />;
   const lines = pieces.flatMap(piece => (piece.kind === 'voice' ? [piece] : []));
   return (
     <>
       {pieces.map((piece, index) => {
-        if (piece.kind === 'voice') return null;
+        // A block that holds code is also drawn as it was written, in place, so its code is never lost; the speaker line says the words.
+        if (piece.kind === 'voice') {
+          return piece.written === undefined ? null : (
+            <Document
+              arriving={arriving && index === pieces.length - 1}
+              key={piece.start}
+              text={piece.written}
+              {...own}
+            />
+          );
+        }
         return (
           <Document arriving={arriving && index === pieces.length - 1} key={piece.start} text={piece.text} {...own} />
         );

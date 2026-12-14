@@ -179,6 +179,45 @@ describe('a whole answer in one block (what MiniMax wrote through Claude Code)',
     expect(shape('Just text.\n\nMore.')).toEqual(['text:Just text.\n\nMore.']);
   });
 
+  test('an opener alone (no words yet) is no text and no line, so a chunk ending in it shows no tag', () => {
+    for (const source of ['Before.\n\n<voice>', 'Before.\n\n<voice>\n', 'Before.\n\n<voice>\n\n']) {
+      expect(shape(source)).toEqual(['text:Before.']);
+    }
+  });
+
+  test('the code of a spoken block is kept as written and left out of the words', () => {
+    const source = `<voice>Run this command.\n\n${FENCE}sh\ngit status --short\n${FENCE}\n\nThen tell me.</voice>`;
+    for (const final of [false, true]) {
+      const [line, ...rest] = splitVoice(source, { final });
+      expect(rest).toEqual([]);
+      expect(line).toMatchObject({ kind: 'voice', open: false, text: 'Run this command. Then tell me.' });
+      expect(line?.kind === 'voice' ? line.written : '').toContain('git status --short');
+      expect(line?.kind === 'voice' ? line.written : '').not.toContain('<voice>');
+    }
+    // Still arriving (no closing tag yet): the code written so far is kept.
+    const arriving = splitVoice(`<voice>Run this.\n\n${FENCE}\ngit status`, { final: false })[0];
+    expect(arriving).toMatchObject({ kind: 'voice', open: true, text: 'Run this.' });
+    expect(arriving?.kind === 'voice' ? arriving.written : '').toContain('git status');
+  });
+
+  test('a block with no prose and only code is drawn as that code, not lost', () => {
+    const pieces = splitVoice(`<voice>\n${FENCE}\nls\n${FENCE}\n</voice>`);
+    expect(pieces.map(piece => piece.kind)).toEqual(['text']);
+    expect(pieces[0]?.kind === 'text' ? pieces[0].text : '').toContain('ls');
+  });
+
+  test('a block without code has no written copy', () => {
+    expect(splitVoice('<voice>Just words.</voice>')[0]).not.toHaveProperty('written');
+  });
+
+  test('a literal tag inside a code span of the block is words, a nested tag outside one is dropped', () => {
+    expect(spokenLines('<voice>Type `<voice>` to start.</voice>')[0]?.text).toBe('Type <voice> to start.');
+    expect(spokenLines('<voice>one <voice>two</voice>')[0]?.text).toBe('one two');
+    const written = splitVoice(`<voice>a <voice>b \`<voice>\`\n\n${FENCE}\n<voice>\n${FENCE}\n</voice>`)[0];
+    const kept = written?.kind === 'voice' ? (written.written ?? '') : '';
+    expect(kept.match(/<voice>/gu)).toHaveLength(2);
+  });
+
   test('the text pieces never carry a raw tag', () => {
     for (const source of [answer, `${answer}\n\nafter`, answer.replace('</voice>', ''), 'x\n\n<voice>a\n\nb']) {
       for (const final of [false, true]) {

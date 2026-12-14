@@ -303,12 +303,17 @@ spoken line is.
 - **Said:** when a reply holds at least one **closed** line, Read aloud and Auto-read say **only those lines** (same sentence splitting,
   same one-minute cap) and none of the written work around them. A reply with no closed line is read exactly as before.
 - **One block, many paragraphs:** a spoken block may run over several paragraphs and hold markdown (lists, bold, links, inline code). The
-  chat shows it as ONE speaker line of plain words (markup gone, code blocks left out, a paragraph or list item with no stop gets one).
+  chat shows it as ONE speaker line of plain words (markup gone, code blocks left out of the words, a paragraph or list item with no stop gets
+  one). A block that holds a code block is also drawn as it was written, code included, so the code is never lost; only the spoken words
+  drop it. A literal `<voice>` inside a code span of the block stays in the words. While the opener is the last thing that has arrived,
+  nothing of it is drawn: not even the raw tag for the moment before the first word.
 - **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); a stray
   closing tag; an empty block (the tags are dropped). Nested opening tags fold into one line that ends at the first closing tag.
 - **Unclosed:** an opening tag that starts a line, with no closing tag, runs to the end of the message. While the message is arriving it is
   drawn as an open line (with "…") and never said; in a finished message it is the spoken answer (drawn and read aloud). A raw `<voice>`
-  tag is never drawn. An opening tag in the middle of a sentence with no closing tag is just text.
+  tag is never drawn. An opening tag in the middle of a sentence with no closing tag is just text. The live reader treats a row with anything
+  after it (a tool call, a later message) as finished, so its unclosed answer is said then; the last row stays silent while it arrives, and
+  the end-of-turn reading says it once, after the lines already said, never an empty reading.
 
 ## Auto-read replies: a finished turn, read aloud
 

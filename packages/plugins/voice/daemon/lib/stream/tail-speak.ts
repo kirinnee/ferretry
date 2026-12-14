@@ -49,9 +49,9 @@ interface Waiting {
 /** The lines the machine may hold at once; the voice's own queue is no longer than this. */
 const WAITING_MAX = 16;
 
-/** Closed `<voice>` lines of a text: the grammar is Conversation's. */
-const closedLines = (text: string): readonly string[] =>
-  splitVoice(text).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
+/** Closed `<voice>` lines of a text: the grammar is Conversation's. `final`: the text is finished, so an unclosed block is the spoken answer. */
+const closedLines = (text: string, final: boolean): readonly string[] =>
+  splitVoice(text, { final }).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
 
 /** Starts following the ferret. Returns the stop: after it nothing more is said and the feed is let go. */
 export function startTailSpeak(host: TailSpeakHost): () => void {
@@ -87,7 +87,7 @@ export function startTailSpeak(host: TailSpeakHost): () => void {
     prune();
     if (looked.reading === undefined || looked.reading === '') return;
     // The end of the turn: the tagged lines nobody said live. An untagged reply has none, and stays text.
-    for (const text of closedLines(looked.reading)) host.out.say(text);
+    for (const text of closedLines(looked.reading, true)) host.out.say(text);
   };
 
   const follow = async (): Promise<void> => {

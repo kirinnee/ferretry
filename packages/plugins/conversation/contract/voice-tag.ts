@@ -44,6 +44,11 @@ export interface VoiceLinePiece {
   readonly end: number;
   readonly contentStart: number;
   readonly open: boolean;
+  /**
+   * The block as it was WRITTEN (markdown, code included, nested opening tags dropped), present only when the block holds a code
+   * block: the chat draws it as prose so the code is never lost, while `text` stays the plain words that are said.
+   */
+  readonly written?: string;
 }
 
 export type VoicePiece = VoiceTextPiece | VoiceLinePiece;
@@ -184,6 +189,30 @@ const LIST_MARK = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/u;
 const LINK = /\[([^\]]{0,200})\]\([^)\s]{0,500}\)/gu;
 const MARKUP = /\*+|__|~~|`+/gu;
 const ENDS_A_SENTENCE = /[.!?…:;,]$/u;
+/** An inline code span (a run of backticks to its twin) or a nested opening tag: the span is kept, the tag is not. */
+const SPAN_OR_OPENER = /(`+)[^`]+?\1(?!`)|<voice>/gu;
+
+/** A nested opening tag is dropped (the block is one line), but never one inside a code span: that is the reader's own example of it. */
+const dropNestedOpeners = (line: string): string =>
+  line.includes(VOICE_OPEN_TAG)
+    ? line.replace(SPAN_OR_OPENER, found => (found === VOICE_OPEN_TAG ? ' ' : found))
+    : line;
+
+/** The range holding `at`, among ranges sorted and not overlapping (binary search: a message of many tags stays linear-ish). */
+const rangeAt = (ranges: readonly Range[], at: number): Range | undefined => {
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const range = ranges[middle];
+    if (range === undefined) return undefined;
+    if (at < range.start) high = middle - 1;
+    else if (at >= range.end) low = middle + 1;
+    else return range;
+  }
+  return undefined;
+};
+
 const PARTIAL_CLOSER = /<\/(?:v(?:o(?:i(?:c(?:e)?)?)?)?)?$/u;
 
 /**
@@ -199,11 +228,8 @@ const wordsOf = (content: string, open: boolean): string => {
     if (current !== '') chunks.push(current);
     current = '';
   };
-  for (const raw of (open ? content.replace(PARTIAL_CLOSER, '') : content)
-    .split(VOICE_OPEN_TAG)
-    .join(' ')
-    .split('\n')) {
-    let line = raw.trim().replace(LEADING_MARK, '');
+  for (const raw of (open ? content.replace(PARTIAL_CLOSER, '') : content).split('\n')) {
+    let line = dropNestedOpeners(raw).trim().replace(LEADING_MARK, '');
     if (line === '') {
       flush();
       continue;
@@ -221,8 +247,9 @@ const wordsOf = (content: string, open: boolean): string => {
     .join(' ');
 };
 
-const textPiece = (source: string, start: number, end: number): VoiceTextPiece[] =>
-  end > start ? [{ kind: 'text', text: source.slice(start, end), start, end }] : [];
+/** A text piece of `source[start, end)`; `shift` is where `source` itself begins in the message (a piece cut out of a block). */
+const textPiece = (source: string, start: number, end: number, shift = 0): VoiceTextPiece[] =>
+  end > start ? [{ kind: 'text', text: source.slice(start, end), start: start + shift, end: end + shift }] : [];
 
 /** `final`: the message is finished, so a block left open at its end is the spoken answer, not a line still arriving. */
 export interface SplitOptions {
@@ -247,8 +274,14 @@ export function splitVoice(source: string, options: SplitOptions = {}): readonly
     };
     // The words of [from, to): code blocks inside it are cut out (a spoken block never says code). Blocks are walked forward only.
     let block = 0;
-    const wordsBetween = (from: number, to: number, open: boolean): string => {
+    const readBlock = (
+      from: number,
+      to: number,
+      open: boolean,
+    ): { readonly words: string; readonly written?: string } => {
       while (block < blocks.length && (blocks[block]?.end ?? 0) <= from) block += 1;
+      const first = blocks[block];
+      const hasCode = first !== undefined && first.start < to;
       let kept = '';
       let position = from;
       for (let index = block; index < blocks.length && (blocks[index]?.start ?? to) < to; index += 1) {
@@ -257,7 +290,24 @@ export function splitVoice(source: string, options: SplitOptions = {}): readonly
         kept += `${message.slice(position, Math.max(position, range.start))}\n\n`;
         position = Math.max(position, range.end);
       }
-      return wordsOf(kept + message.slice(Math.min(position, to), to), open);
+      const words = wordsOf(kept + message.slice(Math.min(position, to), to), open);
+      return hasCode ? { words, written: writtenBetween(from, to, open) } : { words };
+    };
+    // The block as written: its source, a nested opening tag dropped wherever it is not code, a closing tag still being typed cut.
+    const writtenBetween = (from: number, to: number, open: boolean): string => {
+      const source = open ? message.slice(from, to).replace(PARTIAL_CLOSER, '') : message.slice(from, to);
+      let written = '';
+      let copiedTo = 0;
+      for (
+        let found = source.indexOf(VOICE_OPEN_TAG);
+        found !== -1;
+        found = source.indexOf(VOICE_OPEN_TAG, found + 1)
+      ) {
+        if (found < copiedTo || rangeAt(code, from + found) !== undefined) continue;
+        written += source.slice(copiedTo, found);
+        copiedTo = found + VOICE_OPEN_TAG.length;
+      }
+      return (written + source.slice(copiedTo)).trim();
     };
     // Where the message last has a blank line, and where its code last ends: whether the tail of a message is one paragraph of
     // prose is then a comparison, so a message of a hundred thousand open tags does not rescan its tail for each.
@@ -295,18 +345,36 @@ export function splitVoice(source: string, options: SplitOptions = {}): readonly
           continue;
         }
         pieces.push(...textPiece(message, copied, open));
-        const words = wordsBetween(contentStart, message.length, true);
+        const { words, written } = readBlock(contentStart, message.length, true);
+        const done = options.final === true;
         if (words !== '') {
-          const done = options.final === true;
-          pieces.push({ kind: 'voice', text: words, start: open, end: message.length, contentStart, open: !done });
-        }
+          pieces.push({
+            kind: 'voice',
+            text: words,
+            start: open,
+            end: message.length,
+            contentStart,
+            open: !done,
+            ...(written === undefined ? {} : { written }),
+          });
+        } else if (written !== undefined) pieces.push(...textPiece(written, 0, written.length, contentStart));
         copied = message.length;
         break;
       }
       pieces.push(...textPiece(message, copied, open));
-      const words = wordsBetween(contentStart, close, false);
+      const { words, written } = readBlock(contentStart, close, false);
       const end = close + VOICE_CLOSE_TAG.length;
-      if (words !== '') pieces.push({ kind: 'voice', text: words, start: open, end, contentStart, open: false });
+      if (words !== '') {
+        pieces.push({
+          kind: 'voice',
+          text: words,
+          start: open,
+          end,
+          contentStart,
+          open: false,
+          ...(written === undefined ? {} : { written }),
+        });
+      } else if (written !== undefined) pieces.push(...textPiece(written, 0, written.length, contentStart));
       copied = end;
       at = end;
     }

@@ -26,11 +26,12 @@
  */
 
 /**
- * The closed `<voice>` lines of one row's text, in order (an open line, still being written, is not one). The grammar is
+ * The closed `<voice>` lines of one row's text, in order (an open line, still being written, is not one). `final`: the row is
+ * finished (anything came after it, or the turn ended), so a block it left unclosed is the spoken answer and counts as a line. The grammar is
  * Conversation's `splitVoice`; this contract is handed it rather than importing it (a plugin contract does not import another's),
  * and the app's `live-reader.ts` binds it.
  */
-export type ClosedLines = (text: string) => readonly string[];
+export type ClosedLines = (text: string, final: boolean) => readonly string[];
 /** What a spoken line is for: the `first` of a turn is never outdated; any other line is outdated only once it is known to be progress. */
 export type LineKind = 'first' | 'line';
 
@@ -150,7 +151,8 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       const firstWork = held.findIndex((row, index) => index > lastPerson && isWork(row));
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
-        const lines = closedLines(row.text);
+        // A row with anything after it is finished: an unclosed block in it is spoken now, not left silent until the turn ends.
+        const lines = closedLines(row.text, index < held.length - 1);
         const from = consumed.get(row.id) ?? 0;
         consumed.set(row.id, Math.max(from, lines.length));
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
@@ -195,7 +197,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
     unsaid(pick, again) {
       if (cutTurn) return '';
       const lines = (pick.rows ?? []).flatMap(row =>
-        closedLines(row.text).map((text, index) => ({ id: lineId(row.id, index), text })),
+        closedLines(row.text, true).map((text, index) => ({ id: lineId(row.id, index), text })),
       );
       if (lines.length === 0) return pick.markdown;
       const owed = lines.filter(line => !said.has(line.id));
