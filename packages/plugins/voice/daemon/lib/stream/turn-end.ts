@@ -1,4 +1,4 @@
-import { TURN_MAX_MS } from '../../../contract/index.ts';
+import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, utf8Bytes } from '../../../contract/index.ts';
 import { SECOND } from './samples.ts';
 
 /** A turn, or a chain of held turns, this long is sent whatever its last word is. */
@@ -47,13 +47,19 @@ export function joinHeld(held: string, next: string): string {
 }
 
 /**
- * The words waiting for the person to carry on (chat only). `speechEndMs` is on the STREAM clock, not the sample clock: samples
- * are dropped and shifted by every scan, and the hold is a wall-clock wait that must not move with them. `heard` is the length of
- * the speech in the chain so far (samples), so a chain never outgrows `TURN_MAX_MS`.
+ * The words that have not gone yet (chat only), from the moment the person stops on an unfinished sentence until a send takes
+ * them: ONE transcript, so a close can never lose it and a proof failure can never keep it twice.
+ *  - WAITING: unfinished words, waiting for the person to carry on. `speechEndMs` is on the STREAM clock, not the sample clock:
+ *    samples are dropped and shifted by every scan, and the hold is a wall-clock wait that must not move with them. `heard` is
+ *    the length of the speech in the chain so far (samples), so a chain never outgrows `TURN_MAX_MS`.
+ *  - PROVING: the words are final and wait for the phone's fresh nonce. They stay here until the proof succeeds (delivery takes
+ *    over) so that a close, End or a failed proof still finds them: {@link take} is what keeps them, once.
  */
 export class HeldWords {
   private held: { text: string; turn: number; speechEndMs: number; heard: number } | undefined;
+  private proving: { text: string; turn: number } | undefined;
 
+  /** Whether unfinished words are waiting for the person to carry on. */
   get active(): boolean {
     return this.held !== undefined;
   }
@@ -66,6 +72,8 @@ export class HeldWords {
   /** Whether these words (the held ones joined with a new take of `heard` more samples) are to be held again. */
   holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
     const total = (this.held?.heard ?? 0) + heard;
+    // A chain too long to be kept if the stream closed is sent instead of held further: it must never be only half-kept.
+    if (utf8Bytes(words) > KEPT_WORDS_MAX_BYTES) return false;
     return !ending.muted && !ending.capped && total < TURN_MAX_SAMPLES && looksUnfinished(words);
   }
 
@@ -73,15 +81,32 @@ export class HeldWords {
     this.held = { text, turn, speechEndMs, heard: (this.held?.heard ?? 0) + heard };
   }
 
+  /** The waiting words, still held. */
+  waiting(): { readonly text: string; readonly turn: number } | undefined {
+    return this.held;
+  }
+
+  /** The words go to the proof: they are no longer waiting for speech, but they are still not sent (see {@link take}). */
+  prove(text: string, turn: number): void {
+    this.held = undefined;
+    this.proving = { text, turn };
+  }
+
+  /** When the waiting words have waited their `holdMs` since the speech ended (stream clock); `undefined` when none wait. */
+  deadline(holdMs: number): number | undefined {
+    return this.held === undefined ? undefined : this.held.speechEndMs + holdMs;
+  }
+
   /** Whether the held words have waited their `holdMs` since the speech ended, or the person muted: they go as they are. */
   due(nowMs: number, holdMs: number, muted: boolean): boolean {
     return this.held !== undefined && (muted || nowMs - this.held.speechEndMs >= holdMs);
   }
 
-  /** The held words, and nothing is held any more. */
+  /** The one transcript that has not gone (waiting or proving), and nothing is held any more: whoever takes it keeps or sends it. */
   take(): { readonly text: string; readonly turn: number } | undefined {
-    const held = this.held;
+    const words = this.proving ?? this.held;
     this.held = undefined;
-    return held;
+    this.proving = undefined;
+    return words;
   }
 }

@@ -2140,3 +2140,157 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())?.words).toBe('our budget for dinner is');
   });
 });
+
+describe('the voice stream: speech back before the hold ends is joined, and held words are never lost during the proof', () => {
+  const budget = ['our budget for dinner is', 'thirty dollars'] as const;
+  /** The nth take the engine opens says the nth text; `gate` (when given) holds the FIRST take's final decode until released. */
+  const takes = (texts: readonly string[], gate?: { wait: Promise<void> }) => {
+    let opened = 0;
+    return {
+      openTurn: async () => {
+        const nth = opened;
+        opened += 1;
+        const text = texts[Math.min(nth, texts.length - 1)] ?? '';
+        return {
+          push: async () => undefined,
+          finish: async () => {
+            if (nth === 0 && gate !== undefined) await gate.wait;
+            return said(text);
+          },
+          cancel: () => undefined,
+        };
+      },
+    };
+  };
+  const gateOf = () => {
+    let open: () => void = () => undefined;
+    const wait = new Promise<void>(resolve => (open = resolve));
+    return { wait, open };
+  };
+  const firstHalf = async (r: Rig, pause: number): Promise<void> => {
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    await r.talk(pause);
+  };
+  const KEPT = 'our budget for dinner is';
+  const JOINED = 'our budget for dinner is thirty dollars';
+  const keptWords = (r: Rig): string | undefined => r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())?.words;
+
+  test('RED→GREEN: speech that resumes just under the deadline (2.8 s) joins the held words: ONE send', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 2_800);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: a slow decode with speech already back at 1.5 s is ONE send, joined', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700); // the pause is heard: the first decode starts and is held
+    await r.talk(800);
+    await r.talk(1_000, { loud: true }); // speech back 1.5 s after the first half ended, while the decode is still out
+    await r.talk(1_000); // now past the 3 s deadline
+    gate.open();
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: speech that resumed during a slow decode and then Mute is ONE send, joined', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700);
+    await r.talk(400, { loud: true });
+    await r.talk(40, { control: 'muted' });
+    gate.open();
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('speech that begins well after the deadline is its own message', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 3_800);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith(KEPT);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toEndWith('thirty dollars');
+  });
+
+  describe('a close during the phone proof keeps the one transcript, once', () => {
+    /** The hold runs out with a phone that no longer answers: the words are waiting for their proof. */
+    const timedOut = async (): Promise<Rig> => {
+      const r = await rig({ engine: takes(budget) });
+      r.start(chat);
+      await firstHalf(r, 1_000);
+      await r.talk(2_400, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBeUndefined();
+      return r;
+    };
+    /** The rest of the sentence arrives and the pause ends the turn with a phone that no longer answers. */
+    const joined = async (): Promise<Rig> => {
+      const r = await rig({ engine: takes(budget) });
+      r.start(chat);
+      await firstHalf(r, 1_000);
+      await r.talk(1_000, { loud: true });
+      await r.talk(1_000, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBeUndefined();
+      return r;
+    };
+
+    test('timed-out words: an abrupt close keeps them', async () => {
+      const r = await timedOut();
+      r.stream.close({ code: 1006, reason: '' });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(KEPT);
+    });
+
+    test('timed-out words: End keeps them', async () => {
+      const r = await timedOut();
+      await r.talk(40, { control: 'end', dead: true });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(KEPT);
+    });
+
+    test('joined words: an abrupt close keeps them', async () => {
+      const r = await joined();
+      r.stream.close({ code: 1006, reason: '' });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(JOINED);
+    });
+
+    test('joined words: End keeps them', async () => {
+      const r = await joined();
+      await r.talk(40, { control: 'end', dead: true });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(JOINED);
+    });
+
+    test('a proof that fails keeps the words once, and a proof that succeeds keeps nothing', async () => {
+      const r = await timedOut();
+      await r.talk(7_000, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'cancelled', code: 'phone_silent' });
+      expect(keptWords(r)).toBe(KEPT);
+      const sent = await rig({ engine: takes(budget) });
+      sent.start(chat);
+      await firstHalf(sent, 3_800);
+      expect(sent.sent).toHaveLength(1);
+      expect(keptWords(sent)).toBeUndefined();
+    });
+  });
+});

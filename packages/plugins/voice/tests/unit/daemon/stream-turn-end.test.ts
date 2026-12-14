@@ -71,3 +71,26 @@ describe('HeldWords: when unfinished words are held, and when they must go', () 
     expect(held.due(99_000, 3_000, true)).toBe(false);
   });
 });
+
+describe('HeldWords: ONE unsent transcript, from the hold through the proof', () => {
+  test('words in the proof are still taken (once) by a close, and are no longer waiting', () => {
+    const held = new HeldWords();
+    held.hold('so', 4, 10_000, 100);
+    expect(held.waiting()).toMatchObject({ text: 'so', turn: 4 });
+    held.prove('so thirty dollars', 4);
+    expect(held.active).toBe(false);
+    expect(held.waiting()).toBeUndefined();
+    expect(held.take()).toEqual({ text: 'so thirty dollars', turn: 4 });
+    expect(held.take()).toBeUndefined();
+  });
+  test('the deadline is the speech end plus the hold, and none when nothing waits', () => {
+    const held = new HeldWords();
+    expect(held.deadline(3_000)).toBeUndefined();
+    held.hold('so', 1, 10_000, 100);
+    expect(held.deadline(3_000)).toBe(13_000);
+  });
+  test('words too long to be kept are sent, not held further', () => {
+    const held = new HeldWords();
+    expect(held.holds(`${'word '.repeat(1_000)}and`, 1_000, { muted: false, capped: false })).toBe(false);
+  });
+});

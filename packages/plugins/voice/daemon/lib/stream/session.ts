@@ -97,6 +97,8 @@ const BACKLOG_KEEP = 5 * SECOND;
 const FINAL_BASE_MS = 5_000;
 const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
+/** How far past the held words' deadline a voice may begin and still be their continuation (the speech scan sees a voice late). */
+const HOLD_SLACK_MS = 500;
 /** The most audio ever held: a whole turn plus the backlog; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BACKLOG_KEEP;
 
@@ -374,9 +376,13 @@ export class VoiceStream implements SocketHandler {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
-        if (this.held.due(this.parts.clock.nowMs(), (this.holdSamples / SECOND) * 1000, this.uplink.muted))
-          await this.sendHeld();
-        else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
+        const holdMs = (this.holdSamples / SECOND) * 1000;
+        if (this.held.due(this.parts.clock.nowMs(), holdMs, this.uplink.muted)) {
+          // Speech that came back before the hold ran out (or before the mute) is the rest of the sentence, even when this pass
+          // is only reaching it now (a slow decode, a busy engine): the audio already here is looked at before the hold is sent.
+          if (this.samples.length > this.seenLength) await this.scanIdle(this.held.deadline(holdMs));
+          if (this.phase === 'idle') await this.sendHeld();
+        } else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
         else await this.scanIdle();
         // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
         if (this.phase === 'idle' && mutedBefore && isDictation(this.start) && this.last === undefined)
@@ -390,25 +396,33 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
-  private async scanIdle(): Promise<void> {
+  private async scanIdle(deadlineMs?: number): Promise<void> {
     const mark = this.uplink.unitsIn;
-    await this.listen();
-    if (this.phase === 'idle') this.unitsScanned = mark;
+    const late = await this.listen(deadlineMs);
+    // Speech left for the next pass (it began after the held words' time was up) has not been "scanned" yet.
+    if (this.phase === 'idle' && !late) this.unitsScanned = mark;
   }
 
-  /** No turn is open: look at what has arrived for a voice. */
-  private async listen(): Promise<void> {
+  /**
+   * No turn is open: look at what has arrived for a voice. `deadlineMs` (stream clock) is when the held words' wait ends: a
+   * voice that began AFTER it (past the detection window) is not the rest of that sentence, so no turn is opened for it (`true`):
+   * the held words go first and the next pass opens it.
+   */
+  private async listen(deadlineMs?: number): Promise<boolean> {
     const length = this.samples.length;
     if (length > BACKLOG_KEEP) this.samples.dropBefore(length - BACKLOG_KEEP);
     const at = this.samples.length;
-    if (at < SECOND / 4) return;
+    if (at < SECOND / 4) return false;
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
     const first = spans[0];
     // Only the scanned prefix `[0, at)` may be trimmed; what arrived during the pass is unseen, and seenLength moves down with the cut.
     const cut = first === undefined ? Math.min(at, Math.max(0, this.samples.length - IDLE_KEEP)) : 0;
     if (cut > 0) this.samples.dropBefore(cut);
     this.seenLength = at - cut;
-    if (first === undefined) return;
+    if (first === undefined) return false;
+    // Where the onset fell on the stream clock: the end of what has arrived is "now", and the onset lies this far behind it.
+    const onsetMs = this.parts.clock.nowMs() - ((at - first.start) / SECOND) * 1000;
+    if (deadlineMs !== undefined && onsetMs > deadlineMs + HOLD_SLACK_MS) return true;
     this.turn += 1;
     // Whether the reply was being heard when the person STARTED speaking: placed by WHEN THE PHONE CAPTURED that sound
     // (`capture.ts`), never by when it arrived or when this scan got to it: a stalled or always-slow uplink cannot move a "yes"
@@ -423,6 +437,7 @@ export class VoiceStream implements SocketHandler {
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
+    return false;
   }
 
   /** A turn is open: find the end of the voice, and give the turn's stream the audio as it comes, so its words show while the person speaks. */
@@ -506,12 +521,11 @@ export class VoiceStream implements SocketHandler {
       this.phase = 'idle';
       return;
     }
-    this.held.take();
     return this.sendWords(words, turn);
   }
 
   private async sendHeld(): Promise<void> {
-    const held = this.held.take();
+    const held = this.held.waiting();
     if (held === undefined) return;
     this.phase = 'working';
     await this.sendWords(held.text, held.turn);
@@ -524,11 +538,14 @@ export class VoiceStream implements SocketHandler {
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
+    // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
+    this.held.prove(text, turn);
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
     if (this.ended) return;
+    const unsent = this.held.take();
     if (!proved) {
       this.parts.log.info('voice.stream.cancelled', { stream: this.parts.streamId, turn, code: 'phone_silent' });
-      this.deliverer.keep(text, turn);
+      if (unsent !== undefined) this.deliverer.keep(unsent.text, unsent.turn);
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
     await this.deliverer.deliver(text, turn);
