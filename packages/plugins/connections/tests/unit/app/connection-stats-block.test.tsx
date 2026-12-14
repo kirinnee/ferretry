@@ -139,6 +139,7 @@ test('the slow-connection panel shows it for the whole device, under the reason'
   const Indicator = linkIndicatorView(() => ({ mode: store, stats: log }));
   view = await mount(<Indicator />);
   await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-button]')?.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-link-indicator-info]')?.click());
   const panel = document.querySelector('[data-link-indicator-panel]');
   expect(panel?.querySelector('[data-link-indicator-why]')).not.toBeNull();
   expect(panel?.querySelector('[data-connection-stats]')).not.toBeNull();

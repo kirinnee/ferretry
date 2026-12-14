@@ -3,8 +3,8 @@
  * side bar's top row) while the link mode is `saver`. It is a status, not an error, and not a full-width banner: the
  * connection works, it is only slow (owner: "the slow thing should be an indicator, not the full thing").
  *
- * A tap opens one small panel: what the mode does and WHY it is on — only what was measured. A second tap, Escape or a tap
- * outside closes it. "Hide for this visit" removes the icon until the page is reloaded; within the visit it comes back once
+ * A tap opens one small panel that is ONE LINE ("Slow connection: saving data.") and an (i); the (i) opens the detail: what the
+ * mode does and WHY it is on — only what was measured. A second tap, Escape or a tap outside closes it. "Hide for this visit" removes the icon until the page is reloaded; within the visit it comes back once
  * the link was fine and then slow again, or when a NEW outage lands while it is hidden, because either is a new thing to say. The mode is always automatic, so there is no
  * switch to offer.
  *
@@ -12,7 +12,7 @@
  * hidden for this visit — lives in this module, not in one copy's state.
  */
 
-import { Snail } from 'lucide-react';
+import { Info, Snail } from 'lucide-react';
 import { createElement, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { LinkModePort } from '../../../contract/index.ts';
@@ -20,8 +20,12 @@ import type { ConnectionStatsLog } from '../../lib/connection-stats.ts';
 import { ConnectionStatsBlock } from '../carrier/connection-stats-block.tsx';
 import { DROPS_WINDOW_MS, type LinkReason } from './detector.ts';
 
-/** What the mode does, the first line of the panel. */
-export const LINK_INDICATOR_TEXT = 'Slow connection: saving data. Text first, voice on this phone.';
+/** The panel's one line: the state, in four words. */
+export const LINK_INDICATOR_TEXT = 'Slow connection: saving data.';
+/** What the mode really does, behind the (i): pictures and files wait for a tap, the voice stays on the machine (smaller pieces), the page does not wait on an update check. */
+export const LINK_INDICATOR_DETAIL =
+  'Pictures and files wait for a tap. Voice stays on the machine, in smaller pieces. Pages open without waiting for an update check.';
+const LINK_INDICATOR_INFO = 'Why and what it does';
 /** The icon's name for a screen reader (it has no visible words). */
 export const LINK_INDICATOR_LABEL = 'Slow connection: saving data. Show why';
 const LINK_INDICATOR_HIDE = 'Hide for this visit';
@@ -96,18 +100,22 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
   const hidden = hiddenWhen !== undefined && outages <= hiddenWhen;
   const saver = mode === 'saver';
   const [open, setOpen] = useState<{ top: number; left: number; width: number } | undefined>(undefined);
+  const [detail, setDetail] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const detailId = useId();
   // The link is fine again: what was hidden is over, so the next slow spell is told afresh.
   useEffect(() => {
     if (!saver) {
       setHidden(undefined);
       setOpen(undefined);
+      setDetail(false);
     }
   }, [saver]);
   const close = useCallback((refocus: boolean) => {
     setOpen(undefined);
+    setDetail(false);
     if (refocus) button.current?.focus();
   }, []);
   // Escape closes (focus back on the icon); a tap outside the icon and the panel closes too.
@@ -163,28 +171,55 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
               'data-link-indicator-panel': '',
               style: { position: 'fixed', top: open.top, left: open.left, width: open.width, zIndex: 60 },
               className:
-                'flex flex-col gap-1 rounded-control border border-border bg-surface px-3 py-2 text-meta text-fg shadow-lg',
+                'flex flex-col gap-1 rounded-control border border-border bg-surface py-0 pl-3 pr-1 text-meta text-fg shadow-lg',
             },
-            createElement('p', { className: 'm-0' }, LINK_INDICATOR_TEXT),
             createElement(
-              'p',
-              { className: 'm-0 text-muted', 'data-link-indicator-why': '' },
-              linkIndicatorWhy(held.mode.reason()),
-            ),
-            held.stats === undefined ? null : createElement(ConnectionStatsBlock, { source: held.stats }),
-            createElement(
-              'button',
-              {
-                type: 'button',
-                'data-link-indicator-hide': '',
-                onClick: () => {
-                  setOpen(undefined);
-                  setHidden(held.mode.outages?.() ?? 0);
+              'div',
+              { className: 'flex items-center justify-between gap-2', 'data-link-indicator-line': '' },
+              createElement('p', { className: 'm-0 min-w-0 truncate' }, LINK_INDICATOR_TEXT),
+              createElement(
+                'button',
+                {
+                  type: 'button',
+                  'aria-label': LINK_INDICATOR_INFO,
+                  'aria-expanded': detail,
+                  'aria-controls': detailId,
+                  'data-link-indicator-info': '',
+                  onClick: () => setDetail(shown => !shown),
+                  className:
+                    'inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control bg-transparent text-accent hover:bg-surface',
                 },
-                className: 'inline-flex min-h-[44px] items-center self-start bg-transparent text-accent underline',
-              },
-              LINK_INDICATOR_HIDE,
+                createElement(Info, { size: 16, 'aria-hidden': true }),
+              ),
             ),
+            detail
+              ? createElement(
+                  'div',
+                  { id: detailId, className: 'flex flex-col gap-1', 'data-link-indicator-detail': '' },
+                  createElement('p', { className: 'm-0' }, LINK_INDICATOR_DETAIL),
+                  createElement(
+                    'p',
+                    { className: 'm-0 text-muted', 'data-link-indicator-why': '' },
+                    linkIndicatorWhy(held.mode.reason()),
+                  ),
+                  held.stats === undefined ? null : createElement(ConnectionStatsBlock, { source: held.stats }),
+                  createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-link-indicator-hide': '',
+                      onClick: () => {
+                        setOpen(undefined);
+                        setDetail(false);
+                        setHidden(held.mode.outages?.() ?? 0);
+                      },
+                      className:
+                        'inline-flex min-h-[44px] items-center self-start bg-transparent text-accent underline',
+                    },
+                    LINK_INDICATOR_HIDE,
+                  ),
+                )
+              : null,
           ),
           document.body,
         ),
