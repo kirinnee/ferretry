@@ -2567,7 +2567,7 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
 **What it does NOT protect against:**
 
 - **Use.** Any ferret in a linked project can do whatever the `repo` scope allows through the commands that pass both
-  lists, as the person: read every private repository, and comment, merge, close or re-run in the project's repos. That is the feature. A
+  lists, as the person: read every private repository, and comment, close or re-run in the project's repos, and merge only with consent (below). A
   prompt-injected ferret can use it the same way.
 - **A child can still see its own environment.** The `gh` child holds the token, and so does anything `gh` starts. The
   known ways are closed (no extensions, aliases, editor, browser or pager; no `git` in the agent's folder; the daemon's
@@ -2598,6 +2598,38 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
 `issue delete|lock|pin|transfer|develop`: they pass the policy above and are then refused by the seam with its
 sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
+
+### A ferret merges only with consent (owner, Q4: `git-accounts`, `pulls`)
+
+`gh pr merge`, `gh api -X PUT …/pulls/N/merge` and `gh api -X POST …/merges` are **a ferret's merge**, and the daemon asks for
+consent before any of them runs. It is checked in one place (`GhRunner`, in front of the seam), on the pull request as GitHub
+has it right now, in this order, and the first answer wins:
+
+1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read.
+2. **`always`** in the project's settings allows. It is a **loosening**, so a write that moves a project into it is held for
+   the owner's confirm (`docs/config-files.md`); `ask` and `never` take effect at once.
+3. **A standing line in `CLAUDE.md` or `AGENTS.md` on the repository's DEFAULT BRANCH, as GitHub has it** (read through the
+   account seam, pinned to the branch head's commit, cached by ETag and for a minute). A file in a ferret's folder or branch is
+   never read, because a ferret can edit it: the line is shown on the project page with its file, line and commit, so a line a
+   ferret wrote is seen. The reader fails closed: only a plain grant counts (`you may merge`, `ferrets may merge`,
+   `may merge pull requests`, …); a line with a condition it cannot check (`only`, `if`, `after`, `ask first`) does not; one
+   line that says no (`never merge`, `may not merge`) anywhere in either file vetoes the grant; text in a code fence or an HTML
+   comment is an example, not a rule; GitHub unreachable is "no leave", never a yes.
+4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
+   pull request and its head commit. The merge is pinned with `--match-head-commit`, so GitHub merges what was shown; a yes is
+   good for 30 minutes, covers one merge, and a new head asks again. The ferret's call waits a few seconds for the answer and
+   otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
+   counts. `--auto` (it would merge a later commit) and the API route (nothing to pin) need standing consent.
+
+`--admin` is never a ferret's. Every ferret merge is audited with the source of its consent (`settings`, `claude-md` with the
+file and commit, or `owner-yes` with the ask). **A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
+(person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
+to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
+says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").
+
+**GAPS.** A repository that merges through a **merge queue** is not joined from Ferretry: the page says "use GitHub". Consent in
+`CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line. A project with
+several repositories gets one answer per repository from `CLAUDE.md`, and one setting for all.
 
 ## The `gh` on every ferret's `PATH` (B10: `git-accounts`)
 

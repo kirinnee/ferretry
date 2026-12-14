@@ -1,5 +1,6 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
@@ -10,6 +11,7 @@ import {
   GIT_ACCOUNT_GH_GUARD,
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
+  GIT_ACCOUNT_MERGE_GUARD,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GIT_ACCOUNTS_WORDS,
@@ -52,7 +54,8 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort },
+  // Asks (optional): the owner's yes to one ferret merge. Without it only standing consent lets a ferret merge.
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
@@ -135,6 +138,15 @@ export default definePlugin({
         noStore: true,
         audit: GIT_ACCOUNT_AUDIT_SKIP.proposalRead,
         guard: GIT_ACCOUNT_GUARD,
+      }),
+      // Whether ferrets may merge a project's pull requests, and where that was written (owner, Q4). A read; raises nothing.
+      route('GET /v1/git-accounts/merge-consent/:project', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+        guard: GIT_ACCOUNT_MERGE_GUARD,
       }),
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',

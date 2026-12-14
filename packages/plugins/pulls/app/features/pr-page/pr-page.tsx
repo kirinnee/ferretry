@@ -10,6 +10,7 @@ import { Conversation } from './conversation.tsx';
 import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
 import { PullHeader } from './header.tsx';
+import { MergeBar } from '../merge/merge-bar.tsx';
 
 type TabId = 'conversation' | 'files' | 'ci';
 
@@ -83,6 +84,7 @@ function Body({
   return (
     <ComposeDock address={address} client={client} headSha={pull.headSha} onChanged={refresh} pullUrl={pull.url}>
       <PullHeader pull={pull} />
+      <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
       <UnderlineTabs
         current={tab}
         label="Pull request"

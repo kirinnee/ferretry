@@ -1,5 +1,6 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
+import type { GitPullMerge } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -60,6 +61,12 @@ export interface GitAccountsApi {
   list(): Promise<readonly GitAccount[]>;
   /** The provider's API on an account's behalf, over a fixed set of paths. */
   api(account: GitAccountId, call: GitApiCall): Promise<GitApiAnswer>;
+  /**
+   * Merges ONE pull request as the account: `PUT /repos/{owner}/{name}/pulls/{number}/merge` and no other PUT (`api()`
+   * has none, on purpose). The caller has already decided the merge may happen: consent is the caller's to check, and
+   * the person's merge route is the only caller outside Git accounts' own `gh`. `sha` pins the head that was shown.
+   */
+  mergePull(account: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer>;
   /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.

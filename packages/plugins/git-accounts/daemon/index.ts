@@ -25,6 +25,8 @@ import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
+import { MergeConsent } from './features/merge-consent/resolver.ts';
+import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { ownerMapRoutes } from './features/owner-map/routes.ts';
 import { OwnerProposals } from './features/owner-map/proposals.ts';
 import { sshKeyRoutes } from './features/ssh-keys/routes.ts';
@@ -37,6 +39,10 @@ import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
+import type { ProjectId } from '@ferretry/plugin-projects/contract';
+
+/** How long one `gh pr merge` waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
+const MERGE_WAIT_MS = 20_000;
 
 /**
  * Git accounts (daemon half): connects GitHub accounts by device flow and holds each token in its own sealed document.
@@ -53,7 +59,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel }) => {
-      const { projects, ferrets } = uses;
+      const { projects, ferrets, asks } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -161,8 +167,18 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => keyService.exclusive(id, work),
       );
       keys.gpg = gpgService;
+      // Whether a ferret may merge (owner, Q4): the project's setting, a CLAUDE.md line on the default branch, or the owner's yes.
+      const consent = new MergeConsent({
+        setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
+        api: (account, call) => service.api(account, call),
+        asks: () => asks.current(),
+        nowMs: () => kernel.clock.nowMs(),
+        waitMs: MERGE_WAIT_MS,
+        sleep: ms => new Promise<void>(done => kernel.clock.after(milliseconds(ms), done)),
+      });
       const gh = new GhRunner({
         accounts: service,
+        consent,
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
@@ -208,6 +224,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...sshKeyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
+          ...mergeConsentRoutes({
+            consent,
+            find: async id => await projects.current()?.find(id as ProjectId),
+            accountExists: async id => (await service.list()).some(account => account.id === id),
+          }),
           ...ownerMapRoutes(ownerProposals, async draft => await needs.gate.audit(draft)),
         },
         hooks: {
@@ -244,6 +265,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             list: () => service.list(),
             api: (account, call) => service.api(account, call),
             run: (account, spec) => service.run(account, spec),
+            mergePull: (account, merge) => service.mergePull(account, merge),
             recordKeys: (account, keys) => service.recordKeys(account, keys),
             agentSocket: account => keyService.agentSocket(account),
             knownHostsFile: () => agents.knownHostsFile(),

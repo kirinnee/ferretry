@@ -216,6 +216,7 @@ describe('git-accounts manifest', () => {
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:provider/device/:flowId',
+      'GET /v1/git-accounts/merge-consent/:project',
       'GET /v1/git-accounts/owner-map/proposals/:id',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/:provider/device',
@@ -243,6 +244,11 @@ describe('git-accounts manifest', () => {
     expect([
       byKey.get('GET /v1/git-accounts/owner-map/proposals/:id')?.capability?.axis,
       byKey.get('GET /v1/git-accounts/owner-map/proposals/:id')?.caller,
+    ]).toEqual(['use', 'person']);
+    // The merge consent a project page shows (owner, Q4): a read, a person's, and the same `use` axis as the account list.
+    expect([
+      byKey.get('GET /v1/git-accounts/merge-consent/:project')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/merge-consent/:project')?.caller,
     ]).toEqual(['use', 'person']);
   });
   test('the CLI verbs are `fy git account add|ls|rm`, and Ferretry’s `fy gh` with its pane check (B10)', () => {

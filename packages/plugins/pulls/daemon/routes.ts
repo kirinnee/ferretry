@@ -8,6 +8,7 @@ import { detailRoutes } from './features/detail/index.ts';
 import type { watchFeature } from './features/watch/index.ts';
 import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
+import { mergeRoutes } from './features/merge/index.ts';
 import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
@@ -16,7 +17,7 @@ export interface PullsServices {
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'mergePull'>;
   readonly nowMs: () => number;
   /** E7: what a post needs besides the client (Gate's audit door). */
   readonly post: Pick<PostServices, 'record' | 'log'>;
@@ -41,4 +42,5 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
     projects: services.projects,
     accounts: services.accounts,
   }), // E7
+  ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
 });

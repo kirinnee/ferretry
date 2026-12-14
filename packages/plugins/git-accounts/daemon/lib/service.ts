@@ -9,6 +9,8 @@ import {
   type GitAccountKeys,
   type GitAccountRemoved,
   GitProviderSchema,
+  type GitPullMerge,
+  MergeMethodSchema,
   type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
@@ -78,6 +80,33 @@ export class GitAccountsService {
       bearer: token,
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
+    });
+    return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** The one PUT there is: a pull request's merge. Owner, name and sha are checked here, so no other path can be built. */
+  async mergePull(id: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const named = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !named.test(merge.owner) ||
+      !named.test(merge.name) ||
+      merge.owner === '.' ||
+      merge.owner === '..' ||
+      merge.name === '.' ||
+      merge.name === '..' ||
+      !Number.isSafeInteger(merge.number) ||
+      merge.number < 1 ||
+      !/^[0-9a-f]{7,64}$/u.test(merge.sha) ||
+      !MergeMethodSchema.safeParse(merge.method).success
+    )
+      throw new ApiError(403, 'that is not a merge Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'PUT',
+      url: `${forge.apiBase}/repos/${merge.owner}/${merge.name}/pulls/${merge.number}/merge`,
+      bearer: token,
+      json: { merge_method: merge.method, sha: merge.sha },
     });
     return { status: response.status, body: response.body, headers: response.headers };
   }

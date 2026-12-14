@@ -6,7 +6,7 @@
 import type { ProjectSettings } from '../../../contract/index.ts';
 
 /** The sections Projects draws itself, top to bottom (a section another plugin adds comes after them). */
-export const SETTINGS_SECTIONS = ['name', 'repos', 'github', 'defaults', 'remove'] as const;
+export const SETTINGS_SECTIONS = ['name', 'repos', 'github', 'defaults', 'merging', 'remove'] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
 
 export const SECTION_TITLES: Readonly<Record<SettingsSectionId, string>> = {
@@ -14,6 +14,7 @@ export const SECTION_TITLES: Readonly<Record<SettingsSectionId, string>> = {
   repos: 'Repos',
   github: 'GitHub',
   defaults: 'Defaults',
+  merging: 'Merging',
   remove: 'Remove project',
 };
 

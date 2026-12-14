@@ -49,7 +49,7 @@ const OUTCOME_TRIES = 3;
 const param = (call: CallContext, name: string): string => decodeParameter(call.params.get(name) ?? '') ?? '';
 
 /** Who the log says posted: from the credential admission derived, never from the request. */
-function actorOf(call: CallContext): AuditActor {
+export function actorOf(call: CallContext): AuditActor {
   const credential = (call as { credential?: { tokenClass: string; principal?: { holder: string } } }).credential;
   if (credential === undefined) return { kind: 'anonymous' };
   if (credential.tokenClass === 'device' && credential.principal !== undefined)
@@ -57,7 +57,7 @@ function actorOf(call: CallContext): AuditActor {
   return credential.tokenClass === 'warden' ? { kind: 'warden' } : { kind: 'host' };
 }
 
-async function addressOf(services: PostServices, call: CallContext) {
+export async function addressOf(services: Pick<PostServices, 'projects' | 'accounts'>, call: CallContext) {
   const named = parseRepoSegment(param(call, 'repo'));
   const repo = named === undefined ? undefined : ({ provider: 'github', ...named } as const);
   const number = Number(param(call, 'number'));

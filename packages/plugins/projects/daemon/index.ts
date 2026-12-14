@@ -1,7 +1,13 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { PROJECT_SETTINGS_CONFIG, type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
+import {
+  mergeConsentOf,
+  PROJECT_SETTINGS_CONFIG,
+  type ProjectId,
+  ProjectRegistered,
+  ProjectRemoved,
+} from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
@@ -101,6 +107,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
             find: id => registry.find(id),
             register: request => registry.register(request),
             remove: id => registry.remove(id),
+            mergeConsent: async id => mergeConsentOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
           },
         },
       };

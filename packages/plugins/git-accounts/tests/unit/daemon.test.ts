@@ -333,7 +333,15 @@ describe('listing, removing and the port', () => {
       status: 404,
     });
     // The listing has no method that returns a token.
-    expect(Object.keys(port).sort()).toEqual(['agentSocket', 'api', 'knownHostsFile', 'list', 'recordKeys', 'run']);
+    expect(Object.keys(port).sort()).toEqual([
+      'agentSocket',
+      'api',
+      'knownHostsFile',
+      'list',
+      'mergePull',
+      'recordKeys',
+      'run',
+    ]);
     expect(JSON.stringify(await port.list())).not.toContain(FAKE_TOKEN);
   });
 

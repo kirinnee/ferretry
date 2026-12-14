@@ -3,6 +3,7 @@ import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import type { ProjectId, ProjectInfo, ProjectRefusal, ProjectRegistration, RegisterProjectRequest } from './wire.ts';
 import { ProjectIdSchema } from './wire.ts';
+import type { MergeConsentSetting } from './settings.ts';
 
 /**
  * The project list, read and written through one port (§2.3). Board and the project pickers read it; the folder a
@@ -18,6 +19,12 @@ export interface ProjectsApi {
    */
   register(request: RegisterProjectRequest): Promise<Result<ProjectRegistration, ProjectRefusal>>;
   remove(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>>;
+  /**
+   * What the project's settings say about a ferret merging a pull request (`ask` when nothing is written, or the project
+   * is not known). The one place another plugin may read a project's settings file through, because a plugin reads only
+   * its own config.
+   */
+  mergeConsent(id: ProjectId): Promise<MergeConsentSetting>;
 }
 
 export const ProjectsPort = definePort<ProjectsApi>('projects');

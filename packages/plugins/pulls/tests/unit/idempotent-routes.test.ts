@@ -4,7 +4,7 @@ import manifest from '../../manifest.ts';
 test('every post route is applied once per request id, and names a declared read to reconcile with', () => {
   const routes = manifest.actions?.routes ?? [];
   const posts = routes.filter(route => route.method === 'POST');
-  expect(posts.length).toBe(3);
+  expect(posts.length).toBe(4);
   for (const post of posts) {
     const reconcile = post.idempotent?.reconcile;
     expect(reconcile).toBeDefined();

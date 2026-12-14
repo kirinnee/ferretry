@@ -49,3 +49,8 @@ export const GIT_ACCOUNT_GUARD = {
 export const GIT_ACCOUNT_GH_GUARD = {
   none: "a gh child's own output with the account's token replaced; a refusal sentence; never a token or an environment",
 } as const satisfies GuardDeclaration;
+
+/** The merge-consent read answers the setting, a repository name, and a line of the repository's own CLAUDE.md with its commit. */
+export const GIT_ACCOUNT_MERGE_GUARD = {
+  none: 'a merge setting, repository names and the one CLAUDE.md or AGENTS.md line that gives ferrets leave, with its commit; never a token',
+} as const satisfies GuardDeclaration;

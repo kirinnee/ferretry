@@ -8,6 +8,7 @@ export * from './branches.ts';
 export * from './page.ts';
 export * from './post.ts';
 export * from './files.ts';
+export * from './merge.ts';
 export * from './policy.ts';
 export * from './state-def.ts';
 export * from './watch.ts';
