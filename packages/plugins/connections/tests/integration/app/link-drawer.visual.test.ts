@@ -101,6 +101,62 @@ describe('the slow-connection notice in the drawer', () => {
       }
     });
 
+  for (const viewport of VIEWPORTS)
+    it(`${viewport.name}: with the notice open, each filter and the list options take their FIRST ${viewport.phone ? 'tap' : 'click'}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+      });
+      await context.addInitScript(SAVING_DATA);
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(30_000);
+      try {
+        await tab.goto(`${origin}${PAGE}`);
+        if (viewport.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+        }
+        await tab.waitForSelector('.fy-drawer [data-ferret-list] [data-sbar-filter]');
+        await tab.click('.fy-drawer [data-link-indicator-button]');
+        await tab.waitForSelector('[data-link-indicator-panel]');
+        const press = async (selector: string): Promise<void> => {
+          // A real pointer press at the control's centre: a tap on a phone, a mouse click otherwise.
+          if (viewport.phone) await tab.locator(selector).tap();
+          else await tab.locator(selector).click();
+        };
+        const filters = await tab.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('.fy-drawer [data-sbar-filter]')].map(filter => ({
+            mode: filter.getAttribute('data-sbar-filter') as string,
+            pressed: filter.getAttribute('aria-pressed') === 'true',
+          })),
+        );
+        expect(filters.map(filter => filter.mode).sort()).toEqual(['all', 'auto', 'interactive']);
+        // The filter that starts pressed goes last, so every press changes something that can be seen.
+        const order = [...filters.filter(filter => !filter.pressed), ...filters.filter(filter => filter.pressed)];
+        for (const filter of order) {
+          const selector = `.fy-drawer [data-sbar-filter="${filter.mode}"]`;
+          await press(selector);
+          expect(
+            await tab.locator(selector).getAttribute('aria-pressed'),
+            `${filter.mode} is selected on its first press`,
+          ).toBe('true');
+          expect(await tab.locator('[data-link-indicator-panel]').count(), 'the notice stays open').toBe(1);
+        }
+        const options = '.fy-drawer [data-sbar-options]';
+        expect(await tab.locator(options).getAttribute('aria-expanded')).toBe('false');
+        await press(options);
+        expect(
+          await tab.locator(options).getAttribute('aria-expanded'),
+          'the options menu opens on its first press',
+        ).toBe('true');
+        expect(await tab.locator('[data-link-indicator-panel]').count(), 'the notice stays open').toBe(1);
+      } finally {
+        await context.close();
+      }
+    });
+
   it('390: the (i) is reached by Tab inside the drawer and opens its details with Enter', async () => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },

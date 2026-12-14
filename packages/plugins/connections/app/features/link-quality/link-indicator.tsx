@@ -128,7 +128,9 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
     setDetail(false);
     if (refocus) button.current?.focus();
   }, []);
-  // Escape closes (focus back on the icon); a tap outside the icon and the panel closes too.
+  // Escape closes (focus back on the icon). The floating panel also closes on a tap outside it; the in-flow notice
+  // (a row of the drawer's own) never does: it would collapse on pointer-down, move the control under the finger and
+  // swallow that control's first click. It closes only by its own control and Escape.
   useEffect(() => {
     if (open === undefined) return undefined;
     const onKey = (event: KeyboardEvent): void => {
@@ -142,7 +144,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
       close(false);
     };
     document.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onPointer);
+    if (open.row === undefined) document.addEventListener('pointerdown', onPointer);
     return () => {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onPointer);
