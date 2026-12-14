@@ -189,7 +189,7 @@ function ThemeSettings({
             key={option.id}
             title={option.blurb}
             className={cn(
-              'flex min-h-[32px] min-w-0 cursor-pointer items-center justify-center rounded-control border px-2 py-1 text-center text-meta font-medium leading-tight transition-colors',
+              'flex min-h-[32px] min-w-0 cursor-pointer items-center justify-center rounded-control border px-2 py-1 text-center text-meta font-medium leading-tight [overflow-wrap:anywhere] transition-colors',
               'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
               option.id === style
                 ? 'border-accent bg-accent-soft text-accent'
@@ -348,9 +348,12 @@ function ThemeToggle({ theme }: { readonly theme: DeviceTheme }) {
     const panel = panelRef.current;
     if (!open || panel === null) return;
     panel.style.transform = '';
-    const { left, right } = panel.getBoundingClientRect();
+    panel.style.maxHeight = '';
+    const { left, right, top } = panel.getBoundingClientRect();
     const edge = 8;
     const width = document.documentElement.clientWidth;
+    // Never run below the window: cap at the room under the anchor and let the panel scroll inside that.
+    panel.style.maxHeight = `${Math.max(0, Math.floor(document.documentElement.clientHeight - top - edge))}px`;
     const shift = left < edge ? edge - left : right > width - edge ? width - edge - right : 0;
     if (shift !== 0) panel.style.transform = `translateX(${Math.round(shift)}px)`;
   }, [open]);
@@ -386,7 +389,7 @@ function ThemeToggle({ theme }: { readonly theme: DeviceTheme }) {
           role="dialog"
           aria-label="Theme"
           onKeyDown={onPanelKeyDown}
-          className="kt-popover absolute right-0 top-full z-50 mt-1 w-[272px] p-panel sm:w-[292px]"
+          className="kt-popover absolute right-0 top-full z-50 mt-1 w-[272px] overflow-y-auto p-panel sm:w-[292px]"
         >
           <div className="mb-2 mt-0 flex items-center justify-between gap-2 text-meta">
             <span className="font-semibold text-fg">Theme</span>

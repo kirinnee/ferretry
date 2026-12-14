@@ -9,6 +9,11 @@
  *  - the style chips sit on a grid: each row starts at the same left edge, every chip is the same width, and no row has
  *    a gap in the middle (rows and columns line up).
  *
+ *  - a chip's label text stays inside its own chip (a long style name wraps instead of spilling into the next chip, in
+ *    every style at larger text);
+ *  - on a short phone with Exaggerated and larger text the panel stays inside the window and scrolls itself, so Done is
+ *    under the pointer once the panel is scrolled to its end, with the page itself at scroll 0.
+ *
  * Set `FY_THEME_POPOVER_SHOTS_DIR` to keep `<viewport>-<style>-<mode>.png` of the open popover.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -157,6 +162,11 @@ const measure = async (tab: Page) =>
       tray: box(tray),
       segments: [...tray.querySelectorAll('label')].map(box),
       chips: [...panel.querySelectorAll('[data-theme-styles] label')].map(box),
+      labels: [...panel.querySelectorAll('[data-theme-styles] label')].map(chip => {
+        const range = document.createRange();
+        range.selectNodeContents(chip.lastChild as Node);
+        return { chip: box(chip), text: box(range as unknown as Element) };
+      }),
       cards: [...panel.querySelectorAll('[data-pick-palette-card]')].map(box),
     };
   });
@@ -188,6 +198,11 @@ for (const viewport of VIEWPORTS) {
               }
               const widths = seen.segments.map(segment => segment.width);
               expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(EDGE);
+              // Each chip's label text stays inside its own chip.
+              for (const { chip, text } of seen.labels) {
+                expect(text.left).toBeGreaterThanOrEqual(chip.left - EDGE);
+                expect(text.right).toBeLessThanOrEqual(chip.right + EDGE);
+              }
               // Style chips: one column grid inside the content box.
               expect(seen.chips.length).toBeGreaterThan(0);
               for (const chip of [...seen.chips, ...seen.cards]) {
@@ -216,3 +231,40 @@ for (const viewport of VIEWPORTS) {
     }
   });
 }
+
+// A short phone with the roomiest look and larger text: the picker used to run below the fixed shell, past the window.
+describe('Theme popover reaches Done on a short phone', () => {
+  it('exaggerated larger text 390x844: the panel fits the window, scrolls itself and Done takes the pointer', async () => {
+    const { tab, close } = await open(VIEWPORTS[0], 'exaggerated', 'dark', 'larger');
+    try {
+      const seen = await tab.evaluate(() => {
+        const panel = document.querySelector('[role="dialog"][aria-label="Theme"]') as HTMLElement;
+        const list = panel.querySelector('[aria-label="Palette"]') as HTMLElement;
+        list.scrollTop = list.scrollHeight;
+        panel.scrollTop = panel.scrollHeight;
+        const done = panel.querySelector('[data-theme-done]') as HTMLElement;
+        const cards = [...panel.querySelectorAll('[data-pick-palette-card]')];
+        const last = cards.at(-1) as HTMLElement;
+        const rect = done.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          pageScroll: window.scrollY + document.documentElement.scrollTop,
+          windowHeight: document.documentElement.clientHeight,
+          panelBottom: panel.getBoundingClientRect().bottom,
+          panelScrolls: panel.scrollHeight > panel.clientHeight,
+          doneBottom: rect.bottom,
+          doneHit: hit !== null && done.contains(hit),
+          lastCardBottom: last.getBoundingClientRect().bottom,
+        };
+      });
+      expect(seen.pageScroll).toBe(0);
+      expect(seen.panelBottom).toBeLessThanOrEqual(seen.windowHeight + EDGE);
+      expect(seen.panelScrolls).toBe(true);
+      expect(seen.doneBottom).toBeLessThanOrEqual(seen.windowHeight + EDGE);
+      expect(seen.doneHit).toBe(true);
+      expect(seen.lastCardBottom).toBeLessThanOrEqual(seen.windowHeight + EDGE);
+    } finally {
+      await close();
+    }
+  });
+});
