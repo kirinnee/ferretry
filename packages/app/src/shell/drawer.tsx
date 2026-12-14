@@ -120,6 +120,9 @@ export function Drawer({
             <Toggle aria-hidden="true" size={18} />
           </button>
         </div>
+        {/* THE NOTICES ROW: a device notice (the slow-link panel) opens here, in the drawer's flow between the toolbar and the list,
+        so it covers nothing and sits inside the phone drawer's focus trap. It takes no room while empty, and the rail has none. */}
+        {rail ? null : <div className="fy-drawer__notices" data-slot="drawer-notices" />}
         {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
         {rail || plan.side.at !== 'left' || holds === undefined || navDaemon === undefined ? null : (

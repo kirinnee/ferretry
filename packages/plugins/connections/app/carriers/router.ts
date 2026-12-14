@@ -1003,12 +1003,19 @@ export class CarrierRouter {
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
       rtt: (method: ConnectionMethod, ms: number) => {
         this.deps.rtt?.(ms);
-        this.deps.stats?.ponged(daemonId, method.kind, ms);
+        this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
       },
-      pinged: (method: ConnectionMethod) => this.deps.stats?.pinged(daemonId, method.kind),
+      pinged: (method: ConnectionMethod) =>
+        this.deps.stats?.pinged(daemonId, method.kind, method.kind === 'relay' ? method.relayUrl : undefined),
       carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) =>
-        this.deps.stats?.carried(daemonId, method.kind, direction, bytes),
+        this.deps.stats?.carried(
+          daemonId,
+          method.kind,
+          direction,
+          bytes,
+          method.kind === 'relay' ? method.relayUrl : undefined,
+        ),
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
       // A handshake slower than the remembered round trip says that number came from another link (a clean LAN, then a
       // 2 s mobile one): the next session's direct deadline and keepalive start from it instead of the 4 s floor. A
