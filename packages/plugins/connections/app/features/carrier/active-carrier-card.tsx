@@ -281,7 +281,7 @@ export function ActiveCarrierCard({
               </ul>
             )}
             {method === undefined ? null : (
-              <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Last connected over {disclosure?.label}</h4>
+              <h4 className="mb-0 mt-3 text-cell font-semibold text-fg">Last connected over {disclosure?.label}</h4>
             )}
           </div>
         )}
@@ -325,7 +325,7 @@ export function ActiveCarrierCard({
           </p>
         )}
         {preference === undefined ? null : (
-          <div className="mt-4" data-carrier-preference-control="">
+          <div className="mt-3" data-carrier-preference-control="">
             <CarrierPreferenceSelector
               legend="How this device connects"
               value={preference.value}
@@ -339,7 +339,7 @@ export function ActiveCarrierCard({
             <p className="mb-0 mt-3 text-cell leading-base text-fg">{disclosure.summary}</p>
             {/* Under a "who can see this" heading an empty list reads as a redaction, so
               the list is only ever rendered with its heading and never on its own. */}
-            <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">
+            <h4 className="mb-0 mt-3 text-cell font-semibold text-fg">
               What the parties on this path can and cannot see
             </h4>
             <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
@@ -354,7 +354,7 @@ export function ActiveCarrierCard({
           should be able to see, not a silent degradation. */}
         {choice === undefined || choice.passedOver.length === 0 ? null : (
           <>
-            <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Passed over</h4>
+            <h4 className="mb-0 mt-3 text-cell font-semibold text-fg">Passed over</h4>
             <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
               {choice.passedOver.map(skip => (
                 <li key={`${skip.method.kind}:${skip.detail}`}>
@@ -370,7 +370,7 @@ export function ActiveCarrierCard({
             </ul>
           </>
         )}
-        <p className="mb-0 mt-4 text-meta leading-base text-muted" data-self-hosting-note="">
+        <p className="mb-0 mt-3 text-meta leading-base text-muted" data-self-hosting-note="">
           {SELF_HOSTING_NOTE}{' '}
           <a
             className="inline-flex min-h-[44px] items-center text-accent underline sm:min-h-0"

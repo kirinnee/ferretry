@@ -56,8 +56,8 @@ export interface ConnectionStatsBlockProps {
 function Stat({ id, label, children }: { readonly id: string; readonly label: string; readonly children: string }) {
   return (
     <div className="flex min-w-0 flex-col" data-stat={id}>
-      <dt className="text-meta leading-base text-muted">{label}</dt>
-      <dd className="m-0 text-cell font-semibold leading-base text-fg">{children}</dd>
+      <dt className="text-meta leading-tight text-muted">{label}</dt>
+      <dd className="m-0 text-cell font-semibold leading-tight text-fg">{children}</dd>
     </div>
   );
 }
@@ -90,9 +90,9 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
     };
   }, [peerToPeer, loss, clock]);
   return (
-    <div className="mt-4" data-connection-stats="">
+    <div className="mt-3" data-connection-stats="">
       <h4 className="m-0 text-cell font-semibold text-fg">Live connection</h4>
-      <dl className="m-0 mt-2 grid max-w-md grid-cols-2 gap-x-4 gap-y-2">
+      <dl className="m-0 mt-2 grid max-w-xl grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
         <Stat id="carrier" label="Carrier">
           {stats.carrier === undefined ? '—' : CARRIER_WORDS[stats.carrier]}
         </Stat>

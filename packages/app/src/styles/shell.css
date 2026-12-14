@@ -906,3 +906,16 @@
     font: inherit;
   }
 }
+
+/* COMPACT PANEL DENSITY on a machine's Home and beside a chat. The owner on a roomy look: "why so baggy?" — a card there
+   carried the look's full panel air (28px on Exaggerated) around two lines of text. These two places are glance surfaces,
+   so a card inside them takes the composer's own desktop padding, `--gap-sm` (`.kt-composer`), instead of `--pad-panel-want`.
+   Only the WANT changes: `--pad-panel` is restated with the same round-safe floor (half the corner radius), so a round look
+   never lets text meet the curve. One scoped rule rather than a class on each card, so every plugin's `p-panel` / `px-panel`
+   follows with no edit of its own, and a look that is already compact (Studio's 10px) is not made tighter than its floor. */
+.fy-slot[data-slot='daemon.status'],
+.fy-slot[data-slot='ferret.side'],
+.fy-ferret-side {
+  --pad-panel-want: var(--gap-sm);
+  --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
+}
