@@ -15,3 +15,14 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* A long label ("Ping median (to Cloudflare)") wraps onto a second line inside its cell, however big the text is set; it
+   never runs into the next column or out of the popover. */
+.fy-cstats__grid [data-stat] {
+  min-width: 0;
+}
+.fy-cstats__grid dt,
+.fy-cstats__grid dd {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
