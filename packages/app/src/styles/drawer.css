@@ -54,6 +54,13 @@
   align-items: center;
   gap: 4px;
 }
+/* The notices row (drawer.tsx): in the column's flow under the bar; nothing in it, no room taken. */
+.fy-drawer__notices {
+  flex: none;
+}
+.fy-drawer__notices:empty {
+  display: none;
+}
 .fy-drawer--rail .fy-drawer__bar {
   flex-direction: column;
   gap: 8px;

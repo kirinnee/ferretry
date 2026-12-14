@@ -60,6 +60,7 @@ afterAll(async () => {
 
 const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
+  { name: '884', width: 884, height: 1_000, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
@@ -105,7 +106,19 @@ describe('the slow-connection indicator and its status line', () => {
           await icon.click();
           const panel = tab.locator('[data-link-indicator-panel]');
           await panel.waitFor({ state: 'visible' });
-          expect(await panel.innerText()).toContain('Slow connection: saving data. Text first, voice on this phone.');
+          expect(await panel.innerText()).toContain('Slow connection: saving data.');
+          // ONE LINE at every width: the panel is a single row, one text line tall, with the (i) beside it.
+          const lineBox = await panel.locator('[data-link-indicator-line] p').boundingBox();
+          const lineHeight = await panel
+            .locator('[data-link-indicator-line] p')
+            .evaluate(node => Number.parseFloat(getComputedStyle(node).lineHeight));
+          expect(lineBox?.height ?? 999).toBeLessThanOrEqual(lineHeight + 1);
+          expect((await panel.boundingBox())?.height ?? 999).toBeLessThanOrEqual(48);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `line-${viewport.name}-${theme}.png`) });
+          await panel.locator('[data-link-indicator-info]').click();
+          expect(await panel.locator('[data-link-indicator-detail]').innerText()).toContain(
+            'Voice stays on the machine',
+          );
           expect(await tab.locator('[data-link-indicator-why]').innerText()).toBe(
             'Shown because replies take about 1.5\u00a0s.',
           );
@@ -153,6 +166,7 @@ describe('Hide for this visit and a new outage', () => {
         const icon = tab.getByRole('button', { name: 'Slow connection: saving data. Show why' });
         const hide = async (): Promise<void> => {
           await icon.click();
+          await tab.locator('[data-link-indicator-info]').click();
           await tab.locator('[data-link-indicator-hide]').click();
           await tab.locator('[data-link-indicator]').waitFor({ state: 'detached' });
         };
