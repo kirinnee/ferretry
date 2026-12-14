@@ -46,13 +46,20 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   a windowed-sinc filter, `resample.ts`) and queued; the pieces of one line are packed into consecutive slots so no slot but
   the line's last is part empty. A unit carries one line's sound, **except** that a line's last unit, when it ends part way through, carries the START of the
   next line in the rest of its 200 ms (`audio.next`: its own `{id, samples, last}`, packets after the first part's), because the downlink sends one unit per tick and
-  a unit left part empty put up to 160 ms of silence between two lines of one reply (measured with the real player: under 150 ms now). A failure rides alone. At most 16 lines wait; a 17th is refused for that line
-  (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
-- **The device voice is the fallback, never both.** A line the machine could not speak (`reply_voice_absent`, `reply_voice_slow`,
-  `reply_voice_failed`, `queue_full`) comes back `failed`, and the browser's `createReplySpeaker` reads it with the device's
-  voice **only if no sound of it had begun** (a person would otherwise hear its start twice). Voice mode's runner gets the same
-  rule through `createMachineSpeaker` (a whole reading, not one line). `absent` is also what a stream
-  is told when the voice is not installed or did not start.
+  a unit left part empty put up to 160 ms of silence between two lines of one reply (measured with the real player: under 150 ms now). A failure rides alone. At most 64 lines wait (`SPEAK_QUEUE_MAX`; one 60 s reading is 24 lines,
+  and live lines can wait beside it); a 65th is refused for that line (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
+  Sound goes down at 1x, so a line queued behind N seconds of speech has its first sound about N seconds later; that is the wait, not the synthesis (native Kokoro makes
+  speech at a real-time factor of 0.19 to 0.27, first piece about 0.4 s).
+- **One voice per voice-mode session.** A line the machine could not speak comes back `failed` with a code. Voice mode's runner picks the
+  session's voice once, from the stream's first reply state: the machine's when it says `ready` or `loading`, the phone's when it says `absent`, when the person chose the phone's voice, or when
+  the device cannot decode the machine's sound. It moves from the machine's to the phone's **only when the machine's voice is gone**: the stream's reply state becomes `absent`
+  (the load failed, or missed the 20 s deadline), a line fails `reply_voice_absent` / `reply_voice_slow`, or the player's decoder fails. It says so once and never moves back, even on a reopened stream.
+  **Late sound never switches voice** (the status sentence adds "Catching up…" after 1.5 s without a first sound). A reading is handed to the machine
+  16 lines at a time (`READING_WINDOW`), so it never fills the queue by itself; a line refused `queue_full` goes back with the later lines of its reading and
+  is offered again a second later, in order, on the same voice; a line that fails `reply_voice_failed` is skipped alone and the rest plays. Neither is read by the phone.
+  **A reconnect loses nothing**: the session keeps one reading voice across its streams, so a reading or a live line said while no stream is open (or handed to a
+  retry that closed before it opened) is said by the next stream, and the line the ears were in goes on from the word after the last one heard. The browser's `createReplySpeaker` (outside voice mode) still reads a failed line with the device's
+  voice **only if no sound of it had begun**. `absent` is also what a stream is told when the voice is not installed or did not start.
 - **Playing it.** `createReplyPlayer` schedules each 200 ms piece to start where the last one ends (a gapless queue on one
   WebAudio context created inside the tap that starts voice mode, because iOS lets sound start only from a gesture), and a
   piece that arrives late leaves the gap the machine itself left. The speaker is one voice: **`af_heart`** (speaker 3); a
@@ -65,11 +72,11 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   first sound, and it is heard to its end within the sound's length plus 3 s; 30 s stops the whole test. A close with no
   sentence says which (`end-sentence.ts`), and a silent-microphone codec that cannot start says so. Measured (n=6): the
   voice is ready in 1.7 to 3.0 s cold, first sound 0.4 to 0.6 s after the line, the whole test 2.6 to 5.4 s. Voice mode's
-  machine voice has the same first-sound limit (8 s, then the device's own voice reads the line).
+  machine voice has no such limit: a late first sound waits and says "Catching up…" (see above).
 - **The daemon says what happened.** `ReplyOut.begin` gives the voice **20 s** to load (`WARM_DEADLINE_MS`; cold loads measure
   1.7 to 3 s). A miss sets the reply `absent`, hands the waiting lines back as `reply_voice_slow`, and lets the load go on.
   Every outcome is logged, counts and codes only, never words: `voice.reply.warm {stream, ms, outcome: ready|absent|timeout,
-code}`, `voice.stream.speak_failed {stream, line, piece, code}` and `voice.stream.end {stream, purpose, code, ms, unitsIn,
+code}`, `voice.stream.line_refused {stream, line, code}`, `voice.stream.hush {stream, cut, dropped}`, `voice.stream.speak_failed {stream, line, piece, code}` and `voice.stream.end {stream, purpose, code, ms, unitsIn,
 linesSpoken}`.
 - **Kokoro never skips a word.** Its English front end is sherpa-onnx's lexicon: sherpa-onnx 2.x dropped espeak-ng (there is
   no `dataDir` to give it), its native addon ignores sounds passed at generate time, and it splits words at spaces only, so a

@@ -1,0 +1,54 @@
+/**
+ * THE SENTENCE THE TALK BUTTON SHOWS (its tooltip and screen-reader label): what voice mode is doing, in words. Pure: the panel
+ * hands it what it knows and draws nothing itself.
+ */
+import type { StreamState } from '../../../contract/index.ts';
+import type { MicState } from '../stream/voice-stream.ts';
+import { RECONNECTING_SENTENCE } from './turn-loss.ts';
+
+/** What each machine state says. `working` here is the MACHINE turning the pause into words, not the ferret. */
+const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
+  loading: machine => `Loading speech on ${machine}…`,
+  listening: () => 'Listening. Just talk.',
+  hearing: () => 'Hearing you…',
+  working: machine => `${machine} is turning that into words…`,
+  muted: () => 'Muted. Nothing you say leaves this device.',
+};
+
+export interface StatusInput {
+  readonly machine: string;
+  readonly reconnecting: boolean;
+  readonly micState: MicState;
+  readonly pageVisible: boolean;
+  /** A reading, the machine's voice or the phone's lines are sounding. */
+  readonly speaking: boolean;
+  readonly machineVoice: boolean;
+  readonly echoPassed: boolean;
+  readonly interrupted: boolean;
+  /** The ferret is working and the machine's own state is listening or hearing. */
+  readonly working: boolean;
+  /** The machine's state, and the one shown (mute wins). */
+  readonly state: StreamState;
+  readonly shown: StreamState;
+}
+
+/** The first sentence: what is happening now. */
+export function statusSentence(input: StatusInput): string {
+  const { machine, micState, shown } = input;
+  if (input.reconnecting) return RECONNECTING_SENTENCE;
+  if (micState.paused)
+    return (
+      micState.failure ??
+      (input.pageVisible
+        ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
+        : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.')
+    );
+  if (input.speaking)
+    return input.machineVoice || input.echoPassed
+      ? 'Speaking. Talk any time to interrupt.'
+      : 'Reading the reply. Tap Mute reply voice to stop it.';
+  if (input.interrupted) return 'Stopped. Go ahead, I am listening.';
+  if (input.working && (input.state === 'listening' || input.state === 'hearing'))
+    return 'Working… you can keep talking.';
+  return STATE_SENTENCE[shown](machine);
+}

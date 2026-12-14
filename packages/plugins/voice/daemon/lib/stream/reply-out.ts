@@ -318,6 +318,7 @@ export class ReplyOut {
     }
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
+      this.logRefused(frame.id, refusal);
       this.queueSound(none(frame.id, refusal));
       return;
     }
@@ -373,6 +374,11 @@ export class ReplyOut {
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;
+    this.host.log.info('voice.stream.hush', {
+      stream: this.host.streamId,
+      cut: cut !== undefined,
+      dropped: this.spokenQueue.length + this.outgoing.length,
+    });
     // The phone stopped its player before it sent this: nothing of the run is heard after now.
     const run = this.runs.at(-1);
     const now = this.host.clock.nowMs();
@@ -409,7 +415,15 @@ export class ReplyOut {
   }
 
   private failQueued(code: string): void {
-    for (const line of this.spokenQueue.splice(0)) this.queueSound(none(line.id, code));
+    for (const line of this.spokenQueue.splice(0)) {
+      this.logRefused(line.id, code);
+      this.queueSound(none(line.id, code));
+    }
+  }
+
+  /** A line the machine would not say, told by its code: which refusal reached the phone is what tells a switch's causes apart. Never its words. */
+  private logRefused(line: number, code: string): void {
+    this.host.log.info('voice.stream.line_refused', { stream: this.host.streamId, line, code });
   }
 
   private queueSound(sound: Outgoing): void {

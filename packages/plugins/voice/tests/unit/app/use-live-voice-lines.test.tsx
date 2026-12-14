@@ -326,10 +326,26 @@ describe('live voice lines on the page', () => {
       const ask = person('u1');
       const text = '<voice>Build is green.</voice>';
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 }));
-      r.machine.heard(0, 'failed', 'reply_voice_failed');
+      r.machine.heard(0, 'failed', 'reply_voice_absent');
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
       await settle();
       expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('Build is green');
+    });
+
+    test('a line the machine REFUSED (queue_full, reply_voice_failed) is skipped: the voice is not gone, so the phone never reads it at the end of the turn', async () => {
+      for (const code of ['queue_full', 'reply_voice_failed']) {
+        const r = rig({ sink: 'real' });
+        mounted = await mount(r.tree(START));
+        const ask = person('u1');
+        const text = '<voice>Build is green.</voice>';
+        await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 }));
+        r.machine.heard(0, 'failed', code);
+        await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
+        await settle();
+        expect(r.synth.spoken.map(each => each.text).join(' ')).not.toContain('Build is green');
+        await mounted.unmount();
+        mounted = null;
+      }
     });
 
     test('a result that opens with the sentence a progress line said is not dropped with it: only the progress line is', async () => {
@@ -364,7 +380,7 @@ describe('live voice lines on the page', () => {
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
       await settle();
       expect(r.synth.spoken).toHaveLength(0);
-      r.machine.heard(0, 'failed', 'reply_voice_failed');
+      r.machine.heard(0, 'failed', 'reply_voice_absent');
       await settle();
       expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('release is blocked');
     });
@@ -381,7 +397,7 @@ describe('live voice lines on the page', () => {
       await mounted.render(
         r.tree({ rows: [person('u0'), ask, ferret(text), person('u2')], turn: 'working', at: 20_000 }),
       );
-      r.machine.heard(0, 'failed', 'reply_voice_failed');
+      r.machine.heard(0, 'failed', 'reply_voice_absent');
       await settle();
       expect(r.synth.spoken).toHaveLength(0);
     });
@@ -394,7 +410,7 @@ describe('live voice lines on the page', () => {
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 }));
       r.machine.heard(0, 'started');
       r.machine.heard(0, 'finished');
-      r.machine.heard(1, 'failed', 'reply_voice_failed');
+      r.machine.heard(1, 'failed', 'reply_voice_absent');
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
       await settle();
       const heard = r.synth.spoken.map(each => each.text).join(' ');

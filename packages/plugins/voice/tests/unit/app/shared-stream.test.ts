@@ -52,7 +52,7 @@ describe('one shared stop for the reading and the live lines', () => {
     p.lines.say({ id: 'B', text: 'Line B.', kind: 'line' }, outcome => {
       outcomes.B = outcome;
     });
-    p.onSpeech({ id: 0, event: 'failed' });
+    p.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_absent' });
     expect(outcomes).toEqual({ A: 'failed' });
     expect(p.calls.speak).toEqual(['Line A.', 'Line B.', 'Line A.']);
     p.sound.remaining = 500;
