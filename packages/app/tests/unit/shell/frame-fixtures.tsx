@@ -124,7 +124,11 @@ export interface BootOptions {
 }
 
 export async function bootApp(options: BootOptions) {
-  const surfaces: readonly SurfaceEntry[] = [...CORE, ...options.surfaces];
+  // A surface a test passes replaces the stock core entry of the same id (the Ferrets list screen, for one).
+  const surfaces: readonly SurfaceEntry[] = [
+    ...CORE.filter(core => !options.surfaces.some(given => given.id === core.id)),
+    ...options.surfaces,
+  ];
   if (options.arrived === true) arriveAtList(options.path ?? '/');
   else window.history.replaceState(null, '', options.path ?? '/');
   const machines = new Map<string, Machine>();
