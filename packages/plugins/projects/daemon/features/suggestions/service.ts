@@ -1,6 +1,8 @@
 import type { Instant } from '@ferretry/std';
 import {
   MAX_DISMISSED_SUGGESTIONS,
+  MAX_FOLDED_PATHS,
+  MAX_FOLDED_PER_DISMISSAL,
   MAX_SEEN_FOLDERS,
   MAX_SUGGESTIONS,
   type ProjectInfo,
@@ -13,7 +15,7 @@ import { isAtOrUnder, isHomeOrAbove } from '../folders/fence.ts';
 import { type SuggestBound, UNBOUNDED } from './bound.ts';
 import type { SuggestScanResult } from './scan.ts';
 
-const EMPTY: SuggestionsFile = { format: 1, dismissed: [], seen: [] };
+const EMPTY: SuggestionsFile = { format: 1, dismissed: [], groups: [], seen: [] };
 
 /** How many remembered folders are looked at together when the gone ones are dropped. */
 const CLEANUP_BATCH = 16;
@@ -24,8 +26,11 @@ export interface SuggestionsStore {
   update(change: (current: SuggestionsFile) => SuggestionsFile): Promise<void>;
 }
 
-/** Which job step a clock is asked for: the scan itself, or the housekeeping after it (each has its own time). */
-type SuggestionsWork = 'scan' | 'cleanup';
+/**
+ * Which step a clock is asked for: the scan itself, the housekeeping after it, or the privacy pass an answer waits on (each has
+ * its own, much shorter, time for the last one: a reply to a person never waits on a slow disk).
+ */
+type SuggestionsWork = 'scan' | 'cleanup' | 'answer';
 
 export interface SuggestionsDeps {
   readonly store: SuggestionsStore;
@@ -40,8 +45,13 @@ export interface SuggestionsDeps {
    * Which of the folders may be SAID: the folder's real path passes the folder explorer's whole privacy policy (not private,
    * no sign-in file in it or above it, not in a tree no project is read from), and, for a place outside the home, `outsideHome`
    * (when given) did not refuse. Called with no gate, only the privacy rules apply. A path that does not resolve is not said.
+   * It judges the paths in the order given, within `bound` and a cap, and answers only what it PROVED visible.
    */
-  readonly visible: (paths: readonly string[], outsideHome?: () => Promise<void>) => Promise<ReadonlySet<string>>;
+  readonly visible: (
+    paths: readonly string[],
+    outsideHome: (() => Promise<void>) | undefined,
+    bound: SuggestBound,
+  ) => Promise<ReadonlySet<string>>;
   readonly home: () => Promise<string>;
   readonly now: () => Instant;
   /** Asks the kernel to run the scan job now (coalesced with a running one). */
@@ -94,19 +104,38 @@ export class ProjectSuggestions {
    * nothing. A folder the privacy policy does not accept is not remembered at all.
    */
   async markSeen(root: string): Promise<void> {
-    if (!(await this.deps.visible([root])).has(root)) return;
+    const bound = this.deps.bound(new AbortController().signal, 'answer');
+    if (!(await this.deps.visible([root], undefined, bound)).has(root)) return;
     await this.deps.store.update(file =>
       file.seen.includes(root) ? file : { ...file, seen: [...file.seen, root].slice(-MAX_SEEN_FOLDERS) },
     );
   }
 
-  /** "Not now": the folder (and what is inside it) is no longer offered. */
+  /**
+   * "Not now": exactly this folder is no longer offered. When it is a suggestion the scan made, the checkouts it folded (a group's
+   * repositories, a repository's worktrees) are remembered with it and hidden too, and only those: a folder that merely sits
+   * above or beside other suggestions hides none of them.
+   */
   async dismiss(path: string, outsideHome?: () => Promise<void>): Promise<SuggestionsAnswer> {
-    await this.deps.store.update(file =>
-      file.dismissed.includes(path)
-        ? file
-        : { ...file, dismissed: [...file.dismissed, path].slice(-MAX_DISMISSED_SUGGESTIONS) },
+    const folded = (this.found?.suggestions.find(suggestion => suggestion.path === path)?.checkouts ?? []).slice(
+      0,
+      MAX_FOLDED_PER_DISMISSAL,
     );
+    await this.deps.store.update(file => {
+      if (file.dismissed.includes(path) && (folded.length === 0 || file.groups.some(group => group.path === path)))
+        return file;
+      const dismissed = (file.dismissed.includes(path) ? file.dismissed : [...file.dismissed, path]).slice(
+        -MAX_DISMISSED_SUGGESTIONS,
+      );
+      // A dismissal that is forgotten takes its folded checkouts with it; the whole is bounded, the oldest group going first.
+      const groups = [
+        ...file.groups.filter(group => group.path !== path),
+        ...(folded.length === 0 ? [] : [{ path, checkouts: folded }]),
+      ].filter(group => dismissed.includes(group.path));
+      let total = groups.reduce((sum, group) => sum + group.checkouts.length, 0);
+      while (total > MAX_FOLDED_PATHS && groups.length > 0) total -= groups.shift()?.checkouts.length ?? 0;
+      return { ...file, dismissed, groups };
+    });
     return await this.answer(outsideHome);
   }
 
@@ -114,11 +143,20 @@ export class ProjectSuggestions {
     const [file, projects, home] = await Promise.all([this.deps.store.read(), this.deps.projects(), this.deps.home()]);
     // Remembered paths are said only when the folder policy (and the outside-home gate) lets them be. What is hidden here
     // still hides suggestions below: filtering needs no disclosure.
-    const visible = await this.deps.visible([...new Set([...file.seen, ...file.dismissed])], outsideHome);
+    // Newest first, ferret folders before put-off ones: what the list needs most is judged first, and a slow disk can only
+    // cut the tail. The pass has its own short deadline and cap, so this answer never waits on a stuck look.
+    const bound = this.deps.bound(new AbortController().signal, 'answer');
+    const remembered = [...new Set([...[...file.seen].reverse(), ...[...file.dismissed].reverse()])];
+    const visible = await this.deps.visible(remembered, outsideHome, bound);
+    const judgedInTime = !bound.expired();
     const owned = projects.filter(project => !isHomeOrAbove(project.path, home)).map(project => project.path);
     const isProject = (path: string): boolean => owned.some(project => isAtOrUnder(path, project));
-    // Put off means the folder AND everything inside it: a ferret folder inside a put-off group never comes back as its own row.
-    const putOff = (path: string): boolean => file.dismissed.some(folder => isAtOrUnder(path, folder));
+    // Put off is EXACT: the folder said no to, and the checkouts a dismissed suggestion folded (and what is inside those). A plain
+    // folder put off hides nothing else, so a repository found below it is still offered.
+    const dismissedPaths = new Set(file.dismissed);
+    const foldedPaths = file.groups.flatMap(group => group.checkouts);
+    const putOff = (path: string): boolean =>
+      dismissedPaths.has(path) || foldedPaths.some(checkout => isAtOrUnder(path, checkout));
     // A suggestion is gone once it is a project, or holds one (a rescan hands its other repositories out one by one).
     const open = (suggestion: Omit<ProjectSuggestion, 'ferretsRan'>): boolean =>
       !isProject(suggestion.path) &&
@@ -126,7 +164,7 @@ export class ProjectSuggestions {
       !putOff(suggestion.path);
     const scanned = (this.found?.suggestions ?? []).filter(open);
     const seen = file.seen.filter(path => visible.has(path) && !isProject(path));
-    const marked: ProjectSuggestion[] = scanned.map(suggestion => ({
+    const marked: ProjectSuggestion[] = scanned.map(({ checkouts: _folded, ...suggestion }) => ({
       ...suggestion,
       ferretsRan: seen.some(path => isAtOrUnder(path, suggestion.path)),
     }));
@@ -147,11 +185,18 @@ export class ProjectSuggestions {
     );
     // The answer's limit is applied AFTER what was put off is taken out, so "Not now" always lets the next candidate in.
     const suggestions = ranked.slice(0, MAX_SUGGESTIONS);
+    // The privacy pass that ran out of time is said like a scan that did: some remembered folders may be missing.
     const stoppedBy: SuggestionStopReason | undefined =
-      ranked.length > MAX_SUGGESTIONS ? 'suggestions' : this.found?.stoppedBy;
+      ranked.length > MAX_SUGGESTIONS ? 'suggestions' : (this.found?.stoppedBy ?? (judgedInTime ? undefined : 'time'));
+    const sayable = file.dismissed.filter(path => visible.has(path));
     return {
       suggestions,
-      dismissed: file.dismissed.filter(path => visible.has(path)),
+      dismissed: sayable,
+      // Only what a SAID dismissal folded is said with it.
+      folded: file.groups
+        .filter(group => visible.has(group.path))
+        .flatMap(group => group.checkouts)
+        .slice(0, MAX_FOLDED_PATHS),
       scanning: this.scanning,
       ...(this.scannedAt === undefined ? {} : { scannedAt: this.scannedAt }),
       ...(stoppedBy === undefined ? {} : { stoppedBy }),

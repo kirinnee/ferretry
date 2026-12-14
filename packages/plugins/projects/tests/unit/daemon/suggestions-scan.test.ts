@@ -363,3 +363,103 @@ describe('scanSuggestions: the candidate cache (finding 6)', () => {
     expect(result.stoppedBy).toBe('suggestions');
   });
 });
+
+describe('scanSuggestions: the setup and the last batch are inside the deadline (round 2, finding 2)', () => {
+  const giveUpSoon = <T>(work: Promise<T>): Promise<T | undefined> =>
+    Promise.race([work, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 20))]);
+
+  test('a home that never answers ends the scan, saying time', async () => {
+    const browser = { ...treeBrowser({ repos: [`${HOME}/a`] }), home: () => new Promise<string>(() => undefined) };
+    const result = await scanSuggestions({ browser, projects: [], within: giveUpSoon });
+    expect(result).toEqual({ suggestions: [], stoppedBy: 'time' });
+  });
+
+  test('a policy that never builds ends the scan, saying time', async () => {
+    const base = treeBrowser({ repos: [`${HOME}/a`] });
+    // The policy asks the browser for the home's real path first; a stuck answer there is the stuck policy setup.
+    const browser = { ...base, realPaths: () => new Promise<string[]>(() => undefined) };
+    const result = await scanSuggestions({ browser, projects: [], within: giveUpSoon, expired: () => false });
+    expect(result.suggestions).toEqual([]);
+    expect(result.stoppedBy).toBe('time');
+  });
+
+  test('a held folder whose device never answers ends the scan, saying time', async () => {
+    const base = treeBrowser({ repos: [`${HOME}/a`] });
+    let gaveUp = false;
+    const browser: FolderBrowser = {
+      ...base,
+      open: async (path, verdict) => {
+        const opened = await base.open(path, verdict);
+        return opened.ok
+          ? { ok: true, folder: { ...opened.folder, device: () => new Promise<string | undefined>(() => undefined) } }
+          : opened;
+      },
+    };
+    const result = await scanSuggestions({
+      browser,
+      projects: [],
+      expired: () => gaveUp,
+      within: work =>
+        Promise.race([
+          work,
+          new Promise<undefined>(resolve =>
+            setTimeout(() => {
+              gaveUp = true;
+              resolve(undefined);
+            }, 20),
+          ),
+        ]),
+    });
+    expect(result.stoppedBy).toBe('time');
+    expect(result.suggestions).toEqual([]);
+  });
+
+  test('a close that never returns does not hold the scan', async () => {
+    const base = treeBrowser({ repos: [`${HOME}/a`] });
+    const browser: FolderBrowser = {
+      ...base,
+      open: async (path, verdict) => {
+        const opened = await base.open(path, verdict);
+        return opened.ok
+          ? { ok: true, folder: { ...opened.folder, close: () => new Promise<void>(() => undefined) } }
+          : opened;
+      },
+    };
+    const result = await scanSuggestions({ browser, projects: [], within: giveUpSoon });
+    expect(view(result)).toEqual([`repo ${HOME}/a 1`]);
+  });
+
+  test('time that runs out during the LAST batch is said, even when the batch itself came back', async () => {
+    let spent = false;
+    const base = treeBrowser({ repos: [`${HOME}/a`, `${HOME}/b`] });
+    const browser: FolderBrowser = {
+      ...base,
+      open: async (path, verdict) => {
+        const opened = await base.open(path, verdict);
+        if (!opened.ok) return opened;
+        const folder = opened.folder;
+        // The clock runs out while the children are probed, and no later step notices.
+        return {
+          ok: true,
+          folder: {
+            ...folder,
+            hasGit: async (name: string) => {
+              spent = true;
+              return await folder.hasGit(name);
+            },
+          },
+        };
+      },
+    };
+    const result = await scanSuggestions({ browser, projects: [], expired: () => spent });
+    expect(result.stoppedBy).toBe('time');
+  });
+
+  test('a suggestion carries every checkout it folded', async () => {
+    const result = await found({
+      repos: [`${HOME}/ws/a`, `${HOME}/ws/b`],
+      worktrees: { [`${HOME}/ws/a-wt`]: `${HOME}/ws/a` },
+    });
+    expect(result.suggestions[0]?.checkouts).toEqual([`${HOME}/ws/a`, `${HOME}/ws/a-wt`, `${HOME}/ws/b`]);
+  });
+});

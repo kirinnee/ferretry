@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
-import { visiblePaths } from '../../../daemon/features/suggestions/visible.ts';
+import { suggestBound } from '../../../daemon/features/suggestions/bound.ts';
+import { MAX_VISIBLE_JUDGED, visiblePaths } from '../../../daemon/features/suggestions/visible.ts';
 
 const HOME = '/home/me';
 
@@ -61,5 +62,68 @@ describe('visiblePaths: a remembered folder is said only when the folder policy 
 
   test('nothing to judge asks the disk nothing', async () => {
     expect((await visiblePaths(machine(), [])).size).toBe(0);
+  });
+});
+
+describe('visiblePaths is bounded (round 2, finding 2)', () => {
+  const real = () => {
+    return suggestBound(
+      {
+        nowMs: () => Date.now(),
+        sleep: ((delay: unknown, signal?: AbortSignal) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, Number(delay));
+            signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(new Error('aborted'));
+            });
+          })) as never,
+      },
+      new AbortController().signal,
+      30,
+      10,
+    );
+  };
+
+  test('a look that never answers is given up on: only what was proved visible so far is said,', async () => {
+    const browser = {
+      ...machine(),
+      realPaths: async (paths: readonly string[]) =>
+        paths[0] === `${HOME}/slow/repo` ? await new Promise<string[]>(() => undefined) : [...paths],
+    } as unknown as FolderBrowser;
+    // Sixteen fit one batch: the first batch is proved, the second holds the stuck path and is given up on whole.
+    const first = Array.from({ length: 16 }, (_, n) => `${HOME}/ok/${n}`);
+    const said = await visiblePaths(browser, [...first, `${HOME}/slow/repo`, `${HOME}/after/repo`], undefined, real());
+    expect([...said].sort()).toEqual([...first].sort());
+  });
+
+  test('a home that never answers says nothing at all', async () => {
+    const browser = { ...machine(), home: () => new Promise<string>(() => undefined) } as unknown as FolderBrowser;
+    expect((await visiblePaths(browser, [`${HOME}/a`], undefined, real())).size).toBe(0);
+  });
+
+  test('a late look adds nothing after the answer was given', async () => {
+    let release: ((real: string[]) => void) | undefined;
+    const browser = {
+      ...machine(),
+      realPaths: () =>
+        new Promise<string[]>(resolve => {
+          release = resolve;
+        }),
+    } as unknown as FolderBrowser;
+    const said = await visiblePaths(browser, [`${HOME}/a`], undefined, real());
+    release?.([`${HOME}/a`]);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(said.size).toBe(0);
+  });
+
+  test('a spent bound judges nothing; the cap judges only the first paths', async () => {
+    expect(
+      (await visiblePaths(machine(), [`${HOME}/a`], undefined, { expired: () => true, within: w => w })).size,
+    ).toBe(0);
+    const many = Array.from({ length: MAX_VISIBLE_JUDGED + 20 }, (_, n) => `${HOME}/r${n}`);
+    const said = await visiblePaths(machine(), many);
+    expect(said.size).toBe(MAX_VISIBLE_JUDGED);
+    expect(said.has(`${HOME}/r${MAX_VISIBLE_JUDGED}`)).toBe(false);
   });
 });

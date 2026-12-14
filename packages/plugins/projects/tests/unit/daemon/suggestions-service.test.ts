@@ -5,6 +5,7 @@ import {
   MAX_DISMISSED_SUGGESTIONS,
   MAX_SUGGESTIONS,
   type ProjectInfo,
+  SuggestionsFileSchema,
   type SuggestionsAnswer,
   type SuggestionsFile,
 } from '../../../contract/index.ts';
@@ -34,6 +35,7 @@ const found = (...paths: string[]): SuggestScanResult => ({
     kind: 'folder' as const,
     repoCount: 2,
     repoNames: ['a', 'b'],
+    checkouts: [`${path}/a`, `${path}/b`],
   })),
 });
 
@@ -43,13 +45,17 @@ function over(
     result?: SuggestScanResult;
     folders?: string[];
     /** The paths the privacy policy lets be said (default: every one). */
-    visible?: (paths: readonly string[], gate?: () => Promise<void>) => Promise<ReadonlySet<string>>;
+    visible?: (
+      paths: readonly string[],
+      gate: (() => Promise<void>) | undefined,
+      bound: SuggestBound,
+    ) => Promise<ReadonlySet<string>>;
     isDirectory?: (path: string) => Promise<boolean>;
-    bound?: (signal: AbortSignal, work: 'scan' | 'cleanup') => SuggestBound;
+    bound?: (signal: AbortSignal, work: 'scan' | 'cleanup' | 'answer') => SuggestBound;
     scan?: (projects: readonly ProjectInfo[], bound: SuggestBound) => Promise<SuggestScanResult>;
   } = {},
 ) {
-  let file: SuggestionsFile = { format: 1, dismissed: [], seen: [] };
+  let file: SuggestionsFile = { format: 1, dismissed: [], groups: [], seen: [] };
   const state = { projects: options.projects ?? [], result: options.result ?? found(), kicks: 0 };
   const folders = new Set(options.folders ?? []);
   const service = new ProjectSuggestions({
@@ -86,7 +92,7 @@ const paths = (answer: SuggestionsAnswer) => answer.suggestions.map(suggestion =
 describe('ProjectSuggestions', () => {
   test('before any scan nothing is suggested and no scan is claimed to have run', async () => {
     const { service } = over();
-    expect(await service.answer()).toEqual({ suggestions: [], dismissed: [], scanning: false });
+    expect(await service.answer()).toEqual({ suggestions: [], dismissed: [], folded: [], scanning: false });
   });
 
   test('after a scan the result is held and carries when it ended; a stopped scan says why', async () => {
@@ -281,11 +287,11 @@ describe('privacy of remembered folders (finding 2)', () => {
   });
 });
 
-describe('a put-off group takes what is inside it with it (finding 5)', () => {
-  test('after "Not now" on a folder, a ferret folder inside it does not come back as its own row', async () => {
+describe('a put-off group takes the checkouts it folded with it (finding 5)', () => {
+  test('after "Not now" on a folder, a ferret folder in one of its checkouts does not come back as its own row', async () => {
     const { service } = over({ result: found(`${HOME}/group`) });
     await service.runScan();
-    await service.markSeen(`${HOME}/group/checkout`);
+    await service.markSeen(`${HOME}/group/a`);
     expect(paths(await service.answer())).toEqual([`${HOME}/group`]);
     const after = await service.dismiss(`${HOME}/group`);
     expect(paths(after)).toEqual([]);
@@ -309,6 +315,7 @@ describe('the answer limit comes after "Not now" (finding 6)', () => {
       kind: 'repo' as const,
       repoCount: 1,
       repoNames: [`r${n}`],
+      checkouts: [`${HOME}/r${String(n).padStart(4, '0')}`],
     })),
   });
 
@@ -405,5 +412,122 @@ describe('the clean-up after a scan (findings 3 and 7)', () => {
       [controller.signal, 'scan'],
       [controller.signal, 'cleanup'],
     ]);
+  });
+});
+
+describe('"Not now" is exact unless the row folded checkouts (round 2, finding 4)', () => {
+  const group = (path: string, ...checkouts: string[]): SuggestScanResult => ({
+    suggestions: [{ path, name: 'g', kind: 'folder', repoCount: checkouts.length, repoNames: ['x'], checkouts }],
+  });
+
+  test('a plain folder put off before a scan hides nothing the scan later finds below it', async () => {
+    const { service, state } = over({ result: found() });
+    await service.markSeen(`${HOME}/Workspace`);
+    await service.dismiss(`${HOME}/Workspace`);
+    state.result = {
+      suggestions: [
+        {
+          path: `${HOME}/Workspace/repo`,
+          name: 'repo',
+          kind: 'repo',
+          repoCount: 1,
+          repoNames: ['repo'],
+          checkouts: [`${HOME}/Workspace/repo`],
+        },
+      ],
+    };
+    await service.runScan();
+    expect(paths(await service.answer())).toEqual([`${HOME}/Workspace/repo`]);
+  });
+
+  test('a dismissed group remembers the checkouts it folded, and only those are hidden', async () => {
+    const { service, file } = over({ result: group(`${HOME}/ws`, `${HOME}/ws/a`, `${HOME}/ws/b`) });
+    await service.runScan();
+    const after = await service.dismiss(`${HOME}/ws`);
+    expect(file().groups).toEqual([{ path: `${HOME}/ws`, checkouts: [`${HOME}/ws/a`, `${HOME}/ws/b`] }]);
+    expect(after.folded).toEqual([`${HOME}/ws/a`, `${HOME}/ws/b`]);
+    await service.markSeen(`${HOME}/ws/a`);
+    await service.markSeen(`${HOME}/ws/docs`);
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/docs`]);
+  });
+
+  test('after a rescan hands the group out one by one, the folded checkouts stay off and a new one is offered', async () => {
+    const { service, state } = over({ result: group(`${HOME}/ws`, `${HOME}/ws/a`, `${HOME}/ws/b`) });
+    await service.runScan();
+    await service.dismiss(`${HOME}/ws`);
+    const one = (path: string) => ({
+      path,
+      name: path,
+      kind: 'repo' as const,
+      repoCount: 1,
+      repoNames: ['r'],
+      checkouts: [path],
+    });
+    state.result = { suggestions: [one(`${HOME}/ws/a`), one(`${HOME}/ws/c`)] };
+    await service.runScan();
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/c`]);
+  });
+
+  test('a repeat dismissal does not duplicate, and the oldest dismissal takes its checkouts with it', async () => {
+    const { service, file } = over({ result: group(`${HOME}/ws`, `${HOME}/ws/a`) });
+    await service.runScan();
+    await service.dismiss(`${HOME}/ws`);
+    await service.dismiss(`${HOME}/ws`);
+    expect(file().groups).toHaveLength(1);
+    for (let n = 0; n < MAX_DISMISSED_SUGGESTIONS; n++) await service.dismiss(`${HOME}/off-${n}`);
+    expect(file().dismissed).not.toContain(`${HOME}/ws`);
+    expect(file().groups).toEqual([]);
+  });
+
+  test('a folded checkout of a dismissal that privacy hides is not said', async () => {
+    const { service } = over({
+      result: group(`${HOME}/ws`, `${HOME}/ws/a`),
+      visible: async () => new Set<string>(),
+    });
+    await service.runScan();
+    const after = await service.dismiss(`${HOME}/ws`);
+    expect(after.dismissed).toEqual([]);
+    expect(after.folded).toEqual([]);
+    expect(JSON.stringify(after)).not.toContain('/ws/a');
+  });
+
+  test('a file written before groups existed still reads (no groups)', async () => {
+    expect(SuggestionsFileSchema.parse({ format: 1, dismissed: [], seen: [] }).groups).toEqual([]);
+  });
+});
+
+describe('an answer never waits on a slow privacy pass (round 2, finding 2)', () => {
+  test('the pass is handed a bound made for an answer, and a spent one says time', async () => {
+    const works: string[] = [];
+    const { service, put } = over({
+      bound: (_signal, work) => {
+        works.push(work);
+        return { expired: () => work === 'answer', within: w => w };
+      },
+      visible: async () => new Set<string>(),
+    });
+    put({ seen: [`${HOME}/a`] });
+    const answer = await service.answer();
+    expect(works).toEqual(['answer']);
+    expect(answer.stoppedBy).toBe('time');
+    expect(answer.suggestions).toEqual([]);
+  });
+
+  test('a pass that finishes in time says nothing about time', async () => {
+    const { service, put } = over();
+    put({ seen: [`${HOME}/a`] });
+    expect((await service.answer()).stoppedBy).toBeUndefined();
+  });
+
+  test('markSeen is bounded too', async () => {
+    const works: string[] = [];
+    const { service } = over({
+      bound: (_signal, work) => {
+        works.push(work);
+        return UNBOUNDED;
+      },
+    });
+    await service.markSeen(`${HOME}/a`);
+    expect(works).toEqual(['answer']);
   });
 });

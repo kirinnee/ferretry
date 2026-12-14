@@ -19,6 +19,13 @@ export const MAX_SUGGESTION_REPO_NAMES = 5;
 export const MAX_DISMISSED_SUGGESTIONS = 500;
 export const MAX_SEEN_FOLDERS = 100;
 /**
+ * "Not now" is EXACT: it hides the folder said no to and nothing else. The one widening is a suggestion that held checkouts
+ * (a repository and its linked worktrees, or a plain folder that folded several repositories): those checkouts are remembered
+ * with the dismissal and hidden too, and only those. Per dismissal, and in all (the oldest dismissal's are forgotten first).
+ */
+export const MAX_FOLDED_PER_DISMISSAL = 200;
+export const MAX_FOLDED_PATHS = 1000;
+/**
  * The most candidates a scan keeps. It is more than one answer plus everything that can be put off, so saying "Not now" to
  * the rows shown always lets the next candidate in (the answer's limit is applied after the put-off folders are removed).
  */
@@ -49,8 +56,10 @@ export type ProjectSuggestion = z.infer<typeof ProjectSuggestionSchema>;
 /** `GET /v1/projects/suggestions`: what the last scan found, minus what is a project now and what was put off. */
 export const SuggestionsAnswerSchema = z.strictObject({
   suggestions: z.array(ProjectSuggestionSchema).max(MAX_SUGGESTIONS),
-  /** The folders "Not now" was said to, so a list built from another source (the ferret list) hides them too. */
+  /** The folders "Not now" was said to, so a list built from another source (the ferret list) hides them too. Exact. */
   dismissed: z.array(ProjectPathSchema).max(MAX_DISMISSED_SUGGESTIONS),
+  /** The checkouts a dismissed suggestion folded (a group's repositories, a repository's worktrees): hidden with it, and only these. */
+  folded: z.array(ProjectPathSchema).max(MAX_FOLDED_PATHS),
   /** A scan is running now (the first one after boot, or one asked for). */
   scanning: z.boolean(),
   /** When the last scan ended; absent until one has. */
@@ -68,8 +77,18 @@ export type DismissSuggestionRequest = z.infer<typeof DismissSuggestionRequestSc
 export const SUGGESTIONS_FORMAT = 1;
 export const SuggestionsFileSchema = z.strictObject({
   format: z.literal(SUGGESTIONS_FORMAT),
-  /** Oldest first. */
+  /** Oldest first. Exact: each hides that folder only (and, for a dismissed suggestion, what `groups` says it folded). */
   dismissed: z.array(ProjectPathSchema).max(MAX_DISMISSED_SUGGESTIONS),
+  /** For a dismissed suggestion that folded checkouts: the checkouts it folded. Oldest first; keyed by a path in `dismissed`. */
+  groups: z
+    .array(
+      z.strictObject({
+        path: ProjectPathSchema,
+        checkouts: z.array(ProjectPathSchema).max(MAX_FOLDED_PER_DISMISSAL),
+      }),
+    )
+    .max(MAX_DISMISSED_SUGGESTIONS)
+    .default([]),
   /** The repository root of each folder a ferret was started in that no project covers. Oldest first. */
   seen: z.array(ProjectPathSchema).max(MAX_SEEN_FOLDERS),
 });
@@ -81,6 +100,6 @@ export const SUGGESTIONS_STATE = defineState({
   store: 'json',
   format: SUGGESTIONS_FORMAT,
   schema: SuggestionsFileSchema,
-  // Two path lists, each capped above: a few hundred KiB at the very most.
-  maxBytes: 512 * 1024,
+  // Three path lists, each capped above: a few hundred KiB at the very most.
+  maxBytes: 1024 * 1024,
 });

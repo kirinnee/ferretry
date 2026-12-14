@@ -19,6 +19,8 @@ interface SuggestionsState {
   readonly answer: SuggestionsAnswer | null;
   /** Why the last read or write failed, when it did. */
   readonly error: string | null;
+  /** Every folder "Not now" was said to on this page and the daemon took, oldest first. Kept whatever a later answer lists. */
+  readonly dismissedHere: readonly string[];
 }
 
 export interface Suggestions extends SuggestionsState {
@@ -35,10 +37,11 @@ export function useSuggestions(client: ProjectsClient): Suggestions {
     owner: client,
     answer: null,
     error: null,
+    dismissedHere: [],
   });
   const [round, setRound] = useState(0);
   const polls = useRef(0);
-  const current = state.owner === client ? state : { owner: client, answer: null, error: null };
+  const current = state.owner === client ? state : { owner: client, answer: null, error: null, dismissedHere: [] };
 
   // `answered` only lands while the client is still the one on screen.
   const live = useRef(client);
@@ -48,6 +51,7 @@ export function useSuggestions(client: ProjectsClient): Suggestions {
     setState(previous => ({
       owner: from,
       answer: previous.owner === from ? previous.answer : null,
+      dismissedHere: previous.owner === from ? previous.dismissedHere : [],
       error: null,
       ...next,
     }));
@@ -95,12 +99,31 @@ export function useSuggestions(client: ProjectsClient): Suggestions {
     (path: string) => {
       const from = client;
       void dismissSuggestion(from, path).then(
-        answer => land(from, { answer, error: null }),
+        answer => {
+          if (live.current !== from) return;
+          // Only a "Not now" the daemon took is kept here: a refused one leaves the row where it was.
+          setState(previous => ({
+            owner: from,
+            answer,
+            error: null,
+            dismissedHere: [
+              ...(previous.owner === from ? previous.dismissedHere : []).filter(known => known !== path),
+              path,
+            ],
+          }));
+        },
         (cause: unknown) => land(from, { error: reasonOf(cause) }),
       );
     },
     [client, land],
   );
 
-  return { answer: current.answer, error: current.error, reload, rescan, dismiss };
+  return {
+    answer: current.answer,
+    error: current.error,
+    dismissedHere: current.dismissedHere,
+    reload,
+    rescan,
+    dismiss,
+  };
 }

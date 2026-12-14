@@ -16,6 +16,7 @@ const answer = (over: Partial<SuggestionsAnswer> = {}): SuggestionsAnswer => ({
     { path: '/h/solo', name: 'solo', kind: 'repo', repoCount: 1, repoNames: ['solo'], ferretsRan: false },
   ],
   dismissed: [],
+  folded: [],
   scanning: false,
   ...over,
 });
@@ -87,11 +88,32 @@ describe('suggestionLine', () => {
 });
 
 describe('suggestedRows: a put-off group (finding 5)', () => {
-  it('leaves out a ferret folder INSIDE a folder that was put off, not only the folder itself', () => {
-    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/group'] }), [
+  it('leaves out a ferret folder in a checkout the put-off group folded, and one beside it stays', () => {
+    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/group'], folded: ['/h/group/checkout'] }), [
       recent('/h/group/checkout'),
+      recent('/h/group/checkout/src'),
       recent('/h/group-other'),
     ]);
     expect(rows?.map(row => row.path)).toEqual(['/h/group-other']);
+  });
+
+  it('put off is exact: a plain folder said no to does not hide a folder inside it that is not one of its checkouts (finding 4)', () => {
+    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/ws'] }), [
+      recent('/h/ws'),
+      recent('/h/ws/real-repo'),
+    ]);
+    expect(rows?.map(row => row.path)).toEqual(['/h/ws/real-repo']);
+  });
+
+  it('a folder this page put off stays gone though the daemon no longer lists it (finding 3)', () => {
+    const rows = suggestedRows(
+      answer({ suggestions: [], dismissed: [] }),
+      [recent('/h/removed'), recent('/h/kept')],
+      ['/h/removed'],
+    );
+    expect(rows?.map(row => row.path)).toEqual(['/h/kept']);
+    expect(suggestedRows(answer({ suggestions: [] }), [recent('/h/removed')])?.map(row => row.path)).toEqual([
+      '/h/removed',
+    ]);
   });
 });

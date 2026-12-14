@@ -89,7 +89,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   // One list: the daemon's suggestions (a scan of the home, and the folders ferrets were started in) with the ferret list's own
   // folders folded in. Nothing in it is a project until a person taps "Make a project".
   const suggested = useSuggestions(client);
-  const rows = suggestedRows(suggested.answer, discoveries);
+  const rows = suggestedRows(suggested.answer, discoveries, suggested.dismissedHere);
 
   /**
    * One write, fenced by the client it was issued with. A registration is the one thing here that outlives a render:

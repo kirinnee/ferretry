@@ -19,8 +19,16 @@ export interface SuggestBound {
   within<T>(work: Promise<T>): Promise<T | undefined>;
 }
 
-/** A bound of `ms` from now on `clock`, also over when `signal` aborts. */
-export function suggestBound(clock: Pick<Clock, 'nowMs' | 'sleep'>, signal: AbortSignal, ms: number): SuggestBound {
+/**
+ * A bound of `ms` from now on `clock`, also over when `signal` aborts. A call already begun is waited for `graceMs` past
+ * the deadline (a reply to a person keeps it short).
+ */
+export function suggestBound(
+  clock: Pick<Clock, 'nowMs' | 'sleep'>,
+  signal: AbortSignal,
+  ms: number,
+  graceMs: number = GIVE_UP_AFTER_MS,
+): SuggestBound {
   const deadline = clock.nowMs() + ms;
   return {
     expired: () => signal.aborted || clock.nowMs() >= deadline,
@@ -28,7 +36,7 @@ export function suggestBound(clock: Pick<Clock, 'nowMs' | 'sleep'>, signal: Abor
       const finished = new AbortController();
       const stop = AbortSignal.any([signal, finished.signal]);
       const giveUp = clock
-        .sleep(milliseconds(Math.max(deadline - clock.nowMs(), 0) + GIVE_UP_AFTER_MS), stop)
+        .sleep(milliseconds(Math.max(deadline - clock.nowMs(), 0) + graceMs), stop)
         .then(() => undefined);
       // A stopped job or the end of this wait rejects the sleep: that is the wait being over, not a failure.
       const gave = giveUp.catch(() => undefined);
