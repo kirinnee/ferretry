@@ -21,9 +21,10 @@ describe('the voice-mode entry message', () => {
     expect(VOICE_ENTRY_MESSAGE).not.toContain('reply once');
   });
 
-  test('tells the ferret plainly that no reply is needed to it, so an idle ferret stays silent until the next message', () => {
+  test('tells a busy ferret to carry on, and an idle one that no reply is needed so it stays silent until the next message', () => {
+    expect(VOICE_ENTRY_MESSAGE).toContain('If you are in the middle of a task, carry on with it;');
     expect(VOICE_ENTRY_MESSAGE).toContain(
-      'No reply is needed to this message: say nothing until I write or speak next.',
+      'otherwise no reply is needed to this message: say nothing until I write or speak next.',
     );
   });
 
