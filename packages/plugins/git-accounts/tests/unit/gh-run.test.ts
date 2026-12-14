@@ -121,6 +121,57 @@ const everything = (world: Awaited<ReturnType<typeof boot>>) =>
     JSON.stringify(world.gate.audits),
   ].join('\n');
 
+describe('project write checks on the mounted routes', () => {
+  test('a ferret cannot write another repo through -R, a positional PR URL, or a REST endpoint; reads remain open', async () => {
+    const world = await boot({
+      projects: [linked('/w')],
+      ferretFolders: { mine: '/w' },
+      standing: () => ferretStanding('mine' as never),
+    });
+    try {
+      for (const argv of [
+        ['pr', 'comment', '1', '-R', 'acme/other', '--body', 'hello'],
+        ['pr', 'close', 'https://github.com/acme/other/pull/1', '-R', 'acme/app'],
+        ['api', 'repos/acme/other/issues', '-f', 'title=hello'],
+      ])
+        expect((await world.gh(argv, '/w')).json()).toEqual({
+          refused:
+            'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+        });
+      expect(world.calls).toHaveLength(0);
+      expect((await world.gh(['pr', 'comment', '1', '--body', 'hello'], '/w')).json()).toMatchObject({ exitCode: 0 });
+      expect((await world.gh(['pr', 'view', '1', '-R', 'acme/other'], '/w')).json()).toMatchObject({ exitCode: 0 });
+    } finally {
+      await world.host.stop();
+    }
+  });
+
+  test('the SSH check takes its project only from the caller, validates the bounded request, and refuses unknown commands', async () => {
+    let standing = ferretStanding('mine' as never);
+    const world = await boot({ projects: [linked('/w')], ferretFolders: { mine: '/w' }, standing: () => standing });
+    const ssh = (body: unknown) => world.request('POST', '/v1/git-accounts/ssh/check', body);
+    try {
+      expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/other'"] })).json()).toEqual({
+        refused:
+          'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.',
+      });
+      expect((await ssh({ argv: ['git@github.com', 'sh'] })).json()).toHaveProperty('refused');
+      expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/other'"] })).json()).toEqual({
+        refused: expect.stringContaining('SSH key is unavailable'),
+      });
+      expect((await ssh({ argv: ['git@github.com', "git-receive-pack 'acme/app'"], account: ACCOUNT })).status).toBe(
+        400,
+      );
+      expect((await ssh({ argv: ['x'.repeat(150_000)] })).status).toBe(400);
+      standing = ferretStanding('neighbour' as never);
+      expect((await ssh({ argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).json()).toHaveProperty('refused');
+      expect(world.calls).toHaveLength(0);
+    } finally {
+      await world.host.stop();
+    }
+  });
+});
+
 describe('the gh that gets a token is the real one, never a file in the state home', () => {
   const HOME = '/home/o/.ferretry';
   const SHIMS = `${HOME}/state/git-accounts/downloads/shims`;

@@ -102,6 +102,8 @@ export function gitEnvironment(
   account: GitAccount,
   kit: AccountKit | undefined,
   gpg?: GpgKit,
+  sshHelper?: string,
+  aliases: readonly string[] = [],
 ): Readonly<Record<string, string>> {
   const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
@@ -125,10 +127,18 @@ export function gitEnvironment(
     );
   if (kit?.auth)
     settings.push(
-      ['core.sshCommand', sshCommand(kit)],
+      ['core.sshCommand', sshHelper === undefined ? sshCommand(kit) : word(sshHelper)],
       [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
     );
+  if (kit?.auth && sshHelper !== undefined) {
+    settings.push(['ssh.variant', 'ssh']);
+    for (const alias of new Set(aliases)) {
+      settings.push([`url.${forge.insteadOf.ssh}.insteadOf`, `git@${alias}:`]);
+      settings.push([`url.ssh://git@${forge.host}/.insteadOf`, `ssh://git@${alias}/`]);
+    }
+  }
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
+  if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
   if (kit !== undefined) env['SSH_AUTH_SOCK'] = kit.socket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;
   settings.forEach(([key, value], index) => {

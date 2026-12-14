@@ -3,6 +3,7 @@ import type { GitAccount, GitAccountRemoved, GitDeviceFlow, GitDeviceFlowStatus 
 import { seconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { ghVerbs } from './gh.ts';
+import { gitSshVerb } from './git-ssh.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -30,6 +31,7 @@ export default implementCli(manifest, {
     return {
       verbs: {
         ...ghVerbs(context),
+        'git-ssh': gitSshVerb(context),
         'git account add': async invocation => {
           const flow = await client.call<GitDeviceFlow>('POST /v1/git-accounts/:provider/device', {
             params: { provider: flowProvider },

@@ -1,5 +1,6 @@
 /** `launch.parts`: a ferret in a project linked to a Git account gets that account's agent and git settings (r9 B4). */
 import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { accountForFolder } from '../../lib/account-for-folder.ts';
@@ -13,9 +14,11 @@ export interface AccountLaunchDeps {
   projects(): Promise<readonly ProjectInfo[]>;
   accounts(): Promise<readonly GitAccount[]>;
   /** The account's agent and files, started on first ask; `undefined` when it has no key Ferretry made. */
-  kit(account: GitAccountId): Promise<AccountKit | undefined>;
+  kit(account: GitAccountId, project: ProjectInfo['id']): Promise<AccountKit | undefined>;
   /** The account's memory signer and public-only keyring, started on first ask; `undefined` when it signs another way. */
   gpg?(account: GitAccountId): Promise<GpgKit | undefined>;
+  /** The managed helper; a linked launch cannot fall back to direct SSH when repair fails. */
+  sshHelper?(): Promise<string | undefined>;
 }
 
 const KEY_UNAVAILABLE =
@@ -35,11 +38,12 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const accounts = await deps.accounts();
       const found = accountForFolder(spec.folder, projects, id => accounts.some(account => account.id === id));
       const account = accounts.find(each => each.id === found?.account);
-      if (account === undefined) return [];
+      const project = projects.find(each => each.id === found?.project);
+      if (account === undefined || project === undefined) return [];
       let kit: AccountKit | undefined;
       let gpg: GpgKit | undefined;
       try {
-        kit = await deps.kit(account.id);
+        kit = await deps.kit(account.id, project.id);
         gpg = await deps.gpg?.(account.id);
       } catch {
         // Without a word the pane would push with the machine's own ssh identity: say so, never why (no error text),
@@ -53,7 +57,13 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
         ];
       }
       if (gpg === undefined && (kit === undefined || (!kit.auth && !kit.signing))) return [];
-      return [{ kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg) }];
+      const helper = kit?.auth && deps.sshHelper !== undefined ? await deps.sshHelper() : undefined;
+      if (kit?.auth && deps.sshHelper !== undefined && helper === undefined)
+        throw new LaunchRefusal('Git SSH helper unavailable');
+      const aliases = (project?.repos ?? []).flatMap(repo => (repo.via === undefined ? [] : [repo.via]));
+      return [
+        { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg, helper, aliases) },
+      ];
     },
   };
 }

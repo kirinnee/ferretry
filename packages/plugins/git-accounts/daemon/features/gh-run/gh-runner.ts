@@ -30,6 +30,8 @@ import {
 import { accountForFolder } from '../../lib/account-for-folder.ts';
 import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
+import { remoteRepository } from '../../../contract/repository.ts';
+import { ghWriteRefusal } from '../push-check/gh-write.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -42,7 +44,6 @@ const NO_PROJECT =
   "This folder is in no project linked to a GitHub account, so Ferretry's gh has no account here. Link one on the project page.";
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
-const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/u;
 
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
@@ -136,13 +137,21 @@ export class GhRunner {
       return { exitCode: 0, stdout: signedInAs(account), stderr: '' };
     }
 
-    const repo = repoOf(found?.repo?.remote);
+    const repo = remoteRepository(found?.repo?.remote, account.host);
     let argv = verdict.argv;
     if (repo !== undefined && argv[0] === 'api') argv = fillPlaceholders(argv, repo);
     if (verdict.repoCommand && !namesRepository(argv)) {
       if (repo === undefined) return refused(NO_REPOSITORY, { account: account.id });
       argv = withRepository(argv, repo);
     }
+    const writeRefused = ghWriteRefusal(
+      argv,
+      repo,
+      projects.find(each => each.id === found?.project),
+      account,
+      accounts,
+    );
+    if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
 
     return this.#limited(caller, verdict.command, account.id, async () => {
       try {
@@ -220,12 +229,6 @@ export class GhRunner {
 
 const pick = (accounts: readonly GitAccount[], wanted: string): GitAccount | undefined =>
   accounts.find(account => account.id === wanted || account.login.toLowerCase() === wanted.toLowerCase());
-
-/** `owner/name` from a project's recorded remote, only when it is a github.com repository. */
-function repoOf(remote: string | undefined): string | undefined {
-  const match = remote === undefined ? null : GITHUB_REPO.exec(remote);
-  return match === null || match === undefined ? undefined : `${match[1] as string}/${match[2] as string}`;
-}
 
 const signedInAs = (account: GitAccount): string =>
   `github.com\n  ✓ Logged in to github.com as ${account.login} (Ferretry)\n  - Token scopes: ${account.scopes.join(', ') || 'none'}\n`;
