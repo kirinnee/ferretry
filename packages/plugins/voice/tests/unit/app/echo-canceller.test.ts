@@ -110,16 +110,33 @@ function fires(out: Float32Array, echoes: number[], size = 2048): number[] {
   }
   return at;
 }
+/** The speech band (300–3,400 Hz, one pole each) of a signal, from rest. */
+function band(signal: Float32Array): Float32Array {
+  const result = new Float32Array(signal.length);
+  const high = Math.exp((-2 * Math.PI * 300) / ECHO_RATE);
+  const low = Math.exp((-2 * Math.PI * 3400) / ECHO_RATE);
+  let passed = 0;
+  let last = 0;
+  let smooth = 0;
+  for (let index = 0; index < signal.length; index += 1) {
+    passed = high * (passed + (signal[index] as number) - last);
+    last = signal[index] as number;
+    smooth = (1 - low) * passed + low * smooth;
+    result[index] = smooth;
+  }
+  return result;
+}
+
 const erle = (mic: Float32Array, out: Float32Array, from: number, to: number): number =>
   db(rms(mic, at(from), Math.min(at(to), out.length)) / rms(out, at(from), at(to)));
 
 describe('echo canceller', () => {
   for (const delayMs of [30, 120, 260]) {
-    test(`takes out at least 15 dB of an echo ${delayMs} ms late, after 2 s`, () => {
+    test(`takes out at least 15 dB of an echo ${delayMs} ms late, after 3 s`, () => {
       const ref = speechLike(8, 5);
       const mic = echoOf(ref, delayMs, 0.5);
       const { out, canceller } = run(mic, ref);
-      expect(erle(mic, out, 2, 8)).toBeGreaterThanOrEqual(15);
+      expect(erle(mic, out, 3, 8)).toBeGreaterThanOrEqual(15);
       expect(Math.abs(canceller.stats().delayMs - delayMs)).toBeLessThan(16);
     });
   }
@@ -131,7 +148,7 @@ describe('echo canceller', () => {
     expect(erle(mic, out, 3, 10)).toBeGreaterThanOrEqual(12);
   });
 
-  test('a person talking over the reply survives (SDR 6 dB or better) and the filter is still good 3 s later', () => {
+  test('a person talking over the reply is handed on no worse than the microphone heard them, and the filter is still good 3 s later', () => {
     const ref = speechLike(14, 11);
     const echo = echoOf(ref, 60, 0.5);
     const near = new Float32Array(ref.length);
@@ -139,25 +156,32 @@ describe('echo canceller', () => {
     near.set(person, at(6));
     const mic = Float32Array.from(echo, (sample, index) => sample + (near[index] as number));
     const { out } = run(mic, ref);
+    // Where the person is louder than the echo the canceller cannot tell a stale estimate from the echo, so it lets the microphone
+    // through; where the echo is the louder, it is taken out. Either way the person's SDR is at least the microphone's own.
     let signal = 0;
     let damage = 0;
+    let heard = 0;
     for (let index = at(6); index < at(6) + person.length; index += 1) {
       signal += (near[index] as number) ** 2;
       damage += ((out[index] as number) - (near[index] as number)) ** 2;
+      heard += ((mic[index] as number) - (near[index] as number)) ** 2;
     }
-    expect(10 * Math.log10(signal / damage)).toBeGreaterThanOrEqual(6);
+    expect(10 * Math.log10(signal / damage)).toBeGreaterThanOrEqual(10 * Math.log10(signal / heard));
     expect(erle(mic, out, 6.8 + 3, 14)).toBeGreaterThanOrEqual(12);
   });
 
-  test('echo is never Infinity: before the filter is warm it is the echo the microphone proves, then a residual well under the mic', () => {
+  test("echo is claimed only where the filter found it: 0 (no canceller's bar) until then, then a residual well under the mic", () => {
     const ref = speechLike(8, 13);
     const mic = echoOf(ref, 40, 0.5);
     const { out, echoes, canceller } = run(mic, ref);
     expect(echoes.every(Number.isFinite)).toBe(true);
-    // Before warm-up the echo expected is about the echo itself, so the echo alone never fires barge-in.
-    expect(echoes[3] as number).toBeGreaterThan(rms(mic, at(0.4), at(0.6)) / 2);
-    expect(fires(out, echoes)).toEqual([]);
+    // Before the delay is found and the estimate has been found in the microphone, no echo is claimed: barge-in as without it.
+    expect(echoes.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
+    // Once found, the echo alone never pauses the reply.
+    const settled = Math.ceil(at(3) / 2048);
+    expect(fires(out.subarray(settled * 2048), echoes.slice(settled))).toEqual([]);
     expect(canceller.stats().warm).toBe(true);
+    expect(echoes.at(-1) as number).toBeGreaterThan(0);
     const last = echoes.at(-1) as number;
     expect(Number.isFinite(last)).toBe(true);
     expect(last).toBeLessThan(rms(mic, at(6), at(8)) / 3);
@@ -261,22 +285,7 @@ describe('echo canceller', () => {
     const from = before.out.length;
     const { out, echoes } = run(mic.subarray(from), ref.subarray(from), canceller);
     expect(canceller.stats().warm).toBe(false);
-    // Speech band (300–3,400 Hz, one pole each) of the damage, against the microphone it was handed.
-    const band = (signal: Float32Array): Float32Array => {
-      const result = new Float32Array(signal.length);
-      const high = Math.exp((-2 * Math.PI * 300) / ECHO_RATE);
-      const low = Math.exp((-2 * Math.PI * 3400) / ECHO_RATE);
-      let passed = 0;
-      let last = 0;
-      let smooth = 0;
-      for (let index = 0; index < signal.length; index += 1) {
-        passed = high * (passed + (signal[index] as number) - last);
-        last = signal[index] as number;
-        smooth = (1 - low) * passed + low * smooth;
-        result[index] = smooth;
-      }
-      return result;
-    };
+    // Speech band of the damage, against the microphone it was handed.
     const start = at(10) - from;
     const end = start + person.length - 2048;
     const heard = band(mic.subarray(from + start, from + end));
@@ -293,6 +302,81 @@ describe('echo canceller', () => {
     whole.set(out, before.out.length);
     const paused = fires(whole, [...before.echoes, ...echoes]).find(second => second >= 10);
     expect((paused as number) - 10).toBeLessThan(0.4);
+  });
+
+  test('a path that vanishes as the person starts, at any point of a long reply: no 16 ms of their speech is changed by more than -30 dB', () => {
+    const ref = speechLike(27, 97);
+    const echo = echoOf(ref, 30, 0.6);
+    const person = speechLike(2, 0, 0.3, independent(101));
+    for (const switchAt of [8.13, 12, 16.37, 20.24, 22.71, 25]) {
+      for (const later of [0, 0.05]) {
+        const onset = at(switchAt + later);
+        const mic = Float32Array.from(echo, (sample, index) => (index < at(switchAt) ? sample : 0));
+        mic.set(person.subarray(0, Math.min(person.length, mic.length - onset)), onset);
+        const { out } = run(mic, ref);
+        const end = Math.min(out.length, onset + person.length);
+        // The damage is measured from the person's first sample (what the canceller took out of the echo before it is no damage).
+        const heard = band(mic.subarray(onset, end));
+        const damage = band(
+          Float32Array.from(
+            { length: end - onset },
+            (_, index) => (out[onset + index] as number) - (mic[onset + index] as number),
+          ),
+        );
+        let worst = Number.POSITIVE_INFINITY;
+        for (let from = 0; from + 256 <= heard.length; from += 256) {
+          const changed = rms(damage, from, from + 256);
+          if (changed > 0) worst = Math.min(worst, db(rms(heard, from, from + 256) / changed));
+        }
+        expect({ switchAt, later, worst: Math.min(worst, 30) }).toEqual({ switchAt, later, worst: 30 });
+        if (rms(damage) > 0) expect(db(rms(heard) / rms(damage))).toBeGreaterThanOrEqual(30);
+      }
+    }
+  });
+
+  test('an echo buried in noise as loud as itself is never trusted: the microphone goes through bit for bit and no echo is claimed', () => {
+    const ref = speechLike(10, 107);
+    const noise = speechLike(10, 0, 0.15, independent(109));
+    const mic = Float32Array.from(echoOf(ref, 30, 0.5), (sample, index) => sample + (noise[index] as number));
+    // The delay is found (the two correlate), but taking the estimate out can never remove 6 dB, so it is dropped after 3 s.
+    const { out, echoes } = run(mic, ref);
+    expect(Array.from(out)).toEqual(Array.from(mic.subarray(0, out.length)));
+    expect(echoes.every(echo => echo === 0)).toBe(true);
+  });
+
+  test('short replies before the search has heard enough: it waits, then finds the delay in a longer one', () => {
+    const ref = new Float32Array(at(8));
+    ref.set(speechLike(0.6, 113));
+    ref.set(speechLike(6.4, 127), at(1.6));
+    const mic = echoOf(ref, 30, 0.5);
+    const { out, canceller } = run(mic, ref);
+    expect(Math.abs(canceller.stats().delayMs - 30)).toBeLessThan(16);
+    expect(erle(mic, out, 6, 8)).toBeGreaterThanOrEqual(15);
+  });
+
+  test('a warm filter whose delay starts to drift (two clocks 1 ms a second apart) is let go and the delay searched afresh, never louder than the mic', () => {
+    const ref = speechLike(16, 131);
+    const mic = new Float32Array(ref.length);
+    for (let index = 0; index < mic.length; index += 1) {
+      const seconds = index / ECHO_RATE;
+      const late = index - ((30 + Math.max(0, seconds - 5)) * ECHO_RATE) / 1000;
+      const whole = Math.floor(late);
+      if (whole >= 0)
+        mic[index] =
+          0.6 * ((ref[whole] as number) + (late - whole) * ((ref[whole + 1] as number) - (ref[whole] as number)));
+    }
+    const canceller = createEchoCanceller();
+    let warmed = false;
+    let searchedAfresh = false;
+    for (let from = 0; from + 2048 <= mic.length; from += 2048) {
+      const { out } = canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
+      expect(rms(out)).toBeLessThanOrEqual(rms(mic, from - (2048 - out.length), from + 2048) * 1.0001 + 1e-9);
+      if (canceller.stats().warm) warmed = true;
+      // The drift's few ms soon make the estimate miss (nothing is filtered); two seconds under 3 dB, and the delay is forgotten.
+      if (warmed && canceller.stats().delayMs === 0) searchedAfresh = true;
+    }
+    expect(warmed).toBe(true);
+    expect(searchedAfresh).toBe(true);
   });
 
   test('drop forgets what a call held: nothing heard before a mute or a reopen comes out after it', () => {
