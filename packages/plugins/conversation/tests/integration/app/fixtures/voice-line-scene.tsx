@@ -41,12 +41,38 @@ const TEACHING = [
   FENCE,
 ].join('\n');
 
-const entries: readonly TranscriptEntry[] = [
+// What MiniMax wrote through Claude Code: the whole answer, paragraphs and markdown, inside ONE tag (and an answer that never closed it).
+// Shown alone with `?scene=whole`.
+const WHOLE_ANSWER = [
+  '<voice>Small folder with three files, all short text.',
+  '',
+  'The README is a one-line note titled **Garden**, saying the tomatoes need water on Tuesdays.',
+  '',
+  'The notes folder holds a shopping list:',
+  '',
+  '- eggs',
+  '- milk',
+  '',
+  'And `pets.csv` is a tiny two-column table counting three ferrets.',
+  '',
+  'Nothing hidden or unusual.</voice>',
+].join('\n');
+const UNCLOSED = 'Checked.\n\n<voice>The folder is fine and nothing needs fixing.';
+
+const wholeEntries: readonly TranscriptEntry[] = [
+  { id: 'u3', kind: 'user', text: 'What is in this folder?' },
+  { id: 'a3', kind: 'assistant', text: WHOLE_ANSWER },
+  { id: 'u4', kind: 'user', text: 'Anything to fix?' },
+  { id: 'a4', kind: 'assistant', text: UNCLOSED },
+];
+
+const baseEntries: readonly TranscriptEntry[] = [
   { id: 'u1', kind: 'user', text: '(voice) Is the release ready?' },
   { id: 'a1', kind: 'assistant', text: SPOKEN },
   { id: 'u2', kind: 'user', text: 'How do I make you speak?' },
   { id: 'a2', kind: 'assistant', text: TEACHING },
 ];
+const entries = params.get('scene') === 'whole' ? wholeEntries : baseEntries;
 
 const surface = {
   agentReferenceResolver: () => null,

@@ -302,11 +302,20 @@ spoken line is.
   holding the same sentence are both marked.
 - **Said:** when a reply holds at least one **closed** line, Read aloud and Auto-read say **only those lines** (same sentence splitting,
   same one-minute cap) and none of the written work around them. A reply with no closed line is read exactly as before.
-- **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); an
-  opening tag whose closing tag is not in the same paragraph; a stray closing tag; an empty line (the tags are dropped). Nested opening
-  tags fold into one line that ends at the first closing tag.
-- **Still arriving:** an unclosed tag at the very end of a message that is streaming is drawn as an open line (with "…") and never
-  said; in a finished message it stays visible as the text it was.
+- **One block, many paragraphs:** a spoken block may run over several paragraphs and hold markdown (lists, bold, links, inline code). The
+  chat shows it as ONE speaker line of plain words (markup gone, code blocks left out of the words, a paragraph or list item with no stop gets
+  one). A block that holds any code (a code block or an inline `code span`) is drawn in its speaker line as it was written, markdown and
+  code exactly as typed, so no code is ever changed or lost; the plain words are then only what is said (and the voice's place in the line
+  is not painted). A literal `<voice>` inside a code span of the block stays in the words. While the opener is the last thing that has arrived,
+  nothing of it is drawn: not even the raw tag for the moment before the first word.
+- **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); a stray
+  closing tag; an empty block (the tags are dropped). Nested opening tags fold into one line that ends at the first closing tag.
+- **Unclosed:** an opening tag that starts a line, with no closing tag, runs to the end of the message. While the message is arriving it is
+  drawn as an open line (with "…") and never said; in a finished message it is the spoken answer (drawn and read aloud). A raw `<voice>`
+  tag is never drawn. An opening tag in the middle of a sentence with no closing tag is just text. The live reader treats a row as finished
+  once the ferret went on after it (more words, a tool call, a send) or the person spoke, so its unclosed answer is said then (a peer's
+  message finishes nothing, and a line the end-of-turn reading already took is never offered again); the last row stays silent while it arrives, and
+  the end-of-turn reading says it once, after the lines already said, never an empty reading.
 
 ## Auto-read replies: a finished turn, read aloud
 

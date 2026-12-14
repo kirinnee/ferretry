@@ -26,11 +26,12 @@
  */
 
 /**
- * The closed `<voice>` lines of one row's text, in order (an open line, still being written, is not one). The grammar is
+ * The closed `<voice>` lines of one row's text, in order (an open line, still being written, is not one). `final`: the row is
+ * finished (anything came after it, or the turn ended), so a block it left unclosed is the spoken answer and counts as a line. The grammar is
  * Conversation's `splitVoice`; this contract is handed it rather than importing it (a plugin contract does not import another's),
  * and the app's `live-reader.ts` binds it.
  */
-export type ClosedLines = (text: string) => readonly string[];
+export type ClosedLines = (text: string, final: boolean) => readonly string[];
 /** What a spoken line is for: the `first` of a turn is never outdated; any other line is outdated only once it is known to be progress. */
 export type LineKind = 'first' | 'line';
 
@@ -148,16 +149,23 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       // The opener is a line with NO tool call before it in the turn: a ferret that started with a tool skipped it, and its first
       // tagged line is a status update (progress), not the opener.
       const firstWork = held.findIndex((row, index) => index > lastPerson && isWork(row));
+      // A row is finished once the ferret itself went on (more words, a tool, a send) or the person spoke after it: an unclosed
+      // block in it is spoken now. A peer's message is no such evidence, so it never finishes a row (the turn's end reads it).
+      const lastOwn = held.findLastIndex(row => (row.kind === 'assistant' || isWork(row)) && row.peer === undefined);
+      const finishedBefore = Math.max(lastOwn, lastPerson);
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
-        const lines = closedLines(row.text);
+        const lines = closedLines(row.text, index < finishedBefore);
         const from = consumed.get(row.id) ?? 0;
         consumed.set(row.id, Math.max(from, lines.length));
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
         if (silent || index < lastPerson || !visible || cutTurn) return;
         lines.slice(from).forEach((text, offset) => {
+          const id = lineId(row.id, from + offset);
+          // A line the end-of-turn reading already took (or the voice already has) is never offered again.
+          if (said.has(id)) return;
           out.push({
-            id: lineId(row.id, from + offset),
+            id,
             text,
             kind: linesThisTurn === 0 && (firstWork === -1 || index < firstWork) ? 'first' : 'line',
           });
@@ -195,7 +203,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
     unsaid(pick, again) {
       if (cutTurn) return '';
       const lines = (pick.rows ?? []).flatMap(row =>
-        closedLines(row.text).map((text, index) => ({ id: lineId(row.id, index), text })),
+        closedLines(row.text, true).map((text, index) => ({ id: lineId(row.id, index), text })),
       );
       if (lines.length === 0) return pick.markdown;
       const owed = lines.filter(line => !said.has(line.id));
@@ -205,7 +213,9 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       // What is handed to the reading is the reading's: a failure later must not hand it out a second time.
       for (const line of owed) said.set(line.id, 'played');
       if (owed.length === lines.length) return pick.markdown;
-      return owed.map(line => `<voice>${line.text}</voice>`).join('\n\n');
+      // A line's words may hold a literal tag (it was inline code): it goes back in a code span, so reading the lines again
+      // neither ends a line early nor drops it (the words never hold a backtick: the grammar takes them out).
+      return owed.map(line => `<voice>${line.text.replace(/<\/?voice>/gu, '`$&`')}</voice>`).join('\n\n');
     },
     reset() {
       consumed = new Map();

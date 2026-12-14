@@ -78,12 +78,13 @@ afterAll(async () => {
 
 const VIEWPORTS = [
   { name: '390', viewport: { width: 390, height: 1_100 }, deviceScaleFactor: 2, phone: true },
-  { name: '1440', viewport: { width: 1_440, height: 900 }, deviceScaleFactor: 1, phone: false },
+  { name: '1280', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1, phone: false },
 ] as const;
 
 const open = async (
   viewport: (typeof VIEWPORTS)[number],
   scheme: 'light' | 'dark',
+  scene = '',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: viewport.viewport,
@@ -97,8 +98,9 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  await tab.goto(`${origin}/?theme=studio-${scheme}`);
+  await tab.goto(`${origin}/?theme=studio-${scheme}${scene === '' ? '' : `&scene=${scene}`}`);
   await tab.waitForSelector('[data-fy-voice-line]');
+  if (scene !== '') return { tab, close: async () => await context.close() };
   // The first answer's prose is read in a worker: wait until its terminal is drawn.
   await tab.waitForSelector('.dh-doc .term');
   await tab.waitForFunction(
@@ -178,4 +180,34 @@ describe('a spoken line in a chat reply', () => {
           await close();
         }
       });
+});
+
+describe('a whole answer inside one tag (and a tag left open)', () => {
+  for (const viewport of VIEWPORTS)
+    it(`is one speaker line, with no raw tag (${viewport.name})`, async () => {
+      const { tab, close } = await open(viewport, 'light', 'whole');
+      try {
+        // The line drawn as written is read in a worker: wait until its list is drawn.
+        await tab.waitForSelector('[data-fy-voice-line] li');
+        const m = await tab.evaluate(() => ({
+          lines: [...document.querySelectorAll('[data-fy-voice-line] .fy-voice-line__words')].map(w => w.textContent),
+          items: document.querySelectorAll('[data-fy-voice-line] li').length,
+          code: document.querySelector('[data-fy-voice-line] code')?.textContent ?? '',
+          text: document.querySelector('.fy-chat-log__messages')?.textContent ?? '',
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        }));
+        // The whole answer holds inline code, so its one speaker line is drawn as written: list and code kept.
+        expect(m.lines).toHaveLength(2);
+        expect(m.lines[0]).toContain('Small folder with three files, all short text.');
+        expect(m.lines[0]).toContain('Nothing hidden or unusual.');
+        expect(m.items).toBe(2);
+        expect(m.code).toBe('pets.csv');
+        expect(m.lines[1]).toBe('The folder is fine and nothing needs fixing.');
+        expect(m.text).not.toMatch(/<\/?voice>/u);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `whole-${viewport.name}.png`) });
+      } finally {
+        await close();
+      }
+    });
 });

@@ -753,7 +753,7 @@ export function speakableSegments(markdown: string, options: SpeakableOptions = 
     const cap = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : READING_CHARACTERS_PER_MINUTE;
     const scanned = scanWindow(source);
     // A reply that marks words as spoken (`<voice>…</voice>`, Conversation's grammar) says ONLY those words.
-    const lines = spokenLines(scanned);
+    const lines = spokenLines(scanned, { final: scanned.length === source.length });
     let tamed = tame(scanned);
     let all: SpeakableSegment[];
     if (lines.length > 0) {

@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { splitVoice } from '@ferretry/plugin-conversation/contract';
 import { createLiveReader, type LiveRow } from '../../../app/lib/voice-mode/live-reader.ts';
+import { speakableSegments } from '../../../app/lib/voice-chat/speakable.ts';
+import { createTailReader } from '../../../contract/index.ts';
 
 /**
  * Which `<voice>` lines of a streaming reply are new, which are KNOWN to be progress, and what became of each. Pure: no clock,
@@ -125,6 +128,44 @@ describe('which lines are KNOWN to be progress', () => {
     const ask = person('u1');
     const looked = reader.observe([person('u0'), ask, tool(), ferret('<voice>Done.</voice>', 'a2')], LIVE);
     expect(looked.progress).toEqual([]);
+  });
+});
+
+describe('a closed block followed by an answer whose closing tag never came', () => {
+  const row = '<voice>On it.</voice>\n\nWork is done. Everything passes.\n\n<voice>All three checks pass.';
+  const pick = (markdown: string) => ({ markdown, rows: [{ id: 'a1', text: markdown }] });
+
+  test('while the row is the last one it is still arriving: only the closed block is said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret(row)], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'On it.', kind: 'first' },
+    ]);
+  });
+
+  test('a row with anything after it is finished: its unclosed answer is a line of its own, once', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    reader.observe([person('u0'), ask, ferret(row)], LIVE);
+    const looked = reader.observe([person('u0'), ask, ferret(row), tool()], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'All three checks pass.', kind: 'line' }]);
+    expect(reader.observe([person('u0'), ask, ferret(row), tool()], LIVE).lines).toEqual([]);
+  });
+
+  test('at the end of the turn the answer is read once, with what was said live left out', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    expect(reader.unsaid(pick(row))).toBe('<voice>All three checks pass.</voice>');
+    expect(reader.unsaid(pick(row))).toBe('');
+  });
+
+  test('an answer that is only an unclosed block is read whole at the end of the turn', () => {
+    const reader = createLiveReader();
+    const only = '<voice>The whole answer, never closed.';
+    expect(reader.unsaid(pick(only))).toBe(only);
   });
 });
 
@@ -256,5 +297,55 @@ describe('a reply that is still being said when the turn ends', () => {
     // The failed line is read now; the other is still being said, and a failure of it is handed back as well.
     expect(other.unsaid(two, () => (retried += 1))).toBe('<voice>On it.</voice>');
     expect(other.unsaid(two)).toBe('');
+  });
+});
+
+describe('a peer message after the turn', () => {
+  const peer = (id = 'p1'): LiveRow => ({ id, kind: 'user', text: 'a note from another ferret', peer: true });
+  const answer = '<voice>Everything passes.';
+  const pick = { markdown: answer, rows: [{ id: 'a1', text: answer }] };
+
+  test('never replays an answer the end-of-turn reading already took', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret(answer)], LIVE).lines).toEqual([]);
+    expect(reader.unsaid(pick)).toBe(answer);
+    expect(reader.observe([person('u0'), ask, ferret(answer), peer()], LIVE).lines).toEqual([]);
+    expect(reader.observe([person('u0'), ask, ferret(answer), peer(), peer('p2')], LIVE).lines).toEqual([]);
+  });
+
+  test('does not finish a row still arriving: its open block stays silent', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Half an ans'), peer()], LIVE).lines).toEqual([]);
+  });
+});
+
+describe('a literal closing tag in inline code of an answer owed at the end of the turn', () => {
+  const row = '<voice>On it.</voice>\n\n<voice>Type `</voice>` and then run the checks.';
+  const closedLines = (text: string, final: boolean): readonly string[] =>
+    splitVoice(text, { final }).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
+
+  test('Auto-read says the whole answer, not the words before the tag', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.accepted('a1#0')('played');
+    const reading = reader.unsaid({ markdown: row, rows: [{ id: 'a1', text: row }] });
+    expect(
+      speakableSegments(reading)
+        .segments.map(segment => segment.text)
+        .join(' '),
+    ).toContain('and then run the checks.');
+  });
+
+  test('the Tail stream says the whole answer too', () => {
+    const reader = createTailReader(closedLines);
+    reader.record({ recordId: 'u1', kind: 'user', text: 'go' });
+    const opened = reader.record({ recordId: 'a1', kind: 'assistant-text', text: row });
+    for (const line of opened.lines) reader.accepted(line.id);
+    const ended = reader.record({ recordId: 'x1', kind: 'turn', text: 'end' });
+    expect(closedLines(ended.reading ?? '', true)).toEqual(['Type </voice> and then run the checks.']);
   });
 });

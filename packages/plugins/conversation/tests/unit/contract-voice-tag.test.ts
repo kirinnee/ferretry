@@ -65,13 +65,12 @@ describe('code is text, never a spoken line', () => {
 });
 
 describe('what ends or breaks a line', () => {
-  test('a blank line before the closing tag leaves the opener unclosed (text)', () => {
-    expect(spokenLines('<voice>one\n\ntwo</voice>')).toEqual([]);
-    expect(shape('<voice>one\n\ntwo</voice>')[0]).toContain('<voice>one');
+  test('a blank line inside the tags does not end the block: paragraphs are one spoken answer', () => {
+    expect(shape('<voice>one\n\ntwo</voice>')).toEqual(['voice:one. two']);
   });
 
-  test('a fence before the closing tag leaves the opener unclosed', () => {
-    expect(spokenLines(`<voice>one\n${FENCE}\nx\n${FENCE}\n</voice>`)).toEqual([]);
+  test('a code block inside the tags is not said', () => {
+    expect(shape(`<voice>one\n${FENCE}\nx = 1\n${FENCE}\ntwo</voice>`)).toEqual(['voice:one. two']);
   });
 
   test('nested openers are one line: the first closer ends it, inner openers go', () => {
@@ -82,9 +81,25 @@ describe('what ends or breaks a line', () => {
     expect(shape('hello </voice> there')).toEqual(['text:hello </voice> there']);
   });
 
-  test('an unclosed opener mid-message is text', () => {
+  test('an unclosed opener that starts a line runs to the end of the message (open, never said)', () => {
+    expect(shape('<voice>one\n\nmore words')).toEqual(['open:one. more words']);
     expect(spokenLines('<voice>one\n\nmore words')).toEqual([]);
-    expect(splitVoice('<voice>one\n\nmore words').every(piece => piece.kind === 'text')).toBe(true);
+  });
+
+  test('an unclosed opener in a FINAL message is the spoken answer', () => {
+    expect(spokenLines('Hi.\n\n<voice>one\n\nmore words', { final: true }).map(line => line.text)).toEqual([
+      'one. more words',
+    ]);
+  });
+
+  test('an unclosed opener mid-sentence is text, even when final', () => {
+    expect(splitVoice('Wrap it in <voice> tags.\n\nThen go.', { final: true }).every(p => p.kind === 'text')).toBe(
+      true,
+    );
+  });
+
+  test('a closing tag still being typed is not shown', () => {
+    expect(shape('<voice>one two</voi')).toEqual(['open:one two']);
   });
 
   test('an unclosed opener at the very end is an OPEN line, never a spoken one', () => {
@@ -125,5 +140,106 @@ describe('total and linear', () => {
 
   test('a long run of closed lines is that many lines', () => {
     expect(spokenLines('<voice>x</voice>'.repeat(200))).toHaveLength(200);
+  });
+});
+
+describe('a whole answer in one block (what MiniMax wrote through Claude Code)', () => {
+  const answer = [
+    '<voice>Small folder with three files, all short text.',
+    '',
+    'The README is a one-line note titled Garden, saying the tomatoes need water on Tuesdays.',
+    '',
+    'The notes folder holds a shopping list with eggs, milk, and bread.',
+    '',
+    'And pets.csv is a tiny two-column table counting three ferrets.',
+    '',
+    'Nothing hidden or unusual — it looks like a scratch folder for a household checklist and a pet count.</voice>',
+  ].join('\n');
+
+  test('is ONE closed spoken line holding every paragraph, and no text is left over', () => {
+    const pieces = splitVoice(answer);
+    expect(pieces).toHaveLength(1);
+    expect(pieces[0]).toMatchObject({ kind: 'voice', open: false });
+    expect(spokenLines(answer)[0]?.text).toContain('Small folder with three files, all short text. The README');
+    expect(spokenLines(answer)[0]?.text).toContain('a pet count.');
+  });
+
+  test('markdown inside is plain words: list items, bold, links, inline code', () => {
+    const [line] = spokenLines(
+      '<voice>Plan:\n\n1. **Fix** the `parser`\n2. See [the docs](https://x.test/a)\n\n- done\n</voice>',
+    );
+    expect(line?.text).toBe('Plan: Fix the parser. See the docs. done');
+  });
+
+  test('white space around the tags and CRLF newlines do not matter', () => {
+    expect(shape('\n\n  <voice>\r\n one\r\n\r\n two \r\n</voice>  \n')).toEqual(['voice:one. two']);
+  });
+
+  test('no tags: unchanged', () => {
+    expect(shape('Just text.\n\nMore.')).toEqual(['text:Just text.\n\nMore.']);
+  });
+
+  test('an opener alone (no words yet) is no text and no line, so a chunk ending in it shows no tag', () => {
+    for (const source of ['Before.\n\n<voice>', 'Before.\n\n<voice>\n', 'Before.\n\n<voice>\n\n']) {
+      expect(shape(source)).toEqual(['text:Before.']);
+    }
+  });
+
+  test('the code of a spoken block is kept as written and left out of the words', () => {
+    const source = `<voice>Run this command.\n\n${FENCE}sh\ngit status --short\n${FENCE}\n\nThen tell me.</voice>`;
+    for (const final of [false, true]) {
+      const [line, ...rest] = splitVoice(source, { final });
+      expect(rest).toEqual([]);
+      expect(line).toMatchObject({ kind: 'voice', open: false, text: 'Run this command. Then tell me.' });
+      expect(line?.kind === 'voice' ? line.written : '').toContain('git status --short');
+      expect(line?.kind === 'voice' ? line.written : '').not.toContain('<voice>');
+    }
+    // Still arriving (no closing tag yet): the code written so far is kept.
+    const arriving = splitVoice(`<voice>Run this.\n\n${FENCE}\ngit status`, { final: false })[0];
+    expect(arriving).toMatchObject({ kind: 'voice', open: true, text: 'Run this.' });
+    expect(arriving?.kind === 'voice' ? arriving.written : '').toContain('git status');
+  });
+
+  test('a block with no prose and only code is drawn as that code, not lost', () => {
+    const pieces = splitVoice(`<voice>\n${FENCE}\nls\n${FENCE}\n</voice>`);
+    expect(pieces.map(piece => piece.kind)).toEqual(['text']);
+    expect(pieces[0]?.kind === 'text' ? pieces[0].text : '').toContain('ls');
+  });
+
+  test('a block without code has no written copy', () => {
+    expect(splitVoice('<voice>Just words.</voice>')[0]).not.toHaveProperty('written');
+  });
+
+  test('inline code alone is kept exactly as written, arriving and finished', () => {
+    for (const [source, final] of [
+      ['<voice>Set `FERRET__MODE=*` before starting the service.', false],
+      ['<voice>Set `FERRET__MODE=*` before starting the service.', true],
+      ['<voice> Set `FERRET__MODE=*` before starting the service.</voice>', true],
+    ] as const) {
+      const line = splitVoice(source, { final })[0];
+      expect(line?.kind === 'voice' ? line.written : '').toBe('Set `FERRET__MODE=*` before starting the service.');
+    }
+  });
+
+  test('a code-only indented block keeps its indentation', () => {
+    const pieces = splitVoice('<voice>\n\n    npm test -- --watch\n\n</voice>');
+    expect(pieces.map(piece => (piece.kind === 'text' ? piece.text : ''))).toEqual(['    npm test -- --watch']);
+  });
+
+  test('a literal tag inside a code span of the block is words, a nested tag outside one is dropped', () => {
+    expect(spokenLines('<voice>Type `<voice>` to start.</voice>')[0]?.text).toBe('Type <voice> to start.');
+    expect(spokenLines('<voice>one <voice>two</voice>')[0]?.text).toBe('one two');
+    const written = splitVoice(`<voice>a <voice>b \`<voice>\`\n\n${FENCE}\n<voice>\n${FENCE}\n</voice>`)[0];
+    const kept = written?.kind === 'voice' ? (written.written ?? '') : '';
+    expect(kept.match(/<voice>/gu)).toHaveLength(2);
+  });
+
+  test('the text pieces never carry a raw tag', () => {
+    for (const source of [answer, `${answer}\n\nafter`, answer.replace('</voice>', ''), 'x\n\n<voice>a\n\nb']) {
+      for (const final of [false, true]) {
+        const texts = splitVoice(source, { final }).flatMap(piece => (piece.kind === 'text' ? [piece.text] : []));
+        expect(texts.join('')).not.toMatch(/<\/?voice>/u);
+      }
+    }
   });
 });
