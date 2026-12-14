@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { CLEAN } from '../../../../../../scripts/test/shaper/index.ts';
 import { readPcm, wavOf } from '../voice-rig/clip.ts';
 import { buildScene, runPage, startBridge, startEngines, startLinks, writeMic } from '../voice-rig/world.ts';
+import { allocatePrivateEngineDirs } from './private-engines.ts';
 import { pct } from './wer.ts';
 import { scoreSends, spoken } from './score-sends.ts';
 
@@ -34,6 +35,7 @@ await mkdir(work, { recursive: true });
 const wavPath = await writeMic(work, wavOf(seconds, placed));
 console.log(`mic: ${seconds.toFixed(1)} s, ${String(placed.length)} clips`);
 const scene = await buildScene(work);
+allocatePrivateEngineDirs(); // the rig's own fallback is the shared cache; never let it get there
 const engines = await startEngines();
 const bridge = startBridge(engines, scene);
 const links = startLinks(CLEAN, bridge.port);

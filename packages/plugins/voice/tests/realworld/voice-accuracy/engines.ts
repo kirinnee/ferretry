@@ -1,4 +1,4 @@
-/** The daemon's REAL speech engine and reply voice, from the folders the other realworld tests keep (see ../voice-rig/world.ts). */
+/** The daemon's REAL speech engine and reply voice, from PRIVATE folders (see ./private-engines.ts), never the shared cache. */
 import { availableParallelism } from 'node:os';
 import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
@@ -6,6 +6,7 @@ import { replyNativeThreads, REPLY_FILES } from '../../../daemon/lib/reply/catal
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { nativeTargetFor, type NativeParts } from '../../../daemon/lib/native/catalog.ts';
 import { DiskFiles, nativeFor, nativeHost } from '../disk-files.ts';
+import { allocatePrivateEngineDirs } from './private-engines.ts';
 
 const afterClock = {
   after: (delay: unknown, fn: () => void) => {
@@ -16,9 +17,10 @@ const afterClock = {
 const quiet = { info: () => undefined, warn: () => undefined };
 
 export async function startSpeechOnly(): Promise<SpeechEngine> {
+  allocatePrivateEngineDirs();
   const speech = new SpeechEngine({
     http: { request: async url => await fetch(url, { redirect: 'manual' }) },
-    files: new DiskFiles(process.env.FY_VOICE_ENGINE_DIR ?? '/tmp/claude-1000/vc-native-bench/real/speech'),
+    files: new DiskFiles(process.env.FY_VOICE_ENGINE_DIR ?? ''),
     native: nativeFor(process.env.FY_STT_ENGINE),
     clock: afterClock as never,
     machine: () => 'accuracy machine',
@@ -34,6 +36,7 @@ export async function startSpeechOnly(): Promise<SpeechEngine> {
 }
 
 export async function startReplyOnly(): Promise<ReplyVoiceEngine> {
+  allocatePrivateEngineDirs();
   const native: NativeParts = {
     target: process.env.FY_REPLY_ENGINE === 'wasm' ? undefined : nativeTargetFor(process.platform, process.arch),
     threads: () => replyNativeThreads(availableParallelism()),
@@ -42,7 +45,7 @@ export async function startReplyOnly(): Promise<ReplyVoiceEngine> {
   const reply = new ReplyVoiceEngine({
     native,
     http: { request: async (url, init) => await fetch(url, init) },
-    files: new DiskFiles(process.env.FY_REPLY_VOICE_DIR ?? '/tmp/claude-1000/vc-native-bench/real/reply'),
+    files: new DiskFiles(process.env.FY_REPLY_VOICE_DIR ?? ''),
     clock: afterClock as never,
     machine: () => 'accuracy machine',
     start: () => nativeHost('reply') as ReplyThread,

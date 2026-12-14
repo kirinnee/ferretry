@@ -2,7 +2,8 @@
 # Runs one harness script in its OWN systemd scope (never app.slice / ferretry_fleet.slice), niced, with the native engine:
 #   ./run.sh engine-run.ts <clipDir> [conditions]   |   ./run.sh browser-run.ts <clipDir> <label>   |   ./run.sh clips.ts <outDir>
 # FY_VOICE_ENGINE_DIR: the speech files (one per role). install() REWRITES this folder to this commit's pins (and deletes a native
-# library that will not start), so give it a private folder, never a shared one. FY_NATIVE_LD: a folder holding libstdc++.so.6.
+# library that will not start), so give it a private folder: a path under /tmp/claude-1000/vc-native-bench is refused by every script
+# (private-engines.ts), and a bare `bun <script>` with none set allocates a fresh mkdtemp folder. FY_NATIVE_LD: a folder holding libstdc++.so.6.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 : "${FY_VOICE_ENGINE_DIR:=/tmp/claude-1000/c59-acc/speech}"
