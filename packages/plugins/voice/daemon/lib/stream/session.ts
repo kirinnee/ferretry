@@ -33,6 +33,7 @@ import { wasStopped } from '../native/stopped.ts';
 import { Announcer, type ExitPart } from './announce.ts';
 import { Deliverer, type SendMessage } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
+import { applyGlossary } from './glossary.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { logStreamEnd } from './end-log.ts';
 import { ReplyOut } from './reply-out.ts';
@@ -327,7 +328,8 @@ export class VoiceStream implements SocketHandler {
   }
 
   private begin(purpose: string): void {
-    this.parts.log.info('voice.stream.start', { purpose, stream: this.parts.streamId });
+    const { log, streamId } = this.parts;
+    log.info('voice.stream.start', { purpose, class: this.start?.class ?? 'unknown', stream: streamId });
     void this.warmUp();
   }
 
@@ -508,7 +510,7 @@ export class VoiceStream implements SocketHandler {
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
-    const text = heard.text.trim().slice(0, WORDS_MAX_CHARS);
+    const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // "Mm-hm" or "yeah" said OVER the reply is a listener's noise, not a message: it would only make the ferret answer it. The same
     // words said once the reply is over ("yes" to a question) are sent as always.
@@ -623,7 +625,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   private setWords(text: string, final: boolean): void {
-    this.words = newWords(this.words, this.turn, text, final);
+    this.words = newWords(this.words, this.turn, applyGlossary(text), final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */

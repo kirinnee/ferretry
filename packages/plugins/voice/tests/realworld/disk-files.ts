@@ -1,4 +1,4 @@
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { VoiceHost, voiceHostCommand } from '../../daemon/adapters/voice-host-client.ts';
@@ -33,7 +33,7 @@ export class DiskFiles implements EnginePathsPort {
   }
   async write(file: { role: string }, bytes: Uint8Array): Promise<void> {
     await mkdir(this.dir, { recursive: true });
-    await writeFile(this.pathOf(file), bytes);
+    await replaceFile(this.pathOf(file), bytes);
   }
   async remove(file: { role: string }): Promise<void> {
     await unlink(this.pathOf(file)).catch(() => undefined);
@@ -62,7 +62,22 @@ export async function putOnDisk(dir: string, file: EngineFile, chunks: AsyncIter
       `${file.label} is not the file this version expects, so it was thrown away.`,
     );
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, file.role), bytes);
+  await replaceFile(join(dir, file.role), bytes);
+}
+
+/**
+ * `bytes` written to a new temp file beside `path` and renamed over it: the rename replaces a symlink or a hard link ITSELF and
+ * never opens its target, so a linked pin can never overwrite what it points at.
+ */
+async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
+  const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, bytes, { flag: 'wx' });
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 /** The native engine this machine can run, or none when `wasm` is asked for (`FY_*_ENGINE=wasm` measures the fallback). */

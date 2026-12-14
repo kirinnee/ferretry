@@ -33,7 +33,7 @@ const settle = async (): Promise<void> => {
 
 const dictate = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' } as const;
 
-async function rig(options: { text?: string; mayChat?: () => boolean } = {}) {
+async function rig(options: { text?: string; mayChat?: () => boolean; logged?: [string, object | undefined][] } = {}) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
@@ -75,7 +75,7 @@ async function rig(options: { text?: string; mayChat?: () => boolean } = {}) {
     onEnd: () => {
       ended += 1;
     },
-    log: { info: () => undefined },
+    log: { info: (message, fields) => void options.logged?.push([message, fields]) },
   });
   await stream.open();
   let echo: string | undefined;
@@ -143,6 +143,21 @@ describe('dictation on the machine (V-6a)', () => {
       .filter(snapshot => snapshot.last !== undefined)
       .at(-1);
     expect(last?.last).toEqual({ turn: 1, outcome: 'heard' });
+  });
+
+  test("the product's own words the engine misheard are put right in the final text, and the start log names the link class", async () => {
+    const logged: [string, object | undefined][] = [];
+    const r = await rig({ text: 'Demons restart; ask cloud code about the Fair tree daemon and a fair try.', logged });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    expect(r.revisions().filter(revision => revision.final)).toEqual([
+      { text: 'Daemons restart; ask Claude Code about the Ferretry daemon and a fair try.', final: true },
+    ]);
+    const start = logged.find(([message]) => message === 'voice.stream.start');
+    expect(start?.[1]).toEqual({ purpose: 'dictate', class: 'clean', stream: 'abc123' });
   });
 
   test('it never sends to a ferret and never needs the fleet grant', async () => {
