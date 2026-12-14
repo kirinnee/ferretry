@@ -211,6 +211,17 @@ describe('echo canceller', () => {
     expect(cold.stats().erleDb).toBe(0);
   });
 
+  test('a filter that has diverged never makes a block louder than the microphone', () => {
+    const ref = speechLike(8, 61);
+    const heard = echoOf(ref, 30, 0.5);
+    // Warm on the real echo, then the path flips sign: the filter's estimate now doubles the echo instead of taking it out.
+    const flipped = Float32Array.from(heard, (sample, index) => (index < at(5) ? sample : -sample));
+    const canceller = createEchoCanceller();
+    const { out } = run(flipped, ref, canceller);
+    for (let from = at(5); from + 2048 <= flipped.length; from += 2048)
+      expect(rms(out, from, from + 2048)).toBeLessThanOrEqual(rms(flipped, from, from + 2048) * 1.0001);
+  });
+
   test('reset forgets the delay and the warm-up', () => {
     const ref = speechLike(6, 37);
     const { canceller } = run(echoOf(ref, 50, 0.5), ref);

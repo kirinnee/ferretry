@@ -16,7 +16,8 @@
  *
  * WHAT IT TELLS BARGE-IN: `echo`, the expected RMS of the echo still in `out`. It is `Infinity` while the reference sounds and the
  * filter is not yet WARM (two seconds of reference sound and an ERLE of 10 dB), so sound alone never pauses a reply on a filter that
- * has not converged, and `0` when nothing was played (then `out` is the microphone, bit for bit). It re-warms by itself when the
+ * has not converged, and `0` when nothing was played (then `out` is the microphone, bit for bit). No block of `out` is ever louder
+ * than the same block of the microphone: a filter that has diverged hands the microphone through until it is thrown away. It re-warms by itself when the
  * echo path changes (the delay moves more than 16 ms, the filter diverges, or the live ERLE stays under 3 dB).
  *
  * Everything is allocated once; a call allocates only its result.
@@ -524,7 +525,14 @@ export function createEchoCanceller(): EchoCanceller {
       }
     }
     fft(bRe, bIm, true);
-    for (let index = 0; index < BLOCK; index += 1) outBlock[index] = bRe[BLOCK + index] as number;
+    let finalPower = 0;
+    for (let index = 0; index < BLOCK; index += 1) {
+      const value = bRe[BLOCK + index] as number;
+      outBlock[index] = value;
+      finalPower += value * value;
+    }
+    // Never worse than what the microphone heard: a block the filter and suppressor made louder than the microphone is the microphone.
+    if (finalPower / BLOCK > micPower) outBlock.set(mic.subarray(0, BLOCK));
 
     // Warm: two seconds of reference sound, and the filter takes out 10 dB.
     if (!warm && soundBlocks >= WARM_BLOCKS && erleDb >= WARM_ERLE) warm = true;
