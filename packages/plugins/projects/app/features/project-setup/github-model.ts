@@ -36,8 +36,18 @@ export const accountsAfter = (picked: string, repos: readonly ProjectRepo[]): re
 export const isChange = (chosen: GitAccountRow | undefined, linked: readonly string[] | undefined): boolean =>
   chosen !== undefined && chosen.id !== linked?.[0];
 
-/** The one line that says what a pick means. */
+/** The account the project holds now, as the daemon saved it: the one a save just wrote, else the project's first. */
+export const savedAccount = (
+  savedId: string | undefined,
+  accounts: readonly GitAccountRow[],
+): GitAccountRow | undefined => accounts.find(account => account.id === savedId);
+
+/** The one line that says what a saved account means. Said only when the account has a Ferretry push key. */
 export const pushLine = (login: string): string => `Ferrets here push as @${login}.`;
+
+/** Said when the saved account has no push key yet: honest that the push still goes through the person's own SSH setup. */
+export const noKeyLine = (login: string): string =>
+  `Linked @${login}, but it has no push key yet. Until it has one, ferrets here push with your own SSH setup.`;
 
 /** Honest about what skipping means today (the push check itself is not built yet). */
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';

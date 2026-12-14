@@ -17,7 +17,7 @@ import type { ProjectRepo, ProjectsConnectAccount } from '../../../../contract/i
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import {
   type GitAccountRow,
-  accountHasKeys,
+  accountCanPush,
   setProjectAccounts,
   setUpKeys,
 } from '../../create-project/accounts-api.ts';
@@ -31,7 +31,9 @@ import {
   isChange,
   NO_ACCOUNT_LINE,
   NO_GITHUB_LINE,
+  noKeyLine,
   pushLine,
+  savedAccount,
   SKIP_LINE,
 } from '../github-model.ts';
 import { StepWait, type StepWaitProps } from '../step-wait.tsx';
@@ -39,12 +41,13 @@ import { StepWait, type StepWaitProps } from '../step-wait.tsx';
 type Link =
   | { readonly phase: 'idle' }
   | { readonly phase: 'busy' }
-  | { readonly phase: 'done' }
+  /** `accountId`: the account the daemon SAVED (the answer's first), whatever the draft shows by now. */
+  | { readonly phase: 'done'; readonly accountId: string }
   | { readonly phase: 'failed'; readonly message: string };
 
 type KeyState =
   | { readonly phase: 'working' }
-  | { readonly phase: 'done'; readonly fingerprint: string }
+  | { readonly phase: 'done'; readonly fingerprint: string; readonly canPush: boolean }
   | { readonly phase: 'refused'; readonly message: string };
 
 export interface GithubSetupInputs {
@@ -62,9 +65,10 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
   const [keys, setKeys] = useState<Readonly<Record<string, KeyState>>>({});
 
   const chosen = chosenAccount(picked, project.accounts, accounts.accounts ?? []);
+  // A save in flight is not the draft's to cancel: a pick made meanwhile (a connection finishing) leaves it running.
   const choose = useCallback((accountId: string): void => {
     setPicked(accountId);
-    setLink({ phase: 'idle' });
+    setLink(current => (current.phase === 'busy' ? current : { phase: 'idle' }));
   }, []);
 
   const use = useCallback((): void => {
@@ -72,8 +76,8 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
     setLink({ phase: 'busy' });
     const ids = accountsAfter(chosen.id, repos);
     void setProjectAccounts(client, project.id, ids).then(
-      () => {
-        setLink({ phase: 'done' });
+      saved => {
+        setLink({ phase: 'done', accountId: saved.accounts?.[0] ?? ids[0] ?? chosen.id });
         onLinked?.(ids);
       },
       (cause: unknown) => setLink({ phase: 'failed', message: reasonOf(cause) }),
@@ -85,7 +89,14 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
       setKeys(current => ({ ...current, [accountId]: { phase: 'working' } }));
       void setUpKeys(client, accountId).then(
         answer => {
-          setKeys(current => ({ ...current, [accountId]: { phase: 'done', fingerprint: answer.fingerprint } }));
+          setKeys(current => ({
+            ...current,
+            [accountId]: {
+              phase: 'done',
+              fingerprint: answer.fingerprint,
+              canPush: answer.registered.includes('auth'),
+            },
+          }));
           accounts.reload();
         },
         (cause: unknown) =>
@@ -95,8 +106,14 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
     [accounts, client],
   );
 
+  // What the project holds now: what the last save wrote, else what the registry says. The draft never changes it.
+  const saved = savedAccount(link.phase === 'done' ? link.accountId : project.accounts?.[0], accounts.accounts ?? []);
+  const savedKey = saved === undefined ? undefined : keys[saved.id];
   return {
     chosen,
+    saved,
+    /** The saved account can push as itself: Ferretry holds its SSH key (or one was just made). */
+    savedCanPush: saved !== undefined && (accountCanPush(saved) || (savedKey?.phase === 'done' && savedKey.canPush)),
     link,
     keys,
     choose,
@@ -105,7 +122,7 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
     /** An account is picked, the connected accounts were read, and no link is in flight. */
     canUse: accounts.accounts !== null && chosen !== undefined && link.phase !== 'busy',
     /** The pick differs from what the project holds now: the settings Save is for this. */
-    changed: isChange(chosen, project.accounts),
+    changed: isChange(chosen, saved === undefined ? undefined : [saved.id]),
     /** The step has nothing to write: no GitHub repos, so Next is just Next. */
     nothingToDo: !hasGithubRepos(repos),
   };
@@ -136,11 +153,9 @@ const optionOf = (account: GitAccountRow): ChoiceListOption => ({
 });
 
 export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
-  const { chosen, link, keys } = setup;
+  const { chosen, link, keys, saved } = setup;
   const [more, setMore] = useState(false);
   const list = accounts.accounts;
-  /** The project holds this account now: just linked, or it was already its account and the pick did not change. */
-  const linked = link.phase === 'done' || (chosen !== undefined && !setup.changed);
 
   if (setup.nothingToDo)
     return (
@@ -206,9 +221,13 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
           )}
         </div>
       )}
+      {saved !== undefined && (
+        <p className="m-0 text-ui text-fg" data-github-saved={saved.login} data-github-pushes={setup.savedCanPush}>
+          {setup.savedCanPush ? pushLine(saved.login) : noKeyLine(saved.login)}
+        </p>
+      )}
       {chosen !== undefined && (
         <div className="grid gap-xs" data-github-picked={chosen.login}>
-          {linked && <p className="m-0 text-ui text-fg">{pushLine(chosen.login)}</p>}
           <KeyLine account={chosen} keyState={keys[chosen.id]} onKey={setup.setUpKey} />
         </div>
       )}
@@ -218,7 +237,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
           Account linked to this project.
         </p>
       )}
-      {linked ? (
+      {saved !== undefined ? (
         <p className="m-0 text-meta text-faint" data-github-check-line="">
           {CHECK_LINE}
         </p>
@@ -247,7 +266,7 @@ function KeyLine({ account, keyState, onKey }: KeyLineProps) {
         <span className="mono min-w-0 break-all text-muted">{keyState.fingerprint}</span>
       </p>
     );
-  if (accountHasKeys(account))
+  if (accountCanPush(account))
     return (
       <p className="m-0 flex items-center gap-xs text-meta text-ok" data-github-key="ready">
         <Check size={14} aria-hidden="true" /> push key ready

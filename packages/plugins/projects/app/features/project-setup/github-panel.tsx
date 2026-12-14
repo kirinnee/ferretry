@@ -50,7 +50,7 @@ export function GithubPanel({ client, project, connectAccount, onLinked }: Githu
           label="Use this account"
           busyLabel="Linking account…"
           state={state}
-          changed={setup.canUse && setup.changed && setup.link.phase !== 'done'}
+          changed={setup.canUse && setup.changed}
           onSave={setup.use}
         />
       )}
