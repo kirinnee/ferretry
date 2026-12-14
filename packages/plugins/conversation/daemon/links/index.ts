@@ -23,7 +23,7 @@ import {
   type ScrubBatch,
 } from './lib/conversation-index.ts';
 import { type LinkCopier, type LinkKeeper, type LinkLedger, type LinkPreviewer, LinkService } from './lib/service.ts';
-import { type ReadFrom, TitleFollower } from './lib/title-follower.ts';
+import { type ReadFrom, TitleFollower, type TitleFollowerNeeds } from './lib/title-follower.ts';
 import { linkRoutes } from './routes.ts';
 
 export * from './lib/service.ts';
@@ -64,6 +64,8 @@ export interface LinkNeeds {
   readonly keepInSync: () => boolean;
   /** What a running ferret's own transcript gained since a cursor: the title sweep's only input (never a tree walk). */
   readonly readFrom: ReadFrom;
+  /** The document a hand-off pointer in that transcript names (a ferret's own turn file), so the title is made from what the owner typed. */
+  readonly handoffDocument?: TitleFollowerNeeds['handoffDocument'];
 }
 
 /**
@@ -191,6 +193,7 @@ export function buildLinks(needs: LinkNeeds) {
     parsers: indexParsers,
     scrubbing: needs.scrubbing ?? (async work => work(text => text)),
     adoptTitle: needs.adoptTitle ?? (async () => 'kept'),
+    ...(needs.handoffDocument === undefined ? {} : { handoffDocument: needs.handoffDocument }),
   });
   return { service, index, follower, routes: linkRoutes(service) } as const;
 }
