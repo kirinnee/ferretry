@@ -1,9 +1,16 @@
 import type { HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { HarnessTranscriptReplaced } from '@ferretry/core-ferrets/contract';
-import type { TranscriptHarness } from '../../reader/lib/transcript/types.ts';
+import { type HandoffPointer, parseHandoffPointer } from '@ferretry/core-mailbox/contract';
+import type { TranscriptEvent, TranscriptHarness } from '../../reader/lib/transcript/types.ts';
 import { type IndexParser, type ScrubBatch, completeRecordsEnd } from './conversation-index.ts';
 import { transcriptNames } from './conversation-name.ts';
-import { firstSpokenBrief, isWrapperTitle, SOURCE_TEXT_MAX, wrapperOnlyWords } from './conversation-text.ts';
+import {
+  firstSpokenBrief,
+  type HandoffDocuments,
+  isWrapperTitle,
+  SOURCE_TEXT_MAX,
+  wrapperOnlyWords,
+} from './conversation-text.ts';
 import { fileTitle } from './conversation-title.ts';
 
 /**
@@ -18,6 +25,10 @@ import { fileTitle } from './conversation-title.ts';
  * was replaced) starts again from the beginning. The title is made by the index's own rule (`fileTitle`), scrubbed in one
  * read of the vault's values, and offered to the ferret once per change (`adoptTitle` keeps an owner's).
  *
+ * A ferret's own messages reach its CLI as a pointer ("Read the file …/turns/turn-001.md now…"), so the first message the
+ * owner typed is the document the pointer names: the follower reads that document through `handoffDocument` (Ferrets' own
+ * turn store, bound to the ferret) and names the ferret from it, never from the CLI's title of the wrapper.
+ *
  * GAP (declared): a Codex `session_index.jsonl` name is not read here (the rollout's own `thread_name_updated` is; the
  * listing still reads the index file). A first message that sits beyond {@link HEAD_MAX_BYTES} gives no fallback title.
  */
@@ -26,6 +37,8 @@ import { fileTitle } from './conversation-title.ts';
 export const TICK_READ_MAX_BYTES = 4 * 1024 * 1024;
 /** How far into a transcript the first message is looked for (the index's own head read). */
 const HEAD_MAX_BYTES = 256 * 1024;
+/** The most hand-off documents asked for in one look: the first message is one of the first few. */
+const HANDOFF_LOOKUPS_MAX = 3;
 
 /** Where a ferret's transcript was read to: the file's token and the offset just past its last complete record. */
 interface TitleCursor {
@@ -77,6 +90,8 @@ interface Memo {
   /** The text read so far from the start, kept only until the first message is found (or the head is past). */
   head: string | undefined;
   brief: string | undefined;
+  /** The hand-off documents the head's pointers named, by pointer path (read once, kept until the head is released). */
+  documents: Map<string, string>;
   wrapperWords: ReadonlySet<string>;
   chosen: string | undefined;
   generated: string | undefined;
@@ -90,6 +105,8 @@ export interface TitleFollowerNeeds {
   /** Scrubs a title with the vault's values (one read per batch). */
   readonly scrubbing: ScrubBatch;
   readonly adoptTitle: (ferret: string, title: string) => Promise<'adopted' | 'kept'>;
+  /** The document a hand-off pointer names, from the ferret's own turn store; `undefined` when it cannot be read. */
+  readonly handoffDocument?: (ferret: string, pointer: HandoffPointer) => Promise<string | undefined>;
 }
 
 const decode = (bytes: Uint8Array): string => new TextDecoder('utf-8').decode(bytes);
@@ -135,6 +152,7 @@ export class TitleFollower {
             offset: 0,
             head: '',
             brief: undefined,
+            documents: new Map(),
             wrapperWords: new Set(),
             chosen: undefined,
             generated: undefined,
@@ -151,7 +169,7 @@ export class TitleFollower {
     const names = transcriptNames(read.format, text);
     held.chosen = names.chosen ?? held.chosen;
     held.generated = names.generated ?? held.generated;
-    if (held.head !== undefined) await this.#lookForFirstMessage(held, read.format, text);
+    if (held.head !== undefined) await this.#lookForFirstMessage(ferret, held, read.format, text);
 
     const title = await this.needs.scrubbing(scrub => {
       const generated =
@@ -173,17 +191,34 @@ export class TitleFollower {
   }
 
   /** Adds `text` to the head (whole lines, up to {@link HEAD_MAX_BYTES}) and looks for the first thing the owner said. */
-  async #lookForFirstMessage(held: Memo, format: TranscriptHarness, text: string): Promise<void> {
+  async #lookForFirstMessage(ferret: string, held: Memo, format: TranscriptHarness, text: string): Promise<void> {
     const room = HEAD_MAX_BYTES - (held.head?.length ?? 0);
     const piece = text.length <= room ? text : text.slice(0, text.lastIndexOf('\n', room) + 1);
     held.head = `${held.head ?? ''}${piece}`;
     const parser = this.needs.parsers[format];
     if (parser !== undefined) {
       const { events } = await parser.parse({ text: held.head, source: 'title-follower', endOfInput: true });
-      held.brief = firstSpokenBrief(events, SOURCE_TEXT_MAX);
+      await this.#readHandoffs(ferret, held, events);
+      const documents: HandoffDocuments = held.documents;
+      held.brief = firstSpokenBrief(events, SOURCE_TEXT_MAX, documents);
       // Read before any real message too: a CLI title made from a voice marker alone (`Voice Mode on Speak First`) describes the wrapper.
-      held.wrapperWords = wrapperOnlyWords(events);
+      held.wrapperWords = wrapperOnlyWords(events, documents);
     }
     if (held.brief !== undefined || piece.length < text.length) held.head = undefined;
+  }
+
+  /** Reads the documents the head's hand-off pointers name (the first few not yet read); one that cannot be read says nothing. */
+  async #readHandoffs(ferret: string, held: Memo, events: readonly TranscriptEvent[]): Promise<void> {
+    const read = this.needs.handoffDocument;
+    if (read === undefined) return;
+    let asked = 0;
+    for (const event of events) {
+      if (event.kind !== 'message' || event.role !== 'user') continue;
+      const pointer = parseHandoffPointer(event.text);
+      if (pointer === null || held.documents.has(pointer.path)) continue;
+      if (asked++ >= HANDOFF_LOOKUPS_MAX) return;
+      const document = await read(ferret, pointer);
+      if (document !== undefined) held.documents.set(pointer.path, document);
+    }
   }
 }
