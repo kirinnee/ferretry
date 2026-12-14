@@ -328,12 +328,8 @@ export class VoiceStream implements SocketHandler {
   }
 
   private begin(purpose: string): void {
-    // The link class is logged because a 16 kbps link (class A) costs accuracy in noise; no transcript text is ever logged.
-    this.parts.log.info('voice.stream.start', {
-      purpose,
-      class: this.start?.class ?? 'unknown',
-      stream: this.parts.streamId,
-    });
+    const { log, streamId } = this.parts;
+    log.info('voice.stream.start', { purpose, class: this.start?.class ?? 'unknown', stream: streamId });
     void this.warmUp();
   }
 
