@@ -12,7 +12,6 @@ const FOLDERS = 'GET /v1/projects/folders';
 const REGISTER = 'POST /v1/projects';
 const ACCOUNTS = 'GET /v1/git-accounts';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
-const PROPOSE = 'POST /v1/git-accounts/owner-map/proposals';
 const READ = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
 const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
@@ -40,14 +39,6 @@ const NITROSO = {
   ],
   truncated: false,
 };
-/** What Git accounts answers for that nickname: it signs in as octocat, who is connected. */
-const proposed = (row: Record<string, unknown> = {}) => ({
-  id: 'proposal-0000000001',
-  status: 'done',
-  checks: [{ alias: 'github-atomi', state: 'done', login: 'octocat' }],
-  rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi', ...row }],
-});
-
 const listing = (path: string) => ({
   path,
   crumbs: [{ name: '~', path: '/home/k' }],
@@ -108,12 +99,11 @@ const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
   );
 
 describe('Create a project', () => {
-  it('goes folder → name → repos → GitHub → defaults → done: one press writes the owner map and links the account the nickname signs in as', async () => {
+  it('goes folder → name → repos → GitHub → defaults → done: the person picks the account by hand and one press links it', async () => {
     const calls: Call[] = [];
     const client = base(calls, {
       [REPOS]: scanned(NITROSO),
-      [PROPOSE]: proposed(),
-      [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['gha_1'] },
+      [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['gha_2'] },
     });
     const mounted = await mount(page(client));
     await createAt(mounted);
@@ -121,30 +111,22 @@ describe('Create a project', () => {
       kind: 'existing-folder',
       path: '/home/k/scratch',
     });
-    expect(calls.find(call => call.route === PROPOSE)?.body).toEqual({
-      repos: [
-        { owner: 'AtomiCloud', name: 'nitroso.zinc', alias: 'github-atomi' },
-        { owner: 'AtomiCloud', name: 'other', alias: 'github-atomi' },
-      ],
-    });
-    await settled(mounted, c => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal');
-    const row = must(mounted.container.querySelector('[data-github-owner="AtomiCloud"]'), 'the owner').textContent;
-    expect(row).toContain('AtomiCloud → @octocat');
-    expect(row).toContain('from your github-atomi key');
-    expect(row).toContain('2 repos');
-    await press(button(mounted, 'Use these'));
+    await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
+    const radio = (id: string) =>
+      must(mounted.container.querySelector<HTMLInputElement>(`[data-choice="${id}"] input`), `the ${id} row`);
+    // Nothing is chosen for the person, and nothing is asked of the SSH nicknames.
+    expect(radio('gha_1').checked).toBe(false);
+    expect(radio('gha_2').checked).toBe(false);
+    expect(calls.some(call => call.route.includes('owner-map'))).toBe(false);
+    await interact(async () => radio('gha_2').click());
+    await press(button(mounted, 'Use this account'));
     await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
-    const writes = calls.filter(call => call.route === WRITE);
-    expect(writes).toHaveLength(1);
-    expect(writes[0]?.body).toEqual({
-      path: 'git-owners.yaml',
-      text: 'owners:\n  "AtomiCloud": "gha_1"\n',
-      etag: 'absent',
-    });
+    expect(calls.some(call => call.route === WRITE)).toBe(false);
     const puts = calls.filter(call => call.route === SET_ACCOUNTS);
     expect(puts).toHaveLength(1);
     expect(puts[0]?.params).toEqual({ id: ANSWERED.id });
-    expect(puts[0]?.body).toEqual({ accounts: ['gha_1'] });
+    expect(puts[0]?.body).toEqual({ accounts: ['gha_2'] });
+    expect(mounted.container.textContent).toContain('Ferrets here push as @hubot.');
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');
     await press(button(mounted, 'Next'));
@@ -159,9 +141,9 @@ describe('Create a project', () => {
 
   it('lets GitHub be skipped, saying what that means; nothing is linked or written', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(page(base(calls, { [REPOS]: scanned(NITROSO), [PROPOSE]: proposed() })));
+    const mounted = await mount(page(base(calls, { [REPOS]: scanned(NITROSO) })));
     await createAt(mounted);
-    await settled(mounted, c => c.querySelector('[data-github-owner]') !== null, 'the proposal');
+    await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
       'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
     );
@@ -169,11 +151,10 @@ describe('Create a project', () => {
     await step(mounted, 'defaults');
     await press(button(mounted, 'Next'));
     await step(mounted, 'done');
-    const ownerMapWrites = calls.filter(
-      call => call.route === WRITE && (call.body as { path: string }).path === 'git-owners.yaml',
-    );
-    expect(ownerMapWrites).toHaveLength(0);
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
+    expect(calls.some(call => call.route === WRITE && (call.body as { path: string }).path === 'git-owners.yaml')).toBe(
+      false,
+    );
     expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
     await mounted.unmount();
   });
@@ -185,7 +166,7 @@ describe('Create a project', () => {
     expect(must(mounted.container.querySelector('[data-github="none"]'), 'the line').textContent).toBe(
       "No GitHub repos here. You can set this later in the project's settings.",
     );
-    expect(calls.some(call => call.route === PROPOSE)).toBe(false);
+    expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');
     await mounted.unmount();

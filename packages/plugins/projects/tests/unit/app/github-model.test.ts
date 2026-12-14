@@ -1,152 +1,63 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  canUse,
-  checkLine,
-  choices,
-  fallbackRows,
-  linkedAfter,
-  ownerLines,
-  proposalRepos,
-  shareLine,
+  accountsAfter,
+  chosenAccount,
+  hasGithubRepos,
+  isChange,
+  pushLine,
 } from '../../../app/features/project-setup/github-model.ts';
-import {
-  OWNER_MAP_NOT_UNDERSTOOD,
-  parseOwnerMapText,
-  renderOwnerMapText,
-} from '../../../app/features/project-setup/owner-map-api.ts';
 
-const keyed = { id: 'gha_1', login: 'octocat', keys: { ssh: {} } };
-const bare = { id: 'gha_2', login: 'hubot', keys: {} };
-const row = (extra: Record<string, unknown> = {}) => ({ owner: 'AtomiCloud', repos: 2, via: 'github-atomi', ...extra });
-const lines = (rows: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
-  ownerLines({ rows: rows as never, accounts: [keyed, bare], picks: {}, map: {}, ...extra });
+const octocat = { id: 'acc_1', login: 'octocat', keys: {} };
+const hubot = { id: 'acc_2', login: 'hubot', keys: {} };
+const github = (path: string, account?: string) => ({
+  path,
+  remote: `https://github.com/o/${path}`,
+  provider: 'github' as const,
+  ...(account === undefined ? {} : { account }),
+});
 
-describe('the repos the proposal asks about', () => {
-  it('takes GitHub repos once each with their nickname, and nothing else', () => {
-    const github = (path: string, remote: string, via?: string) => ({
-      path,
-      remote,
-      provider: 'github' as const,
-      ...(via === undefined ? {} : { via }),
-    });
-    expect(
-      proposalRepos([
-        github('a', 'https://github.com/AtomiCloud/one', 'github-atomi'),
-        github('b', 'https://github.com/atomicloud/ONE', 'github-atomi'),
-        github('c', 'https://github.com/Other/two'),
-        { path: 'd', remote: 'https://git.example.com/x/y' },
-        { path: 'e' },
-        github('f', 'https://github.com/bad owner/x'),
-      ]),
-    ).toEqual([
-      { owner: 'AtomiCloud', name: 'one', alias: 'github-atomi' },
-      { owner: 'Other', name: 'two' },
+describe('whether there is an account to pick', () => {
+  it('is only for a project with a GitHub repo', () => {
+    expect(hasGithubRepos([{ path: 'a' }, { path: 'b', remote: 'https://git.example.com/x/y' }])).toBe(false);
+    expect(hasGithubRepos([{ path: 'a' }, github('b')])).toBe(true);
+    expect(hasGithubRepos([])).toBe(false);
+  });
+});
+
+describe('which account is the project’s', () => {
+  it('is the person’s pick first, else the project’s first account while it is still connected', () => {
+    expect(chosenAccount(null, ['acc_2', 'acc_1'], [octocat, hubot])).toBe(hubot);
+    expect(chosenAccount(null, ['gone'], [octocat, hubot])).toBeUndefined();
+    expect(chosenAccount('acc_1', ['acc_2'], [octocat, hubot])).toBe(octocat);
+    expect(chosenAccount(null, ['acc_2'], [octocat, hubot])).toBe(hubot);
+    expect(chosenAccount(null, undefined, [octocat, hubot])).toBeUndefined();
+    // A pick of an account that is no longer connected falls back to what the project has.
+    expect(chosenAccount('gone', ['acc_2'], [octocat, hubot])).toBe(hubot);
+  });
+
+  it('is a change only when it is not already the project’s first account', () => {
+    expect(isChange(octocat, undefined)).toBe(true);
+    expect(isChange(octocat, ['acc_2'])).toBe(true);
+    expect(isChange(octocat, ['acc_1', 'acc_2'])).toBe(false);
+    expect(isChange(undefined, ['acc_1'])).toBe(false);
+  });
+});
+
+describe('what the press writes', () => {
+  it('is just the picked account for a project whose repos use the project’s account', () => {
+    expect(accountsAfter('acc_1', [github('a'), github('b')])).toEqual(['acc_1']);
+  });
+
+  it('keeps an account a repo names for itself, after the picked one, once', () => {
+    expect(accountsAfter('acc_1', [github('a', 'acc_2'), github('b', 'acc_1'), github('c', 'acc_2')])).toEqual([
+      'acc_1',
+      'acc_2',
     ]);
-  });
-});
-
-describe('the line each owner reads as', () => {
-  it('is ready for a connected account with a key, and needs a key for one without', () => {
-    expect(lines([row({ accountId: 'gha_1' })])[0]?.state).toEqual({ kind: 'ready', account: keyed });
-    expect(lines([row({ accountId: 'gha_2' })])[0]?.state).toEqual({ kind: 'needs-key', account: bare });
-  });
-  it('asks to connect as the named login when that account is not connected, and to pick when nobody is named', () => {
-    expect(lines([row({ login: 'adelphi-liong' })])[0]?.state).toEqual({ kind: 'connect', login: 'adelphi-liong' });
-    expect(lines([row()])[0]?.state).toEqual({ kind: 'pick' });
-  });
-  it('finds a connected account by its login, without case, when the proposal named only the login', () => {
-    expect(lines([row({ login: 'OctoCat' })])[0]?.state).toEqual({ kind: 'ready', account: keyed });
-  });
-  it('lets a pick win over the proposal, and the proposal over what the map already says', () => {
-    expect(lines([row({ accountId: 'gha_1' })], { picks: { atomicloud: 'gha_2' } })[0]?.state.kind).toBe('needs-key');
-    expect(lines([row()], { map: { AtomiCloud: 'gha_1' } })[0]?.state.kind).toBe('ready');
-    expect(lines([row({ accountId: 'gha_2' })], { map: { AtomiCloud: 'gha_1' } })[0]?.state.kind).toBe('needs-key');
-  });
-  it('treats an account that is gone as nobody', () => {
-    expect(lines([row({ accountId: 'gha_9' })])[0]?.state).toEqual({ kind: 'pick' });
-  });
-  it('carries the host’s problem in its own words', () => {
-    expect(lines([row({ problem: { code: 'denied', message: 'GitHub denied the key' } })])[0]?.problem).toBe(
-      'GitHub denied the key',
-    );
-  });
-});
-
-describe('what "Use these" does', () => {
-  it('is for when every owner has an account', () => {
-    expect(canUse(lines([row({ accountId: 'gha_1' }), row({ owner: 'B', accountId: 'gha_2' })]))).toBe(true);
-    expect(canUse(lines([row({ accountId: 'gha_1' }), row({ owner: 'B' })]))).toBe(false);
-    expect(canUse([])).toBe(false);
-  });
-  it('writes owner → account and links the account with the most repos first', () => {
-    const got = choices(
-      lines([
-        row({ owner: 'Small', repos: 1, accountId: 'gha_2' }),
-        row({ owner: 'Big', repos: 3, accountId: 'gha_1' }),
-        row({ owner: 'Also', repos: 1, accountId: 'gha_1' }),
-      ]),
-    );
-    expect(got).toEqual({ owners: { Small: 'gha_2', Big: 'gha_1', Also: 'gha_1' }, accounts: ['gha_1', 'gha_2'] });
-  });
-  it('keeps the accounts already linked, in their place', () => {
-    expect(linkedAfter(['gha_2'], ['gha_1', 'gha_2'])).toEqual(['gha_2', 'gha_1']);
-    expect(linkedAfter(undefined, ['gha_1'])).toEqual(['gha_1']);
   });
 });
 
 describe('the words', () => {
-  it('counts repos', () => {
-    expect(shareLine(4, 4)).toBe('4 repos');
-    expect(shareLine(1, 1)).toBe('1 repo');
-    expect(shareLine(1, 4)).toBe('1 of 4 repos');
-  });
-  it('says each host’s check', () => {
-    expect(checkLine({ alias: 'h', state: 'checking' })).toBe('Checking h…');
-    expect(checkLine({ alias: 'h', state: 'done', login: 'octocat' })).toBe('h signs in as @octocat');
-    expect(
-      checkLine({ alias: 'h', state: 'done', problem: { code: 'x', message: 'the key needs your passphrase' } }),
-    ).toBe("Couldn't check h: the key needs your passphrase");
-    expect(checkLine({ alias: 'h', state: 'done' })).toBe("Couldn't check h: GitHub did not say who it is.");
-  });
-  it('falls back to one row per owner and nickname when nothing could be checked', () => {
-    expect(
-      fallbackRows([
-        { owner: 'A', name: '1', alias: 'x' },
-        { owner: 'a', name: '2', alias: 'x' },
-        { owner: 'A', name: '3' },
-      ]),
-    ).toEqual([
-      { owner: 'A', repos: 2, via: 'x' },
-      { owner: 'A', repos: 1, via: 'github.com' },
-    ]);
-  });
-});
-
-describe('the owner map file', () => {
-  it('reads plain, quoted and commented entries', () => {
-    expect(parseOwnerMapText('')).toEqual({});
-    expect(parseOwnerMapText('owners: {}\n')).toEqual({});
-    expect(parseOwnerMapText('# mine\nowners:\n  AtomiCloud: gha_1 # note\n  "a-b": \'gha_2\'\n')).toEqual({
-      AtomiCloud: 'gha_1',
-      'a-b': 'gha_2',
-    });
-  });
-  it('refuses what it cannot rewrite without losing it', () => {
-    for (const text of [
-      'owners: {A: gha_1}\n',
-      'other:\n  x: y\n',
-      'owners:\n  A:\n    - x\n',
-      'owners:\n  A: &x gha_1\n',
-      '  A: gha_1\n',
-    ])
-      expect(() => parseOwnerMapText(text)).toThrow(OWNER_MAP_NOT_UNDERSTOOD);
-  });
-  it('adds a new owner at the end of owners and changes only the value of one that moved, comments kept', () => {
-    expect(renderOwnerMapText({ A: 'gha_1' })).toBe('owners:\n  "A": "gha_1"\n');
-    expect(renderOwnerMapText({ A: 'gha_1' }, 'owners: {}\n')).toBe('owners:\n  "A": "gha_1"\n');
-    const before = '# mine\nowners:\n  atomicloud: gha_1 # note\n  Other: gha_5\n# end\n';
-    expect(renderOwnerMapText({ AtomiCloud: 'gha_2', New: 'gha_3' }, before)).toBe(
-      '# mine\nowners:\n  atomicloud: "gha_2" # note\n  Other: gha_5\n  "New": "gha_3"\n# end\n',
-    );
+  it('says plainly who ferrets push as', () => {
+    expect(pushLine('octocat')).toBe('Ferrets here push as @octocat.');
   });
 });

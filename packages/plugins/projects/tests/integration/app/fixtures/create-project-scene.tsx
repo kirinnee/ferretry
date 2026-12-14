@@ -2,7 +2,7 @@
  * The browser entry for "Create a project" over FAKE data (no daemon, no account, no real folder): the REAL folder
  * explorer, the REAL create flow and the REAL account links, driven by a client that answers from a tiny fake home.
  *
- *   ?theme=<family>-<mode>&stage=<before|explorer|links|flow|repos|repos-scanning|clone-progress|github-mixed|github-checking|github-none|hub-empty|hub-list>[&view=card|list][&at=<folder>][&source=clone]
+ *   ?theme=<family>-<mode>&stage=<before|explorer|links|flow|repos|repos-scanning|clone-progress|github-pick|github-empty|github-none|hub-empty|hub-list>[&view=card|list][&at=<folder>][&source=clone]
  *   stage=defaults-reading (the runtimes never answer) and stage=defaults-failed (they are refused) show the Defaults step's waits.
  */
 import { useState } from 'react';
@@ -131,54 +131,6 @@ const REPOS = {
   truncatedBy: 'folders',
 };
 
-/** Git accounts' answer for the repos above: the nickname signs in as sam-at-work, who is connected and has a key. */
-const PROPOSAL = {
-  id: 'proposal-0000000001',
-  status: 'done',
-  checks: [{ alias: 'github-atomi', state: 'done', login: 'sam-at-work' }],
-  rows: [{ owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'gha_202', repos: 2, via: 'github-atomi' }],
-};
-/** Still asking: the first nickname has answered, the second is being asked. */
-const RUNNING = {
-  ...PROPOSAL,
-  status: 'running',
-  checks: [
-    { alias: 'github-atomi', state: 'done', login: 'sam-at-work' },
-    { alias: 'github-durian', state: 'checking' },
-  ],
-  rows: [],
-};
-/** One of each: ready, no push key, connect as exactly that login, and a host that could not say who it is. */
-const MIXED_REPOS = [
-  { path: 'a', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', via: 'github-atomi' },
-  { path: 'b', remote: 'https://github.com/ProtoDurian/app', provider: 'github', via: 'github-durian' },
-  { path: 'c', remote: 'https://github.com/AcmeCorp/web', provider: 'github', via: 'github-acme' },
-  { path: 'd', remote: 'https://github.com/Mystery-Org/thing', provider: 'github' },
-] as const;
-const MIXED = {
-  ...PROPOSAL,
-  checks: [
-    { alias: 'github-atomi', state: 'done', login: 'sam-at-work' },
-    { alias: 'github-durian', state: 'done', login: 'sam-dev' },
-    { alias: 'github-acme', state: 'done', login: 'adelphi-liong' },
-    {
-      alias: 'github.com',
-      state: 'done',
-      problem: { code: 'needs_passphrase', message: 'the key needs your passphrase' },
-    },
-  ],
-  rows: [
-    { owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'gha_202', repos: 1, via: 'github-atomi' },
-    { owner: 'ProtoDurian', login: 'sam-dev', accountId: 'gha_101', repos: 1, via: 'github-durian' },
-    { owner: 'AcmeCorp', login: 'adelphi-liong', repos: 1, via: 'github-acme' },
-    {
-      owner: 'Mystery-Org',
-      repos: 1,
-      via: 'github.com',
-      problem: { code: 'needs_passphrase', message: 'the key needs your passphrase' },
-    },
-  ],
-};
 const runtimeRow = (name: string, launch: object = { available: true }, disabled?: object) => ({
   id: `rt-${name}`,
   name,
@@ -269,10 +221,7 @@ const client: ProjectsClient = {
       return { ...job, phase: 'done', repos: REPOS } as Answer;
     }
     if (route === 'GET /v1/projects/jobs/:id') return new Promise<Answer>(() => {});
-    if (route === 'GET /v1/git-accounts') return ACCOUNTS as Answer;
-    if (route === 'POST /v1/git-accounts/owner-map/proposals')
-      return (stage === 'github-mixed' ? MIXED : stage === 'github-checking' ? RUNNING : PROPOSAL) as Answer;
-    if (route === 'GET /v1/git-accounts/owner-map/proposals/:id') return RUNNING as Answer;
+    if (route === 'GET /v1/git-accounts') return (stage === 'github-empty' ? [] : ACCOUNTS) as Answer;
     if (route === 'GET /v1/config/file') return { exists: false, text: '', etag: 'absent' } as Answer;
     if (route === 'PUT /v1/config/file') return { outcome: 'applied' } as Answer;
     if (route === 'PUT /v1/projects/:id/accounts')
@@ -375,7 +324,7 @@ function CloneProgressScene() {
 /** The GitHub step on its own, for the states a flow does not reach in one run. */
 function GithubScene() {
   const accounts = useGitAccounts(client);
-  const repos = stage === 'github-none' ? [{ path: 'x' }] : stage === 'github-mixed' ? MIXED_REPOS : REPOS.repos;
+  const repos = stage === 'github-none' ? [{ path: 'x' }] : REPOS.repos;
   return (
     <GithubStep
       client={client}

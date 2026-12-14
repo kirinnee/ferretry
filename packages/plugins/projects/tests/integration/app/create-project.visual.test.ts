@@ -162,13 +162,15 @@ describe('create a project', () => {
           await shot('flow-repos');
           await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="github"]');
-          // Git accounts' proposal: AtomiCloud → the account its nickname signs in as, in one press.
-          await tab.waitForSelector('[data-github-owner="AtomiCloud"]');
+          // The person picks the account by hand: two connected accounts, none chosen for them.
+          await tab.waitForSelector('[data-github-accounts]');
           await tab.waitForTimeout(300);
-          expect(await tab.innerText('[data-github-owner="AtomiCloud"]')).toContain('AtomiCloud → @sam-at-work');
+          expect(await tab.locator('[data-choice]').count()).toBe(2);
           await shot('flow-github');
-          await tab.getByRole('button', { name: 'Use these' }).click();
+          await tab.locator('[data-choice="gha_202"]').click();
+          await tab.getByRole('button', { name: 'Use this account' }).click();
           await tab.waitForSelector('[data-github-linked]');
+          expect(await tab.innerText('[data-github-picked]')).toContain('Ferrets here push as @sam-at-work.');
           await shot('flow-github-linked');
           await tab.getByRole('button', { name: 'Next' }).click();
           await tab.waitForSelector('[data-create-step="defaults"]');
@@ -219,23 +221,19 @@ describe('create a project', () => {
           expect(await tab.innerText('[data-create-clone]')).toContain('Receiving objects 45%');
           await shot('clone-progress');
 
-          // Every state a line can be in, at once; the host still being asked; and a project with no GitHub repos.
-          await open('stage=github-mixed');
-          await tab.waitForSelector('[data-github-chip="connect"]');
-          expect(await tab.locator('[data-github-owner]').count()).toBe(4);
-          expect(await tab.locator('[data-github-chip="ready"]').count()).toBe(1);
-          expect(await tab.locator('[data-github-chip="needs-key"]').count()).toBe(1);
-          expect(await tab.locator('[data-github-chip="pick"]').count()).toBe(1);
-          await shot('github-mixed');
+          // An account without a push key, then the key added; no account connected; and a project with no GitHub repos.
+          await open('stage=github-pick');
+          await tab.waitForSelector('[data-github-accounts]');
+          await tab.locator('[data-choice="gha_101"]').click();
+          await tab.waitForSelector('[data-github-key="missing"]');
+          await shot('github-no-key');
           await tab.getByRole('button', { name: 'Set up push and signing' }).click();
-          await tab.waitForSelector('[data-github-chip="needs-key"] [role="status"]');
+          await tab.waitForSelector('[data-github-key="done"]');
           await shot('github-key-added');
-          await open('stage=github-checking');
-          await tab.waitForSelector('[data-step-wait]');
-          await tab.waitForTimeout(700);
-          expect(await tab.innerText('[data-step-wait]')).toContain('Checking who your SSH keys sign in as');
-          expect(await tab.innerText('[data-step-wait]')).toContain('github-atomi signs in as @sam-at-work');
-          await shot('github-checking');
+          await open('stage=github-empty');
+          await tab.waitForSelector('[data-github-connect]');
+          expect(await tab.locator('[data-fake-connect-card]').count()).toBe(1);
+          await shot('github-empty');
           await open('stage=github-none');
           await tab.waitForSelector('[data-github="none"]');
           await shot('github-none');
