@@ -213,11 +213,12 @@ Backchannel and stop lists are English; another language has no entry, so every 
   echo is left under the reply) and, **while a reply plays, at least 2× the echo the page expects is left in it**. The page cancels its
   own reply out of the microphone in the voice-mode session only (`app/lib/stream/echo-canceller.ts`, on top of the browser's
   cancellation; Settings and dictation never use it): every unit carries `echo`, the RMS it expects is left. **It never makes the
-  person worse than no canceller**: a block is filtered only while the filter's echo estimate is FOUND in the microphone, and is
-  otherwise the microphone bit for bit. Until the filter is warm (two seconds of reply sound and a measured 10 dB) `echo` is what
-  the microphone itself proves (for each lag up to 240 ms, how quiet it has been for how loud the reply was), never `Infinity`:
-  a clean microphone (the browser already took the echo out) pauses the reply as fast as with no canceller, and a real echo does
-  not pause it. `0` when no reply plays (then the rule is the one before). A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
+  person worse than no canceller**: a block is filtered only when the filter's estimate, made before it learned from that block,
+  is FOUND in it (6 dB out of the whole block and 3 dB out of every band carrying the estimate) and the filter is trusted (four
+  found blocks in a row, no miss since); every other block is the microphone bit for bit with `echo` 0, the bar with no
+  canceller. So a clean microphone, the first moments of a reply, the person talking over it and a path that just vanished all
+  behave exactly as without the canceller, and only a found echo raises the bar. With no echo found the filter does not run and
+  the delay search backs off (up to 5 s apart). A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
   at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing. Firing means **sound only**: it pauses (above).
 - **The hush.** `VoiceStreamHandle.hush()` stops the player, sends a **`hush` text frame** (the same fixed 1,024 bytes as a
   `speak` frame, `encodeHushFrame`; `decodeLineFrame` reads either) and ignores the sound of every line sent before it that

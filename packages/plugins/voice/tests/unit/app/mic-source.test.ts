@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
-import { createEchoReference } from '../../../app/lib/stream/echo-reference.ts';
-import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
+import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
+import { browserMic, type MicEnvironment, type OpenEncoder, voiceModeMic } from '../../../app/lib/stream/mic-source.ts';
+import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 import {
   type MicState,
   type MicUnit,
@@ -963,6 +964,22 @@ describe("the page's echo canceller sits between the capture and the units", () 
     expect(units[0]?.echo).toBe(3);
   });
 
+  test("voice mode's microphone, and only it, is tied to the page's one played-sound timeline", () => {
+    const real = echoReference.drop;
+    let drops = 0;
+    echoReference.drop = () => {
+      drops += 1;
+    };
+    try {
+      browserMic().stop();
+      expect(drops).toBe(0);
+      voiceModeMic().stop();
+      expect(drops).toBe(1);
+    } finally {
+      echoReference.drop = real;
+    }
+  });
+
   test("keeps the browser's own echo cancellation on", () => {
     const f = fake(16_000);
     void browserMic(f.environment, encoder).start(() => undefined, 'clean', FAILED);
@@ -1053,4 +1070,109 @@ describe('voice mode: the real canceller behind the real microphone, at 48 kHz',
     expect(after.length).toBeGreaterThan(10);
     expect(after.every(unit => unit.echo === 0 && peakOf(unit) > 0)).toBe(true);
   });
+});
+
+describe('voice mode: talking over the reply pauses it as with no canceller, through the real microphone and wiring at 48 kHz', () => {
+  const RATE = 16_000;
+  /** Seeded xorshift in -1…1: the reply and the person never share a sequence. */
+  const random = (seed: number): (() => number) => {
+    let state = seed >>> 0 || 1;
+    return () => {
+      state ^= state << 13;
+      state >>>= 0;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      state >>>= 0;
+      return (state / 2 ** 32) * 2 - 1;
+    };
+  };
+  /** Speech-like at `rate`: coloured noise under a syllable and a phrase rhythm. */
+  const speechLike = (seconds: number, seed: number, level: number, rate: number): Float32Array => {
+    const next = random(seed);
+    const out = new Float32Array(Math.round(seconds * rate));
+    let high = 0;
+    let low = 0;
+    for (let index = 0; index < out.length; index += 1) {
+      high = 0.7 * high + 0.3 * next();
+      low = 0.95 * low + 0.05 * next();
+      const time = index / rate;
+      out[index] =
+        level *
+        (0.55 + 0.45 * Math.sin(2 * Math.PI * 3.7 * time) * Math.sin(2 * Math.PI * 0.9 * time + 1)) *
+        (high + 2 * low);
+    }
+    return out;
+  };
+  const reply = speechLike(4, 11, 0.3, RATE);
+  const person = speechLike(1.2, 23, 0.2, 3 * RATE);
+
+  /**
+   * The reply plays from output second 0; the person starts `start` seconds in, and the microphone also hears the reply `leak`
+   * times over, 30 ms late. Fed in 2,048-sample callbacks to a microphone with the page's canceller or without one; each unit then
+   * goes to the real barge wiring as voice mode sends it. The unit the reply first pauses at, and every unit's samples.
+   */
+  const pausesAt = async (start: number, leak: number, cancel: boolean) => {
+    const f = fake(48_000);
+    const output = { currentTime: 0, state: 'running' };
+    const reference = createEchoReference({ now: () => 0 });
+    reference.bind(output);
+    reference.note(reply, 0);
+    const units: MicUnit[] = [];
+    const mic = cancel ? browserMic(f.environment, encoder, reference) : browserMic(f.environment, encoder);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    const onset = Math.round(start * 3 * RATE);
+    const heard = Float32Array.from({ length: 3 * RATE * 3 }, (_, index) => {
+      const late = index / 3 - 0.03 * RATE;
+      const whole = Math.floor(late);
+      const echo =
+        whole < 0 ? 0 : (reply[whole] ?? 0) + (late - whole) * ((reply[whole + 1] ?? 0) - (reply[whole] ?? 0));
+      return leak * echo + (person[index - onset] ?? 0) + 0.001 * Math.sin(index * 0.37);
+    });
+    for (let from = 0; from + 2048 <= heard.length; from += 2048) {
+      output.currentTime = from / (3 * RATE);
+      const block = heard.slice(from, from + 2048);
+      f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => block }, playbackTime: from / (3 * RATE) });
+    }
+    await flush();
+    mic.stop();
+    let paused: number | undefined;
+    let unit = 0;
+    const wiring = createBargeWiring({
+      pause: () => {
+        paused ??= unit;
+      },
+      resume: () => undefined,
+      stop: () => undefined,
+      interruptWork: () => undefined,
+    });
+    for (let index = 0; index < 75; index += 1) wiring.unit(new Int16Array(UNIT_SAMPLES), false, false);
+    for (; unit < units.length; unit += 1) {
+      const { samples, echo } = units[unit] as MicUnit;
+      wiring.unit(samples, true, false, true, echo);
+    }
+    return { paused, units };
+  };
+
+  for (const start of [0, 0.16, 0.24]) {
+    test(`a clean microphone (no echo reaches it), the person ${start * 1000} ms into the reply: the same samples, the same pause`, async () => {
+      const ours = await pausesAt(start, 0, true);
+      const plain = await pausesAt(start, 0, false);
+      expect(plain.paused).toBeDefined();
+      expect(ours.paused).toBe(plain.paused as number);
+      expect(ours.units.map(unit => Array.from(unit.samples))).toEqual(
+        plain.units.map(unit => Array.from(unit.samples)),
+      );
+      expect(ours.units.every(unit => unit.echo === 0)).toBe(true);
+    });
+  }
+
+  for (const start of [0.2, 0.4, 0.8, 1.2]) {
+    test(`a quiet real echo in a session's first reply, the person ${start * 1000} ms in: paused as with no canceller`, async () => {
+      const ours = await pausesAt(start, 0.1, true);
+      const plain = await pausesAt(start, 0.1, false);
+      expect(plain.paused).toBeDefined();
+      expect(ours.paused).toBeDefined();
+      expect(ours.paused as number).toBeLessThanOrEqual(plain.paused as number);
+    });
+  }
 });
