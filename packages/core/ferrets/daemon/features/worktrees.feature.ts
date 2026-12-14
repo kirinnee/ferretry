@@ -6,6 +6,7 @@ import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { buildWorktrees } from '../modules/worktrees.ts';
 import {
   GuardedWorktreeRemovalRequestSchema,
+  ProjectWorktreeRemovalRequestSchema,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   TerminalRoots,
@@ -97,14 +98,27 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             confirmations: ['delete_preexisting_branch', 'delete_unmerged_branch'],
           })
           .catch(refuse),
+      // Projects deleting a project: the checkout goes with the losses the person accepted; the branch stays in the repository.
+      removeProjectWorktree: async request =>
+        await worktrees.service
+          .remove({
+            ...ProjectWorktreeRemovalRequestSchema.parse(request),
+            deleteBranch: false,
+            confirmations: [],
+          })
+          .catch(refuse),
     },
   };
 }
 
-/** Only Tidy may apply its configure-gated, exact-head merged-worktree decision. */
+/** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
 export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
-  const { removeWorktree, ...reads } = port;
-  return needer === 'tidy' && removeWorktree !== undefined ? { ...reads, removeWorktree } : reads;
+  const { removeWorktree, removeProjectWorktree, ...reads } = port;
+  return {
+    ...reads,
+    ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
+    ...(needer === 'projects' && removeProjectWorktree !== undefined ? { removeProjectWorktree } : {}),
+  };
 }
 
 export default { id: 'worktrees', register } satisfies FerretsFeature;

@@ -138,6 +138,16 @@ export const GuardedWorktreeRemovalRequestSchema = z.strictObject({
 });
 export type GuardedWorktreeRemovalRequest = z.infer<typeof GuardedWorktreeRemovalRequestSchema>;
 
+/**
+ * A project's removal of one worktree (Projects, deleting a project): the same proof of what the person reviewed as Tidy's
+ * guarded removal, plus the losses the person ACCEPTED, one override per class and only for this checkout. The branch is
+ * never deleted with it: the commits stay in the repository the project's folder keeps.
+ */
+export const ProjectWorktreeRemovalRequestSchema = GuardedWorktreeRemovalRequestSchema.extend({
+  overrides: z.array(WorktreeRemovalOverrideSchema),
+});
+export type ProjectWorktreeRemovalRequest = z.infer<typeof ProjectWorktreeRemovalRequestSchema>;
+
 export const WorktreeRemovalDecisionSchema = z.object({
   removable: z.boolean(),
   reviewedIdentity: ReviewedWorktreeIdentitySchema.optional(),

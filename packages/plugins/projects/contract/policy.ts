@@ -22,3 +22,6 @@ export const PROJECT_REPO_CLONED_AUDIT = policyRef('audit', 'project.repo-cloned
 
 /** Audit kind for a project renamed (B5-19 S11): the id and the new name. The id, the board and the history stay. */
 export const PROJECT_RENAMED_AUDIT = policyRef('audit', 'project.renamed');
+
+/** Audit kind for one worktree removed with its project (the project id and the worktree's folder path, never its content). */
+export const PROJECT_WORKTREE_REMOVED_AUDIT = policyRef('audit', 'project.worktree-removed');
