@@ -12,6 +12,8 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
   nextSetting,
   PULLS_CODES,
+  PokeAnswerSchema,
+  PokeRequestSchema,
   PullsConfigDef,
   settingsOf,
   WatchOverviewSchema,
@@ -36,11 +38,20 @@ export interface WatchRouteDeps {
 /**
  * `GET /v1/pulls/watch`: every project's watch status (and the choices it is under); `PATCH /v1/pulls/watch/:project`:
  * turn a project's watch on or off and choose which events notify, written to `config/pulls.yaml` through the kernel's
- * door (so the file stays the source of truth, comments kept). The PATCH names only what changes.
+ * door (so the file stays the source of truth, comments kept). The PATCH names only what changes. `POST /v1/pulls/poke`
+ * asks for a repository to be looked at now.
  */
 export function watchRoutes(deps: WatchRouteDeps) {
   return {
     'GET /v1/pulls/watch': async () => jsonResponse(WatchOverviewSchema.parse(await deps.service.overview())),
+
+    // The edge: a ferret or the daemon says "I just pushed / opened / merged here", and the repository is looked at now.
+    // Answered at once (202): the look itself is the watch's, and extra pokes coalesce into it.
+    'POST /v1/pulls/poke': async (call: CallContext) =>
+      jsonResponse(
+        PokeAnswerSchema.parse(await deps.service.poke(await parseBody(call.request, PokeRequestSchema, BODY_LIMIT))),
+        202,
+      ),
 
     'PATCH /v1/pulls/watch/:project': async (call: CallContext) => {
       const id = WatchProjectIdSchema.safeParse(decodeParameter(call.params.get('project') ?? ''));

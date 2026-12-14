@@ -6,7 +6,10 @@ import {
   PULLS_CODES,
   settingsOf,
   WATCH_EVENTS,
+  type PokeAnswer,
+  type PokeRequest,
   type PullsConfig,
+  type WatchedPull,
   type WatchedRepo,
   type WatchOverview,
   type WatchProjectView,
@@ -16,6 +19,7 @@ import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts'
 import { intervalFor, isViewed } from './cadence.ts';
 import { eventsOf, type WatchEventLine } from './events.ts';
 import { observeRepo, type Observation } from './observe.ts';
+import { PokeBook } from './pokes.ts';
 import { hasReader, reposOf, type WatchedRepoRef } from './repos.ts';
 import type { WatchStore } from './store.ts';
 import { buzzOf, summaryBuzzOf, type PullBuzz } from './words.ts';
@@ -30,16 +34,25 @@ export interface WatchDeps {
   readonly config: () => PullsConfig | undefined;
   /** Hands one push to Access. `undefined` while Access is not there: events are then recorded but not sent. */
   readonly buzz: () => ((buzz: PullBuzz) => Promise<unknown>) | undefined;
-  /** Tells open screens a project's PRs or CI changed. */
-  readonly changed: (project: string) => void;
+  /** Tells open screens a project's PRs or CI changed; with `detail`, which repository and which PRs moved. */
+  readonly changed: (project: string, detail?: ChangedDetail) => void;
   readonly nowMs: () => number;
   /** In [0, 1): the jitter of a backoff, so projects that failed together do not all come back together. */
   readonly random: () => number;
   readonly log: Log;
 }
 
-/** At most this many projects are looked at in one pass; the rest are due next tick, so a long list is paced, not a burst. */
-const MAX_LOOKS_PER_PASS = 3;
+/** Which repository (as `owner/name`) of a project moved, and the PRs that did. */
+interface ChangedDetail {
+  readonly repo: string;
+  readonly numbers: number[];
+}
+
+/**
+ * At most this many repositories are looked at in one pass; the rest are due next tick, so a long list is paced, not a burst.
+ * The pass runs every few seconds, so a project with several hot repositories is not starved by this cap.
+ */
+const MAX_LOOKS_PER_PASS = 8;
 /** After a 5xx from GitHub an account is left alone for 30 s, doubling per failure in a row up to 15 min, jittered down to half. */
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 900_000;
@@ -54,6 +67,27 @@ interface Hold {
 const samePulls = (a: readonly WatchedRepo[], b: readonly WatchedRepo[]): boolean =>
   JSON.stringify(a.map(({ checkedAt: _at, ...rest }) => rest)) ===
   JSON.stringify(b.map(({ checkedAt: _at, ...rest }) => rest));
+
+/** One repository of one project: what a look, a due time and a poke are each kept under. */
+const lookKey = (project: string, repo: { readonly owner: string; readonly name: string }): string =>
+  `${project}|${repo.owner}/${repo.name}`.toLowerCase();
+
+const sameRepo = (
+  a: { readonly owner: string; readonly name: string },
+  b: { readonly owner: string; readonly name: string },
+): boolean => a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
+
+const withoutTime = ({ checkedAt: _at, ...rest }: WatchedRepo) => rest;
+
+/** The PR numbers whose summary differs between two looks (one side missing counts), in ascending order. */
+function changedNumbers(before: readonly WatchedPull[], after: readonly WatchedPull[]): number[] {
+  const was = new Map(before.map(pull => [pull.number, JSON.stringify(pull)] as const));
+  const now = new Map(after.map(pull => [pull.number, JSON.stringify(pull)] as const));
+  const numbers = new Set<number>();
+  for (const [number, json] of now) if (was.get(number) !== json) numbers.add(number);
+  for (const number of was.keys()) if (!now.has(number)) numbers.add(number);
+  return [...numbers].sort((a, b) => a - b).slice(0, 100);
+}
 
 const accountIdsOf = (refs: readonly WatchedRepoRef[]): string[] =>
   refs.flatMap(ref => (ref.account === undefined ? [] : [ref.account.id]));
@@ -74,10 +108,20 @@ function coalesce(project: string, lines: readonly WatchEventLine[]): readonly P
   );
 }
 
+/** A repository that is due: whose project, under which key, when last looked at, and whether the edge asked for it. */
+interface DueLook {
+  readonly project: ProjectInfo;
+  readonly key: string;
+  readonly last: number;
+  readonly poked: boolean;
+}
+
 /**
  * The watch: for each project with watch ON, look at its GitHub repositories on a cadence, keep what was seen, tell open
  * screens when it changed and the phone when something worth a buzz happened.
  *
+ * - The cadence is PER REPOSITORY (the level check): 20 s where a PR is open or CI is running, else 60 s with a screen
+ *   open, else 5 min. The edge ({@link WatchService.poke}) brings a repository's look forward on top of that.
  * - Nothing is asked of GitHub for a project with watch off (or for a project with no GitHub repository).
  * - One look at a time (a slow GitHub never piles ticks up).
  * - A repository whose read failed keeps what it last showed and tells nobody anything.
@@ -88,7 +132,10 @@ function coalesce(project: string, lines: readonly WatchEventLine[]): readonly P
  *   read again right before each GitHub read, so a link removed mid-pass means no read at all.
  */
 export class WatchService {
+  /** When each repository of each project was last asked about (by {@link lookKey}). */
   readonly #lastLook = new Map<string, number>();
+  /** The looks the edge asked for ({@link WatchService.poke}). */
+  readonly #pokes = new PokeBook();
   readonly #seen = new Map<string, WatchSnapshot>();
   /** Bumped when a project (by id) or an account (by id) goes: a look that began before the bump is stale. */
   readonly #generation = new Map<string, number>();
@@ -121,25 +168,60 @@ export class WatchService {
       const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
       const watched = projects.filter(project => settingsOf(config, project.id, hasReader(project, accounts)).watch);
       if (watched.length === 0) return;
-      const due: ProjectInfo[] = [];
+      const due: DueLook[] = [];
       for (const project of watched) {
         const snapshot = await this.#snapshot(project.id);
-        const wait = intervalFor(snapshot?.repos ?? [], viewed);
-        const last = this.#lastLook.get(project.id);
-        if (last !== undefined && now - last < wait) continue;
-        if (this.#waiting(project, accounts)) continue;
-        due.push(project);
+        for (const ref of reposOf(project, accounts)) {
+          // A repository with no account to read it as, or whose account is waiting (paused, backing off), asks nothing.
+          if (ref.account === undefined || this.#holdOf(ref.account.id, now) !== undefined) continue;
+          const key = lookKey(project.id, ref.repo);
+          const last = this.#lastLook.get(key);
+          const kept = snapshot?.repos.find(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo));
+          const poked = this.#pokes.due(key, now, last);
+          const timed = last === undefined || now - last >= intervalFor(kept?.pulls ?? [], viewed);
+          if (poked || timed) due.push({ project, key, last: last ?? -1, poked });
+        }
       }
-      // The longest-waiting first, and only a few: the rest are due again on the next tick.
-      due.sort((a, b) => (this.#lastLook.get(a.id) ?? -1) - (this.#lastLook.get(b.id) ?? -1));
-      for (const project of due.slice(0, MAX_LOOKS_PER_PASS)) {
-        // An earlier look in this pass may have made the account wait: this one is not asked, and is still due after.
-        if (this.#waiting(project, accounts)) continue;
-        this.#lastLook.set(project.id, now);
-        await this.#look(project, accounts, config);
+      // A poked repository first, then the longest-waiting, and only a few: the rest are due again on the next tick.
+      due.sort((a, b) => Number(b.poked) - Number(a.poked) || a.last - b.last);
+      const chosen = new Map<string, { project: ProjectInfo; keys: Set<string> }>();
+      for (const look of due.slice(0, MAX_LOOKS_PER_PASS)) {
+        const group = chosen.get(look.project.id) ?? { project: look.project, keys: new Set<string>() };
+        group.keys.add(look.key);
+        chosen.set(look.project.id, group);
       }
+      for (const { project, keys } of chosen.values()) await this.#look(project, accounts, config, keys);
     } catch (error) {
       this.deps.log.warn('a PR watch pass failed', { reason: error instanceof Error ? error.name : 'error' });
+    }
+  }
+
+  /**
+   * The edge: Ferretry just acted on a repository (a push, a PR opened or merged, a comment), so a look at it is wanted now
+   * and again shortly after. It brings a look FORWARD and nothing more: a project with its watch off, or a repository no
+   * project reads, schedules nothing and GitHub is not asked. Total: it never throws and never waits for the look.
+   */
+  async poke(request: PokeRequest): Promise<PokeAnswer> {
+    try {
+      const config = this.deps.config();
+      const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
+      const now = this.deps.nowMs();
+      const outcomes: ('scheduled' | 'coalesced')[] = [];
+      for (const project of projects) {
+        if (request.project !== undefined && project.id !== request.project) continue;
+        if (!settingsOf(config, project.id, hasReader(project, accounts)).watch) continue;
+        for (const ref of reposOf(project, accounts)) {
+          if (ref.account === undefined || !sameRepo(ref.repo, { owner: request.owner, name: request.repo })) continue;
+          outcomes.push(this.#pokes.poke(lookKey(project.id, ref.repo), now));
+        }
+      }
+      if (outcomes.length === 0) return { outcome: 'unwatched' };
+      // Not awaited: the look is the pass's work, and a pass already running picks the wish up on the next one.
+      void this.tick();
+      return { outcome: outcomes.includes('scheduled') ? 'scheduled' : 'coalesced' };
+    } catch (error) {
+      this.deps.log.warn('a PR poke failed', { reason: error instanceof Error ? error.name : 'error' });
+      return { outcome: 'unwatched' };
     }
   }
 
@@ -149,13 +231,6 @@ export class WatchService {
     const read = await this.deps.store.read(project);
     if (read !== undefined) this.#seen.set(project, read);
     return read;
-  }
-
-  /** Every account the project reads as is waiting (paused, or backing off), so a look would ask nothing. */
-  #waiting(project: ProjectInfo, accounts: readonly GitAccount[]): boolean {
-    const readers = accountIdsOf(reposOf(project, accounts));
-    const now = this.deps.nowMs();
-    return readers.length > 0 && readers.every(id => this.#holdOf(id, now) !== undefined);
   }
 
   /** Why this account is not asked right now (its budget is paused, or GitHub is failing it), or `undefined`. */
@@ -198,18 +273,29 @@ export class WatchService {
     return run;
   }
 
-  async #look(project: ProjectInfo, accounts: readonly GitAccount[], config: PullsConfig | undefined): Promise<void> {
+  /** Looks at the repositories of `project` named in `only` (by {@link lookKey}); every other one keeps what it showed. */
+  async #look(
+    project: ProjectInfo,
+    accounts: readonly GitAccount[],
+    config: PullsConfig | undefined,
+    only: ReadonlySet<string>,
+  ): Promise<void> {
     const before = await this.#snapshot(project.id);
     const refs = reposOf(project, accounts);
     const epoch = this.#epoch(project.id, accountIdsOf(refs));
     const repos: WatchedRepo[] = [];
     const lines: WatchEventLine[] = [];
+    const moves: ChangedDetail[] = [];
     const now = new Date(this.deps.nowMs()).toISOString();
     for (const { repo, account } of refs) {
       if (account === undefined) continue;
-      const earlier = before?.repos.find(
-        each => each.account === account.id && each.repo.owner === repo.owner && each.repo.name === repo.name,
-      );
+      const earlier = before?.repos.find(each => each.account === account.id && sameRepo(each.repo, repo));
+      const key = lookKey(project.id, repo);
+      // Not due, or its account began waiting during this pass (a look before it failed): it is not asked, and is still due after.
+      if (!only.has(key) || this.#holdOf(account.id, this.deps.nowMs()) !== undefined) {
+        if (earlier !== undefined) repos.push(earlier);
+        continue;
+      }
       // The links are read AGAIN right before each read: an earlier read in this pass can take a while, and a project that was
       // unlinked (or removed) meanwhile must not be asked about with its former account.
       if (!(await this.#stillLinked(project, refs))) return;
@@ -221,6 +307,9 @@ export class WatchService {
         if (!still) gone = true;
         return still;
       };
+      const askedAt = this.deps.nowMs();
+      this.#lastLook.set(key, askedAt);
+      this.#pokes.looked(key, askedAt);
       const seen = await observeRepo(this.deps.github, target, earlier?.pulls ?? [], linked);
       if (gone) return;
       this.#learn(account.id, seen);
@@ -229,13 +318,16 @@ export class WatchService {
         if (earlier !== undefined) repos.push({ ...earlier, problem: seen.error.code });
         continue;
       }
-      repos.push({
+      const entry: WatchedRepo = {
         repo,
         account: account.id,
         login: account.login,
         pulls: [...seen.value.pulls],
         checkedAt: now,
-      });
+      };
+      repos.push(entry);
+      if (earlier === undefined || JSON.stringify(withoutTime(earlier)) !== JSON.stringify(withoutTime(entry)))
+        moves.push({ repo: `${repo.owner}/${repo.name}`, numbers: changedNumbers(earlier?.pulls ?? [], entry.pulls) });
       if (earlier !== undefined) lines.push(...eventsOf(earlier.pulls, seen.value.pulls, seen.value.ended));
     }
     const after: WatchSnapshot = { repos };
@@ -260,7 +352,11 @@ export class WatchService {
       return true;
     });
     if (!kept) return;
-    if (moved) this.deps.changed(project.id);
+    if (moved) {
+      // The repositories that moved are named, so a PR page re-reads only for its own PR; none named means everything may have.
+      if (moves.length === 0) this.deps.changed(project.id);
+      for (const move of moves) this.deps.changed(project.id, move);
+    }
     await this.#tell(project.id, lines, settingsOf(config, project.id, hasReader(project, accounts)).notify);
   }
 
@@ -322,7 +418,9 @@ export class WatchService {
     this.#bump(project);
     await this.#exclusive(async () => {
       this.#seen.delete(project);
-      this.#lastLook.delete(project);
+      for (const key of [...this.#lastLook.keys()])
+        if (key.startsWith(`${project.toLowerCase()}|`)) this.#lastLook.delete(key);
+      this.#pokes.forget(`${project.toLowerCase()}|`);
       await this.deps.store.remove(project);
     });
   }

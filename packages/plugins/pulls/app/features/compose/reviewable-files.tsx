@@ -37,19 +37,22 @@ export function ReviewableFiles({
   daemon,
   address,
   pull,
+  refresh = 0,
 }: {
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
   readonly pull: PullDetail;
+  /** Moves when the page saw this PR change: the files and the threads are read again. */
+  readonly refresh?: number;
 }) {
   // A second, conditional read of the same files (a `304` for the daemon): the thread placement needs the hunks' rows.
-  const files = usePullFiles(client, address.project, address, address.number).state;
+  const files = usePullFiles(client, address.project, address, address.number, refresh).state;
   const reload = useMaybeCompose()?.threadsReload;
   const threads = useThreads(client, {
     ...address,
     updatedAt: pull.updatedAt,
-    ...(reload === undefined ? {} : { reload }),
+    reload: (reload ?? 0) + refresh,
   });
   const placement = useMemo(() => {
     if (files.status !== 'ready') return undefined;
@@ -94,6 +97,7 @@ export function ReviewableFiles({
           lineExtras={lineExtras}
           number={address.number}
           project={address.project}
+          refresh={refresh}
           repo={{ provider: 'github', owner: address.owner, name: address.name }}
         />
       </DiffSelectionScope>
