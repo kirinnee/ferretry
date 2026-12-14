@@ -100,42 +100,68 @@ function logTarget(location: string | null): URL | undefined {
   return url.protocol === 'https:' && plain && allowed ? url : undefined;
 }
 
-/** Reads a body to its end, keeping the last `keep` bytes; stops (and says so) past `ceiling` bytes. */
+/**
+ * Reads a body, keeping the last `keep` bytes in ONE buffer of that size (a chunk longer than `keep` is only copied from
+ * its end), and reads to the end unless more than `ceiling` bytes come first: then it stops and says the end was not read.
+ */
 async function tailOf(
   response: Response,
   keep: number,
   ceiling: number,
-): Promise<{ bytes: Uint8Array; read: number; cut: boolean }> {
+): Promise<{ bytes: Uint8Array; read: number; cut: boolean; endMissing: boolean }> {
   const reader = response.body?.getReader();
-  if (reader === undefined) return { bytes: new Uint8Array(0), read: 0, cut: false };
-  const chunks: Uint8Array[] = [];
-  let held = 0;
+  if (reader === undefined) return { bytes: new Uint8Array(0), read: 0, cut: false, endMissing: false };
+  const ring = new Uint8Array(keep);
   let read = 0;
-  let stopped = false;
+  let endMissing = false;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    read += value.byteLength;
-    held += value.byteLength;
-    chunks.push(value);
-    // Whole chunks that can no longer be part of the tail are let go as they arrive, so memory stays near `keep`.
-    while (chunks.length > 1 && held - (chunks[0] as Uint8Array).byteLength >= keep) {
-      held -= (chunks.shift() as Uint8Array).byteLength;
-    }
     if (read >= ceiling) {
-      stopped = true;
-      await reader.cancel();
+      // Exactly the ceiling is fine when the body ends there; anything more is a log whose end was never read.
+      const probe = await reader.read();
+      if (!probe.done) {
+        endMissing = true;
+        await reader.cancel();
+      }
       break;
     }
+    const { done, value } = await reader.read();
+    if (done) break;
+    const take = value.byteLength > keep ? value.subarray(value.byteLength - keep) : value;
+    const position = (read + value.byteLength - take.byteLength) % keep;
+    const first = Math.min(take.byteLength, keep - position);
+    ring.set(take.subarray(0, first), position);
+    ring.set(take.subarray(first), 0);
+    read += value.byteLength;
   }
-  const whole = new Uint8Array(held);
-  let at = 0;
-  for (const chunk of chunks) {
-    whole.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  const cut = stopped || read > keep;
-  return { bytes: whole.byteLength > keep ? whole.subarray(whole.byteLength - keep) : whole, read, cut };
+  if (read <= keep) return { bytes: ring.slice(0, read), read, cut: false, endMissing };
+  const start = read % keep;
+  const bytes = new Uint8Array(keep);
+  bytes.set(ring.subarray(start), 0);
+  bytes.set(ring.subarray(0, start), keep - start);
+  return { bytes, read, cut: true, endMissing };
+}
+
+/** One line is checked in windows this long (overlapping, so a credential on a seam is whole in one). */
+const MASK_WINDOW = 16 * 1024;
+const MASK_OVERLAP = 1024;
+
+/**
+ * The log with the bearer taken out, LINE by LINE: the Vault check has a work budget per string and replaces a whole
+ * string that goes over it, so one string for a whole log would blank an ordinary long log. Per line, a line that holds
+ * the credential in any form (or that the check cannot finish) is replaced alone and every other line stays.
+ */
+function maskLog(text: string, around: EchoMask): string {
+  return text
+    .split('\n')
+    .map(line => {
+      if (line.length <= MASK_WINDOW) return maskText(line, around);
+      for (let at = 0; at < line.length; at += MASK_WINDOW - MASK_OVERLAP) {
+        const window = line.slice(at, at + MASK_WINDOW);
+        if (maskText(window, around) !== window) return REDACTED;
+      }
+      return line;
+    })
+    .join('\n');
 }
 
 export class FetchGithubHttp implements GithubHttp {
@@ -212,13 +238,17 @@ export class FetchGithubHttp implements GithubHttp {
       throw unreachable(error);
     }
     let text = new TextDecoder().decode(tail.bytes);
-    // A cut front starts mid-line (and maybe mid-character): begin at the next whole line.
+    // A cut front starts mid-line (and maybe mid-character): begin at the next whole line. A tail with no line break
+    // is one long line: it is kept (without the broken first character), never erased.
     if (tail.cut) {
       const newline = text.indexOf('\n');
-      text = newline < 0 ? '' : text.slice(newline + 1);
+      text = newline < 0 ? text.replace(/^\uFFFD+/u, '') : text.slice(newline + 1);
     }
     const around = echoMask([request.bearer, `Bearer ${request.bearer}`], REDACTED);
-    return { status: 200, log: { text: maskText(text, around), truncated: tail.cut, totalBytes: tail.read } };
+    return {
+      status: 200,
+      log: { text: maskLog(text, around), truncated: tail.cut, totalBytes: tail.read, endMissing: tail.endMissing },
+    };
   }
 
   async request(request: GithubRequest): Promise<GithubResponse> {

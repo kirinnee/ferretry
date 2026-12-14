@@ -25,6 +25,8 @@ export const CiJobLogSchema = z.strictObject({
   steps: z.array(CiLogStepSchema).max(1001),
   /** Only the end of a long log is kept: the start of the first step may be missing. */
   truncated: z.boolean(),
+  /** The log was too long to read to its end: what is shown is the last part of what could be read, NOT the log's end. */
+  endMissing: z.boolean(),
   /** Bytes read from GitHub (before the colours and timestamps came off). */
   totalBytes: z.number().int().nonnegative(),
 });

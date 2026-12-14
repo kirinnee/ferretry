@@ -52,6 +52,11 @@ export interface GitJobLog {
   readonly truncated: boolean;
   /** How many bytes were read from the provider (all of the log unless it ran past the seam's own ceiling). */
   readonly totalBytes: number;
+  /**
+   * True when the read stopped at the seam's ceiling before GitHub's last byte: `text` is then the last part of what
+   * could be read, not the log's end (a failure at the very end is missing). Never a claim that the log ended.
+   */
+  readonly endMissing: boolean;
 }
 /** What a job log may be at most, whatever a caller asks (the seam keeps the tail). */
 export const GIT_JOB_LOG_MAX_BYTES = 8 * 1024 * 1024;
