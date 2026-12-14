@@ -195,6 +195,65 @@ describe('words decide', () => {
   });
 });
 
+// The reply's own words coming back through the microphone (voice echo fix). The lines are made up, in the shape of a real one.
+describe('the reply heard back decides nothing', () => {
+  const LINE = '…from Vega, which climbs in the north around midnight.';
+  /** The reply is playing and its line is known; turn 3 opened over it and the person's voice units are in. */
+  const playing = (options: { working?: boolean } = {}) => {
+    const r = rig();
+    r.wiring.spoken(LINE);
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), options);
+    return r;
+  };
+
+  test('two words of the line heard back neither stop the reply nor interrupt work; the pause they started is given back', () => {
+    const r = playing();
+    r.wiring.words({ turn: 3, text: 'From Vega' });
+    r.feedAll(repeat(ROOM, 100));
+    expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('three words of it heard back while the ferret works do not interrupt its work', () => {
+    const r = playing({ working: true });
+    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    expect(r.effects).not.toContain('interruptWork');
+    expect(r.effects).not.toContain('stop');
+  });
+
+  test.each([
+    ['the line with a question of the person’s own', 'from Vega but where do I look'],
+    ['a bare stop', 'Stop.'],
+    ['other words', 'actually change it'],
+  ])('%s still stops the reply, with the same line known', (_name, text) => {
+    const r = playing();
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('three seconds after the reply stopped being read, the same words are no longer filtered', () => {
+    const r = rig();
+    r.wiring.spoken(LINE);
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    // The reply is over; the ferret is working. Words of turn 3 that look like the line are now the person's.
+    r.feedAll(repeat(ROOM, 75), { armed: false, working: true });
+    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    expect(r.effects).toEqual(['interruptWork', 'stop']);
+  });
+
+  test('within the tail after the reply, the words are still its own', () => {
+    const r = rig();
+    r.wiring.spoken(LINE);
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(ROOM, 25), { armed: false, working: true });
+    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    expect(r.effects).toEqual([]);
+  });
+});
+
 describe('delayed words of a turn said before the reply was heard never cut it (review 3358 fix1, 1)', () => {
   test('turn 3 opened before playback; its words, delivered after playback armed, neither stop nor pause the reply', () => {
     const r = rig();

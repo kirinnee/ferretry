@@ -13,10 +13,12 @@ import {
   type ReplySpeakerApi,
   type ReplyState,
   type SpeechCut,
+  ECHO_TAIL_MS,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
+import { EchoMemory, type OverReplyDrop, overReplyDrop } from './echo-memory.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
 import { toInt16 } from './units.ts';
@@ -55,6 +57,8 @@ interface Outgoing {
   readonly failed?: string;
   /** What this piece says and where its words start (an estimate), sent with its first sound so the device can follow the words. */
   readonly caption?: LineCaption;
+  /** The text of this piece (and of any short ones joined to it): remembered as heard once its first sound goes down. Never logged. */
+  readonly said?: string;
 }
 
 /** The caption of a piece, or of two joined when the first made no whole frame: `undefined` when it would not fit one unit. */
@@ -71,6 +75,8 @@ interface Room {
   bytes: number;
   readonly area: number;
   line?: LineCaption;
+  /** The text of every piece whose first sound this unit carries. */
+  readonly said: string[];
 }
 
 /** A piece with nothing to say: a line's end or its failure. */
@@ -152,6 +158,8 @@ export class ReplyOut {
    * run ran out starts a new run. A hush ends the run where it is: the phone stopped its player when it sent the hush.
    */
   private readonly runs: PlayRun[] = [];
+  /** The words of the sound that went down, kept past a hush for the echo check. */
+  private readonly echo = new EchoMemory();
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
 
@@ -179,8 +187,48 @@ export class ReplyOut {
     return this.runs.some(run => atMs >= run.start + PLAY_START_MARGIN_MS && atMs <= run.end - PLAY_END_MARGIN_MS);
   }
 
-  /** A unit of `samples` of sound went down now: it extends the run the phone is playing, or starts a new one. */
-  private played(samples: number): void {
+  /** A unit of `samples` of sound went down now, carrying `room`: the run is extended and what the unit says is remembered as heard. */
+  private played(samples: number, room: Room): void {
+    this.extendRun(samples);
+    const end = this.runs.at(-1)?.end;
+    if (end === undefined) return;
+    // A unit that opens no piece carries on the one before it, whose sound now runs as far as the run does.
+    if (room.said.length === 0) this.echo.extend(end);
+    for (const text of room.said) this.echo.line(text, end);
+  }
+
+  /**
+   * Whether `atMs` (the stream clock) falls in a run of sound, or within {@link ECHO_TAIL_MS} after one ends: where the reply's own
+   * words can come back through the microphone. Wider than {@link playingAt}, which must never drop an answer.
+   */
+  nearReply(atMs: number | undefined): boolean {
+    return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
+  }
+
+  /**
+   * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
+   * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.
+   */
+  dropOver(turn: {
+    readonly text: string;
+    readonly purpose: string | undefined;
+    readonly over: boolean;
+    readonly onset: number | undefined;
+    readonly turn: number;
+  }): OverReplyDrop | undefined {
+    return overReplyDrop({
+      text: turn.text,
+      chat: turn.purpose === 'chat',
+      over: turn.over,
+      near: this.nearReply(turn.onset),
+      recent: this.echo.recent(turn.onset),
+      log: this.host.log,
+      stream: this.host.streamId,
+      turn: turn.turn,
+    });
+  }
+
+  private extendRun(samples: number): void {
     if (samples <= 0) return;
     const now = this.host.clock.nowMs();
     const ms = (samples / SECOND) * 1_000;
@@ -434,6 +482,7 @@ export class ReplyOut {
     let lineChars = 0;
     const lineTotal = pieces.join(' ').length;
     let held: LineCaption | undefined;
+    let heldText = '';
     for (const [index, piece] of pieces.entries()) {
       if (index > 0 && this.congested()) await this.room(hushes);
       let made: Awaited<ReturnType<typeof reply.speak>>;
@@ -484,9 +533,20 @@ export class ReplyOut {
       lineChars += piece.length + 1;
       // A piece too short to make a whole frame has no packet to carry its caption: it goes with the next piece's.
       if (caption !== undefined) held = captionOf(held, caption);
+      heldText = heldText === '' ? piece : `${heldText} ${piece}`;
       if (whole > 0 || last) {
-        this.queueSound({ id, packets, samples: whole, at: 0, last, ...(held === undefined ? {} : { caption: held }) });
+        const said = heldText;
+        this.queueSound({
+          id,
+          packets,
+          samples: whole,
+          at: 0,
+          last,
+          said,
+          ...(held === undefined ? {} : { caption: held }),
+        });
         held = undefined;
+        heldText = '';
       }
       if (last) this.made += 1;
     }
@@ -515,7 +575,7 @@ export class ReplyOut {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
     const packets: Uint8Array[] = [];
-    const room: Room = { bytes: 0, area: this.host.areaBytes() };
+    const room: Room = { bytes: 0, area: this.host.areaBytes(), said: [] };
     const audio = this.takePart(head.id, packets, room);
     // A line's last unit is rarely full: the rest of its 200 ms carries the start of the NEXT line (already made: synthesis runs
     // ahead), so two lines of one reply play back to back and the downlink never idles between them. A failure rides alone.
@@ -529,11 +589,11 @@ export class ReplyOut {
       follow.packets.length > follow.at
     ) {
       const next = this.takePart(follow.id, packets, room);
-      this.played(audio.samples + next.samples);
+      this.played(audio.samples + next.samples, room);
       const line = room.line === undefined ? {} : { line: room.line };
       return next.samples > 0 ? { audio: { ...audio, next }, packets, ...line } : { audio, packets, ...line };
     }
-    this.played(audio.samples);
+    this.played(audio.samples, room);
     return { audio, packets, ...(room.line === undefined ? {} : { line: room.line }) };
   }
 
@@ -553,6 +613,7 @@ export class ReplyOut {
         const opens = piece.at === 0 && piece.caption !== undefined;
         if (opens && room.line !== undefined) break;
         if (opens) room.line = piece.caption;
+        if (piece.at === 0 && piece.said !== undefined) room.said.push(piece.said);
         packets.push(packet);
         this.markBegan(id);
         room.bytes += packet.length;

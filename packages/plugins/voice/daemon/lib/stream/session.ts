@@ -21,8 +21,6 @@ import {
   backlogLimitBytesOf,
   uplinkUnitBytesOf,
   WORDS_MAX_CHARS,
-  isBackchannel,
-  isStopWordOnly,
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
@@ -512,14 +510,11 @@ export class VoiceStream implements SocketHandler {
     // Noise the model wrote as punctuation (".") is not words either.
     const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
-    // "Mm-hm" or "yeah" said OVER the reply is a listener's noise, not a message: it would only make the ferret answer it. The same
-    // words said once the reply is over ("yes" to a question) are sent as always.
-    if (this.overReply && this.start?.purpose === 'chat' && isBackchannel(text))
-      return this.settle({ turn, outcome: 'dropped', code: 'backchannel' });
-    // A bare "Stop." said over the reply is the cut itself (the page stopped the reply on it): sending it too would make the
-    // ferret answer a "stop". "Stop, use the other file" has more in it and is sent; so is a stop word said with nothing playing.
-    if (this.overReply && this.start?.purpose === 'chat' && isStopWordOnly(text))
-      return this.settle({ turn, outcome: 'dropped', code: 'stop_word' });
+    // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
+    // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
+    const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
+    const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
+    if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);

@@ -562,6 +562,7 @@ function VoiceModeSession({
         },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
+          barge.spoken(words.text);
           speaker?.onWords(words);
           lines?.onWords(words);
         },
