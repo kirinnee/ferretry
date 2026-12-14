@@ -612,16 +612,19 @@ credential or an address, and it is never sent anywhere.
 
 #### What a relay ping measures
 
-A browser's ping number is meant to be phone → daemon → phone on every carrier, so the carriers can be compared.
-A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so it is. A relay's is not: the auto-responder
-answers at the Durable Object, which never crosses the object's leg to the daemon, so it reads **low** by that leg and
-back. The browser therefore reports, for a relay, the time one sealed read of the machine takes (`GET /v1/carriers`
-through the held client) — a round trip the daemon answers — and only while every live session of that machine is on the
-relay, since with another carrier live the read may ride that one. The `fy-pong` still keeps the socket alive and still
-sets the keepalive deadline; it just no longer names the figure. Nothing on the wire changes and no Worker change is
-involved. A sealed read is a binary frame and wakes the object (below), so it is spaced: at most one in flight per
-machine and one every 10 seconds, inside the 20 seconds a measurement counts as fresh. With no answer there is no figure,
-never a long one.
+A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so its round trip is phone → daemon → phone. A
+relay's is not: the auto-responder answers at the edge, in front of the Durable Object, so the figure is the time to
+**Cloudflare's edge and back**. It never crosses the object's leg to the daemon, and it reads **low** by that leg and
+back. The browser does not hide this: for a relay the Connection panel labels the figures "Ping now (to Cloudflare)" and
+"Ping median (to Cloudflare)" and says why, and **a relay's ping is not comparable with the other carriers'**.
+
+**Declared gap.** A relay figure that includes the daemon's leg needs the daemon to answer something over the relay.
+Every way to ask is closed today: the pong is the auto-responder's and no daemon sees it; the session has no sealed
+ping or echo record, and the carrier socket sits below the seal so it cannot make one; an ordinary sealed read rides a
+request lane the shell chooses, so it cannot be pinned to the relay (it may open another carrier's session and report
+that carrier's time as the relay's) and, being a binary frame, it wakes the object (below). Closing the gap is a new
+sealed session record answered by the daemon, which is a change to the session layer, not to the carrier. The missed-ping
+share is unaffected: it counts every real `fy-pong`.
 
 #### What `fy-pong` cannot prove
 

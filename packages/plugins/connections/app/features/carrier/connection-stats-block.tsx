@@ -41,6 +41,13 @@ const CARRIER_WORDS: Readonly<Record<ConnectionMethod['kind'], string>> = {
   relay: 'Relay',
 };
 
+/**
+ * Said under a relay's ping: the rendezvous's edge answers a relay `fy-pong` itself, so the figure is the time to
+ * Cloudflare and not to the machine (`docs/relay-protocol.md`, "What a relay ping measures").
+ */
+export const RELAY_PING_NOTE =
+  'On the relay the ping is the time to Cloudflare’s edge, not all the way to the machine.';
+
 /** Said under the figures so "missed pings" is never read as packet loss. */
 export const MISSED_PINGS_NOTE = 'Missed pings are pings that got no answer. A reliable link hides true packet loss.';
 
@@ -70,6 +77,7 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
     return clock.every(() => setStats(source.read(daemon)), STATS_REFRESH_MS);
   }, [source, daemon, clock]);
   const peerToPeer = stats.carrier === 'webrtc' && loss !== undefined;
+  const toEdge = stats.carrier === 'relay';
   useEffect(() => {
     setLossPercent(undefined);
     if (!peerToPeer || loss === undefined) return undefined;
@@ -96,10 +104,10 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
         <Stat id="carrier" label="Carrier">
           {stats.carrier === undefined ? '—' : CARRIER_WORDS[stats.carrier]}
         </Stat>
-        <Stat id="ping" label="Ping now">
+        <Stat id="ping" label={toEdge ? 'Ping now (to Cloudflare)' : 'Ping now'}>
           {pingWords(stats.pingMs)}
         </Stat>
-        <Stat id="median" label="Ping median">
+        <Stat id="median" label={toEdge ? 'Ping median (to Cloudflare)' : 'Ping median'}>
           {pingWords(stats.medianMs)}
         </Stat>
         <Stat id="missed" label="Missed pings">
@@ -121,6 +129,7 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
         </Stat>
       </dl>
       <p className="mb-0 mt-2 text-meta leading-base text-muted">{MISSED_PINGS_NOTE}</p>
+      {toEdge ? <p className="mb-0 mt-1 text-meta leading-base text-muted">{RELAY_PING_NOTE}</p> : null}
     </div>
   );
 }
