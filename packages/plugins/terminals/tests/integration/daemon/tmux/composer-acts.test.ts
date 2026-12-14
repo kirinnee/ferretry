@@ -354,35 +354,128 @@ describe('ComposerActs', () => {
       should(actual).equal('absent');
     });
 
-    describe('a draft of ours taller than the pane (its prompt row scrolled off the top)', () => {
+    describe('a Claude draft taller than the pane (its prompt row scrolled off the top)', () => {
       const LONG = Array.from({ length: 12 }, (_, index) => `Sentence ${index} is about a made-up garden.`).join(' ');
 
-      it('should press Enter once for it, since the clipped reading is still our own text', async () => {
-        // Arrange
+      /** Acts over a pane the runner registered as `family` (no screen reader, so the legacy reader reads it). */
+      function claudeActs(server: FakeTmuxServer, family: string | null = 'claude-code'): ComposerActs {
+        return new ComposerActs(
+          new TmuxController(server, undefined, undefined, family ?? undefined),
+          SESSION,
+          async milliseconds => server.advance(milliseconds),
+          KEYS,
+        );
+      }
+
+      function tallDraft(text = LONG): FakeTmuxServer {
         const server = new FakeTmuxServer();
         server.headClipped = true;
-        server.composer = LONG;
+        server.composer = text;
+        return server;
+      }
+
+      const enters = (server: FakeTmuxServer) => server.calls.filter(call => call.at(-1) === 'Enter').length;
+      const erases = (server: FakeTmuxServer) => server.calls.filter(call => call.at(-1) === 'C-u').length;
+
+      it('should observe it as occupied, shown as `…<visible end>` (before: no draft at all, so unreadable)', async () => {
+        // Act
+        const actual = await claudeActs(tallDraft()).observe();
+
+        // Assert
+        should(actual.draft?.startsWith('…')).be.true();
+        const shownEnd = (actual.draft ?? '').slice(1).replace(/\s+/gu, '');
+        should(shownEnd.length).be.above(40);
+        should(LONG.replace(/\s+/gu, '').endsWith(shownEnd)).be.true();
+        should(LONG.replace(/\s+/gu, '')).not.equal(shownEnd);
+      });
+
+      it('should press nothing for the text a send typed: its visible end is no proof the hidden head is untouched', async () => {
+        // Arrange
+        const server = tallDraft();
 
         // Act
-        const actual = await acts(server).submitComposer(LONG);
+        const submitted = await claudeActs(server).submitComposer(LONG);
+        const cleared = await claudeActs(server).clearComposer(LONG);
+
+        // Assert
+        should(submitted).equal('absent');
+        should(cleared).equal('foreign');
+        should(enters(server)).equal(0);
+        should(erases(server)).equal(0);
+        should(server.composer).equal(LONG);
+      });
+
+      it('should press nothing for a person-edited draft that still shows a send’s end', async () => {
+        // Arrange: someone typed above our text in the part the pane no longer shows.
+        const server = tallDraft(`A made-up line a person added on top. ${LONG}`);
+
+        // Act
+        const actual = await claudeActs(server).submitComposer(LONG);
+
+        // Assert
+        should(actual).equal('absent');
+        should(enters(server)).equal(0);
+      });
+
+      it('should press Enter once for a PERSON’s explicit Send on exactly the `…<end>` they were shown', async () => {
+        // Arrange
+        const server = tallDraft();
+        const shown = (await claudeActs(server).observe()).draft as string;
+
+        // Act
+        const actual = await claudeActs(server).submitComposer(shown);
 
         // Assert
         should(actual).equal('submitted');
         should(server.submitted).deepEqual([LONG]);
       });
 
-      it('should press nothing when pressing strictly: a clipped draft is never the whole of what was typed', async () => {
+      it('should press nothing strictly (&B153): a clipped draft is never the whole of what was typed', async () => {
         // Arrange
-        const server = new FakeTmuxServer();
-        server.headClipped = true;
-        server.composer = LONG;
+        const server = tallDraft();
+        const shown = (await claudeActs(server).observe()).draft as string;
 
         // Act
-        const actual = await acts(server).submitComposer(LONG, true);
+        const actual = await claudeActs(server).submitComposer(shown, true);
 
         // Assert
         should(actual).equal('absent');
-        should(server.calls.some(call => call.at(-1) === 'Enter')).equal(false);
+        should(enters(server)).equal(0);
+      });
+
+      it('should erase with one verified C-u for a PERSON’s explicit Clear on what they were shown', async () => {
+        // Arrange
+        const server = tallDraft();
+        const shown = (await claudeActs(server).observe()).draft as string;
+
+        // Act
+        const actual = await claudeActs(server).clearComposer(shown);
+
+        // Assert
+        should(actual).equal('cleared');
+        should(erases(server)).equal(1);
+        should(server.composer).equal('');
+      });
+
+      it('should stay unreadable in copy mode, for a Codex launch, and for a pane no runner registered', async () => {
+        // Arrange
+        const copyMode = tallDraft();
+        copyMode.inMode = true;
+        const codex = tallDraft();
+        const unregistered = tallDraft();
+
+        // Act
+        const observed = [
+          await claudeActs(copyMode).observe(),
+          await claudeActs(codex, 'codex').observe(),
+          await claudeActs(unregistered, null).observe(),
+        ];
+        const pressed = await claudeActs(copyMode).submitComposer('…anything at all');
+
+        // Assert
+        should(observed.map(seen => seen.draft)).deepEqual([undefined, undefined, undefined]);
+        should(pressed).equal('absent');
+        should(enters(copyMode)).equal(0);
       });
     });
 

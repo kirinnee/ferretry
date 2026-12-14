@@ -34,7 +34,8 @@ function readerFor(launch: RegisteredScreen | undefined): HarnessScreenReader | 
 }
 
 export function harnessController(port: TmuxCommandPort, launch: RegisteredScreen | undefined): TmuxController {
-  return new TmuxController(port, undefined, readerFor(launch));
+  const reader = readerFor(launch);
+  return new TmuxController(port, undefined, reader, reader === undefined ? launch?.key : undefined);
 }
 
 /** A turn look already holds a masked frame; the registered plugin reads that same frame. */

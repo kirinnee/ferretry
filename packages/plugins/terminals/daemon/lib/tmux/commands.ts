@@ -55,6 +55,11 @@ export function paneMetadataArguments(session: string): readonly string[] {
   return ['display-message', '-p', '-t', sessionTarget(session), paneMetadataFormat];
 }
 
+/** Whether the pane is in a tmux mode (copy mode): keys sent then go to the mode, never to the program. */
+export function paneModeArguments(session: string): readonly string[] {
+  return ['display-message', '-p', '-t', sessionTarget(session), '#{pane_in_mode}'];
+}
+
 export function paneIdentityArguments(session: string): readonly string[] {
   return ['display-message', '-p', '-t', sessionTarget(session), '#{pane_id} #{pane_pid}'];
 }

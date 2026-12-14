@@ -30,6 +30,7 @@
 
 import type { RunnerDeliveryFailure } from '@ferretry/core-ferrets/contract';
 import {
+  claudeHeadClip,
   type ComposerInk,
   type ComposerState,
   composerEvidence,
@@ -46,7 +47,11 @@ import {
   type LandingWindow,
   landingDeadlineMs,
   landingEvidence,
+  paneBlockingDialog,
+  paneBlockingPermission,
+  paneBlockingPrompt,
   paneHoldOf,
+  type PaneState,
   paneResponded,
   readComposer,
   type TmuxController,
@@ -168,6 +173,7 @@ async function readComposerInk(
 export async function captureFrame(tmux: TmuxController, session: string): Promise<DeliveryFrame> {
   const state = await tmux.state(session);
   const ink = state.alive && !state.dead ? await readComposerInk(tmux, session, state.visible) : undefined;
+  const clipped = await clippedClaudeDraft(tmux, session, state);
   return {
     alive: state.alive,
     dead: state.dead,
@@ -179,7 +185,28 @@ export async function captureFrame(tmux: TmuxController, session: string): Promi
     ...(state.cursorX === undefined ? {} : { cursorX: state.cursorX }),
     ...(state.cursorY === undefined ? {} : { cursorY: state.cursorY }),
     ...(ink === undefined ? {} : { composerInk: ink }),
+    ...(clipped === undefined ? {} : { clippedDraft: clipped }),
   };
+}
+
+/**
+ * The visible end of a Claude draft taller than the pane, only with proof the frame IS the active Claude composer: the
+ * runner registered the pane as a Claude Code launch with no screen reader of its own (never screen content), the pane is
+ * alive, no prompt, permission or dialog is drawn, the shape holds (`claudeHeadClip`: full-width rule, indented footer,
+ * cursor on the draft rows) and tmux says, asked only now, that the pane is in no mode (copy mode). A pager or editor
+ * in the foreground never gets here: a guarded binding refuses every read once the pane's program changed.
+ */
+async function clippedClaudeDraft(
+  tmux: TmuxController,
+  session: string,
+  state: PaneState,
+): Promise<string | undefined> {
+  if (tmux.launchFamily !== 'claude-code' || state.screen !== undefined || !state.alive || state.dead) return undefined;
+  const visible = state.visible;
+  if (paneBlockingPrompt(visible) ?? paneBlockingPermission(visible) ?? paneBlockingDialog(visible)) return undefined;
+  const shown = claudeHeadClip(visible, state.cursorY, state.width);
+  if (shown === undefined) return undefined;
+  return (await tmux.inMode(session)) === false ? shown : undefined;
 }
 
 /** The composer as the first readable frame shows it — with that frame — or `unreadable`. */

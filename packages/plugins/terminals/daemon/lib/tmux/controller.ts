@@ -13,6 +13,7 @@ import {
   paneIdentityArguments,
   paneIdentityTableArguments,
   paneMetadataArguments,
+  paneModeArguments,
   paneSessionClientsArguments,
   parseControlClients,
   pasteBufferArguments,
@@ -44,15 +45,26 @@ export class TmuxController {
   /**
    * @param guard Consulted before every launch, and a refusal it throws fails that launch before any
    *   pane exists. A controller built without one launches whatever it is given, as it always did.
+   * @param launchFamily The launch key the runner REGISTERED for this pane when no screen reader reads it
+   *   (`claude-code` or `codex`): the only trusted word on which harness draws the frame. Screen content never sets it,
+   *   and a controller built without one reads no harness-specific shape that needs it (`captureFrame`'s clipped draft).
    */
   constructor(
     private readonly commands: TmuxCommandPort,
     private readonly guard?: TmuxLaunchGuard,
     private readonly screenReader?: HarnessScreenReader,
+    readonly launchFamily?: string,
   ) {}
 
   async alive(session: string): Promise<boolean> {
     return (await this.commands.execute(hasSessionArguments(session))).code === 0;
+  }
+
+  /** Whether the pane is in a tmux mode (copy mode); `undefined` when tmux did not answer exactly `0` or `1`. */
+  async inMode(session: string): Promise<boolean | undefined> {
+    const result = await this.commands.execute(paneModeArguments(session)).catch(() => undefined);
+    const answer = result?.code === 0 ? result.stdout.trim() : '';
+    return answer === '0' ? false : answer === '1' ? true : undefined;
   }
 
   async listSessions(): Promise<readonly string[]> {

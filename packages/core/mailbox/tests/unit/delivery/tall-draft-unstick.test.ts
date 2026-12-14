@@ -12,6 +12,7 @@ import {
   parseSessionId,
   type PeerWaitEnder,
   SendComposerOccupied,
+  SendDraftRefused,
   type SendChannel,
   type SendHeldAt,
   type SendLaunchGate,
@@ -32,13 +33,14 @@ import { SendTracker, SessionSendService } from '../../../daemon/lib/delivery/in
 import { at } from '../../support/instant.ts';
 
 /**
- * The stuck state of 2026-12-14, reproduced end to end: the REAL tracker and the REAL send service over one ledger.
+ * The stuck state of 2026-12-14, end to end: the REAL tracker and the REAL send service over one ledger.
  *
- * Send A is a long owner message of ours, typed and never submitted. A phone narrowed the pane, so the draft is
- * taller than the pane and the composer reads `…<tail>` (its prompt row scrolled off the top). Send B is an owner
- * send kept `untyped` behind it. Before the fix `showsOwnText` knew no head clip, so A's draft was "somebody's draft":
- * B stayed `untyped` on every look and `control.send_stuck` was raised at `stuckAlarmMs`. Now one verified Enter
- * finishes A, and B types once.
+ * Send A is a long owner message of ours, typed and never submitted. A phone narrowed the pane, so the draft is taller
+ * than the pane and its prompt row scrolled off the top. The terminal used to call that box unreadable, so every send
+ * was kept `untyped` and retried in silence for two hours. The terminal now reports it OCCUPIED, shown as
+ * `…<visible end>` (PR 3381). Its visible end matches A, but that is no proof the hidden head is A's, untouched (a
+ * person may have edited it), so nothing automatic presses a key on it: a person's send is refused AT ONCE with that
+ * draft, and the person's own Send or Clear decides.
  */
 
 const ID = parseSessionId('session-1');
@@ -128,8 +130,10 @@ class World implements SendLedger, SendTerminal {
     this.draft = undefined;
     return 'cleared';
   }
-  async submitComposer(): Promise<ComposerSubmitOutcome> {
-    this.enters.push(this.draft ?? '');
+  /** The terminal's gate: a clipped draft is pressed only for exactly the text it was shown as. */
+  async submitComposer(_id: SessionId, text: string): Promise<ComposerSubmitOutcome> {
+    if (text !== this.draft) return 'absent';
+    this.enters.push(this.draft);
     this.draft = undefined;
     this.working = true;
     return 'submitted';
@@ -242,8 +246,8 @@ function sends(): readonly SendRecord[] {
   ];
 }
 
-describe('a tall draft of ours in a narrow pane no longer blocks the send behind it', () => {
-  it('finishes it with one verified Enter, types the waiting send once, and raises no stuck alarm', async () => {
+describe('a tall draft in a narrow pane is the person’s to decide, never pressed by the daemon', () => {
+  it('presses nothing for it on any look, though its visible end matches our own typed-not-sent send', async () => {
     const world = new World();
     for (const record of sends()) world.records.set(record.sendId, record);
     const { tracker } = build(world);
@@ -254,13 +258,29 @@ describe('a tall draft of ours in a narrow pane no longer blocks the send behind
       await tracker.check(ID);
     }
 
-    const resubmitted = world.journal.filter(entry => entry.event === 'control.send_resubmitted');
-    should(resubmitted.map(entry => entry.data.sendId)).eql(['send-a']);
-    should(world.enters).have.length(1);
-    should(world.typed).eql(['and then please run the whole suite']);
-    should(world.records.get('send-b')?.untyped).be.undefined();
-    should(world.draft).be.undefined();
-    should(world.journal.map(entry => entry.event)).not.containEql('control.send_stuck');
-    should(world.alarms).be.empty();
+    should(world.enters).be.empty();
+    should(world.journal.map(entry => entry.event)).not.containEql('control.send_resubmitted');
+    should(world.typed).be.empty();
+    should(world.draft).equal(`…${LONG_A.slice(-300)}`);
+  });
+
+  it('refuses a person’s send at once with the draft, and their explicit Send lets the next send through', async () => {
+    const world = new World();
+    const { service } = build(world);
+    const shown = world.draft as string;
+
+    const refused = await service.send({ id: ID, sendId: 'send-c', message: 'please run the suite' }).catch(e => e);
+
+    should(refused).be.instanceof(SendDraftRefused);
+    should((refused as SendDraftRefused).draft).equal(shown);
+    should(world.enters).be.empty();
+    should(world.records.has('send-c')).be.false();
+
+    should(await service.resolveDraft(ID, 'submit', shown)).equal('submitted');
+    should(world.enters).eql([shown]);
+    world.working = false;
+    const sent = await service.send({ id: ID, sendId: 'send-d', message: 'please run the suite' });
+    should(sent.disposition).equal('delivered');
+    should(world.typed).eql(['please run the suite']);
   });
 });

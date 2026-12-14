@@ -241,7 +241,7 @@ export function readComposer(visible: string, cursor: ComposerCursor = {}): Comp
   if (cursor.reading !== undefined) return cursor.reading ?? undefined;
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
   const at = lineIndexOfComposer(lines);
-  if (at === undefined) return headClippedComposer(lines, cursor);
+  if (at === undefined) return undefined;
   const prompt = lines[at] as string;
   const match = PROMPT_LINE.exec(prompt) as RegExpExecArray;
   const end = reachingCursor(lines, at, lastLineOfComposer(lines, at), cursor);
@@ -258,34 +258,43 @@ export function readComposer(visible: string, cursor: ComposerCursor = {}): Comp
   return { text, placeholder: placeholderOf(prompt, match, at, end, text, cursor), pasted };
 }
 
+/** Claude's rule under its composer: nothing but rule glyphs, as wide as the pane. */
+const PANE_RULE = /^[─━]+$/u;
+
 /**
- * A tall Claude draft in a short pane: its prompt row has scrolled off the TOP of the frame, so what is left is
- * indented continuation rows down to the flush rule that closes the composer, with Claude's footer under it.
- * Read as `…<rows>` — the clip marker a TUI draws for text cut at the head — never as "no composer", because a
- * composer nobody can read refused every later send for two hours (a phone viewer narrows the pane, so a 645-char
- * note is taller than it).
+ * The visible END of a Claude draft taller than its pane, or `undefined` — a SHAPE check only.
  *
- * Strict on purpose: the top row must be a continuation; every non-blank row down to the first flush rule must
- * be one; some footer row must follow the rule; and a cursor, when reported, is inside those rows or one past
- * them. Anything else stays `undefined`. Claude only: Codex (`›`) draws no rule, so there is nothing to prove it by.
+ * A long draft in a short pane (a phone viewer narrows it) pushes the `❯` row off the top, so `readComposer` finds no
+ * composer and the box read as unreadable: every later send was refused each second for two hours. This reads such a
+ * frame, and nothing else: no prompt row at all; from the top row down, only blank rows or indented continuation rows
+ * (a blank top row is a paragraph break, item 3 of the PR 3381 review); then a rule of rule glyphs as wide as the pane
+ * (`width`); then at least one footer row, every one indented as Claude draws it; and the cursor, which must be
+ * reported, on one of the draft rows. The text is the visible rows only: the head is NOT here, so this is never the
+ * draft, and it never feeds `readComposer` — a caller must also have the evidence this frame IS a Claude composer
+ * (`DeliveryFrame.clippedDraft`, set only by `captureFrame`).
  */
-function headClippedComposer(lines: readonly string[], cursor: ComposerCursor): ComposerReading | undefined {
-  if (!CLAUDE_QUEUE_CONTINUATION.test(lines[0] ?? '')) return undefined;
-  let rule = 1;
-  while (rule < lines.length && !FLUSH_RULE.test(lines[rule] as string)) {
-    const line = lines[rule] as string;
-    if (line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line)) return undefined;
-    rule += 1;
-  }
-  if (rule >= lines.length || !lines.slice(rule + 1).some(line => line.trim() !== '')) return undefined;
-  if (cursor.y !== undefined && (cursor.y < 0 || cursor.y > rule)) return undefined;
-  const rows = lines.slice(0, rule).map(line =>
-    line
-      .replace(/^\s*[│|]?/u, '')
-      .replace(BORDER, '')
-      .trim(),
-  );
-  return { text: `…${rows.join('\n').trim()}`, placeholder: false, pasted: false };
+export function claudeHeadClip(
+  visible: string,
+  cursorY: number | undefined,
+  width: number | undefined,
+): string | undefined {
+  if (cursorY === undefined || width === undefined || !Number.isInteger(cursorY) || !(width > 0)) return undefined;
+  const lines = visible.replaceAll('\r\n', '\n').split('\n');
+  if (lineIndexOfComposer(lines) !== undefined) return undefined;
+  const rule = lines.findIndex(line => FLUSH_RULE.test(line));
+  if (rule <= 0) return undefined;
+  const ruleLine = (lines[rule] as string).trimEnd();
+  if (!PANE_RULE.test(ruleLine) || [...ruleLine].length !== width) return undefined;
+  const draft = lines.slice(0, rule);
+  if (draft.some(line => line.trim() !== '' && !CLAUDE_QUEUE_CONTINUATION.test(line))) return undefined;
+  const footer = lines.slice(rule + 1).filter(line => line.trim() !== '');
+  if (footer.length === 0 || footer.some(line => !/^\s/u.test(line))) return undefined;
+  if (cursorY < 0 || cursorY >= rule) return undefined;
+  const text = draft
+    .map(line => line.trim())
+    .join('\n')
+    .trim();
+  return text === '' ? undefined : text;
 }
 
 function placeholderOf(
@@ -438,19 +447,16 @@ const CLIPPED_MATCH_MIN = 12;
 
 /**
  * Whether one drawn entry IS this payload — equal once whitespace is ignored, because a TUI re-wraps
- * text wherever it likes. A long entry the harness clipped with `…` matches the payload it begins (a tail clip)
- * or ends (a head clip).
+ * text wherever it likes. A long entry the harness clipped with `…` matches the payload it begins.
  */
 export function showsPayload(drawn: string, text: string): boolean {
   const shown = squeezed(drawn);
   const wanted = squeezed(text);
   if (wanted === '' || shown === '') return false;
   if (shown === wanted) return true;
-  // Clipped at the tail (`…` last) it is the payload's start; clipped at the head (`…` first, a tall draft whose
-  // prompt row scrolled off) it is the payload's end.
-  if (shown.endsWith('…') && shown.length - 1 >= CLIPPED_MATCH_MIN && wanted.startsWith(shown.slice(0, -1)))
-    return true;
-  return shown.startsWith('…') && shown.length - 1 >= CLIPPED_MATCH_MIN && wanted.endsWith(shown.slice(1));
+  if (!shown.endsWith('…')) return false;
+  const prefix = shown.slice(0, -1);
+  return prefix.length >= CLIPPED_MATCH_MIN && wanted.startsWith(prefix);
 }
 
 /**

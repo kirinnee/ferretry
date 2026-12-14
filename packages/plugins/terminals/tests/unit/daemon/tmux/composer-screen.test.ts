@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import {
+  claudeHeadClip,
   type ComposerCursor,
   composerHoldsOtherText,
   composerInput,
@@ -779,8 +780,10 @@ describe('B187: a daemon message drawn with a quoted or tree line is still read 
 });
 
 /**
- * A tall Claude draft in a short pane (a phone viewer narrows the pane): the prompt row has scrolled off the top,
- * so the composer reads as `…<tail>` instead of "no prompt line", which refused every later send for two hours.
+ * A tall Claude draft in a short pane (a phone viewer narrows the pane): the prompt row has scrolled off the top. It
+ * used to read "no composer", which refused every later send for two hours. Now, WITH proof the frame is the active
+ * Claude composer (`DeliveryFrame.clippedDraft`, set only by `captureFrame`), the box reads OCCUPIED, shown to the
+ * person as `…<visible end>`; nothing else changes, and nothing here ever treats it as the daemon's own text.
  */
 describe('a Claude draft taller than a short pane: its prompt row is off the top', () => {
   const NOTE = Array.from(
@@ -791,85 +794,129 @@ describe('a Claude draft taller than a short pane: its prompt row is off the top
   const HEIGHT = 12;
 
   /** The frame a Claude pane of `WIDTH`×`HEIGHT` shows for `text` typed in its composer, and where the cursor sits. */
-  function claudeFrame(text: string, options: { rule?: boolean; stray?: boolean; glyph?: string } = {}) {
+  function claudeFrame(
+    text: string,
+    options: { rule?: boolean; stray?: boolean; glyph?: string; breakAt?: number; footer?: string } = {},
+  ) {
     const rows: string[] = [];
     const wrapAt = WIDTH - 2;
     for (let at = 0; at < text.length; at += wrapAt) rows.push(text.slice(at, at + wrapAt));
     const drawn = rows.map((row, index) => (index === 0 ? `${options.glyph ?? '❯'} ${row}` : `  ${row}`));
     if (options.stray === true) drawn.splice(drawn.length - 3, 0, 'a row drawn flush left');
+    // A paragraph break: one blank draft row, which may land on the frame's top row.
+    if (options.breakAt !== undefined) drawn.splice(options.breakAt, 0, '');
     const all = [
       '● The sleep finished.',
       '',
       '─'.repeat(WIDTH),
       ...drawn,
       ...(options.rule === false ? [] : ['─'.repeat(WIDTH)]),
-      '  ? for shortcuts',
+      options.footer ?? '  ? for shortcuts',
     ];
     const cut = Math.max(0, all.length - HEIGHT);
     const lines = all.slice(cut);
     const cursor = { x: 2 + (rows.at(-1) ?? '').length, y: 3 + drawn.length - 1 - cut };
-    return { visible: lines.join('\n'), cursor, tail: rows.slice(-8).join('') };
+    return { visible: lines.join('\n'), cursor, rows: lines.slice(0, -2) };
   }
 
-  it('should read the visible rows as `…<tail>`, typed input, and the state as input (before: unreadable)', () => {
-    const { visible, cursor, tail } = claudeFrame(NOTE);
+  const frameOf = (visible: string, cursorY: number, clippedDraft?: string): DeliveryFrame => ({
+    alive: true,
+    dead: false,
+    promptReady: false,
+    visible,
+    cursorX: 20,
+    cursorY,
+    ...(clippedDraft === undefined ? {} : { clippedDraft }),
+  });
+
+  it('should read the visible rows as the end of a draft (the shape only), and readComposer still as no composer', () => {
+    const { visible, cursor, rows } = claudeFrame(NOTE);
     should(NOTE.length).be.above(600);
     should(visible.includes('❯')).be.false();
 
-    const reading = readComposer(visible, cursor);
+    const shown = claudeHeadClip(visible, cursor.y, WIDTH);
+
+    should(shown).equal(rows.map(row => row.trim()).join('\n'));
+    should(NOTE.replace(/\s+/gu, '').endsWith((shown ?? '').replace(/\s+/gu, ''))).be.true();
+    // Every other reader is unchanged: no prompt row is still no composer.
+    should(readComposer(visible, cursor)).be.undefined();
+  });
+
+  it('should read the box as occupied, shown as `…<end>`, only when the frame carries the proof (before: unreadable)', () => {
+    const { visible, cursor } = claudeFrame(NOTE);
+    const shown = claudeHeadClip(visible, cursor.y, WIDTH) as string;
+
+    should(composerState(frameOf(visible, cursor.y))).deepEqual({ kind: 'unreadable' });
+    should(occupiedComposer(frameOf(visible, cursor.y))).be.undefined();
+    should(composerState(frameOf(visible, cursor.y, shown))).deepEqual({ kind: 'input', text: `…${shown}` });
+    should(occupiedComposer(frameOf(visible, cursor.y, shown))).equal(`…${shown}`);
+  });
+
+  it('should read a clipped draft whose top visible row is a blank paragraph break (review item 3)', () => {
+    // With the break added the frame keeps the last ${HEIGHT - 2} draft rows, so it lands on the top row here.
+    const draftRows = Math.ceil(NOTE.length / (WIDTH - 2));
+    const broken = claudeFrame(NOTE, { breakAt: draftRows + 1 - (HEIGHT - 2) });
+    should((broken.visible.split('\n')[0] ?? '').trim()).equal('');
+
+    should(claudeHeadClip(broken.visible, broken.cursor.y, WIDTH)).be.a.String();
+  });
+
+  it('should refuse a missing cursor, a cursor off the draft rows, or an unknown width', () => {
+    const { visible, cursor } = claudeFrame(NOTE);
+    should(claudeHeadClip(visible, undefined, WIDTH)).be.undefined();
+    should(claudeHeadClip(visible, HEIGHT - 1, WIDTH)).be.undefined();
+    should(claudeHeadClip(visible, cursor.y, undefined)).be.undefined();
+  });
+
+  it('should refuse a rule that does not span the pane, no rule, or a flush-left row among the draft rows', () => {
+    const { visible, cursor } = claudeFrame(NOTE);
+    should(claudeHeadClip(visible, cursor.y, WIDTH + 1)).be.undefined();
+    const noRule = claudeFrame(NOTE, { rule: false });
+    should(claudeHeadClip(noRule.visible, noRule.cursor.y, WIDTH)).be.undefined();
+    const stray = claudeFrame(NOTE, { stray: true });
+    should(claudeHeadClip(stray.visible, stray.cursor.y, WIDTH)).be.undefined();
+  });
+
+  it('should refuse a frame with no footer under the rule, or a flush-left one (a pager status, a shell prompt)', () => {
+    const { visible, cursor } = claudeFrame(NOTE);
+    const lines = visible.split('\n');
+    should(claudeHeadClip(lines.slice(0, -1).join('\n'), cursor.y, WIDTH)).be.undefined();
+    const pager = claudeFrame(NOTE, { footer: '(END)' });
+    should(claudeHeadClip(pager.visible, pager.cursor.y, WIDTH)).be.undefined();
+    const shell = claudeFrame(NOTE, { footer: 'user@host:~$ ' });
+    should(claudeHeadClip(shell.visible, shell.cursor.y, WIDTH)).be.undefined();
+  });
+
+  it('should refuse a Codex frame (no rule) and a frame that still shows a prompt row', () => {
+    const { visible, cursor } = claudeFrame(NOTE, { glyph: '›' });
+    should(claudeHeadClip(visible.replaceAll('─'.repeat(WIDTH), ''), cursor.y, WIDTH)).be.undefined();
+    const short = claudeFrame('A short made-up note about lanterns.');
+    should(claudeHeadClip(short.visible, short.cursor.y, WIDTH)).be.undefined();
+  });
+});
+
+describe('a real draft that begins with `…`, in a normal pane', () => {
+  const FULL = 'Open the made-up garden gate, walk past the quiet fountain, and then count the lanterns by the wall.';
+
+  it('should read exactly as before: the `…` is the person’s text, never a clip marker', () => {
+    const draft = '…and then count the lanterns by the wall.';
+    const visible = ['─'.repeat(60), `❯ ${draft}`, '─'.repeat(60), '  ? for shortcuts'].join('\n');
+    const cursor = { x: 2 + draft.length, y: 1 };
     const frame: DeliveryFrame = {
       alive: true,
       dead: false,
       promptReady: false,
       visible,
       cursorX: cursor.x,
-      cursorY: cursor.y,
+      cursorY: 1,
     };
 
-    should(reading?.placeholder).equal(false);
-    should(reading?.pasted).equal(false);
-    should(reading?.text.startsWith('…')).be.true();
-    should(reading?.text.replace(/\s+/gu, '').endsWith(tail.replace(/\s+/gu, ''))).be.true();
-    should(composerState(frame).kind).equal('input');
+    should(readComposer(visible, cursor)?.text).equal(draft);
+    should(composerState(frame)).deepEqual({ kind: 'input', text: draft });
+    should(claudeHeadClip(visible, 1, 60)).be.undefined();
   });
 
-  it('should read it with no cursor reported too, still as typed input', () => {
-    should(readComposer(claudeFrame(NOTE).visible)?.placeholder).equal(false);
-  });
-
-  it('should stay unreadable with no closing rule, a flush-left row between, or a cursor far outside the rows', () => {
-    should(
-      readComposer(claudeFrame(NOTE, { rule: false }).visible, claudeFrame(NOTE, { rule: false }).cursor),
-    ).be.undefined();
-    const stray = claudeFrame(NOTE, { stray: true });
-    should(readComposer(stray.visible, stray.cursor)).be.undefined();
-    const { visible } = claudeFrame(NOTE);
-    should(readComposer(visible, { x: 5, y: HEIGHT - 1 })).be.undefined();
-  });
-
-  it('should leave a Codex frame alone: Codex draws no rule, so nothing proves a clip', () => {
-    const { visible, cursor } = claudeFrame(NOTE, { glyph: '›' });
-    const codex = visible.replaceAll('─'.repeat(WIDTH), '');
-    should(readComposer(codex, cursor)).be.undefined();
-  });
-
-  it('should leave a frame whose top row is not an indented continuation alone', () => {
-    should(readComposer(['● The sleep finished.', '─'.repeat(WIDTH), '  ? for shortcuts'].join('\n'))).be.undefined();
-  });
-});
-
-describe('showsPayload for a head-clipped draft', () => {
-  const FULL = 'Open the made-up garden gate, walk past the quiet fountain, and then count the lanterns by the wall.';
-
-  it('should match `…<suffix>` of the payload, however it was wrapped', () => {
-    should(showsPayload('…walk past the quiet\nfountain, and then count the lanterns by the wall.', FULL)).be.true();
-  });
-
-  it('should not match text that is not the payload’s end', () => {
-    should(showsPayload('…walk past the quiet fountain, and then count the lanterns', FULL)).be.false();
-  });
-
-  it('should not match a suffix below the clipped-match floor', () => {
-    should(showsPayload('…the wall.', FULL)).be.false();
+  it('should not match a payload it merely ends: a leading `…` is never read as a head clip', () => {
+    should(showsPayload('…walk past the quiet\nfountain, and then count the lanterns by the wall.', FULL)).be.false();
   });
 });

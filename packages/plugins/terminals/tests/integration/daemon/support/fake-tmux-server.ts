@@ -51,6 +51,8 @@ export class FakeTmuxServer implements TmuxCommandPort {
    * scrolled off the top, leaving indented rows, the closing rule and the footer, with the cursor on the last row.
    */
   headClipped = false;
+  /** tmux's `#{pane_in_mode}`: the pane is in copy mode, so keys would go to the mode, never to the program. */
+  inMode = false;
   /** Local-command mode: Enter consumes the payload without starting a turn. */
   localCommand = false;
   /**
@@ -139,6 +141,7 @@ export class FakeTmuxServer implements TmuxCommandPort {
       this.alive = false;
       return result('');
     }
+    if (command === 'display-message' && argv.at(-1) === '#{pane_in_mode}') return result(this.inMode ? '1\n' : '0\n');
     if (command === 'display-message') return result(this.metadata());
     // A whole-screen capture with attributes (what a screen reader gets) has no row range; its text is the plain frame.
     if (command === 'capture-pane' && argv.includes('-e') && argv.includes('-S'))
