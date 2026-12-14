@@ -29,6 +29,7 @@ const SECTION_WORDS: Readonly<Record<LaunchInstructionSectionId, string>> = {
   'rm-targets': 'rm rule',
   voice: 'voice rules',
   worktrees: 'worktree rules',
+  'turn-file': 'turn-file rule',
 };
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;

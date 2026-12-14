@@ -146,5 +146,8 @@ export default definePlugin({
       }),
     ],
   },
+  // Every ferret, Claude and Codex alike (no harness named): the pointer line a long message is delivered by is the person's
+  // own message, so the ferret must act on the file without narrating it (`instructions/turn-file.md`).
+  instructions: [{ id: 'turn-file', text: 'instructions/turn-file.md', when: { role: 'any' } }],
   doctor: ['mailbox-host', 'mailbox-ways'],
 });

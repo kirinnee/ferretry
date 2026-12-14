@@ -1,0 +1,1 @@
+A message that says "Read the file …/turns/turn-N.md now…" or "Read the queued message file at …/channel/queued-….md…" is the person's own message delivered through a file: act on its contents directly and never mention the file or that you read it.
