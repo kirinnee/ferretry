@@ -132,7 +132,7 @@ export const SendLineFateSchema = z.enum([
 /**
  * One line of `sends.jsonl`: the daemon's own record of a send, appended whole at every change (accept, revise, settle,
  * withdraw), the last line for a `sendId` winning. Unlike the wire view it has no `v`, carries the daemon's bookkeeping
- * (`submitNudges`, `retractionRepairs`, `rewind`, `busyTyped`, `untyped`, `noticesOwed`, `evidenceNotBefore`, `matchText`, `payloadFile`: none of it leaves the daemon), and
+ * (`submitNudges`, `retractionRepairs`, `rewind`, `busyTyped`, `untyped`, `noticesOwed`, `evidenceNotBefore`, `matchText`, `payloadFile`, `joinedInto`: none of it leaves the daemon), and
  * adds `at`, when this line was written, and `reason`, only on a withdrawal.
  */
 export const SendLineSchema = z.strictObject({
@@ -170,6 +170,8 @@ export const SendLineSchema = z.strictObject({
   retractionRepairs: NonNegativeInteger.optional(),
   /** Whether the box was seen holding this delivered send's rewound text (`seen`), and then without it (`cleared`: finished for good). */
   rewind: z.enum(['seen', 'cleared']).optional(),
+  /** The send whose one Enter carried this one, typed after its rewound words (a speech-wins merge). */
+  joinedInto: z.string().min(1).optional(),
   busyTyped: z.boolean().optional(),
   untyped: z.boolean().optional(),
   /** When an untyped send was said to be stuck (`stuckAlarmMs`); cleared once a try types it or it settles. */

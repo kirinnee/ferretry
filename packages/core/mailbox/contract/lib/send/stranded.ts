@@ -92,7 +92,9 @@ function takenBackCandidate(record: SendRecord): string | undefined {
 export const RETRACTION_REPAIR_LIMIT = 3;
 
 export function retractedText(record: SendRecord, records: readonly SendRecord[]): string | undefined {
-  if (record.fate !== 'delivered' || record.held === true || record.untyped === true) return undefined;
+  // A send joined into another's Enter is never in the box on its own: the joined text is that other send's.
+  if (record.fate !== 'delivered' || record.held === true || record.untyped === true || record.joinedInto !== undefined)
+    return undefined;
   const text = takenBackCandidate(record);
   if (text === undefined) return undefined;
   // Ordered by when each was last TYPED: a send retried after a later one was delivered is newer than it.
@@ -100,6 +102,8 @@ export function retractedText(record: SendRecord, records: readonly SendRecord[]
   const newer = records.some(
     other =>
       other.sendId !== record.sendId &&
+      // The words typed after this send's and sent by its Enter are part of its text, not a later send.
+      other.joinedInto !== record.sendId &&
       other.held !== true &&
       other.untyped !== true &&
       other.fate !== 'withdrawn' &&
@@ -165,6 +169,7 @@ export function sameComposerText(left: string, right: string): boolean {
  * without it only unsettled sends do, which is what the tracker's own watch wants.
  */
 export function strandableText(record: SendRecord, records?: readonly SendRecord[]): string | undefined {
+  if (record.joinedInto !== undefined) return undefined;
   const pointer = strandablePointer(record);
   if (pointer !== undefined) return pointer;
   if (records !== undefined && record.fate === 'delivered') return retractedText(record, records);

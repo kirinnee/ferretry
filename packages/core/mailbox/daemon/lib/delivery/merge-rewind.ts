@@ -77,29 +77,34 @@ export async function mergeOwnDraft(
       return undefined;
   }
   const baseText = strandableText(rewound, await env.ports.ledger.list(id)) as string;
-  const acceptedAt = env.ports.clock.now();
+  /** What the ONE Enter sends, and the ONLY text that proves either send from now on (`joinedInto`, the tracker). */
+  const joined = `${baseText}\n${addition}`;
+  // Read BEFORE the first key: only a user record written after it proves the joined text (`evidenceNotBefore`).
+  const pressedAt = env.ports.clock.now();
   const accepted = await env.ports.ledger.accept(id, {
     sendId: head.sendId,
-    acceptedAt,
-    acceptedTurn: 0,
+    acceptedAt: pressedAt,
+    acceptedTurn: target.turn,
     path: 'direct',
     message: addition,
-    matchText: addition,
+    matchText: joined,
+    joinedInto: rewound.sendId,
+    evidenceNotBefore: pressedAt,
     fate: 'accepted',
     attempt: 1,
-    attemptAt: acceptedAt,
+    attemptAt: pressedAt,
     senderKind: 'human',
     ...(head.by === undefined ? {} : { by: head.by }),
   });
   if (!accepted.created) return undefined;
-  // The repair is counted BEFORE the key, as an Enter on the rewound words alone is.
-  await env.ports.ledger.settle(id, rewound.sendId, takenBack.countedEnter(rewound));
-  const pressedAt = env.ports.clock.now();
+  // The repair is counted BEFORE the key, as an Enter on the rewound words alone is; the rewound send's text is now the
+  // joined text, so a later rewind of what this Enter sends is still claimed whole, as one send (review finding 5).
+  await env.ports.ledger.settle(id, rewound.sendId, { ...takenBack.countedEnter(rewound), matchText: joined });
   let outcome: Awaited<ReturnType<NonNullable<SendTerminal['appendAndSubmitComposer']>>>;
   try {
     outcome = await env.ports.terminal.appendAndSubmitComposer(id, baseText, addition, 'daemon');
   } catch {
-    // Keys may have gone: never withdrawn and never typed again. The row says so, and the person is offered the choice.
+    // Keys may have gone: never withdrawn and never typed again. The row says so, and the tracker settles it.
     outcome = 'stuck';
   }
   await env.ports.repository.journal(id, 'control.send_merged', {
@@ -108,28 +113,29 @@ export async function mergeOwnDraft(
     outcome,
   });
   if (outcome === 'absent') {
-    // Nothing was typed or pressed: the head's row and the spent repair are given back, and the rewind goes on as before.
+    // Nothing was typed or pressed: the head's row, the spent repair and the text are given back, and the rewind goes on
+    // as before.
     await env.ports.ledger.withdraw(id, head.sendId, 'nothing was typed');
-    await env.ports.ledger.settle(id, rewound.sendId, { retractionRepairs: rewound.retractionRepairs });
+    await env.ports.ledger.settle(id, rewound.sendId, {
+      retractionRepairs: rewound.retractionRepairs,
+      matchText: rewound.matchText,
+    });
     return undefined;
   }
-  if (outcome === 'submitted') {
-    await takenBack.reopenedRetraction(env.ports, id, rewound, pressedAt);
-    await env.ports.ledger.settle(id, head.sendId, {
-      typedNotSent: undefined,
-      deadlineAt: undefined,
-      attemptAt: env.ports.clock.now(),
-    });
-    return { kind: 'merged' };
+  if (outcome === 'stuck') {
+    // Typed and no Enter: the rewound send is not open again (no key sent it) and its repair is given back. The words
+    // stay where they are, the head's row says so, and only a record of the joined text can ever prove it.
+    await env.ports.ledger.settle(id, rewound.sendId, { retractionRepairs: rewound.retractionRepairs });
+    await env.ports.ledger.settle(id, head.sendId, { typedNotSent: true, deadlineAt: undefined });
+    return { kind: 'merge_unproven' };
   }
-  // Typed and not proven (no Enter, or an Enter the box did not take): kept, never typed again.
+  // ONE Enter went (`submitted`, or `holding`: the box had not left yet). The rewound send is open again under the
+  // Enter's floor, and NEITHER is settled here: the tracker proves both from one record of the joined text, or neither.
+  await takenBack.reopenedRetraction(env.ports, id, rewound, pressedAt);
   await env.ports.ledger.settle(id, head.sendId, {
-    fate: 'unaccounted',
-    fateAt: env.ports.clock.now(),
-    unaccountedReason: 'landing_unconfirmed',
-    typedNotSent: true,
+    typedNotSent: outcome === 'holding' ? true : undefined,
     deadlineAt: undefined,
-    retryable: undefined,
+    attemptAt: env.ports.clock.now(),
   });
-  return { kind: 'merge_unproven' };
+  return outcome === 'submitted' ? { kind: 'merged' } : { kind: 'merge_unproven' };
 }

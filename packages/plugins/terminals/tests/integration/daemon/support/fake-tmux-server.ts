@@ -205,6 +205,12 @@ export class FakeTmuxServer implements TmuxCommandPort {
    */
   appendPastes = false;
   inlinePastes = false;
+  /**
+   * Draw the composer the way Claude Code does (measured, `tests/fixtures/composer/claude-*`): a flush-left rule above,
+   * `❯` and a no-break space before the first line, later lines indented two columns, a rule below and a footer under
+   * it — with the cursor right after the last line's text. Off by default, where the composer is one `> ` line block.
+   */
+  claudeFrame = false;
 
   private pastePayload(payload: string): TmuxCommandResult {
     if (this.appendPastes && this.composer !== '') {
@@ -237,7 +243,22 @@ export class FakeTmuxServer implements TmuxCommandPort {
     if (this.working) rendered.push('✻ Lollygagging… (34s · ⚒ 2.1k tokens)');
     if (this.nowMs < this.startupWaitUntilMs) return [...rendered, 'Waiting for startup · esc cancel'];
     if (this.modal !== undefined && this.modalReplacesComposer) return rendered;
+    if (this.claudeFrame) {
+      const [first = '', ...rest] = (this.composer === '' ? this.placeholder : this.composer).split('\n');
+      return [...rendered, RULE, `❯\u00a0${first}`, ...rest.map(line => `  ${line}`), RULE, '  ? for shortcuts'];
+    }
     return [...rendered, `> ${this.composer === '' ? this.placeholder : this.composer}`];
+  }
+
+  /** Where the cursor is drawn: right after the composer's last line, or at its first column for `cursorHome`. */
+  cursor(): { readonly x: number; readonly y: number } {
+    const rows = this.lines().join('\n').split('\n');
+    const y = this.claudeFrame ? rows.length - 3 : rows.length - 1;
+    const x =
+      this.claudeFrame && this.composer !== ''
+        ? [...(rows[y] ?? '')].length
+        : 2 + (this.composer.split('\n').at(-1) ?? '').length;
+    return { x: this.cursorHome ? 2 : x, y };
   }
 
   private frame(): string {
@@ -250,7 +271,8 @@ export class FakeTmuxServer implements TmuxCommandPort {
   private rowsWithAttributes(argv: readonly string[]): string {
     const first = Number(argv[argv.indexOf('-S') + 1]);
     const last = Number(argv[argv.indexOf('-E') + 1]);
-    const composerFrom = this.lines().length - 1;
+    const drawn = (this.composer === '' ? this.placeholder : this.composer).split('\n').length;
+    const composerFrom = this.lines().length - (this.claudeFrame ? drawn + 2 : 1);
     const rows = this.lines()
       .flatMap(line => line.split('\n'))
       .map((row, index) => (this.attributes && index === composerFrom ? this.inked(row) : row));
@@ -261,17 +283,19 @@ export class FakeTmuxServer implements TmuxCommandPort {
   private inked(row: string): string {
     const text = row.slice(2);
     const body = this.composer === '' ? `\u001b[2m${text}\u001b[0m` : text;
-    return `\u001b[1m>\u001b[0m ${body}`;
+    return `\u001b[1m${row.slice(0, 1)}\u001b[0m${row.slice(1, 2)}${body}`;
   }
 
   /** `#{pane_dead}|#{pane_dead_status}|#{cursor_x}|#{cursor_y}|#{pane_height}|#{pane_width}` */
   private metadata(): string {
     // The cursor sits after whatever the composer holds, which is exactly what keeps a pane with
     // text still in it from reading as an idle prompt.
-    const row = this.lines().join('\n').split('\n').length - 1;
-    return `${this.dead ? 1 : 0}|${this.exitCode}|${this.cursorHome ? 2 : 2 + (this.composer.split('\n').at(-1) ?? '').length}|${row}|24|80\n`;
+    const { x, y } = this.cursor();
+    return `${this.dead ? 1 : 0}|${this.exitCode}|${x}|${y}|24|80\n`;
   }
 }
+
+const RULE = '─'.repeat(40);
 
 function result(stdout: string, code = 0): TmuxCommandResult {
   return { stdout, stderr: '', code };

@@ -318,22 +318,25 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
   });
 });
 
-describe('a rewind and the owner next words sent by ONE Enter (merge): one record proves both sends', () => {
+describe('a rewind and the owner next words sent by ONE Enter (merge): one record proves both linked sends', () => {
   const FIRST = '(voice) please check the build for me';
   const SECOND = 'and run the tests too';
+  const JOINED = `${FIRST}\n${SECOND}`;
   const KEY = '3be41ff5-0000-4000-8000-000000000001';
   const OLD = '3be41ff5-0000-4000-8000-0000000000aa';
-  const rewound: SendRecord = {
+  const PRESSED = '2026-12-14T10:00:30.000Z';
+  /** The rewound send after the merge's Enter: open again under the Enter's floor, its text the joined text. */
+  const rewound = (first = FIRST, second = SECOND): SendRecord => ({
     sendId: 'a',
     acceptedAt: at('2026-12-14T10:00:00.000Z'),
     acceptedTurn: 4,
     path: 'direct',
-    message: FIRST,
-    matchText: FIRST,
+    message: first,
+    matchText: `${first}\n${second}`,
     fate: 'accepted',
     attempt: 1,
-    attemptAt: at('2026-12-14T10:00:30.000Z'),
-    evidenceNotBefore: at('2026-12-14T10:00:30.000Z'),
+    attemptAt: at(PRESSED),
+    evidenceNotBefore: at(PRESSED),
     retractionRepairs: 1,
     evidence: {
       key: OLD,
@@ -345,18 +348,33 @@ describe('a rewind and the owner next words sent by ONE Enter (merge): one recor
       matchedTurn: 5,
       tier: 'turn-instruction',
     },
-  };
-  const next = (overrides: Partial<SendRecord> = {}): SendRecord => ({
+  });
+  /** The owner's next words, typed after it and sent by the same Enter: linked to it, under the same floor. */
+  const next = (first = FIRST, second = SECOND, overrides: Partial<SendRecord> = {}): SendRecord => ({
     sendId: 'b',
-    acceptedAt: at('2026-12-14T10:00:29.000Z'),
-    acceptedTurn: 0,
+    acceptedAt: at(PRESSED),
+    acceptedTurn: 4,
     path: 'direct',
-    message: SECOND,
-    matchText: SECOND,
+    message: second,
+    matchText: `${first}\n${second}`,
+    joinedInto: 'a',
+    evidenceNotBefore: at(PRESSED),
     fate: 'accepted',
     attempt: 1,
-    attemptAt: at('2026-12-14T10:00:30.000Z'),
+    attemptAt: at(PRESSED),
     ...overrides,
+  });
+  /** Another send still waiting, never typed with them. */
+  const pending = (sendId: string, text: string, acceptedAt = '2026-12-14T10:00:20.000Z'): SendRecord => ({
+    sendId,
+    acceptedAt: at(acceptedAt),
+    acceptedTurn: 4,
+    path: 'direct',
+    message: text,
+    matchText: text,
+    fate: 'accepted',
+    attempt: 1,
+    attemptAt: at(acceptedAt),
   });
   const record = (text: string, key = KEY, observedAt = '2026-12-14T10:00:31.000Z'): ObservedHumanInput => ({
     harness: 'claude',
@@ -367,46 +385,102 @@ describe('a rewind and the owner next words sent by ONE Enter (merge): one recor
     shapeVersion: 1,
   });
 
-  it('proves BOTH from the one record "first, then second" — the second is never left to look absent and be typed again', () => {
-    const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [record(`${FIRST}\n${SECOND}`)], 5_000);
+  it('proves BOTH from the one record of the joined text — the second is never left to look absent and be typed again', () => {
+    const verdicts = judgeWatchedSends([rewound(), next()], new Set([OLD]), [record(JOINED)], 5_000);
 
     should(verdicts.get('a')?.delivered?.key).equal(KEY);
     should(verdicts.get('b')?.delivered?.key).equal(KEY);
+    should(verdicts.get('b')?.delivered?.tier).equal('merged-text');
   });
 
   it('proves a second too short to be matched alone, and a first too short to be matched alone', () => {
     const short = judgeWatchedSends(
-      [rewound, next({ message: 'ok', matchText: 'ok' })],
+      [rewound(FIRST, 'ok'), next(FIRST, 'ok')],
       new Set([OLD]),
       [record(`${FIRST}\nok`)],
       5_000,
     );
     should(short.get('b')?.delivered?.key).equal(KEY);
 
-    const tiny = { ...rewound, message: 'hi', matchText: 'hi' };
-    const both = judgeWatchedSends([tiny, next()], new Set([OLD]), [record(`hi\n${SECOND}`)], 5_000);
+    const both = judgeWatchedSends([rewound('hi'), next('hi')], new Set([OLD]), [record(`hi\n${SECOND}`)], 5_000);
     should(both.get('a')?.delivered?.key).equal(KEY);
     should(both.get('b')?.delivered?.key).equal(KEY);
   });
 
-  it('proves the second by that record ONLY when it is exactly the first and then the second: never a looser containment', () => {
+  it('proves the pair ONLY by a record that is exactly the joined text: never a looser containment, never one body alone', () => {
     for (const text of [
-      `${FIRST}\n${SECOND} and something else`,
-      `something first\n${FIRST}\n${SECOND}`,
+      `${JOINED} and something else`,
+      `something first\n${JOINED}`,
       `${SECOND}\n${FIRST}`,
-      SECOND.toUpperCase(),
+      `${FIRST}${SECOND}`,
+      SECOND,
       FIRST,
     ]) {
-      const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [record(text)], 5_000);
-      should(verdicts.get('b')?.delivered?.key).not.equal(KEY);
+      const verdicts = judgeWatchedSends([rewound(), next()], new Set([OLD]), [record(text)], 5_000);
+      should(verdicts.get('a')?.delivered).be.undefined();
+      should(verdicts.get('b')?.delivered).be.undefined();
     }
   });
 
-  it('does not let a record written before the repair count for either send', () => {
-    const early = record(`${FIRST}\n${SECOND}`, KEY, '2026-12-14T10:00:10.000Z');
-    const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [early], 5_000);
+  it('does not let a record written before the Enter count for either send', () => {
+    const early = record(JOINED, KEY, '2026-12-14T10:00:10.000Z');
+    const verdicts = judgeWatchedSends([rewound(), next()], new Set([OLD]), [early], 5_000);
 
     should(verdicts.get('a')?.delivered).be.undefined();
     should(verdicts.get('b')?.delivered).be.undefined();
+  });
+
+  it('probe 1: the joined record proves the LINKED copy of a short text only — another pending send of the same words stays unproven', () => {
+    const verdicts = judgeWatchedSends(
+      [pending('c', 'OK', '2026-12-14T10:00:31.500Z'), rewound(FIRST, 'OK'), next(FIRST, 'OK')],
+      new Set([OLD]),
+      [record(`${FIRST}\nOK`)],
+      5_000,
+    );
+
+    should(verdicts.get('b')?.delivered?.key).equal(KEY);
+    should(verdicts.get('a')?.delivered?.key).equal(KEY);
+    should(verdicts.get('c')?.delivered).be.undefined();
+  });
+
+  it('probe 2: a record of the first body alone proves neither, and an older pending send that contains it cannot hand the second a proof', () => {
+    const first = 'Please check the build OK';
+    const verdicts = judgeWatchedSends(
+      [pending('old', 'Please check the build'), rewound(first, 'OK'), next(first, 'OK')],
+      new Set([OLD]),
+      [record(first)],
+      5_000,
+    );
+
+    should(verdicts.get('a')?.delivered).be.undefined();
+    should(verdicts.get('b')?.delivered).be.undefined();
+  });
+
+  it('probe 2: the joined record is claimed before any per-send match, so an older pending send never takes it by containment', () => {
+    const first = 'Please check the build OK';
+    const verdicts = judgeWatchedSends(
+      [pending('old', 'Please check the build'), rewound(first, 'OK'), next(first, 'OK')],
+      new Set([OLD]),
+      [record(`${first}\nOK`)],
+      5_000,
+    );
+
+    should(verdicts.get('old')?.delivered).be.undefined();
+    should(verdicts.get('a')?.delivered?.key).equal(KEY);
+    should(verdicts.get('b')?.delivered?.key).equal(KEY);
+  });
+
+  it('probe 3: a long second recorded inside Claude’s <pasted_content> wrapper proves both, with the boundary kept', () => {
+    const long = `and here is everything else I wanted to say, ${'more words '.repeat(12).trim()}`;
+    const wrapped = `${FIRST}\n<pasted_content id="703a">\n${long}\n</pasted_content id="703a">`;
+    const verdicts = judgeWatchedSends(
+      [rewound(FIRST, long), next(FIRST, long)],
+      new Set([OLD]),
+      [record(wrapped)],
+      5_000,
+    );
+
+    should(verdicts.get('a')?.delivered?.key).equal(KEY);
+    should(verdicts.get('b')?.delivered?.key).equal(KEY);
   });
 });

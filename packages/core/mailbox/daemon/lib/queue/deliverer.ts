@@ -367,13 +367,12 @@ export class QueueDeliverer {
     if (reason === 'draft') {
       const head = await this.mergeHeadOf(id, planned);
       const own = await this.ports.transport.clearOwnDraft(id, head).catch((): OwnDraft => ({ kind: 'foreign' }));
-      // The head was typed after the rewound words and one Enter took both (or nothing proved where they went): it has
-      // been handed over, so it is settled as any hand-over is, and nothing more is typed for it.
+      // The head was typed after the rewound words (and one Enter took both, or nothing proved where they went): it has
+      // been handed over and nothing more is typed for it. It is `typing` until the send ledger, keyed by its id, proves
+      // where it went (`movesFrom`): a terminal that saw the box leave is not a transcript record (review finding 6).
       if (own.kind === 'merged' || own.kind === 'merge_unproven') {
         for (const member of planned) await this.move(id, member.id, 'typing');
-        if (own.kind === 'merge_unproven') return false;
-        for (const member of planned) await this.move(id, member.id, 'delivered');
-        return true;
+        return false;
       }
       if (own.kind === 'stuck') behind = own.sendId;
       if (own.kind === 'clear') {

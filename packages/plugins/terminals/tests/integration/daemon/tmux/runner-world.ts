@@ -20,12 +20,9 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
   /** A tmux command whose call throws (the command port itself failed), for a read that cannot be made. */
   let throwOn: string | undefined;
   const guards: Array<readonly string[]> = [];
-  const cursorRow = () =>
-    server.transcript.split('\n').length +
-    (server.modal?.split('\n').length ?? 0) +
-    (server.working ? 1 : 0) +
-    server.composer.split('\n').length -
-    1;
+  /** Whether the pane is in a mode (copy mode): `#{pane_in_mode}`. */
+  let inMode = false;
+  const cursorRow = () => server.cursor().y;
   const holds: InputHolds = {
     decide: () => (held ? { refused: 'input_pending' } : 'allow'),
   };
@@ -63,6 +60,8 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
             pane_dead: server.dead ? '1' : '0',
             pane_current_command: pane.command,
             cursor_y: String(cursorRow()),
+            cursor_x: String(server.cursor().x),
+            pane_in_mode: inMode ? '1' : '0',
             session_name: pane.session,
             session_created: String(pane.created),
           };
@@ -71,6 +70,17 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
             return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
           // `#{C:text}`: tmux searches the screen as it is NOW, in the write itself.
           const searches = [...(args[4] ?? '').matchAll(/#\{C:([^}]*)\}/gu)];
+          // `#{==:#{C/r:<regex>},<row>}`: the FIRST screen row (1-based, trailing blanks trimmed) the regex matches.
+          const pinned = [...(args[4] ?? '').matchAll(/#\{==:#\{C\/r:((?:[^#}]|#.)*)\},(\d+)\}/gu)];
+          if (pinned.length > 0) {
+            const rows = (await server.execute(['capture-pane', '-p', '-t', pane.id])).stdout
+              .split('\n')
+              .map(row => row.trimEnd());
+            const firstRow = (pattern: string): number =>
+              rows.findIndex(row => new RegExp(pattern.replace(/#(.)/gu, '$1'), 'u').test(row)) + 1;
+            if (!pinned.every(([, pattern = '', row = '']) => firstRow(pattern) === Number(row)))
+              return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
+          }
           if (searches.length > 0) {
             const screen = (await server.execute(['capture-pane', '-p', '-t', pane.id])).stdout;
             if (!searches.every(([, text = '']) => screen.includes(text)))
@@ -154,6 +164,9 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
     },
     replace: (change: Partial<typeof pane>) => {
       pane = { ...pane, ...change };
+    },
+    enterMode: () => {
+      inMode = true;
     },
     blindCursor: () => {
       blindCursor = true;

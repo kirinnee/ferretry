@@ -2872,16 +2872,27 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
           should(built.terminal.calls).not.containEql('clearComposer');
           should(built.terminal.calls).not.containEql('deliver');
           should(built.terminal.typed).be.empty();
-          // A is counted as one repair and re-opened; B has its own row, as any typed owner send does.
-          should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+          // A is counted as one repair and re-opened under the Enter's floor; B has its own row, LINKED to A, and both
+          // hold the joined text: only one record of exactly it proves either (findings 4 and 5). Neither is settled here.
+          const joined = `${WORDS}\n${HEAD.text}`;
+          should(built.ledger.records.get('send-0')).match({
+            fate: 'accepted',
+            retractionRepairs: 1,
+            matchText: joined,
+          });
           should(built.ledger.records.get('send-1')).match({
             path: 'direct',
             fate: 'accepted',
             senderKind: 'human',
             message: HEAD.text,
-            matchText: HEAD.text,
+            matchText: joined,
+            joinedInto: 'send-0',
+            acceptedTurn: 5,
             by: { kind: 'owner' },
           });
+          should(built.ledger.records.get('send-1')?.evidenceNotBefore).equal(
+            built.ledger.records.get('send-0')?.evidenceNotBefore,
+          );
           should(built.repository.journal_.map(entry => entry.event)).containEql('control.send_merged');
           should(JSON.stringify(built.repository.journal_)).not.containEql('check the build');
         });
@@ -3009,18 +3020,25 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
           should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
         });
 
-        it('keeps B as unconfirmed, presses nothing more and never types it again when the words were typed but not proven', async () => {
+        it('leaves B open and typed-not-sent for the tracker, presses nothing more and never types it again when the words were typed but not proven', async () => {
           for (const outcome of ['stuck', 'holding'] as const) {
             const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
             built.terminal.appendOutcome = outcome;
 
             should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'merge_unproven' });
 
+            // Only the tracker, from one record of the joined text, moves B on (finding 6): never the terminal's outcome.
             should(built.ledger.records.get('send-1')).match({
-              fate: 'unaccounted',
-              unaccountedReason: 'landing_unconfirmed',
+              fate: 'accepted',
               typedNotSent: true,
+              joinedInto: 'send-0',
             });
+            // An Enter went only for `holding`: only then is A open again; `stuck` gives its repair back.
+            should(built.ledger.records.get('send-0')).match(
+              outcome === 'holding'
+                ? { fate: 'accepted', retractionRepairs: 1 }
+                : { fate: 'delivered', retractionRepairs: undefined },
+            );
             should(built.ledger.withdrawn).be.empty();
             should(built.terminal.calls).not.containEql('submitComposer');
             should(built.terminal.typed).be.empty();
@@ -3031,7 +3049,60 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
             throw new Error('tmux went away mid-paste');
           };
           should(await thrown.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'merge_unproven' });
-          should(thrown.ledger.records.get('send-1')).match({ fate: 'unaccounted' });
+          should(thrown.ledger.records.get('send-1')).match({ fate: 'accepted', typedNotSent: true });
+        });
+
+        describe('finding 5: the joined words rewound AGAIN by a second speech-wins stop', () => {
+          const MORE = 'and run the tests too';
+          const JOINED = `${WORDS}\n${MORE}`;
+          /** A and B, both proven by the ONE record their Enter wrote, A holding the joined text. */
+          const joinedPair = (): SendRecord[] => [
+            spoken({ matchText: JOINED, retractionRepairs: 1 }),
+            spoken({ sendId: 'send-1', message: MORE, matchText: JOINED, joinedInto: 'send-0' }),
+          ];
+          const C = { sendId: 'send-2', text: 'and then ship it', by: { kind: 'owner' as const } };
+
+          it('claims the whole joined draft as A’s and merges C after it: A+B is rewound before C, and nothing blocks the queue', async () => {
+            const built = taken([pane({ draft: JOINED })], new FakeRetraction(true), ...joinedPair());
+
+            should(await built.service.finishOwnDraft(ID, C)).eql({ kind: 'merged' });
+
+            should(built.terminal.appended).eql([{ base: JOINED, addition: C.text }]);
+            should(built.ledger.records.get('send-0')).match({
+              retractionRepairs: 2,
+              matchText: `${JOINED}\n${C.text}`,
+            });
+            should(built.ledger.records.get('send-2')).match({
+              joinedInto: 'send-0',
+              matchText: `${JOINED}\n${C.text}`,
+            });
+            // B is not claimed on its own and not touched: it stays delivered on the record that proved it.
+            should(built.ledger.records.get('send-1')).match({ fate: 'delivered', joinedInto: 'send-0' });
+          });
+
+          it('with nothing queued behind, presses the joined words ONCE, whole, as A’s repair', async () => {
+            const built = taken([pane({ draft: JOINED })], new FakeRetraction(true), ...joinedPair());
+
+            should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+            should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+            should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 2 });
+          });
+
+          it('never claims the joined draft past A’s repair budget, and never claims B’s words alone', async () => {
+            const spent = taken(
+              [pane({ draft: JOINED })],
+              new FakeRetraction(true),
+              spoken({ matchText: JOINED, retractionRepairs: RETRACTION_REPAIR_LIMIT }),
+              spoken({ sendId: 'send-1', message: MORE, matchText: JOINED, joinedInto: 'send-0' }),
+            );
+            should(await spent.service.finishOwnDraft(ID, C)).eql({ kind: 'stuck', sendId: 'send-0', tried: false });
+            should(spent.terminal.appended).be.empty();
+
+            const alone = taken([pane({ draft: MORE })], new FakeRetraction(true), ...joinedPair());
+            should(await alone.service.finishOwnDraft(ID, C)).eql({ kind: 'foreign' });
+            should(alone.terminal.appended).be.empty();
+          });
         });
 
         it('with voice mode toggled and a typed send queued behind an EMPTY box: nothing is appended and the send arrives once', async () => {

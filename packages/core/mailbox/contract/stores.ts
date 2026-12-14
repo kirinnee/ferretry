@@ -152,6 +152,14 @@ export interface SendRecord {
    */
   readonly rewind?: 'seen' | 'cleared' | undefined;
   /**
+   * The send whose ONE Enter carried this one: typed after that send's rewound words, in the same composer, and sent by
+   * the same key (a speech-wins merge, `merge-rewind.ts`). Both rows then hold the joined text as their `matchText`, and
+   * neither is ever proven by its own words alone: only ONE user record of exactly the joined text proves them, together.
+   * Such a send is never claimed in the composer on its own either — the joined text is the other send's. The daemon's
+   * own bookkeeping: it never leaves the daemon.
+   */
+  readonly joinedInto?: string | undefined;
+  /**
    * A re-attempt typed it into a BUSY pane. With a first transport that rode a harness queue, this
    * is what `typedIntoBusyPane` reads, and the daemon's own bookkeeping: it never leaves the daemon.
    */

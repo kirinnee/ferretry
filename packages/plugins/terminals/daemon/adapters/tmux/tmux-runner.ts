@@ -52,7 +52,7 @@ import { harnessController, harnessTurnLook, launchChainOf, type LaunchChain } f
 import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { scriptLine } from '../../lib/tmux/script.ts';
-import { guardedWriteArguments, GUARD_REFUSED } from '../../lib/tmux/write-guard.ts';
+import { guardedWriteArguments, GUARD_REFUSED, type ScreenPin } from '../../lib/tmux/write-guard.ts';
 import { DEV_CHANNELS_ON_SCREEN } from '../../lib/tmux/startup.ts';
 import { TERMINAL_TMUX_PREFIX } from '../../lib/terminal/runtime-policy.ts';
 import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dialog.ts';
@@ -814,20 +814,29 @@ export class TmuxRunner implements Runner {
     }
   }
 
-  /** A speech-wins rewind merged with the words after it: one verified Enter through the guarded binding. */
+  /**
+   * A speech-wins rewind merged with the words after it: one verified Enter through the guarded binding. Only at a pane
+   * registered as Claude Code, and every write of it goes only while the foreground is that registered executable and the
+   * screen is exactly the one the act proved (`ScreenPin`, compared by tmux in the write). Anything else types nothing.
+   */
   async appendAndSubmitComposer(
     handle: RunnerHandle,
     base: string,
     addition: string,
     ferret?: FerretId,
   ): Promise<RunnerComposerAppended> {
-    const pane = await this.guardedPane(handle, ferret);
+    const chain = this.#launches.get(handle);
+    if (chain?.key !== 'claude-code' || chain.harness === '') return 'absent';
+    let screen: ScreenPin | undefined;
+    const pane = await this.guardedPane(handle, ferret, undefined, { harness: chain.harness, pin: () => screen });
     try {
       return await new ComposerActs(
         this.controller(pane.port, handle),
         pane.session,
         pane.sleep,
-      ).appendAndSubmitComposer(base, addition);
+      ).appendAndSubmitComposer(base, addition, proven => {
+        screen = proven;
+      });
     } catch (error) {
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }
@@ -1015,6 +1024,11 @@ export class TmuxRunner implements Runner {
     ferret?: FerretId,
     /** Text every write of this binding requires to still be on the screen, re-proved by tmux in the write itself. */
     onScreen?: readonly string[],
+    /**
+     * Every write of this binding goes ONLY while the pane's foreground is `harness` (the registered executable) and the
+     * screen is exactly the one `pin` answers at that write, compared by tmux in the write itself. No pin, no write.
+     */
+    pinned?: { readonly harness: string; readonly pin: () => ScreenPin | undefined },
   ): Promise<{
     readonly port: TmuxCommandPort;
     readonly session: string;
@@ -1078,6 +1092,12 @@ export class TmuxRunner implements Runner {
             observed = current;
             return await this.options.tmux.execute(rebound, stdin);
           }
+          // A pinned binding writes nothing at another foreground program or without the screen its act proved.
+          const pin = pinned?.pin();
+          if (pinned !== undefined && (binding.command !== pinned.harness || pin === undefined)) {
+            blocked ??= 'moved';
+            return { code: 1, stdout: '', stderr: 'the ferret pane binding changed' };
+          }
           // Keep the row from the frame delivery validated, including across load and paste. The server compares
           // it again with the foreground and ownership IN the write, closing the final observation/write gap.
           const guarded = guardedWriteArguments(
@@ -1089,6 +1109,7 @@ export class TmuxRunner implements Runner {
               session: original.session,
               sessionCreated: original.created,
               ...(onScreen === undefined ? {} : { onScreen }),
+              ...(pin === undefined ? {} : { pin }),
             },
             scriptLine(
               args[0] === 'load-buffer'

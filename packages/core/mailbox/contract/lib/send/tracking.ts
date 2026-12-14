@@ -379,9 +379,10 @@ function judgeSends(
   const taken = new Set(claimed);
   const verdicts = new Map<string, SendVerdict>();
   const ordered = [...watched].sort((left, right) => Date.parse(left.acceptedAt) - Date.parse(right.acceptedAt));
-  /** The record each send took, so a send the same record also carried can be told apart (`judgeCarriedTogether`). */
-  const takers = new Map<string, ObservedHumanInput>();
+  // Joined sends first: their one record is claimed before any per-send match could take it by containment.
+  const joined = judgeJoined(ordered, verdicts, taken, inputs, slackMs);
   for (const record of ordered) {
+    if (joined.has(record.sendId)) continue;
     const needle = normalized(record.matchText ?? record.message);
     const since = evidenceSince(record, slackMs);
     const after = (input: ObservedHumanInput): boolean =>
@@ -399,10 +400,7 @@ function judgeSends(
     const firstHold = queue.find(input => input.proof === 'native-queue-hold');
     const last = queue.at(-1);
     const holding = last?.proof === 'native-queue-hold';
-    if (entered !== undefined) {
-      taken.add(entered.proofKey);
-      takers.set(record.sendId, entered);
-    }
+    if (entered !== undefined) taken.add(entered.proofKey);
     verdicts.set(record.sendId, {
       ...(entered === undefined ? {} : { delivered: evidenceOf(entered, record, tierOf(record)) }),
       ...(firstHold === undefined ? {} : { queuedAt: firstHold.observedAt }),
@@ -410,48 +408,81 @@ function judgeSends(
       released: firstHold !== undefined && !holding,
     });
   }
-  judgeCarriedTogether(ordered, verdicts, takers, slackMs);
-  judgeMerged(ordered, verdicts, taken, inputs, slackMs);
+  judgeMerged(
+    ordered.filter(record => !joined.has(record.sendId)),
+    verdicts,
+    taken,
+    inputs,
+    slackMs,
+  );
   return verdicts;
 }
 
+/** A Claude paste wrapper's tags, open or close, with any attributes: `<pasted_content id="703a">`. */
+const PASTE_TAG = /<\/?pasted_content(?:\s[^>]*)?>/giu;
+
 /**
- * Proves a send that the SAME record carried together with an earlier or later one: a rewound message and the message
- * typed after it, sent by one Enter (`mergeableRewind`), arrive as ONE record "first, then second". Whichever of the two
- * the per-send match took it for (a short text is matched exactly only, so it is often the longer one) leaves the other
- * with no record and looking absent — to be typed again. The other is proven by THIS record only when the record is
- * EXACTLY the two texts in acceptance order (never a looser containment) and was written no earlier than it could count.
+ * Whether a user record is EXACTLY a joined text: the bodies as typed, whitespace re-flowed at most, with a Claude paste
+ * wrapper taken off (the words typed after the rewound ones are pasted, and a paste Claude collapsed is recorded inside
+ * `<pasted_content>`). Whitespace is kept as ONE space, so the boundary between the two bodies still counts: "check the
+ * build OK" alone is not "check the build OK" followed by "OK".
  */
-function judgeCarriedTogether(
+function sameJoined(observed: string, joined: string): boolean {
+  return normalized(observed.replace(PASTE_TAG, '\n')) === normalized(joined);
+}
+
+/**
+ * THE SENDS ONE ENTER CARRIED TOGETHER (a speech-wins rewind and the owner's next words, `merge-rewind.ts`): the send
+ * the words were typed after, and each send joined into it (`joinedInto`), all holding the joined text as `matchText`.
+ * They are proven ONLY by one user record of exactly that text, written no earlier than each one's own floor (the
+ * Enter), and that record is claimed here BEFORE any per-send match runs, so no other pending send takes it by
+ * containment, and no record of one body alone proves any of them. A send of the group the record does not prove stays
+ * unproven, and the tracker's ordinary deadlines settle it. Answers the sends judged here, which no later rule judges.
+ */
+function judgeJoined(
   ordered: readonly SendRecord[],
   verdicts: Map<string, SendVerdict>,
-  takers: ReadonlyMap<string, ObservedHumanInput>,
+  taken: Set<string>,
+  inputs: readonly ObservedHumanInput[],
   slackMs: number,
-): void {
+): ReadonlySet<string> {
+  const groups = new Map<string, SendRecord[]>();
   for (const record of ordered) {
-    if (record.path === 'channel' || verdicts.get(record.sendId)?.delivered !== undefined) continue;
-    for (const other of ordered) {
-      const input = takers.get(other.sendId);
-      if (
-        input === undefined ||
-        other.sendId === record.sendId ||
-        other.path === 'channel' ||
-        input.channelSendId !== undefined ||
-        Date.parse(input.observedAt) < evidenceSince(record, slackMs)
-      )
-        continue;
-      const [first, second] =
-        Date.parse(other.acceptedAt) <= Date.parse(record.acceptedAt) ? [other, record] : [record, other];
-      if (
-        squeezed(input.text) !==
-        squeezed(first.matchText ?? first.message) + squeezed(second.matchText ?? second.message)
-      )
-        continue;
-      const verdict = verdicts.get(record.sendId) as SendVerdict;
-      verdicts.set(record.sendId, { ...verdict, delivered: evidenceOf(input, record, 'merged-text') });
-      break;
+    const head =
+      record.joinedInto ?? (ordered.some(other => other.joinedInto === record.sendId) ? record.sendId : undefined);
+    if (head !== undefined && record.path !== 'channel') groups.set(head, [...(groups.get(head) ?? []), record]);
+  }
+  const judged = new Set<string>();
+  for (const members of groups.values()) {
+    /** The records this group took: a send of the group may cite the record another of it took. */
+    const own = new Set<string>();
+    for (const record of members) {
+      judged.add(record.sendId);
+      const text = record.matchText;
+      const since = evidenceSince(record, slackMs);
+      const entered =
+        text === undefined
+          ? undefined
+          : inputs.find(
+              input =>
+                ENTERED.has(input.proof) &&
+                input.channelSendId === undefined &&
+                (!taken.has(input.proofKey) || own.has(input.proofKey)) &&
+                Date.parse(input.observedAt) >= since &&
+                sameJoined(input.text, text),
+            );
+      if (entered !== undefined) {
+        taken.add(entered.proofKey);
+        own.add(entered.proofKey);
+      }
+      verdicts.set(record.sendId, {
+        ...(entered === undefined ? {} : { delivered: evidenceOf(entered, record, 'merged-text') }),
+        holding: false,
+        released: false,
+      });
     }
   }
+  return judged;
 }
 
 function evidenceOf(entered: ObservedHumanInput, record: SendRecord, tier: SendEvidence['tier']): SendEvidence {

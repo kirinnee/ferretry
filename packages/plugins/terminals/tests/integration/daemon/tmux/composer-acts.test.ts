@@ -3,6 +3,7 @@ import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { ComposerActs } from '../../../../daemon/adapters/tmux/composer-acts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
+import type { ScreenPin } from '../../../../daemon/lib/tmux/write-guard.ts';
 import { FakeTmuxServer } from '../support/fake-tmux-server.ts';
 
 const SESSION = 'fy-session-1';
@@ -374,35 +375,52 @@ describe('ComposerActs.appendAndSubmitComposer: a speech-wins rewind and the nex
   const BASE = 'please check the build';
   const MORE = 'and run the tests too';
   const enters = (server: FakeTmuxServer): number => server.calls.filter(call => call.at(-1) === 'Enter').length;
+  /** A Claude-shaped pane whose composer holds `composer`, and every screen the act pinned its writes to. */
+  const claude = (composer: string, inline = true) => {
+    const server = new FakeTmuxServer();
+    server.claudeFrame = true;
+    server.appendPastes = true;
+    server.inlinePastes = inline;
+    server.composer = composer;
+    const pins: ScreenPin[] = [];
+    const merge = async (base: string, addition: string) =>
+      await acts(server).appendAndSubmitComposer(base, addition, pin => pins.push(pin));
+    return { server, pins, merge };
+  };
 
   it('types the words after the rewound ones, never erasing them, and presses ONE Enter that sends both', async () => {
-    for (const inline of [true, false]) {
-      const server = new FakeTmuxServer();
-      server.appendPastes = true;
-      server.inlinePastes = inline;
-      server.composer = BASE;
+    const { server, pins, merge } = claude(BASE);
 
-      const actual = await acts(server).appendAndSubmitComposer(BASE, MORE);
+    should(await merge(BASE, MORE)).equal('submitted');
 
-      should(actual).equal('submitted');
-      should(enters(server)).equal(1);
-      should(server.calls.some(call => call.at(-1) === 'C-u' || call.at(-1) === 'BSpace')).equal(false);
-      // What the pane received is the rewound words, a line break, and the new words — one message.
-      should(server.submitted).eql([`${BASE}\n${MORE}`]);
-      should(server.composer).equal('');
-    }
+    should(enters(server)).equal(1);
+    should(server.calls.some(call => call.at(-1) === 'C-u' || call.at(-1) === 'BSpace')).equal(false);
+    // What the pane received is the rewound words, a line break, and the new words — one message.
+    should(server.submitted).eql([`${BASE}\n${MORE}`]);
+    should(server.composer).equal('');
+    // The paste was pinned to the one row of the rewound words, the Enter to both rows, each with the cursor at the end.
+    should(pins.map(pin => pin.rows.map(row => row.text))).eql([[`❯ ${BASE}`], [`❯ ${BASE}`, `  ${MORE}`]]);
+    should(pins[1]?.cursorColumn).equal(2 + MORE.length);
+  });
+
+  it('presses NO Enter for a paste drawn as a chip: a chip cannot prove it holds the words (finding 2)', async () => {
+    const { server, pins, merge } = claude(BASE, false);
+
+    should(await merge(BASE, MORE)).equal('stuck');
+
+    should(enters(server)).equal(0);
+    should(pins).have.length(1);
   });
 
   it('types nothing and presses nothing for any box that is not exactly the rewound words', async () => {
     for (const composer of ['my own half-typed question', `${BASE} and a person added this`, 'please check the…', '']) {
-      const server = new FakeTmuxServer();
-      server.appendPastes = true;
-      server.composer = composer;
+      const { server, pins, merge } = claude(composer);
 
-      should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('absent');
+      should(await merge(BASE, MORE)).equal('absent');
 
       should(server.composer).equal(composer);
       should(enters(server)).equal(0);
+      should(pins).eql([]);
       should(server.calls.some(call => call[0] === 'paste-buffer' || call[0] === 'load-buffer')).equal(false);
     }
   });
@@ -433,40 +451,31 @@ describe('ComposerActs.appendAndSubmitComposer: a speech-wins rewind and the nex
       ],
     ];
     for (const [, arrange, composer] of cases) {
-      const server = new FakeTmuxServer();
-      server.appendPastes = true;
-      server.composer = composer;
+      const { server, merge } = claude(composer);
       arrange(server);
 
-      should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('absent');
+      should(await merge(BASE, MORE)).equal('absent');
       should(enters(server)).equal(0);
       should(server.composer).equal(composer);
     }
-    const server = new FakeTmuxServer();
-    server.composer = BASE;
-    should(await acts(server).appendAndSubmitComposer(BASE, '   ')).equal('absent');
+    should(await claude(BASE).merge(BASE, '   ')).equal('absent');
   });
 
   it('presses NO Enter when the box was not proven to hold both after the words were typed (stuck), leaving it as it is', async () => {
-    const server = new FakeTmuxServer();
-    server.appendPastes = true;
-    server.composer = BASE;
+    const { server, merge } = claude(BASE);
     // tmux took the paste; the stalled harness has not read it, so the box still shows only the rewound words.
     server.stalledUntilMs = Number.MAX_SAFE_INTEGER;
 
-    should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('stuck');
+    should(await merge(BASE, MORE)).equal('stuck');
 
     should(enters(server)).equal(0);
   });
 
   it('answers holding when the Enter did not take, and never presses a second one', async () => {
-    const server = new FakeTmuxServer();
-    server.appendPastes = true;
-    server.inlinePastes = true;
-    server.composer = BASE;
+    const { server, merge } = claude(BASE);
     server.swallowEnters = 1;
 
-    should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('holding');
+    should(await merge(BASE, MORE)).equal('holding');
 
     should(enters(server)).equal(1);
   });

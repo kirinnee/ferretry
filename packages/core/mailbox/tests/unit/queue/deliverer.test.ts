@@ -219,7 +219,7 @@ describe('handing over a queue', () => {
   describe('the owner next words after a speech-wins rewind (merge)', () => {
     const rewound = (): SendPaneObservation => pane({ activeWork: false, draft: 'please check the build' });
 
-    it('offers a plain owner message as the head, and treats a merge as the hand-over: nothing more is typed', async () => {
+    it('offers a plain owner message as the head, and treats a merge as the hand-over: nothing more is typed, and it waits for proof', async () => {
       const world = new World(message('owner', 'human', 0, { by: { kind: 'owner' } }));
       world.pane = rewound();
       world.ownDraft = () => ({ kind: 'merged' });
@@ -228,7 +228,33 @@ describe('handing over a queue', () => {
 
       should(world.heads).eql([{ sendId: 'owner', text: 'owner text', by: { kind: 'owner' } }]);
       should(world.handed).be.empty();
-      should(world.state('owner')?.state).equal('delivered');
+      // The terminal saw the box leave; that is not a transcript record (finding 6). The ledger moves it on.
+      should(world.state('owner')?.state).equal('typing');
+    });
+
+    it('finding 6: after a merge the terminal reported sent, the row follows the LEDGER — delivered only on proof, unconfirmed or failed when none came', async () => {
+      for (const [fate, after] of [
+        ['delivered', 'read'],
+        ['unaccounted', 'unconfirmed'],
+        ['timed_out', 'failed'],
+      ] as const) {
+        const world = new World(message('owner', 'human', 0, { by: { kind: 'owner' } }));
+        world.pane = rewound();
+        world.ownDraft = () => ({ kind: 'merged' });
+        await world.deliverer.enqueued(ID);
+        should(world.state('owner')?.state).equal('typing');
+
+        // Only A's record came back: the tracker has not proven B, so the row stays where it is.
+        world.fates.set('owner', 'accepted');
+        world.pane = pane({ activeWork: true });
+        await world.deliverer.look(ID);
+        should(world.state('owner')?.state).equal('typing');
+
+        world.fates.set('owner', fate);
+        await world.deliverer.look(ID);
+        should(world.state('owner')?.state).equal(after);
+        should(world.handed).be.empty();
+      }
     });
 
     it('leaves the message waiting on its row when nothing proved where both went, typing nothing', async () => {

@@ -8,6 +8,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import {
   composerInput,
+  composerRows,
   composerTransport,
   type DeliveryFrame,
   draftBlockingReadiness,
@@ -21,11 +22,13 @@ import {
   paneShowsActiveWork,
   paneShowsCompacting,
   PASTE_PLACEHOLDER_PATTERN,
+  PASTE_TRANSPORT_CHARS,
   paneShowsStartupWait,
   readComposer,
   showsPayload,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
+import type { ScreenPin, ScreenRow } from '../../lib/tmux/write-guard.ts';
 import { captureFrame, type DeliverySleep } from './composer-fill.ts';
 
 /**
@@ -62,19 +65,66 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
   return showsPayload(input, text) || (composerTransport(text) === 'paste' && lonePasteOf(input, text));
 }
 
-const TRAILING_CHIP = new RegExp(`(?:${PASTE_PLACEHOLDER_PATTERN})\\s*$`, 'iu');
 const ANY_CHIP = new RegExp(PASTE_PLACEHOLDER_PATTERN, 'iu');
+/** A rule drawn flush left, the way Claude draws the rules above and below its composer. */
+const FLUSH_RULE = /^[─━]{3,}/u;
+/** Claude's prompt row: its glyph in the first column, then a (no-break) space. */
+const CLAUDE_PROMPT_ROW = /^[❯>][\s ]/u;
+/**
+ * Characters one terminal cell wide for certain: printable Latin, Greek, Cyrillic and the like (no combining marks),
+ * the no-break space Claude draws after its glyph, and the glyph itself. A row with anything else is not pinned: where
+ * its cursor should sit cannot be told without a width table, and a merge is never worth a guess.
+ */
+const NARROW = /^[ -~ -˿Ͱ-ჿ❯]*$/u;
 
 /**
- * Whether a composer's input is `base` followed by the pasted `addition`: both as typed text, or `base` as typed text and
- * the paste as the ONE placeholder the harness collapses a multi-line paste to (it draws none of its characters). `base`
- * must hold no placeholder of its own, or a new one could not be told from an old.
+ * The words that may be merged after a rewind: one line, short enough that Claude draws a paste of it AS TEXT. A
+ * longer or multi-line paste may collapse to a `[Pasted text …]` chip, and a chip shows only a counter and a line
+ * count — nothing that proves it holds these words (review of PR 3394, finding 2) — so it is never merged.
  */
-function showsAppended(input: string, base: string, addition: string): boolean {
-  if (ANY_CHIP.test(base)) return false;
-  if (sameTypedText(input, `${base}\n${addition}`)) return true;
-  const chip = TRAILING_CHIP.exec(input);
-  return chip !== null && sameTypedText(input.slice(0, chip.index), base);
+function mergeableAddition(base: string, addition: string): boolean {
+  return (
+    addition.trim() !== '' &&
+    !addition.includes('\n') &&
+    !addition.includes('\r') &&
+    `\n${addition}`.length <= PASTE_TRANSPORT_CHARS &&
+    !ANY_CHIP.test(addition) &&
+    !ANY_CHIP.test(base)
+  );
+}
+
+/**
+ * A frame's composer as rows tmux can pin in the write itself (`ScreenPin`), or `undefined` when it is not POSITIVELY a
+ * whole Claude composer with the cursor at the very end of its text (review of PR 3394, finding 3): the flush-left rule
+ * Claude draws right above the prompt row and right below the last row both visible (a head-clipped frame, a pager or
+ * a quoted continuation read as the prompt has no such pair), every row holding text that appears nowhere higher on the
+ * screen (tmux's search answers the first row that matches), and the cursor on the last row right after its last
+ * character (a person who arrowed back into the text would have the paste land inside it).
+ */
+function claudeComposerPin(frame: DeliveryFrame): ScreenPin | undefined {
+  if (frame.cursorX === undefined || frame.cursorY === undefined) return undefined;
+  const lines = frame.visible.replaceAll('\r\n', '\n').split('\n');
+  const rows = composerRows(frame.visible);
+  if (rows === undefined || rows.first < 1) return undefined;
+  const above = lines[rows.first - 1] ?? '';
+  const below = lines[rows.last + 1] ?? '';
+  if (!FLUSH_RULE.test(above) || !FLUSH_RULE.test(below) || !CLAUDE_PROMPT_ROW.test(lines[rows.first] ?? ''))
+    return undefined;
+  const last = (lines[rows.last] ?? '').trimEnd();
+  if (!NARROW.test(last) || frame.cursorY !== rows.last || frame.cursorX !== [...last].length) return undefined;
+  const pinned: ScreenRow[] = [];
+  for (let row = rows.first; row <= rows.last; row += 1) {
+    const text = (lines[row] ?? '').trimEnd();
+    if (text.trim() === '' || lines.slice(0, row).some(line => line.trimEnd() === text)) return undefined;
+    pinned.push({ row, text });
+  }
+  return { cursorColumn: frame.cursorX, cursorRow: frame.cursorY, rows: pinned };
+}
+
+/** The composer of a frame where Enter submits it, pinned, when it holds exactly `text` as typed; else `undefined`. */
+function pinnedHolding(frame: DeliveryFrame, text: string): ScreenPin | undefined {
+  const input = pressableInput(frame);
+  return input !== undefined && sameTypedText(input, text) ? claudeComposerPin(frame) : undefined;
 }
 
 const squeeze = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
@@ -188,24 +238,44 @@ export class ComposerActs {
   }
 
   /**
-   * A speech-wins rewind merged with the words that followed it. ONLY on a frame captured right before the first key that
-   * shows the composer holding exactly `base` (whole, never clipped) at a pane where Enter submits it is anything typed:
-   * a newline and `addition`, pasted AFTER it — `base` is never erased. The box is then read again; it must show `base`
-   * and the addition (typed, or as the one placeholder a paste draws) on a pane that is still pressable, or NO Enter is
-   * pressed (`stuck`, the words left where they are). One Enter, then the box is watched leave or not.
+   * A speech-wins rewind merged with the words that followed it. Nothing is typed unless a frame captured right before
+   * the first key shows a whole Claude composer holding exactly `base` with the cursor at its end, at a pane where Enter
+   * submits it; then a newline and `addition` are pasted AFTER it (`base` is never erased) by a write tmux makes ONLY
+   * while those very rows, that cursor and no mode are still on the pane (`pin`, compared in the write). The box is read
+   * again until it shows exactly `base` and the addition as text; the ONE Enter is pinned the same way to the rows that
+   * frame showed. Anything unproven presses no Enter (`stuck`, the words left where they are).
+   *
+   * `pin` hands the runner's guarded binding the screen its next write may go onto. A binding that cannot compare one
+   * must refuse every write it is not handed a pin for.
    */
-  async appendAndSubmitComposer(base: string, addition: string): Promise<RunnerComposerAppended> {
-    if (addition.trim() === '' || !holdsExactly(await captureFrame(this.tmux, this.session), base, true))
+  async appendAndSubmitComposer(
+    base: string,
+    addition: string,
+    pin: (screen: ScreenPin) => void,
+  ): Promise<RunnerComposerAppended> {
+    if (!mergeableAddition(base, addition)) return 'absent';
+    const before = pinnedHolding(await captureFrame(this.tmux, this.session), base);
+    if (before === undefined) return 'absent';
+    pin(before);
+    try {
+      await this.tmux.paste(this.session, `\n${addition}`);
+    } catch {
+      // The pinned write refused (the box changed, a mode, another program): tmux typed nothing.
       return 'absent';
-    await this.tmux.paste(this.session, `\n${addition}`);
-    let landed = false;
-    for (let poll = 0; poll < this.keys.submitPolls && !landed; poll += 1) {
-      await this.sleep(this.keys.pollMs);
-      const input = pressableInput(await captureFrame(this.tmux, this.session));
-      landed = input !== undefined && showsAppended(input, base, addition);
     }
-    if (!landed) return 'stuck';
-    await this.tmux.sendKey(this.session, 'Enter');
+    let landed: ScreenPin | undefined;
+    for (let poll = 0; poll < this.keys.submitPolls && landed === undefined; poll += 1) {
+      await this.sleep(this.keys.pollMs);
+      landed = pinnedHolding(await captureFrame(this.tmux, this.session), `${base}\n${addition}`);
+    }
+    if (landed === undefined) return 'stuck';
+    pin(landed);
+    try {
+      await this.tmux.sendKey(this.session, 'Enter');
+    } catch {
+      // The box changed after the frame that proved it: no Enter went, and the words stay where they are.
+      return 'stuck';
+    }
     for (let poll = 0; poll < this.keys.submitPolls; poll += 1) {
       await this.sleep(this.keys.pollMs);
       const frame = await captureFrame(this.tmux, this.session);
