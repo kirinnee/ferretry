@@ -931,6 +931,18 @@ describe('the voice stream: word timings in the line caption', () => {
     expect(second?.wordsMs?.[0]).toBeGreaterThanOrEqual((captions[0]?.text.length ?? 0) * 100 - 100);
   });
 
+  test('a piece longer than one caption holds is cut so that every word reaches the phone with its sound (review 3378, 4)', async () => {
+    const r = await rig();
+    await r.run(400);
+    // Twelve long words: one piece by its word count, 287 characters, over the caption's 256.
+    const line = `${Array.from({ length: 12 }, (_, at) => `counterrevolutionary${String.fromCharCode(97 + at)}`).join(' ')}.`;
+    r.speak(0, line);
+    await r.run(40_000);
+    const captions = r.units().flatMap(unit => (unit.snapshot.line === undefined ? [] : [unit.snapshot.line]));
+    expect(captions.map(caption => caption.text).join(' ')).toBe(line);
+    for (const caption of captions) expect(caption.wordsMs?.length).toBeGreaterThan(0);
+  });
+
   test('a stream with no reply voice sends no caption', async () => {
     const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
     await r.run(400);

@@ -90,6 +90,8 @@ async function rig(
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
+    /** The stream's log, to read what it says (counts only). */
+    log?: StreamParts['log'];
   } = {},
 ): Promise<Rig> {
   const clock = fixedClock();
@@ -169,7 +171,7 @@ async function rig(
     onEnd: () => {
       ended += 1;
     },
-    log: { info: () => undefined },
+    log: overrides.log ?? { info: () => undefined },
   });
   await stream.open();
   const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
@@ -2087,6 +2089,123 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     await talkThenPause(r);
     expect(r.sent).toHaveLength(1);
+  });
+
+  // ─── voice echo fix: the reply's own words heard back through the microphone are not a message. Every line is invented
+  // (a 2-word echo cut from the start of a longer line). ─────────────────────────────────────────────────────────────────────
+  const ECHO_LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
+  const SAID_BACK = 'From Cedar.';
+  const LAST_WORDS = 'club every Thursday evening';
+  const heardBack = async (
+    said: string,
+    options: { waitMs?: number; cut?: boolean; line?: string } = {},
+  ): Promise<Rig> => {
+    const r = await rig({ ...decoding(said), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, options.line ?? ECHO_LINE);
+    await r.talk(1_000);
+    // The phone stopped its reply on the echo: the hush with its cut reaches the machine before the turn ends.
+    if (options.cut === true) r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    if (options.waitMs !== undefined) await r.talk(options.waitMs);
+    await talkThenPause(r);
+    return r;
+  };
+
+  test('the first words of the line, heard back over it, are dropped as an echo and the ferret is sent nothing', async () => {
+    const r = await heardBack(SAID_BACK);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+
+  test('a cut that hushed the reply first does not erase what the echo is compared with', async () => {
+    const r = await heardBack(SAID_BACK, { cut: true });
+    // The cut's own note ("[cut after: …]") may go on its own; the echo is never sent as the person's words.
+    expect(r.sent.filter(each => each.message.includes('(voice)'))).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+
+  test('the echo is counted in the log, never its words', async () => {
+    const logged: { message: string; fields?: Record<string, unknown> }[] = [];
+    const r = await rig({
+      ...decoding(SAID_BACK),
+      reply: voice(),
+      log: { info: (message, fields) => void logged.push({ message, fields }) },
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, ECHO_LINE);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    const echoed = logged.filter(entry => entry.message === 'voice.stream.echo_dropped');
+    expect(echoed).toHaveLength(1);
+    expect(echoed[0]?.fields).toMatchObject({ words: 2 });
+    expect(JSON.stringify(logged)).not.toContain('Cedar');
+  });
+
+  test('the last words of the line, whose onset is just after its last sound, are an echo; the same words long after are sent', async () => {
+    const near = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 1_000 });
+    expect(near.sent).toEqual([]);
+    expect(near.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    const far = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 4_000 });
+    expect(far.sent).toHaveLength(1);
+    expect(far.sent[0]?.message).toBe(`(voice) ${LAST_WORDS}`);
+  });
+
+  test('speech that differs, or adds real words of its own, over the reply is still sent', async () => {
+    for (const said of ['Actually change the name instead', 'From Cedar but where do I park', 'No.']) {
+      const r = await heardBack(said);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+    }
+  });
+
+  test.each([
+    [
+      'a correction with a changed value',
+      'Please switch to production',
+      'Please switch to staging, then run all of the tests.',
+    ],
+    ['a standalone command the reply also said', 'Continue', "I'll continue with the tests once this one is done."],
+  ])('%s over the reply is sent (review 3378, 1)', async (_name, said, line) => {
+    const r = await heardBack(said, { line });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+  });
+
+  test('a replacement reply does not inherit the cut reply’s words (review 3378, 3)', async () => {
+    const said = 'Close the window';
+    const r = await rig({ ...decoding(said), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Close the window and the door, then lock up.');
+    await r.talk(1_000);
+    // The page cut it, and a replacement about settings starts at once, well inside the cut reply's echo tail.
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    r.stream.fromClient(
+      encodeSpeakFrame({ t: 'speak', id: 1, text: 'Your settings are saved, and the theme is dark now.' }),
+    );
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
+      `(voice) ${said}`,
+    ]);
+  });
+
+  test('a near-miss of a name over the reply is a correction and is sent', async () => {
+    const said = 'Send the invite to Mario';
+    const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+  });
+
+  test.each([
+    ['Stop.', 'stop_word'],
+    ['Mm-hm.', 'backchannel'],
+  ])('%p over the reply is still dropped as %s, not as an echo', async (said, code) => {
+    const r = await heardBack(said);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
   });
 });
 

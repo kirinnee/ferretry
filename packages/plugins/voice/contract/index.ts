@@ -17,3 +17,4 @@ export * from './stream-lines.ts';
 export * from './voice-reader.ts';
 export * from './opus-core.ts';
 export * from './backchannel.ts';
+export * from './echo.ts';
