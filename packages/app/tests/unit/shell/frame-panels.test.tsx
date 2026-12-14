@@ -13,7 +13,7 @@ import { useEveryDaemon } from '../../../src/shell/every-daemon.ts';
 import { useNavForm } from '../../../src/shell/device-panels.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
-import { interact, type Mounted } from '../../support/dom.ts';
+import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**
@@ -785,6 +785,51 @@ describe('a screen the side column holds', () => {
     view = app.view;
     expect(drawn('inbox page')).toBe(1);
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
+  });
+
+  /** The same column, on a layout that names the RIGHT edge (what a layout saved before the `at` field means). */
+  const holdingInboxOnTheRight = () => {
+    const storage = memoryStore();
+    writeRecord(
+      storage,
+      APP_STORAGE.layout,
+      storedOverrides({
+        nav: { side: 'left', style: 'list', items: ['inbox', 'lanes'] },
+        side: { show: 'wide-only', holds: 'inbox', at: 'right' },
+        phone: { nav: PHONE },
+        panels: { 'ferret.side': [] },
+        'composer.tools': [],
+      } as LayoutOverrides),
+    );
+    return storage;
+  };
+
+  test('ferrets list: a layout on the right edge still lists them in the wide drawer, on the held page and on any other', async () => {
+    for (const path of ['/d/d1/inbox', '/d/d1/lanes']) {
+      const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path, storage: holdingInboxOnTheRight() });
+      view = app.view;
+      expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
+      // The drawer owns the list: no second copy in a column on the right.
+      expect(app.view.container.querySelector('.fy-side--right')).toBeNull();
+      await view.unmount();
+    }
+  });
+
+  test('ferrets list: a layout on the right edge still lists them in the phone drawer once the menu opens it', async () => {
+    const app = await bootApp({
+      surfaces: [inbox],
+      machines: ['d1'],
+      path: '/d/d1/lanes',
+      storage: holdingInboxOnTheRight(),
+      viewport: 'phone',
+    });
+    view = app.view;
+    await interact(() =>
+      must(app.view.container.querySelector<HTMLElement>('button[aria-label="Menu"]'), 'the menu button').click(),
+    );
+    expect(app.view.container.querySelector('.fy-drawer--overlay .fy-drawer__list')?.textContent).toContain(
+      'inbox page',
+    );
   });
 
   test('ferrets list: a nav entry whose screen has only an optional parameter is a real link; one that needs a subject is not', async () => {
