@@ -3,20 +3,24 @@ import type { ProjectFolders } from '../../lib/ports.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
 import { dismissSuggestionRoute, scanSuggestionsRoute, suggestionsRoute } from './routes.ts';
+import { suggestBound } from './bound.ts';
 import { scanSuggestions, type SuggestScanDeps } from './scan.ts';
 import { ProjectSuggestions } from './service.ts';
 import { kernelSuggestionsStore } from './store.ts';
+import { visiblePaths } from './visible.ts';
 
 /** The kernel job that scans the home for suggestions: once after the daemon is up, and again whenever it is kicked. */
 export const SUGGESTIONS_SCAN_JOB = 'projects-suggestions-scan';
 /** The time one scan may take before it stops where it stands and says so. */
 const SUGGESTIONS_SCAN_MS = 20_000;
+/** The time the clean-up after a scan (forgetting remembered folders that are gone) may take. */
+const SUGGESTIONS_CLEANUP_MS = 3_000;
 
 type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'state' | 'clock' | 'jobs' | 'log'>;
 
 /** What a test replaces: the folder walk (a map of folders instead of a machine). */
 export type SuggestionsWalk = (
-  deps: Pick<SuggestScanDeps, 'projects' | 'expired'>,
+  deps: Pick<SuggestScanDeps, 'projects' | 'expired' | 'within'>,
 ) => ReturnType<typeof scanSuggestions>;
 
 /**
@@ -34,17 +38,23 @@ export function suggestionsFeature(
   const suggestions = new ProjectSuggestions({
     store: kernelSuggestionsStore(kernel.state),
     projects: () => registry.list(),
-    scan: async projects => {
-      const deadline = kernel.clock.nowMs() + SUGGESTIONS_SCAN_MS;
+    scan: async (projects, bound) => {
       const deps = {
         projects: projects.map(project => ({
           path: project.path,
           ...(project.git === undefined ? {} : { commonDirectory: project.git.commonDirectory }),
         })),
-        expired: () => kernel.clock.nowMs() >= deadline,
+        expired: bound.expired,
+        within: bound.within,
       };
       return walk === undefined ? await scanSuggestions({ ...deps, browser: browser! }) : await walk(deps);
     },
+    bound: (signal, work) =>
+      suggestBound(kernel.clock, signal, work === 'scan' ? SUGGESTIONS_SCAN_MS : SUGGESTIONS_CLEANUP_MS),
+    // The remembered and put-off folders are judged by the folder explorer's privacy policy on their REAL paths. A test that
+    // replaces the walk has no machine, so it has nothing to judge against.
+    visible: async (paths, outsideHome) =>
+      browser === undefined ? new Set(paths) : await visiblePaths(browser, paths, outsideHome),
     isDirectory: path => folders.isDirectory(path),
     home: () => folders.home(),
     now: () => kernel.clock.now(),
@@ -54,9 +64,9 @@ export function suggestionsFeature(
     id: SUGGESTIONS_SCAN_JOB,
     schedule: { onceAfterStart: true },
     lane: 'worker',
-    run: async () => {
+    run: async signal => {
       try {
-        await suggestions.runScan();
+        await suggestions.runScan(signal);
       } catch (error) {
         // A failed scan keeps the last good answer; the sentence is ours (a path or an error text is not logged).
         kernel.log.warn('the project suggestion scan failed', {

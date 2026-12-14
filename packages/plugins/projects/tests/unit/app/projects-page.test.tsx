@@ -495,7 +495,8 @@ describe('ProjectsPage', () => {
       c => c.querySelector('[data-project-suggestions-state="unread"]') === null,
       'the settled discoveries',
     );
-    expect(mounted.container.querySelector('[data-project-suggestions]')).toBeNull();
+    // Read and empty is said as empty, with the way to look again (never drawn as nothing at all).
+    expect(mounted.container.querySelector('[data-project-suggestions-state="empty"]')).not.toBeNull();
     await mounted.unmount();
   });
 
