@@ -86,6 +86,7 @@ describe('the live connection block', () => {
             await tab.screenshot({ path: join(shotsDir, `before-card-${viewport.name}-${theme}.png`) });
           await tab.locator('[data-link-indicator-button]').click();
           await tab.locator('[data-link-indicator-panel]').waitFor({ state: 'visible' });
+          await tab.locator('[data-link-indicator-info]').click();
           expect(await tab.locator('[data-link-indicator-panel] [data-connection-stats]').count()).toBe(0);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `before-panel-${viewport.name}-${theme}.png`) });
@@ -111,6 +112,7 @@ describe('the live connection block', () => {
           await tab.locator('[data-link-indicator-button]').click();
           const panel = tab.locator('[data-link-indicator-panel]');
           await panel.waitFor({ state: 'visible' });
+          await panel.locator('[data-link-indicator-info]').click();
           await panel.locator('[data-connection-stats]').waitFor({ state: 'visible' });
           const box = await panel.boundingBox();
           expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);

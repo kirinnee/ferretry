@@ -261,7 +261,8 @@ export function buildConnectionsApp(
         listeners.add(listener);
         stop ??= watchCarriers({
           client: ctx.client,
-          onAnswer: carriers => {
+          onAnswer: (carriers, relayLegs) => {
+            if (daemonId !== undefined) stats?.heardRelayLegs(daemonId, relayLegs);
             latest = carriers;
             heard = true;
             for (const each of [...listeners]) each();
@@ -416,7 +417,7 @@ export function buildConnectionsApp(
 export function carrierWriteBackView(
   writeBack: () => CarrierWriteBack | undefined,
   /** What this half asks the machine through: its clients, and the tunnel switch that tells "reconnecting" from "gone". */
-  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch'> | undefined = () => undefined,
+  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
 ): (props: BackgroundViewProps) => null {
   return function CarrierWriteBackWatcher({ daemon, client }) {
     useEffect(() => {
@@ -429,7 +430,8 @@ export function carrierWriteBackView(
         client,
         daemon,
         writeBack: writer,
-        onAnswer: carriers => {
+        onAnswer: (carriers, relayLegs) => {
+          held?.stats.heardRelayLegs(daemon, relayLegs);
           // A set that names no tunnel cannot tell "reconnecting" from "gone"; the machine's own word can (R635).
           if (writer?.holdsTunnel(daemon) === true && !carriers.some(carrier => carrier.kind === 'tunnel'))
             void held?.tunnelSwitch.refresh({ daemonId: daemon });
