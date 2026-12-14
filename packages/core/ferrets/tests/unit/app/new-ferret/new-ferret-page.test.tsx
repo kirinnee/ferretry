@@ -235,12 +235,30 @@ describe('NewFerretPage', () => {
     expect(post(ticked)?.body).toMatchObject({ remoteControl: true });
   });
 
+  it('sends a typed task name as the title, and none when it was left empty (the first message names the ferret)', async () => {
+    const named = page();
+    fill(named.view);
+    change(named.view, 'fy-new-ferret-title', 'Port the page');
+    await runAsync(async () => button(named.view, 'Create ferret').props.onClick());
+    expect(post(named)?.body).toMatchObject({ title: 'Port the page' });
+    expect(post(named)?.body).not.toHaveProperty('label');
+
+    const unnamed = page();
+    fill(unnamed.view);
+    await runAsync(async () => button(unnamed.view, 'Create ferret').props.onClick());
+    expect(post(unnamed)?.body).not.toHaveProperty('title');
+    expect(post(unnamed)?.body).not.toHaveProperty('label');
+  });
+
   it('speaks the product, not the tool it replaced, and says what each mode means', () => {
     const { view } = page();
     const text = JSON.stringify(view.toJSON());
 
     expect(text).not.toMatch(/kteam|teammate|TUI|session/iu);
-    expect(input(view, 'fy-new-ferret-label').props.placeholder).toBe('e.g. website-redesign');
+    expect(input(view, 'fy-new-ferret-title').props.placeholder).toBe('Named from your first message');
+    expect(text).toContain('Task name');
+    expect(text).not.toContain('groups related ferrets');
+    expect(() => input(view, 'fy-new-ferret-label')).toThrow();
     expect(text).toContain('what you want the agent to do');
     expect(view.root.findByProps({ 'data-new-ferret-mode-meaning': '' }).findAllByType('dt')).toHaveLength(2);
     expect(text).toContain('the agent works through your request on its own');

@@ -60,7 +60,7 @@ describe('buildStartBody', () => {
           runtime: ' claude-a ',
           folder: ' /work/a ',
           model: ' opus ',
-          label: ' site ',
+          title: ' Site redesign ',
           prompt: ' Go ',
           fast: true,
           remoteControl: true,
@@ -73,14 +73,17 @@ describe('buildStartBody', () => {
       mode: 'auto',
       fast: true,
       remoteControl: true,
-      label: 'site',
+      title: 'Site redesign',
       prompt: 'Go',
     });
   });
 
   it('sends fast and Remote Control only when they were asked for', () => {
-    const body = buildStartBody(draft({ model: '', label: '' }));
+    const body = buildStartBody(draft({ model: '', title: '  ' }));
     expect(body).toEqual({ runtime: 'claude-a', folder: '/work/a', mode: 'auto', prompt: 'Go' });
+    // An empty task name is sent as none, so the conversation names the ferret from its first message.
+    expect(body).not.toHaveProperty('title');
+    expect(body).not.toHaveProperty('label');
     expect(body).not.toHaveProperty('fast');
     expect(body).not.toHaveProperty('remoteControl');
   });

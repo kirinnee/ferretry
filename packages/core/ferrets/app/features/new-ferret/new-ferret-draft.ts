@@ -35,7 +35,8 @@ export interface NewFerretDraft {
   fast: boolean;
   /** Start with the Claude Code Remote Control surface published. Off unless the owner opts in. */
   remoteControl: boolean;
-  label: string;
+  /** The task name the person typed; empty leaves it to be named from the first message. */
+  title: string;
   prompt: string;
   /** A past conversation to resume (picked from the Continue list): the harness's own id, sent as `harnessConversation`. */
   harnessConversation?: string;
@@ -51,7 +52,7 @@ export const emptyNewFerretDraft: NewFerretDraft = {
   mode: 'auto',
   fast: false,
   remoteControl: false,
-  label: '',
+  title: '',
   prompt: '',
 };
 
@@ -81,7 +82,7 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
   const exact = draft.folderExact !== undefined && draft.folderExact === draft.folder && draft.folder.trim() !== '';
   const folder = exact ? draft.folder : optionalText(draft.folder);
   const model = optionalText(draft.model);
-  const label = optionalText(draft.label);
+  const title = optionalText(draft.title);
   const prompt = optionalText(draft.prompt);
   return StartBodySchema.parse({
     runtime: draft.runtime.trim(),
@@ -91,7 +92,7 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
     mode: draft.mode,
     ...(draft.fast ? { fast: true } : {}),
     ...(draft.remoteControl ? { remoteControl: true } : {}),
-    ...(label === undefined ? {} : { label }),
+    ...(title === undefined ? {} : { title }),
     ...(prompt === undefined ? {} : { prompt }),
     ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),
     ...(draft.conversationSource === undefined ? {} : { conversationSource: draft.conversationSource }),
