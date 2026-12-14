@@ -1,3 +1,9 @@
+import { TURN_MAX_MS } from '../../../contract/index.ts';
+import { SECOND } from './samples.ts';
+
+/** A turn, or a chain of held turns, this long is sent whatever its last word is. */
+export const TURN_MAX_SAMPLES = (TURN_MAX_MS / 1000) * SECOND;
+
 /**
  * WHEN A TURN HAS NOT ENDED YET: the words the person stopped on read as unfinished ("Our budget for dinner is"), so voice mode
  * holds them and keeps listening instead of sending half a sentence. Pure text rules, no audio and no I/O.
@@ -38,4 +44,44 @@ export function joinHeld(held: string, next: string): string {
   const keepCase = /^I(?:\s|')/u.test(next);
   const tail = open && !keepCase ? next.replace(/^\p{Lu}/u, letter => letter.toLowerCase()) : next;
   return `${held} ${tail}`;
+}
+
+/**
+ * The words waiting for the person to carry on (chat only). `speechEndMs` is on the STREAM clock, not the sample clock: samples
+ * are dropped and shifted by every scan, and the hold is a wall-clock wait that must not move with them. `heard` is the length of
+ * the speech in the chain so far (samples), so a chain never outgrows `TURN_MAX_MS`.
+ */
+export class HeldWords {
+  private held: { text: string; turn: number; speechEndMs: number; heard: number } | undefined;
+
+  get active(): boolean {
+    return this.held !== undefined;
+  }
+
+  /** The held words with what came next, as one message (just `text` when nothing is held). */
+  join(text: string): string {
+    return this.held === undefined ? text : joinHeld(this.held.text, text);
+  }
+
+  /** Whether these words (the held ones joined with a new take of `heard` more samples) are to be held again. */
+  holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
+    const total = (this.held?.heard ?? 0) + heard;
+    return !ending.muted && !ending.capped && total < TURN_MAX_SAMPLES && looksUnfinished(words);
+  }
+
+  hold(text: string, turn: number, speechEndMs: number, heard: number): void {
+    this.held = { text, turn, speechEndMs, heard: (this.held?.heard ?? 0) + heard };
+  }
+
+  /** Whether the held words have waited their `holdMs` since the speech ended, or the person muted: they go as they are. */
+  due(nowMs: number, holdMs: number, muted: boolean): boolean {
+    return this.held !== undefined && (muted || nowMs - this.held.speechEndMs >= holdMs);
+  }
+
+  /** The held words, and nothing is held any more. */
+  take(): { readonly text: string; readonly turn: number } | undefined {
+    const held = this.held;
+    this.held = undefined;
+    return held;
+  }
 }
