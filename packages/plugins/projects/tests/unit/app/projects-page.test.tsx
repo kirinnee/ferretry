@@ -29,6 +29,7 @@ const suggested = (over: Record<string, unknown> = {}) => ({
     { path: '/home/k/solo', name: 'solo', kind: 'repo', repoCount: 1, repoNames: ['solo'], ferretsRan: false },
   ],
   dismissed: [],
+  folded: [],
   scanning: false,
   scannedAt: '2026-12-14T09:00:00.000Z',
   ...over,
@@ -274,6 +275,49 @@ describe('ProjectsPage', () => {
     await settle();
     await settle();
     expect(mounted.container.querySelector('[data-project-suggestion]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a "Not now" the daemon took holds for a recent row even when the daemon leaves the path out of its answer (finding 3)', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT],
+      [FERRETS]: [ferret('f-1', '/home/k/removed'), ferret('f-2', '/home/k/kept')],
+      // The daemon remembers the dismissal but, the checkout being gone, does not say its path.
+      [SUGGESTIONS]: suggested({ suggestions: [] }),
+      [DISMISS]: () => suggested({ suggestions: [], dismissed: [] }),
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 2, 'the two recents');
+    const notNow = [...mounted.container.querySelectorAll('[data-project-suggestion="/home/k/removed"] button')].find(
+      button => button.textContent?.trim() === 'Not now',
+    );
+    await press(must(notNow, 'Not now'));
+    await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 1, 'the row to go');
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/removed"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/kept"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a refused "Not now" leaves the row where it was', async () => {
+    const client = scripted({
+      [LIST]: [PROJECT],
+      [FERRETS]: [ferret('f-1', '/home/k/stay')],
+      [SUGGESTIONS]: suggested({ suggestions: [] }),
+      [DISMISS]: () => refusal(500, 'the daemon is busy'),
+    });
+    const mounted = await mount(page(client));
+    await settled(mounted, c => c.querySelector('[data-project-suggestion="/home/k/stay"]') !== null, 'the row');
+    await press(
+      must(
+        [...mounted.container.querySelectorAll('[data-project-suggestion="/home/k/stay"] button')].find(
+          button => button.textContent?.trim() === 'Not now',
+        ),
+        'Not now',
+      ),
+    );
+    await settle();
+    await settle();
+    expect(mounted.container.querySelector('[data-project-suggestion="/home/k/stay"]')).not.toBeNull();
     await mounted.unmount();
   });
 

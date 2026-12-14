@@ -21,18 +21,22 @@ const isAtOrUnder = (path: string, root: string): boolean => path === root || pa
 /**
  * ONE list from two sources: what the daemon suggests (a scan of the home, and the folders ferrets were started in) and the
  * folders the ferret list shows ferrets in. A ferret folder inside a suggestion marks it ("ferrets ran here") instead of
- * being a second row; one the daemon did not reach stands as its own row. A folder put off ("Not now") is in neither, and
- * neither is anything INSIDE a folder put off (a ferret folder in a dismissed group never comes back as its own row).
+ * being a second row; one the daemon did not reach stands as its own row. A folder put off ("Not now") is in neither. Put off is
+ * EXACT: that folder, and the checkouts a put-off suggestion folded (the answer's `folded`), and what is inside those; a folder
+ * that only sits above others hides none of them. `dismissedHere` is every folder this page said "Not now" to and the daemon
+ * took, kept for the page's life, so a folder the daemon no longer lists (a removed checkout it cannot resolve) still stays gone.
  *
  * `null` when neither source was read, which is "not known", never "nothing to suggest".
  */
 export const suggestedRows = (
   answer: SuggestionsAnswer | null,
   recents: readonly RecentProjectOption[] | null,
+  dismissedHere: readonly string[] = [],
 ): readonly SuggestedRow[] | null => {
   if (answer === null && recents === null) return null;
-  const dismissed = (answer?.dismissed ?? []).map(normalizeProjectPath);
-  const putOff = (path: string): boolean => dismissed.some(folder => isAtOrUnder(path, folder));
+  const exact = new Set([...(answer?.dismissed ?? []), ...dismissedHere].map(normalizeProjectPath));
+  const folded = (answer?.folded ?? []).map(normalizeProjectPath);
+  const putOff = (path: string): boolean => exact.has(path) || folded.some(checkout => isAtOrUnder(path, checkout));
   const rows: SuggestedRow[] = (answer?.suggestions ?? []).map(suggestion => ({
     path: suggestion.path,
     name: suggestion.name,

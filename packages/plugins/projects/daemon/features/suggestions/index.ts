@@ -15,6 +15,9 @@ export const SUGGESTIONS_SCAN_JOB = 'projects-suggestions-scan';
 const SUGGESTIONS_SCAN_MS = 20_000;
 /** The time the clean-up after a scan (forgetting remembered folders that are gone) may take. */
 const SUGGESTIONS_CLEANUP_MS = 3_000;
+/** The time the privacy pass over remembered folders may take inside an answer to a person, and how long a call already begun is waited for past it. */
+const SUGGESTIONS_ANSWER_MS = 1_500;
+const SUGGESTIONS_ANSWER_GRACE_MS = 250;
 
 type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'state' | 'clock' | 'jobs' | 'log'>;
 
@@ -50,11 +53,13 @@ export function suggestionsFeature(
       return walk === undefined ? await scanSuggestions({ ...deps, browser: browser! }) : await walk(deps);
     },
     bound: (signal, work) =>
-      suggestBound(kernel.clock, signal, work === 'scan' ? SUGGESTIONS_SCAN_MS : SUGGESTIONS_CLEANUP_MS),
+      work === 'answer'
+        ? suggestBound(kernel.clock, signal, SUGGESTIONS_ANSWER_MS, SUGGESTIONS_ANSWER_GRACE_MS)
+        : suggestBound(kernel.clock, signal, work === 'scan' ? SUGGESTIONS_SCAN_MS : SUGGESTIONS_CLEANUP_MS),
     // The remembered and put-off folders are judged by the folder explorer's privacy policy on their REAL paths. A test that
     // replaces the walk has no machine, so it has nothing to judge against.
-    visible: async (paths, outsideHome) =>
-      browser === undefined ? new Set(paths) : await visiblePaths(browser, paths, outsideHome),
+    visible: async (paths, outsideHome, bound) =>
+      browser === undefined ? new Set(paths) : await visiblePaths(browser, paths, outsideHome, bound),
     isDirectory: path => folders.isDirectory(path),
     home: () => folders.home(),
     now: () => kernel.clock.now(),

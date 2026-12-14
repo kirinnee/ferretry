@@ -55,9 +55,15 @@ export interface SuggestScanDeps {
   readonly maxFolders?: number;
 }
 
+/** A suggestion as the scan makes it: without `ferretsRan` (the scan knows nothing about ferrets), with the checkouts it folded. */
+type ScannedSuggestion = Omit<ProjectSuggestion, 'ferretsRan'> & {
+  /** Every checkout folded into it (a repository's main folder and linked worktrees, or all of a group's): what "Not now" hides with it. */
+  readonly checkouts: readonly string[];
+};
+
 export interface SuggestScanResult {
-  /** Without `ferretsRan`: the scan knows nothing about ferrets (the service adds that). Sorted by path. */
-  readonly suggestions: readonly Omit<ProjectSuggestion, 'ferretsRan'>[];
+  /** Sorted by path. */
+  readonly suggestions: readonly ScannedSuggestion[];
   readonly stoppedBy?: SuggestionStopReason;
 }
 
@@ -91,10 +97,23 @@ const primaryOf = (unit: Unit): string => {
  */
 export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestScanResult> {
   const { browser } = deps;
-  const home = await browser.home();
   const spent = (): boolean => deps.expired?.() === true;
   const within = deps.within ?? (<T>(work: Promise<T>): Promise<T | undefined> => work);
-  const policy = await folderPolicy(browser, home, undefined, { remember: true, budget: { expired: spent } });
+  // Every step of the setup is inside the deadline too: a disk that never answers the home, the policy or the home's device
+  // ends the scan saying why, instead of holding the job.
+  const unfinished: SuggestScanResult = { suggestions: [], stoppedBy: 'time' };
+  if (spent()) return unfinished;
+  const setup = await within(
+    (async () => {
+      const there = await browser.home();
+      return {
+        there,
+        made: await folderPolicy(browser, there, undefined, { remember: true, budget: { expired: spent } }),
+      };
+    })(),
+  );
+  if (setup === undefined) return unfinished;
+  const { there: home, made: policy } = setup;
   // A project at the home or above holds nothing (see the registry): it hides no repository below it.
   const projects = deps.projects.filter(project => !isHomeOrAbove(project.path, home));
   const covered = (path: string): boolean => projects.some(project => isAtOrUnder(path, project.path));
@@ -149,10 +168,16 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
       const folder = held.folder;
       try {
         // The disk is asked again of the HELD folder, not taken from the parent's listing: it must be the home's disk.
-        const device = await folder.device('');
+        const asked = await within(folder.device(''));
+        if (asked === undefined && spent()) {
+          stoppedBy ??= 'time';
+          halted = true;
+          break;
+        }
+        const device = asked;
         if (depth === 0) {
           homeDevice = device;
-          if (homeDevice === undefined) return { suggestions: [] };
+          if (homeDevice === undefined) return spent() ? unfinished : { suggestions: [] };
         } else if (device === undefined || device !== homeDevice) continue;
         const read = await within(folder.entries(READ_LIMIT, { expired: spent }));
         if (read === undefined) {
@@ -217,25 +242,31 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
           units.set(common, unit);
         }
       } finally {
-        await folder.close();
+        // Closing is waited for only as long as the deadline allows; a close that never comes back is left to finish by itself.
+        await within(folder.close());
       }
     }
     queue = next;
   }
 
+  // Time that ran out anywhere on the way (a probe that stopped, a listing cut short, the very last batch) is said, even when
+  // nothing noticed it at the moment: an end-of-walk look is the one place that cannot miss a case.
+  if (spent()) stoppedBy ??= 'time';
+
   const all = [...units.values()].map(unit => ({ unit, path: primaryOf(unit) }));
   const named = (unit: Unit): string => basename(primaryOf(unit));
-  const asRepo = (item: { unit: Unit; path: string }): Omit<ProjectSuggestion, 'ferretsRan'> => ({
+  const asRepo = (item: { unit: Unit; path: string }): ScannedSuggestion => ({
     path: item.path,
     name: basename(item.path),
     kind: 'repo',
     repoCount: 1,
     repoNames: [named(item.unit)],
+    checkouts: [...item.unit.checkouts].sort(byText),
   });
 
   // A repository's parent folder is the candidate; the home (or above) and a folder holding a project never are.
   const byParent = new Map<string, typeof all>();
-  const chosen: Omit<ProjectSuggestion, 'ferretsRan'>[] = [];
+  const chosen: ScannedSuggestion[] = [];
   for (const item of all) {
     const parent = dirname(item.path);
     if (isHomeOrAbove(parent, home) || holdsProject(parent)) chosen.push(asRepo(item));
@@ -254,6 +285,7 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
       kind: 'folder',
       repoCount: items.length,
       repoNames: names.slice(0, MAX_SUGGESTION_REPO_NAMES),
+      checkouts: items.flatMap(item => item.unit.checkouts).sort(byText),
     });
   }
   chosen.sort((a, b) => byText(a.path, b.path));
