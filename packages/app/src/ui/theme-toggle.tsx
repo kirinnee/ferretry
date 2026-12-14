@@ -151,7 +151,7 @@ function ThemeSettings({
         role="radiogroup"
         data-neo-segmented=""
         aria-label="Colour mode"
-        className="relative mb-2 flex gap-1 rounded-control border border-border bg-surface-2 p-1"
+        className="relative mb-2 grid grid-cols-3 gap-1 rounded-control border border-border bg-surface-2 p-1"
       >
         {MODE_OPTIONS.map(({ id, label, Icon, hint }) => {
           const checked = mode === id;
@@ -160,7 +160,7 @@ function ThemeSettings({
               key={id}
               title={hint}
               className={cn(
-                'flex h-control-sm flex-1 cursor-pointer items-center justify-center gap-1 rounded-tab px-control-x text-meta font-medium transition-colors',
+                'flex h-control-sm min-w-0 cursor-pointer items-center justify-center gap-1 rounded-tab px-1 text-meta font-medium transition-colors',
                 'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
                 checked
                   ? 'border border-accent bg-accent-soft text-accent'
@@ -177,19 +177,19 @@ function ThemeSettings({
                 onChange={() => setMode(id)}
                 className="sr-only"
               />
-              <Icon size={12} aria-hidden="true" />
+              <Icon size={12} className="shrink-0" aria-hidden="true" />
               {label}
             </label>
           );
         })}
       </div>
-      <div role="radiogroup" aria-label="Style" className="relative mb-2 flex flex-wrap gap-1" data-theme-styles="">
+      <div role="radiogroup" aria-label="Style" className="relative mb-2 grid grid-cols-2 gap-1" data-theme-styles="">
         {styles.map(option => (
           <label
             key={option.id}
             title={option.blurb}
             className={cn(
-              'flex min-h-[32px] cursor-pointer items-center rounded-control border px-2 text-meta font-medium transition-colors',
+              'flex min-h-[32px] min-w-0 cursor-pointer items-center justify-center rounded-control border px-2 py-1 text-center text-meta font-medium leading-tight transition-colors',
               'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
               option.id === style
                 ? 'border-accent bg-accent-soft text-accent'
