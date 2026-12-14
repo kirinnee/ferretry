@@ -1,4 +1,4 @@
-import { GIT_PROVIDERS, type GitProvider } from '@ferretry/std';
+import { GIT_PROVIDERS, type GitProvider, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
 /**
@@ -62,6 +62,38 @@ export const ProjectRepoSchema = z.strictObject({
 });
 export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 
+/** The most repositories from elsewhere one project keeps. */
+export const MAX_EXTRA_REPOS = 50;
+
+/** The one sentence for a path that is not absolute: a relative one would resolve against the daemon's own folder. */
+export const ExtraRepoMustBeAbsoluteMessage = 'a repository from elsewhere is named by its absolute folder';
+
+const absoluteFolder = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(path => path.startsWith('/'), { message: ExtraRepoMustBeAbsoluteMessage });
+
+/**
+ * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
+ * sits OUTSIDE the project's folder and belongs to the project all the same. It is kept apart from `repos`, which a scan
+ * of the folder rewrites, so a rescan never drops it.
+ */
+export const ExtraRepoSchema = z.strictObject({
+  /** Absolute, resolved folder of the repository's top. */
+  path: absoluteFolder,
+  addedAt: InstantSchema,
+});
+export type ExtraRepo = z.infer<typeof ExtraRepoSchema>;
+
+/** `POST|DELETE /v1/projects/:id/repos/extra`: the repository's folder. */
+export const ExtraRepoRequestSchema = z.strictObject({ path: absoluteFolder });
+export type ExtraRepoRequest = z.infer<typeof ExtraRepoRequestSchema>;
+
+/** A repository from elsewhere as the repository list shows it: marked `extra`, its path absolute. */
+export const ExtraRepoEntrySchema = z.strictObject({ path: absoluteFolder, extra: z.literal(true) });
+export type ExtraRepoEntry = z.infer<typeof ExtraRepoEntrySchema>;
+
 /** `PUT /v1/projects/:id/accounts`: the whole list, in order (the first is the project's default). */
 export const SetProjectAccountsRequestSchema = z.strictObject({
   accounts: z.array(ProjectAccountIdSchema).max(MAX_PROJECT_ACCOUNTS),
@@ -70,7 +102,8 @@ export type SetProjectAccountsRequest = z.infer<typeof SetProjectAccountsRequest
 
 /** `GET /v1/projects/:id/repos`: what a scan of the project folder found now. */
 export const ProjectReposAnswerSchema = z.strictObject({
-  repos: z.array(ProjectRepoSchema).max(MAX_PROJECT_REPOS),
+  /** The repositories found inside the folder (relative paths), then the project's repositories from elsewhere (absolute, `extra: true`). */
+  repos: z.array(z.union([ProjectRepoSchema, ExtraRepoEntrySchema])).max(MAX_PROJECT_REPOS + MAX_EXTRA_REPOS),
   /** The scan stopped at a bound (too many repositories or folders): there may be more. */
   truncated: z.boolean(),
   /** Why, when `truncated`: the most useful reason when several apply (`folders`, then `repos`, then `refused`). */

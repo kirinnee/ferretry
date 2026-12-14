@@ -5,7 +5,7 @@
  */
 import { TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ProjectRef, ProjectReposAnswer } from '../../../../contract/index.ts';
+import type { ProjectRef, ProjectRepo, ProjectReposAnswer } from '../../../../contract/index.ts';
 import { reasonOf } from '../../../lib/client.ts';
 import { containedNote, repoRows, reposSummary, type ScanProgress, scanLine, truncationNote } from '../repos-model.ts';
 import { StepWait, type StepWaitProps } from '../step-wait.tsx';
@@ -69,7 +69,9 @@ export function ReposSection({ read, contains = [], onState, wait }: ReposSectio
         </button>
       </div>
     );
-  const { repos, truncatedBy } = state.answer;
+  const { truncatedBy } = state.answer;
+  // Repos from elsewhere are listed by their own section, with the controls to add and remove them.
+  const repos = state.answer.repos.filter((repo): repo is ProjectRepo => !('extra' in repo));
   const note = truncationNote(truncatedBy);
   return (
     <div className="grid min-w-0 gap-sm" data-repos="ready">
