@@ -230,3 +230,41 @@ describe('the machine voice going away is the only thing that moves the session 
     expect(said(r).sentence).not.toContain('stopped working');
   });
 });
+
+describe('nothing said during a reconnect is lost', () => {
+  test('an ordinary reply that finishes while the stream is lost is read by the machine once the next stream opens', async () => {
+    const r = rig();
+    await begin(r);
+    await r.close(1011);
+    await interact(() => r.reader.read('k', REPLY));
+    expect(r.reader.getState().status).toBe('reading');
+    await until(() => r.sockets() === 2, 'the second stream to be opened');
+    await r.open();
+    await r.frame({ reply: 'ready' });
+    await until(() => r.lineFrames().length === 1, 'the reading to reach the machine');
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
+    expect(r.deviceSaid).toEqual([]);
+    expect(r.reader.getState().status).toBe('reading');
+  });
+
+  test('a final tagged line said during the gap survives a first retry that closes before it opens', async () => {
+    const r = rig();
+    await begin(r);
+    await r.close(1011);
+    const told: string[] = [];
+    expect(
+      r.store
+        .live('ferret-1')
+        ?.say({ id: 'All done.', text: 'All done.', kind: 'first' }, outcome => told.push(outcome)),
+    ).toBe(true);
+    await until(() => r.sockets() === 2, 'the first retry');
+    // The retry closes before it ever opens.
+    await r.close(1011);
+    await until(() => r.sockets() === 3, 'the second retry');
+    await r.open();
+    await r.frame({ reply: 'ready' });
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'All done.' }]);
+    expect(told).toEqual([]);
+    expect(r.deviceSaid).toEqual([]);
+  });
+});

@@ -23,7 +23,8 @@
  *
  * ONE VOICE. A line is refused at the door (`say` is false) only when the machine's voice is ABSENT. While there is no stream (a
  * reopen after a lost link) the line waits, up to 32 lines (the oldest told `dropped` past it), and the panel hands it to the
- * next stream's lines (`takePending`, `adopt`). A line the machine refuses for any reason but its voice being gone (`queue_full`,
+ * next stream's lines (`takePending`, `adopt`); so does a line handed to a stream that went away before playing it (a retry that
+ * never opened), and the line the ears were in goes on from the word after the last one heard, never from its start again. A line the machine refuses for any reason but its voice being gone (`queue_full`,
  * `reply_voice_failed`) ends `dropped`: it is skipped and never read by another voice. Late sound never ends a line: after 1.5 s with
  * no sound `onWaiting` tells the panel it is catching up.
  *
@@ -100,7 +101,10 @@ export interface LiveLines extends LiveSink {
   onSpeech(event: SpeechLineEvent): void;
   /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being said. */
   onWords(words: LineWordsEvent): void;
-  /** The stream is going away: the lines still waiting for one are taken out (not told anything) to be adopted by the next stream's lines. */
+  /**
+   * The stream is going away: the lines none of which was heard (waiting for a stream, or handed to one that never played them) and
+   * the rest of the line the ears were in are taken out (not told anything) to be adopted by the next stream's lines.
+   */
   takePending(): readonly PendingLine[];
   /** The lines a stream before this one was still holding, said in order as if they had just arrived. */
   adopt(pending: readonly PendingLine[]): void;
@@ -157,8 +161,9 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
   const catchingUp = new Set<Entry>();
   let stopWatch: (() => void) | null = null;
   let active = false;
-  /** The line whose words are marked now, and the last word told for it. */
-  let marked: { readonly entry: Entry; readonly line: number; word: number } | null = null;
+  /** The line whose words are marked now, the last word told for it, and where that word ends in the whole line. */
+  let marked: { readonly entry: Entry; readonly line: number; readonly word: number; readonly charEnd: number } | null =
+    null;
 
   /** Nothing is marked any more: the page is told once. */
   const unmark = (): void => {
@@ -173,8 +178,9 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     const sounding = at === undefined || entry === undefined ? undefined : entry.timed.at(at.id, at.samples);
     if (at === undefined || entry === undefined || sounding === undefined) return;
     if (marked !== null && marked.entry === entry && marked.line === at.id && marked.word === sounding.word) return;
-    marked = { entry, line: at.id, word: sounding.word };
-    deps.onMark?.({ text: entry.text, charEnd: (entry.starts.get(at.id) ?? 0) + sounding.charEnd });
+    const charEnd = (entry.starts.get(at.id) ?? 0) + sounding.charEnd;
+    marked = { entry, line: at.id, word: sounding.word, charEnd };
+    deps.onMark?.({ text: entry.text, charEnd });
   };
 
   /** The line is no longer waiting for its first sound. */
@@ -321,9 +327,30 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       entries.find(each => each.ids.includes(words.id))?.timed.add(words);
     },
     takePending() {
-      const waiting = entries.filter(each => !each.sent);
-      entries = entries.filter(each => each.sent);
-      return waiting.map(each => ({ line: { id: each.id, text: each.text, kind: each.kind }, ended: each.ended }));
+      // The stream is going away and its sound with it: a line none of which was heard (waiting for a stream, or handed to one
+      // that never played it) waits for the next stream whole, and the line the ears were in goes on from the word after the
+      // last one heard (a line heard to its end, or one before it, is played). A line begun whose place is not known is left.
+      const at = marked;
+      const carried: PendingLine[] = [];
+      const heard: Entry[] = [];
+      const atIndex = at === null ? -1 : entries.indexOf(at.entry);
+      entries.forEach((each, index) => {
+        const line = { id: each.id, kind: each.kind };
+        if (!each.started) carried.push({ line: { ...line, text: each.text }, ended: each.ended });
+        else if (index < atIndex) heard.push(each);
+        else if (index === atIndex && at !== null) {
+          const rest = each.text.slice(at.charEnd).trim();
+          if (rest === '') heard.push(each);
+          else carried.push({ line: { ...line, text: rest }, ended: each.ended });
+        }
+      });
+      const gone = new Set([...carried.map(each => each.line.id), ...heard.map(each => each.id)]);
+      const leaving = entries.filter(each => gone.has(each.id));
+      entries = entries.filter(each => !gone.has(each.id));
+      unmark();
+      for (const each of leaving) unwait(each);
+      for (const each of heard) each.ended('played');
+      return carried;
     },
     adopt(pending) {
       for (const each of pending) if (!this.say(each.line, each.ended)) each.ended('dropped');

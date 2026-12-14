@@ -29,22 +29,35 @@ export function useSessionVoice(machine: string) {
   const waiting = useMemo(() => createWaitingMeter(setCatchingUp), []);
   const carry = useMemo(() => {
     let held: readonly PendingLine[] = [];
+    /** The panel has left for good: a line kept after that (its stream closes last) is told it was not played at once. */
+    let left = false;
+    const tellUnplayed = (): void => {
+      for (const each of held) each.ended('unplayed');
+      held = [];
+    };
     return {
       keep: (lines: LiveLines | undefined) => {
-        held = lines?.takePending() ?? [];
+        held = [...held, ...(lines?.takePending() ?? [])];
+        if (left) tellUnplayed();
       },
       give: (lines: LiveLines | undefined) => {
         lines?.adopt(held);
         held = [];
       },
+      open: () => {
+        left = false;
+      },
       // The panel leaving for good (not a reopen): what still waited for a stream is told it was not played.
       drop: () => {
-        for (const each of held) each.ended('unplayed');
-        held = [];
+        left = true;
+        tellUnplayed();
       },
     };
   }, []);
-  useEffect(() => carry.drop, [carry]);
+  useEffect(() => {
+    carry.open();
+    return carry.drop;
+  }, [carry]);
   return {
     voice,
     waiting,

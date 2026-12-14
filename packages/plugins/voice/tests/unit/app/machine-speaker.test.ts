@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { fitSpeakText, type ReplyState, type SampleCut } from '../../../contract/index.ts';
+import { fitSpeakText, type ReplyState, type SampleCut, SPEAK_QUEUE_MAX } from '../../../contract/index.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
-import { createMachineSpeaker } from '../../../app/lib/voice-mode/machine-speaker.ts';
+import { createMachineSpeaker, READING_WINDOW } from '../../../app/lib/voice-mode/machine-speaker.ts';
 
 function rig(
   options: { state?: ReplyState | undefined; stream?: boolean; remaining?: number; position?: SampleCut } = {},
@@ -19,25 +19,25 @@ function rig(
   const active: boolean[] = [];
   const waits: boolean[] = [];
   const dropped: (readonly number[])[] = [];
+  /** One stream; a reconnect is a new one, whose ids start again at 0. */
+  const open = () => ({
+    speak: (text: string) => {
+      sent.push(text);
+      // The stream cuts a line over one frame into several pieces, each with its own id.
+      return fitSpeakText(text).map(piece => ({ id: ids++, text: piece }));
+    },
+    hush: () => {
+      hushes += 1;
+    },
+    interrupt: () => {
+      hushes += 1;
+      interrupts += 1;
+    },
+    drop: (taken: readonly number[]) => void dropped.push(taken),
+  });
+  let stream: ReturnType<typeof open> | undefined = options.stream === false ? undefined : open();
   const speaker = createMachineSpeaker({
-    stream: () =>
-      options.stream === false
-        ? undefined
-        : {
-            speak: text => {
-              sent.push(text);
-              // The stream cuts a line over one frame into several pieces, each with its own id.
-              return fitSpeakText(text).map(piece => ({ id: ids++, text: piece }));
-            },
-            hush: () => {
-              hushes += 1;
-            },
-            interrupt: () => {
-              hushes += 1;
-              interrupts += 1;
-            },
-            drop: ids => void dropped.push(ids),
-          },
+    stream: () => stream,
     replyState: () => ('state' in options ? options.state : 'ready'),
     player: { remainingMs: () => remaining, position: () => where },
     onActive: on => void active.push(on),
@@ -85,6 +85,15 @@ function rig(
       remaining = ms;
     },
     start: (segments: string[]) => speaker.speak(request(segments), event => void events.push(event)),
+    /** The stream is lost (a reconnect is under way). */
+    lose: () => {
+      stream = undefined;
+    },
+    /** The session's next stream is open: its ids start again at 0. */
+    reopen: () => {
+      ids = 0;
+      stream = open();
+    },
   };
 }
 
@@ -200,11 +209,19 @@ describe('the machine speaker', () => {
     expect(r.hushes()).toBe(1);
   });
 
-  test('no stream right now (a reconnect) is "failed", never "unavailable"; a machine without the reply voice is "unavailable" and sends nothing', () => {
+  test('no stream right now (a reconnect) is not an end: the reading waits for the next stream; a machine without the reply voice is "unavailable" and sends nothing', () => {
     const none = rig({ stream: false });
     none.start(['Hello.']);
-    expect(none.events).toEqual([{ type: 'error', reason: 'failed' }]);
-    expect(none.active).toEqual([]);
+    expect(none.events).toEqual([]);
+    expect(none.sent).toEqual([]);
+    expect(none.active).toEqual([true]);
+    none.reopen();
+    none.tick();
+    expect(none.sent).toEqual(['Hello.']);
+    none.speaker.onSpeech({ id: 0, event: 'started' });
+    none.speaker.onSpeech({ id: 0, event: 'finished' });
+    none.tick();
+    expect(none.events).toEqual([{ type: 'segment', index: 0 }, { type: 'end' }]);
     const absent = rig({ state: 'absent' });
     absent.start(['Hello.']);
     expect(absent.sent).toEqual([]);
@@ -220,17 +237,51 @@ describe('the machine speaker', () => {
     expect(unknown.sent).toEqual(['Hello.']);
   });
 
-  test('a line refused for any reason but the voice being gone ends the reading "failed": skipped, never read by the device, the stream not hushed', () => {
-    for (const code of ['queue_full', 'reply_voice_failed']) {
-      const r = rig();
-      r.start(['One.', 'Two.']);
-      r.speaker.onSpeech({ id: 0, event: 'failed', code });
-      expect(r.events).toEqual([{ type: 'error', reason: 'failed' }]);
-      // Nothing of the stream is hushed: only this reading's lines are taken back.
-      expect(r.hushes()).toBe(0);
-      expect(r.dropped).toEqual([[0, 1]]);
-      expect(r.active).toEqual([true, false]);
+  test('a line refused as queue_full is offered again a second later, in order, on the same voice: nothing ends, nothing is hushed', () => {
+    const r = rig();
+    r.start(['One.', 'Two.', 'Three.']);
+    r.speaker.onSpeech({ id: 1, event: 'failed', code: 'queue_full' });
+    // The refused line never reached the queue; the one after it may have, so it is taken back and the order holds.
+    expect(r.dropped).toEqual([[2]]);
+    expect(r.events).toEqual([]);
+    expect(r.hushes()).toBe(0);
+    for (let tick = 0; tick < 9; tick += 1) r.tick();
+    expect(r.sent).toEqual(['One.', 'Two.', 'Three.']);
+    r.tick();
+    expect(r.sent).toEqual(['One.', 'Two.', 'Three.', 'Two.', 'Three.']);
+    // Each sentence is heard once: the first line, then the two offered again (ids 3 and 4).
+    for (const id of [0, 3, 4]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
     }
+    r.tick();
+    expect(r.events).toEqual([
+      { type: 'segment', index: 0 },
+      { type: 'segment', index: 1 },
+      { type: 'segment', index: 2 },
+      { type: 'end' },
+    ]);
+    expect(r.hushes()).toBe(0);
+  });
+
+  test('a line the machine failed to make (reply_voice_failed) is skipped alone: the rest plays, nothing is hushed', () => {
+    const r = rig();
+    r.start(['One.', 'Two.']);
+    r.speaker.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_failed' });
+    expect(r.events).toEqual([]);
+    r.speaker.onSpeech({ id: 1, event: 'started' });
+    r.speaker.onSpeech({ id: 1, event: 'finished' });
+    r.tick();
+    expect(r.events).toEqual([{ type: 'segment', index: 1 }, { type: 'end' }]);
+    expect(r.hushes()).toBe(0);
+    expect(r.dropped).toEqual([]);
+    // Every line failed and nothing was heard: "failed" (never read by the device), and still no hush.
+    const all = rig();
+    all.start(['One.']);
+    all.speaker.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_failed' });
+    expect(all.events).toEqual([{ type: 'error', reason: 'failed' }]);
+    expect(all.hushes()).toBe(0);
+    expect(all.active).toEqual([true, false]);
   });
 
   test('a line failed as absent or slow, before any sound, is "unavailable": the device reads it', () => {
@@ -244,15 +295,14 @@ describe('the machine speaker', () => {
     }
   });
 
-  test('a failure after sound is "failed" (never read twice), and the lines not yet begun are taken back', () => {
+  test('a voice that goes after sound is "failed" (never read twice by the device), and the machine is hushed', () => {
     const late = rig();
     late.start(['One.', 'Two.', 'Three.']);
     late.speaker.onSpeech({ id: 0, event: 'started' });
     late.speaker.onSpeech({ id: 0, event: 'finished' });
-    late.speaker.onSpeech({ id: 1, event: 'failed', code: 'queue_full' });
+    late.speaker.onSpeech({ id: 1, event: 'failed', code: 'reply_voice_absent' });
     expect(late.events.at(-1)).toEqual({ type: 'error', reason: 'failed' });
-    expect(late.hushes()).toBe(0);
-    expect(late.dropped).toEqual([[1, 2]]);
+    expect(late.hushes()).toBe(1);
   });
 
   test('V3: the person’s stop says where their ears were; a reading replaced, or failed, is only flushed', () => {
@@ -354,7 +404,7 @@ describe('the read-aloud controller with the machine voice attached', () => {
     expect(controller.getState().status).toBe('stopped');
   });
 
-  test('a refused first line (queue_full, reply_voice_failed) is failed: the device never reads it and the machine stays the voice', () => {
+  test('a refused first line is never read by the device: queue_full is offered again, reply_voice_failed is skipped', () => {
     for (const code of ['queue_full', 'reply_voice_failed']) {
       const port = device();
       const controller = createReadAloud({ speaker: port });
@@ -363,25 +413,24 @@ describe('the read-aloud controller with the machine voice attached', () => {
       controller.read('k', reply);
       r.speaker.onSpeech({ id: 0, event: 'failed', code });
       expect(port.said).toEqual([]);
-      expect(controller.getState().status).toBe('failed');
+      expect(controller.getState().status).toBe(code === 'queue_full' ? 'reading' : 'failed');
     }
   });
 
-  test('a 24-segment reading whose lines 17 to 24 come back queue_full before any sound is never spoken by the device', () => {
-    const port = device();
-    const controller = createReadAloud({ speaker: port });
+  test('a long reading is handed to the machine a window at a time, never all at once', () => {
+    const controller = createReadAloud({ speaker: device() });
     const r = rig();
     controller.attach(r.speaker);
     const long = Array.from({ length: 24 }, (_, index) => `<voice>Sentence number ${index}.</voice>`).join('\n\n');
     controller.read('k', long);
-    expect(r.sent.length).toBe(24);
-    // The machine's queue held 16: the refusals for lines 16 to 23 reach the phone before line 0's first sound.
-    for (let id = 16; id < 24; id += 1) r.speaker.onSpeech({ id, event: 'failed', code: 'queue_full' });
-    expect(port.said).toEqual([]);
-    expect(controller.getState().status).toBe('failed');
+    expect(r.sent.length).toBe(READING_WINDOW);
+    // A line made makes room for the next.
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    expect(r.sent.length).toBe(READING_WINDOW + 1);
   });
 
-  test('failing after it was heard is "failed", and the device does not read it again', () => {
+  test('a line failing after it was heard is skipped, and the device does not read it again', () => {
     const port = device();
     const controller = createReadAloud({ speaker: port });
     const r = rig();
@@ -390,7 +439,7 @@ describe('the read-aloud controller with the machine voice attached', () => {
     r.speaker.onSpeech({ id: 0, event: 'started' });
     r.speaker.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_failed' });
     expect(port.said).toEqual([]);
-    expect(controller.getState().status).toBe('failed');
+    expect(controller.getState().status).toBe('finished');
   });
 
   test('stop (the person’s, or barge-in) hushes the machine', () => {
@@ -485,7 +534,7 @@ describe('the machine speaker when no sound ever starts', () => {
     const refused = rig();
     refused.start(['Three.']);
     refused.timeUp();
-    refused.speaker.onSpeech({ id: 0, event: 'failed', code: 'queue_full' });
+    refused.speaker.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_failed' });
     expect(refused.waits).toEqual([true, false]);
   });
 
@@ -504,17 +553,184 @@ describe('the machine speaker when no sound ever starts', () => {
 });
 
 describe('the machine speaker when the stream has ended', () => {
-  test('a stream that takes no line (it is over) is "unavailable", so the device reads it', () => {
+  test('a stream that takes no line (it is over, not yet replaced) is not an end: the reading goes to the next stream', () => {
     const events: SpeakerEvent[] = [];
     const active: boolean[] = [];
+    let tick: (() => void) | undefined;
+    const quiet = { hush: () => undefined, interrupt: () => undefined, drop: () => undefined };
+    const over = { ...quiet, speak: () => [] };
+    const next = { ...quiet, speak: (text: string) => [{ id: 0, text }] };
+    let stream: typeof over | typeof next = over;
     const speaker = createMachineSpeaker({
-      stream: () => ({ speak: () => [], hush: () => undefined, interrupt: () => undefined, drop: () => undefined }),
+      stream: () => stream,
       replyState: () => 'ready',
       player: { remainingMs: () => 0 },
       onActive: on => void active.push(on),
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => () => undefined,
     });
     speaker.speak({ segments: ['Hello.'], rate: 1, voice: null, language: 'en-US' }, event => void events.push(event));
-    expect(events).toEqual([{ type: 'error', reason: 'unavailable' }]);
-    expect(active).toEqual([]);
+    expect(events).toEqual([]);
+    expect(active).toEqual([true]);
+    stream = next;
+    tick?.();
+    speaker.onSpeech({ id: 0, event: 'started' });
+    speaker.onSpeech({ id: 0, event: 'finished' });
+    tick?.();
+    expect(events).toEqual([{ type: 'segment', index: 0 }, { type: 'end' }]);
   });
+
+  test('a reading across a reconnect: what was heard is not said again, the line the ears were in goes on from the next word', () => {
+    const r = rig({ remaining: 500 });
+    r.start(['Fix the build now.', 'Then run it.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onWords({ id: 0, offset: 0, text: 'Fix the build now.', wordsMs: [0, 200, 400, 600] });
+    // The ears are on "build" when the stream is lost.
+    r.playAt(0, 450);
+    r.tick();
+    r.lose();
+    r.tick();
+    expect(r.events).toEqual([{ type: 'segment', index: 0 }]);
+    r.reopen();
+    r.tick();
+    expect(r.sent.slice(2)).toEqual(['now.', 'Then run it.']);
+    // The next stream's ids start at 0 again.
+    r.setRemaining(0);
+    for (const id of [0, 1]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+    }
+    r.tick();
+    expect(r.events).toEqual([{ type: 'segment', index: 0 }, { type: 'segment', index: 1 }, { type: 'end' }]);
+    expect(r.hushes()).toBe(0);
+  });
+
+  test('a reading handed to a retry that closed before it opened is said by the stream after it, once', () => {
+    const r = rig();
+    r.start(['One.', 'Two.']);
+    r.lose();
+    r.tick();
+    // The first retry takes the lines and closes before it opens: none of them is heard.
+    r.reopen();
+    r.tick();
+    r.lose();
+    r.tick();
+    r.reopen();
+    r.tick();
+    expect(r.sent).toEqual(['One.', 'Two.', 'One.', 'Two.', 'One.', 'Two.']);
+    for (const id of [0, 1]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+    }
+    r.tick();
+    expect(r.events).toEqual([{ type: 'segment', index: 0 }, { type: 'segment', index: 1 }, { type: 'end' }]);
+  });
+
+  test('a reading waiting for a stream when the voice goes is read by the device', () => {
+    let state: ReplyState = 'ready';
+    const port = device();
+    const controller = createReadAloud({ speaker: port });
+    let tick: (() => void) | undefined;
+    const speaker = createMachineSpeaker({
+      stream: () => undefined,
+      replyState: () => state,
+      player: { remainingMs: () => 0 },
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => () => undefined,
+    });
+    controller.attach(speaker);
+    controller.read('k', '<voice>Let me check.</voice>');
+    tick?.();
+    expect(port.said).toEqual([]);
+    state = 'absent';
+    tick?.();
+    expect(port.said[0]?.segments).toEqual(['Let me check.']);
+  });
+});
+
+describe('a long reading on a busy machine', () => {
+  /**
+   * The machine's queue as the daemon keeps it: up to SPEAK_QUEUE_MAX lines wait, one more is refused `queue_full` (the refusal
+   * reaches the phone after the lines before it), and each step the first waiting line is made and played.
+   */
+  function busyMachine(liveAhead: number) {
+    const waiting: number[] = [];
+    const texts = new Map<number, string>();
+    const refusals: number[] = [];
+    const played: string[] = [];
+    let ids = 0;
+    let tick: (() => void) | undefined;
+    const stream = {
+      speak: (text: string) =>
+        fitSpeakText(text).map(piece => {
+          const id = ids++;
+          texts.set(id, piece);
+          if (waiting.length >= SPEAK_QUEUE_MAX) refusals.push(id);
+          else waiting.push(id);
+          return { id, text: piece };
+        }),
+      drop: (taken: readonly number[]) => {
+        for (const id of taken) if (waiting.includes(id)) waiting.splice(waiting.indexOf(id), 1);
+      },
+      hush: () => undefined,
+      interrupt: () => undefined,
+    };
+    for (let line = 0; line < liveAhead; line += 1) stream.speak(`Live line ${line}.`);
+    const speaker = createMachineSpeaker({
+      stream: () => stream,
+      replyState: () => 'ready',
+      player: { remainingMs: () => 0 },
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => () => undefined,
+    });
+    /** One step of the machine: refusals arrive, the first waiting line is made and played, and a tick passes. */
+    const step = (): void => {
+      for (const id of refusals.splice(0)) speaker.onSpeech({ id, event: 'failed', code: 'queue_full' });
+      const id = waiting.shift();
+      if (id !== undefined) {
+        played.push(texts.get(id) ?? '');
+        speaker.onSpeech({ id, event: 'started' });
+        speaker.onSpeech({ id, event: 'finished' });
+      }
+      tick?.();
+    };
+    return { speaker, step, played };
+  }
+
+  /** 70 short sentences, about 840 characters: within one minute's reading. */
+  const sentences = Array.from({ length: 70 }, (_, index) => `Item ${index} ok.`);
+  const markdown = sentences.map(sentence => `<voice>${sentence}</voice>`).join('\n\n');
+
+  for (const [name, liveAhead] of [
+    ['on an idle machine', 0],
+    ['queued behind live speech', 60],
+  ] as const) {
+    test(`70 sentences ${name}: every sentence is heard once, in order, on the machine, and the reading finishes`, () => {
+      const port = device();
+      const controller = createReadAloud({ speaker: port });
+      const machine = busyMachine(liveAhead);
+      controller.attach(machine.speaker);
+      controller.read('k', markdown);
+      expect(controller.getState().segments).toEqual(sentences);
+      for (let step = 0; step < 2_000 && controller.getState().status === 'reading'; step += 1) machine.step();
+      expect(machine.played.filter(text => text.startsWith('Item'))).toEqual(sentences);
+      expect(port.said).toEqual([]);
+      expect(controller.getState().status).toBe('finished');
+    });
+  }
 });

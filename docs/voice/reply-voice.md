@@ -54,8 +54,11 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   session's voice once, from the stream's first reply state: the machine's when it says `ready` or `loading`, the phone's when it says `absent`, when the person chose the phone's voice, or when
   the device cannot decode the machine's sound. It moves from the machine's to the phone's **only when the machine's voice is gone**: the stream's reply state becomes `absent`
   (the load failed, or missed the 20 s deadline), a line fails `reply_voice_absent` / `reply_voice_slow`, or the player's decoder fails. It says so once and never moves back, even on a reopened stream.
-  **Late sound never switches voice** (the status sentence adds "Catching up…" after 1.5 s without a first sound), and a line refused for any other reason
-  (`reply_voice_failed`, `queue_full`) is skipped, never read by the phone. The browser's `createReplySpeaker` (outside voice mode) still reads a failed line with the device's
+  **Late sound never switches voice** (the status sentence adds "Catching up…" after 1.5 s without a first sound). A reading is handed to the machine
+  16 lines at a time (`READING_WINDOW`), so it never fills the queue by itself; a line refused `queue_full` goes back with the later lines of its reading and
+  is offered again a second later, in order, on the same voice; a line that fails `reply_voice_failed` is skipped alone and the rest plays. Neither is read by the phone.
+  **A reconnect loses nothing**: the session keeps one reading voice across its streams, so a reading or a live line said while no stream is open (or handed to a
+  retry that closed before it opened) is said by the next stream, and the line the ears were in goes on from the word after the last one heard. The browser's `createReplySpeaker` (outside voice mode) still reads a failed line with the device's
   voice **only if no sound of it had begun**. `absent` is also what a stream is told when the voice is not installed or did not start.
 - **Playing it.** `createReplyPlayer` schedules each 200 ms piece to start where the last one ends (a gapless queue on one
   WebAudio context created inside the tap that starts voice mode, because iOS lets sound start only from a gesture), and a

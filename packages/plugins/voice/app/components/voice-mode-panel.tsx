@@ -61,6 +61,7 @@ import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/ind
 import type { LinkClass } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
@@ -94,12 +95,10 @@ import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
-import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
-import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   RECONNECT_ATTEMPTS,
   reconnectDelayMs,
@@ -389,6 +388,23 @@ function VoiceModeSession({
   voicePicks.current = voiceSettings;
   /** This device's own voice, which says the live lines when the reply voice is the phone's (V1). */
   const [device] = useState(deviceSpeaker);
+  // ONE reading voice for the whole session, not one per stream: a reading waits through a reconnect and goes on in the next stream.
+  const {
+    stream: sharedStream,
+    wholeVoice,
+    machineReply,
+    speaker,
+  } = useSessionSpeaker({
+    handle,
+    player,
+    sessionVoice,
+    phoneVoice,
+    replyState,
+    waiting,
+    reader,
+    voices,
+    setMachineVoice,
+  });
 
   // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
   // The boundary only DECIDES: the stream is closed and reopened once the machine has looked at every unit sent by then and no
@@ -469,30 +485,11 @@ function VoiceModeSession({
       setEcho(result.verdict);
       console.info('[voice-mode] echo check', result.verdict, { units: result.units, loudUnits: result.loudUnits });
     });
-    // The reading and the live lines say through one stream view, so a stop both make together is one hush.
-    const stream = shareStream(() => handle.current ?? undefined);
-    // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
-    const wholeVoice = (): 'machine' | 'device' =>
-      sessionVoice.reading({ phone: phoneVoice.current, decoderFailed: player?.failed?.() === true });
-    const machineReply = (): ReplyState | undefined => (wholeVoice() === 'device' ? 'absent' : replyState.current);
-    const speaker =
-      player === undefined
-        ? undefined
-        : createMachineSpeaker({
-            stream,
-            replyState: machineReply,
-            player,
-            onWaiting: waiting.reading,
-            onActive: active => {
-              voices.current.reading = active;
-              if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
-            },
-          });
     const lines =
       player === undefined
         ? undefined
         : createLiveLines({
-            stream,
+            stream: sharedStream,
             replyState: machineReply,
             player,
             onMark: readingMark.set,
@@ -525,7 +522,6 @@ function VoiceModeSession({
         deviceLive.quiet();
       },
     });
-    if (speaker !== undefined) reader.attach(speaker);
     const backlog = backlogWatch();
     classNow.current = { inFlight: false, backlogged: false };
     // A new stream has been told nothing yet: the old one's counts must not stand in for it.
@@ -711,11 +707,11 @@ function VoiceModeSession({
       carry.keep(lines);
       // The panel leaves with a line still waiting or playing: nothing is polled any more, and the reader is told it was not played.
       lines?.dispose();
-      waiting.clear();
+      waiting.lines(false);
       deviceLive.dispose();
-      voices.current = { reading: false, lines: false };
-      if (speaker !== undefined) reader.attach(null);
-      setMachineVoice(false);
+      // The reading is the session's (it waits for the next stream): only the live lines of this stream are over.
+      voices.current.lines = false;
+      setMachineVoice(voices.current.reading);
       setDeviceLines(false);
       // A class switch reopens the SAME voice mode: it is not the person stopping, so the ferret is not told it is off.
       if (place.current.session === session && place.current.streamClass !== streamClass) opened.reopen();

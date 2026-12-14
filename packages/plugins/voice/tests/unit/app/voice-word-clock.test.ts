@@ -162,13 +162,15 @@ describe('the machine voice tells where it is', () => {
     const { createMachineSpeaker } = await import('../../../app/lib/voice-mode/machine-speaker.ts');
     const ticks = new Set<() => void>();
     let at = { id: 0, samples: 0 };
+    // One stream for the whole reading: a new object would be a new stream.
+    const stream = {
+      speak: (text: string) => [{ id: 0, text }],
+      hush: () => undefined,
+      interrupt: () => undefined,
+      drop: () => undefined,
+    };
     const speaker = createMachineSpeaker({
-      stream: () => ({
-        speak: text => [{ id: 0, text }],
-        hush: () => undefined,
-        interrupt: () => undefined,
-        drop: () => undefined,
-      }),
+      stream: () => stream,
       replyState: () => 'ready',
       player: { remainingMs: () => 1000, position: () => at },
       every: fn => {

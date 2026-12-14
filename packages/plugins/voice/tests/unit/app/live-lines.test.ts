@@ -435,3 +435,63 @@ describe('live lines: one voice across a reopened stream and late sound', () => 
     expect(f.waits).toEqual([true, false]);
   });
 });
+
+describe('live lines: a stream that goes away before a line is heard', () => {
+  test('a line handed to a stream that went away before it played (a retry that never opened) waits for the next stream, whole', () => {
+    const f = fake();
+    const t = track();
+    f.lines.say({ id: 'All done.', text: 'All done.', kind: 'first' }, t.ended('All done.'));
+    expect(f.spoken).toEqual([{ id: 0, text: 'All done.' }]);
+    // The stream closes before it opened: nothing of the line was heard, and nothing is told.
+    const waiting = f.lines.takePending();
+    f.lines.dispose();
+    expect(waiting.map(each => each.line.text)).toEqual(['All done.']);
+    expect(t.outcomes).toEqual({});
+    const next = fake();
+    next.lines.adopt(waiting);
+    expect(next.spoken).toEqual([{ id: 0, text: 'All done.' }]);
+    next.lines.onSpeech(heard(0, 'started'));
+    next.lines.onSpeech(heard(0, 'finished'));
+    next.tick();
+    expect(t.outcomes).toEqual({ 'All done.': 'played' });
+  });
+
+  test('the line the ears were in goes on from the word after the last one heard; a line heard before it is played', () => {
+    let at: { id: number; samples: number } | undefined;
+    let tick: (() => void) | undefined;
+    let nextId = 0;
+    const lines = createLiveLines({
+      stream: () => ({
+        speak: (text: string) => [{ id: nextId++, text }],
+        drop: noop,
+        interrupt: noop,
+        hush: noop,
+      }),
+      replyState: () => 'ready',
+      player: { remainingMs: () => 1_000, position: () => at },
+      onMark: noop,
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => noop,
+    });
+    const t = track();
+    lines.say({ id: 'A', text: 'Heard to the end.', kind: 'first' }, t.ended('A'));
+    lines.say({ id: 'B', text: 'Fix the build now.', kind: 'line' }, t.ended('B'));
+    lines.say({ id: 'C', text: 'Then run it.', kind: 'line' }, t.ended('C'));
+    lines.onSpeech(heard(0, 'started'));
+    lines.onSpeech(heard(0, 'finished'));
+    lines.onSpeech(heard(1, 'started'));
+    lines.onWords({ id: 1, offset: 0, text: 'Fix the build now.', wordsMs: [0, 200, 400, 600] });
+    // The ears are on "build" when the stream goes away.
+    at = { id: 1, samples: 450 * 16 };
+    tick?.();
+    const waiting = lines.takePending();
+    lines.dispose();
+    expect(waiting.map(each => each.line.text)).toEqual(['now.', 'Then run it.']);
+    expect(t.outcomes).toEqual({ A: 'played' });
+  });
+});
