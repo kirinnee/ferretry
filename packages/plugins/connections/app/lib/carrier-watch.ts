@@ -1,5 +1,5 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { CarriersChanged, CarriersViewSchema, type PublishedCarriers } from '../../contract/index.ts';
+import { CarriersChanged, CarriersViewSchema, type PublishedCarriers, type RelayLeg } from '../../contract/index.ts';
 import type { CarrierWriteBack } from './carrier-write-back.ts';
 
 /**
@@ -10,6 +10,9 @@ import type { CarrierWriteBack } from './carrier-write-back.ts';
  * answer back from `carrier.onConnected`. Each readable answer goes to `onAnswer`, and, when a write-back is given,
  * REPLACES the set this device stores for that daemon.
  *
+ * The answer also carries the machine's own relay legs (numbers only); they ride to `onAnswer` so a caller can keep them,
+ * and nothing here ever reads again to get them.
+ *
  * Stopping removes every listener it added and drops an answer still in flight, so a watch that is started and
  * stopped many times (a half rebuilt on every reconnect, a screen opened and closed) leaves nothing behind.
  */
@@ -18,7 +21,7 @@ export interface CarrierWatch {
   /** The paired daemon whose stored set the answer replaces; without it (or without `writeBack`) nothing is written. */
   readonly daemon?: string | undefined;
   readonly writeBack?: CarrierWriteBack | undefined;
-  readonly onAnswer?: ((carriers: PublishedCarriers) => void) | undefined;
+  readonly onAnswer?: ((carriers: PublishedCarriers, relayLegs: readonly RelayLeg[]) => void) | undefined;
 }
 
 export function watchCarriers({ client, daemon, writeBack, onAnswer }: CarrierWatch): () => void {
@@ -38,7 +41,7 @@ export function watchCarriers({ client, daemon, writeBack, onAnswer }: CarrierWa
         if (!parsed.success) return;
         answered = mine;
         adopt?.(parsed.data.carriers);
-        onAnswer?.(parsed.data.carriers);
+        onAnswer?.(parsed.data.carriers, parsed.data.relayLegs ?? []);
       })
       .catch(() => undefined);
   };

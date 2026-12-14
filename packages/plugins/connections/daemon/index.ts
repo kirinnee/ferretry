@@ -18,6 +18,7 @@ import {
   isLoopbackHost,
   type ConnectionAdvertisement,
   type ConnectionsConfig,
+  type RelayLeg,
   type TunnelStatusView,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
@@ -525,7 +526,15 @@ export function buildConnections(
     if (bindings === undefined) unavailable();
     return published.current();
   };
-  const carrierRoute = carrierRoutes({ current: () => published.current() })[0]!;
+  // Each relay's own leg, named by the address it is published under, so a device adds a figure only to a ping on that relay.
+  const relayLegs = (): readonly RelayLeg[] =>
+    sources.flatMap(source => {
+      const url = dialledRelayUrl(source);
+      const leg =
+        url === undefined || source.kind === 'direct-only' ? undefined : built.get(builtKey(source))?.relayLeg();
+      return url === undefined || leg === undefined ? [] : [{ url, ...leg }];
+    });
+  const carrierRoute = carrierRoutes({ current: () => published.current() }, relayLegs)[0]!;
   const reachability: DoctorCheck = {
     id: 'connections.reachability',
     title: 'How other devices reach this daemon',
