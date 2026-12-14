@@ -79,6 +79,13 @@
   margin-block-start: 0.2em;
 }
 
+/* A line that holds code is drawn as written (`voice-line.tsx`): the document takes the rest of the row and may scroll its code. */
+.fy-voice-line__written {
+  flex: 1 1 auto;
+  font-style: normal;
+  min-inline-size: 0;
+}
+
 .fy-voice-line[data-fy-voice-line='open'] .fy-voice-line__words::after {
   content: ' …';
 }

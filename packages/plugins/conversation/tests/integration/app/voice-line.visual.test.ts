@@ -187,15 +187,22 @@ describe('a whole answer inside one tag (and a tag left open)', () => {
     it(`is one speaker line, with no raw tag (${viewport.name})`, async () => {
       const { tab, close } = await open(viewport, 'light', 'whole');
       try {
+        // The line drawn as written is read in a worker: wait until its list is drawn.
+        await tab.waitForSelector('[data-fy-voice-line] li');
         const m = await tab.evaluate(() => ({
           lines: [...document.querySelectorAll('[data-fy-voice-line] .fy-voice-line__words')].map(w => w.textContent),
+          items: document.querySelectorAll('[data-fy-voice-line] li').length,
+          code: document.querySelector('[data-fy-voice-line] code')?.textContent ?? '',
           text: document.querySelector('.fy-chat-log__messages')?.textContent ?? '',
           overflow: document.documentElement.scrollWidth - window.innerWidth,
         }));
-        expect(m.lines).toEqual([
-          'Small folder with three files, all short text. The README is a one-line note titled Garden, saying the tomatoes need water on Tuesdays. The notes folder holds a shopping list: eggs. milk. And pets.csv is a tiny two-column table counting three ferrets. Nothing hidden or unusual.',
-          'The folder is fine and nothing needs fixing.',
-        ]);
+        // The whole answer holds inline code, so its one speaker line is drawn as written: list and code kept.
+        expect(m.lines).toHaveLength(2);
+        expect(m.lines[0]).toContain('Small folder with three files, all short text.');
+        expect(m.lines[0]).toContain('Nothing hidden or unusual.');
+        expect(m.items).toBe(2);
+        expect(m.code).toBe('pets.csv');
+        expect(m.lines[1]).toBe('The folder is fine and nothing needs fixing.');
         expect(m.text).not.toMatch(/<\/?voice>/u);
         expect(m.overflow).toBeLessThanOrEqual(0);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `whole-${viewport.name}.png`) });

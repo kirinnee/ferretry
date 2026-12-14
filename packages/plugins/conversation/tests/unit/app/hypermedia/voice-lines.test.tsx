@@ -76,13 +76,35 @@ describe('a spoken line in a reply', () => {
     const answer =
       '<voice>Small folder with three files.\n\nThe **README** is a one-line note.\n\n- eggs\n- milk\n\nSee `pets.csv` for the ferrets.\n\nNothing hidden.</voice>';
     const { container, unmount } = await draw(answer);
-    expect(lines(container)).toEqual([
-      {
-        words:
-          'Small folder with three files. The README is a one-line note. eggs. milk. See pets.csv for the ferrets. Nothing hidden.',
-        state: 'closed',
-      },
-    ]);
+    // It holds inline code, so the one speaker line is drawn as written: its list and its code are kept.
+    expect(lines(container).map(line => line.state)).toEqual(['closed']);
+    const line = container.querySelector('[data-fy-voice-line]');
+    expect(line?.querySelectorAll('li').length).toBe(2);
+    expect(line?.querySelector('code')?.textContent).toBe('pets.csv');
+    expect(line?.textContent).toContain('Nothing hidden.');
+    expect(container.textContent).not.toMatch(/<\/?voice>/u);
+    await unmount();
+  });
+
+  it('shows inline code in a wrapped answer exactly as written, arriving and finished', async () => {
+    for (const [text, arriving] of [
+      ['<voice>Set `FERRET__MODE=*` before starting the service.', true],
+      ['<voice>Set `FERRET__MODE=*` before starting the service.</voice>', true],
+      ['<voice>Set `FERRET__MODE=*` before starting the service.</voice>', false],
+    ] as const) {
+      const { container, unmount } = await draw(text, arriving);
+      const line = container.querySelector('[data-fy-voice-line]');
+      expect(line?.querySelector('code')?.textContent).toBe('FERRET__MODE=*');
+      expect(line?.textContent).toContain('before starting the service.');
+      expect(container.textContent).not.toContain('FERRETMODE');
+      expect(container.textContent).not.toMatch(/<\/?voice>/u);
+      await unmount();
+    }
+  });
+
+  it('keeps a code-only indented block as code', async () => {
+    const { container, unmount } = await draw('<voice>\n\n    npm test -- --watch\n\n</voice>');
+    expect(container.querySelector('pre')?.textContent).toContain('npm test -- --watch');
     expect(container.textContent).not.toMatch(/<\/?voice>/u);
     await unmount();
   });
@@ -119,9 +141,10 @@ describe('a spoken line in a reply', () => {
     const answer = `<voice>Run this command.\n\n${FENCE}sh\ngit status --short\n${FENCE}\n\nThen tell me.</voice>`;
     for (const arriving of [true, false]) {
       const { container, unmount } = await draw(answer, arriving);
-      expect(container.textContent).toContain('git status --short');
-      expect(container.querySelector('pre, code')).not.toBeNull();
-      expect(lines(container)).toEqual([{ words: 'Run this command. Then tell me.', state: 'closed' }]);
+      const line = container.querySelector('[data-fy-voice-line]');
+      expect(line?.querySelector('pre, code')?.textContent).toContain('git status --short');
+      expect(line?.textContent).toContain('Then tell me.');
+      expect(lines(container).map(each => each.state)).toEqual(['closed']);
       expect(container.textContent).not.toMatch(/<\/?voice>/u);
       await unmount();
     }

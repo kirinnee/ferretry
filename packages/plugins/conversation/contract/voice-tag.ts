@@ -45,8 +45,9 @@ export interface VoiceLinePiece {
   readonly contentStart: number;
   readonly open: boolean;
   /**
-   * The block as it was WRITTEN (markdown, code included, nested opening tags dropped), present only when the block holds a code
-   * block: the chat draws it as prose so the code is never lost, while `text` stays the plain words that are said.
+   * The block as it was WRITTEN (markdown, code included, nested opening tags dropped), present only when the block holds code (a
+   * code block or an inline code span): the chat draws the line from it so code is shown exactly as written, while `text` stays
+   * the plain words that are said.
    */
   readonly written?: string;
 }
@@ -274,14 +275,16 @@ export function splitVoice(source: string, options: SplitOptions = {}): readonly
     };
     // The words of [from, to): code blocks inside it are cut out (a spoken block never says code). Blocks are walked forward only.
     let block = 0;
+    let span = 0;
     const readBlock = (
       from: number,
       to: number,
       open: boolean,
     ): { readonly words: string; readonly written?: string } => {
       while (block < blocks.length && (blocks[block]?.end ?? 0) <= from) block += 1;
-      const first = blocks[block];
-      const hasCode = first !== undefined && first.start < to;
+      // Any code in the block, a code block or an inline span: the line is then drawn as written, so the code is shown exactly.
+      while (span < code.length && (code[span]?.end ?? 0) <= from) span += 1;
+      const hasCode = (code[span]?.start ?? to) < to;
       let kept = '';
       let position = from;
       for (let index = block; index < blocks.length && (blocks[index]?.start ?? to) < to; index += 1) {
@@ -307,7 +310,12 @@ export function splitVoice(source: string, options: SplitOptions = {}): readonly
         written += source.slice(copiedTo, found);
         copiedTo = found + VOICE_OPEN_TAG.length;
       }
-      return (written + source.slice(copiedTo)).trim();
+      // Blank lines around it go, and the space after the tag on its own line; an indented line below the tag keeps its
+      // indentation (an indented code block is code only because of it).
+      return (written + source.slice(copiedTo))
+        .replace(/^[ \t]+(?=\S)/u, '')
+        .replace(/^(?:[ \t]*\n)+/u, '')
+        .trimEnd();
     };
     // Where the message last has a blank line, and where its code last ends: whether the tail of a message is one paragraph of
     // prose is then a comparison, so a message of a hundred thousand open tags does not rescan its tail for each.

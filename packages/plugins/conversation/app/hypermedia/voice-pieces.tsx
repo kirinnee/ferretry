@@ -19,8 +19,8 @@ interface PieceProps {
  * comes first and what was spoken sits below it (owner decision 2026-12-12). The prose keeps its own order.
  *
  * A block with no closing tag is an open speaker line while the message arrives (drawn as it grows, never spoken); a finished message
- * draws it as the spoken line it was meant to be. A raw `<voice>` tag is never drawn. A block that holds a code block is ALSO drawn
- * as written (markdown, code included): the speaker line has only the words that are said, so code would otherwise be lost.
+ * draws it as the spoken line it was meant to be. A raw `<voice>` tag is never drawn. A block that holds code (a code block or an
+ * inline span) is drawn in its speaker line AS WRITTEN (markdown, code exactly as typed): its plain words are only what is said.
  */
 export function VoicePieces({
   text,
@@ -38,26 +38,27 @@ export function VoicePieces({
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.
   if (pieces === null) return <Document arriving={arriving} text={text} {...own} />;
   const lines = pieces.flatMap(piece => (piece.kind === 'voice' ? [piece] : []));
+  const last = pieces.at(-1);
   return (
     <>
-      {pieces.map((piece, index) => {
-        // A block that holds code is also drawn as it was written, in place, so its code is never lost; the speaker line says the words.
-        if (piece.kind === 'voice') {
-          return piece.written === undefined ? null : (
-            <Document
-              arriving={arriving && index === pieces.length - 1}
-              key={piece.start}
-              text={piece.written}
-              {...own}
-            />
-          );
-        }
-        return (
+      {pieces.map((piece, index) =>
+        piece.kind === 'voice' ? null : (
           <Document arriving={arriving && index === pieces.length - 1} key={piece.start} text={piece.text} {...own} />
-        );
-      })}
+        ),
+      )}
       {lines.map(line => (
-        <VoiceLine key={line.start} mark={mark} open={line.open} text={line.text} />
+        <VoiceLine
+          key={line.start}
+          mark={mark}
+          open={line.open}
+          text={line.text}
+          // A line that holds code is drawn as it was written, so the code is shown exactly; its plain words are only said.
+          written={
+            line.written === undefined ? undefined : (
+              <Document arriving={arriving && line === last} text={line.written} {...own} />
+            )
+          }
+        />
       ))}
     </>
   );

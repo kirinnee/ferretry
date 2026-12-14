@@ -210,6 +210,22 @@ describe('a whole answer in one block (what MiniMax wrote through Claude Code)',
     expect(splitVoice('<voice>Just words.</voice>')[0]).not.toHaveProperty('written');
   });
 
+  test('inline code alone is kept exactly as written, arriving and finished', () => {
+    for (const [source, final] of [
+      ['<voice>Set `FERRET__MODE=*` before starting the service.', false],
+      ['<voice>Set `FERRET__MODE=*` before starting the service.', true],
+      ['<voice> Set `FERRET__MODE=*` before starting the service.</voice>', true],
+    ] as const) {
+      const line = splitVoice(source, { final })[0];
+      expect(line?.kind === 'voice' ? line.written : '').toBe('Set `FERRET__MODE=*` before starting the service.');
+    }
+  });
+
+  test('a code-only indented block keeps its indentation', () => {
+    const pieces = splitVoice('<voice>\n\n    npm test -- --watch\n\n</voice>');
+    expect(pieces.map(piece => (piece.kind === 'text' ? piece.text : ''))).toEqual(['    npm test -- --watch']);
+  });
+
   test('a literal tag inside a code span of the block is words, a nested tag outside one is dropped', () => {
     expect(spokenLines('<voice>Type `<voice>` to start.</voice>')[0]?.text).toBe('Type <voice> to start.');
     expect(spokenLines('<voice>one <voice>two</voice>')[0]?.text).toBe('one two');
