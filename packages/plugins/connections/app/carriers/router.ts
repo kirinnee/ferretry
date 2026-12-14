@@ -42,6 +42,7 @@ import type { IntroducerRequest } from '../lib/introducers.ts';
 import { DIRECT_ACCEPT_CAP_MS, directAcceptDeadlineMs } from '../lib/keepalive-timing.ts';
 import type { ConnectionStatsLog } from '../lib/connection-stats.ts';
 import type { MachineRtt } from '../lib/machine-rtt.ts';
+import { RelayRoundTrip } from '../lib/relay-round-trip.ts';
 import { keptTunnel, type TunnelCarrier } from '../lib/tunnel-switch.ts';
 import type { WebRtcDialer } from '../lib/webrtc-carrier.ts';
 import { deferredSocket } from './deferred-socket.ts';
@@ -162,6 +163,12 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * known, and a direct leg keeps its 4 s.
    */
   readonly machineRtt?: MachineRtt;
+  /**
+   * One real read of a machine through the sealed request lane, resolving `true` when the DAEMON answered. A relay's
+   * `fy-pong` is answered by the edge at the rendezvous and never reaches the daemon, so with this the relay's reported
+   * round trip is the time of this read instead (`relay-round-trip.ts`). Absent: the pong's time, as before.
+   */
+  readonly relayProbe?: (daemonId: string) => Promise<boolean>;
   /**
    * This browser's WebRTC dialer (R677). Absent where the browser has no `RTCPeerConnection`: WebRTC is then passed
    * over untried, and the choice says so.
@@ -449,7 +456,14 @@ export class CarrierRouter {
   /** Settles once the directory read has; never rejects, and the read is itself bounded, so a walk waits at most that long. */
   readonly #labelled: Promise<void>;
 
+  /** Times the relay's round trip through the daemon, when {@link CarrierRouterDependencies.relayProbe} is given. */
+  readonly #relayTrip: RelayRoundTrip | undefined;
+
   constructor(private readonly deps: CarrierRouterDependencies) {
+    this.#relayTrip =
+      deps.relayProbe === undefined
+        ? undefined
+        : new RelayRoundTrip({ probe: deps.relayProbe, monotonic: deps.monotonic ?? deps.now });
     this.#dial = createBrowserRelayDial({ openSocket: deps.openSocket, after: deps.after });
     this.#labelled = deps.hostedRelay().then(
       url => {
@@ -894,6 +908,19 @@ export class CarrierRouter {
     return entry?.generation === generation ? entry : undefined;
   }
 
+  /**
+   * Whether every live session of this pairing is on the relay, so a read of the machine can only have crossed it. With
+   * another carrier live the read may ride that one instead, and a figure for the relay is then not claimed.
+   */
+  #carriedByRelayAlone(daemonId: string, generation: Generation): boolean {
+    const live = this.#holding(daemonId, generation)?.live;
+    return (
+      live !== undefined &&
+      live.size > 0 &&
+      [...live].every(session => session.choice.ok && session.choice.method.kind === 'relay')
+    );
+  }
+
   #observer(daemon: PairedDaemon, plan: WalkPlan, decides: boolean, walked: CarrierEntry) {
     const probes: ConnectionProbe[] = [];
     const daemonId = daemon.daemon;
@@ -1002,9 +1029,20 @@ export class CarrierRouter {
         end: Parameters<NonNullable<CarrierRouterDependencies['drops']>['dropped']>[3],
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
       rtt: (method: ConnectionMethod, ms: number) => {
-        this.deps.rtt?.(ms);
-        this.deps.stats?.ponged(daemonId, method.kind, ms);
-        this.deps.machineRtt?.record(daemonId, ms);
+        const report = (round: number): void => {
+          this.deps.rtt?.(round);
+          this.deps.stats?.ponged(daemonId, method.kind, round);
+          this.deps.machineRtt?.record(daemonId, round);
+        };
+        // The relay's pong is the edge's answer, never the daemon's: the figure is a read the daemon answered instead.
+        if (method.kind === 'relay' && this.#relayTrip !== undefined) {
+          if (!this.#carriedByRelayAlone(daemonId, walked.generation)) return;
+          void this.#relayTrip.measure(daemonId).then(round => {
+            if (round !== undefined && this.#holding(daemonId, walked.generation) !== undefined) report(round);
+          });
+          return;
+        }
+        report(ms);
       },
       pinged: (method: ConnectionMethod) => this.deps.stats?.pinged(daemonId, method.kind),
       carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) =>

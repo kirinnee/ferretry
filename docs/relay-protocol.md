@@ -610,6 +610,19 @@ browser says, and how long the next session took to open — and shown with a Co
 Machine › Performance, so "it keeps reconnecting" arrives with evidence. Nothing in that record is a
 credential or an address, and it is never sent anywhere.
 
+#### What a relay ping measures
+
+A browser's ping number is meant to be phone → daemon → phone on every carrier, so the carriers can be compared.
+A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so it is. A relay's is not: the auto-responder
+answers at the Durable Object, which never crosses the object's leg to the daemon, so it reads **low** by that leg and
+back. The browser therefore reports, for a relay, the time one sealed read of the machine takes (`GET /v1/carriers`
+through the held client) — a round trip the daemon answers — and only while every live session of that machine is on the
+relay, since with another carrier live the read may ride that one. The `fy-pong` still keeps the socket alive and still
+sets the keepalive deadline; it just no longer names the figure. Nothing on the wire changes and no Worker change is
+involved. A sealed read is a binary frame and wakes the object (below), so it is spaced: at most one in flight per
+machine and one every 10 seconds, inside the 20 seconds a measurement counts as fresh. With no answer there is no figure,
+never a long one.
+
 #### What `fy-pong` cannot prove
 
 `fy-pong` is answered by the runtime holding the socket, not by the rendezvous: the auto-responder

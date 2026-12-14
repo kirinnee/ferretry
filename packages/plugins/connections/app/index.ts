@@ -156,6 +156,8 @@ export function buildConnect(
     stats,
     // The last round trip to each machine: how long a direct leg is given, and what a new keepalive assumes.
     machineRtt: browserMachineRtt(),
+    // The relay's round trip is a read the daemon answered, not the edge's pong (`relay-round-trip.ts`).
+    relayProbe: daemonId => introducers.read(daemonId),
     openSocket: ports.openSocket,
     after: ports.after,
     now: ports.now,
