@@ -9,6 +9,7 @@ import type { ReplyState } from '../../contract/index.ts';
 import type { PausableReplyPlayer } from '../lib/stream/pausable-player.ts';
 import type { VoiceStreamHandle } from '../lib/stream/voice-stream.ts';
 import type { ReadAloudController } from '../lib/voice-chat/read-aloud.ts';
+import type { BargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import type { SessionVoice, WaitingMeter } from '../lib/voice-mode/session-voice.ts';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
@@ -28,10 +29,13 @@ interface SessionSpeakerInput {
   readonly voices: RefObject<{ reading: boolean; lines: boolean }>;
   /** Told whether the machine's voice is heard (the reading or the live lines). */
   readonly setMachineVoice: (heard: boolean) => void;
+  /** The open stream's barge-in wiring: a new reading is a new reply, so its echo memory must not carry the one it replaced. */
+  readonly barge: RefObject<Pick<BargeWiring, 'replyStarted'> | null>;
 }
 
 export function useSessionSpeaker(input: SessionSpeakerInput) {
-  const { handle, player, sessionVoice, phoneVoice, replyState, waiting, reader, voices, setMachineVoice } = input;
+  const { handle, player, sessionVoice, phoneVoice, replyState, waiting, reader, voices, setMachineVoice, barge } =
+    input;
   const [stream] = useState(() => shareStream(() => handle.current ?? undefined));
   // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
   const wholeVoice = useCallback(
@@ -52,6 +56,7 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
           player,
           onWaiting: waiting.reading,
           onActive: active => {
+            if (active) barge.current?.replyStarted();
             voices.current.reading = active;
             setMachineVoice(voices.current.reading || voices.current.lines);
           },

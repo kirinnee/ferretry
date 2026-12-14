@@ -1,6 +1,5 @@
 import { type HandoffPointer, parseFerretryNotice, parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
-import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import { markReplies } from './peer-delivery.ts';
 import { peerFrom } from './peer-message.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
@@ -329,13 +328,6 @@ const stillLanding = (
 };
 
 /**
- * Voice mode's own entry and exit messages (`readVoiceMessage`'s `entry` / `exit` markers): the machine sent them, not the
- * person, and the transcript draws each as one quiet chip row. They are never the reader's bubble, so the send ledger gives them no row.
- */
-const isQuietVoiceSend = (record: LedgerSendRecord): boolean =>
-  readVoiceMessage(record.message)?.markers.some(marker => marker.kind === 'entry' || marker.kind === 'exit') === true;
-
-/**
  * Puts the send ledger INTO the conversation, and draws every message the reader sent exactly ONCE.
  *
  * A SEND IS ONE BUBBLE FOR ITS WHOLE LIFE. While it travels it is its own bubble after the conversation
@@ -380,7 +372,7 @@ export const placeLedgerRows = (
   nowMs: number = Date.now(),
   view: SendViewState = EMPTY_SEND_VIEW,
 ): readonly TranscriptEntry[] => {
-  const folded = foldLedgerSendRecords(records).filter(record => !isQuietVoiceSend(record));
+  const folded = foldLedgerSendRecords(records);
   const { worn, inside } = wearSends(entries, folded);
   const shown = new Set([...worn.values()].map(record => record.sendId));
   const unplaced = folded.filter(

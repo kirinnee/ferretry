@@ -404,6 +404,7 @@ function VoiceModeSession({
     reader,
     voices,
     setMachineVoice,
+    barge: bargeRef,
   });
 
   // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
@@ -557,6 +558,7 @@ function VoiceModeSession({
         },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
+          barge.spoken(words.text);
           speaker?.onWords(words);
           lines?.onWords(words);
         },

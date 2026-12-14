@@ -164,7 +164,6 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
   let stamps = freshStamps();
   let streamId = 'rig';
   let rows: { n: number; id: string; text: string }[] = [];
-  const claimed = new Set<string>();
   const streams = new Map<unknown, VoiceStream>();
   const arms = new Map<unknown, () => void>();
   const cors = { 'access-control-allow-origin': '*' };
@@ -224,10 +223,6 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
           resolveFerret: async reference => reference,
           recordSent: () => undefined,
           claimFerret: () => () => undefined,
-          entry: {
-            enter: ferret => !claimed.has(ferret) && !!claimed.add(ferret),
-            leave: ferret => void claimed.delete(ferret),
-          },
           onEnd: () => undefined,
           log: { info: () => undefined },
         });
@@ -271,7 +266,6 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
     begin: id => {
       streamId = id;
       rows = [];
-      claimed.clear();
       stamps = freshStamps();
       return stamps;
     },

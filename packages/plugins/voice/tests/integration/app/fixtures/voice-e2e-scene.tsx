@@ -261,10 +261,7 @@ const view = {
 };
 
 const client = {
-  call: async (route: string) => {
-    if (route === 'POST /v1/voice/entry') return { sent: true };
-    return view;
-  },
+  call: async () => view,
   socket: (
     _route: string,
     _params: unknown,

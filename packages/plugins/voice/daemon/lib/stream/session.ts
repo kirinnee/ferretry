@@ -21,8 +21,6 @@ import {
   backlogLimitBytesOf,
   uplinkUnitBytesOf,
   WORDS_MAX_CHARS,
-  isBackchannel,
-  isStopWordOnly,
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
@@ -30,7 +28,7 @@ import {
 } from '../../../contract/index.ts';
 import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
-import { Announcer, type ExitPart } from './announce.ts';
+import { Announcer, type AnnouncedPart } from './announce.ts';
 import { Deliverer, type SendMessage } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { applyGlossary } from './glossary.ts';
@@ -101,13 +99,8 @@ export interface StreamParts {
   };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
   readonly claimFerret: (ferretId: string) => (() => void) | undefined;
-  /** Shared entry claim: only `enter: true` sends. Without a registry (a suite), every entry sends. */
-  readonly entry?: {
-    readonly enter: (ferretId: string) => boolean;
-    readonly leave: (ferretId: string) => void;
-  };
-  /** Telling the ferret voice mode is off. Without it (a suite) a stopped stream says nothing. */
-  readonly exit?: ExitPart;
+  /** Which session each ferret was last told voice mode is on in. Without it (a suite) a reconnect carries the marker again. */
+  readonly announced?: AnnouncedPart;
   /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
    */
   readonly reply?: ReplySpeakerApi | undefined;
@@ -148,7 +141,7 @@ export class VoiceStream implements SocketHandler {
     codec: () => this.codec,
     stopped: () => this.ended,
     failed: () => this.refuse('codec_failed'),
-    ended: () => this.endWith(this.announcer.stopped(STREAM_CLOSES.ended)),
+    ended: () => this.endWith(STREAM_CLOSES.ended),
     samples: this.samples,
     cap: SAMPLES_CAP,
   });
@@ -212,9 +205,10 @@ export class VoiceStream implements SocketHandler {
       backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
-    this.announcer = new Announcer(parts, () => this.ended);
+    this.announcer = new Announcer(parts.announced);
     this.deliverer = new Deliverer({
       parts,
+      announcer: this.announcer,
       said: this.replyOut.said,
       ended: () => this.ended,
       ferretId: () => this.ferretId,
@@ -245,7 +239,6 @@ export class VoiceStream implements SocketHandler {
   }
 
   close(ended?: SocketEnded): void {
-    this.announcer.peerClosed(ended?.code);
     // 1005 is "no status was given": the peer went without saying why.
     this.finish(ended?.code ?? 1005);
   }
@@ -316,7 +309,7 @@ export class VoiceStream implements SocketHandler {
     this.ferretId = id;
     this.begin('chat');
     this.followTail(id);
-    this.cancels.push(this.announcer.enter(id, session));
+    this.announcer.begin(id, session);
   }
 
   /** A machine-voice chat stream speaks what its ferret's tail says (V-3); the following ends with the stream. */
@@ -512,14 +505,11 @@ export class VoiceStream implements SocketHandler {
     // Noise the model wrote as punctuation (".") is not words either.
     const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
-    // "Mm-hm" or "yeah" said OVER the reply is a listener's noise, not a message: it would only make the ferret answer it. The same
-    // words said once the reply is over ("yes" to a question) are sent as always.
-    if (this.overReply && this.start?.purpose === 'chat' && isBackchannel(text))
-      return this.settle({ turn, outcome: 'dropped', code: 'backchannel' });
-    // A bare "Stop." said over the reply is the cut itself (the page stopped the reply on it): sending it too would make the
-    // ferret answer a "stop". "Stop, use the other file" has more in it and is sent; so is a stop word said with nothing playing.
-    if (this.overReply && this.start?.purpose === 'chat' && isStopWordOnly(text))
-      return this.settle({ turn, outcome: 'dropped', code: 'stop_word' });
+    // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
+    // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
+    const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
+    const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
+    if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);
@@ -692,7 +682,6 @@ export class VoiceStream implements SocketHandler {
     this.codec = undefined;
     this.replyOut.end();
     this.parts.onEnd();
-    this.announcer.over();
   }
 }
 
