@@ -10,11 +10,12 @@ import {
   LOSS_REFRESH_MS,
   MISSED_PINGS_NOTE,
   RELAY_PING_NOTE,
+  RELAY_SUM_NOTE,
   STATS_REFRESH_MS,
   type StatsClock,
 } from '../../../app/features/carrier/connection-stats-block.tsx';
 import { linkIndicatorView, newVisitForTest } from '../../../app/features/link-quality/link-indicator.tsx';
-import { ConnectionStatsLog } from '../../../app/lib/connection-stats.ts';
+import { ConnectionStatsLog, RELAY_LEG_REFRESH_MS } from '../../../app/lib/connection-stats.ts';
 import { chooseConnection } from '../../../app/lib/connection.ts';
 import { SLOW_FOR_MS } from '../../../app/features/link-quality/detector.ts';
 import { LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
@@ -105,6 +106,64 @@ test('a relay ping says it is the time to Cloudflare, and no other carrier does'
   expect(label('ping')).toBe('Ping now');
   expect(label('median')).toBe('Ping median');
   expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
+});
+
+test("a relay with the machine's leg known shows the plain labels, the sum and the one note", async () => {
+  const now = { at: 1_000_000 };
+  const log = new ConnectionStatsLog({
+    now: () => now.at,
+    drops: { snapshot: () => [] },
+    relayLeg: async () => ({ nowMs: 40, medianMs: 40 }),
+  });
+  const { clock, turn } = handClock();
+  log.pinged('d1', 'relay');
+  now.at += 30;
+  log.ponged('d1', 'relay', 30);
+  view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
+  // The machine is asked at once; its answer lands on the next second's read.
+  await act(async () => turn(STATS_REFRESH_MS));
+  expect(label('ping')).toBe('Ping now');
+  expect(label('median')).toBe('Ping median');
+  expect(stat('ping')).toBe('70 ms');
+  expect(stat('median')).toBe('70 ms');
+  expect(document.body.textContent).toContain(RELAY_SUM_NOTE);
+  expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
+});
+
+test('the machine is asked for its leg only on a relay, and again every few seconds', async () => {
+  const asked: string[] = [];
+  const now = { at: 1_000_000 };
+  const log = new ConnectionStatsLog({
+    now: () => now.at,
+    drops: { snapshot: () => [] },
+    relayLeg: async id => {
+      asked.push(id);
+      return undefined;
+    },
+  });
+  const { clock, turn } = handClock();
+  log.pinged('d1', 'direct');
+  view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
+  await act(async () => turn(RELAY_LEG_REFRESH_MS));
+  expect(asked).toEqual([]);
+  await view.unmount();
+
+  const relay = rig();
+  asked.length = 0;
+  const relayLog = new ConnectionStatsLog({
+    now: () => relay.now.at,
+    drops: { snapshot: () => [] },
+    relayLeg: async id => {
+      asked.push(id);
+      return undefined;
+    },
+  });
+  relayLog.pinged('d1', 'relay');
+  const second = handClock();
+  view = await mount(<ConnectionStatsBlock source={relayLog} daemon="d1" clock={second.clock} />);
+  expect(asked).toEqual(['d1']);
+  await act(async () => second.turn(RELAY_LEG_REFRESH_MS));
+  expect(asked).toEqual(['d1', 'd1']);
 });
 
 test('it follows the link: a refresh every second reads the model again', async () => {

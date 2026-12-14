@@ -46,7 +46,12 @@
  * the refresh either way. See `docs/pairing.md` and `docs/relay-protocol.md` §§13–14.
  */
 
-import { CarriersViewSchema as DaemonCarriersViewSchema, GUARD_NONE, SKIP_READ } from '../../../../contract/index.ts';
+import {
+  CarriersViewSchema as DaemonCarriersViewSchema,
+  GUARD_NONE,
+  type RelayLeg,
+  SKIP_READ,
+} from '../../../../contract/index.ts';
 import { type ApiRoute, jsonResponse } from '@ferretry/kernel/contract';
 import type { PublishedCarrierView } from '../published-carriers.ts';
 
@@ -58,7 +63,10 @@ import type { PublishedCarrierView } from '../published-carriers.ts';
  * (`docs/relay-protocol.md` §15), so the set now changes while the daemon runs — and a device's refresh
  * is exactly how it learns that. See `runtime/published-carriers.ts` for why one owner keeps the rule.
  */
-export function carrierRoutes(carriers: PublishedCarrierView): readonly ApiRoute[] {
+export function carrierRoutes(
+  carriers: PublishedCarrierView,
+  relayLeg?: () => RelayLeg | undefined,
+): readonly ApiRoute[] {
   // PARSED HERE, WHERE THE TABLE IS BUILT, AND NOT INSIDE THE HANDLER.
   //
   // The schema is what holds a published direct address to the origin rule its readers apply — the
@@ -83,7 +91,11 @@ export function carrierRoutes(carriers: PublishedCarrierView): readonly ApiRoute
       noStore: true,
       audit: SKIP_READ,
       guard: GUARD_NONE,
-      handle: async () => jsonResponse({ carriers: carriers.current() }),
+      // The daemon's own leg to the rendezvous rides the same read (numbers only), so a device sums it with its own relay ping.
+      handle: async () => {
+        const leg = relayLeg?.();
+        return jsonResponse({ carriers: carriers.current(), ...(leg === undefined ? {} : { relayLeg: leg }) });
+      },
     },
   ];
 }

@@ -11,6 +11,7 @@ import {
   percentWords,
   pingWords,
   rateWords,
+  RELAY_LEG_STALE_MS,
   THROUGHPUT_WINDOW_MS,
   utf8Length,
 } from '../../../app/lib/connection-stats.ts';
@@ -51,6 +52,7 @@ test('nothing recorded reads as no figure, zero drops and zero throughput', () =
     carrier: undefined,
     pingMs: undefined,
     medianMs: undefined,
+    relayLegIncluded: false,
     missedPercent: undefined,
     drops: 0,
     inBytesPerSecond: 0,
@@ -184,4 +186,65 @@ test('the words: ms, percent and rate, with a dash where there is no figure', ()
   expect(rateWords(812)).toBe('812 B/s');
   expect(rateWords(12_400)).toBe('12.4 KB/s');
   expect(rateWords(1_300_000)).toBe('1.3 MB/s');
+});
+
+/** A rig whose machine reports `leg` for its own link to Cloudflare, and counts how often it was asked. */
+const legRig = (leg: { nowMs: number; medianMs: number } | undefined) => {
+  const clock = { at: 1_000_000 };
+  const asked: string[] = [];
+  const log = new ConnectionStatsLog({
+    now: () => clock.at,
+    drops: { snapshot: () => [] },
+    relayLeg: async id => {
+      asked.push(id);
+      return leg;
+    },
+  });
+  return { clock, log, asked };
+};
+
+test("a relay ping is the device's own plus the machine's leg, summed, once the machine has reported it", async () => {
+  const { clock, log, asked } = legRig({ nowMs: 40, medianMs: 30 });
+  for (const ms of [30, 50, 70]) {
+    log.pinged('d1', 'relay');
+    clock.at += ms;
+    log.ponged('d1', 'relay', ms);
+    clock.at += 1_000;
+  }
+  expect(log.read('d1')).toMatchObject({ pingMs: 70, medianMs: 50, relayLegIncluded: false });
+  await log.refreshRelayLeg('d1');
+  expect(asked).toEqual(['d1']);
+  expect(log.read('d1')).toMatchObject({ pingMs: 110, medianMs: 80, relayLegIncluded: true });
+  expect(log.read()).toMatchObject({ pingMs: 110, medianMs: 80, relayLegIncluded: true });
+});
+
+test('with no figure from the machine, or a stale one, the relay ping stays the labelled edge figure', async () => {
+  const none = legRig(undefined);
+  none.log.pinged('d1', 'relay');
+  none.log.ponged('d1', 'relay', 30);
+  await none.log.refreshRelayLeg('d1');
+  expect(none.log.read('d1')).toMatchObject({ pingMs: 30, relayLegIncluded: false });
+
+  const stale = legRig({ nowMs: 40, medianMs: 40 });
+  stale.log.pinged('d1', 'relay');
+  stale.log.ponged('d1', 'relay', 30);
+  await stale.log.refreshRelayLeg('d1');
+  stale.clock.at += RELAY_LEG_STALE_MS - 1;
+  stale.log.ponged('d1', 'relay', 30);
+  expect(stale.log.read('d1')).toMatchObject({ pingMs: 70, relayLegIncluded: true });
+  stale.clock.at += 2;
+  stale.log.ponged('d1', 'relay', 30);
+  expect(stale.log.read('d1')).toMatchObject({ pingMs: 30, relayLegIncluded: false });
+});
+
+test('another carrier is never summed, and a device-wide refresh asks only machines on a relay', async () => {
+  const { log, asked } = legRig({ nowMs: 40, medianMs: 40 });
+  log.pinged('direct-box', 'direct');
+  log.ponged('direct-box', 'direct', 20);
+  log.pinged('relay-box', 'relay');
+  log.ponged('relay-box', 'relay', 30);
+  await log.refreshRelayLeg();
+  expect(asked).toEqual(['relay-box']);
+  expect(log.read('direct-box')).toMatchObject({ carrier: 'direct', pingMs: 20, relayLegIncluded: false });
+  expect(log.read('relay-box')).toMatchObject({ carrier: 'relay', pingMs: 70, relayLegIncluded: true });
 });

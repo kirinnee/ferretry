@@ -148,7 +148,7 @@ export function buildConnect(
   // The device's link mode: the round trip of every answered ping and the drops above, under the person's own switch.
   const linkMode = browserLinkModeStore(ports.now, drops);
   // The live figures the Connection card and the slow-connection panel read: only what the sessions already measure.
-  const stats = new ConnectionStatsLog({ now: ports.now, drops });
+  const stats = new ConnectionStatsLog({ now: ports.now, drops, relayLeg: daemonId => introducers.relayLeg(daemonId) });
   const router = new CarrierRouter({
     health,
     drops,

@@ -613,18 +613,27 @@ credential or an address, and it is never sent anywhere.
 #### What a relay ping measures
 
 A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so its round trip is phone → daemon → phone. A
-relay's is not: the auto-responder answers at the edge, in front of the Durable Object, so the figure is the time to
-**Cloudflare's edge and back**. It never crosses the object's leg to the daemon, and it reads **low** by that leg and
-back. The browser does not hide this: for a relay the Connection panel labels the figures "Ping now (to Cloudflare)" and
-"Ping median (to Cloudflare)" and says why, and **a relay's ping is not comparable with the other carriers'**.
+relay's is not: the auto-responder answers at the edge, in front of the Durable Object, so a device's own figure is the
+time to **Cloudflare's edge and back**. It never crosses the object's leg to the daemon.
 
-**Declared gap.** A relay figure that includes the daemon's leg needs the daemon to answer something over the relay.
-Every way to ask is closed today: the pong is the auto-responder's and no daemon sees it; the session has no sealed
-ping or echo record, and the carrier socket sits below the seal so it cannot make one; an ordinary sealed read rides a
-request lane the shell chooses, so it cannot be pinned to the relay (it may open another carrier's session and report
-that carrier's time as the relay's) and, being a binary frame, it wakes the object (below). Closing the gap is a new
-sealed session record answered by the daemon, which is a change to the session layer, not to the carrier. The missed-ping
-share is unaffected: it counts every real `fy-pong`.
+**The sum.** The daemon pings the same rendezvous on its own relay socket (§8) and times each `fy-ping` against its
+`fy-pong`. The auto-responder answers at the object's location, so that round trip IS the object ↔ daemon leg. The
+daemon keeps the newest and a rolling median of the last 20, and `GET /v1/carriers` carries them as
+`relayLeg: { nowMs, medianMs }` — **numbers only, no address** — beside the published carriers. A device on a relay
+reads it while its Connection figures are on screen (every 10 s, never in the background) and **adds the daemon's
+figure to its own**: "Ping now" and "Ping median" are then the phone's link to Cloudflare plus the machine's link to
+Cloudflare, said once under the figures as "measured separately". Two measurements added is honest because each is a
+real round trip on the leg it names and the legs are in series; it is not one packet's journey.
+
+**What the sum cannot see.** The Durable Object's own processing time (a frame handled in memory, a fraction of a
+millisecond), and any difference between the two legs' moments: the figures are sampled up to a ping interval and a
+read interval apart, so a leg that changed in between is read slightly stale. The daemon withdraws its figure after
+three ping intervals without an answer and a device after 35 s without a reading; the missed-ping share is unaffected and
+still counts every real `fy-pong` the device sent.
+
+**When the daemon says nothing** — an older daemon, no relay socket carrying yet, or no fresh answer — the device keeps
+the figure it can honestly name: "Ping now (to Cloudflare)" and "Ping median (to Cloudflare)", with the note that it is
+not all the way to the machine. In that case a relay's ping is not comparable with the other carriers'; with the sum it is.
 
 #### What `fy-pong` cannot prove
 

@@ -17,6 +17,7 @@
  * A reading is a pure function of what was recorded and the clock it is given, so a suite drives it with none.
  */
 
+import type { RelayLeg } from '../../contract/index.ts';
 import type { CarrierDrop } from './carrier-drops.ts';
 import type { ConnectionMethod } from './connection.ts';
 import { median, outagesOf, RTT_STALE_MS } from '../features/link-quality/detector.ts';
@@ -31,6 +32,9 @@ export const MISSED_GRACE_MS = 10_000;
 const MISSED_MIN_PINGS = 3;
 /** How far back drops are counted. */
 export const DROPS_WINDOW_MS = 60 * 60_000;
+/** How long a daemon's reported relay leg is trusted after it was read; the block reads it again every {@link RELAY_LEG_REFRESH_MS}. */
+export const RELAY_LEG_STALE_MS = 35_000;
+export const RELAY_LEG_REFRESH_MS = 10_000;
 /** The span the throughput is averaged over. */
 export const THROUGHPUT_WINDOW_MS = 10_000;
 
@@ -38,10 +42,12 @@ export const THROUGHPUT_WINDOW_MS = 10_000;
 export interface ConnectionStats {
   /** The carrier the newest ping or message crossed. */
   readonly carrier: ConnectionMethod['kind'] | undefined;
-  /** The newest answered round trip, while it is still fresh. */
+  /** The newest answered round trip, while it is still fresh. On a relay with the machine's own leg known, the two summed. */
   readonly pingMs: number | undefined;
-  /** The median of the newest fresh answered round trips. */
+  /** The median of the newest fresh answered round trips (on such a relay, summed with the machine's median). */
   readonly medianMs: number | undefined;
+  /** True when {@link pingMs} and {@link medianMs} include the machine's own leg to Cloudflare, not only this device's. */
+  readonly relayLegIncluded: boolean;
   /** Whole percent of recent pings that went unanswered. */
   readonly missedPercent: number | undefined;
   /** Sessions lost in the last hour (one outage counts once). */
@@ -64,6 +70,8 @@ interface Held {
   kindAt: number;
   pings: number[];
   answers: Answer[];
+  /** What the machine last said its own leg to the rendezvous is, and when this device read it. */
+  leg: { readonly at: number; readonly nowMs: number; readonly medianMs: number } | undefined;
   /** Bytes per whole second: key is the second's start (epoch ms). */
   traffic: Map<number, { inBytes: number; outBytes: number }>;
 }
@@ -91,6 +99,8 @@ export interface ConnectionStatsDependencies {
   readonly now: () => number;
   /** The drop log, as it is read. */
   readonly drops: { readonly snapshot: () => readonly CarrierDrop[] };
+  /** Asks one machine for its own leg to its rendezvous. Absent: relay pings stay the device's own. */
+  readonly relayLeg?: (daemonId: string) => Promise<RelayLeg | undefined>;
 }
 
 /** The ping and traffic the sessions report, and the readings taken of them. */
@@ -112,6 +122,26 @@ export class ConnectionStatsLog {
     const record = this.#record(daemonId, kind);
     record.answers.push({ at: this.deps.now(), ms });
     this.#prune(record);
+  }
+
+  /**
+   * Reads the machine's own relay leg again, for one machine or for every machine on a relay. The read is the ordinary
+   * `GET /v1/carriers`, so it is asked only while a figure is on screen, never in the background.
+   */
+  async refreshRelayLeg(daemonId?: string): Promise<void> {
+    const ask = this.deps.relayLeg;
+    if (ask === undefined) return;
+    const ids =
+      daemonId === undefined
+        ? [...this.#records].filter(([, record]) => record.kind === 'relay').map(([id]) => id)
+        : [daemonId];
+    await Promise.all(
+      ids.map(async id => {
+        const leg = await ask(id).catch(() => undefined);
+        const record = this.#records.get(id);
+        if (record !== undefined) record.leg = leg === undefined ? undefined : { at: this.deps.now(), ...leg };
+      }),
+    );
   }
 
   /** The session carried `bytes` in or out. */
@@ -153,10 +183,19 @@ export class ConnectionStatsLog {
       .flatMap(record => record.answers)
       .filter(answer => answer.at - answer.ms >= from && answer.at - answer.ms <= until).length;
     const bytes = this.#bytes(records, now);
+    // The machine's leg is added only to a relay's ping, and only while it is fresh; otherwise the figure is this device's alone.
+    const leg =
+      newest?.kind === 'relay' && newest.leg !== undefined && now - newest.leg.at <= RELAY_LEG_STALE_MS
+        ? newest.leg
+        : undefined;
+    const ownNow = fresh.at(-1)?.ms;
+    const ownMedian = median(fresh.map(answer => answer.ms));
+    const summed = leg !== undefined && ownNow !== undefined && ownMedian !== undefined;
     return {
       carrier: newest?.kind,
-      pingMs: fresh.at(-1)?.ms,
-      medianMs: median(fresh.map(answer => answer.ms)),
+      pingMs: summed ? ownNow + leg.nowMs : ownNow,
+      medianMs: summed ? ownMedian + leg.medianMs : ownMedian,
+      relayLegIncluded: summed,
       missedPercent: sent < MISSED_MIN_PINGS ? undefined : Math.round((Math.max(0, sent - answered) / sent) * 100),
       drops: outagesOf(drops.map(drop => drop.at)).length,
       inBytesPerSecond: bytes.inBytes / (THROUGHPUT_WINDOW_MS / 1_000),
@@ -183,6 +222,7 @@ export class ConnectionStatsLog {
       kindAt: 0,
       pings: [],
       answers: [],
+      leg: undefined,
       traffic: new Map(),
     };
     record.kind = kind;

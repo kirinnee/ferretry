@@ -525,7 +525,9 @@ export function buildConnections(
     if (bindings === undefined) unavailable();
     return published.current();
   };
-  const carrierRoute = carrierRoutes({ current: () => published.current() })[0]!;
+  const carrierRoute = carrierRoutes({ current: () => published.current() }, () =>
+    held.map(carrier => carrier.relayLeg()).find(leg => leg !== undefined),
+  )[0]!;
   const reachability: DoctorCheck = {
     id: 'connections.reachability',
     title: 'How other devices reach this daemon',

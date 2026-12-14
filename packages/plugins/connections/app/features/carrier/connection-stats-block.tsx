@@ -12,6 +12,7 @@ import type { ConnectionMethod } from '../../lib/connection.ts';
 import {
   type ConnectionStats,
   type ConnectionStatsLog,
+  RELAY_LEG_REFRESH_MS,
   percentWords,
   pingWords,
   rateWords,
@@ -42,17 +43,20 @@ const CARRIER_WORDS: Readonly<Record<ConnectionMethod['kind'], string>> = {
 };
 
 /**
- * Said under a relay's ping: the rendezvous's edge answers a relay `fy-pong` itself, so the figure is the time to
- * Cloudflare and not to the machine (`docs/relay-protocol.md`, "What a relay ping measures").
+ * Said under a relay's ping (`docs/relay-protocol.md`, "What a relay ping measures"). The rendezvous's edge answers this
+ * device's `fy-pong` itself, so alone it is only the time to Cloudflare; with the machine's own figure for its link to
+ * Cloudflare added it is the whole path, said as two separate measurements.
  */
 export const RELAY_PING_NOTE =
   'On the relay the ping is the time to Cloudflare’s edge, not all the way to the machine.';
+export const RELAY_SUM_NOTE =
+  'Relay: your link to Cloudflare plus the machine’s link to Cloudflare, measured separately.';
 
 /** Said under the figures so "missed pings" is never read as packet loss. */
 export const MISSED_PINGS_NOTE = 'Missed pings are pings that got no answer. A reliable link hides true packet loss.';
 
 export interface ConnectionStatsBlockProps {
-  readonly source: Pick<ConnectionStatsLog, 'read'>;
+  readonly source: Pick<ConnectionStatsLog, 'read'> & Partial<Pick<ConnectionStatsLog, 'refreshRelayLeg'>>;
   /** One machine's figures; absent, the whole device's. */
   readonly daemon?: string;
   /** Reads the WebRTC path's own loss figure; asked only while the carrier is WebRTC. */
@@ -77,7 +81,17 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
     return clock.every(() => setStats(source.read(daemon)), STATS_REFRESH_MS);
   }, [source, daemon, clock]);
   const peerToPeer = stats.carrier === 'webrtc' && loss !== undefined;
-  const toEdge = stats.carrier === 'relay';
+  const onRelay = stats.carrier === 'relay';
+  // A relay figure that lacks the machine's leg is only the time to Cloudflare, and says so.
+  const toEdge = onRelay && !stats.relayLegIncluded;
+  // While a relay's figures are on screen, ask the machine for its own leg now and every few seconds.
+  useEffect(() => {
+    const refresh = source.refreshRelayLeg;
+    if (!onRelay || refresh === undefined) return undefined;
+    const read = (): void => void refresh.call(source, daemon);
+    read();
+    return clock.every(read, RELAY_LEG_REFRESH_MS);
+  }, [onRelay, source, daemon, clock]);
   useEffect(() => {
     setLossPercent(undefined);
     if (!peerToPeer || loss === undefined) return undefined;
@@ -129,7 +143,9 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
         </Stat>
       </dl>
       <p className="mb-0 mt-2 text-meta leading-base text-muted">{MISSED_PINGS_NOTE}</p>
-      {toEdge ? <p className="mb-0 mt-1 text-meta leading-base text-muted">{RELAY_PING_NOTE}</p> : null}
+      {onRelay ? (
+        <p className="mb-0 mt-1 text-meta leading-base text-muted">{toEdge ? RELAY_PING_NOTE : RELAY_SUM_NOTE}</p>
+      ) : null}
     </div>
   );
 }
