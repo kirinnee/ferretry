@@ -336,6 +336,7 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'rm-targets',
   'voice',
   'worktrees',
+  'turn-file',
 ]);
 export type LaunchInstructionSectionId = z.infer<typeof LaunchInstructionSectionIdSchema>;
 
