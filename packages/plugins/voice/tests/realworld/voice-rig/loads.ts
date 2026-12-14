@@ -74,7 +74,6 @@ export async function loadRows(options: {
   const streams: VoiceStream[] = [];
   let lastFrame = performance.now();
   let worstGap = 0;
-  const claimed = new Set<string>();
   try {
     for (const index of [0, 1]) {
       let echo: string | undefined;
@@ -105,10 +104,6 @@ export async function loadRows(options: {
         resolveFerret: async reference => reference,
         recordSent: () => undefined,
         claimFerret: () => () => undefined,
-        entry: {
-          enter: ferret => !claimed.has(ferret) && !!claimed.add(ferret),
-          leave: ferret => void claimed.delete(ferret),
-        },
         onEnd: () => undefined,
         log: { info: () => undefined },
       });

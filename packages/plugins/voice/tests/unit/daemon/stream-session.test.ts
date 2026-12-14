@@ -14,11 +14,11 @@ import {
   type VoiceSpan,
 } from '../../../contract/index.ts';
 import { VoiceEngineError } from '../../../contract/index.ts';
+import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { turnsOver } from '../../support/daemon/turns.ts';
 import { TurnUnavailable } from '../../../daemon/lib/google/turns.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
-import { ENTRY_LEASE_MS, EXIT_GRACE_MS, VOICE_ENTRY_MESSAGE, VOICE_EXIT_MESSAGE } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { CaptureClock } from '../../../daemon/lib/stream/capture.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
@@ -48,10 +48,6 @@ interface Rig {
   readonly frames: Uint8Array[];
   readonly closes: { code: number; reason: string }[];
   readonly sent: { ferretId: string; message: string; sendId: string }[];
-  /** The entry messages ("(voice mode on) …") the stream sent when voice mode began: kept apart from the turns the person spoke. */
-  readonly entered: { ferretId: string; message: string; sendId: string }[];
-  /** The exit messages ("(voice mode off) …") the stream sent when voice mode stopped. */
-  readonly exited: { ferretId: string; message: string; sendId: string }[];
   /** The ferret ids a send was audited for. */
   readonly audited: string[];
   readonly transcribed: number[];
@@ -90,14 +86,14 @@ async function rig(
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
+    /** The stream's log, to read what it says (counts only). */
+    log?: StreamParts['log'];
   } = {},
 ): Promise<Rig> {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
   const sent: Rig['sent'] = [];
-  const entered: Rig['entered'] = [];
-  const exited: Rig['exited'] = [];
   const audited: string[] = [];
   const transcribed: number[] = [];
   let counter = 0;
@@ -140,12 +136,7 @@ async function rig(
       'send' in overrides
         ? overrides.send
         : async (ferretId, message, sendId) => {
-            (message.startsWith('(voice mode on)')
-              ? entered
-              : message.startsWith('(voice mode off)')
-                ? exited
-                : sent
-            ).push({ ferretId, message, sendId });
+            sent.push({ ferretId, message, sendId });
             return { ok: true };
           },
     mayChat: overrides.mayChat ?? (() => true),
@@ -156,20 +147,14 @@ async function rig(
       keep: (ferretId, kept) => registry.kept.keep('device:d1', ferretId, kept, clock.nowMs()),
       peek: ferretId => registry.kept.peek('device:d1', ferretId, clock.nowMs()),
     },
-    entry: {
-      enter: ferret => registry.enterVoice(ferret, clock.nowMs()),
-      leave: ferret => void registry.leaveVoice(ferret),
-    },
-    exit: {
-      release: ferret => registry.leaveVoice(ferret),
-      hold: (ferret, session, run, cancel) => registry.holdExit(ferret, session, run, cancel),
-      expire: ferret => registry.expireExit(ferret),
-      resume: (ferret, session) => registry.resumeVoice(ferret, session),
+    announced: {
+      has: (ferret, session) => registry.announcedTo(ferret, session, clock.nowMs()),
+      mark: (ferret, session) => registry.markAnnounced(ferret, session, clock.nowMs()),
     },
     onEnd: () => {
       ended += 1;
     },
-    log: { info: () => undefined },
+    log: overrides.log ?? { info: () => undefined },
   });
   await stream.open();
   const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
@@ -179,8 +164,6 @@ async function rig(
     frames,
     closes,
     sent,
-    entered,
-    exited,
     audited,
     transcribed,
     registry,
@@ -222,298 +205,6 @@ const chat = {
   session: 'vm-test-session',
 } as const;
 const test_ = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } as const;
-
-describe('V1: entering voice mode', () => {
-  const ENTRY = VOICE_ENTRY_MESSAGE;
-
-  test('the ferret is told once, at once, as the owner: before any word was spoken', async () => {
-    const r = await rig();
-    r.start(chat);
-    await r.talk(400);
-    expect(r.entered).toEqual([{ ferretId: 'fer-1', message: ENTRY, sendId: 'voice-on:vm-test-session' }]);
-    expect(r.audited).toEqual([]); // the audit is of what the person said, not of this fixed sentence
-    // Nothing else is sent while nobody speaks, however long the stream stays open.
-    await r.talk(5_000);
-    expect(r.entered).toHaveLength(1);
-    expect(r.sent).toEqual([]);
-    expect(r.closes).toEqual([]);
-  });
-
-  test('a reconnect inside the chat’s claim is not a repeat: the ferret already has the message', async () => {
-    const registry = new StreamRegistry();
-    const first = await rig({ registry });
-    first.start(chat);
-    await first.talk(400);
-    expect(first.entered.map(each => each.sendId)).toEqual(['voice-on:vm-test-session']);
-    first.stream.close();
-    // The same voice-mode session reopens its stream (a dropped carrier): the claim is still live, so nothing is sent.
-    const again = await rig({ registry });
-    again.start(chat);
-    await again.talk(400);
-    expect(again.entered).toEqual([]);
-  });
-
-  test('ONE entry per chat however many tabs, devices and engines: whoever holds the claim first sends, the rest send nothing', async () => {
-    // A phone's own engine (or another tab's) claimed this chat first; the machine's stream finds the claim live.
-    const registry = new StreamRegistry();
-    const stream = await rig({ registry });
-    expect(registry.enterVoice('fer-1', stream.clock.nowMs())).toBe(true);
-    stream.start(chat);
-    await stream.talk(400);
-    expect(stream.entered).toEqual([]);
-    expect(stream.closes).toEqual([]);
-    // And the other way round: the stream claims it, so a phone asking afterwards is not the one to send.
-    const other = new StreamRegistry();
-    const streaming = await rig({ registry: other });
-    streaming.start(chat);
-    await streaming.talk(400);
-    expect(streaming.entered).toHaveLength(1);
-    expect(other.enterVoice('fer-1', streaming.clock.nowMs())).toBe(false);
-  });
-
-  test('the claim lapses once nobody renews it: a later voice mode tells the ferret afresh, and a holder renews it while it stays', async () => {
-    const registry = new StreamRegistry();
-    expect(registry.enterVoice('fer-1', 0)).toBe(true);
-    expect(registry.enterVoice('fer-1', ENTRY_LEASE_MS - 1)).toBe(false); // renews
-    expect(registry.enterVoice('fer-1', 2 * ENTRY_LEASE_MS - 2)).toBe(false); // still live: the last call renewed it
-    expect(registry.enterVoice('fer-1', 4 * ENTRY_LEASE_MS)).toBe(true); // nobody renewed it
-    // An open stream renews on its own: after longer than the lease, the claim is still live.
-    const held = new StreamRegistry();
-    const live = await rig({ registry: held });
-    live.start(chat);
-    await live.talk(400);
-    expect(live.entered).toHaveLength(1);
-    // A phone's unit every 4 s (silence of 5 s ends a stream), for four minutes: more than the lease.
-    for (let second = 0; second < 240; second += 4) {
-      await live.clock.advance(4_000);
-      await live.talk(40);
-    }
-    expect(live.closes).toEqual([]);
-    expect(held.enterVoice('fer-1', live.clock.nowMs())).toBe(false);
-  });
-
-  test('a client that names no session is one that predates the entry message: it streams as before and nothing is sent', async () => {
-    const r = await rig();
-    r.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
-    await r.talk(1_000);
-    expect(r.entered).toEqual([]);
-    expect(r.closes).toEqual([]);
-    expect(r.snapshot().state).toBe('listening');
-  });
-
-  test('a grant narrowed between the start and the entry sends nothing and gives the claim up', async () => {
-    const registry = new StreamRegistry();
-    let asked = 0;
-    const narrowed = await rig({
-      registry,
-      mayChat: () => {
-        asked += 1;
-        return asked === 1; // allowed at the start, gone by the time the entry would be sent
-      },
-    });
-    narrowed.start(chat);
-    await narrowed.talk(400);
-    expect(narrowed.entered).toEqual([]);
-    expect(registry.enterVoice('fer-1', narrowed.clock.nowMs())).toBe(true);
-  });
-
-  test('a refused entry gives the claim up, so the next to enter sends it', async () => {
-    const registry = new StreamRegistry();
-    const refused = await rig({ registry, send: async () => ({ ok: false, code: 'send_refused' }) });
-    refused.start(chat);
-    await refused.talk(400);
-    expect(registry.enterVoice('fer-1', refused.clock.nowMs())).toBe(true);
-  });
-
-  test('after a refused first entry the next renewal reacquires the claim AND tries the entry, never holding a claim it did not send', async () => {
-    const registry = new StreamRegistry();
-    const attempts: string[] = [];
-    let accept = false;
-    const late = await rig({
-      registry,
-      send: async (_ferretId, _message, sendId) => {
-        attempts.push(sendId);
-        return accept ? { ok: true } : { ok: false, code: 'send_refused' };
-      },
-    });
-    late.start(chat);
-    await late.talk(400);
-    expect(attempts).toHaveLength(1);
-    accept = true;
-    for (let second = 0; second < 64; second += 4) {
-      await late.clock.advance(4_000);
-      await late.talk(40);
-    }
-    expect(attempts).toHaveLength(2);
-    expect(late.closes).toEqual([]);
-    expect(registry.enterVoice('fer-1', late.clock.nowMs())).toBe(false);
-  });
-
-  test('Talk to test, a refused grant and a missing Conversation send nothing, and a refused entry does not end the stream', async () => {
-    const testing = await rig();
-    testing.start(test_);
-    await testing.talk(400);
-    expect(testing.entered).toEqual([]);
-
-    const narrowed = await rig({ mayChat: () => false });
-    narrowed.start(chat);
-    await narrowed.talk(400);
-    expect(narrowed.entered).toEqual([]);
-
-    const refused = await rig({ send: async () => ({ ok: false, code: 'send_refused' }) });
-    refused.start(chat);
-    await refused.talk(1_000);
-    expect(refused.closes).toEqual([]);
-    expect(refused.audited).toEqual([]);
-    expect(refused.snapshot().state).toBe('listening');
-
-    // A send that throws (the socket closed under it) is the same: the stream carries on and the person can talk.
-    const thrown = await rig({
-      send: async () => {
-        throw new Error('the socket closed under the send');
-      },
-    });
-    thrown.start(chat);
-    await thrown.talk(1_000);
-    expect(thrown.closes).toEqual([]);
-    expect(thrown.snapshot().state).toBe('listening');
-  });
-});
-
-describe('V1b: leaving voice mode', () => {
-  const OFF = { ferretId: 'fer-1', message: VOICE_EXIT_MESSAGE, sendId: 'voice-off:vm-test-session' };
-
-  test('Stop: the ferret is told voice mode is off, once, at once', async () => {
-    const r = await rig();
-    r.start(chat);
-    await r.talk(400);
-    await r.talk(40, { control: 'end' });
-    expect(r.exited).toEqual([OFF]);
-    // The device's close after its end is not a second stop, and nothing more is said however long we wait.
-    r.stream.close({ code: 1000 } as never);
-    await r.clock.advance(EXIT_GRACE_MS * 2);
-    expect(r.exited).toHaveLength(1);
-  });
-
-  test('start again after a stop: "voice mode on" is sent again, and a second stop says "off" again', async () => {
-    const registry = new StreamRegistry();
-    const first = await rig({ registry });
-    first.start(chat);
-    await first.talk(400);
-    await first.talk(40, { control: 'end' });
-    expect(first.exited).toHaveLength(1);
-    const second = await rig({ registry });
-    second.start({ ...chat, session: 'vm-second-session' });
-    await second.talk(400);
-    expect(second.entered.map(each => each.sendId)).toEqual(['voice-on:vm-second-session']);
-    await second.talk(40, { control: 'end' });
-    expect(second.exited.map(each => each.sendId)).toEqual(['voice-off:vm-second-session']);
-  });
-
-  test('leaving the chat (the device closes normally) says it once', async () => {
-    const r = await rig();
-    r.start(chat);
-    await r.talk(400);
-    r.stream.close({ code: 1000 } as never);
-    await settle();
-    expect(r.exited).toEqual([OFF]);
-  });
-
-  test('voice mode that never started says nothing: no session, Talk to test, a refused entry', async () => {
-    const noSession = await rig();
-    noSession.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
-    await noSession.talk(400);
-    await noSession.talk(40, { control: 'end' });
-    expect(noSession.exited).toEqual([]);
-
-    const testing = await rig();
-    testing.start(test_);
-    await testing.talk(400);
-    await testing.talk(40, { control: 'end' });
-    expect(testing.exited).toEqual([]);
-
-    const sent: string[] = [];
-    const refused = await rig({
-      send: async (_ferret, message) => {
-        sent.push(message);
-        return { ok: false, code: 'send_refused' };
-      },
-    });
-    refused.start(chat);
-    await refused.talk(400);
-    await refused.talk(40, { control: 'end' });
-    expect(sent).toEqual([VOICE_ENTRY_MESSAGE]);
-  });
-
-  test('an exit message the ferret cannot take is not fatal: the stream is over, and the next voice mode tells it afresh', async () => {
-    const registry = new StreamRegistry();
-    const asked: string[] = [];
-    const r = await rig({
-      registry,
-      send: async (_ferret, message) => {
-        asked.push(message.slice(0, 16));
-        if (message.startsWith('(voice mode off)')) throw new Error('the conversation went away');
-        return { ok: true };
-      },
-    });
-    r.start(chat);
-    await r.talk(400);
-    await r.talk(40, { control: 'end' });
-    await settle();
-    expect(asked).toEqual(['(voice mode on) ', '(voice mode off)']);
-    expect(registry.enterVoice('fer-1', r.clock.nowMs())).toBe(true);
-  });
-
-  test('the machine lost: a stream that drops and never comes back says it once, after the grace', async () => {
-    const r = await rig();
-    r.start(chat);
-    await r.talk(400);
-    r.stream.close(); // no status: the link went
-    await settle();
-    expect(r.exited).toEqual([]);
-    await r.clock.advance(EXIT_GRACE_MS - 1_000);
-    expect(r.exited).toEqual([]);
-    await r.clock.advance(2_000);
-    await settle();
-    expect(r.exited).toEqual([OFF]);
-    await r.clock.advance(EXIT_GRACE_MS * 2);
-    expect(r.exited).toHaveLength(1);
-  });
-
-  test('a blip is not a stop: the same session reopening inside the grace says nothing, and its later Stop says it once', async () => {
-    const registry = new StreamRegistry();
-    const first = await rig({ registry });
-    first.start(chat);
-    await first.talk(400);
-    first.stream.close();
-    await first.clock.advance(5_000);
-    const again = await rig({ registry });
-    again.start(chat);
-    await again.talk(400);
-    await first.clock.advance(EXIT_GRACE_MS * 2);
-    expect(first.exited).toEqual([]);
-    expect(again.exited).toEqual([]);
-    await again.talk(40, { control: 'end' });
-    expect(again.exited).toEqual([OFF]);
-  });
-
-  test('a lost stream followed by a NEW voice-mode session says the old one is off before the new one is on', async () => {
-    const registry = new StreamRegistry();
-    const order: string[] = [];
-    const log = (message: string): Promise<{ ok: true }> => {
-      order.push(message.slice(0, 16));
-      return Promise.resolve({ ok: true });
-    };
-    const first = await rig({ registry, send: async (_f, message) => log(message) });
-    first.start(chat);
-    await first.talk(400);
-    first.stream.close();
-    const next = await rig({ registry, send: async (_f, message) => log(message) });
-    next.start({ ...chat, session: 'vm-new-session' });
-    await next.talk(400);
-    expect(order).toEqual(['(voice mode on) ', '(voice mode off)', '(voice mode on) ']);
-  });
-});
 
 describe('the voice stream: what the machine hears and shows', () => {
   test('Talk to test: live words appear while you speak, the final words follow the pause, and nothing is sent', async () => {
@@ -594,7 +285,7 @@ describe('the voice stream: when it sends, and when it must not', () => {
     await speakThenPause(r);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]).toMatchObject({ ferretId: 'fer-1', sendId: 'abc123:1' });
-    expect(r.sent[0]?.message).toStartWith('(voice) please check');
+    expect(r.sent[0]?.message).toStartWith('(voice mode on) (voice) please check');
     expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123:1' });
     await r.talk(2_000);
     expect(r.sent).toHaveLength(1);
@@ -763,10 +454,8 @@ describe('the voice stream: when it sends, and when it must not', () => {
   test('a send the mailbox refused is reported, not repeated', async () => {
     let calls = 0;
     const r = await rig({
-      send: async (_ferret, message) => {
-        // The entry message is not a turn: only what the person said counts here.
-        if (message.startsWith('(voice) ')) calls += 1;
-        else if (message.startsWith('(voice mode on)')) return { ok: true };
+      send: async () => {
+        calls += 1;
         return { ok: false, code: 'send_refused' };
       },
     });
@@ -779,10 +468,8 @@ describe('the voice stream: when it sends, and when it must not', () => {
   test('an acknowledgement that never came (the send threw) is not retried by the stream', async () => {
     let calls = 0;
     const r = await rig({
-      send: async (_ferret, message) => {
-        // The entry message is not a turn: only what the person said counts here.
-        if (message.startsWith('(voice) ')) calls += 1;
-        else if (message.startsWith('(voice mode on)')) return { ok: true };
+      send: async () => {
+        calls += 1;
         throw new Error('the socket closed under the send');
       },
     });
@@ -1855,7 +1542,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(4_000);
     await talkThenPause(r);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Mm-hm.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Mm-hm.');
   });
 
   test('real words over the reply are sent as always, and so is a stop word with more in it', async () => {
@@ -1867,7 +1554,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       await r.talk(1_000);
       await talkThenPause(r);
       expect(r.sent).toHaveLength(1);
-      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+      expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
       expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     }
   });
@@ -1896,7 +1583,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       await r.talk(1_000);
       await talkThenPause(r);
       expect(r.sent).toHaveLength(1);
-      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+      expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
       expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     },
   );
@@ -1907,7 +1594,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     await talkThenPause(r);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Stop.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Stop.');
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
   });
 
@@ -1932,7 +1619,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     release();
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Yes.');
   });
 
   test('a "Yes" said right after the person hushed the reply is an answer and is sent (review 3358 fix1, 2)', async () => {
@@ -1960,7 +1647,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await talkThenPause(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Yes.');
   });
 
   test('a hush stops the run: the next reply\'s sound does not make a "Yes" said before it look like overlap', async () => {
@@ -2006,7 +1693,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.snapshots().some(snapshot => snapshot.audio !== undefined)).toBe(true);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Yes.');
   });
   // ─── review 3361, 2: the audio timeline. A device that declares it marks each unit captured while its reply was HEARD, so
   // a delay on the uplink, constant or not, cannot move a "yes" said before the reply into it. ────────────────────────────────
@@ -2032,7 +1719,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.snapshots().some(snapshot => snapshot.audio !== undefined)).toBe(true);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice) Yes.');
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Yes.');
   });
 
   test('a constant 1.2 s uplink delay: an "Mm-hm" captured while the reply was heard is still dropped (review 3361, 2)', async () => {
@@ -2088,6 +1775,123 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await talkThenPause(r);
     expect(r.sent).toHaveLength(1);
   });
+
+  // ─── voice echo fix: the reply's own words heard back through the microphone are not a message. Every line is invented
+  // (a 2-word echo cut from the start of a longer line). ─────────────────────────────────────────────────────────────────────
+  const ECHO_LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
+  const SAID_BACK = 'From Cedar.';
+  const LAST_WORDS = 'club every Thursday evening';
+  const heardBack = async (
+    said: string,
+    options: { waitMs?: number; cut?: boolean; line?: string } = {},
+  ): Promise<Rig> => {
+    const r = await rig({ ...decoding(said), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, options.line ?? ECHO_LINE);
+    await r.talk(1_000);
+    // The phone stopped its reply on the echo: the hush with its cut reaches the machine before the turn ends.
+    if (options.cut === true) r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    if (options.waitMs !== undefined) await r.talk(options.waitMs);
+    await talkThenPause(r);
+    return r;
+  };
+
+  test('the first words of the line, heard back over it, are dropped as an echo and the ferret is sent nothing', async () => {
+    const r = await heardBack(SAID_BACK);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+
+  test('a cut that hushed the reply first does not erase what the echo is compared with', async () => {
+    const r = await heardBack(SAID_BACK, { cut: true });
+    // The cut's own note ("[cut after: …]") may go on its own; the echo is never sent as the person's words.
+    expect(r.sent.filter(each => each.message.includes('(voice)'))).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  });
+
+  test('the echo is counted in the log, never its words', async () => {
+    const logged: { message: string; fields?: Record<string, unknown> }[] = [];
+    const r = await rig({
+      ...decoding(SAID_BACK),
+      reply: voice(),
+      log: { info: (message, fields) => void logged.push({ message, fields }) },
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, ECHO_LINE);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    const echoed = logged.filter(entry => entry.message === 'voice.stream.echo_dropped');
+    expect(echoed).toHaveLength(1);
+    expect(echoed[0]?.fields).toMatchObject({ words: 2 });
+    expect(JSON.stringify(logged)).not.toContain('Cedar');
+  });
+
+  test('the last words of the line, whose onset is just after its last sound, are an echo; the same words long after are sent', async () => {
+    const near = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 1_000 });
+    expect(near.sent).toEqual([]);
+    expect(near.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    const far = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 4_000 });
+    expect(far.sent).toHaveLength(1);
+    expect(far.sent[0]?.message).toBe(`(voice) ${LAST_WORDS}`);
+  });
+
+  test('speech that differs, or adds real words of its own, over the reply is still sent', async () => {
+    for (const said of ['Actually change the name instead', 'From Cedar but where do I park', 'No.']) {
+      const r = await heardBack(said);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+    }
+  });
+
+  test.each([
+    [
+      'a correction with a changed value',
+      'Please switch to production',
+      'Please switch to staging, then run all of the tests.',
+    ],
+    ['a standalone command the reply also said', 'Continue', "I'll continue with the tests once this one is done."],
+  ])('%s over the reply is sent (review 3378, 1)', async (_name, said, line) => {
+    const r = await heardBack(said, { line });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+  });
+
+  test('a replacement reply does not inherit the cut reply’s words (review 3378, 3)', async () => {
+    const said = 'Close the window';
+    const r = await rig({ ...decoding(said), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Close the window and the door, then lock up.');
+    await r.talk(1_000);
+    // The page cut it, and a replacement about settings starts at once, well inside the cut reply's echo tail.
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    r.stream.fromClient(
+      encodeSpeakFrame({ t: 'speak', id: 1, text: 'Your settings are saved, and the theme is dark now.' }),
+    );
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
+      `(voice) ${said}`,
+    ]);
+  });
+
+  test('a near-miss of a name over the reply is a correction and is sent', async () => {
+    const said = 'Send the invite to Mario';
+    const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+  });
+
+  test.each([
+    ['Stop.', 'stop_word'],
+    ['Mm-hm.', 'backchannel'],
+  ])('%p over the reply is still dropped as %s, not as an echo', async (said, code) => {
+    const r = await heardBack(said);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
+  });
 });
 
 describe('mixed versions: `began` goes only to a device that declared the audio timeline (review 3361, 1)', () => {
@@ -2126,5 +1930,129 @@ describe('mixed versions: `began` goes only to a device that declared the audio 
       // units early, as it does for every turn).
       expect(hearing?.began).toBe(13);
     }
+  });
+});
+
+describe('voice mode on and off sends nothing; the first spoken turn carries the ON marker', () => {
+  const speakThenPause = async (r: Rig): Promise<void> => {
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+  };
+  const ON = '(voice mode on) (voice) ';
+
+  test('REGRESSION: ON then OFF 12 s later, with a turn queued while starting, sends only that one message', async () => {
+    const r = await rig();
+    r.start(chat);
+    await r.talk(400);
+    // Starting alone sent nothing: no entry message, however long the stream stays open.
+    expect(r.sent).toEqual([]);
+    await r.talk(2_000, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+    await r.clock.advance(12_000);
+    await r.talk(40, { control: 'end' });
+    await settle();
+    r.stream.close({ code: 1000 } as never);
+    await r.clock.advance(60_000);
+    await settle();
+    // Exactly the person's one message: nothing on ON, nothing on OFF, and so nothing typed into the ferret's input.
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toStartWith(ON);
+    expect(r.sent.some(each => each.sendId.startsWith('voice-on:') || each.sendId.startsWith('voice-off:'))).toBe(
+      false,
+    );
+    expect(r.sent.some(each => each.message.startsWith('(voice mode off)'))).toBe(false);
+  });
+
+  test('starting and stopping alone never calls send, even when the link is lost', async () => {
+    let calls = 0;
+    const send: StreamParts['send'] = async () => {
+      calls += 1;
+      return { ok: true };
+    };
+    const stopped = await rig({ send });
+    stopped.start(chat);
+    await stopped.talk(400);
+    await stopped.talk(40, { control: 'end' });
+    await settle();
+    const lost = await rig({ send });
+    lost.start(chat);
+    await lost.talk(400);
+    lost.stream.close();
+    await lost.clock.advance(120_000);
+    await settle();
+    expect(calls).toBe(0);
+  });
+
+  test('only the first spoken turn of a session carries the marker; a reconnect of the same session does not', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await first.talk(1_500);
+    await first.talk(2_500, { loud: true });
+    await first.talk(3_000);
+    await first.talk(2_500, { loud: true });
+    await first.talk(3_000);
+    expect(first.sent.map(each => each.message.startsWith(ON))).toEqual([true, false]);
+    expect(first.sent[1]?.message).toStartWith('(voice) ');
+    first.stream.close();
+    const again = await rig({ registry });
+    again.start(chat);
+    await speakThenPause(again);
+    expect(again.sent).toHaveLength(1);
+    expect(again.sent[0]?.message).toStartWith('(voice) ');
+  });
+
+  test('a new session carries the marker again', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await speakThenPause(first);
+    first.stream.close();
+    const next = await rig({ registry });
+    next.start({ ...chat, session: 'vm-new-session' });
+    await speakThenPause(next);
+    expect(next.sent[0]?.message).toStartWith(ON);
+  });
+
+  test('a refused first turn does not mark the session: the next turn carries it', async () => {
+    const registry = new StreamRegistry();
+    let accept = false;
+    const messages: string[] = [];
+    const r = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        return accept ? { ok: true } : { ok: false, code: 'send_refused' };
+      },
+    });
+    r.start(chat);
+    await speakThenPause(r);
+    accept = true;
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(messages).toHaveLength(2);
+    expect(messages.map(message => message.startsWith(ON))).toEqual([true, true]);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(messages.at(-1)?.startsWith(ON)).toBe(false);
+  });
+
+  test('a cut note comes first: [cut after: …] (voice mode on) (voice) words', async () => {
+    const r = await rig();
+    r.start(chat);
+    await speakThenPause(r);
+    expect(r.sent[0]?.message).toMatch(/^\(voice mode on\) \(voice\) /u);
+    expect(formatSpokenTurn('check the build', '[cut after: "the build"]', true)).toBe(
+      '[cut after: "the build"] (voice mode on) (voice) check the build',
+    );
+  });
+
+  test('a client that names no session carries no marker', async () => {
+    const noSession = await rig();
+    noSession.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
+    await speakThenPause(noSession);
+    expect(noSession.sent[0]?.message).toStartWith('(voice) ');
   });
 });

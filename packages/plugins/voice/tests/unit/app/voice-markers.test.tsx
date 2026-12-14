@@ -36,16 +36,25 @@ describe('VoiceMarkerBody', () => {
     expect(view.container.textContent).not.toContain('[cut after');
   });
 
-  test('draws the entry message as one chip with no words', async () => {
-    const view = await draw('(voice mode on) Speak a short reply first.');
-    expect(view.container.querySelector('[data-voice-marker="entry"]')?.textContent).toBe('Voice mode on');
-    expect(view.container.querySelector('p')).toBeNull();
+  test('draws the ON marker as a quiet chip beside Spoken, in the same bubble as the words', async () => {
+    const view = await draw(formatSpokenTurn('check the logs', undefined, true));
+    const chips = [...view.container.querySelectorAll('[data-voice-marker]')].map(chip => chip.textContent);
+    expect(chips).toEqual(['Voice mode on', 'Spoken']);
+    expect(view.container.querySelector('p')?.textContent).toBe('check the logs');
+    expect(view.container.textContent).not.toContain('(voice');
   });
 
-  test('draws the exit message as one chip with no words, like the entry', async () => {
-    const view = await draw('(voice mode off) Voice mode is over: stop writing <voice> lines.');
-    expect(view.container.querySelector('[data-voice-marker="exit"]')?.textContent).toBe('Voice mode off');
-    expect(view.container.querySelector('p')).toBeNull();
+  test('draws a cut note, the ON marker and Spoken as three chips, each key unique', async () => {
+    const view = await draw(formatSpokenTurn('use the other one', '[cut after: "two files"]', true));
+    const kinds = [...view.container.querySelectorAll('[data-voice-marker]')].map(chip =>
+      chip.getAttribute('data-voice-marker'),
+    );
+    expect(kinds).toEqual(['cut', 'entry', 'spoken']);
+  });
+
+  test('a message that says voice mode is off is plain text: there is no off marker', async () => {
+    const view = await draw('(voice mode off) back to normal');
+    expect(view.container.querySelector('[data-voice-markers]')).toBeNull();
   });
 
   test('leaves any other message as the chat’s own words', async () => {

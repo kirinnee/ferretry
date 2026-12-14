@@ -1,5 +1,5 @@
 /**
- * Scores what a stream SENT against the clips, in order: the "(voice mode on)" notice is not speech, the "(voice) " tag is
+ * Scores what a stream SENT against the clips, in order: the "(voice mode on) " and "(voice) " tags are
  * stripped, and each message goes to the current clip or the next, whichever it matches better (messages come in clip order).
  */
 import { pct, pooled, score, type Score } from './wer.ts';
@@ -7,8 +7,12 @@ import { pct, pooled, score, type Score } from './wer.ts';
 export const spoken = (sent: readonly { message: string }[]): string[] =>
   sent
     .map(s => s.message)
-    .filter(m => !m.startsWith('(voice mode'))
-    .map(m => m.replace(/^\[[^\]]*\]\s*/u, '').replace(/^\(voice\)\s*/u, ''));
+    .map(m =>
+      m
+        .replace(/^\[[^\]]*\]\s*/u, '')
+        .replace(/^\(voice mode on\)\s*/u, '')
+        .replace(/^\(voice\)\s*/u, ''),
+    );
 
 export function scoreSends(
   names: readonly string[],

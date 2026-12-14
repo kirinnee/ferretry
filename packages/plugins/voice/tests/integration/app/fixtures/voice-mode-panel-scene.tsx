@@ -68,8 +68,6 @@ const fake = {
   loudFrom: undefined as number | undefined,
   /** The audio context's own time when last read: it stays 0 in a browser with no running audio clock (a headless one with no output). */
   clock: 0,
-  /** The asks to the machine to tell the ferret (`POST /v1/voice/entry`), kept apart from what the person said. */
-  entries: [] as { ferretId: string; session: string }[],
 };
 (window as unknown as { __fake: typeof fake }).__fake = fake;
 /**
@@ -173,15 +171,11 @@ const view = {
 /** Whether Ferrets still reads the ferret as stopped (`talk=stopped`, until Resume). */
 let ferretStopped = talk === 'stopped';
 const client = {
-  call: async (route: string, init?: { body?: { message?: string; ferretId?: string; session?: string } }) => {
+  call: async (route: string) => {
     if (route === 'GET /v1/ferrets/:ferretId') return { state: ferretStopped ? 'stopped' : 'idle' };
     if (route === 'POST /v1/ferrets/:ferretId/resume') {
       ferretStopped = false;
       return {};
-    }
-    if (route === 'POST /v1/voice/entry') {
-      fake.entries.push({ ferretId: init?.body?.ferretId ?? '', session: init?.body?.session ?? '' });
-      return { sent: true };
     }
     fake.reads += 1;
     if (route === 'POST /v1/voice/engine/install') fake.installs += 1;

@@ -4,11 +4,18 @@
  * {@link MAX_PIECE_WORDS} words, preferring conjunctions. A clause too short to stand alone joins its neighbour. Numbers are written
  * out first, because the voice's English lexicon has no digits and would skip them. Pure and total.
  */
+import { LINE_CAPTION_MAX_CHARS } from '../../../contract/index.ts';
+
 const MAX_PIECE_WORDS = 12;
 const SHORT_CLAUSE = 3;
 const CLAUSE_STARTS = new Set(['and', 'but', 'because', 'so', 'when', 'while']);
-/** The model is not asked for more than this at once: a longer piece is cut at a space. */
-const MAX_PIECE_CHARS = 280;
+/**
+ * A longer piece is cut at a space. It is the caption's own cap, so every piece's words reach the phone with its sound (the
+ * phone's echo check compares with them; review 3378, 4).
+ */
+const MAX_PIECE_CHARS = LINE_CAPTION_MAX_CHARS;
+/** The model is not asked for more than this at once: only a single token longer than this is cut inside. */
+const MAX_TOKEN_CHARS = 280;
 
 const words = (text: string): number => text.split(/\s+/u).filter(word => word.length > 0).length;
 
@@ -63,9 +70,11 @@ function cut(piece: string): string[] {
     return [...cut(tokens.slice(0, boundary).join(' ')), ...cut(tokens.slice(boundary).join(' '))];
   }
   if (piece.length <= MAX_PIECE_CHARS) return [piece];
-  // Any word boundary will do, even an early one: a token is cut inside only when it alone exceeds the limit.
+  // Any word boundary will do, even an early one. A first token too long for a caption ends its own piece, and is cut inside only
+  // when it alone exceeds what the model is asked for at once.
   const space = piece.lastIndexOf(' ', MAX_PIECE_CHARS);
-  const at = space > 0 ? space : MAX_PIECE_CHARS;
+  const token = piece.indexOf(' ');
+  const at = space > 0 ? space : token > 0 && token <= MAX_TOKEN_CHARS ? token : MAX_TOKEN_CHARS;
   return [piece.slice(0, at).trim(), ...cut(piece.slice(at).trim())].filter(part => part.length > 0);
 }
 
