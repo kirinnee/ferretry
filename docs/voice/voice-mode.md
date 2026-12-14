@@ -449,13 +449,16 @@ The owner's words: "dont make it immediately reply \"ok\", that's kinda annoying
 
 - **The app's spoken "Okay."** (the 1.5 s fallback of decision D2: `ack.ts`, `ack-listener.tsx`) is deleted. After a send nothing is said by the app.
 - **The ferret's opener.** `instructions/voice.md` no longer says "your very first output must be a short line". It says: never open with an
-  acknowledgement like "OK" or "Sure", reply once with something real in one `<voice>` block (up to 6 sentences), ask one short question if
-  the request is unclear, and only for work over 30 seconds add at most one short progress line. "I've put it in our chat" stays for
+  acknowledgement like "OK" or "Sure"; BEFORE any tool, send one short `<voice>` message with real content (what it will do and roughly how
+  long, or one clarifying question if the ask is unclear, then stop and wait); then work in silence and give the answer as its own message
+  (up to 6 sentences). The opener is **spoken** (owner 2026-12-13: "reply first … before doing their search so it doesn't feel so long, or ask
+  for clarification"): the app never holds the first line of a turn. "I've put it in our chat" stays for
   anything visual.
 - **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). Off:
-  while the ferret is `working` its lines are held, a line the ferret used a tool after is progress and is never said, and what is still held
-  when the turn ends (the reply) is said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`).
-  The cost of off is that the reply starts when the turn ends, not when its line closes.
+  while the ferret is `working` the FIRST line of the turn (its opener, or the clarifying question it stops on) is said as it closes, the lines
+  after it are held, one the ferret used a tool after is progress and is never said, and what is still held when the turn ends (the answer) is
+  said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that the answer starts
+  when the turn ends, not when its line closes.
 
 The gate table below is the **earlier** wording ("first output must be …"), kept as the record of that measurement. **The new wording is
 not measured** on a real ferret yet: a gap, to run with the next gate.

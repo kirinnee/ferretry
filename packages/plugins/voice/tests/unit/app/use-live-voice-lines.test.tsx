@@ -448,54 +448,161 @@ describe('live voice lines on the page', () => {
   });
 });
 
-describe('Speak progress off (the default in the app): the ferret replies once', () => {
+describe('Speak progress off (the default in the app): the opener and the answer are said, nothing between', () => {
   const ask = person('u1');
+  const OPENER = '<voice>I will check the sign-in code and the tests, give me a minute.</voice>';
+  const OPENER_TEXT = 'I will check the sign-in code and the tests, give me a minute.';
   const turnOf = (text: string, turn: Page['turn'], extra: readonly PickerRow[] = []): Page => ({
     rows: [person('u0'), ask, ferret(text), ...extra],
     turn,
     at: turn === 'working' ? 1_000 : 10_000,
   });
+  /** [opener, tool use, answer], as the page sees it once the answer has closed. */
+  const withAnswer = (turn: Page['turn']): Page => ({
+    rows: [person('u0'), ask, ferret(OPENER), tool(), ferret('<voice>The tests pass.</voice>', 'a2')],
+    turn,
+    at: turn === 'working' ? 1_000 : 10_000,
+  });
 
-  test('a line the ferret closes while it works is held, then said once when the turn ends', async () => {
+  test('a turn of [opener, tool use, answer] says the opener before the tool runs AND the answer when the turn ends', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
-    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
-    expect(r.said).toHaveLength(0);
-    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'your-turn')));
-    expect(r.said.map(line => line.text)).toEqual(['Found the bug.']);
+    await mounted.render(r.tree(turnOf(OPENER, 'working')));
+    // Said at once, before any tool: this is what makes a long search not feel long.
+    expect(r.said.map(({ id: _id, ...line }) => line)).toEqual([{ text: OPENER_TEXT, kind: 'first' }]);
+    await mounted.render(r.tree(turnOf(OPENER, 'working', [tool()])));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    await mounted.render(r.tree(withAnswer('working')));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    await mounted.render(r.tree(withAnswer('your-turn')));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'The tests pass.']);
+    await settle();
+    // The end-of-turn reading has nothing left to say: both lines were said live.
+    expect(r.synth.spoken).toHaveLength(0);
+  });
+
+  test('a turn that is only a clarifying question says it, once', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    await mounted.render(r.tree(turnOf('<voice>Which repo do you mean?</voice>', 'working')));
+    expect(r.said.map(line => line.text)).toEqual(['Which repo do you mean?']);
+    await mounted.render(r.tree(turnOf('<voice>Which repo do you mean?</voice>', 'your-turn')));
+    await settle();
+    expect(r.said.map(line => line.text)).toEqual(['Which repo do you mean?']);
+    expect(r.synth.spoken).toHaveLength(0);
+  });
+
+  test('a progress line between the opener and the answer is held, then dropped once a tool follows it: still at most the opener and the answer', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const opener = ferret(OPENER);
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'working', at: 1_000 }));
+    await mounted.render(r.tree({ rows: [person('u0'), ask, opener, step], turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, opener, step, tool(), answer], turn: 'working', at: 1_000 }),
+    );
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, opener, step, tool(), answer], turn: 'your-turn', at: 10_000 }),
+    );
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
+  });
+
+  test('narration and the tool call after it arriving in ONE update is progress: never said, the answer still is', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const opener = ferret(OPENER);
+    await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'working', at: 1_000 }));
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    // The narration, the tool after it and the answer all arrive together.
+    const rows = [person('u0'), ask, opener, step, tool(), answer];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+    await settle();
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    // The end-of-turn reading does not pick the dropped narration up either.
+    expect(r.synth.spoken).toHaveLength(0);
+  });
+
+  describe('the transcript drawn ahead of the turn state, with the real queue', () => {
+    const SPOKEN = (r: ReturnType<typeof rig>) => r.machine.spoken.map(line => line.text);
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+
+    for (const before of ['working', 'your-turn'] as const) {
+      test(`narration arriving with its tool call at your-turn (the view before was ${before}) is never queued: opener, then the answer`, async () => {
+        const r = rig({ sink: 'real', speakProgress: false });
+        mounted = await mount(r.tree(START));
+        const opener = ferret(OPENER);
+        await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: before, at: 1_000 }));
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+        // The transcript got ahead of the turn state: narration and the tool after it, drawn while the state is not `working`.
+        const rows = [person('u0'), ask, opener, tool(), step, tool('t2')];
+        await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+        await settle();
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+        await mounted.render(r.tree({ rows: [...rows, answer], turn: 'your-turn', at: 10_000 }));
+        await settle();
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      });
+    }
+  });
+
+  test('a ferret that starts with a tool skipped the opener: its first tagged line is progress, held, not said at once', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const status = ferret('<voice>Still reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), status], turn: 'working', at: 1_000 }));
+    expect(r.said).toEqual([]);
+    // A tool after it proves it progress; the answer that follows is said when the turn ends.
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    const rows = [person('u0'), ask, tool(), status, tool('t2'), answer];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said).toEqual([]);
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Found the cause.']);
+  });
+
+  test('Speak progress ON still says that first line after a tool as it closes', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    const status = ferret('<voice>Still reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), status], turn: 'working', at: 1_000 }));
+    expect(r.said.map(({ id: _id, ...line }) => line)).toEqual([{ text: 'Still reading the logs.', kind: 'line' }]);
+  });
+
+  test('the answer is held while the ferret works and said once when the turn ends', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const text = `${OPENER}\n\n<voice>Found the bug.</voice>`;
+    await mounted.render(r.tree(turnOf(text, 'working')));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    await mounted.render(r.tree(turnOf(text, 'your-turn')));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the bug.']);
   });
 
   test('a held line is never started from a hidden tab when the turn ends', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
-    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
-    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'working'), visible: false }));
-    await mounted.render(r.tree({ ...turnOf('<voice>Found the bug.</voice>', 'your-turn'), visible: false }));
-    expect(r.said).toHaveLength(0);
-  });
-
-  test('a line the ferret used a tool after is progress and is never said, held or not', async () => {
-    const r = rig({ speakProgress: false });
-    mounted = await mount(r.tree(START));
-    await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working')));
-    const withTool = [tool()];
-    await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working', withTool)));
-    const done = {
-      rows: [person('u0'), ask, ferret('<voice>Looking.</voice>'), tool(), ferret('<voice>It passes.</voice>', 'a2')],
-      turn: 'your-turn',
-      at: 10_000,
-    } satisfies Page;
-    await mounted.render(r.tree(done));
-    expect(r.said.map(line => line.text)).toEqual(['It passes.']);
+    const text = `${OPENER}\n\n<voice>Found the bug.</voice>`;
+    await mounted.render(r.tree(turnOf(text, 'working')));
+    await mounted.render(r.tree({ ...turnOf(text, 'working'), visible: false }));
+    await mounted.render(r.tree({ ...turnOf(text, 'your-turn'), visible: false }));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
   });
 
   test('the person cutting in drops what was held', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
-    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'working')));
+    const text = `${OPENER}\n\n<voice>Found the bug.</voice>`;
+    await mounted.render(r.tree(turnOf(text, 'working')));
     await interact(async () => r.cut());
-    await mounted.render(r.tree(turnOf('<voice>Found the bug.</voice>', 'your-turn')));
-    expect(r.said).toHaveLength(0);
+    await mounted.render(r.tree(turnOf(text, 'your-turn')));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
   });
 
   test('turned ON, a line is said as it closes, as before', async () => {

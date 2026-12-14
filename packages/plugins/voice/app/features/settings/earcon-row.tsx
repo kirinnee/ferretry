@@ -31,7 +31,7 @@ function EarconRow() {
   );
 }
 
-/** "Speak progress": this device's choice, kept in this browser. Off by default: the ferret replies once, when it is done. */
+/** "Speak progress": this device's choice, kept in this browser. Off by default: only the opener and the answer are said. */
 function SpeakProgressRow() {
   const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   return (

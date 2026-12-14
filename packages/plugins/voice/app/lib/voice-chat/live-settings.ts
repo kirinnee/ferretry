@@ -76,7 +76,7 @@ export interface LiveVoiceSettings {
   readonly voiceModeSounds: boolean;
   /**
    * Voice mode says the ferret's progress lines too (a short word at a real step while it works). OFF by default (owner
-   * 2026-12-13: "dont make it immediately reply ok"): the ferret replies once, in one block, when its turn is done.
+   * 2026-12-13: "dont make it immediately reply ok"): the opener (before any tool) and the answer are said, the lines between are not.
    */
   readonly speakProgress: boolean;
   /**

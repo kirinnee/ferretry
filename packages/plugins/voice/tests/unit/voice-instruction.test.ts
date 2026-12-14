@@ -17,7 +17,7 @@ const TEXT = read('instructions/voice.md')?.trim() ?? '';
 describe('the Voice instruction', () => {
   test('says exactly this', () => {
     expect(TEXT).toBe(
-      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Never open with an acknowledgement like "OK" or "Sure", and say nothing before you start. Reply once, with something real, in one block: `<voice>up to 6 plain sentences</voice>` with the answer. If unsure what the person wants, ask one short question. Only if the work will take over 30 seconds, add at most one `<voice>one short line</voice>`, never filler. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. After `(voice mode off)` voice mode is gone: stop writing `<voice>` lines and answer in normal text. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
+      'Voice: a message that starts with `(voice)` was spoken aloud. The person only listens and is not looking at the screen: they hear only your `<voice>…</voice>` lines. A message that starts with `(voice mode on)` switches this on. Never open with a bare acknowledgement like "OK" or "Sure". Before any tool, send one short message with real content: `<voice>one short line</voice>` saying what you will do and about how long, like "I will check the sign-in code and the tests, give me a minute". If the ask is unclear, ask one short question there instead and wait. Then work in silence and give the answer as its own message: `<voice>up to 6 plain sentences</voice>`. No tool needed: just answer. Never filler. Never wait for speech to finish. Inside the tags: no code, tables, long lists, paths or IDs; keep lines short. When you point at something on screen, say it is put in our chat. Close every line in the same paragraph, never inside code. Text outside the tags is shown, not spoken. After `(voice mode off)` voice mode is gone: stop writing `<voice>` lines and answer in normal text. If a message begins with `[cut after: "…"]`, the person cut your reply off after those words: do not repeat what they heard.',
     );
   });
 
@@ -26,13 +26,14 @@ describe('the Voice instruction', () => {
       'was spoken aloud',
       'is not looking at the screen',
       'message that starts with `(voice mode on)` switches this on',
-      'Never open with an acknowledgement like "OK" or "Sure"',
-      'say nothing before you start',
-      'Reply once, with something real, in one block',
+      'Never open with a bare acknowledgement like "OK" or "Sure"',
+      'Before any tool, send one short message with real content',
+      'saying what you will do and about how long',
+      'If the ask is unclear, ask one short question there instead and wait',
+      'Then work in silence and give the answer as its own message',
       'up to 6 plain sentences',
-      'If unsure what the person wants, ask one short question',
-      'Only if the work will take over 30 seconds, add at most one `<voice>one short line</voice>`',
-      'never filler',
+      'No tool needed: just answer',
+      'Never filler',
       'Never wait for speech to finish',
       'no code, tables, long lists, paths or IDs',
       'say it is put in our chat',
@@ -49,8 +50,9 @@ describe('the Voice instruction', () => {
     }
   });
 
-  test('V2: never opens with an acknowledgement, and gives no example of one', () => {
-    expect(TEXT).toContain('Never open with an acknowledgement');
+  test('V2: never opens with a bare acknowledgement, and gives no example of one', () => {
+    expect(TEXT).toContain('Never open with a bare acknowledgement');
+    expect(TEXT).not.toContain('say nothing before you start');
     expect(TEXT).not.toContain('Sure, checking');
     expect(TEXT).not.toContain('very first output');
     expect(TEXT).not.toContain('before you call any tool');
@@ -58,7 +60,7 @@ describe('the Voice instruction', () => {
 
   test('is one paragraph, short enough to read every turn, with nothing `printf` would eat', () => {
     expect(TEXT).not.toContain('\n');
-    expect(TEXT.length).toBeLessThan(1_100);
+    expect(TEXT.length).toBeLessThan(1_300);
     expect(TEXT).not.toMatch(/['%]/u);
   });
 

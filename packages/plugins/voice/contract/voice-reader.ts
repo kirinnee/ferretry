@@ -145,6 +145,9 @@ export function createReader(closedLines: ClosedLines): LiveReader {
         epoch += 1;
       }
       const lastWork = held.findLastIndex(isWork);
+      // The opener is a line with NO tool call before it in the turn: a ferret that started with a tool skipped it, and its first
+      // tagged line is a status update (progress), not the opener.
+      const firstWork = held.findIndex((row, index) => index > lastPerson && isWork(row));
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
         const lines = closedLines(row.text);
@@ -153,7 +156,11 @@ export function createReader(closedLines: ClosedLines): LiveReader {
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
         if (silent || index < lastPerson || !visible || cutTurn) return;
         lines.slice(from).forEach((text, offset) => {
-          out.push({ id: lineId(row.id, from + offset), text, kind: linesThisTurn === 0 ? 'first' : 'line' });
+          out.push({
+            id: lineId(row.id, from + offset),
+            text,
+            kind: linesThisTurn === 0 && (firstWork === -1 || index < firstWork) ? 'first' : 'line',
+          });
           linesThisTurn += 1;
         });
         // The ferret used a tool after these words: they were narration, not the end of the turn.
