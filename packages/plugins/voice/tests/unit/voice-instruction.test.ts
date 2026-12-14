@@ -8,7 +8,7 @@ import manifest from '../../manifest.ts';
 /**
  * The words a lead ferret reads about voice mode (`instructions/voice.md`): pinned exactly so a change shows in review,
  * and checked against the `<voice>` grammar they teach (Conversation's `contract/voice-tag.ts`: closed segments, lower
- * case, one paragraph, never inside code), so the teaching cannot drift from what the page draws and the voice says.
+ * case, never inside code), so the teaching cannot drift from what the page draws and the voice says.
  */
 const PACKAGE = join(import.meta.dir, '../..');
 const read = (path: string): string | undefined => readFileSync(join(PACKAGE, path), 'utf8');
@@ -110,10 +110,12 @@ describe('the Voice instruction teaches the grammar the page reads', () => {
     ]);
   });
 
-  test('a line that runs across a paragraph, or sits in code, is not spoken, as the text says', () => {
-    expect(splitVoice('<voice>First half.\n\nsecond half.</voice>').filter(piece => piece.kind === 'voice')).toEqual(
-      [],
-    );
+  test('a line that runs across paragraphs is one spoken line; one that sits in code is not spoken', () => {
+    expect(
+      splitVoice('<voice>First half.\n\nsecond half.</voice>').flatMap(piece =>
+        piece.kind === 'voice' ? [piece.text] : [],
+      ),
+    ).toEqual(['First half. second half.']);
     expect(splitVoice('```\n<voice>Quoted.</voice>\n```').filter(piece => piece.kind === 'voice')).toEqual([]);
   });
 });
