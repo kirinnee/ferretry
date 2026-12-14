@@ -13,6 +13,20 @@ import { createLiveReader, type LiveReader, type LiveRow, type ReplyWords } from
 import type { LineKind } from '../../contract/index.ts';
 import type { LiveSink } from '../lib/voice-mode/live-lines.ts';
 
+interface LiveTurn {
+  readonly state: 'working' | 'your-turn' | 'needs-input' | null;
+  readonly at?: string;
+}
+
+/** The turn that owns the latest rows is over: the state is not `working`, and was not set before that turn's person message. */
+function turnOver(rows: readonly LiveRow[], turn: LiveTurn | undefined): boolean {
+  if (turn === undefined || turn.state === null) return true;
+  if (turn.state === 'working') return false;
+  const began = rows.findLast(row => row.kind === 'user' && row.peer === undefined)?.at;
+  const set = turn.at === undefined ? Number.NaN : Date.parse(turn.at);
+  return began === undefined || !Number.isFinite(set) || set >= began;
+}
+
 export interface LiveVoiceLinesInput {
   /** Voice mode is on for this ferret. */
   readonly active: boolean;
@@ -28,8 +42,13 @@ export interface LiveVoiceLinesInput {
    * (its answer) are said then. Absent or on: every line is said as it closes, as before.
    */
   readonly speakProgress?: boolean;
-  /** The ferret is working on a turn (the daemon's `working`). Only read while `speakProgress` is off. */
-  readonly working?: boolean;
+  /**
+   * The daemon's turn state AND the instant it was set (`turnState`, `turnStateAt`). Only read while `speakProgress` is off, to
+   * judge whether the turn that OWNS the held lines is over: a state dated before that turn began (the latest person message in
+   * the rows) is the PREVIOUS turn's, and counts as working. Chat draws the transcript before it applies the new state, so the
+   * state alone cannot say it. A state that dates nothing, or rows that do, are judged by the state alone.
+   */
+  readonly turn?: LiveTurn;
   /** The voice-mode panel's machine voice, or `undefined` while there is none (the panel is not up yet, or it went to the phone). */
   readonly sink: () => LiveSink | undefined;
   /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
@@ -48,7 +67,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const { active, rows, live, visible } = input;
   /** Speak progress is off: progress is never said, whatever the turn state the transcript is drawn against. */
   const quiet = input.speakProgress === false;
-  const holding = quiet && input.working === true;
+  const holding = quiet && !turnOver(rows, input.turn);
   /** Lines the reader has handed out that are held back until the turn ends (Speak progress off). */
   const held = useRef<{ id: string; text: string; kind: LineKind }[]>([]);
 

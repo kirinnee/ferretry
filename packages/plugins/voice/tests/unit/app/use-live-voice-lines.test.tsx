@@ -103,7 +103,7 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real'; speakProgr
       visible: page.visible ?? true,
       ...(options.speakProgress === undefined
         ? {}
-        : { speakProgress: options.speakProgress, working: page.turn === 'working' }),
+        : { speakProgress: options.speakProgress, turn: { state: page.turn, at: iso(page.at) } }),
       sink: () => sink,
       onCut: listener => {
         cutListeners.add(listener);
@@ -550,6 +550,41 @@ describe('Speak progress off (the default in the app): the opener and the answer
         expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
       });
     }
+
+    test('a new turn drawn while the state is still the PREVIOUS turn’s your-turn: its narration is held, then dropped by the next tool', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      mounted = await mount(r.tree(START));
+      const opener = ferret(OPENER);
+      // The previous turn's state (dated before this turn's person message) is still the one Chat holds.
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'your-turn', at: -1_000 }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener, tool(), step], turn: 'your-turn', at: -1_000 }));
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      // The state catches up, the next tool and the answer arrive, the turn ends.
+      const rows = [person('u0'), ask, opener, tool(), step, tool('t2'), answer];
+      await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      expect(r.synth.spoken).toHaveLength(0);
+    });
+
+    test('a fast turn that ends between polls (the state never said working) still plays its answer', async () => {
+      const r = rig({ sink: 'real', speakProgress: false });
+      mounted = await mount(r.tree(START));
+      const opener = ferret(OPENER);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'your-turn', at: -1_000 }));
+      // The next poll already shows the finished turn, dated after its message.
+      await mounted.render(
+        r.tree({ rows: [person('u0'), ask, opener, tool(), step, tool('t2'), answer], turn: 'your-turn', at: 10_000 }),
+      );
+      await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      expect(r.synth.spoken).toHaveLength(0);
+    });
   });
 
   test('a ferret that starts with a tool skipped the opener: its first tagged line is progress, held, not said at once', async () => {

@@ -45,6 +45,8 @@ export interface ReplyWords {
 
 export interface LiveRow {
   readonly id: string;
+  /** Epoch milliseconds of the row's first record, when known. */
+  readonly at?: number;
   readonly kind: string;
   readonly text: string;
   readonly sent?: unknown;

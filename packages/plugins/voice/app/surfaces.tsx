@@ -224,7 +224,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       visible: useDocumentVisible(),
       // "Speak progress" is off by default: only the opener and the answer are said, never the progress lines between them (owner 2026-12-13).
       speakProgress: useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.speakProgress,
-      working: turn.state === 'working',
+      turn: { state: turn.state, ...(turn.at === undefined ? {} : { at: turn.at }) },
       sink: () => voiceMode.live(subject),
       onCut: listener => voiceMode.onCut(subject, listener),
       onNewTurn: () => {
