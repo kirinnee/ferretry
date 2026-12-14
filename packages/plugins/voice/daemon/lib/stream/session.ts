@@ -374,9 +374,11 @@ export class VoiceStream implements SocketHandler {
       else if (this.phase === 'idle') {
         const holdMs = (this.holdSamples / SECOND) * 1000;
         if (this.held.due(this.parts.clock.nowMs(), holdMs, this.uplink.muted)) {
-          // Audio already here that began before the deadline (or the mute) is the rest of the sentence: look at it first.
-          if (this.samples.length > this.seenLength) await this.scanIdle(this.held.deadline(holdMs));
-          if (this.phase === 'idle') await this.sendHeld();
+          // Audio already here that began before the deadline (or the mute) is the rest of the sentence: look at it first, and
+          // give the detector the time it needs to see a voice that began just before the deadline.
+          const late = this.samples.length > this.seenLength && (await this.scanIdle(this.held.deadline(holdMs)));
+          if (this.phase === 'idle' && (late || this.held.settled(this.parts.clock.nowMs(), holdMs, this.uplink.muted)))
+            await this.sendHeld();
         } else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
         else await this.scanIdle();
         // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
@@ -391,10 +393,11 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
-  private async scanIdle(deadlineMs?: number): Promise<void> {
+  private async scanIdle(deadlineMs?: number): Promise<boolean> {
     const mark = this.uplink.unitsIn;
     const late = await this.listen(deadlineMs);
     if (this.phase === 'idle' && !late) this.unitsScanned = mark;
+    return late;
   }
 
   /** No turn is open: look at what has arrived for a voice. `true`: a voice began after the held words' `deadlineMs`, so no turn is opened (they go first). */
@@ -410,13 +413,14 @@ export class VoiceStream implements SocketHandler {
     if (cut > 0) this.samples.dropBefore(cut);
     this.seenLength = at - cut;
     if (first === undefined) return false;
-    // The onset on the stream clock: the end of what has arrived is "now".
-    if (startsAfter(this.parts.clock.nowMs() - ((at - first.start) / SECOND) * 1000, deadlineMs)) return true;
-    this.turn += 1;
-    // Whether the reply was being heard when the person STARTED speaking: placed by WHEN THE PHONE CAPTURED that sound
-    // (`capture.ts`), never by when it arrived or when this scan got to it: a stalled or always-slow uplink cannot move a "yes"
-    // said before the reply inside it.
+    // The onset on the phone's capture clock (`capture.ts`), never by when this scan got to it: a slow scan or a run of muted units
+    // cannot move the speech against the held words' deadline.
     const began = this.samples.unitAt(first.start);
+    const onsetMs = began === undefined ? undefined : this.capture.at(began);
+    if (onsetMs !== undefined && startsAfter(onsetMs, deadlineMs)) return true;
+    this.turn += 1;
+    // Whether the reply was being heard when the person STARTED speaking: placed by that same capture time, so a stalled or
+    // always-slow uplink cannot move a "yes" said before the reply inside it.
     const timeline = this.start?.timeline === 1;
     this.overReply = saidOverReply(began, this.capture, timeline, at => this.replyOut.playingAt(at));
     this.turnBegan = began === undefined ? undefined : Math.floor(began);
@@ -443,7 +447,7 @@ export class VoiceStream implements SocketHandler {
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
     const capped = length >= TURN_MAX_SAMPLES;
     if (muted || (!isDictation(this.start) && silence >= this.doneSamples) || capped) {
-      await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN), { muted, capped }, silence);
+      await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN), { muted, capped });
       return;
     }
     // Only the voice and a short margin after it are given to the stream: the quiet that follows (up to the whole pause, before the
@@ -472,14 +476,12 @@ export class VoiceStream implements SocketHandler {
     );
   }
 
-  /** `silence`: how much quiet (samples) had followed the voice when the turn ended; it places the end of speech on the stream clock. */
-  private async finishTurn(
-    cut: number,
-    ending: { readonly muted: boolean; readonly capped: boolean },
-    silence: number,
-  ): Promise<void> {
+  private async finishTurn(cut: number, ending: { readonly muted: boolean; readonly capped: boolean }): Promise<void> {
     this.phase = 'working';
-    const speechEndMs = this.parts.clock.nowMs() - (Math.max(0, silence) / SECOND) * 1000;
+    // The end of speech on the phone's capture clock (before the cut moves the buffer): the hold is measured from when the person
+    // stopped, whatever the scan or a mute that followed did to the buffer's own offsets.
+    const endedUnit = this.samples.unitAt(Math.max(0, this.lastSpeechEnd - 1));
+    const speechEndMs = (endedUnit === undefined ? undefined : this.capture.at(endedUnit)) ?? this.parts.clock.nowMs();
     const turn = this.turn;
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);

@@ -2213,10 +2213,66 @@ describe('the voice stream: speech back before the hold ends is joined, and held
     expect(r.sent[0]?.message).toContain(JOINED);
   });
 
+  test('RED→GREEN: speech that starts one 40 ms unit before the 3 s deadline (2.96 s pause) is ONE send', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 2_960);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: a 2.8 s pause, a decode released after 480 ms of resumed speech and a slow scan is ONE send', async () => {
+    const gate = gateOf();
+    const lag = gateOf();
+    let lagging = false;
+    let lagged = false;
+    const r = await rig({
+      engine: {
+        ...takes(budget, gate),
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          if (lagging && !lagged && spans.length > 0) {
+            lagged = true;
+            await lag.wait; // the first scan that finds the resumed speech takes a second to answer
+          }
+          return spans;
+        },
+      },
+    });
+    r.start(chat);
+    await firstHalf(r, 700); // the pause is heard: the first decode starts and is held
+    await r.talk(2_100); // 2.8 s after the first half ended
+    await r.talk(480, { loud: true });
+    lagging = true;
+    gate.open();
+    await r.talk(1_500); // the scan that finds the speech answers a second and a half after it began
+    expect(lagged).toBe(true);
+    lag.open();
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: speech back at 1.5 s for 400 ms, then 2.4 s of Mute before the decode is released, is ONE send', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700);
+    await r.talk(800);
+    await r.talk(400, { loud: true });
+    await r.talk(2_400, { control: 'muted' });
+    gate.open();
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
   test('speech that begins well after the deadline is its own message', async () => {
     const r = await rig({ engine: takes(budget) });
     r.start(chat);
-    await firstHalf(r, 3_800);
+    await firstHalf(r, 4_200);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toEndWith(KEPT);
     await r.talk(1_500, { loud: true });
@@ -2288,7 +2344,7 @@ describe('the voice stream: speech back before the hold ends is joined, and held
       expect(keptWords(r)).toBe(KEPT);
       const sent = await rig({ engine: takes(budget) });
       sent.start(chat);
-      await firstHalf(sent, 3_800);
+      await firstHalf(sent, 4_200);
       expect(sent.sent).toHaveLength(1);
       expect(keptWords(sent)).toBeUndefined();
     });

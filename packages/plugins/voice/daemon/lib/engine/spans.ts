@@ -1,4 +1,4 @@
-import type { VoiceSpan } from '../../../contract/index.ts';
+import { STREAM_SAMPLE_RATE, type VoiceSpan } from '../../../contract/index.ts';
 
 /** Silero VAD v5 reads 512 samples (32 ms at 16 kHz) at a time. */
 export const VAD_CHUNK = 512;
@@ -6,7 +6,9 @@ export const VAD_CHUNK = 512;
 /** Silero's own defaults: speech starts above 0.5 and ends below 0.35; shorter blips and gaps are noise. */
 const START_ABOVE = 0.5;
 const END_BELOW = 0.35;
-const MIN_SPEECH_CHUNKS = 8; // 256 ms
+const MIN_SPEECH_CHUNKS = 8;
+/** How much speech (ms) the detector needs before it reports a span at all: a voice is not seen sooner. */
+export const MIN_SPEECH_MS = Math.round(((MIN_SPEECH_CHUNKS * VAD_CHUNK) / STREAM_SAMPLE_RATE) * 1000);
 const MIN_SILENCE_CHUNKS = 3; // 96 ms
 const PAD_SAMPLES = 480; // 30 ms either side
 

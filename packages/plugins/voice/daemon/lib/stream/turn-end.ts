@@ -1,8 +1,15 @@
-import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, utf8Bytes } from '../../../contract/index.ts';
+import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
+import { MIN_SPEECH_MS } from '../engine/spans.ts';
 import { SECOND } from './samples.ts';
 
 /** How far past the held words' deadline a voice may begin and still be their continuation (the speech scan sees a voice late). */
 const HOLD_SLACK_MS = 500;
+
+/**
+ * How long past the deadline the held words wait for the detector to show a voice that began just before it: the detector reports
+ * a span only after {@link MIN_SPEECH_MS} of speech, and the last unit of it arrives one unit later. The 3 s onset deadline stays.
+ */
+const DETECT_WINDOW_MS = MIN_SPEECH_MS + UNIT_MS;
 
 /** Whether a voice that began at `onsetMs` (stream clock) is too late to join words held until `deadlineMs` (none: never). */
 export const startsAfter = (onsetMs: number, deadlineMs: number | undefined): boolean =>
@@ -102,6 +109,11 @@ export class HeldWords {
   /** When the waiting words have waited their `holdMs` since the speech ended (stream clock); `undefined` when none wait. */
   deadline(holdMs: number): number | undefined {
     return this.held === undefined ? undefined : this.held.speechEndMs + holdMs;
+  }
+
+  /** Whether the held words may go, the detection window past their deadline included (or the person muted). */
+  settled(nowMs: number, holdMs: number, muted: boolean): boolean {
+    return this.held !== undefined && (muted || nowMs - this.held.speechEndMs >= holdMs + DETECT_WINDOW_MS);
   }
 
   /** Whether the held words have waited their `holdMs` since the speech ended, or the person muted: they go as they are. */
