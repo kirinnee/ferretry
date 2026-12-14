@@ -1834,14 +1834,14 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(near.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
     const far = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 4_000 });
     expect(far.sent).toHaveLength(1);
-    expect(far.sent[0]?.message).toBe(`(voice) ${LAST_WORDS}`);
+    expect(far.sent[0]?.message).toBe(`(voice mode on) (voice) ${LAST_WORDS}`);
   });
 
   test('speech that differs, or adds real words of its own, over the reply is still sent', async () => {
     for (const said of ['Actually change the name instead', 'From Cedar but where do I park', 'No.']) {
       const r = await heardBack(said);
       expect(r.sent).toHaveLength(1);
-      expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+      expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
     }
   });
 
@@ -1855,7 +1855,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   ])('%s over the reply is sent (review 3378, 1)', async (_name, said, line) => {
     const r = await heardBack(said, { line });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+    expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
   });
 
   test('a replacement reply does not inherit the cut reply’s words (review 3378, 3)', async () => {
@@ -1873,7 +1873,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(1_000);
     await talkThenPause(r);
     expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
-      `(voice) ${said}`,
+      `(voice mode on) (voice) ${said}`,
     ]);
   });
 
@@ -1881,7 +1881,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     const said = 'Send the invite to Mario';
     const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+    expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
   });
 
   test.each([
