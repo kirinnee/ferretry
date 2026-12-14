@@ -44,15 +44,41 @@ export function scoreSends(
   return { lines, pooledWer: pooled(scores), messages: messages.length, splits, scores };
 }
 
+/**
+ * Extra messages per clip by WHEN each was sent, not by what it says: a message belongs to the clip whose `[at, nextAt)` holds
+ * `(sent.at - t0) / 1000` (seconds on the mic's clock; the last clip runs on). A lone first half ("Our budget for dinner is")
+ * that the text bucketing puts in the previous clip lands in its own clip here. A message before the first clip counts for it.
+ */
+export function splitsByTime(
+  placed: readonly { name: string; at: number }[],
+  sent: readonly { at: number }[],
+  t0: number,
+): { splits: number; perClip: Record<string, number> } {
+  const counts = new Map<string, number>(placed.map(clip => [clip.name, 0]));
+  for (const message of sent) {
+    const seconds = (message.at - t0) / 1000;
+    const clip = [...placed].reverse().find(each => seconds >= each.at) ?? placed[0];
+    if (clip !== undefined) counts.set(clip.name, (counts.get(clip.name) ?? 0) + 1);
+  }
+  const perClip = Object.fromEntries([...counts].map(([name, n]) => [name, Math.max(0, n - 1)]));
+  return { splits: Object.values(perClip).reduce((sum, n) => sum + n, 0), perClip };
+}
+
 if (import.meta.main) {
   const [refsPath, sentPath] = process.argv.slice(2);
   if (refsPath === undefined || sentPath === undefined)
     throw new Error('usage: bun score-sends.ts <refs.json> <browser-x.json>');
   const refs = JSON.parse(await Bun.file(refsPath).text()) as Record<string, string>;
-  const run = JSON.parse(await Bun.file(sentPath).text()) as { sent: { message: string }[] };
+  const run = JSON.parse(await Bun.file(sentPath).text()) as {
+    sent: { message: string; at: number }[];
+    t0?: number;
+    placed?: { name: string; at: number }[];
+  };
   const out = scoreSends(Object.keys(refs), refs, spoken(run.sent));
   console.log(out.lines.join('\n'));
   console.log(
     `pooled WER ${pct(out.pooledWer)}; ${String(out.messages)} messages; ${String(out.splits)} extra (split) messages`,
   );
+  if (run.t0 !== undefined && run.placed !== undefined)
+    console.log(`split by time: ${String(splitsByTime(run.placed, run.sent, run.t0).splits)} extra messages`);
 }

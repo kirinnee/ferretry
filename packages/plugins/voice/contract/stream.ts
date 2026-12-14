@@ -111,14 +111,22 @@ export const SPEAK_ID_MAX = 2_147_483_647;
 export const NONCE_PATTERN = /^[0-9a-f]{16}$/u;
 const NONCE_BYTES = 8;
 
-/** How long a silence ends a turn. "Normal" is the design's 1.5 s; the others are tuned by unit 5's numbers. */
-export const PAUSE_STYLES = { quick: 1_000, normal: 1_500, thinker: 2_500 } as const;
+/**
+ * How long a silence ends a turn, per style, in ms. `done`: the quiet after which the turn is decoded and, if its words read as
+ * finished, sent. `hold`: how long words that read as unfinished ("…dinner is") wait for the person to carry on; speech inside it
+ * joins them into ONE message, and past it they are sent as they are.
+ */
+export const PAUSE_STYLES = {
+  quick: { done: 600, hold: 3_000 },
+  normal: { done: 1_000, hold: 3_000 },
+  thinker: { done: 1_500, hold: 4_000 },
+} as const;
 export const PauseStyleSchema = z.enum(['quick', 'normal', 'thinker']);
 export type PauseStyle = z.infer<typeof PauseStyleSchema>;
 
 /**
- * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: 1.0 s, 0.5 s off every turn (the
- * conversation plan's decision D1). Talk to test and dictation keep the design's 1.5 s. A style the start names always wins.
+ * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: Quick, 0.6 s for a finished sentence
+ * (it holds an unfinished one longer). Talk to test and dictation use Normal. A style the start names always wins.
  */
 export const defaultPauseStyle = (purpose: 'test' | 'chat' | 'dictate'): PauseStyle =>
   purpose === 'chat' ? 'quick' : 'normal';
