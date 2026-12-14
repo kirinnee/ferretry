@@ -10,6 +10,7 @@
  *   ?holdProjects=<ms>      GET /v1/projects answers that many ms late (a machine that is slow to say what is registered)
  *   ?project=1              the ferret page's ferret is filed under the registered project (Info › Project)
  *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
+ *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -81,13 +82,16 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
     return json({ turnState: 'working', turnStateAt: new Date().toISOString() });
   const answer = answerFor(request);
   // `?model=<id>&effort=<word>&fast=1` re-words the ferret's model readout, so a phone can be shown the longest one.
+  // `?title=<text>` re-titles the ferret the same way, so the header can be shown a given task name.
   if (answer !== undefined && /^\/v1\/ferrets\/[^/]+$/u.test(request.path) && typeof answer.body === 'object') {
     const model = params.get('model');
     const effort = params.get('effort');
+    const title = params.get('title');
     return {
       ...answer,
       body: {
         ...(answer.body as object),
+        ...(title === null ? {} : { title }),
         ...(model === null ? {} : { model }),
         ...(effort === null ? {} : { effort }),
         ...(params.get('fast') === '1' ? { fast: true } : {}),
