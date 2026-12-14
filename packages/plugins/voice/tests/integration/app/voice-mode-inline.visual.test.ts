@@ -150,10 +150,14 @@ describe('Voice mode inline: no overlay', () => {
       };
       /** WHILE VOICE MODE IS ON the composer's right side is ONLY waveform, Mute mic, Mute reply voice and Stop: no Send, no Interrupt & send (nor its held place), no dictation mic. */
       const onlyVoiceControls = async (tab: Tab) => {
-        for (const gone of ['[data-composer-send]', '[data-composer-interrupt]', '.fy-composer-slot']) {
+        // On a phone Send returns while typed words are in the box (the fixture's draft is "half a thought"); every other case has none.
+        const typed = viewport.phone && (await tab.getByLabel('Message').inputValue()).trim() !== '';
+        for (const gone of typed
+          ? ['[data-composer-interrupt]', '.fy-composer-slot']
+          : ['[data-composer-send]', '[data-composer-interrupt]', '.fy-composer-slot']) {
           for (const hidden of await tab.locator(gone).all()) expect(await hidden.isVisible(), gone).toBe(false);
         }
-        expect(await tab.getByLabel('Send', { exact: true }).isVisible()).toBe(false);
+        expect(await tab.getByLabel('Send', { exact: true }).isVisible()).toBe(typed);
         expect(await tab.getByLabel('Interrupt & send').isVisible()).toBe(false);
         expect(await tab.getByLabel('Dictate').count()).toBe(0);
         const labels = await tab
@@ -605,6 +609,43 @@ describe('Voice mode inline: no overlay', () => {
           expect(await tab.getByLabel('Send', { exact: true }).isVisible()).toBe(true);
           expect(await tab.getByLabel('Dictate').isVisible()).toBe(true);
           expect((await fakeOf(tab)).closed).toEqual([[1000, 'voice stream ended']]);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`voice mode ON: an empty box shows only the voice controls; typed words bring Send on a phone (never on a desktop), one tap sends them once, and the controls are alone again (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('speaking');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+          const box = tab.getByLabel('Message');
+          const send = tab.getByLabel('Send', { exact: true });
+          await box.fill('');
+          await onlyVoiceControls(tab);
+          expect(await send.isVisible()).toBe(false);
+          await box.fill('look at the failing test');
+          expect(await send.isVisible()).toBe(viewport.phone);
+          await onlyVoiceControls(tab);
+          if (viewport.phone) {
+            const field = await tab.locator('.fy-composer-input-layer').boundingBox();
+            const sendBox = await send.boundingBox();
+            if (!field || !sendBox) throw new Error('field and Send are not drawn');
+            // Send sits beside the field on line 1 and is a 44 px target; the voice controls stay under them.
+            expect(sendBox.x).toBeGreaterThanOrEqual(field.x + field.width - 0.5);
+            expect(sendBox.width).toBeGreaterThanOrEqual(43.5);
+            expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(viewport.width + 0.5);
+            expect(await overflow(tab)).toBeLessThanOrEqual(0);
+            await shot(tab, 'typed-send');
+            await send.tap();
+            await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);
+            expect((await fakeOf(tab)).composed).toEqual([{ words: 'look at the failing test', files: [] }]);
+            expect(await box.inputValue()).toBe('');
+            expect(await send.isVisible()).toBe(false);
+            await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+            await onlyVoiceControls(tab);
+            expect((await fakeOf(tab)).composed.length).toBe(1);
+          }
         } finally {
           await context.close();
         }

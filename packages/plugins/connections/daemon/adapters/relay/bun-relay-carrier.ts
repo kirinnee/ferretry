@@ -35,8 +35,12 @@
 
 import type { Carrier, CarrierStatus, SessionLayer } from '@ferretry/kernel/contract';
 import { decodeControlMessage } from '../../lib/relay/control.ts';
-import { decodeFrame, FRAME_KINDS, SESSION_CLOSE_CODES } from '@ferretry/kernel/wire';
-import { RELAY_CLAIM_PROBE_DEADLINE_MS, RELAY_CLAIM_PROBE_INTERVAL_MS } from '../../../contract/index.ts';
+import { decodeFrame, FRAME_KINDS, HEARTBEAT_RESPONSE, SESSION_CLOSE_CODES } from '@ferretry/kernel/wire';
+import {
+  RELAY_CLAIM_PROBE_DEADLINE_MS,
+  RELAY_CLAIM_PROBE_INTERVAL_MS,
+  type RelayLeg,
+} from '../../../contract/index.ts';
 import { parseHostedBandwidthRefusal } from '../../lib/relay/bandwidth.ts';
 import { RelayLink, type RelayLinkScheduler, type RelayLinkSocket, type RelayLinkTimer } from '../../lib/relay/link.ts';
 import type { RendezvousSigner } from '../../lib/relay/session-ports.ts';
@@ -66,6 +70,15 @@ export interface RelayWebSocket {
   send(data: Uint8Array | string): void;
   close(code?: number, reason?: string): void;
 }
+
+/**
+ * How many of the daemon's own `fy-ping` → `fy-pong` round trips its median is taken over, and how old the newest may be
+ * before the figure is withdrawn (three ticks: a link that answers nothing for that long has no "current" leg).
+ */
+const RELAY_LEG_SAMPLES = 20;
+export const RELAY_LEG_STALE_MS = 3 * RELAY_KEEPALIVE_MS;
+/** The numbers of one leg; the carrier that took them knows no address to name it by, the caller adds it. */
+export type RelayLegSample = Omit<RelayLeg, 'url'>;
 
 export type RelayWebSocketFactory = (url: string) => RelayWebSocket;
 
@@ -140,6 +153,10 @@ export class BunRelayCarrier {
   #pongDeadline: RelayLinkTimer | undefined;
   #redial: RelayLinkTimer | undefined;
   #lastSeen = 0;
+  /** When the newest `fy-ping` left on this socket and has not yet been answered. */
+  #pingSentAt: number | undefined;
+  /** The newest answered round trips on this carrier, oldest first. Kept across redials, withdrawn by age. */
+  #legs: Array<{ readonly at: number; readonly ms: number }> = [];
   /** When this socket last had the claim confirmed — dialled, `held` heard, or a probe sent. A probe wakes the object, so it is asked only after a long silence. */
   #confirmedAt = 0;
   /** The link's `held` count when it was last read, so a new one is noticed at the next tick. */
@@ -191,6 +208,24 @@ export class BunRelayCarrier {
     };
   }
 
+  /**
+   * The daemon's own round trip to the rendezvous's edge: its `fy-ping` timed against the `fy-pong` the auto-responder
+   * answers at the Durable Object's location, so it is the object ↔ daemon leg. `undefined` while no socket is carrying or
+   * no answer is fresh.
+   */
+  relayLeg(): RelayLegSample | undefined {
+    const newest = this.#legs.at(-1);
+    if (this.#phase !== 'carrying' || newest === undefined || this.#now() - newest.at > RELAY_LEG_STALE_MS)
+      return undefined;
+    const sorted = this.#legs.map(leg => leg.ms).sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    const medianMs =
+      sorted.length % 2 === 1
+        ? (sorted[middle] as number)
+        : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+    return { nowMs: newest.ms, medianMs };
+  }
+
   /** Begin dialling, or return having done nothing because there is nothing to dial. */
   start(): void {
     if (this.#decision.kind === 'none' || this.#stopped) return;
@@ -223,6 +258,7 @@ export class BunRelayCarrier {
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     this.#lastSeen = this.#now();
+    this.#pingSentAt = undefined;
     this.#confirmedAt = this.#now();
     this.#heldSeen = 0;
     this.#received = 0;
@@ -274,6 +310,11 @@ export class BunRelayCarrier {
     this.#lastSeen = this.#now();
     this.#received += 1;
     if (typeof data === 'string') {
+      if (data === HEARTBEAT_RESPONSE && this.#pingSentAt !== undefined) {
+        const ms = Math.max(0, this.#lastSeen - this.#pingSentAt);
+        this.#pingSentAt = undefined;
+        this.#legs = [...this.#legs, { at: this.#lastSeen, ms }].slice(-RELAY_LEG_SAMPLES);
+      }
       link.receiveText(data);
       return;
     }
@@ -324,6 +365,7 @@ export class BunRelayCarrier {
       );
       return;
     }
+    this.#pingSentAt = this.#now();
     link.heartbeat();
     // `fy-pong` proves the edge still holds the socket and nothing more: the auto-responder answers it
     // without consulting the rendezvous. So where the rendezvous speaks it, a tick also asks the
@@ -544,6 +586,10 @@ export class RelayCarrier implements Carrier {
     this.#running = new BunRelayCarrier({ ...this.options, layer });
     signal.addEventListener('abort', () => this.#running?.stop(), { once: true });
     this.#running.start();
+  }
+  /** The daemon's own leg to Cloudflare, for `GET /v1/carriers`. */
+  relayLeg(): RelayLegSample | undefined {
+    return this.#running?.relayLeg();
   }
   status(): CarrierStatus {
     const status = this.#running?.status();

@@ -6,6 +6,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { RelayCarrierSource } from '../../../daemon/lib/relay/discovery.ts';
+import { CarriersViewSchema } from '../../../contract/index.ts';
+import { carrierRoutes } from '../../../daemon/lib/runtime/mounts/carriers.ts';
 import { PublishedCarrierSet } from '../../../daemon/lib/runtime/published-carriers.ts';
 
 const RELAY: RelayCarrierSource = {
@@ -53,5 +55,26 @@ describe('the published carrier set', () => {
     // Act / Assert — a plain-HTTP tunnel is not one Cloudflare serves.
     should(() => published.tunnel('http://quiet-otter.tunnels.example')).throw(/tunnel address must use https/u);
     should(published.current()).deepEqual([]);
+  });
+});
+
+describe("GET /v1/carriers and the daemon's own relay legs", () => {
+  type Legs = () => readonly { url: string; nowMs: number; medianMs: number }[];
+  const answer = async (legs: Legs | undefined) => {
+    const published = new PublishedCarrierSet(undefined, [RELAY]);
+    const route = carrierRoutes(published, legs)[0]!;
+    const response = (await route.handle(undefined as never)) as { readonly body: string };
+    return JSON.parse(response.body) as Record<string, unknown>;
+  };
+
+  it('should carry each leg, numbers and the relay it is for, beside the carriers', async () => {
+    const body = await answer(() => [{ url: 'wss://relay-a.example', nowMs: 41, medianMs: 38 }]);
+    should(body.relayLegs).deepEqual([{ url: 'wss://relay-a.example', nowMs: 41, medianMs: 38 }]);
+    should(CarriersViewSchema.safeParse(body).success).be.true();
+  });
+
+  it('should leave the field out when there is no leg, so an older reader and a quiet relay look alike', async () => {
+    should(Object.keys(await answer(() => []))).deepEqual(['carriers']);
+    should(Object.keys(await answer(undefined))).deepEqual(['carriers']);
   });
 });

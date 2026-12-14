@@ -17,6 +17,7 @@
  * A reading is a pure function of what was recorded and the clock it is given, so a suite drives it with none.
  */
 
+import type { RelayLeg } from '../../contract/index.ts';
 import type { CarrierDrop } from './carrier-drops.ts';
 import type { ConnectionMethod } from './connection.ts';
 import { median, outagesOf, RTT_STALE_MS } from '../features/link-quality/detector.ts';
@@ -31,6 +32,11 @@ export const MISSED_GRACE_MS = 10_000;
 const MISSED_MIN_PINGS = 3;
 /** How far back drops are counted. */
 export const DROPS_WINDOW_MS = 60 * 60_000;
+/**
+ * How long the machine's relay sample is trusted after an ordinary carriers read delivered it. Showing the figures never
+ * asks for one (that would wake the rendezvous and could dial), so a sample older than this is simply not used.
+ */
+export const RELAY_LEG_STALE_MS = 60_000;
 /** The span the throughput is averaged over. */
 export const THROUGHPUT_WINDOW_MS = 10_000;
 
@@ -38,10 +44,12 @@ export const THROUGHPUT_WINDOW_MS = 10_000;
 export interface ConnectionStats {
   /** The carrier the newest ping or message crossed. */
   readonly carrier: ConnectionMethod['kind'] | undefined;
-  /** The newest answered round trip, while it is still fresh. */
+  /** The newest answered round trip, while it is still fresh. On a relay with the machine's own leg known, the two summed. */
   readonly pingMs: number | undefined;
-  /** The median of the newest fresh answered round trips. */
+  /** The median of the newest fresh answered round trips (on such a relay, summed with the machine's median). */
   readonly medianMs: number | undefined;
+  /** True when {@link pingMs} and {@link medianMs} include the machine's own leg to Cloudflare, not only this device's. */
+  readonly relayLegIncluded: boolean;
   /** Whole percent of recent pings that went unanswered. */
   readonly missedPercent: number | undefined;
   /** Sessions lost in the last hour (one outage counts once). */
@@ -55,6 +63,8 @@ interface Answer {
   /** When it arrived. */
   readonly at: number;
   readonly ms: number;
+  /** The relay it was taken on; absent on every other carrier, so a relay figure never pools another path's samples. */
+  readonly relay: string | undefined;
 }
 
 /** What is kept for one machine: bounded by the windows above, never by a count the caller controls. */
@@ -62,8 +72,12 @@ interface Held {
   kind: ConnectionMethod['kind'] | undefined;
   /** When the carrier was last named, so the newest of several machines wins. */
   kindAt: number;
+  /** The relay the newest ping or message crossed, while the carrier is a relay. */
+  relay: string | undefined;
   pings: number[];
   answers: Answer[];
+  /** What the machine last said its own leg to each relay is (by that relay's address), and when this device heard it. */
+  legs: Map<string, { readonly at: number; readonly nowMs: number; readonly medianMs: number }>;
   /** Bytes per whole second: key is the second's start (epoch ms). */
   traffic: Map<number, { inBytes: number; outBytes: number }>;
 }
@@ -100,24 +114,42 @@ export class ConnectionStatsLog {
   constructor(private readonly deps: ConnectionStatsDependencies) {}
 
   /** A `fy-ping` was sent on a session to `daemonId` over `kind`. */
-  pinged(daemonId: string, kind: ConnectionMethod['kind']): void {
-    const record = this.#record(daemonId, kind);
+  pinged(daemonId: string, kind: ConnectionMethod['kind'], relay?: string): void {
+    const record = this.#record(daemonId, kind, relay);
     record.pings.push(this.deps.now());
     this.#prune(record);
   }
 
   /** A `fy-pong` came back after `ms`: the ping it answers is now answered. */
-  ponged(daemonId: string, kind: ConnectionMethod['kind'], ms: number): void {
+  ponged(daemonId: string, kind: ConnectionMethod['kind'], ms: number, relay?: string): void {
     if (!Number.isFinite(ms) || ms < 0) return;
-    const record = this.#record(daemonId, kind);
-    record.answers.push({ at: this.deps.now(), ms });
+    const record = this.#record(daemonId, kind, relay);
+    record.answers.push({ at: this.deps.now(), ms, relay: kind === 'relay' ? relay : undefined });
     this.#prune(record);
   }
 
+  /**
+   * The machine's own legs to its relays, as a carriers read this device ALREADY made delivered them (the stored set's
+   * refresh, or the Connection panel opening). It only stores: nothing here asks for anything, so showing the figures can
+   * never start a request, dial or fallback. Each answer replaces the last, so a relay the machine stopped naming is dropped.
+   */
+  heardRelayLegs(daemonId: string, legs: readonly RelayLeg[]): void {
+    const record = this.#records.get(daemonId) ?? this.#empty();
+    const at = this.deps.now();
+    record.legs = new Map(legs.map(leg => [leg.url, { at, nowMs: leg.nowMs, medianMs: leg.medianMs }]));
+    this.#records.set(daemonId, record);
+  }
+
   /** The session carried `bytes` in or out. */
-  carried(daemonId: string, kind: ConnectionMethod['kind'], direction: 'in' | 'out', bytes: number): void {
+  carried(
+    daemonId: string,
+    kind: ConnectionMethod['kind'],
+    direction: 'in' | 'out',
+    bytes: number,
+    relay?: string,
+  ): void {
     if (!Number.isFinite(bytes) || bytes <= 0) return;
-    const record = this.#record(daemonId, kind);
+    const record = this.#record(daemonId, kind, relay);
     const now = this.deps.now();
     const second = Math.floor(now / 1_000) * 1_000;
     const bucket = record.traffic.get(second) ?? { inBytes: 0, outBytes: 0 };
@@ -140,8 +172,13 @@ export class ConnectionStatsLog {
         record.kind !== undefined && (best === undefined || record.kindAt > best.kindAt) ? record : best,
       undefined,
     );
-    const fresh = records
-      .flatMap(record => record.answers)
+    // On a relay, only pongs taken on THAT relay count (and only this machine's): a Direct or other relay's round trip is another path.
+    const onRelay = newest?.kind === 'relay' && newest.relay !== undefined;
+    const fresh = (
+      onRelay
+        ? newest.answers.filter(answer => answer.relay === newest.relay)
+        : records.flatMap(record => record.answers)
+    )
       .filter(answer => answer.at <= now && now - answer.at <= RTT_STALE_MS)
       .sort((left, right) => left.at - right.at)
       .slice(-MEDIAN_SAMPLES);
@@ -153,10 +190,17 @@ export class ConnectionStatsLog {
       .flatMap(record => record.answers)
       .filter(answer => answer.at - answer.ms >= from && answer.at - answer.ms <= until).length;
     const bytes = this.#bytes(records, now);
+    // The machine's leg is added only when it was measured on the very relay these pongs were, and only while fresh.
+    const heard = onRelay ? newest.legs.get(newest.relay as string) : undefined;
+    const leg = heard !== undefined && now - heard.at <= RELAY_LEG_STALE_MS ? heard : undefined;
+    const ownNow = fresh.at(-1)?.ms;
+    const ownMedian = median(fresh.map(answer => answer.ms));
+    const summed = leg !== undefined && ownNow !== undefined && ownMedian !== undefined;
     return {
       carrier: newest?.kind,
-      pingMs: fresh.at(-1)?.ms,
-      medianMs: median(fresh.map(answer => answer.ms)),
+      pingMs: summed ? ownNow + leg.nowMs : ownNow,
+      medianMs: summed ? ownMedian + leg.medianMs : ownMedian,
+      relayLegIncluded: summed,
       missedPercent: sent < MISSED_MIN_PINGS ? undefined : Math.round((Math.max(0, sent - answered) / sent) * 100),
       drops: outagesOf(drops.map(drop => drop.at)).length,
       inBytesPerSecond: bytes.inBytes / (THROUGHPUT_WINDOW_MS / 1_000),
@@ -177,15 +221,22 @@ export class ConnectionStatsLog {
     return { inBytes, outBytes };
   }
 
-  #record(daemonId: string, kind: ConnectionMethod['kind']): Held {
-    const record = this.#records.get(daemonId) ?? {
+  #empty(): Held {
+    return {
       kind: undefined,
       kindAt: 0,
+      relay: undefined,
       pings: [],
       answers: [],
+      legs: new Map(),
       traffic: new Map(),
     };
+  }
+
+  #record(daemonId: string, kind: ConnectionMethod['kind'], relay?: string): Held {
+    const record = this.#records.get(daemonId) ?? this.#empty();
     record.kind = kind;
+    record.relay = kind === 'relay' ? relay : undefined;
     record.kindAt = this.deps.now();
     this.#records.set(daemonId, record);
     return record;

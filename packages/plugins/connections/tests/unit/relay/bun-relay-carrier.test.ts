@@ -1,6 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { BunRelayCarrier, type RelayWebSocket } from '../../../daemon/adapters/relay/bun-relay-carrier.ts';
+import {
+  BunRelayCarrier,
+  RELAY_LEG_STALE_MS,
+  type RelayWebSocket,
+} from '../../../daemon/adapters/relay/bun-relay-carrier.ts';
 import {
   decodeFrame,
   encodeFrame,
@@ -556,6 +560,39 @@ describe('a carrier that notices a dead path in seconds', () => {
     should(socket.closes).be.empty();
     should(socket.sent.filter(sent => sent === 'fy-ping')).have.length(4);
     should(carrier.status().phase).equal('dialling');
+    carrier.stop();
+  });
+
+  it("should time its own ping against the pong and report the newest and rolling median as the daemon's leg", async () => {
+    // Arrange — a carrying socket (the leg is withdrawn while nothing carries).
+    const { carrier, clock, socketAt, claimOn } = redialingCarrier();
+    carrier.start();
+    const socket = socketAt(0);
+    socket.onopen?.(undefined);
+    await claimOn(socket);
+    should(carrier.relayLeg()).be.undefined();
+
+    // Act — keepalive rounds whose pong takes 30, 50, 90 and 120 ms: the tick sends the ping, time passes, the pong comes.
+    // (A jump moves time without firing a timer, so the next advance is shortened by what the jump already took.)
+    let waited = 0;
+    const round = (ms: number): void => {
+      clock.advance(RELAY_KEEPALIVE_MS - waited);
+      clock.jump(ms);
+      waited = ms;
+      socket.onmessage?.({ data: 'fy-pong' });
+    };
+    for (const ms of [30, 50, 90]) round(ms);
+    should(carrier.relayLeg()).deepEqual({ nowMs: 90, medianMs: 50 });
+    round(120);
+
+    // Assert — numbers only: the newest, and the median over every answered ping (even count: the middle two averaged).
+    should(carrier.relayLeg()).deepEqual({ nowMs: 120, medianMs: 70 });
+
+    // A pong with no ping outstanding adds nothing, and a leg nobody refreshed is withdrawn.
+    socket.onmessage?.({ data: 'fy-pong' });
+    should(carrier.relayLeg()?.nowMs).equal(120);
+    clock.jump(RELAY_LEG_STALE_MS + 1);
+    should(carrier.relayLeg()).be.undefined();
     carrier.stop();
   });
 
