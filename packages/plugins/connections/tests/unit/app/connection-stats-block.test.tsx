@@ -9,6 +9,7 @@ import {
   ConnectionStatsBlock,
   LOSS_REFRESH_MS,
   MISSED_PINGS_NOTE,
+  RELAY_PING_NOTE,
   STATS_REFRESH_MS,
   type StatsClock,
 } from '../../../app/features/carrier/connection-stats-block.tsx';
@@ -53,6 +54,9 @@ const rig = () => {
   return { now, log };
 };
 
+const label = (id: string): string | undefined =>
+  document.querySelector(`[data-connection-stats] [data-stat="${id}"] dt`)?.textContent ?? undefined;
+
 const stat = (id: string): string | undefined =>
   document.querySelector(`[data-connection-stats] [data-stat="${id}"] dd`)?.textContent ?? undefined;
 
@@ -79,6 +83,28 @@ test('it names the carrier and shows ping, median, missed pings, drops and both 
   expect(document.body.textContent).toContain(MISSED_PINGS_NOTE);
   // No WebRTC row on a relay.
   expect(stat('loss')).toBeUndefined();
+});
+
+test('a relay ping says it is the time to Cloudflare, and no other carrier does', async () => {
+  const { now, log } = rig();
+  const { clock } = handClock();
+  log.pinged('d1', 'relay');
+  now.at += 30;
+  log.ponged('d1', 'relay', 30);
+  view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
+  expect(label('ping')).toBe('Ping now (to Cloudflare)');
+  expect(label('median')).toBe('Ping median (to Cloudflare)');
+  expect(document.body.textContent).toContain(RELAY_PING_NOTE);
+  await view.unmount();
+
+  const other = rig();
+  other.log.pinged('d1', 'direct');
+  other.now.at += 30;
+  other.log.ponged('d1', 'direct', 30);
+  view = await mount(<ConnectionStatsBlock source={other.log} daemon="d1" clock={clock} />);
+  expect(label('ping')).toBe('Ping now');
+  expect(label('median')).toBe('Ping median');
+  expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
 });
 
 test('it follows the link: a refresh every second reads the model again', async () => {

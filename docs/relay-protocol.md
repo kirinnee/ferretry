@@ -610,6 +610,22 @@ browser says, and how long the next session took to open — and shown with a Co
 Machine › Performance, so "it keeps reconnecting" arrives with evidence. Nothing in that record is a
 credential or an address, and it is never sent anywhere.
 
+#### What a relay ping measures
+
+A direct, tunnel or WebRTC `fy-pong` is the daemon's own answer, so its round trip is phone → daemon → phone. A
+relay's is not: the auto-responder answers at the edge, in front of the Durable Object, so the figure is the time to
+**Cloudflare's edge and back**. It never crosses the object's leg to the daemon, and it reads **low** by that leg and
+back. The browser does not hide this: for a relay the Connection panel labels the figures "Ping now (to Cloudflare)" and
+"Ping median (to Cloudflare)" and says why, and **a relay's ping is not comparable with the other carriers'**.
+
+**Declared gap.** A relay figure that includes the daemon's leg needs the daemon to answer something over the relay.
+Every way to ask is closed today: the pong is the auto-responder's and no daemon sees it; the session has no sealed
+ping or echo record, and the carrier socket sits below the seal so it cannot make one; an ordinary sealed read rides a
+request lane the shell chooses, so it cannot be pinned to the relay (it may open another carrier's session and report
+that carrier's time as the relay's) and, being a binary frame, it wakes the object (below). Closing the gap is a new
+sealed session record answered by the daemon, which is a change to the session layer, not to the carrier. The missed-ping
+share is unaffected: it counts every real `fy-pong`.
+
 #### What `fy-pong` cannot prove
 
 `fy-pong` is answered by the runtime holding the socket, not by the rendezvous: the auto-responder
