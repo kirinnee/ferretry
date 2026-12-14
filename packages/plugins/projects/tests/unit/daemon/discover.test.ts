@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { discoverProject, isAmbientRoot } from '../../../daemon/lib/discover.ts';
+import { isAmbientRoot, noteStartedFolder } from '../../../daemon/lib/discover.ts';
 import { fakeMachine, registryOver } from './support.ts';
 
 const machine = () =>
@@ -11,35 +11,45 @@ const machine = () =>
     '/work/sub': '/work/super/.git/modules/sub',
   });
 
-describe('discoverProject (W-42)', () => {
-  test('an unregistered repository is registered once, as the main checkout, whichever folder the ferret stands in', async () => {
+/** A stand-in for the suggestions: it only writes down which folders were marked. */
+const marks = () => {
+  const marked: string[] = [];
+  return { marked, seen: { markSeen: async (root: string) => void marked.push(root) } };
+};
+const note = async (over: ReturnType<typeof registryOver>, folder: string, into = marks()) => {
+  await noteStartedFolder({ folder }, over.machine, over.registry, into.seen);
+  return into.marked;
+};
+
+describe('noteStartedFolder (W-42, P3)', () => {
+  test('an unregistered repository is marked as the main checkout, whichever folder the ferret stands in, and never registered', async () => {
     const over = registryOver(machine());
-    for (const folder of ['/work/alpha/src', '/work/alpha-wt', '/work/alpha'])
-      await discoverProject({ folder }, over.machine, over.registry);
-    expect(over.store.file.projects).toHaveLength(1);
-    expect(over.store.file.projects[0]).toMatchObject({ path: '/work/alpha', source: 'existing-folder' });
-    expect(over.said).toHaveLength(1);
+    const into = marks();
+    for (const folder of ['/work/alpha/src', '/work/alpha-wt', '/work/alpha']) await note(over, folder, into);
+    expect(into.marked).toEqual(['/work/alpha', '/work/alpha', '/work/alpha']);
+    expect(over.store.file.projects).toEqual([]);
+    expect(over.said).toEqual([]);
   });
 
-  test('a registered repository is left exactly as it is, by folder or by git directory', async () => {
+  test('a registered repository is not marked and left exactly as it is, by folder or by git directory', async () => {
     const over = registryOver(machine());
     await over.registry.register({ kind: 'existing-folder', path: '/work/alpha', name: 'Mine' });
     const before = structuredClone(over.store.file);
-    await discoverProject({ folder: '/work/alpha' }, over.machine, over.registry);
-    await discoverProject({ folder: '/work/alpha-wt' }, over.machine, over.registry);
+    expect([...(await note(over, '/work/alpha')), ...(await note(over, '/work/alpha-wt'))]).toEqual([]);
     expect(over.store.file).toEqual(before);
   });
 
-  test('a folder that is no repository, a bare repository and a submodule register nothing', async () => {
+  test('a folder that is no repository, a bare repository and a submodule mark nothing', async () => {
     const over = registryOver(machine());
-    for (const folder of ['/work/plain', '/work/bare', '/work/sub'])
-      await discoverProject({ folder }, over.machine, over.registry);
+    const into = marks();
+    for (const folder of ['/work/plain', '/work/bare', '/work/sub']) await note(over, folder, into);
+    expect(into.marked).toEqual([]);
     expect(over.store.file.projects).toEqual([]);
   });
 });
 
-describe('discoverProject with a project at the home folder', () => {
-  test('a ferret starting in a repository under the home still registers it', async () => {
+describe('noteStartedFolder with a project at the home folder', () => {
+  test('a ferret starting in a repository under the home still marks it (a home project holds nothing)', async () => {
     const over = registryOver(
       fakeMachine(['/home/owner', '/home/owner/repo'], { '/home/owner/repo': '/home/owner/repo/.git' }),
     );
@@ -55,8 +65,8 @@ describe('discoverProject with a project at the home folder', () => {
         },
       ],
     };
-    await discoverProject({ folder: '/home/owner/repo' }, over.machine, over.registry);
-    expect(over.store.file.projects.map(project => project.path)).toEqual(['/home/owner', '/home/owner/repo']);
+    expect(await note(over, '/home/owner/repo')).toEqual(['/home/owner/repo']);
+    expect(over.store.file.projects.map(project => project.path)).toEqual(['/home/owner']);
   });
 });
 
@@ -83,24 +93,23 @@ describe('isAmbientRoot (V-B1 MUST 1)', () => {
   });
 });
 
-describe('discoverProject refuses what git does not call a checkout, and Ferretry’s own home (V-B1)', () => {
-  test('a root git does not name as the checkout of that repository registers nothing (MUST 2)', async () => {
+describe('noteStartedFolder refuses what git does not call a checkout, and Ferretry’s own home (V-B1)', () => {
+  test('a root git does not name as the checkout of that repository marks nothing (MUST 2)', async () => {
     const over = registryOver(
       fakeMachine(['/work/odd'], { '/work/odd': '/work/odd/.git' }, [], { notCheckouts: ['/work/odd'] }),
     );
-    await discoverProject({ folder: '/work/odd' }, over.machine, over.registry);
-    expect(over.store.file.projects).toEqual([]);
+    expect(await note(over, '/work/odd')).toEqual([]);
   });
-  test('a repository inside the imports fence (Ferretry’s own home) registers nothing', async () => {
+  test('a repository inside the imports fence (Ferretry’s own home) marks nothing', async () => {
     const over = registryOver(fakeMachine(['/fy/state/x'], { '/fy/state/x': '/fy/state/x/.git' }, ['/fy']));
-    await discoverProject({ folder: '/fy/state/x' }, over.machine, over.registry);
-    expect(over.store.file.projects).toEqual([]);
+    expect(await note(over, '/fy/state/x')).toEqual([]);
   });
-  test('the owner’s tracked home and a repository in a temp folder register nothing', async () => {
+  test('the owner’s tracked home and a repository in a temp folder mark nothing', async () => {
     const over = registryOver(
       fakeMachine(['/home/owner', '/tmp/tool'], { '/home/owner': '/home/owner/.git', '/tmp/tool': '/tmp/tool/.git' }),
     );
-    for (const folder of ['/home/owner', '/tmp/tool']) await discoverProject({ folder }, over.machine, over.registry);
-    expect(over.store.file.projects).toEqual([]);
+    const into = marks();
+    for (const folder of ['/home/owner', '/tmp/tool']) await note(over, folder, into);
+    expect(into.marked).toEqual([]);
   });
 });

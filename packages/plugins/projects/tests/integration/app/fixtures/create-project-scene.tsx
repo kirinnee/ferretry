@@ -22,6 +22,7 @@ import { FolderExplorer } from '../../../../app/features/folder-explorer/folder-
 import { FolderPicker } from '../../../../app/features/folder-explorer/folder-picker.tsx';
 import { explorerViewPreference } from '../../../../app/features/folder-explorer/explorer-view-preference.ts';
 import type { ProjectsClient } from '../../../../app/lib/client.ts';
+import { suggestedRows } from '../../../../app/lib/suggestions-model.ts';
 import {
   emptyProjectRegistrationDraft,
   type ProjectRegistrationStatus,
@@ -326,8 +327,8 @@ function Hub({ projects, open }: { readonly projects: readonly (typeof project)[
     <div style={{ height: '100dvh' }} data-scene-ready="">
       <ProjectsHub
         slice={{ projects, status: 'ready', error: null }}
-        discoveries={DISCOVERY}
-        ferretsError={null}
+        suggestions={suggestedRows(null, DISCOVERY)}
+        suggestionsError={null}
         status={status}
         onRegister={async request => {
           setStatus({ phase: 'registered', request, project, alreadyRegistered: false });
