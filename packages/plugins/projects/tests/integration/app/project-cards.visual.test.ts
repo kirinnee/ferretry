@@ -1,6 +1,6 @@
 /**
- * r11 S9 in a real browser: the Projects list reads as CARDS you can click, and "Discovered from ferrets" sits below as
- * one closed line.
+ * r11 S9 in a real browser: the Projects list reads as CARDS you can click, and the suggested folders sit below with
+ * one tap each.
  *
  * The owner's line: "i couldn't tell that was a project" (a project was a bare text line). Fake daemon, no network.
  * Set `FY_PROJECT_CARDS_SHOTS_DIR` to keep `<viewport>-<scheme>-<shot>.png`.
@@ -269,46 +269,35 @@ describe('the Projects list reads as cards', () => {
         }));
 
   for (const viewport of VIEWPORTS)
-    it(`puts the discoveries below the cards as one closed line (${viewport.name})`, () =>
+    it(`puts the suggested folders below the cards, each with Make a project and Not now (${viewport.name})`, () =>
       withTab(viewport, 'light', 'projects=2&discoveries=2', async (tab, shot) => {
         const geometry = await tab.evaluate(() => {
-          const details = document.querySelector('[data-project-discoveries]');
-          const summary = details?.querySelector('summary');
+          const section = document.querySelector('[data-project-suggestions]');
           const cards = [...document.querySelectorAll('[data-project-card]')];
           const last = cards.at(-1)?.getBoundingClientRect();
-          const line = summary === null || summary === undefined ? null : getComputedStyle(summary);
           return {
-            tag: details?.tagName ?? null,
-            open: (details as HTMLDetailsElement | null)?.open ?? null,
-            top: details?.getBoundingClientRect().top ?? -1,
+            top: section?.getBoundingClientRect().top ?? -1,
             lastBottom: last?.bottom ?? 0,
-            // The LABEL's height (the summary itself is a 44px touch target on a phone): one line of text, not two.
-            summaryHeight: summary?.querySelector('span')?.getBoundingClientRect().height ?? 0,
-            lineHeight:
-              line === null ? 0 : Number.parseFloat(line.lineHeight) || Number.parseFloat(line.fontSize) * 1.4,
-            summaryText: summary?.textContent?.trim() ?? '',
-            body: document.body.innerText,
+            rows: document.querySelectorAll('[data-project-suggestion]').length,
+            heading: section?.querySelector('h2')?.textContent?.trim() ?? '',
+            buttons: [...(section?.querySelectorAll('[data-project-suggestion] button') ?? [])].map(button =>
+              (button.textContent ?? '').trim(),
+            ),
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
           };
         });
-        console.info(
-          `[s9] ${viewport.name}: discoveries ${geometry.tag} open=${geometry.open} top ${geometry.top.toFixed(0)} > last card bottom ${geometry.lastBottom.toFixed(0)}, summary ${geometry.summaryHeight.toFixed(0)}px (line ${geometry.lineHeight.toFixed(1)}): "${geometry.summaryText}"`,
-        );
-        expect(geometry.tag).toBe('DETAILS');
-        expect(geometry.open, 'closed by default').toBe(false);
         expect(geometry.top, 'below the last card').toBeGreaterThan(geometry.lastBottom);
-        expect(geometry.summaryHeight, 'a one-line summary').toBeLessThanOrEqual(geometry.lineHeight * 1.6);
-        expect(geometry.summaryText).toContain('Folders ferrets used, not yet projects (2)');
-        expect(geometry.body).not.toContain('Ferretry registers none of them on its own');
-        await shot('discoveries-closed');
-        await tab.locator('[data-project-discoveries] summary').click();
-        await tab.waitForSelector('[data-project-discovery]');
-        expect(await tab.locator('[data-project-discovery]').count()).toBe(2);
-        await shot('discoveries-open');
+        expect(geometry.rows).toBe(2);
+        expect(geometry.heading).toBe('Suggested (2)');
+        expect(geometry.buttons).toEqual(['Make a project', 'Not now', 'Make a project', 'Not now']);
+        expect(geometry.scrollWidth, 'no sideways scroll').toBeLessThanOrEqual(geometry.clientWidth);
+        await shot('suggestions');
       }));
 
-  it('draws no discoveries section when there are none, and keeps cards without a sideways scroll', () =>
+  it('draws no suggested section when there are none, and keeps cards without a sideways scroll', () =>
     withTab(VIEWPORTS[1], 'dark', 'projects=2&discoveries=0', async tab => {
-      expect(await tab.locator('[data-project-discoveries]').count()).toBe(0);
+      expect(await tab.locator('[data-project-suggestions]').count()).toBe(0);
       const width = await tab.evaluate(() => [
         document.documentElement.scrollWidth,
         document.documentElement.clientWidth,

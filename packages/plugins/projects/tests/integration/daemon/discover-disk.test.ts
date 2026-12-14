@@ -1,5 +1,5 @@
 /**
- * Auto-registering repositories at ferret start (W-42, V-B1) over REAL git on a temp disk, driven through the real
+ * Suggesting repositories at ferret start, never registering them (W-42, V-B1, P3) over REAL git on a temp disk, driven through the real
  * `ferret.started` event: a stand-in for Ferrets offers the hook and observes it, Projects hears it exactly as the kernel
  * delivers it. The home is a fake one inside the fixture (never a real home), and the fixture is its own small tree.
  */
@@ -15,7 +15,7 @@ import { nodeFs } from '../../../../../core/kernel/host/adapters/node-fs.ts';
 import { platformRootPinner } from '../../../../../core/kernel/host/adapters/pinned/index.ts';
 import { PinRegistry } from '../../../../../core/kernel/host/pins.ts';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectInfo, SuggestionsAnswer } from '../../../contract/index.ts';
 import { kernelFolders } from '../../../daemon/adapters/folders.ts';
 import { implementProjects } from '../../../daemon/index.ts';
 
@@ -107,13 +107,18 @@ async function world() {
     held.observe?.({ ferret: 'f1' as FerretId, name: 'worker', role: 'helper', folder, by: 'owner' });
     await host.settle();
   };
+  /** The folders suggested now (a ferret started there; no scan has run). */
   const paths = async () =>
+    (await host.request('GET', '/v1/projects/suggestions', { as: owner() }))
+      .json<SuggestionsAnswer>()
+      .suggestions.map(suggestion => suggestion.path);
+  const registered = async () =>
     (await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>().map(project => project.path);
-  return { parent, home, fyHome, start, paths };
+  return { parent, home, fyHome, start, paths, registered };
 }
 
-describe('a ferret starting in a repository registers it, through the real start event (W-42)', () => {
-  test('an ordinary repository under the home registers once, from the repository, a subfolder or a linked worktree', async () => {
+describe('a ferret starting in a repository suggests it and registers nothing, through the real start event (W-42)', () => {
+  test('an ordinary repository under the home is suggested once, from the repository, a subfolder or a linked worktree', async () => {
     const w = await world();
     const alpha = await repository(join(w.home, 'work', 'alpha'));
     await mkdir(join(alpha, 'src'));
@@ -122,6 +127,7 @@ describe('a ferret starting in a repository registers it, through the real start
     await w.start(join(alpha, 'src'));
     await w.start(join(w.home, 'work', 'alpha-wt'));
     expect(await w.paths()).toEqual([alpha]);
+    expect(await w.registered()).toEqual([]);
   });
 
   test('the owner’s home, tracked by git, is not a project (MUST 1)', async () => {
