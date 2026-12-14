@@ -311,6 +311,19 @@ Or grab a specific archive manually from the
 [releases page](https://github.com/kirinnee/ferretry/releases) — `fy_<os>_<arch>.tar.gz` —
 verify it against `checksums.txt`, and extract both binaries onto your `PATH`.
 
+### Test builds (the rolling 5.0 preview)
+
+Every green build of the 5.0 branch is published as one pre-release, `v5-preview`, that is replaced each time. Install it, or update to the
+newest, with the same command:
+
+```bash
+curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+```
+
+It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
+It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
+package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
+
 ## Daemon credential
 
 On first boot, `fyd` issues a local API token at `${FY_HOME:-~/.ferretry}/api-token` with

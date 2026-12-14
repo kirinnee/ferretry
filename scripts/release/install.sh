@@ -10,8 +10,10 @@ set -eu
 
 # One-line installer served from the GitHub release:
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
-# A test build (pre-release) is picked with CHANNEL=preview, or an exact tag with VERSION=<tag>:
-#   curl -fsSL <url>/install.sh | CHANNEL=preview sh
+# The rolling 5.0 test build is picked with CHANNEL=preview (an exact tag, such as a v5.0.0-rc.N, with VERSION=<tag>):
+#   curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+# That build is replaced on every green build of rebuild/5.0-after (scripts/release/preview.sh); running this again takes
+# the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
 # What it does, in order: checks the host tools a fresh machine may lack (tmux, git), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
@@ -89,13 +91,26 @@ preflight() {
   echo "✅ tmux and git are present"
 }
 
-# The newest pre-release tag from the release list (newest first). Plain awk, because a fresh machine has no jq:
-# in each release object "tag_name" comes before "prerelease".
-newest_preview_tag() {
-  awk '
-    /"tag_name":/ { tag = $0; sub(/.*"tag_name": *"/, "", tag); sub(/".*/, "", tag) }
-    /"prerelease": *true/ { print tag; exit }
-  ' "$1"
+# Checks one downloaded file in ${tmp} against its line in checksums.txt, and stops the install when it is not there
+# or does not match.
+verify_file() {
+  (
+    cd "${tmp}"
+    expected="$(grep " $1\$" checksums.txt | awk '{print $1}' || true)"
+    if [ -z "${expected}" ]; then
+      echo "❌ no checksum entry for $1" >&2
+      exit 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+      printf '%s  %s\n' "${expected}" "$1" | sha256sum -c -
+    else
+      actual="$(shasum -a 256 "$1" | awk '{print $1}')"
+      if [ "${actual}" != "${expected}" ]; then
+        echo "❌ checksum mismatch" >&2
+        exit 1
+      fi
+    fi
+  )
 }
 
 # Print how to put BIN_DIR on PATH, when it is not already. A `curl | sh` shell rarely has it (a Mac never does
@@ -142,8 +157,11 @@ main() {
   DAEMON="${BINARY}d"
 
   VERSION="${VERSION:-latest}"
-  # stable = the newest full release; preview = the newest pre-release (a test build).
+  # stable = the newest full release; preview = the rolling 5.0 test build, a pre-release that is replaced on every green
+  # build of rebuild/5.0-after. PREVIEW_TAG is scripts/release/preview.sh's tag, spelled once more here because the
+  # installer is one file that must run alone; scripts/release/tests/preview.test.ts holds the two together.
   CHANNEL="${CHANNEL:-stable}"
+  PREVIEW_TAG="v5-preview"
   BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 
   # Switches. Each defaults to doing the whole install; set one to 0 to stop earlier.
@@ -151,9 +169,8 @@ main() {
   INSTALL_PAIR="${FY_INSTALL_PAIR:-1}"
   SKIP_PREFLIGHT="${FY_INSTALL_SKIP_PREFLIGHT:-0}"
 
-  # Where the release files and the release list come from. Only a test changes these.
+  # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"
-  API_URL="${FY_INSTALL_API_URL:-https://api.github.com/repos/${REPO}/releases?per_page=30}"
   # macOS ships /usr/bin/git as a stub that opens a GUI install dialog until the command line tools exist.
   MAC_GIT_SHIM="${FY_INSTALL_MAC_GIT_SHIM:-/usr/bin/git}"
 
@@ -202,14 +219,12 @@ main() {
   trap 'exit 143' TERM
 
   if [ "${VERSION}" = "latest" ] && [ "${CHANNEL}" = "preview" ]; then
-    echo "🔎 looking for the newest test build ..."
-    curl -fsSL --connect-timeout 30 --max-time 60 "${API_URL}" -o "${tmp}/releases.json"
-    VERSION="$(newest_preview_tag "${tmp}/releases.json")"
-    if [ -z "${VERSION}" ]; then
-      echo "❌ no test build (pre-release) is published yet. Use the stable installer, or set VERSION=<tag>." >&2
-      exit 1
-    fi
-    echo "🧪 test build ${VERSION}"
+    VERSION="${PREVIEW_TAG}"
+  fi
+  if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
+    echo "🧪 test build: the rolling 5.0 preview (${PREVIEW_TAG}), replaced on every green build of rebuild/5.0-after"
+    echo "⚠️  unsigned: it is checked against its checksums only, carries no release signature and does not update itself."
+    echo "    Run this installer again to take the newest build."
   fi
 
   archive="${BINARY}_${os}_${arch}.tar.gz"
@@ -225,24 +240,20 @@ main() {
   curl -fsSL --connect-timeout 30 --max-time 600 "${base}/checksums.txt" -o "${tmp}/checksums.txt"
 
   echo "🔐 verifying checksum ..."
-  (
-    cd "${tmp}"
-    expected="$(grep " ${archive}\$" checksums.txt | awk '{print $1}' || true)"
-    if [ -z "${expected}" ]; then
-      echo "❌ no checksum entry for ${archive}" >&2
+  verify_file "${archive}"
+  echo "✅ checksum verified"
+
+  # The preview says which commit it is: preview.txt is covered by the same checksums, so the line printed is the one built.
+  preview_commit=""
+  if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
+    curl -fsSL --connect-timeout 30 --max-time 60 "${base}/preview.txt" -o "${tmp}/preview.txt"
+    verify_file preview.txt
+    preview_commit="$(awk -F= '$1 == "commit" { print $2 }' "${tmp}/preview.txt" | grep -E '^[0-9a-f]{40}$' || true)"
+    if [ -z "${preview_commit}" ]; then
+      echo "❌ preview.txt names no commit" >&2
       exit 1
     fi
-    if command -v sha256sum >/dev/null 2>&1; then
-      printf '%s  %s\n' "${expected}" "${archive}" | sha256sum -c -
-    else
-      actual="$(shasum -a 256 "${archive}" | awk '{print $1}')"
-      if [ "${actual}" != "${expected}" ]; then
-        echo "❌ checksum mismatch" >&2
-        exit 1
-      fi
-    fi
-    echo "✅ checksum verified"
-  )
+  fi
 
   echo "📦 installing to ${BIN_DIR} ..."
   mkdir -p "${BIN_DIR}"
@@ -266,6 +277,9 @@ main() {
   fi
 
   echo "✅ installed${installed} to ${BIN_DIR}"
+  if [ -n "${preview_commit}" ]; then
+    echo "🧪 installed the 5.0 test build at commit ${preview_commit}"
+  fi
 
   # ---- after the copy ----
 

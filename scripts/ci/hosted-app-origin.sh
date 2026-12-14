@@ -35,6 +35,8 @@ set -euo pipefail
 # 5.0 build for the preview's hosted app (`https://ferretry-v5.pages.dev`): the origin and its release key, and NOTHING ELSE. It is a REAL build
 # (owner decision, 2026-12-12: "just give installation instructions for fresh (latest), which can include passkey and all that"): passkey and
 # the two-minute pairing code stay on, so a release candidate never sets the test switch, and `FY_TRY_INSTANCE=1` beside an rc tag is refused.
+# The rolling preview's tag, exactly `v5-preview` (rolling-preview.yaml, the one workflow that builds with it), is the same real 5.0 build:
+# the preview's origin and key, passkey on, never the test switch.
 # An explicit `FY_HOSTED_APP_ORIGIN` naming any other origin is refused too. Any other tag, or none, changes nothing, so every v4 release compiles byte for byte as
 # before. It lives HERE, not in cd.yaml or goreleaser, because this script is the one place allowed to decide the origin or the test switch
 # (scripts/validate/hosted-app-origin.sh and try-instance.sh refuse both names anywhere else).
@@ -58,7 +60,8 @@ preview_origin='https://ferretry-v5.pages.dev'
 requested="$(printf '%s' "${FY_HOSTED_APP_ORIGIN:-}" | tr -d '[:space:]')"
 # A `vX.Y.Z-rc.N` release tag builds for the 5.0 preview's app, as a real (non-test) build (see THE RELEASE-CANDIDATE SWITCH above);
 # --default ignores it like every switch.
-if [[ ${FY_RELEASE_TAG:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ && ${1:-} != --default ]]; then
+release_tag_re='^(v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+|v5-preview)$'
+if [[ ${FY_RELEASE_TAG:-} =~ ${release_tag_re} && ${1:-} != --default ]]; then
   [[ -z ${requested} || ${requested} == "${preview_origin}" ]] ||
     fail "FY_RELEASE_TAG=${FY_RELEASE_TAG} is a release candidate and builds for ${preview_origin}, not FY_HOSTED_APP_ORIGIN='${requested}'"
   [[ ${FY_TRY_INSTANCE:-} != 1 ]] ||

@@ -1038,6 +1038,36 @@ signature are already out.
 `compile` 81 s, `smoke-darwin` 70 s, `goreleaser` 5.75 min, `sign` 15 s. Each of the changes above removes a wait
 that nothing downstream needed; a new step in this chain states what it makes later jobs wait for.
 
+## Rolling preview
+
+A fresh machine installs the CURRENT 5.0 test build with one command, and running it again updates (owner, 2026-12-14: "we dont have to
+'Release' i wanna test continuously for now"). It is one GitHub **pre-release** with the fixed, non-semver tag `v5-preview`, replaced on every
+green build of `rebuild/5.0-after`. The tag is `v5-preview`, which `cd.yaml`'s `v*.*.*` filter does not match, so no release, cask, Gemfury
+push or signature job runs for it.
+
+| Piece                                | What it does                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `int-after.yaml` `preview` job       | runs only when `gate` said run, `int` and `verdict` both **succeeded** (an executed, green set; a skipped push is not one) and the ref is `rebuild/5.0-after`; holds `contents: write`; calls the reusable workflow below with `github.sha`                                                                                                                                                        |
+| `rolling-preview.yaml` `build`       | `contents: read`. Compiles the three release targets (Linux x64, Linux arm64, macOS arm64) with `FY_RELEASE_TAG=v5-preview` (the preview app's origin and key, a real build, never the test switch), packs them with GoReleaser's snapshot (`publish.sh --snapshot`), assembles the file set with `preview.sh assemble`                                                                            |
+| `rolling-preview.yaml` `publish`     | `contents: write`, only on `rebuild/5.0-after`, one at a time (`concurrency`, never cancelled). Refuses a commit that is not on the branch, then `preview.sh publish`                                                                                                                                                                                                                              |
+| `scripts/release/preview.sh publish` | creates the release if missing (`--prerelease --latest=false`), uploads every file with `--clobber` and `checksums.txt` **last**, deletes assets the new set does not name, force-moves **the one tag `v5-preview`**, then proves `isPrerelease`, the tag's commit and that `releases/latest` is not it. It never moves the tag backwards (an older commit that ends after a newer one is skipped) |
+
+**Why a called workflow and not `workflow_run`.** GitHub fires `workflow_run` and `schedule` only for a workflow file on the DEFAULT branch,
+and nothing here is on `main`. A `workflow_call` runs the file at the caller's own commit, so the rebuild branch carries the whole mechanism.
+`rolling-preview.yaml` also takes `workflow_dispatch` (`publish: false` by default; any branch other than `rebuild/5.0-after` builds and stops)
+and a `pull_request` run when the workflow or its scripts change (build only, no publish).
+
+**The release's files**: `fy_linux_amd64.tar.gz`, `fy_linux_arm64.tar.gz`, `fy_darwin_arm64.tar.gz`, `install.sh`, `preview.txt` (commit, version, build time,
+run) and `checksums.txt` over the archives and `preview.txt`. **Unsigned**: no `checksums.txt.sig`, no `sign` job, no `DAEMON_RELEASE_SIGNING_KEY`; the
+installer says so. Its binaries keep the branch's own version (`5.0.0`) on purpose: a pre-release version would put the build on the updater's preview
+channel, which reads the release list and reports "no published release" while there is no `v5.0.0-rc.N`.
+
+**What does not see it.** v4's `/releases/latest` readers never name a pre-release and drop `prerelease: true`; the tag is not `v<semver>`, so the
+5.0 readers (`parseGitHubLatestRelease`, `parseGitHubNewestRelease`, `parseGitHubNewestTag` in `packages/plugins/updates/contract/release.ts`) skip it
+through `VersionSchema`; the cask, apt/yum channel and nix pin are not written. **Declared gaps:** the macOS archive is cross-compiled and not run by this
+workflow (the release's `smoke-darwin` is not called here); and one release page means two installers can race a replacement (the installer stops on the
+checksum mismatch and a re-run succeeds).
+
 ## Permissions and checkout
 
 - Every job declares least-privilege `permissions:` explicitly — `contents: read` for CI jobs,

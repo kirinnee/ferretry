@@ -65,8 +65,12 @@ interface Case {
   /** Stub programs on PATH, by name; tmux and git are present unless set to `null`. */
   readonly stubs?: Record<string, string | null>;
   readonly env?: Record<string, string>;
-  /** Tags in the fake release list, newest first, with whether each is a pre-release. */
+  /** Tags the fake release host serves (each with its own archive and checksums); `v5-preview` also gets a `preview.txt`. */
   readonly releases?: readonly (readonly [string, boolean])[];
+  /** What the `v5-preview` release's `preview.txt` says (its commit line is the one the installer prints). */
+  readonly previewTxt?: string;
+  /** Change `preview.txt` AFTER its checksum was taken: a release replaced while it was being read. */
+  readonly tamperPreview?: boolean;
   /** The `fy` stub's body; it can use $LOG. */
   readonly fy?: string;
   readonly stdoutIsTerminal?: boolean;
@@ -126,18 +130,15 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
     const made = Bun.spawnSync(['tar', '-czf', archive, '-C', contents, 'fy', 'fyd']);
     expect(made.exitCode).toBe(0);
     const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
-    writeFileSync(join(folder, 'checksums.txt'), `${spec.corruptChecksum ? '0'.repeat(64) : digest}  ${archiveName}\n`);
+    let checksums = `${spec.corruptChecksum ? '0'.repeat(64) : digest}  ${archiveName}\n`;
+    if (tag === 'v5-preview') {
+      const preview = spec.previewTxt ?? `commit=${'ab12'.repeat(10)}\nversion=5.0.0-preview.7\n`;
+      checksums += `${createHash('sha256').update(preview).digest('hex')}  preview.txt\n`;
+      writeFileSync(join(folder, 'preview.txt'), spec.tamperPreview ? `${preview}extra\n` : preview);
+    }
+    writeFileSync(join(folder, 'checksums.txt'), checksums);
     if (spec.truncateArchive) writeFileSync(archive, readFileSync(archive).subarray(0, 40));
   }
-  const releaseList = (spec.releases ?? [['v5.0.0-rc.1', true]])
-    .map(
-      ([tag, pre]) =>
-        `  {\n    "url": "x",\n    "tag_name": "${tag}",\n    "target_commitish": "main",\n    "draft": false,\n    "prerelease": ${pre},\n    "assets": []\n  }`,
-    )
-    .join(',\n');
-  const listing = join(root, 'releases.json');
-  writeFileSync(listing, `[\n${releaseList}\n]\n`);
-
   const shell = spec.shell ?? DASH;
   const command = spec.stdoutIsTerminal
     ? // `script` gives the child a pseudo-terminal for stdout; used only by the case that needs one.
@@ -160,7 +161,6 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       SHELL: spec.stdoutIsTerminal ? shell : '/bin/zsh',
       LOG: log,
       FY_INSTALL_RELEASES_URL: `file://${downloads}`,
-      FY_INSTALL_API_URL: `file://${listing}`,
       ...env,
     },
   });
@@ -284,23 +284,57 @@ describe('install.sh preflight', () => {
 });
 
 describe('install.sh channel and version', () => {
-  test('CHANNEL=preview installs the newest pre-release, skipping a newer stable one', async () => {
+  test('CHANNEL=preview installs the rolling v5-preview build, says it is unsigned and prints its commit', async () => {
     const result = await run({
       env: { CHANNEL: 'preview' },
       releases: [
         ['v5.0.0', false],
         ['v5.0.0-rc.2', true],
-        ['v5.0.0-rc.1', true],
+        ['v5-preview', true],
       ],
     });
     expect(result.code).toBe(0);
-    expect(result.out).toContain('test build v5.0.0-rc.2');
+    expect(result.out).toContain('the rolling 5.0 preview (v5-preview)');
+    expect(result.out).toContain('unsigned');
+    expect(result.out).toContain(`installed the 5.0 test build at commit ${'ab12'.repeat(10)}`);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
   });
 
-  test('CHANNEL=preview says so when no pre-release exists', async () => {
+  test('VERSION=v5-preview is the same build as CHANNEL=preview', async () => {
+    const result = await run({ env: { VERSION: 'v5-preview' }, releases: [['v5-preview', true]] });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`at commit ${'ab12'.repeat(10)}`);
+  });
+
+  test('CHANNEL=preview says what failed when no preview is published yet', async () => {
     const result = await run({ env: { CHANNEL: 'preview' }, releases: [['v4.1.0', false]] });
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain('curl');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+  });
+
+  test('a preview.txt that does not match its checksum stops the install before anything is copied', async () => {
+    const result = await run({ env: { CHANNEL: 'preview' }, releases: [['v5-preview', true]], tamperPreview: true });
+    expect(result.code).not.toBe(0);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(result.calls).toEqual([]);
+  });
+
+  test('a preview.txt with no commit stops the install', async () => {
+    const result = await run({
+      env: { CHANNEL: 'preview' },
+      releases: [['v5-preview', true]],
+      previewTxt: 'version=5.0.0-preview.7\n',
+    });
     expect(result.code).toBe(1);
-    expect(result.err).toContain('no test build');
+    expect(result.err).toContain('preview.txt names no commit');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+  });
+
+  test('a stable install prints no commit and no unsigned notice', async () => {
+    const result = await run();
+    expect(result.out).not.toContain('test build');
+    expect(result.out).not.toContain('unsigned');
   });
 
   test('VERSION=<tag> installs exactly that tag', async () => {
