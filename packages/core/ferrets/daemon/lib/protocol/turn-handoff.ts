@@ -24,7 +24,7 @@ import { FERRET_CHANNEL_FOLDER } from '../../../contract/sessions-root.ts';
 
 /** What follows the path in a turn pointer. */
 const TURN_POINTER_TAIL =
-  ' now, then carefully follow every instruction inside it. This is your complete task for this turn.';
+  ' now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.';
 const TURN_POINTER_HEAD = 'Read the file ';
 
 /** What is typed into a ready pane so the agent picks up the turn written to `turnFile`. */

@@ -193,7 +193,7 @@ describe('the same proof over the parsed entries a harness plugin reads (&F4744)
 
 describe('a re-opened retraction settles only on the user record its new Enter wrote (review round 2)', () => {
   const POINTER =
-    'Read the file /state/sessions/mw4m80sx-5624d777/turns/turn-007.md now, then carefully follow every instruction inside it. This is your complete task for this turn.';
+    'Read the file /state/sessions/mw4m80sx-5624d777/turns/turn-007.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.';
   const input = (key: string, observedAt: string): ObservedHumanInput => ({
     harness: 'claude',
     text: POINTER,

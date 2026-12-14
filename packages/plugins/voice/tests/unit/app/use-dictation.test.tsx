@@ -170,7 +170,7 @@ describe('extractContextMessages', () => {
       extractContextMessages([
         event(
           'chat.user',
-          'Read the file /home/x/.fy/s/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.',
+          'Read the file /home/x/.fy/s/turns/turn-001.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.',
         ),
         event('chat.user', '[ferretry] your message did not arrive'),
         event('chat.user', `${peer}the schema change landed`),

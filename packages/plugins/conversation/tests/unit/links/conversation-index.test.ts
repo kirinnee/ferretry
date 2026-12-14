@@ -336,7 +336,7 @@ describe('big and awkward files', () => {
 
 describe('a conversation whose every message is a hand-off pointer (a ferret’s)', () => {
   const pointer = (n: number) =>
-    `Read the file /home/x/.ferretry/state/ferrets/sessions/scout/turns/turn-00${n}.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+    `Read the file /home/x/.ferretry/state/ferrets/sessions/scout/turns/turn-00${n}.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 
   test('is listed by its pointer line, found by its ferret’s name, and its later turns are counted', async () => {
     const names = new Map([
@@ -380,7 +380,7 @@ describe('names: the owner’s title, then the conversation’s own, then one ma
     const names = new Map([[`claude-code:${A}`, { ferret: 'scout', name: 'Scout' }]]);
     const { index, owner } = setup(() => names);
     const line =
-      'Read the file /home/x/.ferretry/state/ferrets/sessions/scout/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.';
+      'Read the file /home/x/.ferretry/state/ferrets/sessions/scout/turns/turn-001.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.';
     owner.set(pathOf(A), talk(line, '2026-02-01T09:00:00.000Z'));
     await index.refresh();
     expect(index.query().conversations[0]?.row.name).toBe('app');

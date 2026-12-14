@@ -210,7 +210,7 @@ describe('FileConversationDescriber.preview', () => {
 
   test('reads a hand-off document only inside the scope it was given', async () => {
     const pointer = (path: string) =>
-      `Read the file ${path} now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+      `Read the file ${path} now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
     const document = '/fy/state/sessions/s-1/turns/turn-001.md';
     const outside = '/elsewhere/turn-002.md';
     const files = new FakeFiles({

@@ -25,7 +25,7 @@ const LINES = [
   '▝▜█████▛▘  Opus 5.5 · API Usage Billing',
   '  ▘▘ ▝▝    ~/demo-app',
   '',
-  '❯ Read the file /tmp/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.',
+  '❯ Read the file /tmp/turns/turn-001.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.',
   '  Not logged in · Please run /login',
   '────────────────────────────────────────────────────────────────────────────────',
   '❯ Once fixed, resend your message',

@@ -51,13 +51,13 @@ const ENVIRONMENT_CONTEXT = `<environment_context>
   <current_date>2026-07-22</current_date>
 </environment_context>`;
 
-const TURN_PROMPT = `Read the file /home/kirin/.ferretry/state/sessions/ms0v8vgc-d445a669/turns/turn-001.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT = `Read the file /home/kirin/.ferretry/state/sessions/ms0v8vgc-d445a669/turns/turn-001.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 
-const TURN_PROMPT_FERRETRY = `Read the file /home/kirin/.ferretry/state/sessions/fy0v8vgc/turns/turn-007.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_FERRETRY = `Read the file /home/kirin/.ferretry/state/sessions/fy0v8vgc/turns/turn-007.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 
-const TURN_PROMPT_MAC = `Read the file /Users/erng/agents/abc-123/turns/turn-042.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_MAC = `Read the file /Users/erng/agents/abc-123/turns/turn-042.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 
-const TURN_PROMPT_WIN = `Read the file C:\\Users\\erng\\state\\abc-123\\turns\\turn-002.md now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const TURN_PROMPT_WIN = `Read the file C:\\Users\\erng\\state\\abc-123\\turns\\turn-002.md now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 
 const LIVENESS = `Liveness check: no output, pane change, or subprocess activity has been observed for several minutes. If you are alive, continue the task now.`;
 const AUTOMODE = `Automode: do not wait for user input. Make the best reasonable decision, continue the task, and write the required done marker when complete.`;

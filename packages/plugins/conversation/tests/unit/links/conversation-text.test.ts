@@ -24,7 +24,7 @@ import {
 import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/types.ts';
 
 const pointer = (path: string): string =>
-  `Read the file ${path} now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+  `Read the file ${path} now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
 const FERRETRY_TURN = '/home/owner/.ferretry/state/sessions/s-1/turns/turn-001.md';
 const COORDINATOR_TURN = '/Users/owner/.coordinator/abc-123/turns/turn-001.md';
 const COORDINATOR_DOCUMENT = [
@@ -229,16 +229,7 @@ describe('a title generated from a wrapper', () => {
     );
 
     // Assert
-    should([...words]).containDeep([
-      'read',
-      'file',
-      'coordinator',
-      'turn',
-      '001',
-      'instruction',
-      'automode',
-      'contract',
-    ]);
+    should([...words]).containDeep(['read', 'file', 'coordinator', 'turn', '001', 'person', 'automode', 'contract']);
     should(words.has('fix')).be.false();
     should(words.has('flaky')).be.false();
     should(wrapperOnlyWords([user('Fix the turn instructions file')]).size).equal(0);

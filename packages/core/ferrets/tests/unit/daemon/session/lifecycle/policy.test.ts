@@ -378,7 +378,7 @@ describe('session lifecycle policy', () => {
     // Act + Assert
     should(assignedTaskDocument('Do the work')).equal('# Assigned task\n\nDo the work\n');
     should(firstTurnInstruction(taskFile)).equal(
-      `Read the file ${taskFile} now, then carefully follow every instruction inside it. This is your complete task for this turn.`,
+      `Read the file ${taskFile} now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`,
     );
     should(lifecycleSessionId('session-1')).equal('session-1');
     should(() => lifecycleSessionId('../escape')).throw(/path-safe/u);

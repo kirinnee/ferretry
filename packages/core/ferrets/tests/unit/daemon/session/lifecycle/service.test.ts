@@ -58,8 +58,8 @@ const LAUNCHED: SessionLaunchInstructions = {
 };
 const ID = 'ms8-abcd1234';
 const FIRST_TURN_INSTRUCTION =
-  `Read the file /state/sessions/${ID}/turns/turn-001.md now, then carefully follow every instruction ` +
-  'inside it. This is your complete task for this turn.';
+  `Read the file /state/sessions/${ID}/turns/turn-001.md now. It is the message the person sent: act on it directly, ` +
+  'as if they had typed it here, and never mention the file or that you read it.';
 
 /** Round-trips through JSON the way the real store does, so no test can rely on object identity. */
 class MemoryRepository implements SessionLifecycleRepository {

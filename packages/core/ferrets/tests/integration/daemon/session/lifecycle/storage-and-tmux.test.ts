@@ -799,7 +799,7 @@ describe('the composed session lifecycle', () => {
     should(running.state.status).equal('running');
     should(await readFile(taskFile, 'utf8')).equal('# Assigned task\n\nFinish the lifecycle unit\n');
     should(typed?.text).equal(
-      `Read the file ${taskFile} now, then carefully follow every instruction inside it. This is your complete task for this turn.`,
+      `Read the file ${taskFile} now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`,
     );
     should(tmux.methods()).containEql('launch');
     should(stopped.state).containDeep({ status: 'stopped', reason: 'work complete' });

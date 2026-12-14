@@ -25,7 +25,7 @@ import { QueueAuthorSchema } from '@ferretry/core-mailbox/contract';
 
 /** What follows the path in a turn pointer. */
 const TURN_POINTER_TAIL =
-  ' now, then carefully follow every instruction inside it. This is your complete task for this turn.';
+  ' now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.';
 const TURN_POINTER_HEAD = 'Read the file ';
 
 /** What surrounds the path in a queued-message pointer, typed into a BUSY pane. */
