@@ -199,7 +199,24 @@ export class FakeTmuxServer implements TmuxCommandPort {
     return this.pastePayload(payload);
   }
 
+  /**
+   * A paste into a composer that already holds text lands AFTER it, as in a real harness (off by default, where a paste
+   * replaces what the composer drew): `inlinePastes` draws its characters, otherwise it collapses to its placeholder.
+   */
+  appendPastes = false;
+  inlinePastes = false;
+
   private pastePayload(payload: string): TmuxCommandResult {
+    if (this.appendPastes && this.composer !== '') {
+      const before = this.composer;
+      if (this.inlinePastes) this.composer = `${before}${payload}`;
+      else {
+        this.pasteCount += 1;
+        this.composer = `${before} [Pasted text #${this.pasteCount} +${payload.split('\n').length} lines]`;
+        this.pastedPayloads.set(this.composer, `${this.pastedPayloads.get(before) ?? before}${payload}`);
+      }
+      return result('');
+    }
     // Both harnesses collapse a bracketed paste and render NONE of its characters.
     this.pasteCount += 1;
     this.composer =

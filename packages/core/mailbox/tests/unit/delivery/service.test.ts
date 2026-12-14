@@ -6,6 +6,7 @@ import { parseSessionId, type SessionId } from '../../../contract/index.ts';
 import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerClearOutcome,
+  type ComposerAppendOutcome,
   type ComposerSubmitOutcome,
   defaultSessionSendSettings,
   type InboundMessage,
@@ -237,6 +238,17 @@ class FakeTerminal implements SendTerminal {
 
   /** Whether each Enter asked for the strict whole-text check (&B153). */
   readonly submitStrict: boolean[] = [];
+
+  /** What an append-then-Enter answers, and every base and addition it was asked to merge. */
+  appendOutcome: ComposerAppendOutcome = 'submitted';
+  readonly appended: { readonly base: string; readonly addition: string }[] = [];
+  /** Set false for a runner that cannot append (the member is absent), as Codex's is. */
+  appendAndSubmitComposer: SendTerminal['appendAndSubmitComposer'] = async (_id, base, addition, by) => {
+    this.by.push(by);
+    this.calls.push('appendAndSubmitComposer');
+    this.appended.push({ base, addition });
+    return this.appendOutcome;
+  };
 
   async submitComposer(_id?: SessionId, _text?: string, strict = false, by?: string): Promise<ComposerSubmitOutcome> {
     this.by.push(by);
@@ -2842,6 +2854,201 @@ describe('B144: a ferret idle with text of ours unsubmitted in its box', () => {
         should(built.repository.journal_.at(0)).match({
           event: 'control.send_resubmitted',
           data: { by: 'queue', reason: 'taken back into the composer by the harness' },
+        });
+      });
+
+      describe('the owner next words are merged into the rewind: ONE Enter, one reply', () => {
+        const HEAD = { sendId: 'send-1', text: 'please check the build', by: { kind: 'owner' as const } };
+
+        it('types the head after the rewound words and presses ONE Enter for both (before: Enter on A, then B typed into the busy pane)', async () => {
+          const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+          should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'merged' });
+
+          // After: one append-and-Enter, A never cleared or pressed alone, B never typed on its own.
+          should(built.terminal.appended).eql([{ base: WORDS, addition: HEAD.text }]);
+          should(built.terminal.calls.filter(call => call === 'appendAndSubmitComposer')).have.length(1);
+          should(built.terminal.calls).not.containEql('submitComposer');
+          should(built.terminal.calls).not.containEql('clearComposer');
+          should(built.terminal.calls).not.containEql('deliver');
+          should(built.terminal.typed).be.empty();
+          // A is counted as one repair and re-opened; B has its own row, as any typed owner send does.
+          should(built.ledger.records.get('send-0')).match({ fate: 'accepted', retractionRepairs: 1 });
+          should(built.ledger.records.get('send-1')).match({
+            path: 'direct',
+            fate: 'accepted',
+            senderKind: 'human',
+            message: HEAD.text,
+            matchText: HEAD.text,
+            by: { kind: 'owner' },
+          });
+          should(built.repository.journal_.map(entry => entry.event)).containEql('control.send_merged');
+          should(JSON.stringify(built.repository.journal_)).not.containEql('check the build');
+        });
+
+        it('takes the same trip as today when nothing is queued behind them: Enter on the words alone', async () => {
+          const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+          should(await built.service.finishOwnDraft(ID)).eql({ kind: 'clear' });
+
+          should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+          should(built.terminal.appended).be.empty();
+        });
+
+        it('leaves the words a PERSON stopped as their draft: no append, no Enter, no clear', async () => {
+          const person = new InterruptCauseLog();
+          person.stopped(ID, Date.parse('2026-08-01T11:59:30.000Z'), undefined);
+          const built = takenAfter(person, [pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+
+          should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'foreign' });
+
+          should(built.terminal.appended).be.empty();
+          for (const key of ['submitComposer', 'clearComposer', 'deliver', 'queue'])
+            should(built.terminal.calls).not.containEql(key);
+        });
+
+        it('leaves words the transcript shows ANSWERED alone (a recall): no append, no Enter', async () => {
+          const built = taken([pane({ draft: WORDS })], new FakeRetraction(false), spoken());
+
+          should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'foreign' });
+
+          should(built.terminal.appended).be.empty();
+          should(built.terminal.calls).not.containEql('submitComposer');
+        });
+
+        it('leaves a draft the person typed untouched: nothing appended, pressed or cleared, even with a speech-wins stop on record', async () => {
+          for (const draft of [
+            'my own half-typed question',
+            `${WORDS} and then something else`,
+            "Let's just have a normal…",
+          ]) {
+            const built = taken([pane({ draft })], new FakeRetraction(true), spoken());
+
+            should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'foreign' });
+
+            should(built.terminal.appended).be.empty();
+            for (const key of ['submitComposer', 'clearComposer', 'deliver', 'queue'])
+              should(built.terminal.calls).not.containEql(key);
+            should(built.ledger.records.has('send-1')).be.false();
+          }
+        });
+
+        it('falls back to today path, exactly, when the second look shows the box is no longer the rewound words', async () => {
+          const built = taken(
+            [pane({ draft: WORDS }), pane({ draft: `${WORDS} and a person added this` })],
+            new FakeRetraction(true),
+            spoken(),
+          );
+
+          should(await built.service.finishOwnDraft(ID, HEAD)).not.match({ kind: 'merged' });
+
+          should(built.terminal.appended).be.empty();
+          should(built.ledger.records.has('send-1')).be.false();
+        });
+
+        it('never merges a busy, dialogued, parked or typed-in pane', async () => {
+          for (const odd of [
+            { activeWork: true },
+            { blockingPrompt: 'Allow this?' },
+            { startupParked: true },
+            { typing: true },
+          ]) {
+            const built = taken([pane({ draft: WORDS, ...odd })], new FakeRetraction(true), spoken());
+            await built.service.finishOwnDraft(ID, HEAD);
+            should(built.terminal.appended).be.empty();
+          }
+        });
+
+        it('never merges a pointer the harness took back, a spent repair budget, or an id the ledger already has', async () => {
+          const pointer = taken([pane({ draft: POINTER })], new FakeRetraction(true), delivered());
+          should(await pointer.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'clear' });
+          should(pointer.terminal.appended).be.empty();
+
+          const spent = taken(
+            [pane({ draft: WORDS })],
+            new FakeRetraction(true),
+            spoken({ retractionRepairs: RETRACTION_REPAIR_LIMIT }),
+          );
+          should(await spent.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'stuck', sendId: 'send-0', tried: false });
+          should(spent.terminal.appended).be.empty();
+
+          const repeated = taken(
+            [pane({ draft: WORDS })],
+            new FakeRetraction(true),
+            spoken(),
+            unconfirmed({ sendId: 'send-1', fate: 'delivered', message: 'x', matchText: 'x' }),
+          );
+          await repeated.service.finishOwnDraft(ID, HEAD);
+          should(repeated.terminal.appended).be.empty();
+        });
+
+        it('never merges a head that is not a short message typed as itself, or on a runner that cannot append (Codex)', async () => {
+          const long = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+          should(await long.service.finishOwnDraft(ID, { sendId: 'send-1', text: 'x'.repeat(600) })).eql({
+            kind: 'clear',
+          });
+          should(long.terminal.appended).be.empty();
+
+          const codex = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+          codex.terminal.appendAndSubmitComposer = undefined;
+          should(await codex.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'clear' });
+          should(codex.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        });
+
+        it('gives the repair and the row back and presses the rewound words alone when the box was not what the runner could append to', async () => {
+          const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+          built.terminal.appendOutcome = 'absent';
+
+          should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'clear' });
+
+          should(built.terminal.appended).have.length(1);
+          should(built.ledger.withdrawn).eql(['send-1']);
+          should(built.ledger.records.has('send-1')).be.false();
+          // Today's path ran: ONE counted repair, one Enter on A alone.
+          should(built.ledger.records.get('send-0')).match({ retractionRepairs: 1 });
+          should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
+        });
+
+        it('keeps B as unconfirmed, presses nothing more and never types it again when the words were typed but not proven', async () => {
+          for (const outcome of ['stuck', 'holding'] as const) {
+            const built = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+            built.terminal.appendOutcome = outcome;
+
+            should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'merge_unproven' });
+
+            should(built.ledger.records.get('send-1')).match({
+              fate: 'unaccounted',
+              unaccountedReason: 'landing_unconfirmed',
+              typedNotSent: true,
+            });
+            should(built.ledger.withdrawn).be.empty();
+            should(built.terminal.calls).not.containEql('submitComposer');
+            should(built.terminal.typed).be.empty();
+          }
+
+          const thrown = taken([pane({ draft: WORDS })], new FakeRetraction(true), spoken());
+          thrown.terminal.appendAndSubmitComposer = async () => {
+            throw new Error('tmux went away mid-paste');
+          };
+          should(await thrown.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'merge_unproven' });
+          should(thrown.ledger.records.get('send-1')).match({ fate: 'unaccounted' });
+        });
+
+        it('with voice mode toggled and a typed send queued behind an EMPTY box: nothing is appended and the send arrives once', async () => {
+          const toggled = new InterruptCauseLog();
+          toggled.stopped(ID, Date.parse('2026-08-01T11:59:30.000Z'), 'speech-wins');
+          toggled.stopped(ID, Date.parse('2026-08-01T11:59:40.000Z'), undefined);
+          for (const stops of [toggled, speechWon()]) {
+            const built = takenAfter(stops, [pane({ promptReady: true })], new FakeRetraction(true), spoken());
+
+            should(await built.service.finishOwnDraft(ID, HEAD)).eql({ kind: 'clear' });
+            await built.service.send(request({ sendId: 'send-9', message: 'ship it' }));
+
+            should(built.terminal.appended).be.empty();
+            should(built.terminal.typed).eql(['ship it']);
+            should(built.terminal.calls.filter(call => call === 'deliver')).have.length(1);
+            should(built.terminal.calls).not.containEql('submitComposer');
+          }
         });
       });
 

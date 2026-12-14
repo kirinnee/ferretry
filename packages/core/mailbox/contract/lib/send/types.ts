@@ -211,6 +211,12 @@ export type ComposerClearOutcome = 'cleared' | 'absent' | 'foreign' | 'stuck';
 export type ComposerSubmitOutcome = 'submitted' | 'holding' | 'absent';
 
 /**
+ * What appending words to a message the composer holds and pressing Enter ONCE did: as {@link ComposerSubmitOutcome}
+ * (`absent` typed nothing), or `stuck` — the words were typed and the box was not proved to hold both, so no Enter went.
+ */
+export type ComposerAppendOutcome = ComposerSubmitOutcome | 'stuck';
+
+/**
  * The terminal side of a send. Every address goes through the daemon's own isolated tmux socket. A write that names whose
  * it is (`by`) waits out a person typing in the pane, checked immediately before its first key (the typing hold).
  */
@@ -241,6 +247,18 @@ export interface SendTerminal {
    * refuses a clipped drawing of it (`…`): the composer must be the whole text, re-wrapped at most.
    */
   submitComposer(id: SessionId, text: string, strict?: boolean, by?: SendSenderKind): Promise<ComposerSubmitOutcome>;
+  /**
+   * ONLY when the composer holds exactly `base` (whole, never clipped) at a pane where Enter submits it: types a newline and
+   * `addition` AFTER it (`base` is never erased) and presses Enter ONCE, proving from fresh frames at both steps. `absent`
+   * when it would not (nothing typed, nothing pressed, also when the runner cannot do it). Used only to merge the words a
+   * person said next into a speech-wins rewind, so one turn answers both.
+   */
+  appendAndSubmitComposer?(
+    id: SessionId,
+    base: string,
+    addition: string,
+    by?: SendSenderKind,
+  ): Promise<ComposerAppendOutcome>;
 }
 
 /** Where a send's fate is decided, told each time a transport finishes so it can look. */

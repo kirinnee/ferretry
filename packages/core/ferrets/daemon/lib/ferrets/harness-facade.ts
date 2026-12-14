@@ -18,6 +18,7 @@ import {
   type HarnessRefusal,
   type QueueOutcome,
   type Runner,
+  type RunnerComposerAppended,
   type RunnerComposerCleared,
   type RunnerComposerSubmitted,
   type RunnerDelivery,
@@ -302,6 +303,17 @@ export async function openHarness(
       const submit = runner.submitComposer?.bind(runner);
       if (submit === undefined) return err({ refused: 'plugin_unavailable' });
       return await written(async () => await submit(handle, text, strict, ferret));
+    },
+    appendAndSubmitComposer: async (
+      base: string,
+      addition: string,
+    ): Promise<Result<RunnerComposerAppended, HarnessDeliveryFailure>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      const append = runner.appendAndSubmitComposer?.bind(runner);
+      if (append === undefined) return err({ refused: 'plugin_unavailable' });
+      return await written(async () => await append(handle, base, addition, ferret));
     },
     stopActive: async (): Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>> => {
       const found = pane();

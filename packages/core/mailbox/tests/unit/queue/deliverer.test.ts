@@ -5,6 +5,7 @@ import should from 'should';
 import {
   type DeliveryView,
   type HandOver,
+  type MergeHead,
   movesFrom,
   type OwnDraft,
   reasonForWaiting,
@@ -76,6 +77,8 @@ class World {
   ownDraft: () => OwnDraft = () => ({ kind: 'foreign' });
   /** How many times the deliverer asked the send path to finish a draft of ours. */
   clears = 0;
+  /** The message each own-draft finish was offered to merge (`undefined`: none was eligible). */
+  readonly heads: (MergeHead | undefined)[] = [];
   /** How many times the deliverer asked the send tracker to look; a test may make the look settle a send. */
   rechecks = 0;
   onRecheck: () => void = () => undefined;
@@ -115,8 +118,9 @@ class World {
             this.onFate();
             return this.fates.get(messageId);
           },
-          clearOwnDraft: async () => {
+          clearOwnDraft: async (_id: SessionId, head?: MergeHead) => {
             this.clears += 1;
+            this.heads.push(head);
             return this.ownDraft();
           },
           recheck: async () => {
@@ -210,6 +214,76 @@ describe('handing over a queue', () => {
 
     should(world.handed).be.empty();
     should(world.state('a')?.waitReason).equal('unreadable');
+  });
+
+  describe('the owner next words after a speech-wins rewind (merge)', () => {
+    const rewound = (): SendPaneObservation => pane({ activeWork: false, draft: 'please check the build' });
+
+    it('offers a plain owner message as the head, and treats a merge as the hand-over: nothing more is typed', async () => {
+      const world = new World(message('owner', 'human', 0, { by: { kind: 'owner' } }));
+      world.pane = rewound();
+      world.ownDraft = () => ({ kind: 'merged' });
+
+      await world.deliverer.enqueued(ID);
+
+      should(world.heads).eql([{ sendId: 'owner', text: 'owner text', by: { kind: 'owner' } }]);
+      should(world.handed).be.empty();
+      should(world.state('owner')?.state).equal('delivered');
+    });
+
+    it('leaves the message waiting on its row when nothing proved where both went, typing nothing', async () => {
+      const world = new World(message('owner', 'human'));
+      world.pane = rewound();
+      world.ownDraft = () => ({ kind: 'merge_unproven' });
+
+      await world.deliverer.enqueued(ID);
+
+      should(world.handed).be.empty();
+      should(world.state('owner')?.state).equal('typing');
+    });
+
+    it('offers no head for anything but ONE plain owner message: ferret, daemon, combined, file, label, reply, interrupt', async () => {
+      const cases: QueuedMessage[][] = [
+        [message('a', 'agent')],
+        [message('a', 'daemon')],
+        [{ ...message('a', 'human'), attachmentIds: ['file-1'] }],
+        [message('a', 'human', 0, { replyExpected: true })],
+        [message('a', 'human', 0, { interrupt: true })],
+        [message('a', 'human', 0, { label: 'action' })],
+      ];
+      for (const queued of cases) {
+        const world = new World(...queued);
+        world.pane = rewound();
+        await world.deliverer.enqueued(ID);
+        should(world.heads).eql([undefined]);
+      }
+      // Two ferret messages combined into one turn are never a head either.
+      const combined = new World(message('a', 'agent', 0, { from: 'f1' }), message('b', 'agent', 1, { from: 'f2' }));
+      combined.pane = rewound();
+      await combined.deliverer.enqueued(ID);
+      should(combined.heads).eql([undefined]);
+    });
+
+    it('never asks for a merge when the box is empty: a typed send queued while voice mode toggled arrives once, as it always did', async () => {
+      const world = new World(message('owner', 'human'));
+      world.pane = pane({ activeWork: false, promptReady: true });
+
+      await world.deliverer.enqueued(ID);
+
+      should(world.clears).equal(0);
+      should(world.handed).eql(['owner']);
+      should(world.state('owner')?.state).equal('delivered');
+    });
+
+    it("leaves a person's own draft alone: it is a draft to wait behind, never a merge", async () => {
+      const world = new World(message('owner', 'human'));
+      world.pane = pane({ activeWork: false, draft: 'half a question' });
+
+      await world.deliverer.enqueued(ID);
+
+      should(world.handed).be.empty();
+      should(world.state('owner')?.waitReason).equal('draft');
+    });
   });
 
   it("should leave a person's draft alone, waiting with no send named behind it", async () => {

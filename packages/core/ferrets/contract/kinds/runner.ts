@@ -386,6 +386,20 @@ export interface Runner {
     ferret?: FerretId,
   ): Promise<RunnerComposerSubmitted>;
   /**
+   * Additive (send path, a speech-wins rewind merged with the words that followed it): ONLY when a frame captured right
+   * before the first key shows the composer holding exactly `base` (the whole of it, never clipped) at a pane where Enter
+   * submits it, types a newline and `addition` AFTER it (`base` is never erased), proves from a fresh frame that the box
+   * now holds `base` followed by the addition, and presses Enter ONCE, then watches the box leave or not. Anything else
+   * answers `absent` with nothing typed. Typed but unproven answers `stuck` with no Enter. Guarded and rejecting as
+   * {@link Runner.clearComposer} is.
+   */
+  appendAndSubmitComposer?(
+    handle: RunnerHandle,
+    base: string,
+    addition: string,
+    ferret?: FerretId,
+  ): Promise<RunnerComposerAppended>;
+  /**
    * Additive (send path, today's `TmuxSendTerminal.stopActiveTurn`, the send-now's stop): presses the harness's stop
    * key under {@link shouldPressStopKey} exactly as {@link Runner.stopTurn} does, waits boundedly for the pane to come
    * back to a prompt (a wait that gives up is not a failure: the answer is what a READ afterwards shows) and answers that
@@ -552,6 +566,12 @@ export type RunnerHeldAt = 'composer' | 'queue';
 export type RunnerComposerCleared = 'cleared' | 'absent' | 'foreign' | 'stuck';
 /** What pressing Enter on a message in the composer did (today's `ComposerSubmitOutcome`). */
 export type RunnerComposerSubmitted = 'submitted' | 'holding' | 'absent';
+/**
+ * What appending words to a message in the composer and pressing Enter ONCE did: the {@link RunnerComposerSubmitted}
+ * answers, plus `stuck` — the words were typed and no frame proved the box holds exactly the message and the words, so
+ * NO Enter was pressed and the box was left as it is.
+ */
+export type RunnerComposerAppended = RunnerComposerSubmitted | 'stuck';
 
 /**
  * The closed set of keys a structured-question form is driven with (today's v4 driver sends exactly these). A key

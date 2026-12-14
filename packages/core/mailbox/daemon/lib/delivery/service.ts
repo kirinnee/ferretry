@@ -1,5 +1,6 @@
 import {
   combinedDelivery,
+  type MergeHead,
   type PeerMessageLabel,
   type QueueAuthor,
   type SendCancelEffect,
@@ -31,6 +32,7 @@ import {
 } from '../../../contract/index.ts';
 import { heldForTyping, isOpenSend, type SendRetractionProof } from '../../../contract/index.ts';
 import type { SendInterruptCauses } from '../../../contract/index.ts';
+import { type MergeEnvironment, mergeOwnDraft } from './merge-rewind.ts';
 import * as takenBack from './taken-back.ts';
 import type { LedgerPath as SendPath, LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
@@ -1023,6 +1025,12 @@ export class SessionSendService {
     return record;
   }
 
+  /** What `merge-rewind.ts` reads of this service. */
+  private mergeEnv(): MergeEnvironment {
+    const finishable = (pane: SendPaneObservation): boolean => this.finishable(pane);
+    return { ports: this.ports, settings: this.settings, finishable, target: async id => await this.require(id) };
+  }
+
   /**
    * B144 — NEVER QUEUE BEHIND A GHOST. The queue found the composer holding text and was about to wait for
    * a person to clear it. When the text is a send of THIS session's own that the daemon typed and whose
@@ -1034,10 +1042,13 @@ export class SessionSendService {
    */
   async finishOwnDraft(
     id: SessionId,
+    head?: MergeHead,
   ): Promise<
     | { readonly kind: 'clear' }
     | { readonly kind: 'foreign' }
     | { readonly kind: 'stuck'; readonly sendId: string; readonly tried: boolean }
+    | { readonly kind: 'merged' }
+    | { readonly kind: 'merge_unproven' }
   > {
     const result = await this.ports.serial.run(id, async () => {
       const pane = await this.ports.terminal.observe(id);
@@ -1047,6 +1058,13 @@ export class SessionSendService {
       // A delivered pointer nothing proves the harness took back is a person's to deal with (&B153): a recall.
       if (stranded === undefined || !(await takenBack.oursInTheBox(this.ports, id, stranded)))
         return { kind: 'foreign' as const };
+      // THE OWNER'S NEXT WORDS AFTER A SPEECH-WINS REWIND go in the same Enter, so one turn answers both. Every refusal
+      // answers `undefined` BEFORE any key, and the rewound words are then pressed on their own, exactly as before.
+      const merged =
+        head === undefined || !(await takenBack.mergeableRewind(this.ports, id, stranded))
+          ? undefined
+          : await mergeOwnDraft(this.mergeEnv(), id, stranded, head, pane);
+      if (merged !== undefined) return merged;
       const outcome = await this.enterOwnText(id, stranded, 'queue', STRANDED_ENTER_LIMIT, pane);
       return outcome.outcome === 'submitted'
         ? { kind: 'clear' as const }

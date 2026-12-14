@@ -1336,7 +1336,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
               throw error;
             }
           },
-          finishOwnDraft: async id => await sendActs.finishOwnDraft(id),
+          finishOwnDraft: async (id, head) => await sendActs.finishOwnDraft(id, head),
         },
         ledger,
         tracker,

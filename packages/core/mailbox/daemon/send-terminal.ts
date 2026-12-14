@@ -8,6 +8,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import {
   type ComposerClearOutcome,
+  type ComposerAppendOutcome,
   type ComposerSubmitOutcome,
   SendComposerOccupied,
   SendComposerUnreadable,
@@ -145,6 +146,18 @@ export function harnessSendTerminal(ferrets: Pick<FerretsApi, 'harness'>): SendT
       if (submitted === undefined) return off();
       if (!submitted.ok) throw deliveryAnswer(ferret, submitted.error);
       return submitted.value;
+    },
+    appendAndSubmitComposer: async (ferret, base, addition, by): Promise<ComposerAppendOutcome> => {
+      const harness = await open(ferret);
+      await yielding(harness, by);
+      const appended = await harness.appendAndSubmitComposer?.(base, addition);
+      // A runner that cannot append typed nothing: the caller goes on as it always did.
+      if (appended === undefined) return 'absent';
+      if (!appended.ok) {
+        if ('refused' in appended.error && appended.error.refused === 'plugin_unavailable') return 'absent';
+        throw deliveryAnswer(ferret, appended.error);
+      }
+      return appended.value;
     },
   };
 }

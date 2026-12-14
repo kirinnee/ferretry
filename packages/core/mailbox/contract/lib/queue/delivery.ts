@@ -1,4 +1,4 @@
-import type { QueuedMessage, QueuedMessageState, QueueWaitReason } from '../../wire-send.ts';
+import type { QueueAuthor, QueuedMessage, QueuedMessageState, QueueWaitReason } from '../../wire-send.ts';
 import type { SendFate, SendSenderKind } from '../../stores.ts';
 import type { SendPaneObservation, SendTarget } from '../send/types.ts';
 
@@ -72,7 +72,21 @@ export function reasonForWaiting(view: DeliveryView, sender: SendSenderKind = 'h
 export type OwnDraft =
   | { readonly kind: 'clear' }
   | { readonly kind: 'foreign' }
-  | { readonly kind: 'stuck'; readonly sendId: string; readonly tried: boolean };
+  | { readonly kind: 'stuck'; readonly sendId: string; readonly tried: boolean }
+  /** The head message was typed after the rewound words and ONE Enter took both: the head is handed over, no more to type. */
+  | { readonly kind: 'merged' }
+  /** The head message was typed after the rewound words and nothing proved where both went: its ledger row says so. */
+  | { readonly kind: 'merge_unproven' };
+
+/**
+ * The message at the head of a ferret's queue, as the own-draft finish may merge it into a speech-wins rewind: a plain
+ * owner message (one message, no attachments, no reply expected, no label, not an interrupt), with its whole text.
+ */
+export interface MergeHead {
+  readonly sendId: string;
+  readonly text: string;
+  readonly by?: QueueAuthor | undefined;
+}
 
 /** What one hand-over to the send path did. */
 export type HandOver =

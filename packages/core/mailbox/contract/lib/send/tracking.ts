@@ -379,6 +379,8 @@ function judgeSends(
   const taken = new Set(claimed);
   const verdicts = new Map<string, SendVerdict>();
   const ordered = [...watched].sort((left, right) => Date.parse(left.acceptedAt) - Date.parse(right.acceptedAt));
+  /** The record each send took, so a send the same record also carried can be told apart (`judgeCarriedTogether`). */
+  const takers = new Map<string, ObservedHumanInput>();
   for (const record of ordered) {
     const needle = normalized(record.matchText ?? record.message);
     const since = evidenceSince(record, slackMs);
@@ -397,7 +399,10 @@ function judgeSends(
     const firstHold = queue.find(input => input.proof === 'native-queue-hold');
     const last = queue.at(-1);
     const holding = last?.proof === 'native-queue-hold';
-    if (entered !== undefined) taken.add(entered.proofKey);
+    if (entered !== undefined) {
+      taken.add(entered.proofKey);
+      takers.set(record.sendId, entered);
+    }
     verdicts.set(record.sendId, {
       ...(entered === undefined ? {} : { delivered: evidenceOf(entered, record, tierOf(record)) }),
       ...(firstHold === undefined ? {} : { queuedAt: firstHold.observedAt }),
@@ -405,8 +410,48 @@ function judgeSends(
       released: firstHold !== undefined && !holding,
     });
   }
+  judgeCarriedTogether(ordered, verdicts, takers, slackMs);
   judgeMerged(ordered, verdicts, taken, inputs, slackMs);
   return verdicts;
+}
+
+/**
+ * Proves a send that the SAME record carried together with an earlier or later one: a rewound message and the message
+ * typed after it, sent by one Enter (`mergeableRewind`), arrive as ONE record "first, then second". Whichever of the two
+ * the per-send match took it for (a short text is matched exactly only, so it is often the longer one) leaves the other
+ * with no record and looking absent — to be typed again. The other is proven by THIS record only when the record is
+ * EXACTLY the two texts in acceptance order (never a looser containment) and was written no earlier than it could count.
+ */
+function judgeCarriedTogether(
+  ordered: readonly SendRecord[],
+  verdicts: Map<string, SendVerdict>,
+  takers: ReadonlyMap<string, ObservedHumanInput>,
+  slackMs: number,
+): void {
+  for (const record of ordered) {
+    if (record.path === 'channel' || verdicts.get(record.sendId)?.delivered !== undefined) continue;
+    for (const other of ordered) {
+      const input = takers.get(other.sendId);
+      if (
+        input === undefined ||
+        other.sendId === record.sendId ||
+        other.path === 'channel' ||
+        input.channelSendId !== undefined ||
+        Date.parse(input.observedAt) < evidenceSince(record, slackMs)
+      )
+        continue;
+      const [first, second] =
+        Date.parse(other.acceptedAt) <= Date.parse(record.acceptedAt) ? [other, record] : [record, other];
+      if (
+        squeezed(input.text) !==
+        squeezed(first.matchText ?? first.message) + squeezed(second.matchText ?? second.message)
+      )
+        continue;
+      const verdict = verdicts.get(record.sendId) as SendVerdict;
+      verdicts.set(record.sendId, { ...verdict, delivered: evidenceOf(input, record, 'merged-text') });
+      break;
+    }
+  }
 }
 
 function evidenceOf(entered: ObservedHumanInput, record: SendRecord, tier: SendEvidence['tier']): SendEvidence {

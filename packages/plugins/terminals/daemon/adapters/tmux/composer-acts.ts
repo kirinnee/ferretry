@@ -1,5 +1,6 @@
 import { sameTypedText } from '@ferretry/std';
 import type {
+  RunnerComposerAppended,
   RunnerComposerCleared,
   RunnerComposerSubmitted,
   RunnerHeldAt,
@@ -19,6 +20,7 @@ import {
   paneHoldOf,
   paneShowsActiveWork,
   paneShowsCompacting,
+  PASTE_PLACEHOLDER_PATTERN,
   paneShowsStartupWait,
   readComposer,
   showsPayload,
@@ -33,25 +35,46 @@ import { captureFrame, type DeliverySleep } from './composer-fill.ts';
  * never opens a pane of its own.
  */
 
-/** Whether a frame's composer holds this payload and nothing else, at a pane where Enter submits it. */
-function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boolean {
+/** What a frame's composer holds as input, at a pane where Enter submits it: `undefined` at any other pane or an empty box. */
+function pressableInput(frame: DeliveryFrame): string | undefined {
   if (!frame.alive || frame.dead || paneShowsActiveWork(frame.visible) || paneShowsStartupWait(frame.visible))
-    return false;
+    return undefined;
   if (
     paneBlockingPrompt(frame.visible) !== undefined ||
     paneBlockingPermission(frame.visible) !== undefined ||
     paneBlockingDialog(frame.visible) !== undefined
   )
-    return false;
+    return undefined;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (frame.screen !== undefined && (!frame.screen.atPrompt || frame.screen.working || composer?.placeholder !== false))
-    return false;
-  if (composer === undefined || composer.placeholder === true) return false;
-  const input = composerInput(composer);
+    return undefined;
+  if (composer === undefined || composer.placeholder === true) return undefined;
+  return composerInput(composer);
+}
+
+/** Whether a frame's composer holds this payload and nothing else, at a pane where Enter submits it. */
+function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boolean {
+  const input = pressableInput(frame);
+  if (input === undefined) return false;
   // &B153's strict press: the whole of `text` exactly as typed, however the TUI wrapped it — nothing clipped, added or
   // edited, whitespace included (`sameTypedText`; review of PR 3357: "123 456" in the box is not our "123456").
   if (strict) return sameTypedText(input, text);
   return showsPayload(input, text) || (composerTransport(text) === 'paste' && lonePasteOf(input, text));
+}
+
+const TRAILING_CHIP = new RegExp(`(?:${PASTE_PLACEHOLDER_PATTERN})\\s*$`, 'iu');
+const ANY_CHIP = new RegExp(PASTE_PLACEHOLDER_PATTERN, 'iu');
+
+/**
+ * Whether a composer's input is `base` followed by the pasted `addition`: both as typed text, or `base` as typed text and
+ * the paste as the ONE placeholder the harness collapses a multi-line paste to (it draws none of its characters). `base`
+ * must hold no placeholder of its own, or a new one could not be told from an old.
+ */
+function showsAppended(input: string, base: string, addition: string): boolean {
+  if (ANY_CHIP.test(base)) return false;
+  if (sameTypedText(input, `${base}\n${addition}`)) return true;
+  const chip = TRAILING_CHIP.exec(input);
+  return chip !== null && sameTypedText(input.slice(0, chip.index), base);
 }
 
 const squeeze = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
@@ -160,6 +183,35 @@ export class ComposerActs {
     for (let poll = 0; poll < this.keys.submitPolls; poll += 1) {
       await this.sleep(this.keys.pollMs);
       if ((await this.hold(text)) !== 'composer') return 'submitted';
+    }
+    return 'holding';
+  }
+
+  /**
+   * A speech-wins rewind merged with the words that followed it. ONLY on a frame captured right before the first key that
+   * shows the composer holding exactly `base` (whole, never clipped) at a pane where Enter submits it is anything typed:
+   * a newline and `addition`, pasted AFTER it — `base` is never erased. The box is then read again; it must show `base`
+   * and the addition (typed, or as the one placeholder a paste draws) on a pane that is still pressable, or NO Enter is
+   * pressed (`stuck`, the words left where they are). One Enter, then the box is watched leave or not.
+   */
+  async appendAndSubmitComposer(base: string, addition: string): Promise<RunnerComposerAppended> {
+    if (addition.trim() === '' || !holdsExactly(await captureFrame(this.tmux, this.session), base, true))
+      return 'absent';
+    await this.tmux.paste(this.session, `\n${addition}`);
+    let landed = false;
+    for (let poll = 0; poll < this.keys.submitPolls && !landed; poll += 1) {
+      await this.sleep(this.keys.pollMs);
+      const input = pressableInput(await captureFrame(this.tmux, this.session));
+      landed = input !== undefined && showsAppended(input, base, addition);
+    }
+    if (!landed) return 'stuck';
+    await this.tmux.sendKey(this.session, 'Enter');
+    for (let poll = 0; poll < this.keys.submitPolls; poll += 1) {
+      await this.sleep(this.keys.pollMs);
+      const frame = await captureFrame(this.tmux, this.session);
+      if (paneShowsActiveWork(frame.visible)) return 'submitted';
+      const composer = readComposer(frame.visible, frameCursor(frame));
+      if (composer !== undefined && composerInput(composer) === '') return 'submitted';
     }
     return 'holding';
   }

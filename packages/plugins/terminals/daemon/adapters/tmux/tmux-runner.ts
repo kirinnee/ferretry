@@ -9,6 +9,7 @@ import {
   HARNESS_STOP_KEYS,
   type RunnerFormCapture,
   type QueueOutcome,
+  type RunnerComposerAppended,
   type RunnerComposerCleared,
   type RunnerComposerSubmitted,
   type RunnerHeldAt,
@@ -808,6 +809,25 @@ export class TmuxRunner implements Runner {
         text,
         strict,
       );
+    } catch (error) {
+      throw typedNotLost(error, { ...pane.written(), typings: 0 });
+    }
+  }
+
+  /** A speech-wins rewind merged with the words after it: one verified Enter through the guarded binding. */
+  async appendAndSubmitComposer(
+    handle: RunnerHandle,
+    base: string,
+    addition: string,
+    ferret?: FerretId,
+  ): Promise<RunnerComposerAppended> {
+    const pane = await this.guardedPane(handle, ferret);
+    try {
+      return await new ComposerActs(
+        this.controller(pane.port, handle),
+        pane.session,
+        pane.sleep,
+      ).appendAndSubmitComposer(base, addition);
     } catch (error) {
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }

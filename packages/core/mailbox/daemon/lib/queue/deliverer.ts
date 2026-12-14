@@ -7,6 +7,7 @@ import {
   type DeliveryView,
   type HandOver,
   movesFrom,
+  type MergeHead,
   type OwnDraft,
   reasonForWaiting,
 } from '../../../contract/index.ts';
@@ -66,7 +67,7 @@ export interface QueueTransport {
    * The composer holds text: finishes it when it is a send of this session's own left unsubmitted — one
    * verified, counted Enter — and says whose it is (`OwnDraft`).
    */
-  clearOwnDraft(id: SessionId): Promise<OwnDraft>;
+  clearOwnDraft(id: SessionId, head?: MergeHead): Promise<OwnDraft>;
   /**
    * Has the send tracker look at this session's sends now: the one look that can prove where an `accepted`
    * hand-over went, and type it again once it is proven absent. The look keeps every rule it always has.
@@ -311,6 +312,23 @@ export class QueueDeliverer {
    * Hands over the next message when it may go; answers whether to try another in this look.
    * Holding — for a reason, or behind a message still unproven — answers `false`.
    */
+  /**
+   * The message a speech-wins rewind may be merged with: ONE plain owner message (a person's words, or the owner's own
+   * voice), no attachment, no reply expected, no label, not an interrupt, whose whole text can be read. Anything else —
+   * a ferret's or Ferretry's message, several combined, a big message that goes by file — is `undefined`, and the
+   * rewound words are finished as they always were.
+   */
+  private async mergeHeadOf(id: SessionId, planned: readonly QueuedMessage[]): Promise<MergeHead | undefined> {
+    const [only] = planned;
+    if (planned.length !== 1 || only === undefined) return undefined;
+    if (only.sender !== 'human') return undefined;
+    if (only.attachmentIds.length > 0 || only.replyExpected === true || only.interrupt === true) return undefined;
+    if (only.label !== undefined) return undefined;
+    const text = this.ports.store.textOf === undefined ? only.text : await this.ports.store.textOf(id, only);
+    if (text === undefined) return undefined;
+    return { sendId: only.id, text, ...(only.by === undefined ? {} : { by: only.by }) };
+  }
+
   private async handOverNext(id: SessionId, messages: readonly QueuedMessage[]): Promise<boolean> {
     // Nothing waiting is nothing to read a screen for: a restart looks at every session once, and each look reads a pane.
     if (!messages.some(message => message.state === 'queued')) return false;
@@ -347,7 +365,16 @@ export class QueueDeliverer {
     // and never submitted, is nobody's to clear: it is finished here and the box read again. One that will
     // not leave is named, so the sender is told exactly what its message is waiting behind.
     if (reason === 'draft') {
-      const own = await this.ports.transport.clearOwnDraft(id).catch((): OwnDraft => ({ kind: 'foreign' }));
+      const head = await this.mergeHeadOf(id, planned);
+      const own = await this.ports.transport.clearOwnDraft(id, head).catch((): OwnDraft => ({ kind: 'foreign' }));
+      // The head was typed after the rewound words and one Enter took both (or nothing proved where they went): it has
+      // been handed over, so it is settled as any hand-over is, and nothing more is typed for it.
+      if (own.kind === 'merged' || own.kind === 'merge_unproven') {
+        for (const member of planned) await this.move(id, member.id, 'typing');
+        if (own.kind === 'merge_unproven') return false;
+        for (const member of planned) await this.move(id, member.id, 'delivered');
+        return true;
+      }
       if (own.kind === 'stuck') behind = own.sendId;
       if (own.kind === 'clear') {
         try {

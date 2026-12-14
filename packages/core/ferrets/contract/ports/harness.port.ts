@@ -7,6 +7,7 @@ import type {
   RunnerFormCapture,
   PaneNotReadyReason,
   QueueOutcome,
+  RunnerComposerAppended,
   RunnerComposerCleared,
   RunnerComposerSubmitted,
   RunnerDelivery,
@@ -151,6 +152,14 @@ export interface FerretHarness {
    * in a second act here. Answers as `deliver` does for a refusal.
    */
   submitComposer?(text: string, strict?: boolean): Promise<Result<RunnerComposerSubmitted, HarnessDeliveryFailure>>;
+  /**
+   * Additive (send path): the words `addition` appended after a composer that holds exactly `base`, then ONE Enter (the
+   * runner's `appendAndSubmitComposer`). Not wrapped in a second act here. Answers as `deliver` does for a refusal.
+   */
+  appendAndSubmitComposer?(
+    base: string,
+    addition: string,
+  ): Promise<Result<RunnerComposerAppended, HarnessDeliveryFailure>>;
   /**
    * Additive (send path, the send-now's stop): the harness's stop key, pressed ONLY while the pane the runner reads shows
    * active work, and NEVER at an idle pane, whichever harness or mode (unlike {@link interrupt}, whose idle rule is the

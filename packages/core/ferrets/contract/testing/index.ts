@@ -54,6 +54,7 @@ import {
   type RunnerPaneIdentity,
   runnerDeliveryFailure,
   type RunnerComposerCleared,
+  type RunnerComposerAppended,
   type RunnerComposerSubmitted,
   type FormKey,
   type PickerKey,
@@ -216,6 +217,9 @@ export class FakeRunner implements Runner {
   submitOutcome: RunnerComposerSubmitted = 'submitted';
   readonly cleared: { readonly handle: RunnerHandle; readonly text: string }[] = [];
   readonly submitted: { readonly handle: RunnerHandle; readonly text: string; readonly strict: boolean }[] = [];
+  /** What the next `appendAndSubmitComposer` answers, and every base and addition it was asked to merge. */
+  appendOutcome: RunnerComposerAppended = 'submitted';
+  readonly appended: { readonly handle: RunnerHandle; readonly base: string; readonly addition: string }[] = [];
   readonly stoppedActive: { readonly handle: RunnerHandle; readonly stop: RunnerStop }[] = [];
   async observe(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneObservation | undefined> {
     this.#named('observe', ferret);
@@ -246,6 +250,18 @@ export class FakeRunner implements Runner {
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
     this.submitted.push({ handle, text, strict });
     return this.submitOutcome;
+  }
+  async appendAndSubmitComposer(
+    handle: RunnerHandle,
+    base: string,
+    addition: string,
+    ferret?: FerretId,
+  ): Promise<RunnerComposerAppended> {
+    this.#named('appendAndSubmitComposer', ferret);
+    this.#fail();
+    if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    this.appended.push({ handle, base, addition });
+    return this.appendOutcome;
   }
   async stopActiveTurn(
     handle: RunnerHandle,

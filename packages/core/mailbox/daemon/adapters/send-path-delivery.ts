@@ -1,6 +1,6 @@
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import type { QueueDelivery, QueueTransport } from '../lib/queue/index.ts';
-import type { DeliveryView, HandOver, OwnDraft, QueueAuthor, SendResult } from '../../contract/index.ts';
+import type { DeliveryView, HandOver, MergeHead, OwnDraft, QueueAuthor, SendResult } from '../../contract/index.ts';
 import type { SendMessageRequest } from '../lib/delivery/service.ts';
 import type { SendTracker } from '../lib/delivery/tracker.ts';
 import type { LedgerFate as SendFate } from '../../contract/index.ts';
@@ -39,7 +39,7 @@ export interface QueuedSend {
 /** The typing send and the composer act the queue's transport leans on: today's `typeMessage`, and finishing our own draft. */
 export interface QueuedTyping {
   type(id: SessionId, request: QueuedSend): Promise<SendResult>;
-  finishOwnDraft(id: SessionId): Promise<OwnDraft>;
+  finishOwnDraft(id: SessionId, head?: MergeHead): Promise<OwnDraft>;
 }
 
 /** The sentence a pane that never came to a prompt is refused with, back to the reason it names. */
@@ -86,8 +86,8 @@ export class SendPathQueueTransport implements QueueTransport {
     return fate === 'withdrawn' ? undefined : fate;
   }
 
-  async clearOwnDraft(id: SessionId): Promise<OwnDraft> {
-    return await this.typing.finishOwnDraft(id);
+  async clearOwnDraft(id: SessionId, head?: MergeHead): Promise<OwnDraft> {
+    return await this.typing.finishOwnDraft(id, head);
   }
 
   async recheck(id: SessionId): Promise<void> {

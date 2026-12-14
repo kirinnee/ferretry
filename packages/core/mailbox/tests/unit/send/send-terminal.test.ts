@@ -99,6 +99,28 @@ describe('send path: the send terminal over the harness seam', () => {
     expect(await rejection(refused.submitComposer(ID, 'x'))).toBeInstanceOf(Unconfirmed);
   });
 
+  test('appendAndSubmitComposer answers the runner’s outcome, "absent" for a runner that cannot (nothing typed), and says a refusal', async () => {
+    const seen: string[][] = [];
+    const appends = harnessSendTerminal(
+      seamOf({ appendAndSubmitComposer: async (base, addition) => (seen.push([base, addition]), ok('stuck')) }),
+    );
+    expect(await appends.appendAndSubmitComposer?.(ID, 'one', 'two')).toBe('stuck');
+    expect(seen).toEqual([['one', 'two']]);
+    // A runner without the member, or one that says it cannot: the caller goes on as it always did.
+    const none = harnessSendTerminal(seamOf({}));
+    expect(await none.appendAndSubmitComposer?.(ID, 'one', 'two')).toBe('absent');
+    const unavailable = harnessSendTerminal(
+      seamOf({ appendAndSubmitComposer: async () => err({ refused: 'plugin_unavailable' }) }),
+    );
+    expect(await unavailable.appendAndSubmitComposer?.(ID, 'one', 'two')).toBe('absent');
+    const gone = harnessSendTerminal(
+      seamOf({ appendAndSubmitComposer: async () => err({ refused: 'not_ready', why: 'exited' }) }),
+    );
+    expect(await rejection(gone.appendAndSubmitComposer?.(ID, 'one', 'two') as Promise<unknown>)).toBeInstanceOf(
+      SessionSendError,
+    );
+  });
+
   test('stopActiveTurn answers the pane read after the stop, an absent pane when none could be read, and throws a refusal', async () => {
     const read = harnessSendTerminal(
       seamOf({ stopActive: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false }) }),

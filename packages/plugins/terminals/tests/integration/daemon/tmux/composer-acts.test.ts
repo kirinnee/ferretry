@@ -370,6 +370,108 @@ describe('ComposerActs', () => {
   });
 });
 
+describe('ComposerActs.appendAndSubmitComposer: a speech-wins rewind and the next words, one Enter', () => {
+  const BASE = 'please check the build';
+  const MORE = 'and run the tests too';
+  const enters = (server: FakeTmuxServer): number => server.calls.filter(call => call.at(-1) === 'Enter').length;
+
+  it('types the words after the rewound ones, never erasing them, and presses ONE Enter that sends both', async () => {
+    for (const inline of [true, false]) {
+      const server = new FakeTmuxServer();
+      server.appendPastes = true;
+      server.inlinePastes = inline;
+      server.composer = BASE;
+
+      const actual = await acts(server).appendAndSubmitComposer(BASE, MORE);
+
+      should(actual).equal('submitted');
+      should(enters(server)).equal(1);
+      should(server.calls.some(call => call.at(-1) === 'C-u' || call.at(-1) === 'BSpace')).equal(false);
+      // What the pane received is the rewound words, a line break, and the new words — one message.
+      should(server.submitted).eql([`${BASE}\n${MORE}`]);
+      should(server.composer).equal('');
+    }
+  });
+
+  it('types nothing and presses nothing for any box that is not exactly the rewound words', async () => {
+    for (const composer of ['my own half-typed question', `${BASE} and a person added this`, 'please check the…', '']) {
+      const server = new FakeTmuxServer();
+      server.appendPastes = true;
+      server.composer = composer;
+
+      should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('absent');
+
+      should(server.composer).equal(composer);
+      should(enters(server)).equal(0);
+      should(server.calls.some(call => call[0] === 'paste-buffer' || call[0] === 'load-buffer')).equal(false);
+    }
+  });
+
+  it('presses nothing for a draft that differs only by whitespace, a working pane, a prompt, a parked start or no words', async () => {
+    const cases: [string, (server: FakeTmuxServer) => void, string][] = [
+      ['whitespace', () => undefined, 'please check the  build'],
+      [
+        'working',
+        server => {
+          server.working = true;
+        },
+        BASE,
+      ],
+      [
+        'modal',
+        server => {
+          server.modal = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed';
+        },
+        BASE,
+      ],
+      [
+        'parked',
+        server => {
+          server.startupWaitUntilMs = 1_000;
+        },
+        BASE,
+      ],
+    ];
+    for (const [, arrange, composer] of cases) {
+      const server = new FakeTmuxServer();
+      server.appendPastes = true;
+      server.composer = composer;
+      arrange(server);
+
+      should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('absent');
+      should(enters(server)).equal(0);
+      should(server.composer).equal(composer);
+    }
+    const server = new FakeTmuxServer();
+    server.composer = BASE;
+    should(await acts(server).appendAndSubmitComposer(BASE, '   ')).equal('absent');
+  });
+
+  it('presses NO Enter when the box was not proven to hold both after the words were typed (stuck), leaving it as it is', async () => {
+    const server = new FakeTmuxServer();
+    server.appendPastes = true;
+    server.composer = BASE;
+    // tmux took the paste; the stalled harness has not read it, so the box still shows only the rewound words.
+    server.stalledUntilMs = Number.MAX_SAFE_INTEGER;
+
+    should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('stuck');
+
+    should(enters(server)).equal(0);
+  });
+
+  it('answers holding when the Enter did not take, and never presses a second one', async () => {
+    const server = new FakeTmuxServer();
+    server.appendPastes = true;
+    server.inlinePastes = true;
+    server.composer = BASE;
+    server.swallowEnters = 1;
+
+    should(await acts(server).appendAndSubmitComposer(BASE, MORE)).equal('holding');
+
+    should(enters(server)).equal(1);
+  });
+});
+
 /** The same acts over a controller whose harness reader states what the screen is (the production binding for a registered harness). */
 function actsReadBy(server: FakeTmuxServer, reading: HarnessScreenReading): ComposerActs {
   return new ComposerActs(

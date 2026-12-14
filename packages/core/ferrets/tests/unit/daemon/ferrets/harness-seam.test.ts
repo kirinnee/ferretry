@@ -267,6 +267,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
   const f = await running();
   expect(Object.keys(f.seam).sort()).toEqual([
     'answerRequest',
+    'appendAndSubmitComposer',
     'askedQuestion',
     'clearComposer',
     'deliver',
@@ -468,6 +469,24 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     (f.runner as { submitComposer?: unknown }).submitComposer = undefined;
     expect(await f.seam.clearComposer!('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
     expect(await f.seam.submitComposer!('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
+  });
+
+  test('send path appendAndSubmitComposer answers the runner’s outcome, its closed failures as refusals, and plugin_unavailable without the member', async () => {
+    const f = await running();
+    expect(await f.seam.appendAndSubmitComposer!('one', 'two')).toEqual({ ok: true, value: 'submitted' });
+    expect(f.runner.appended).toEqual([{ handle: f.handle, base: 'one', addition: 'two' }]);
+    f.runner.appendOutcome = 'stuck';
+    expect(await f.seam.appendAndSubmitComposer!('one', 'two')).toEqual({ ok: true, value: 'stuck' });
+    f.runner.fail = { kind: 'not_ready', why: 'exited' };
+    expect(await f.seam.appendAndSubmitComposer!('one', 'two')).toEqual({
+      ok: false,
+      error: { refused: 'not_ready', why: 'exited' },
+    });
+    (f.runner as { appendAndSubmitComposer?: unknown }).appendAndSubmitComposer = undefined;
+    expect(await f.seam.appendAndSubmitComposer!('one', 'two')).toEqual({
+      ok: false,
+      error: { refused: 'plugin_unavailable' },
+    });
   });
 
   test('send path stopActive presses only the harness’s stop under shouldPressStopKey and answers the pane read', async () => {

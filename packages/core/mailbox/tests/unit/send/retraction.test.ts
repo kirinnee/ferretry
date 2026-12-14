@@ -317,3 +317,96 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
     should(log.stoppedSince(ID, 0)).be.undefined();
   });
 });
+
+describe('a rewind and the owner next words sent by ONE Enter (merge): one record proves both sends', () => {
+  const FIRST = '(voice) please check the build for me';
+  const SECOND = 'and run the tests too';
+  const KEY = '3be41ff5-0000-4000-8000-000000000001';
+  const OLD = '3be41ff5-0000-4000-8000-0000000000aa';
+  const rewound: SendRecord = {
+    sendId: 'a',
+    acceptedAt: at('2026-12-14T10:00:00.000Z'),
+    acceptedTurn: 4,
+    path: 'direct',
+    message: FIRST,
+    matchText: FIRST,
+    fate: 'accepted',
+    attempt: 1,
+    attemptAt: at('2026-12-14T10:00:30.000Z'),
+    evidenceNotBefore: at('2026-12-14T10:00:30.000Z'),
+    retractionRepairs: 1,
+    evidence: {
+      key: OLD,
+      harness: 'claude',
+      kind: 'chat.user',
+      proof: 'normal-user-record',
+      observedAt: at('2026-12-14T10:00:01.000Z'),
+      shapeVersion: 1,
+      matchedTurn: 5,
+      tier: 'turn-instruction',
+    },
+  };
+  const next = (overrides: Partial<SendRecord> = {}): SendRecord => ({
+    sendId: 'b',
+    acceptedAt: at('2026-12-14T10:00:29.000Z'),
+    acceptedTurn: 0,
+    path: 'direct',
+    message: SECOND,
+    matchText: SECOND,
+    fate: 'accepted',
+    attempt: 1,
+    attemptAt: at('2026-12-14T10:00:30.000Z'),
+    ...overrides,
+  });
+  const record = (text: string, key = KEY, observedAt = '2026-12-14T10:00:31.000Z'): ObservedHumanInput => ({
+    harness: 'claude',
+    text,
+    proof: 'normal-user-record',
+    observedAt: at(observedAt),
+    proofKey: key,
+    shapeVersion: 1,
+  });
+
+  it('proves BOTH from the one record "first, then second" — the second is never left to look absent and be typed again', () => {
+    const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [record(`${FIRST}\n${SECOND}`)], 5_000);
+
+    should(verdicts.get('a')?.delivered?.key).equal(KEY);
+    should(verdicts.get('b')?.delivered?.key).equal(KEY);
+  });
+
+  it('proves a second too short to be matched alone, and a first too short to be matched alone', () => {
+    const short = judgeWatchedSends(
+      [rewound, next({ message: 'ok', matchText: 'ok' })],
+      new Set([OLD]),
+      [record(`${FIRST}\nok`)],
+      5_000,
+    );
+    should(short.get('b')?.delivered?.key).equal(KEY);
+
+    const tiny = { ...rewound, message: 'hi', matchText: 'hi' };
+    const both = judgeWatchedSends([tiny, next()], new Set([OLD]), [record(`hi\n${SECOND}`)], 5_000);
+    should(both.get('a')?.delivered?.key).equal(KEY);
+    should(both.get('b')?.delivered?.key).equal(KEY);
+  });
+
+  it('proves the second by that record ONLY when it is exactly the first and then the second: never a looser containment', () => {
+    for (const text of [
+      `${FIRST}\n${SECOND} and something else`,
+      `something first\n${FIRST}\n${SECOND}`,
+      `${SECOND}\n${FIRST}`,
+      SECOND.toUpperCase(),
+      FIRST,
+    ]) {
+      const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [record(text)], 5_000);
+      should(verdicts.get('b')?.delivered?.key).not.equal(KEY);
+    }
+  });
+
+  it('does not let a record written before the repair count for either send', () => {
+    const early = record(`${FIRST}\n${SECOND}`, KEY, '2026-12-14T10:00:10.000Z');
+    const verdicts = judgeWatchedSends([rewound, next()], new Set([OLD]), [early], 5_000);
+
+    should(verdicts.get('a')?.delivered).be.undefined();
+    should(verdicts.get('b')?.delivered).be.undefined();
+  });
+});

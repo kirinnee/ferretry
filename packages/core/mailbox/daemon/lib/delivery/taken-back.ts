@@ -57,6 +57,18 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   return (record.retractionRepairs ?? 0) < RETRACTION_REPAIR_LIMIT && (await oursInTheBox(ports, id, record));
 }
 
+/**
+ * Whether the words a delivered send left in the box may be sent TOGETHER with the owner's next message in one Enter: only
+ * a rewind of voice mode's speech wins (the newest stop since it was typed — a person's stop never qualifies), of a send
+ * typed as itself (not a pointer), that is provably ours, unanswered and has repairs left. Ours and pressable is
+ * {@link provablyStranded}; this narrows it, and nothing else widens it.
+ */
+export async function mergeableRewind(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
+  if (record.fate !== 'delivered' || typesPointer(record)) return false;
+  if (ports.interruptCauses?.stoppedSince(id, lastTypedMs(record)) !== 'speech-wins') return false;
+  return await provablyStranded(ports, id, record);
+}
+
 /** One change to a send's {@link SendRecord.rewind} mark that a look at the box makes. */
 export interface RewindMark {
   readonly sendId: string;
