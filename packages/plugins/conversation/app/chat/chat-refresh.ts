@@ -35,6 +35,7 @@ import {
 import { LOG_HEADER, newestHeldTail } from './held-tail.ts';
 import { readUserMessage } from './user-message.ts';
 import { fieldHash } from './session-chat-model.ts';
+import { isTurnFileNarration, readsPointerFile } from './turn-file-narration.ts';
 
 interface LogRecord {
   readonly clock?: string;
@@ -557,6 +558,8 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
    * objects their rows hold, so a pairing made after a row was written shows on that row.
    */
   const callsById = new Map<string, ToolRun['calls'][number]>();
+  /** The last row drawn was a turn-file / queued-file pointer, with at most that file's own read since. */
+  let afterPointer = false;
   let run: ToolRun | null = null;
   const flush = (): void => {
     if (run !== null) entries.push(toolEntry(run));
@@ -582,6 +585,7 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       run.anchors.push(...anchorsOf(record));
       const key = idFor(`${record.clock ?? ''}|${record.kind}|${text}`);
       if (record.kind === 'tool-call') {
+        if (!readsPointerFile(text)) afterPointer = false;
         const at = instants[index];
         const named = splitCallMarker(text);
         const made = {
@@ -622,6 +626,7 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       return;
     }
     if (showsImages(record)) {
+      afterPointer = false;
       // Pictures read one after another are ONE `Read N images` call in the tool run, not a card each.
       if (run !== null || followedByImages(records, index, copies)) {
         run ??= open(record);
@@ -645,6 +650,8 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     // outright — and, like bookkeeping, it does not end a tool run.
     if (command?.kind === 'caveat') return;
     flush();
+    const announcing = afterPointer;
+    afterPointer = false;
     const id = idFor(`${record.clock ?? ''}|${record.role}|${record.kind}|${text}`);
     if (command?.kind === 'command') {
       push(commandEntry(id, command.command), record);
@@ -662,8 +669,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       return;
     }
     const at = instants[index];
-    if (recordKind(record) === 'user') for (const entry of userEntriesFor(record, id, at)) push(entry, record);
-    else push(entryFor(record, id, at), record);
+    if (recordKind(record) === 'user') {
+      for (const entry of userEntriesFor(record, id, at)) {
+        push(entry, record);
+        afterPointer = entry.handoff !== undefined;
+      }
+    } else if (announcing && recordKind(record) === 'assistant' && isTurnFileNarration(text)) {
+      // The first words after a pointer only say the file is being read: the person never wrote them and they carry nothing.
+    } else push(entryFor(record, id, at), record);
   });
   flush();
   return entries;
