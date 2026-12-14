@@ -26,17 +26,15 @@ import {
   type VoiceTurn,
   decodeUplinkUnit,
 } from '../../../contract/index.ts';
-import { TurnUnavailable } from '../google/turns.ts';
-import { wasStopped } from '../native/stopped.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
 import { Deliverer, type SendMessage } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { applyGlossary } from './glossary.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { logStreamEnd } from './end-log.ts';
-import { CLOSE_FOR, sentenceOf } from './refusals.ts';
+import { CLOSE_FOR, StreamTimeout, codeOf, sentenceOf } from './refusals.ts';
 import { ReplyOut } from './reply-out.ts';
-import { HeldWords, TURN_MAX_SAMPLES } from './turn-end.ts';
+import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
 import { CaptureClock, saidOverReply } from './capture.ts';
@@ -97,8 +95,6 @@ const BACKLOG_KEEP = 5 * SECOND;
 const FINAL_BASE_MS = 5_000;
 const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
-/** How far past the held words' deadline a voice may begin and still be their continuation (the speech scan sees a voice late). */
-const HOLD_SLACK_MS = 500;
 /** The most audio ever held: a whole turn plus the backlog; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BACKLOG_KEEP;
 
@@ -364,7 +360,7 @@ export class VoiceStream implements SocketHandler {
       if (this.ended) return;
       this.phase = 'idle';
     } catch (error) {
-      this.refuse(this.codeOf(error));
+      this.refuse(codeOf(error));
     }
   }
 
@@ -378,8 +374,7 @@ export class VoiceStream implements SocketHandler {
       else if (this.phase === 'idle') {
         const holdMs = (this.holdSamples / SECOND) * 1000;
         if (this.held.due(this.parts.clock.nowMs(), holdMs, this.uplink.muted)) {
-          // Speech that came back before the hold ran out (or before the mute) is the rest of the sentence, even when this pass
-          // is only reaching it now (a slow decode, a busy engine): the audio already here is looked at before the hold is sent.
+          // Audio already here that began before the deadline (or the mute) is the rest of the sentence: look at it first.
           if (this.samples.length > this.seenLength) await this.scanIdle(this.held.deadline(holdMs));
           if (this.phase === 'idle') await this.sendHeld();
         } else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
@@ -389,7 +384,7 @@ export class VoiceStream implements SocketHandler {
           this.settle({ turn: this.turn, outcome: 'dropped', code: 'no_words' });
       }
     } catch (error) {
-      this.failTurn(this.codeOf(error));
+      this.failTurn(codeOf(error));
     } finally {
       this.stepping = false;
     }
@@ -399,15 +394,10 @@ export class VoiceStream implements SocketHandler {
   private async scanIdle(deadlineMs?: number): Promise<void> {
     const mark = this.uplink.unitsIn;
     const late = await this.listen(deadlineMs);
-    // Speech left for the next pass (it began after the held words' time was up) has not been "scanned" yet.
     if (this.phase === 'idle' && !late) this.unitsScanned = mark;
   }
 
-  /**
-   * No turn is open: look at what has arrived for a voice. `deadlineMs` (stream clock) is when the held words' wait ends: a
-   * voice that began AFTER it (past the detection window) is not the rest of that sentence, so no turn is opened for it (`true`):
-   * the held words go first and the next pass opens it.
-   */
+  /** No turn is open: look at what has arrived for a voice. `true`: a voice began after the held words' `deadlineMs`, so no turn is opened (they go first). */
   private async listen(deadlineMs?: number): Promise<boolean> {
     const length = this.samples.length;
     if (length > BACKLOG_KEEP) this.samples.dropBefore(length - BACKLOG_KEEP);
@@ -420,9 +410,8 @@ export class VoiceStream implements SocketHandler {
     if (cut > 0) this.samples.dropBefore(cut);
     this.seenLength = at - cut;
     if (first === undefined) return false;
-    // Where the onset fell on the stream clock: the end of what has arrived is "now", and the onset lies this far behind it.
-    const onsetMs = this.parts.clock.nowMs() - ((at - first.start) / SECOND) * 1000;
-    if (deadlineMs !== undefined && onsetMs > deadlineMs + HOLD_SLACK_MS) return true;
+    // The onset on the stream clock: the end of what has arrived is "now".
+    if (startsAfter(this.parts.clock.nowMs() - ((at - first.start) / SECOND) * 1000, deadlineMs)) return true;
     this.turn += 1;
     // Whether the reply was being heard when the person STARTED speaking: placed by WHEN THE PHONE CAPTURED that sound
     // (`capture.ts`), never by when it arrived or when this scan got to it: a stalled or always-slow uplink cannot move a "yes"
@@ -617,20 +606,6 @@ export class VoiceStream implements SocketHandler {
     if (this.failures >= OVERLOAD_AFTER) this.refuse('engine_overloaded');
   }
 
-  private codeOf(error: unknown): string {
-    if (error instanceof StreamTimeout) return 'engine_timeout';
-    // Another chat held the one transcriber for the whole wait: this turn is lost, the healthy engine and this stream are not.
-    if (error instanceof TurnUnavailable) return 'engine_behind';
-    // A speech host that stopped (a crash, a deadline) loses THIS turn; the engine starts a new one, and after three in a row falls back.
-    if (wasStopped(error)) return 'engine_stopped';
-    if (error instanceof VoiceEngineError) {
-      if (error.code === 'no_memory') return 'voice_no_memory';
-      if (error.code === 'not_ready') return 'voice_not_ready';
-      return 'engine_failed';
-    }
-    return 'engine_failed';
-  }
-
   // ─── downlink ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   private state(): StreamState {
@@ -712,6 +687,3 @@ export class VoiceStream implements SocketHandler {
     this.parts.onEnd();
   }
 }
-
-/** The final decode did not answer within its budget. */
-class StreamTimeout extends Error {}

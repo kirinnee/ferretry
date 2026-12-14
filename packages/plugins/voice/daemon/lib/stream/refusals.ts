@@ -1,4 +1,6 @@
-import { STREAM_CLOSES } from '../../../contract/index.ts';
+import { STREAM_CLOSES, VoiceEngineError } from '../../../contract/index.ts';
+import { TurnUnavailable } from '../google/turns.ts';
+import { wasStopped } from '../native/stopped.ts';
 
 /** Sentences a person reads, one per refusal code. None carries a transcript. */
 const SENTENCES: Readonly<Record<string, string>> = {
@@ -26,3 +28,21 @@ export const CLOSE_FOR: Readonly<Record<string, { readonly code: number; readonl
   fleet_not_granted: STREAM_CLOSES.forbidden,
 };
 export const sentenceOf = (code: string): string => SENTENCES[code] ?? 'Something went wrong on the machine.';
+
+/** The final decode did not answer within its budget. */
+export class StreamTimeout extends Error {}
+
+/** The refusal code a failed engine call becomes. */
+export function codeOf(error: unknown): string {
+  if (error instanceof StreamTimeout) return 'engine_timeout';
+  // Another chat held the one transcriber for the whole wait: this turn is lost, the healthy engine and this stream are not.
+  if (error instanceof TurnUnavailable) return 'engine_behind';
+  // A speech host that stopped (a crash, a deadline) loses THIS turn; the engine starts a new one, and after three in a row falls back.
+  if (wasStopped(error)) return 'engine_stopped';
+  if (error instanceof VoiceEngineError) {
+    if (error.code === 'no_memory') return 'voice_no_memory';
+    if (error.code === 'not_ready') return 'voice_not_ready';
+    return 'engine_failed';
+  }
+  return 'engine_failed';
+}

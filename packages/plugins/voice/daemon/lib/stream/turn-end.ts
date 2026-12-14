@@ -1,6 +1,13 @@
 import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, utf8Bytes } from '../../../contract/index.ts';
 import { SECOND } from './samples.ts';
 
+/** How far past the held words' deadline a voice may begin and still be their continuation (the speech scan sees a voice late). */
+const HOLD_SLACK_MS = 500;
+
+/** Whether a voice that began at `onsetMs` (stream clock) is too late to join words held until `deadlineMs` (none: never). */
+export const startsAfter = (onsetMs: number, deadlineMs: number | undefined): boolean =>
+  deadlineMs !== undefined && onsetMs > deadlineMs + HOLD_SLACK_MS;
+
 /** A turn, or a chain of held turns, this long is sent whatever its last word is. */
 export const TURN_MAX_SAMPLES = (TURN_MAX_MS / 1000) * SECOND;
 
