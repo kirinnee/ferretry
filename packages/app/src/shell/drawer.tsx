@@ -11,7 +11,7 @@ import { DrawerDock, DrawerNav, navPlacement } from './drawer-nav.tsx';
 import { ShellIndicators } from './indicators.tsx';
 import { MachineItem } from './machine-switcher.tsx';
 import { useApplyPanelWidths } from './panel-widths.ts';
-import { SideBody, useSideHolds } from './side-column.tsx';
+import { drawerHoldsSide, SideBody, useSideHolds } from './side-column.tsx';
 
 /**
  * THE LEFT DRAWER, the shell's one side of navigation (owner, 11-18: no bar of places across the top; Find in the side bar;
@@ -125,7 +125,7 @@ export function Drawer({
         {rail ? null : <div className="fy-drawer__notices" data-slot="drawer-notices" />}
         {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
-        {rail || plan.side.at !== 'left' || holds === undefined || navDaemon === undefined ? null : (
+        {rail || !drawerHoldsSide(plan.side) || holds === undefined || navDaemon === undefined ? null : (
           <div className="fy-drawer__list" data-slot="side">
             <SideBody daemon={navDaemon} holds={holds} />
           </div>
