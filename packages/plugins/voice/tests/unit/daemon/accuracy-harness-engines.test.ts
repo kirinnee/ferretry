@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import {
   allocatePrivateEngineDirs,
   canonicalDestination,
@@ -29,9 +29,8 @@ describe('the accuracy harness never gets the shared engine cache', () => {
     expect(() => refuseSharedCache(`${SHARED_ENGINE_CACHE}/not/yet/created/speech`)).toThrow();
     expect(() => refuseSharedCache(`${SHARED_ENGINE_CACHE}/a/missing/../../b`)).toThrow();
     withTemp(dir => {
-      expect(() =>
-        refuseSharedCache(join(dir, 'missing', '..', '..', 'claude-1000', 'vc-native-bench', 'x')),
-      ).toThrow();
+      // a missing folder, then `..` back out and over to the cache, however deep the temp folder is
+      expect(() => refuseSharedCache(`${dir}/missing/../${relative(dir, SHARED_ENGINE_CACHE)}/x`)).toThrow();
     });
   });
 
