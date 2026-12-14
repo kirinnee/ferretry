@@ -6,6 +6,8 @@ import {
   GITHUB_API_QUERY,
   GITHUB_API_RULES,
   GITHUB_REVOKE_URL,
+  GIT_JOB_LOG_DEFAULT_BYTES,
+  GIT_JOB_LOG_MAX_BYTES,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
   type GitAccountId,
@@ -13,6 +15,8 @@ import {
   type GitAccountRemoved,
   type GitApiAnswer,
   type GitApiCall,
+  type GitJobLog,
+  type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
   isGpgKey,
@@ -72,6 +76,41 @@ export class GitAccountsService {
       ...(call.body === undefined ? {} : { json: call.body }),
     });
     return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** A job's log (see `GitAccountsApi.jobLog`): the token reaches `api.github.com` only, never the blob host. */
+  async jobLog(id: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog> {
+    const plain = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !plain.test(job.owner) ||
+      !plain.test(job.repo) ||
+      job.owner === '..' ||
+      job.repo === '..' ||
+      !Number.isSafeInteger(job.jobId) ||
+      job.jobId < 1
+    )
+      throw new ApiError(403, 'that is not a job log Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
+    const asked = options?.maxBytes ?? GIT_JOB_LOG_DEFAULT_BYTES;
+    const maxBytes = Math.min(
+      Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
+      GIT_JOB_LOG_MAX_BYTES,
+    );
+    const token = await this.#tokenOf(id);
+    const answer = await this.http.logText({
+      url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
+      bearer: token,
+      maxBytes,
+    });
+    if (answer.status === 200 && answer.log !== undefined) return answer.log;
+    if (answer.status === 404 || answer.status === 410)
+      throw new ApiError(
+        404,
+        'GitHub has no log for that job (it may have expired)',
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
+    if (answer.status === 401 || answer.status === 403)
+      throw new ApiError(403, 'GitHub would not show that log to this account', GIT_ACCOUNT_CODES.providerRefused);
+    throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
   }
 
   /**

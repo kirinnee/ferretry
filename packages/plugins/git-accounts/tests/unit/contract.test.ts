@@ -191,8 +191,13 @@ describe('git-accounts manifest', () => {
       'git account rm',
     ]);
   });
-  test('only GitHub is reached, the tokens and keys files are private, and no secret is named', () => {
-    expect(manifest.permissions?.network).toEqual(['github.com', 'api.github.com']);
+  test('only GitHub and its Actions log hosts are reached, the tokens and keys files are private, and no secret is named', () => {
+    expect(manifest.permissions?.network).toEqual([
+      'github.com',
+      'api.github.com',
+      '*.actions.githubusercontent.com',
+      '*.blob.core.windows.net',
+    ]);
     expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json']);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
