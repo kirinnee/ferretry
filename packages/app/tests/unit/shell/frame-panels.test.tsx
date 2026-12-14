@@ -176,6 +176,17 @@ const poster = entryOf(
 );
 
 /** A left column nav: the built-in default's nav is a top row now, so a test of the column names its side. */
+/** The ferret list screen, as the Ferrets core publishes it (`ferrets.ferrets`): the one screen the drawer always holds. */
+const ferretListManifest = manifestOf('ferrets', {
+  ui: { screens: [{ id: 'ferrets', path: 'ferrets', nav: { label: 'Ferrets', order: 5 } }] },
+});
+const ferretList = entryOf(
+  ferretListManifest,
+  provideToShell(
+    implementApp(ferretListManifest, { build: () => ({ screens: { ferrets: () => <p>ferret rows</p> } }) }),
+    {},
+  ),
+);
 const LIST = { side: 'left', style: 'list', items: ['inbox', 'settings'] };
 const PHONE = { side: 'bottom', items: ['inbox'] };
 
@@ -787,14 +798,30 @@ describe('a screen the side column holds', () => {
     expect(app.view.container.querySelector('.fy-drawer__list')).not.toBeNull();
   });
 
-  /** The same column, on a layout that names the RIGHT edge (what a layout saved before the `at` field means). */
-  const holdingInboxOnTheRight = () => {
+  /** The same column holding the REAL ferret list screen, on a layout that names the RIGHT edge (a layout saved before the `at` field). */
+  const holdingFerretsOnTheRight = () => {
     const storage = memoryStore();
     writeRecord(
       storage,
       APP_STORAGE.layout,
       storedOverrides({
         nav: { side: 'left', style: 'list', items: ['inbox', 'lanes'] },
+        side: { show: 'wide-only', holds: 'ferrets.ferrets', at: 'right' },
+        phone: { nav: PHONE },
+        panels: { 'ferret.side': [] },
+        'composer.tools': [],
+      } as LayoutOverrides),
+    );
+    return storage;
+  };
+  /** A column holding a screen that is NOT the ferret list, on the right edge; the nav is a slim rail (the drawer collapsed) unless asked for a list. */
+  const holdingInboxOnTheRight = (style: 'rail' | 'list' = 'rail') => {
+    const storage = memoryStore();
+    writeRecord(
+      storage,
+      APP_STORAGE.layout,
+      storedOverrides({
+        nav: { side: 'left', style, items: ['inbox', 'lanes'] },
         side: { show: 'wide-only', holds: 'inbox', at: 'right' },
         phone: { nav: PHONE },
         panels: { 'ferret.side': [] },
@@ -804,11 +831,16 @@ describe('a screen the side column holds', () => {
     return storage;
   };
 
-  test('ferrets list: a layout on the right edge still lists them in the wide drawer, on the held page and on any other', async () => {
-    for (const path of ['/d/d1/inbox', '/d/d1/lanes']) {
-      const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path, storage: holdingInboxOnTheRight() });
+  test('ferrets list: a layout on the right edge still lists them in the wide drawer, on the page that is the list and on any other', async () => {
+    for (const path of ['/d/d1/ferrets', '/d/d1/inbox']) {
+      const app = await bootApp({
+        surfaces: [inbox, ferretList],
+        machines: ['d1'],
+        path,
+        storage: holdingFerretsOnTheRight(),
+      });
       view = app.view;
-      expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('inbox page');
+      expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('ferret rows');
       // The drawer owns the list: no second copy in a column on the right.
       expect(app.view.container.querySelector('.fy-side--right')).toBeNull();
       await view.unmount();
@@ -817,10 +849,10 @@ describe('a screen the side column holds', () => {
 
   test('ferrets list: a layout on the right edge still lists them in the phone drawer once the menu opens it', async () => {
     const app = await bootApp({
-      surfaces: [inbox],
+      surfaces: [inbox, ferretList],
       machines: ['d1'],
       path: '/d/d1/lanes',
-      storage: holdingInboxOnTheRight(),
+      storage: holdingFerretsOnTheRight(),
       viewport: 'phone',
     });
     view = app.view;
@@ -828,8 +860,32 @@ describe('a screen the side column holds', () => {
       must(app.view.container.querySelector<HTMLElement>('button[aria-label="Menu"]'), 'the menu button').click(),
     );
     expect(app.view.container.querySelector('.fy-drawer--overlay .fy-drawer__list')?.textContent).toContain(
-      'inbox page',
+      'ferret rows',
     );
+  });
+
+  test('a right-hand column that holds another screen keeps its edge: it stays beside the page and the drawer holds no list', async () => {
+    const app = await bootApp({
+      surfaces: [inbox, ferretList],
+      machines: ['d1'],
+      path: '/d/d1/lanes',
+      storage: holdingInboxOnTheRight(),
+    });
+    view = app.view;
+    expect(app.view.container.querySelector('.fy-side--right')?.textContent).toContain('inbox page');
+    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+  });
+
+  test('a right-hand column that holds another screen: visiting that screen shows its page, never the side-bar message', async () => {
+    const app = await bootApp({
+      surfaces: [inbox, ferretList],
+      machines: ['d1'],
+      path: '/d/d1/inbox',
+      storage: holdingInboxOnTheRight('list'),
+    });
+    view = app.view;
+    expect(app.view.container.querySelector('[data-slot="main"]')?.textContent).toContain('inbox page');
+    expect(text()).not.toContain('Your ferrets are in the side bar');
   });
 
   test('ferrets list: a nav entry whose screen has only an optional parameter is a real link; one that needs a subject is not', async () => {

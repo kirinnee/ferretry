@@ -38,13 +38,17 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
 }
 
 /**
- * Whether the LEFT DRAWER holds the side column: a layout that puts it on the left, and ANY layout whose column holds a screen
- * (the ferret list). A layout that names no edge draws its column on the right (the field's absent default), and a column on the
- * right is no column at all on a phone, so the ferret list went missing from the drawer at every width of a device with such a
- * layout. The drawer is the list's home at every width and on every page; only a column of PANELS honours the right edge.
+ * Whether the LEFT DRAWER holds the side column: a layout that puts it on the left, and ANY layout whose column holds THE FERRET
+ * LIST (`ferrets.ferrets`). A layout that names no edge draws its column on the right (the field's absent default), and a column
+ * on the right is no column at all on a phone, so the ferret list went missing from the drawer at every width of a device with
+ * such a layout. The drawer is the ferret list's home at every width and on every page; every other column (another screen, or
+ * panels) keeps the edge the layout saved, so a right-hand Inbox stays on the right whatever the drawer is doing.
  */
 export function drawerHoldsSide(side: FramePlan['side']): boolean {
-  return side.at === 'left' || side.holds.kind === 'screen';
+  return (
+    side.at === 'left' ||
+    (side.holds.kind === 'screen' && side.holds.screen.plugin === 'ferrets' && side.holds.screen.id === 'ferrets')
+  );
 }
 
 /**
@@ -81,7 +85,7 @@ export function SideBody({ daemon, holds }: { readonly daemon: string; readonly 
 export function RightSide({ daemon, route }: { readonly daemon: string | undefined; readonly route: Route }) {
   const { plan, viewport } = useShell();
   const holds = useSideHolds(daemon, route);
-  // A column that holds a screen (the ferret list) is the drawer's whatever edge the layout names (`drawerHoldsSide`).
+  // The ferret list is the drawer's whatever edge the layout names (`drawerHoldsSide`); any other column keeps its edge.
   if (plan.side.at !== 'right' || drawerHoldsSide(plan.side) || holds === undefined || daemon === undefined)
     return null;
   return (
