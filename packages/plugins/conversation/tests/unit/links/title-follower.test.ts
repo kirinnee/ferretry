@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { HarnessTranscriptReplaced, type HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
+import { assignedTaskDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import type { ScrubBatch } from '../../../daemon/links/lib/conversation-index.ts';
 import { readFromHandle, TICK_READ_MAX_BYTES, TitleFollower } from '../../../daemon/links/lib/title-follower.ts';
 import { claudeRecord, codexRollout, PARSERS } from '../../support/history-tree.ts';
@@ -65,6 +66,7 @@ const vault: ScrubBatch = async work => work(text => text.split(SECRET).join('[r
 const setup = (
   transcript = new Transcript(),
   adopt?: (ferret: string, title: string) => Promise<'adopted' | 'kept'>,
+  documents?: ReadonlyMap<number, string>,
 ) => {
   const offered: string[] = [];
   const follower = new TitleFollower({
@@ -77,6 +79,12 @@ const setup = (
         offered.push(`${ferret}:${title}`);
         return 'adopted';
       }),
+    ...(documents === undefined
+      ? {}
+      : {
+          handoffDocument: async (_ferret, pointer) =>
+            pointer.kind === 'turn' ? documents.get(pointer.turn) : undefined,
+        }),
   });
   const tick = async () => await follower.follow(new Set(['ms-1']));
   return { transcript, follower, offered, tick };
@@ -322,5 +330,85 @@ describe('a voice marker never names a ferret', () => {
     await tick();
     expect(offered).toHaveLength(1);
     expect(offered[0]).toMatch(/^ms-1:.*deploy/iu);
+  });
+});
+
+describe('a first message that reached the CLI as a turn-file pointer', () => {
+  const POINTER = turnFileInstruction('/home/x/.ferretry/state/sessions/ms-1/turns/turn-001.md');
+  const TASK = 'migrate the billing tables to the new ledger schema';
+  const documents = new Map([[1, assignedTaskDocument(TASK)]]);
+
+  test('Claude: the title is made from the document, not from the CLI’s title of the wrapper', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(`${claudeRecord('user', POINTER, AT)}\n${aiTitle('Turn-001.md instructions')}`);
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+    expect(offered[0]).not.toMatch(/turn-001/iu);
+  });
+
+  test('Codex: the title is made from the document', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.format = 'codex';
+    transcript.append(codexRollout('5c1e0e3a-0000-4000-8000-0000000000aa', '/work/app', POINTER));
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+  });
+
+  test('a document that cannot be read says nothing, and is asked for again on the next tick', async () => {
+    const late = new Map<number, string>();
+    const { transcript, offered, tick } = setup(undefined, undefined, late);
+    transcript.append(claudeRecord('user', POINTER, AT) + '\n');
+    await tick();
+    expect(offered).toEqual([]);
+    late.set(1, assignedTaskDocument(TASK));
+    transcript.append(claudeRecord('assistant', 'on it', AT) + '\n');
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+  });
+
+  test('a paraphrased wrapper title never wins over the document', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(`${claudeRecord('user', POINTER, AT)}\n${aiTitle('Read and Execute Assigned Task')}`);
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+    expect(offered[0]).not.toMatch(/assigned|execute/iu);
+  });
+
+  test('generated titles never change the name: valid, other, then wrapper over three ticks', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(`${claudeRecord('user', POINTER, AT)}\n${aiTitle('Ledger Migration Plan')}`);
+    await tick();
+    transcript.append(aiTitle('Fix flaky billing script'));
+    await tick();
+    transcript.append(aiTitle('Turn-001.md instructions'));
+    await tick();
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatch(/^ms-1:.*(billing|ledger)/iu);
+    expect(offered.join('\n')).not.toMatch(/turn-001|flaky/iu);
+  });
+
+  test('an owner rename after a file-backed opening still wins', async () => {
+    const { transcript, offered, tick } = setup(undefined, undefined, documents);
+    transcript.append(claudeRecord('user', POINTER, AT) + '\n');
+    await tick();
+    transcript.append(customTitle('My Chosen Name'));
+    await tick();
+    expect(offered.at(-1)).toBe('ms-1:My Chosen Name');
+  });
+
+  test('the owner’s own name still outranks the document, and an inline first message is unchanged', async () => {
+    const named = setup(undefined, undefined, documents);
+    named.transcript.append(`${claudeRecord('user', POINTER, AT)}\n${customTitle('My Chosen Name')}`);
+    await named.tick();
+    expect(named.offered).toEqual(['ms-1:My Chosen Name']);
+
+    const inline = setup(undefined, undefined, documents);
+    inline.transcript.append(talk('can you look at why the deploy script fails on mac?'));
+    await inline.tick();
+    expect(inline.offered[0]).toMatch(/^ms-1:.*deploy/iu);
   });
 });

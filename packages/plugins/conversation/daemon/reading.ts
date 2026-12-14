@@ -261,6 +261,14 @@ export function buildReading(deps: {
       const id = tryParseSessionId(ferret);
       return id === undefined ? undefined : await bytes(id);
     }),
+    // A ferret's first message reaches its CLI as a pointer to a turn file: its title is made from that file's words.
+    handoffDocument: async (ferret, pointer) => {
+      const id = tryParseSessionId(ferret);
+      const turns = id === undefined ? undefined : await ferrets.turns?.(id);
+      if (turns === undefined) return undefined;
+      if (pointer.kind === 'queued') return await turns.readQueued?.(pointer.sendId);
+      return (await turns.list()).find(document => document.turn === pointer.turn)?.text;
+    },
   });
 
   const attachments = buildAttachments({
