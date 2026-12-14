@@ -80,7 +80,7 @@ describe('projects daemon half', () => {
 
     expect(byFerret.status).toBe(403);
     expect(byOwner.status).toBe(200);
-    expect(byOwner.json<ProjectInfo>().id).toBe(record.id);
+    expect(byOwner.json<{ project: ProjectInfo }>().project.id).toBe(record.id);
     expect(again.status).toBe(404);
     expect(unusable.status).toBe(400);
     expect(machine.directories.has('/work/alpha')).toBe(true);

@@ -21,11 +21,17 @@ import {
   ProjectListSchema,
   type ProjectRef,
   ProjectRefSchema,
+  type ProjectRemovalPreview,
+  ProjectRemovalPreviewSchema,
   type ProjectRegistration,
   ProjectRegistrationSchema,
   type ProjectReposAnswer,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
+  type RemoveProjectAnswer,
+  RemoveProjectAnswerSchema,
+  type RemoveProjectRequest,
+  RemoveProjectRequestSchema,
   RenameProjectRequestSchema,
 } from '../../contract/index.ts';
 import type { ProjectsClient } from './client.ts';
@@ -33,6 +39,7 @@ import type { ProjectsClient } from './client.ts';
 export const LIST_ROUTE = 'GET /v1/projects';
 export const REGISTER_ROUTE = 'POST /v1/projects';
 export const REMOVE_ROUTE = 'DELETE /v1/projects/:id';
+const REMOVAL_ROUTE = 'GET /v1/projects/:id/removal';
 export const RENAME_ROUTE = 'PATCH /v1/projects/:id';
 export const JOB_ROUTE = 'GET /v1/projects/jobs/:id';
 export const SCAN_ROUTE = 'POST /v1/projects/:id/repos/scan';
@@ -177,9 +184,19 @@ export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
   return parsed.success ? parsed.data : undefined;
 };
 
-/** Forgets one project (the folder is left alone) and answers the record removed. */
-export const removeProject = async (client: ProjectsClient, id: string): Promise<ProjectInfo> =>
-  ProjectInfoSchema.parse(await client.call(REMOVE_ROUTE, { params: { id } }));
+/** What deleting one project would do to its worktrees: unpushed work, uncommitted files, live ferrets. Reads only. */
+export const readRemovalPreview = async (client: ProjectsClient, id: string): Promise<ProjectRemovalPreview> =>
+  ProjectRemovalPreviewSchema.parse(await client.call(REMOVAL_ROUTE, { params: { id } }));
+
+/** Forgets one project, taking its worktrees first when asked (the folder is left alone); answers what went. */
+export const removeProject = async (
+  client: ProjectsClient,
+  id: string,
+  request: RemoveProjectRequest,
+): Promise<RemoveProjectAnswer> =>
+  RemoveProjectAnswerSchema.parse(
+    await client.call(REMOVE_ROUTE, { params: { id }, body: RemoveProjectRequestSchema.parse(request) }),
+  );
 
 /** Renames one project (B5-19 S11) and answers the record the daemon now holds. Only the name moves: the id stays. */
 export const renameProject = async (client: ProjectsClient, id: string, name: string): Promise<ProjectInfo> =>

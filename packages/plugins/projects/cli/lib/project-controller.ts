@@ -1,5 +1,13 @@
 import { isAbsolute, resolve } from 'node:path';
-import type { ProjectInfo, ProjectList, RegisterProjectRequest } from '../../contract/index.ts';
+import type {
+  ProjectInfo,
+  ProjectList,
+  ProjectRemovalPreview,
+  RegisterProjectRequest,
+  RemovalWorktree,
+  RemoveProjectAnswer,
+  RemoveProjectRequest,
+} from '../../contract/index.ts';
 
 /** A refusal the user caused: a missing path, a name nobody has. The verb prints it and exits 1. */
 export class ProjectInputError extends Error {
@@ -18,7 +26,8 @@ const refuse = (message: string): never => {
 export interface ProjectGateway {
   projects(): Promise<ProjectList>;
   register(request: RegisterProjectRequest): Promise<ProjectInfo>;
-  remove(id: string): Promise<ProjectInfo>;
+  removalPreview(id: string): Promise<ProjectRemovalPreview>;
+  remove(id: string, request: RemoveProjectRequest): Promise<RemoveProjectAnswer>;
 }
 
 export interface ProjectOutput {
@@ -37,6 +46,59 @@ export const renderProjects = (projects: ProjectList, binary: string): string =>
         .sort((left, right) => left.name.localeCompare(right.name))
         .map(renderProject)
         .join('\n');
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/** What one worktree would lose, in a few plain words ("2 unpushed commits; uncommitted: unstaged, untracked"). */
+const losses = (worktree: RemovalWorktree): string => {
+  const parts: string[] = [];
+  if (worktree.unpushed.state === 'some')
+    parts.push(
+      worktree.unpushed.commits === undefined
+        ? 'unpushed commits'
+        : plural(worktree.unpushed.commits, 'unpushed commit'),
+    );
+  if (worktree.unpushed.state === 'unknown') parts.push('unpushed work could not be checked');
+  if (worktree.dirty.length > 0) parts.push(`uncommitted: ${worktree.dirty.join(', ')}`);
+  return parts.length === 0 ? 'nothing to lose' : parts.join('; ');
+};
+
+/**
+ * What deleting a project would do to its worktrees, answer first: how many go, which of them lose work, who is working in
+ * them, and what stays. The folder the project was registered at is always said to stay.
+ */
+const renderRemovalPreview = (preview: ProjectRemovalPreview): string => {
+  const going = preview.worktrees.filter(worktree => worktree.fate === 'remove');
+  const staying = preview.worktrees.filter(worktree => worktree.fate === 'leave');
+  const lines = [
+    going.length === 0
+      ? `${preview.project.name} has no worktrees to delete.`
+      : `${plural(going.length, 'worktree')} will be deleted from ${preview.project.name}:`,
+  ];
+  for (const worktree of going) {
+    const branch = worktree.branch === undefined ? '' : `, branch ${worktree.branch}`;
+    lines.push(`  ${worktree.id}  (${worktree.repo}${branch}) — ${losses(worktree)}`);
+    for (const ferret of worktree.ferrets) lines.push(`    stop ${ferret.name} first: it is working here`);
+    for (const reason of worktree.stoppedBy) lines.push(`    cannot be removed: ${reason}`);
+  }
+  for (const worktree of staying) lines.push(`stays: ${worktree.id} — ${worktree.reason ?? 'left where it is'}`);
+  for (const repo of preview.unreadable) lines.push(`could not read the worktrees of ${repo}`);
+  if (preview.truncated) lines.push('there may be more worktrees than listed');
+  lines.push(`the project folder stays: ${preview.folder}`);
+  return lines.join('\n');
+};
+
+export interface ProjectRemoveOptions {
+  readonly json?: boolean | undefined;
+  /** Delete the project's worktrees with it. */
+  readonly removeWorktrees?: boolean | undefined;
+  /** Forget the project and leave its worktrees where they are. */
+  readonly keepWorktrees?: boolean | undefined;
+  /** Worktree ids (their folders) whose unpushed commits the person agrees to lose. */
+  readonly acceptUnpushed?: readonly string[] | undefined;
+  /** Worktree ids whose uncommitted files the person agrees to lose. */
+  readonly acceptDirty?: readonly string[] | undefined;
+}
 
 export interface ProjectAddOptions {
   readonly name?: string | undefined;
@@ -77,8 +139,12 @@ export class ProjectController {
     this.output.success(options.json === true ? asJson(projects) : renderProjects(projects, this.binary));
   }
 
-  /** `fy project remove <project>`: forget a registered project by its id, its name or its folder; the folder stays. */
-  async remove(typed: string, options: { readonly json?: boolean | undefined }): Promise<void> {
+  /**
+   * `fy project remove <project>`: forget a registered project by its id, its name or its folder; the folder stays. A project
+   * with worktrees needs a choice, with no prompt: `--remove-worktrees` (plus `--accept-unpushed <folder>` and
+   * `--accept-dirty <folder>` for each one that would lose work) or `--keep-worktrees`.
+   */
+  async remove(typed: string, options: ProjectRemoveOptions): Promise<void> {
     const wanted = typed.trim();
     if (wanted === '') refuse(`say which project: ${this.binary} project remove <name|id|path>`);
     const projects = await this.gateway.projects();
@@ -98,8 +164,37 @@ export class ProjectController {
       refuse(`no project "${wanted}"; see \`${this.binary} project list\``);
       return;
     }
-    const removed = await this.gateway.remove(found.id);
-    if (options.json === true) return this.output.success(asJson({ project: removed }));
-    this.output.success(`removed: ${renderProject(removed)} (the folder itself is left alone)`);
+    if (options.removeWorktrees === true && options.keepWorktrees === true)
+      refuse('choose one: --remove-worktrees or --keep-worktrees');
+
+    const preview = await this.gateway.removalPreview(found.id);
+    const going = preview.worktrees.filter(worktree => worktree.fate === 'remove');
+    if (going.length > 0 && options.removeWorktrees !== true && options.keepWorktrees !== true) {
+      this.output.success(renderRemovalPreview(preview));
+      refuse(
+        `nothing was removed. Add --remove-worktrees to delete those worktrees with the project (and --accept-unpushed <folder> or --accept-dirty <folder> for each that would lose work), or --keep-worktrees to forget the project and leave them.`,
+      );
+    }
+    const removing = options.removeWorktrees === true;
+    const acceptUnpushed = options.acceptUnpushed ?? [];
+    const acceptDirty = options.acceptDirty ?? [];
+    if (removing) {
+      if (options.json !== true) this.output.success(renderRemovalPreview(preview));
+      const unaccepted = going.flatMap(worktree => [
+        ...(worktree.unpushed.state !== 'none' && !acceptUnpushed.includes(worktree.id)
+          ? [`--accept-unpushed ${worktree.id}`]
+          : []),
+        ...(worktree.dirty.length > 0 && !acceptDirty.includes(worktree.id) ? [`--accept-dirty ${worktree.id}`] : []),
+      ]);
+      if (unaccepted.length > 0)
+        refuse(`nothing was removed. These would lose work; to agree to that, add: ${unaccepted.join(' ')}`);
+    }
+    const answer = await this.gateway.remove(found.id, {
+      worktrees: removing ? 'remove' : 'keep',
+      ...(removing ? { accept: { unpushed: [...acceptUnpushed], dirty: [...acceptDirty] } } : {}),
+    });
+    if (options.json === true) return this.output.success(asJson(answer));
+    const worktrees = answer.removed.length === 0 ? '' : `; ${plural(answer.removed.length, 'worktree')} deleted`;
+    this.output.success(`removed: ${renderProject(answer.project)}${worktrees} (the folder itself is left alone)`);
   }
 }

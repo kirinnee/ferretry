@@ -89,7 +89,7 @@ describe('worktrees', () => {
   const project = { id: '1aa862ca-0000-4000-8000-000000000000', name: 'Nitroso' };
   it('names the project’s folder under the managed root', () => {
     expect(worktreeRootOf('/home/k/.ferretry-worktrees/', project)).toBe(
-      '/home/k/.ferretry-worktrees/nitroso-1aa862ca/',
+      '/home/k/.ferretry-worktrees/1aa862ca-0000-4000-8000-000000000000/',
     );
     expect(worktreeRootOf(undefined, project)).toBeUndefined();
   });
