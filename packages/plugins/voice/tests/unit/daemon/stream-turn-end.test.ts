@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { joinHeld, looksUnfinished } from '../../../daemon/lib/stream/turn-end.ts';
+import { HeldWords, TURN_MAX_SAMPLES, joinHeld, looksUnfinished } from '../../../daemon/lib/stream/turn-end.ts';
 
 describe('looksUnfinished: the words stopped mid-sentence', () => {
   test.each([
@@ -39,5 +39,35 @@ describe('joinHeld: one message from the held words and what came next', () => {
   test('"I" stays capital', () => {
     expect(joinHeld('Tell them that', "I'm late.")).toBe("Tell them that I'm late.");
     expect(joinHeld('Tell them that', 'I will.')).toBe('Tell them that I will.');
+  });
+});
+
+describe('HeldWords: when unfinished words are held, and when they must go', () => {
+  const live = { muted: false, capped: false };
+  test('unfinished words are held; finished ones are not', () => {
+    const held = new HeldWords();
+    expect(held.holds('our budget for dinner is', 1_000, live)).toBe(true);
+    expect(held.holds('please check the build', 1_000, live)).toBe(false);
+  });
+  test('mute and the turn cap send whatever the last word is', () => {
+    const held = new HeldWords();
+    expect(held.holds('and', 1_000, { muted: true, capped: false })).toBe(false);
+    expect(held.holds('and', 1_000, { muted: false, capped: true })).toBe(false);
+  });
+  test('a chain that outgrows the turn cap is sent as it is', () => {
+    const held = new HeldWords();
+    held.hold('and', 1, 0, TURN_MAX_SAMPLES - 500);
+    expect(held.holds('and and', 1_000, live)).toBe(false);
+    expect(held.holds('and and', 100, live)).toBe(true);
+  });
+  test('held words are due at hold or on mute, and are taken once', () => {
+    const held = new HeldWords();
+    held.hold('so', 4, 10_000, 100);
+    expect(held.due(12_900, 3_000, false)).toBe(false);
+    expect(held.due(13_000, 3_000, false)).toBe(true);
+    expect(held.due(10_100, 3_000, true)).toBe(true);
+    expect(held.take()).toMatchObject({ text: 'so', turn: 4 });
+    expect(held.take()).toBeUndefined();
+    expect(held.due(99_000, 3_000, true)).toBe(false);
   });
 });

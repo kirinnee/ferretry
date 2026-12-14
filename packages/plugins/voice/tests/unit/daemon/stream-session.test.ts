@@ -2139,12 +2139,4 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.sent).toEqual([]);
     expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())?.words).toBe('our budget for dinner is');
   });
-
-  test('a chain that outgrows the turn cap is sent as it is', async () => {
-    const r = await rig({ engine: takes(['and and and']) });
-    r.start(chat);
-    await r.talk(1_500);
-    await r.talk(123_000, { loud: true }); // past TURN_MAX_MS while still speaking: the cap ends the turn, whatever its last word is
-    expect(r.sent).toHaveLength(1);
-  });
 });
