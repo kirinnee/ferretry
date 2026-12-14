@@ -7,6 +7,7 @@
  *   ?view=list (default)   the list, the way the side column draws it
  *   ?view=header&ferret=f-ora   the chat header: the title alone, and its Actions menu
  *   ?view=live&ferret=f-ora   the header above the list
+ *   ?view=toolbar&ferret=f-ora   the REAL `ferret.toolbar` slot and chat-chrome frame (the shell's own rules) holding the real name and status and an Actions-sized button
  *   ?theme=<family>-<mode>
  */
 
@@ -16,6 +17,7 @@ import { deviceControls } from '@ferretry/app';
 import { FerretsChanged } from '../../../../contract/index.ts';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
 import { FerretName } from '../../../../app/features/header/name-panel.tsx';
+import { FerretStatus } from '../../../../app/features/header/status-panel.tsx';
 import { FerretListBody } from '../../../../app/features/list/ferret-list.tsx';
 import type { LiveFerretsClient } from '../../../../app/lib/client.ts';
 import { useFerret } from '../../../../app/lib/ferret-read.ts';
@@ -88,12 +90,36 @@ function Header() {
   );
 }
 
+/** The toolbar as the shell draws it: the real slot and panel classes (the page's stylesheet is the shipped one), the real panels. */
+function Toolbar() {
+  const { read } = useFerret(client, named);
+  if (read.kind !== 'ready') return null;
+  return (
+    <div className="fy-frame" data-chat-chrome="" style={{ display: 'block', height: 'auto', minHeight: 0 }}>
+      <div className="fy-slot" data-slot="ferret.toolbar" data-testid="toolbar">
+        <div className="fy-panel" data-panel="ferrets.name">
+          <FerretName compact ferret={read.ferret} />
+        </div>
+        <div className="fy-panel" data-panel="ferrets.status">
+          <FerretStatus compact ferret={read.ferret} />
+        </div>
+        <div className="fy-panel" data-panel="ferrets.actions">
+          {/* The Actions panel's closed trigger (a stand-in of its width: the real menu needs the shell's popover host). */}
+          <button className="kt-btn" style={{ minWidth: 112 }} type="button">
+            Options ▾
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const view = params.get('view') ?? 'list';
 createRoot(document.getElementById('root') as HTMLElement).render(
   <RouterProvider screens={screens}>
     <div style={{ boxSizing: 'border-box', margin: '0 auto', maxWidth: view === 'header' ? 720 : 420, padding: 8 }}>
-      {view === 'list' ? null : <Header />}
-      {view === 'header' ? null : <FerretListBody client={client} needing={new Map()} />}
+      {view === 'toolbar' ? <Toolbar /> : view === 'list' ? null : <Header />}
+      {view === 'header' || view === 'toolbar' ? null : <FerretListBody client={client} needing={new Map()} />}
     </div>
   </RouterProvider>,
 );

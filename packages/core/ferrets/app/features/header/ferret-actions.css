@@ -528,6 +528,20 @@
   text-transform: var(--display-transform, none);
   white-space: nowrap;
 }
+/* A phone's toolbar gives the name only what the status and Actions leave (the shell lets the name panel shrink), about 100px
+   at 390px: one line cut a 4-5 word title to "Give Me …". The title wraps to two lines in a smaller type that fits the bar's
+   height, and ellipsizes only after the second. */
+@media (max-width: 767.98px) {
+  .fy-ferret-name__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: var(--text-sm);
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
 .fy-ferret-status {
   display: inline-flex;
   align-items: center;
