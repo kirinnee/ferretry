@@ -121,10 +121,11 @@ describe('preview.sh publish', () => {
     return state;
   };
 
-  /** A release that is already published for `commit`, with the tag and an extra stale asset. */
+  /** A release that has accepted `commit` (the body field) and holds its files, with the tag and an extra stale asset. */
   const published = (state: string, commit: string, extra: readonly string[] = []): void => {
     writeFileSync(join(state, 'release'), '');
     writeFileSync(join(state, 'tag'), '');
+    writeFileSync(join(state, 'body'), `some text\n\naccepted-commit: ${commit}\n`);
     writeFileSync(join(state, 'assets', 'preview.txt'), `commit=${commit}\n`);
     writeFileSync(join(state, 'assets', 'checksums.txt'), 'old');
     for (const name of extra) writeFileSync(join(state, 'assets', name), 'stale');
@@ -239,14 +240,81 @@ describe('preview.sh publish', () => {
     expect(writes(state)).toEqual([]);
   });
 
-  test('a published preview.txt that cannot be read as a commit stops before any write', () => {
+  test('an existing release whose accepted-commit field is missing, repeated or unreadable stops before any write', () => {
     const { dir, next } = repository();
     const state = stub(dir);
     published(state, next);
-    writeFileSync(join(state, 'assets', 'preview.txt'), 'commit=garbage\n');
     const out = assembled(dir, next);
-    expect(publish(dir, out, next, state).code).toBe(1);
+    for (const body of [
+      'no field here\n',
+      'accepted-commit: garbage\n',
+      `accepted-commit: ${next}\naccepted-commit: ${next}\n`,
+      `accepted-commit: ${next.slice(0, 12)}\n`,
+    ]) {
+      writeFileSync(join(state, 'body'), body);
+      const done = publish(dir, out, next, state);
+      expect(done.code).toBe(1);
+      expect(done.err).toContain('accepted-commit');
+      expect(writes(state)).toEqual([]);
+    }
+  });
+
+  test('the accepted commit is read from the body, never from preview.txt', () => {
+    const { dir, old, next } = repository();
+    const state = stub(dir);
+    published(state, next);
+    rmSync(join(state, 'assets', 'preview.txt'));
+    const out = assembled(dir, old);
+    expect(publish(dir, out, old, state, { PUB_STATUS: 'behind' }).code).toBe(0);
     expect(writes(state)).toEqual([]);
+    expect(calls(state).some(call => call.includes('--pattern preview.txt'))).toBe(false);
+  });
+
+  test('an interrupted metadata replacement cannot let an older run win: it writes nothing, and a retry at the accepted commit repairs the preview', () => {
+    const { dir, old, next } = repository();
+    const state = stub(dir);
+    published(state, old);
+    const older = assembled(dir, old);
+    const newer = join(dir, 'newer');
+    expect(bash(dir, ['assemble', dist(dir), next, '5.0.0', RUN, newer]).code).toBe(0);
+
+    // The newer run advances the accepted commit, then its preview.txt replacement fails after the old one is deleted.
+    const broken = publish(dir, newer, next, state, { FAIL_UPLOAD: 'preview.txt' });
+    expect(broken.code).toBe(1);
+    expect(existsSync(join(state, 'assets', 'preview.txt'))).toBe(false);
+    expect(readFileSync(join(state, 'body'), 'utf8')).toContain(`accepted-commit: ${next}`);
+
+    // An older run, arriving now: its compare against the accepted commit says behind. ZERO writes, nothing replaced.
+    const before = writes(state).length;
+    const stale = publish(dir, older, old, state, { PUB_STATUS: 'behind' });
+    expect(stale.code).toBe(0);
+    expect(stale.out + stale.err).toContain('a newer build');
+    expect(writes(state)).toHaveLength(before);
+    expect(existsSync(join(state, 'assets', 'preview.txt'))).toBe(false);
+
+    // The retry at the accepted commit is the same commit, so it proceeds, and repairs the files.
+    const retry = publish(dir, newer, next, state);
+    expect(retry.code).toBe(0);
+    expect(readFileSync(join(state, 'assets', 'preview.txt'), 'utf8')).toContain(`commit=${next}`);
+    expect(readFileSync(join(state, 'body'), 'utf8')).toContain(`accepted-commit: ${next}`);
+  });
+
+  test('the accepted commit is written at creation and advanced before the first asset is replaced', () => {
+    const { dir, old, next } = repository();
+    const first = stub(dir);
+    const firstOut = assembled(dir, next);
+    expect(publish(dir, firstOut, next, first).code).toBe(0);
+    const created = calls(first).find(call => call.startsWith('release create')) ?? '';
+    expect(created).toContain('--notes-file');
+    expect(readFileSync(join(first, 'body'), 'utf8')).toContain(`accepted-commit: ${next}`);
+
+    rmSync(first, { recursive: true, force: true });
+    const state = stub(dir);
+    published(state, old);
+    expect(publish(dir, firstOut, next, state).code).toBe(0);
+    const order = calls(state).filter(call => /^release (edit|upload)/u.test(call));
+    expect(order[0]).toMatch(/^release edit .*--notes-file/u);
+    expect(order.slice(1).every(call => call.startsWith('release upload'))).toBe(true);
   });
 
   test('the same commit again is a clean re-publish, not a refusal', () => {

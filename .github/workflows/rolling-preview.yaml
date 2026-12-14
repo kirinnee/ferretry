@@ -17,7 +17,7 @@ name: Rolling 5.0 preview
 # says so, and does not update itself.
 #
 # WHAT IT NEVER DOES. It never marks the release latest (`--prerelease --latest=false`, then proves both), never creates or moves a
-# `v*.*.*` tag, never writes `Casks/`, never pushes to Gemfury or apt, and never goes backwards (the published preview.txt's commit must be an
+# `v*.*.*` tag, never writes `Casks/`, never pushes to Gemfury or apt, and never goes backwards (the release body's accepted-commit must be an
 # ancestor of the new one, read fresh from GitHub; any failed read stops before a write). Only the `publish` job holds `contents: write`, and it
 # runs only when the CALLER passes `publish: true` on `rebuild/5.0-after`.
 #

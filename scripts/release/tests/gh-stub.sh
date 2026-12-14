@@ -1,10 +1,11 @@
 #!/bin/sh
 # A STATEFUL stand-in for `gh`, for preview.test.ts. State lives in $GH_STATE (a directory): `release` and `tag` are marker
-# files, `assets/` holds each uploaded file. It models what GitHub does that the first stub got wrong: `release create`
+# files, `body` is the release body and `assets/` holds each uploaded file. It models what GitHub does that the first stub got wrong: `release create`
 # creates the tag too (and `--verify-tag` fails when there is none), and a POST of a ref that exists is a 422. Switches:
 #   FAIL_READ=1      every read of the release answers 503, not 404
 #   BRANCH_STATUS    compare <sha>...rebuild/5.0-after (default ahead)
 #   PUB_STATUS       compare <published>...<sha> (default ahead)
+#   FAIL_UPLOAD=<name>   uploading <name> fails AFTER the old one is gone: `--clobber` is delete-then-upload, as on GitHub
 #   PRERELEASE, LATEST   what the proof reads back
 echo "$*" >>"$GH_STATE/calls.log"
 assets="$GH_STATE/assets"
@@ -21,6 +22,16 @@ read_release() {
   fi
 }
 
+notes_file() {
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --notes-file ]; then
+      echo "$2"
+      return
+    fi
+    shift
+  done
+}
+
 case "$*" in
 "api repos/o/r/compare/"*"...rebuild/5.0-after --jq .status")
   echo "${BRANCH_STATUS:-ahead}"
@@ -31,6 +42,10 @@ case "$*" in
 "api repos/o/r/releases/tags/v5-preview --jq .assets[].name")
   read_release
   ls "$assets"
+  ;;
+"api repos/o/r/releases/tags/v5-preview --jq .body")
+  read_release
+  cat "$GH_STATE/body"
   ;;
 "api repos/o/r/releases/tags/v5-preview --jq .id")
   read_release
@@ -73,9 +88,16 @@ case "$*" in
   *) : >"$GH_STATE/tag" ;;
   esac
   : >"$GH_STATE/release"
+  cp "$(notes_file "$@")" "$GH_STATE/body"
   ;;
 "release upload v5-preview "*)
   [ -f "$GH_STATE/release" ] || exit 1
+  # --clobber deletes the existing asset, THEN uploads: a failure in between leaves no asset at all.
+  rm -f "$assets/$(basename "$4")"
+  if [ "$(basename "$4")" = "${FAIL_UPLOAD:-}" ]; then
+    echo "gh: upload failed (HTTP 502)" >&2
+    exit 1
+  fi
   cp "$4" "$assets/$(basename "$4")"
   ;;
 "release download v5-preview --repo o/r --pattern preview.txt --output -")
@@ -92,7 +114,9 @@ case "$*" in
   rm -f "$assets/$4"
   ;;
 "release edit v5-preview "*)
-  :
+  case "$*" in
+  *--notes-file*) cp "$(notes_file "$@")" "$GH_STATE/body" ;;
+  esac
   ;;
 esac
 exit 0
