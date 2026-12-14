@@ -137,13 +137,29 @@ describe('the registry reads and the removal', () => {
     expect(rows[0]).toMatchObject({ source: 'existing-folder', git: { commonDirectory: '/work/ferretry/.git' } });
   });
 
-  test('a removal names the project in the path and answers the record removed', async () => {
-    const { fake, calls } = client(() => record);
+  test('a removal names the project in the path, sends what to do with the worktrees and answers what went', async () => {
+    const { fake, calls } = client(() => ({ project: record, removed: ['/w/one'], left: [] }));
 
-    const gone = await removeProject(fake, record.id as string);
+    const gone = await removeProject(fake, record.id as string, {
+      worktrees: 'remove',
+      accept: { unpushed: ['/w/one'], dirty: [] },
+    });
 
-    expect(calls[0]).toEqual({ route: REMOVE_ROUTE, init: { params: { id: record.id as string } } });
-    expect(gone.id as string).toBe(record.id as string);
+    expect(calls[0]).toEqual({
+      route: REMOVE_ROUTE,
+      init: {
+        params: { id: record.id as string },
+        body: { worktrees: 'remove', accept: { unpushed: ['/w/one'], dirty: [] } },
+      },
+    });
+    expect(gone.project.id as string).toBe(record.id as string);
+    expect(gone.removed).toEqual(['/w/one']);
+  });
+
+  test('a request that is not remove or keep is refused before it is sent', async () => {
+    const { fake, calls } = client(() => ({ project: record, removed: [], left: [] }));
+    await expect(removeProject(fake, record.id as string, { worktrees: 'all' } as never)).rejects.toThrow();
+    expect(calls).toEqual([]);
   });
 });
 

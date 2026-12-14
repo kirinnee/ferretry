@@ -1,6 +1,14 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { ProjectInfo, ProjectList, RegisterProjectRequest } from '../../../contract/index.ts';
+import type {
+  ProjectInfo,
+  ProjectList,
+  ProjectRemovalPreview,
+  RegisterProjectRequest,
+  RemovalWorktree,
+  RemoveProjectAnswer,
+  RemoveProjectRequest,
+} from '../../../contract/index.ts';
 import { type ProjectGateway, ProjectController, renderProjects } from '../../../cli/lib/project-controller.ts';
 
 const FERRETRY: ProjectInfo = {
@@ -23,6 +31,9 @@ const DOTFILES: ProjectInfo = {
 class FakeRegistry implements ProjectGateway {
   readonly registered: RegisterProjectRequest[] = [];
   readonly removed: string[] = [];
+  readonly requests: RemoveProjectRequest[] = [];
+  /** The worktrees each project would lose, by project id. */
+  readonly worktrees = new Map<string, readonly RemovalWorktree[]>();
 
   constructor(private list: ProjectList = []) {}
 
@@ -39,12 +50,26 @@ class FakeRegistry implements ProjectGateway {
     return Promise.resolve(created);
   }
 
-  remove(id: string): Promise<ProjectInfo> {
+  removalPreview(id: string): Promise<ProjectRemovalPreview> {
+    const found = this.list.find(project => project.id === id);
+    if (found === undefined) return Promise.reject(new Error('not found'));
+    return Promise.resolve({
+      project: { id: found.id, name: found.name },
+      folder: found.path,
+      worktrees: [...(this.worktrees.get(id) ?? [])],
+      unreadable: [],
+      truncated: false,
+    });
+  }
+
+  remove(id: string, request: RemoveProjectRequest): Promise<RemoveProjectAnswer> {
     this.removed.push(id);
+    this.requests.push(request);
     const found = this.list.find(project => project.id === id);
     if (found === undefined) return Promise.reject(new Error('not found'));
     this.list = this.list.filter(project => project.id !== id);
-    return Promise.resolve(found);
+    const going = request.worktrees === 'remove' ? (this.worktrees.get(id) ?? []).map(worktree => worktree.id) : [];
+    return Promise.resolve({ project: found, removed: going, left: [] });
   }
 }
 
@@ -125,6 +150,7 @@ describe('fy project remove', () => {
       await controller.remove(typed, {});
       should(gateway.removed).eql([FERRETRY.id]);
       should(lines[0]).equal(`removed: ferretry  ${FERRETRY.id}  /work/ferretry (the folder itself is left alone)`);
+      should(gateway.requests).eql([{ worktrees: 'keep' }]);
     }
   });
 
@@ -137,7 +163,7 @@ describe('fy project remove', () => {
   it('should print the removed record as JSON on request', async () => {
     const { controller, lines } = harness([FERRETRY]);
     await controller.remove('ferretry', { json: true });
-    should(JSON.parse(lines[0] ?? '')).eql({ project: FERRETRY });
+    should(JSON.parse(lines[0] ?? '')).eql({ project: FERRETRY, removed: [], left: [] });
   });
 
   it('should refuse an unknown project or a blank one without calling the daemon', async () => {
@@ -155,5 +181,91 @@ describe('fy project remove', () => {
     should(gateway.removed).be.empty();
     await controller.remove(twin.id, {});
     should(gateway.removed).eql([twin.id]);
+  });
+});
+
+const WORKTREE = (id: string, over: Partial<RemovalWorktree> = {}): RemovalWorktree => ({
+  id,
+  repo: '.',
+  branch: 'feat',
+  tracked: 'managed',
+  fate: 'remove',
+  unpushed: { state: 'none' },
+  remoteBranch: 'yes',
+  dirty: [],
+  ferrets: [],
+  stoppedBy: [],
+  ...over,
+});
+
+describe('fy project remove with worktrees', () => {
+  const withWorktrees = (...worktrees: RemovalWorktree[]) => {
+    const made = harness([FERRETRY]);
+    made.gateway.worktrees.set(FERRETRY.id, worktrees);
+    return made;
+  };
+
+  it('should print what would go and remove nothing until it is told what to do with the worktrees', async () => {
+    const { controller, gateway, lines } = withWorktrees(
+      WORKTREE('/w/one', { unpushed: { state: 'some', commits: 2 } }),
+      WORKTREE('/w/two'),
+    );
+    await should(controller.remove('ferretry', {})).be.rejectedWith(
+      /nothing was removed.*--remove-worktrees.*--keep-worktrees/u,
+    );
+    should(gateway.removed).be.empty();
+    should(lines[0]).startWith('2 worktrees will be deleted from ferretry:');
+    should(lines[0]).containEql('/w/one  (., branch feat) — 2 unpushed commits');
+    should(lines[0]).containEql('the project folder stays: /work/ferretry');
+  });
+
+  it('should refuse, with the flag to add, a worktree that would lose work nobody agreed to lose', async () => {
+    const { controller, gateway } = withWorktrees(
+      WORKTREE('/w/one', { unpushed: { state: 'some', commits: 2 }, dirty: ['untracked'] }),
+    );
+    await should(controller.remove('ferretry', { removeWorktrees: true, acceptUnpushed: ['/w/one'] })).be.rejectedWith(
+      /--accept-dirty \/w\/one/u,
+    );
+    should(gateway.removed).be.empty();
+  });
+
+  it('should send the accepted folders, and only those, with --remove-worktrees', async () => {
+    const { controller, gateway, lines } = withWorktrees(
+      WORKTREE('/w/one', { unpushed: { state: 'some', commits: 1 } }),
+      WORKTREE('/w/two'),
+    );
+    await controller.remove('ferretry', { removeWorktrees: true, acceptUnpushed: ['/w/one'] });
+    should(gateway.requests).eql([{ worktrees: 'remove', accept: { unpushed: ['/w/one'], dirty: [] } }]);
+    should(lines.at(-1)).containEql('2 worktrees deleted');
+  });
+
+  it('should forget the project and leave the worktrees with --keep-worktrees', async () => {
+    const { controller, gateway } = withWorktrees(WORKTREE('/w/one', { unpushed: { state: 'some' } }));
+    await controller.remove('ferretry', { keepWorktrees: true });
+    should(gateway.requests).eql([{ worktrees: 'keep' }]);
+  });
+
+  it('should not take both choices at once', async () => {
+    const { controller, gateway } = withWorktrees(WORKTREE('/w/one'));
+    await should(controller.remove('ferretry', { removeWorktrees: true, keepWorktrees: true })).be.rejectedWith(
+      /choose one/u,
+    );
+    should(gateway.removed).be.empty();
+  });
+
+  it('should say who must be stopped, and what stays', async () => {
+    const { controller, lines } = withWorktrees(
+      WORKTREE('/w/one', { ferrets: [{ id: 'f1', name: 'quill' }] }),
+      WORKTREE('/w/hand', { tracked: 'none', fate: 'leave', reason: 'You made it by hand.' }),
+    );
+    await should(controller.remove('ferretry', {})).be.rejected();
+    should(lines[0]).containEql('stop quill first');
+    should(lines[0]).containEql('stays: /w/hand — You made it by hand.');
+  });
+
+  it('should print the answer as JSON on request', async () => {
+    const { controller, lines } = withWorktrees(WORKTREE('/w/one'));
+    await controller.remove('ferretry', { removeWorktrees: true, json: true });
+    should(JSON.parse(lines.at(-1) ?? '')).eql({ project: FERRETRY, removed: ['/w/one'], left: [] });
   });
 });
