@@ -118,6 +118,126 @@ describe('a stop word', () => {
   });
 });
 
+// Review 3397 round 1 (both verdicts): every phrase pair, as the exact split. Every line is invented.
+const LIGHTS = 'The lights are blue across the northern ridge.';
+const COLD = 'The lights are blue across the northern ridge and the ocean is very cold.';
+const STAGING = 'Please switch to staging, then run all of the tests.';
+const MIGRATION = 'The schema is ready. Do you want me to continue with the migration?';
+const TIMEOUT = 'I set it so the timeout is thirty seconds.';
+const ORIGIN = 'Then I will push the branch to origin.';
+
+describe('one word of the person’s after the reply is kept, never dropped (3397 r1: 1, B3)', () => {
+  test.each([
+    ['The lights are blue across the northern ridge. Yes', 'Yes'],
+    ['The lights are blue across the northern ridge. Continue', 'Continue'],
+    ['The lights are blue across the northern ridge. Mario', 'Mario'],
+    ['the lights are blue across the northern ridge yes', 'yes'],
+  ])('%p keeps %p', (heard, kept) => {
+    expect(split(heard, wordsOf(LIGHTS))).toEqual({ verdict: 'mixed', kept });
+  });
+
+  test.each([
+    ['Please switch to production', STAGING],
+    ['Please switch to production then run all of the tests', STAGING],
+    ['Yes, continue with the migration', MIGRATION],
+    ['yeah, continue with the migration', MIGRATION],
+    ['okay, continue with the migration', MIGRATION],
+    ['sure, deploy to staging', 'Should I deploy to staging?'],
+    ['yes push it to the staging branch', 'Should I push it to the staging branch?'],
+    ['the timeout is forty seconds', TIMEOUT],
+    ['set the timeout to forty seconds', TIMEOUT],
+    ['deploy to staging please', 'Next I will deploy to staging.'],
+    ['deploy to staging now', 'Next I will deploy to staging.'],
+    ['push the branch to origin later', ORIGIN],
+    ['run the tests now and then push the branch to main', 'Then I will run the tests and push the branch to main.'],
+    ['no, push the branch to upstream', ORIGIN],
+  ])('%p is sent whole: its words need the reply’s around them', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
+  });
+});
+
+describe('a number, a negation or a name is never matched by sound (3397 r1: 2, B1, B2)', () => {
+  test.each([
+    ['Please open port 800 before running the test', 'Please open port 80 before running the test.'],
+    ['The lights are blue 40 across the northern ridge', LIGHTS],
+    ['Send the invite to Mario', 'Send the invite to Maria.'],
+    ['Send the invite to Mario', 'Send the invite to Maria, then check your calendar.'],
+    ["Don't switch to staging", 'I will switch to staging now.'],
+    ['I will not switch to staging', 'I will switch to staging now.'],
+  ])('%p is sent whole', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
+  });
+
+  test('a negation after an echo word is not run together with it', () => {
+    expect(
+      split('The lights are blue across the northern ridge. Not thirty, forty. The ocean is very cold', wordsOf(COLD)),
+    ).toEqual({ verdict: 'mixed', kept: 'Not thirty, forty' });
+  });
+
+  test.each([
+    ['they live all along the pacific. Mario, not Maria. coast of north america', 'Mario, not Maria'],
+    ['they live all along the pacific. No, Mario, not Maria. coast of North America', 'No, Mario, not Maria'],
+    ['the smallest marine mammals stop they are', 'stop'],
+    ['the smallest marine mammals. yes. they are the only mammals', 'yes'],
+    ['they live all along the pacific. Wait. coast', 'Wait'],
+  ])('the person’s next word is not swallowed into an exact echo word: %p keeps %p', (heard, kept) => {
+    expect(split(heard)).toEqual({ verdict: 'mixed', kept });
+  });
+
+  test('a changed tens value is a number, and digits and number words are the same number', () => {
+    expect(verdict('the timeout is forty seconds', wordsOf(TIMEOUT))).toBe('person');
+    expect(verdict('the time out is 30 seconds', wordsOf(TIMEOUT))).toBe('echo');
+  });
+});
+
+describe('the person’s words between echo are sent as said, and a quote of the reply stays (3397 r1: 3, B4)', () => {
+  test('a correction between two stretches of echo keeps its negation and nothing of the echo', () => {
+    expect(
+      split(
+        'They live all along the Pacific. No, Mario, not Maria. North America and they eat sea urchins.',
+        wordsOf('They live all along the Pacific coast of North America and they eat sea urchins.'),
+      ),
+    ).toEqual({ verdict: 'mixed', kept: 'No, Mario, not Maria' });
+  });
+
+  test('a person’s sentence that quotes a few of the reply’s words is sent whole', () => {
+    const heard = 'I would rather open the staging database tomorrow';
+    expect(split(heard, wordsOf('You can say open the staging database when ready.'))).toEqual({
+      verdict: 'person',
+      kept: heard,
+    });
+  });
+});
+
+describe('pure echo is still echo (3397 r1: 4)', () => {
+  test.each([
+    ['an adjacent repeat of a long word', 'The water is very very cold today', 'The water is very cold today.'],
+    ['two words, one heard by sound', 'dense for', 'They depend on dense fur to keep warm.'],
+    ['two words with one reply word lost', 'fur thick', 'Their fur grows thick and warm.'],
+    [
+      'the reply heard back twice',
+      'We traveled north before breakfast. We traveled north before breakfast.',
+      'We traveled north before breakfast.',
+    ],
+    ['a vowel slip in a short word', 'and they eat see urchins', REPLY.join(' ')],
+  ])('%s', (_name, heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'echo', kept: '' });
+  });
+
+  test('the person repeating two words of the reply exactly is the declared limit: text alone reads it as echo', () => {
+    expect(verdict('Green light', wordsOf('Please say green light to confirm.'))).toBe('echo');
+  });
+});
+
+describe('the largest window', () => {
+  // Its cost is the perf tier's: tests/perf/contract/echo-cost.test.ts.
+  test('a whole window heard back is echo, and the same length of the person’s own words is a person', () => {
+    const line = Array.from({ length: ECHO_WORDS_KEPT }, (_, at) => REPLY[(at * 7) % REPLY.length] ?? '');
+    expect(verdict(line.join(' '), line)).toBe('echo');
+    expect(verdict(line.map((_, at) => `person${at}q`).join(' '), line)).toBe('person');
+  });
+});
+
 describe('total', () => {
   test('no heard words, no spoken words, nothing but fillers and punctuation', () => {
     expect(verdict('')).toBe('person');

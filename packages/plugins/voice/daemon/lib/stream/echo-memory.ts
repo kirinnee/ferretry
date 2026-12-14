@@ -104,6 +104,8 @@ export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
     input.log.info('voice.stream.echo_dropped', { stream: input.stream, turn: input.turn, words });
     return { drop: 'echo' };
   }
+  // What is left over the reply is a bare "Stop.": it is the cut itself, as when it is said alone.
+  if (input.over && isStopWordOnly(split.kept)) return { drop: 'stop_word' };
   input.log.info('voice.stream.echo_trimmed', {
     stream: input.stream,
     turn: input.turn,

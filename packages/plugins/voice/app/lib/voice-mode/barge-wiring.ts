@@ -17,7 +17,7 @@
  * makes a pause run out by itself; the panel releases a pause when the microphone goes away.
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
-import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, splitEcho, wordsOf } from '../../../contract/index.ts';
+import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, type EchoSplit, UNIT_MS, splitEcho, wordsOf } from '../../../contract/index.ts';
 import { createBargeInDetector } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
@@ -69,6 +69,8 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   let units = 0;
   let openTurn = 0;
   let working = false;
+  /** The last words compared, against which reply, and the answer: a revision that changed nothing is not compared again. */
+  let compared: { readonly text: string; readonly reply: readonly string[]; readonly split: EchoSplit } | undefined;
   const act = (action: BargeAction | undefined): void => {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
@@ -96,7 +98,9 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     words({ turn, text }) {
       wins.observe({ working, openTurn });
       // A stop word outside the echo is the person's (`splitEcho`): it always goes on to stop the reply.
-      const split = splitEcho(text, replies.of(turn));
+      const reply = replies.of(turn);
+      const split = compared?.text === text && compared.reply === reply ? compared.split : splitEcho(text, reply);
+      compared = { text, reply, split };
       if (split.verdict === 'echo') return;
       const own = split.verdict === 'mixed' ? split.kept : text;
       act(confirm.words(turn, own));

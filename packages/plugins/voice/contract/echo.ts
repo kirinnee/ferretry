@@ -3,53 +3,60 @@
  * speech recognition turns it into words, MISHEARD ("blubber" → "blood rubber", "fur" → "for", "sea otter" → "these otter").
  * Both ends know the reply's text, so both ask this one question and agree. {@link splitEcho} answers one of three:
  *
- *   - `echo`    the turn is the reply and nothing of the person's worth sending: the page ignores it and the machine drops it.
- *   - `mixed`   the reply and the person, in one turn ("…all along the Pacific. No, Mario, North America."): `kept` is the
- *               person's words alone, original spelling and order, and that is all the page decides on and the machine sends.
- *   - `person`  nothing of the reply in it (or too little to say so): every word is the person's, as it was heard.
+ *   - `echo`    every word of the turn that carries meaning is the reply's: the page ignores it and the machine drops it.
+ *   - `mixed`   the reply and the person, in one turn ("…all along the Pacific. No, Mario, not Maria. North America…"): `kept` is
+ *               the person's words alone, original spelling and order, and that is all the page decides on and the machine sends.
+ *   - `person`  nothing of the reply in it, or the reply's words are part of what the person said: the turn as it was heard.
  *
- * LOSING THE PERSON'S WORDS IS WORSE THAN AN OCCASIONAL ECHO, so every doubtful case leans to `person`:
+ * This is the BACKUP. The echo canceller and the double-talk gate are the main defence; text alone cannot tell a person who
+ * repeats the reply's words from the reply heard back. So DROPPING A PERSON'S REAL WORDS IS WORSE THAN LETTING A LITTLE ECHO
+ * THROUGH, and every doubt leans to `person`:
  *
- *   - One heard word is always `person`: a standalone command or answer ("Yes", "Continue", "Stop") must get through.
- *   - A negation or a number left over from the echo ("don't switch to staging", "8081" over "8080") makes the whole turn `person`.
- *   - A changed word INSIDE a stretch of echo ("switch to production then run" over "switch to staging, then run"): that word is what the person said.
- *   - Words of a hesitation ("um") are neither echo nor the person's: they are left out of `kept`.
+ *   - A turn is dropped only when EVERY word that carries meaning has its own evidence of being the reply's. The only words that
+ *     need none are a few joining words ("the", "of", "and"). One word of the person's left over ("Yes", "Continue", "Mario",
+ *     "production") keeps the turn.
+ *   - Some words change what is meant and are LOCKED: a number (compared by value, "forty" = "40", "80" ≠ "800"), a negation
+ *     ("not", "never", "don't"…) and a name (a capital inside a sentence, "Mario"). A locked word is the reply's only when it is
+ *     the same word; it is never matched by sound, never run together with a neighbour, never taken as echo for being short.
+ *   - A word or two of the person's INSIDE the reply's words, or at their edge where the reply goes on ("switch to production
+ *     then run" over "switch to staging, then run"; "send the invite to Mario" over "…to Maria, then…") is a changed value: the
+ *     whole turn stands, because those words need the reply's words around them.
+ *   - The reply's words are taken out of a turn only where they are clearly apart from the person's: six or more of them, or a
+ *     sentence break between, or the person's words in the middle with the reply's on both sides, or the person said only a
+ *     stop word. A person who quotes a short piece of the reply ("I would rather open the staging database tomorrow") is sent
+ *     whole.
+ *   - Words of a hesitation ("um") are neither the reply's nor the person's.
  *
- * HOW A WORD IS MATCHED. Each word is reduced to a KEY, a rough spelling of its sound (lower case; letters and digits; the
- * number words 0–20 become digits; ph→f, ck→k, c→s before e/i/y else k, q→k, x→ks, z→s, wh→w, th→t; doubled letters collapse).
- * Two keys are as alike as `1 − d / longer`, with `d` an edit distance whose changes cost less when the sounds are near: one vowel
- * for another 0.4; b/p, d/t, g/k, f/v, s/z and m/n 0.5; any other change 1. A heard word is compared with one reply word, or
- * with two reply words run together, or two heard words run together with one reply word (recognition splits and joins words);
- * a pair is joined only when both halves have at least three letters of sound, and a word of one or two letters is the same
- * as another only when identical.
+ * HOW A WORD IS MATCHED. Each word is reduced to a KEY, a rough spelling of its sound (lower case; letters and digits; a number
+ * word becomes its value in digits; ph→f, ck→k, c→s before e/i/y else k, q→k, x→ks, z→s, wh→w, th→t; doubled LETTERS collapse,
+ * digits never). Two keys are as alike as `1 − d / longer`, with `d` an edit distance whose changes cost less when the sounds are
+ * near: one vowel for another 0.4; b/p, d/t, g/k, f/v, s/z and m/n 0.5; any other change 1. A word of one or two letters, or a
+ * locked word, is the same only when identical, and a key of three letters needs {@link MATCHED_SHORT}. A heard word is compared
+ * with one reply word, or with two reply words run together, or two heard words run together with one reply word (recognition
+ * splits and joins words); a pair is joined only when both halves have three letters of sound, neither is locked, and NEITHER
+ * HALF ALONE IS ALREADY THE WORD ({@link SAME}): a join explains a split, it never stretches an exact word over the person's next.
  *
  * HOW THE REPLY IS FOUND IN WHAT WAS HEARD. A local alignment over WORDS (Smith-Waterman): a match scores `sim − 0.55`, a heard
- * word with no partner −0.6 (it is the person's; −0.2 when it only repeats its neighbour, "all all"), a reply word with no partner −0.25 (recognition drops words). A run is a
- * stretch scoring at least {@link RUN_MIN}; runs are taken best first and never overlap. A heard word is ECHO when it is matched
- * (sim ≥ {@link MATCHED}) inside a run; so is one unmatched word of at most three letters between two matched ones
- * ("all all along"), unless it is a stop word. A turn whose every word is matched may be a shorter run ({@link WHOLE_TURN_MIN}),
- * so "only mammals" is an echo. A stop word INSIDE a run is echo (a reply that says "no reason" must not stop itself); a stop
- * word outside a run is the person's and is kept.
+ * word with no partner −0.6 (it is the person's; −0.2 when it only repeats its neighbour, "all all"), a reply word with no
+ * partner −0.25 (recognition drops words). A run is a stretch scoring at least {@link RUN_MIN}; runs are taken best first over
+ * heard words not yet used, and a later run MAY reuse the reply's words (a reply heard back twice is still the reply). A heard
+ * word is ECHO when it is matched (sim ≥ {@link MATCHED}) inside a run, when it repeats an echo word beside it ("very very"),
+ * or when it carries on a run with the reply's very next words (just after it, or, exactly, at the turn's edge after a word or
+ * two of the person's: "…the Pacific. Wait. coast"). The first or last word of a turn that sits against the reply's neighbouring
+ * word and sounds somewhat like it ({@link EDGE_ALIKE}: "these" for "sea") is echo too: recognition garbles the word the echo
+ * cuts into. A turn with no run may still be ALL echo when it is short: every word matched, one of them exactly, and at most one
+ * reply word missing ("dense for", "fur thick" over "fur grows thick"). A stop word inside the reply's words is echo (a reply
+ * that says "no reason" must not stop itself); a stop word of the person's is kept.
  *
- * THE VERDICT. `person`: no run, one word, or either case above. `echo`: at least two words, at least {@link ECHO_SHARE} of them
- * echo, and the kept words hold fewer than two real words and no stop word. Otherwise `mixed`.
+ * KNOWN COST: a person who repeats the reply's words exactly, soon after it ("Green light" to "say green light to confirm"), is
+ * the reply heard back as far as text can tell; only the audio defences can keep it. A correction that changes only a vowel of
+ * a word that is not a name ("for" for "fur") reads as the same word.
  *
- * The numbers (match floor 0.55, heard skip 0.6, reply skip 0.25, run 1.2, whole turn 0.8, matched 0.5, echo share 0.7) are the
- * design's starting points and held on the corpus in `tests/unit/contract/echo.test.ts`. What trying it added, and why:
- *   - the 1.2 bar keeps two repeated reply words inside a long sentence of the person's own from reading as a run (two exact
- *     matches score only 0.9), and the 0.8 bar for a turn that is ENTIRELY matched keeps a short two-word echo ("only mammals");
- *   - a heard word that repeats its neighbour costs 0.2 to skip, not 0.6 ("live all all along": without it the stutter cut the run);
- *   - a word of one or two letters, or any word with a digit, is the same as another only when identical, and a pair is joined
- *     only when both halves have three letters of sound: otherwise "no" matched the front of "north", "pacific no" matched
- *     "pacific", and a stop word was taken for echo.
- * KNOWN COST: one vowel of difference reads as the same word, and a single odd word at the edge of a run is left over, so a
- * correction that changes only a vowel ("Mario" for "Maria"), or one word after a whole echoed sentence, is taken as echo;
- * alone it is one word and always passes.
- *
- * Pure and total. The words of the reply are given already read by {@link wordsOf}; the caller keeps the window of them (the
- * reply heard in the last {@link ECHO_TAIL_MS}, at most {@link ECHO_WORDS_KEPT} words).
+ * Pure and total; each call keeps its own scores, so a pair of words is compared once. The words of the reply are given already
+ * read by `wordsOf`; the caller keeps the window of them (the reply heard in the last {@link ECHO_TAIL_MS}, at most
+ * {@link ECHO_WORDS_KEPT} words).
  */
-import { countRealWords, hasStopWord, wordsOf } from './backchannel.ts';
+import { hasStopWord, isStopWordOnly } from './backchannel.ts';
 
 /** How long after the reply's last sound its words still count as heard (reverb, the canceller's tail). */
 export const ECHO_TAIL_MS = 2_000;
@@ -58,6 +65,53 @@ export const ECHO_WORDS_KEPT = 120;
 
 /** What recognition writes for a hesitation; it is neither echo nor not-echo. */
 const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
+/** Joining words: left over beside the reply's words they carry no meaning of their own, so they need no evidence of echo. */
+const JOINING: ReadonlySet<string> = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'of',
+  'to',
+  'in',
+  'on',
+  'at',
+  'for',
+  'with',
+  'so',
+  'it',
+  'is',
+  'are',
+]);
+/** Words that turn the meaning round: locked, never matched by sound and never dropped with the echo around them. */
+const NEGATIONS: ReadonlySet<string> = new Set([
+  'not',
+  'no',
+  'nor',
+  'never',
+  'none',
+  'nothing',
+  'nobody',
+  'neither',
+  'dont',
+  'doesnt',
+  'didnt',
+  'cant',
+  'cannot',
+  'wont',
+  'isnt',
+  'arent',
+  'wasnt',
+  'werent',
+  'shouldnt',
+  'wouldnt',
+  'couldnt',
+  'havent',
+  'hasnt',
+  'hadnt',
+  'aint',
+]);
 /** A match scores its similarity minus this. */
 const MATCH_FLOOR = 0.55;
 /** A heard word with no partner in the reply. */
@@ -68,28 +122,37 @@ const SKIP_STUTTER = 0.2;
 const SKIP_REPLY = 0.25;
 /** The least score of a run of echo. */
 const RUN_MIN = 1.2;
-/** The least score of a run that covers every word of the turn. */
-const WHOLE_TURN_MIN = 0.8;
 /** The least similarity at which a heard word is "the same word" as a reply word. */
 const MATCHED = 0.5;
-/** The share of a turn's words that must be echo for the turn to be dropped. */
-const ECHO_SHARE = 0.7;
-/** Words that turn the reply's meaning round: never dropped with the echo around them. */
-const NEGATIONS: ReadonlySet<string> = new Set([
-  'not',
-  'never',
-  'dont',
-  'doesnt',
-  'didnt',
-  'cant',
-  'cannot',
-  'wont',
-  'isnt',
-  'arent',
-  'shouldnt',
+/** The same, when either key is three letters or fewer ("use" is not "are"). */
+const MATCHED_SHORT = 0.6;
+/** A word this alike its target already IS the target: it is not run together with a neighbour to match it. */
+const SAME = 0.9;
+/** The shortest key that may be one half of a joined pair. */
+const JOIN_MIN = 3;
+/** How alike the first or last word of a turn must sound to the reply's word beside the echo to be that word, garbled. */
+const EDGE_ALIKE = 0.35;
+/** Short answers: never taken for a garbled edge word of the echo. */
+const ANSWERS: ReadonlySet<string> = new Set([
+  'yes',
+  'yeah',
+  'yep',
+  'yup',
+  'okay',
+  'sure',
+  'right',
+  'fine',
+  'done',
+  'please',
 ]);
-/** An unmatched word this short between two matched ones is echo too. */
-const SHORT_BETWEEN = 3;
+/** The least letters of a turn's edge word that may be a garbled word of the echo. */
+const EDGE_LETTERS = 4;
+/** Echo words in one stretch that are clearly apart from the person's words beside them. */
+const LONG_ECHO = 6;
+/** The most words of the person's (that carry meaning) that read as a changed value inside or at the edge of the reply's. */
+const CHANGED_VALUE = 2;
+/** The most words a run is carried on by ({@link carryOn}), and the most of the person's it may step over at the turn's edge. */
+const CARRY = 2;
 
 export type EchoVerdict = 'echo' | 'mixed' | 'person';
 
@@ -100,36 +163,48 @@ export interface EchoSplit {
 }
 
 // ─── the sound of a word ───────────────────────────────────────────────────────────────────────────────────────────────
-const NUMBER_WORDS: readonly string[] = [
-  'zero',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-  'eight',
-  'nine',
-  'ten',
-  'eleven',
-  'twelve',
-  'thirteen',
-  'fourteen',
-  'fifteen',
-  'sixteen',
-  'seventeen',
-  'eighteen',
-  'nineteen',
-  'twenty',
-];
-const VOWELS = 'aeiou';
-const NEAR_PAIRS: ReadonlySet<string> = new Set(['bp', 'dt', 'gk', 'fv', 'sz', 'mn']);
+const NUMBER_VALUES: ReadonlyMap<string, number> = new Map([
+  ...[
+    'zero',
+    'one',
+    'two',
+    'three',
+    'four',
+    'five',
+    'six',
+    'seven',
+    'eight',
+    'nine',
+    'ten',
+    'eleven',
+    'twelve',
+    'thirteen',
+    'fourteen',
+    'fifteen',
+    'sixteen',
+    'seventeen',
+    'eighteen',
+    'nineteen',
+  ].map((word, value) => [word, value] as const),
+  ['twenty', 20],
+  ['thirty', 30],
+  ['forty', 40],
+  ['fifty', 50],
+  ['sixty', 60],
+  ['seventy', 70],
+  ['eighty', 80],
+  ['ninety', 90],
+  ['hundred', 100],
+  ['thousand', 1_000],
+  ['million', 1_000_000],
+]);
+const DIGIT = /\d/u;
 
-/** A rough spelling of how a word sounds ({@link NUMBER_WORDS} become digits). */
+/** A rough spelling of how a word sounds. A number (a word or digits) is its value in digits, never respelled or collapsed. */
 function keyOf(word: string): string {
-  const number = NUMBER_WORDS.indexOf(word);
-  if (number >= 0) return String(number);
+  const value = NUMBER_VALUES.get(word);
+  if (value !== undefined) return String(value);
+  if (DIGIT.test(word)) return word;
   const sounds = word
     .replace(/ph/gu, 'f')
     .replace(/ck/gu, 'k')
@@ -140,56 +215,208 @@ function keyOf(word: string): string {
     .replace(/q/gu, 'k')
     .replace(/x/gu, 'ks')
     .replace(/z/gu, 's');
-  return sounds.replace(/(.)\1+/gu, '$1');
+  return sounds.replace(/(\p{L})\1+/gu, '$1');
 }
 
-/** What changing `from` into `to` costs: nothing, a near sound, or a whole letter. */
-function change(from: string, to: string): number {
-  if (from === to) return 0;
-  if (VOWELS.includes(from) && VOWELS.includes(to)) return 0.4;
-  return NEAR_PAIRS.has(from + to) || NEAR_PAIRS.has(to + from) ? 0.5 : 1;
-}
+/** What changing one letter (code below 128) into another costs: nothing, a near sound (one vowel for another 0.4; b/p, d/t,
+ * g/k, f/v, s/z, m/n 0.5), or a whole letter. Built once; a letter outside the table costs a whole letter. */
+const CHANGE: Float64Array = (() => {
+  const table = new Float64Array(128 * 128).fill(1);
+  for (let code = 0; code < 128; code += 1) table[code * 128 + code] = 0;
+  const vowels = [...'aeiou'].map(letter => letter.charCodeAt(0));
+  for (const from of vowels) for (const to of vowels) if (from !== to) table[from * 128 + to] = 0.4;
+  for (const [from, to] of ['bp', 'dt', 'gk', 'fv', 'sz', 'mn']) {
+    const x = (from ?? '').charCodeAt(0);
+    const y = (to ?? '').charCodeAt(0);
+    table[x * 128 + y] = 0.5;
+    table[y * 128 + x] = 0.5;
+  }
+  return table;
+})();
+
+const change = (from: number, to: number): number =>
+  from === to ? 0 : from < 128 && to < 128 ? (CHANGE[from * 128 + to] ?? 1) : 1;
 
 /**
- * How alike two keys sound, 0 to 1. A key with a digit in it, or one of one or two letters, is the same only when identical: a
- * number changed is a change, and a short word ("no") is not the front of a long one ("north").
+ * The weighted edit distance between two keys (two rows; the keys are short). Past `limit` it stops and says `Infinity`: a
+ * row's least cost never falls, so a pair already too far apart is not worked out to the end.
  */
-function similarity(first: string, second: string): number {
-  if (first === second) return 1;
-  if (/\d/u.test(first) || /\d/u.test(second) || Math.min(first.length, second.length) <= 2) return 0;
+function distance(first: string, second: string, limit = Number.POSITIVE_INFINITY): number {
   const width = second.length + 1;
-  let previous = Array.from({ length: width }, (_, at) => at);
+  let previous = new Float64Array(width);
+  let current = new Float64Array(width);
+  for (let col = 0; col < width; col += 1) previous[col] = col;
   for (let row = 1; row <= first.length; row += 1) {
-    const current = [row];
-    for (let col = 1; col < width; col += 1)
-      current.push(
-        Math.min(
-          (previous[col] ?? 0) + 1,
-          (current[col - 1] ?? 0) + 1,
-          (previous[col - 1] ?? 0) + change(first[row - 1] ?? '', second[col - 1] ?? ''),
-        ),
-      );
-    previous = current;
+    current[0] = row;
+    const letter = first.charCodeAt(row - 1);
+    let least = row;
+    for (let col = 1; col < width; col += 1) {
+      const across = (previous[col] ?? 0) + 1;
+      const down = (current[col - 1] ?? 0) + 1;
+      const swap = (previous[col - 1] ?? 0) + change(letter, second.charCodeAt(col - 1));
+      const cost = across < down ? (across < swap ? across : swap) : down < swap ? down : swap;
+      current[col] = cost;
+      if (cost < least) least = cost;
+    }
+    if (least > limit) return Number.POSITIVE_INFINITY;
+    [previous, current] = [current, previous];
   }
-  return 1 - (previous[second.length] ?? 0) / Math.max(first.length, second.length);
+  return previous[second.length] ?? 0;
+}
+
+/** How alike two keys sound, 0 to 1; `exact` (a locked or very short word) is the same only when identical. */
+function alike(first: string, second: string, exact: boolean): number {
+  if (first === second) return 1;
+  if (exact || first.length === 0 || second.length === 0) return 0;
+  const longer = Math.max(first.length, second.length);
+  const shorter = Math.min(first.length, second.length);
+  // `d` is at least the difference in length: a pair that cannot reach MATCHED is not worth the distance.
+  if (longer - shorter > longer * (1 - MATCHED)) return 0;
+  const sim = 1 - distance(first, second, longer * (1 - MATCHED)) / longer;
+  return sim < MATCHED || (shorter <= 3 && sim < MATCHED_SHORT) ? 0 : sim;
 }
 
 // ─── reading the heard text ────────────────────────────────────────────────────────────────────────────────────────────
 interface Heard {
   /** The word as `wordsOf` reads it. */
   readonly word: string;
-  /** Where its spelling begins in the text. */
+  /** Where its spelling begins and ends in the text. */
   readonly start: number;
+  readonly end: number;
+  /** Written with a capital inside a sentence: a name. */
+  readonly name: boolean;
 }
 
-/** The heard words with where each begins: the same words `wordsOf` finds. */
+/** A sentence ends in this gap between two words. */
+const SENTENCE_BREAK = /[.?!;:]/u;
+
+/** The heard words with where each begins and ends: the same words `wordsOf` finds. */
 function heardWords(text: string): readonly Heard[] {
   const found: Heard[] = [];
   for (const match of text.matchAll(/[\p{L}\p{N}'’]+/gu)) {
     const word = match[0].toLowerCase().replace(/['’]/gu, '');
-    if (word.length > 0) found.push({ word, start: match.index });
+    if (word.length === 0) continue;
+    const before = found.at(-1);
+    // "I", "I'm", "I'll" are capitals inside a sentence that are not names.
+    const name =
+      /^\p{Lu}/u.test(match[0]) &&
+      before !== undefined &&
+      !SENTENCE_BREAK.test(text.slice(before.end, match.index)) &&
+      !/^i(m|ll|d|ve)?$/u.test(word);
+    found.push({ word, start: match.index, end: match.index + match[0].length, name });
   }
   return found;
+}
+
+// ─── the two sides and their scores ────────────────────────────────────────────────────────────────────────────────────
+interface Sides {
+  readonly heard: readonly Heard[];
+  readonly reply: readonly string[];
+  readonly heardKeys: readonly string[];
+  readonly replyKeys: readonly string[];
+  /** Compared only for being identical: locked, or one or two letters. */
+  readonly heardExact: readonly boolean[];
+  readonly replyExact: readonly boolean[];
+  /** May be one half of a joined pair. */
+  readonly heardJoins: readonly boolean[];
+  readonly replyJoins: readonly boolean[];
+}
+
+const locked = (word: string, key: string): boolean => DIGIT.test(key) || NEGATIONS.has(word);
+
+function sidesOf(heard: readonly Heard[], reply: readonly string[]): Sides {
+  const heardKeys = heard.map(each => keyOf(each.word));
+  const replyKeys = reply.map(keyOf);
+  const heardLocked = heard.map((each, at) => each.name || locked(each.word, heardKeys[at] ?? ''));
+  const replyLocked = reply.map((word, at) => locked(word, replyKeys[at] ?? ''));
+  return {
+    heard,
+    reply,
+    heardKeys,
+    replyKeys,
+    heardExact: heard.map((each, at) => (heardLocked[at] ?? true) || each.word.length <= 2),
+    replyExact: reply.map((word, at) => (replyLocked[at] ?? true) || word.length <= 2),
+    heardJoins: heardKeys.map((key, at) => !(heardLocked[at] ?? true) && key.length >= JOIN_MIN),
+    replyJoins: replyKeys.map((key, at) => !(replyLocked[at] ?? true) && key.length >= JOIN_MIN),
+  };
+}
+
+/** Scores of one call, each pair worked out once: one heard word to one reply word, and the two joins. `-1` is "no join". */
+interface Scores {
+  one(heard: number, reply: number): number;
+  /** Heard words `heard - 1` and `heard` run together, against reply word `reply`. */
+  twoHeard(heard: number, reply: number): number;
+  /** Heard word `heard` against reply words `reply - 1` and `reply` run together. */
+  twoReply(heard: number, reply: number): number;
+}
+
+function scoresOf(sides: Sides): Scores {
+  const m = sides.reply.length;
+  const size = sides.heard.length * m;
+  const ones = new Float64Array(size).fill(Number.NaN);
+  // The same two keys meet often ("the", "they"): each pair is worked out once.
+  const byKeys = new Map<string, number>();
+  const alikeOnce = (first: string, second: string, exact: boolean): number => {
+    if (first === second) return 1;
+    if (exact) return 0;
+    const pair = `${first} ${second}`;
+    let value = byKeys.get(pair);
+    if (value === undefined) {
+      value = alike(first, second, false);
+      byKeys.set(pair, value);
+    }
+    return value;
+  };
+  const heardPairs = new Float64Array(size).fill(Number.NaN);
+  const replyPairs = new Float64Array(size).fill(Number.NaN);
+  const one = (h: number, r: number): number => {
+    const at = h * m + r;
+    let value = ones[at] ?? Number.NaN;
+    if (Number.isNaN(value)) {
+      value = alikeOnce(
+        sides.heardKeys[h] ?? '',
+        sides.replyKeys[r] ?? '',
+        (sides.heardExact[h] ?? true) || (sides.replyExact[r] ?? true),
+      );
+      ones[at] = value;
+    }
+    return value;
+  };
+  const twoHeard = (h: number, r: number): number => {
+    const at = h * m + r;
+    let value = heardPairs[at] ?? Number.NaN;
+    if (Number.isNaN(value)) {
+      value =
+        h >= 1 &&
+        sides.heardJoins[h - 1] === true &&
+        sides.heardJoins[h] === true &&
+        sides.replyExact[r] !== true &&
+        one(h - 1, r) < SAME &&
+        one(h, r) < SAME
+          ? alikeOnce(`${sides.heardKeys[h - 1]}${sides.heardKeys[h]}`, sides.replyKeys[r] ?? '', false)
+          : -1;
+      heardPairs[at] = value;
+    }
+    return value;
+  };
+  const twoReply = (h: number, r: number): number => {
+    const at = h * m + r;
+    let value = replyPairs[at] ?? Number.NaN;
+    if (Number.isNaN(value)) {
+      value =
+        r >= 1 &&
+        sides.replyJoins[r - 1] === true &&
+        sides.replyJoins[r] === true &&
+        sides.heardExact[h] !== true &&
+        one(h, r - 1) < SAME &&
+        one(h, r) < SAME
+          ? alikeOnce(sides.heardKeys[h] ?? '', `${sides.replyKeys[r - 1]}${sides.replyKeys[r]}`, false)
+          : -1;
+      replyPairs[at] = value;
+    }
+    return value;
+  };
+  return { one, twoHeard, twoReply };
 }
 
 // ─── the alignment ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -199,141 +426,215 @@ interface Run {
   readonly score: number;
   /** Heard word indices matched to reply words. */
   readonly matched: readonly number[];
-  /** Heard word indices aligned to a reply word they are not alike (a changed word). */
-  readonly changed: readonly number[];
-  /** Heard word indices with no partner inside the run. */
-  readonly skipped: readonly number[];
-  /** The heard and reply word indices the run spans, so no later run uses them. */
-  readonly heard: readonly number[];
-  readonly reply: readonly number[];
+  /** How many of them are the very same word. */
+  readonly exact: number;
+  /** Heard word indices with no partner inside the run (`changed`: aligned to a reply word they are not alike). */
+  readonly unmatched: readonly number[];
+  /** The first and last heard and reply word the run spans. */
+  readonly heardLow: number;
+  readonly heardHigh: number;
+  readonly replyLow: number;
+  readonly replyHigh: number;
 }
 
-interface Sides {
-  readonly heard: readonly string[];
-  readonly reply: readonly string[];
-  readonly heardKeys: readonly string[];
-  readonly replyKeys: readonly string[];
-}
+const STEPS: readonly Step[] = ['one', 'two-heard', 'two-reply', 'skip-heard', 'skip-reply'];
 
-const NEG = Number.NEGATIVE_INFINITY;
-/** The shortest key that may be one half of a joined pair: a stray "no" must not be swallowed by the long word before it. */
-const JOIN_MIN = 3;
-const stutters = (keys: readonly string[], at: number): boolean =>
-  keys[at] === keys[at - 1] || keys[at] === keys[at + 1];
-const joins = (first: string | undefined, second: string | undefined): boolean =>
-  (first?.length ?? 0) >= JOIN_MIN && (second?.length ?? 0) >= JOIN_MIN;
-
-/** The best local alignment among the words not yet `used`, or undefined when none scores at least `least`. */
-function bestRun(
-  sides: Sides,
-  usedHeard: ReadonlySet<number>,
-  usedReply: ReadonlySet<number>,
-  least: number,
-): Run | undefined {
-  const { heardKeys, replyKeys } = sides;
-  const n = heardKeys.length;
-  const m = replyKeys.length;
-  const grid: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  const how: (Step | undefined)[][] = Array.from({ length: n + 1 }, () => new Array<Step | undefined>(m + 1));
-  const free = (heard: number, reply: number): boolean => !usedHeard.has(heard) && !usedReply.has(reply);
-  const at = (i: number, j: number): number => grid[i]?.[j] ?? 0;
+/** The best local alignment among the heard words not yet `used`, or undefined when none scores above `least`. */
+function bestRun(sides: Sides, scores: Scores, used: readonly boolean[], least: number): Run | undefined {
+  const { heardKeys } = sides;
+  const n = sides.heard.length;
+  const m = sides.reply.length;
+  const width = m + 1;
+  const grid = new Float64Array((n + 1) * width);
+  const how = new Int8Array((n + 1) * width).fill(-1);
+  const skipCost = heardKeys.map((key, at) =>
+    key === heardKeys[at - 1] || key === heardKeys[at + 1] ? SKIP_STUTTER : SKIP_HEARD,
+  );
   let best = 0;
-  let bi = 0;
-  let bj = 0;
-  for (let i = 1; i <= n; i += 1)
+  let bestAt = 0;
+  for (let i = 1; i <= n; i += 1) {
+    const h = i - 1;
+    if (used[h] === true) continue;
+    const pairOk = i >= 2 && used[h - 1] !== true;
+    const skip = skipCost[h] ?? SKIP_HEARD;
+    const row = i * width;
+    const up = row - width;
     for (let j = 1; j <= m; j += 1) {
-      const options: [number, Step][] = [];
-      const h = i - 1;
       const r = j - 1;
-      if (free(h, r))
-        options.push([at(i - 1, j - 1) + similarity(heardKeys[h] ?? '', replyKeys[r] ?? '') - MATCH_FLOOR, 'one']);
-      if (i >= 2 && free(h, r) && !usedHeard.has(h - 1) && joins(heardKeys[h - 1], heardKeys[h]))
-        options.push([
-          at(i - 2, j - 1) + similarity(`${heardKeys[h - 1]}${heardKeys[h]}`, replyKeys[r] ?? '') - MATCH_FLOOR,
-          'two-heard',
-        ]);
-      if (j >= 2 && free(h, r) && !usedReply.has(r - 1) && joins(replyKeys[r - 1], replyKeys[r]))
-        options.push([
-          at(i - 1, j - 2) + similarity(heardKeys[h] ?? '', `${replyKeys[r - 1]}${replyKeys[r]}`) - MATCH_FLOOR,
-          'two-reply',
-        ]);
-      options.push([
-        usedHeard.has(h) ? NEG : at(i - 1, j) - (stutters(heardKeys, h) ? SKIP_STUTTER : SKIP_HEARD),
-        'skip-heard',
-      ]);
-      options.push([usedReply.has(r) ? NEG : at(i, j - 1) - SKIP_REPLY, 'skip-reply']);
       let top = 0;
-      let step: Step | undefined;
-      for (const [score, kind] of options)
-        if (score > top) {
-          top = score;
-          step = kind;
-        }
-      (grid[i] as number[])[j] = top;
-      (how[i] as (Step | undefined)[])[j] = step;
+      let step = -1;
+      // The five steps, best kept (ties go to the earlier).
+      const one = (grid[up + j - 1] ?? 0) + scores.one(h, r) - MATCH_FLOOR;
+      if (one > top) [top, step] = [one, 0];
+      if (pairOk) {
+        const joined = scores.twoHeard(h, r);
+        const score = (grid[up - width + j - 1] ?? 0) + joined - MATCH_FLOOR;
+        if (joined >= 0 && score > top) [top, step] = [score, 1];
+      }
+      if (j >= 2) {
+        const joined = scores.twoReply(h, r);
+        const score = (grid[up + j - 2] ?? 0) + joined - MATCH_FLOOR;
+        if (joined >= 0 && score > top) [top, step] = [score, 2];
+      }
+      const passHeard = (grid[up + j] ?? 0) - skip;
+      if (passHeard > top) [top, step] = [passHeard, 3];
+      const passReply = (grid[row + j - 1] ?? 0) - SKIP_REPLY;
+      if (passReply > top) [top, step] = [passReply, 4];
+      grid[row + j] = top;
+      how[row + j] = step;
       if (top > best) {
         best = top;
-        bi = i;
-        bj = j;
+        bestAt = row + j;
       }
     }
-  if (best < least) return undefined;
+  }
+  if (best <= least) return undefined;
   const matched: number[] = [];
-  const changed: number[] = [];
-  const skipped: number[] = [];
-  const heard: number[] = [];
-  const reply: number[] = [];
-  let i = bi;
-  let j = bj;
-  while (i > 0 && j > 0 && at(i, j) > 0) {
-    const step = how[i]?.[j];
+  const unmatched: number[] = [];
+  let exact = 0;
+  let i = Math.floor(bestAt / width);
+  let j = bestAt % width;
+  const heardHigh = i - 1;
+  const replyHigh = j - 1;
+  let heardLow = heardHigh;
+  let replyLow = replyHigh;
+  while (i > 0 && j > 0 && (grid[i * width + j] ?? 0) > 0) {
+    const step = STEPS[how[i * width + j] ?? -1];
     if (step === undefined) break;
     const h = i - 1;
     const r = j - 1;
     if (step === 'skip-heard') {
-      skipped.push(h);
-      heard.push(h);
+      unmatched.push(h);
+      heardLow = h;
       i -= 1;
     } else if (step === 'skip-reply') {
-      reply.push(r);
+      replyLow = r;
       j -= 1;
     } else {
+      const sim =
+        step === 'one' ? scores.one(h, r) : step === 'two-heard' ? scores.twoHeard(h, r) : scores.twoReply(h, r);
       const span = step === 'two-heard' ? [h - 1, h] : [h];
-      const over = step === 'two-reply' ? [r - 1, r] : [r];
-      const heardKey = span.map(each => heardKeys[each]).join('');
-      const replyKey = over.map(each => replyKeys[each]).join('');
-      (similarity(heardKey, replyKey) >= MATCHED ? matched : changed).push(...span);
-      heard.push(...span);
-      reply.push(...over);
+      (sim >= MATCHED ? matched : unmatched).push(...span);
+      if (sim === 1) exact += 1;
+      heardLow = span[0] ?? h;
+      replyLow = step === 'two-reply' ? r - 1 : r;
       i -= span.length;
-      j -= over.length;
+      j -= step === 'two-reply' ? 2 : 1;
     }
   }
-  return { score: best, matched, changed, skipped, heard, reply };
+  return { score: best, matched, exact, unmatched, heardLow, heardHigh, replyLow, replyHigh };
 }
 
-/** Every run of the reply in the heard words, best first and non-overlapping. */
-function runsOf(sides: Sides): readonly Run[] {
-  const usedHeard = new Set<number>();
-  const usedReply = new Set<number>();
+/** Every run of the reply in the heard words, best first; no heard word is in two, a reply word may be. */
+function runsOf(sides: Sides, scores: Scores): readonly Run[] {
+  const used = sides.heard.map(() => false);
   const runs: Run[] = [];
   for (;;) {
-    const run = bestRun(sides, usedHeard, usedReply, RUN_MIN);
+    const run = bestRun(sides, scores, used, RUN_MIN - Number.EPSILON);
     if (run === undefined) break;
     runs.push(run);
-    // The words between a run's first and last word are its own, skipped ones included.
-    const low = Math.min(...run.heard);
-    const high = Math.max(...run.heard);
-    for (let each = low; each <= high; each += 1) usedHeard.add(each);
-    for (const each of run.reply) usedReply.add(each);
-    for (let each = Math.min(...run.reply); each <= Math.max(...run.reply); each += 1) usedReply.add(each);
+    for (let each = run.heardLow; each <= run.heardHigh; each += 1) used[each] = true;
   }
   if (runs.length > 0) return runs;
-  // A turn that is ALL echo may be as short as two words.
-  const whole = bestRun(sides, usedHeard, usedReply, WHOLE_TURN_MIN);
-  return whole !== undefined && whole.matched.length === sides.heard.length && whole.changed.length === 0
+  // A short turn with no run may still be ALL echo: every word matched, one exactly, at most one reply word missing.
+  const whole = bestRun(sides, scores, used, 0);
+  const n = sides.heard.length;
+  return whole !== undefined &&
+    whole.matched.length === n &&
+    whole.exact >= 1 &&
+    whole.replyHigh - whole.replyLow + 1 <= n + 1
     ? [whole]
     : [];
+}
+
+// ─── which words are the reply's ───────────────────────────────────────────────────────────────────────────────────────
+/** Each heard word that has its own evidence of being the reply's. */
+function echoOf(sides: Sides, scores: Scores, runs: readonly Run[]): readonly boolean[] {
+  const n = sides.heard.length;
+  const echo = sides.heard.map(() => false);
+  for (const run of runs) for (const each of run.matched) echo[each] = true;
+  for (const run of runs) carryOn(sides, scores, run, echo);
+  // A word that repeats an echo word beside it is a stutter of it ("very very", "all all").
+  for (let again = true; again; ) {
+    again = false;
+    for (let at = 0; at < n; at += 1) {
+      const key = sides.heardKeys[at];
+      if (echo[at] === true) continue;
+      if (
+        (echo[at - 1] === true && key === sides.heardKeys[at - 1]) ||
+        (echo[at + 1] === true && key === sides.heardKeys[at + 1])
+      ) {
+        echo[at] = true;
+        again = true;
+      }
+    }
+  }
+  return echo;
+}
+
+/** A turn's edge word that may be the echo's word garbled: long enough, not locked, not an answer. */
+const garbled = (word: string, exact: boolean): boolean => !exact && word.length >= EDGE_LETTERS && !ANSWERS.has(word);
+/** How alike, with no floor for short keys: only for {@link EDGE_ALIKE}. */
+const edgeAlike = (first: string, second: string): number =>
+  first.length === 0 || second.length === 0 ? 0 : 1 - distance(first, second) / Math.max(first.length, second.length);
+
+const stopWord = (word: string | undefined): boolean => word !== undefined && hasStopWord(word);
+
+/**
+ * Carries a run on with the reply's next words (and back with its words before). Just beside the run, up to {@link CARRY}
+ * matched words; at the turn's edge, after up to {@link CARRY} words of the person's, the reply's next words exactly ("…the
+ * Pacific. Wait. coast"); and the turn's first or last word, garbled, against the reply's word beside the run ("these otters").
+ */
+function carryOn(sides: Sides, scores: Scores, run: Run, echo: boolean[]): void {
+  const n = sides.heard.length;
+  const m = sides.reply.length;
+  for (const way of [1, -1] as const) {
+    const heardEdge = way === 1 ? run.heardHigh : run.heardLow;
+    const replyEdge = way === 1 ? run.replyHigh : run.replyLow;
+    const inTurn = (h: number): boolean => h >= 0 && h < n;
+    const inReply = (r: number): boolean => r >= 0 && r < m;
+    const free = (h: number): boolean => inTurn(h) && echo[h] !== true && !stopWord(sides.heard[h]?.word);
+    // Just beside: matched words of the reply's next words.
+    let h = heardEdge + way;
+    let r = replyEdge + way;
+    let carried = 0;
+    while (carried < CARRY && free(h) && inReply(r) && scores.one(h, r) >= MATCHED) {
+      echo[h] = true;
+      h += way;
+      r += way;
+      carried += 1;
+    }
+    if (carried > 0) continue;
+    // The turn's own edge word, garbled where the echo cut into it.
+    const edge = way === 1 ? n - 1 : 0;
+    if (
+      heardEdge + way === edge &&
+      free(edge) &&
+      inReply(r) &&
+      garbled(sides.heard[edge]?.word ?? '', sides.heardExact[edge] === true) &&
+      sides.replyExact[r] !== true &&
+      edgeAlike(sides.heardKeys[edge] ?? '', sides.replyKeys[r] ?? '') >= EDGE_ALIKE
+    ) {
+      echo[edge] = true;
+      continue;
+    }
+    // After a word or two of the person's, the reply's next words exactly, up to the turn's edge.
+    for (let gap = 1; gap <= CARRY; gap += 1) {
+      const from = heardEdge + way * (gap + 1);
+      const words: number[] = [];
+      let at = from;
+      let to = replyEdge + way;
+      while (words.length < CARRY && free(at) && inReply(to) && scores.one(at, to) === 1) {
+        words.push(at);
+        at += way;
+        to += way;
+      }
+      if (words.length > 0 && !inTurn(at)) {
+        for (const each of words) echo[each] = true;
+        break;
+      }
+    }
+  }
 }
 
 // ─── the person's words, as they were written ──────────────────────────────────────────────────────────────────────────
@@ -357,6 +658,40 @@ function keptText(text: string, words: readonly Heard[], keep: ReadonlySet<numbe
   return stretches.join(' ').replace(/^[^\p{L}\p{N}]+/u, '');
 }
 
+interface Stretch {
+  /** The person's (carries meaning and is not echo) or the reply's. */
+  readonly person: boolean;
+  readonly low: number;
+  readonly high: number;
+}
+
+/** The turn as alternating stretches: the person's (each holds a word that carries meaning) and the reply's (all the rest). */
+function stretchesOf(sides: Sides, echo: readonly boolean[]): readonly Stretch[] {
+  const n = sides.heard.length;
+  const own = sides.heard.map(() => false);
+  // A run of non-echo words is the person's when one of them carries meaning; joining words alone go with the reply's.
+  for (let low = 0; low < n; ) {
+    if (echo[low] === true) {
+      low += 1;
+      continue;
+    }
+    let high = low;
+    while (high + 1 < n && echo[high + 1] !== true) high += 1;
+    let meaningful = false;
+    for (let at = low; at <= high; at += 1) meaningful ||= !JOINING.has(sides.heard[at]?.word ?? '');
+    for (let at = low; at <= high; at += 1) own[at] = meaningful;
+    low = high + 1;
+  }
+  const stretches: Stretch[] = [];
+  for (let low = 0; low < n; ) {
+    let high = low;
+    while (high + 1 < n && own[high + 1] === own[low]) high += 1;
+    stretches.push({ person: own[low] === true, low, high });
+    low = high + 1;
+  }
+  return stretches;
+}
+
 /**
  * Whether `heard` (a turn's words, as the machine wrote them) is the reply's own `spoken` words coming back, the person's, or both.
  * `kept` is what to act on: the person's words of a `mixed` turn, the whole of a `person` turn, nothing of an `echo`.
@@ -367,40 +702,85 @@ export function splitEcho(heard: string, spoken: readonly string[]): EchoSplit {
   const words = all.filter(each => !FILLERS.has(each.word));
   // One word is a command or an answer; more than the reply could hold is a person; with no reply there is nothing to hear back.
   if (words.length < 2 || words.length > ECHO_WORDS_KEPT || spoken.length === 0) return person;
-  const reply = spoken.length > ECHO_WORDS_KEPT ? spoken.slice(spoken.length - ECHO_WORDS_KEPT) : spoken;
-  const sides: Sides = {
-    heard: words.map(each => each.word),
-    reply,
-    heardKeys: words.map(each => keyOf(each.word)),
-    replyKeys: reply.map(keyOf),
-  };
-  const runs = runsOf(sides);
+  const sides = sidesOf(
+    words,
+    spoken.length > ECHO_WORDS_KEPT ? spoken.slice(spoken.length - ECHO_WORDS_KEPT) : spoken,
+  );
+  const scores = scoresOf(sides);
+  const runs = runsOf(sides, scores);
   if (runs.length === 0) return person;
-  const echo = new Set<number>();
-  for (const run of runs) for (const each of run.matched) echo.add(each);
-  for (const run of runs)
-    for (const each of run.skipped) {
-      const word = sides.heard[each] ?? '';
-      if (echo.has(each - 1) && echo.has(each + 1) && word.length <= SHORT_BETWEEN && !hasStopWord(word))
-        echo.add(each);
+  const echo = echoOf(sides, scores, runs);
+  const stretches = stretchesOf(sides, echo);
+  if (stretches.every(each => !each.person)) return { verdict: 'echo', kept: '' };
+
+  const n = words.length;
+  const breakBetween = (left: number, right: number): boolean =>
+    left >= 0 && right < n && SENTENCE_BREAK.test(heard.slice(words[left]?.end ?? 0, words[right]?.start ?? 0));
+  const textOf = (stretch: Stretch): string =>
+    words
+      .slice(stretch.low, stretch.high + 1)
+      .map(each => each.word)
+      .join(' ');
+  const meaningOf = (stretch: Stretch): number =>
+    words.slice(stretch.low, stretch.high + 1).filter(each => !JOINING.has(each.word)).length;
+  const runAt = (at: number): Run | undefined => runs.find(run => run.heardLow <= at && at <= run.heardHigh);
+
+  // A word or two of the person's that change a value of the reply's words: the whole turn stands, with its context.
+  for (const stretch of stretches) {
+    if (!stretch.person || meaningOf(stretch) > CHANGED_VALUE || stopWord(words[stretch.low]?.word)) continue;
+    if (breakBetween(stretch.low - 1, stretch.low) || breakBetween(stretch.high, stretch.high + 1)) continue;
+    const inside = runs.some(run => run.heardLow < stretch.low && stretch.high < run.heardHigh);
+    // At the turn's edge, against reply words the reply goes on past ("send the invite to Mario" over "…to Maria, then…").
+    const before = stretch.low === 0 ? runAt(stretch.high + 1) : undefined;
+    const after = stretch.high === n - 1 ? runAt(stretch.low - 1) : undefined;
+    const edge =
+      (before !== undefined && before.replyLow > 0) ||
+      (after !== undefined && after.replyHigh < sides.reply.length - 1);
+    if (inside || edge) return person;
+  }
+
+  // The reply's words go only where they are clearly apart from the person's.
+  const first = stretches[0];
+  const last = stretches.at(-1);
+  const personInMiddle = first?.person === false && last?.person === false;
+  const stripped = new Set<number>();
+  stretches.forEach((stretch, at) => {
+    if (stretch.person) return;
+    const left = stretches[at - 1];
+    const right = stretches[at + 1];
+    const long = stretch.high - stretch.low + 1 >= LONG_ECHO;
+    let apart: boolean;
+    if (left !== undefined && right !== undefined)
+      apart = long || (breakBetween(stretch.low - 1, stretch.low) && breakBetween(stretch.high, stretch.high + 1));
+    else {
+      const beside = left ?? right;
+      apart =
+        long ||
+        personInMiddle ||
+        (left !== undefined && breakBetween(stretch.low - 1, stretch.low)) ||
+        (right !== undefined && breakBetween(stretch.high, stretch.high + 1)) ||
+        (beside !== undefined && isStopWordOnly(textOf(beside)));
     }
-  // ONE word of the person's alone between two echo words is a changed value ("production" for "staging"): all of what was said
-  // stands. Two or more together ("No, Mario") are an interruption and are kept on their own.
-  for (const run of runs)
-    for (const each of [...run.changed, ...run.skipped]) {
-      const word = sides.heard[each] ?? '';
-      if (!echo.has(each) && echo.has(each - 1) && echo.has(each + 1) && !hasStopWord(word)) return person;
-    }
-  const rest = sides.heard.filter((_, index) => !echo.has(index));
-  // A number that is not the reply's is a changed value, and a negation changes what the echo means ("don't switch to staging").
-  if (rest.some(word => /\d/u.test(keyOf(word)) || NEGATIONS.has(word))) return person;
-  const restText = rest.join(' ');
-  const mostlyEcho = echo.size >= ECHO_SHARE * words.length;
-  if (mostlyEcho && countRealWords(restText) < 2 && !hasStopWord(restText)) return { verdict: 'echo', kept: '' };
+    if (apart) for (let each = stretch.low; each <= stretch.high; each += 1) stripped.add(each);
+  });
+  if (stripped.size === 0) return person;
+
+  // Keep the person's words, and a hesitation only where it sits between two of them.
   const keep = new Set<number>();
-  const index = new Map(all.map((each, at) => [each, at] as const));
-  words.forEach((each, at) => {
-    if (!echo.has(at)) keep.add(index.get(each) ?? -1);
+  let previous = false;
+  const position = new Map(words.map((each, at) => [each, at] as const));
+  const keptWord = all.map(each => {
+    const at = position.get(each);
+    return at === undefined ? undefined : !stripped.has(at);
+  });
+  keptWord.forEach((kept, at) => {
+    if (kept === undefined) {
+      const next = keptWord.slice(at + 1).find(each => each !== undefined);
+      if (previous && next === true) keep.add(at);
+      return;
+    }
+    previous = kept;
+    if (kept) keep.add(at);
   });
   return { verdict: 'mixed', kept: keptText(heard, all, keep) };
 }

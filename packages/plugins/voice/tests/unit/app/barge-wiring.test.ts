@@ -246,6 +246,22 @@ describe('the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
+  test('echo with one word of the person’s in it decides on that word alone: one real word does not stop the reply', () => {
+    // The whole heard text holds eight real words and would stop it; the person's own is one ("Mario"), which does not.
+    const r = playing({ working: true });
+    r.wiring.words({ turn: 3, text: 'from Cedar Hall which hosts the chess club. Mario' });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('the same words revised again (the page reuses the last comparison) decide the same', () => {
+    const r = playing();
+    const text = 'from Cedar Hall which hosts the chess club. Wait, no. every Thursday evening';
+    r.wiring.words({ turn: 3, text });
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
   test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
     const r = rig();
     r.wiring.spoken('Hold on while I check the build.');
@@ -262,7 +278,7 @@ describe('the reply heard back decides nothing', () => {
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
-    r.wiring.words({ turn: 3, text: 'Please switch to production then run the tests' });
+    r.wiring.words({ turn: 3, text: 'Please switch to production' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
@@ -281,6 +297,16 @@ describe('the reply heard back decides nothing', () => {
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 5, text: 'Close the window' });
     expect(r.effects).toEqual(['pause', 'stop', 'pause', 'stop']);
+  });
+
+  test('a near-miss of a name is a correction: it stops the reply, it does not just pause it', () => {
+    const r = rig();
+    r.wiring.spoken('Send the invite to Maria, then check your calendar.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 3, text: 'Send the invite to Mario' });
+    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
   test('switching to another reading starts a new reply with no inactive microphone unit between: the old words are not echo', () => {

@@ -1848,7 +1848,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   test.each([
     [
       'a correction with a changed value',
-      'Please switch to production then run all of the tests',
+      'Please switch to production',
       'Please switch to staging, then run all of the tests.',
     ],
     ['a standalone command the reply also said', 'Continue', "I'll continue with the tests once this one is done."],
@@ -1902,6 +1902,10 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await talkThenPause(r);
     expect(logged.filter(entry => entry.message === 'voice.stream.echo_trimmed')).toHaveLength(1);
     expect(JSON.stringify(logged)).not.toContain('Mario');
+    // What the phone shows as the turn's final words is what was sent, not the whole heard transcript.
+    const shown = r.snapshots().filter(snapshot => snapshot.words?.final === true);
+    expect(shown.at(-1)?.words?.text).toBe('No, Mario, use the staging database.');
+    expect(r.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) No, Mario, use the staging database.']);
   });
 
   test('a misheard turn that is mostly echo is dropped as an echo', async () => {
@@ -1913,10 +1917,108 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   });
 
   test('a near-miss of a name over the reply is a correction and is sent', async () => {
-    const said = 'Mario';
+    const said = 'Send the invite to Mario';
     const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
+  });
+
+  // Review 3397 round 1, both verdicts: every phrase pair through the machine's send path, as the exact message sent (or
+  // dropped as an echo). Every line is invented.
+  const OTTER =
+    'Sea otters are one of the smallest marine mammals. They are the only mammals without a layer of blubber, so they depend on dense fur to keep warm. They live all along the Pacific coast of North America, and they eat sea urchins.';
+  const MAMMALS =
+    'Sea otters are one of the smallest marine mammals. They are the only mammals without a layer of blubber.';
+  /** A turn that begins while the first sentence of {@link MAMMALS} is still playing. */
+  const EARLY = 2_500;
+  /**
+   * When the turn begins (as `heardBack`'s wait): in the reply's last moments, once every piece of it has gone down as sound, as
+   * a turn is compared with the piece playing when it began, the reply's later pieces, and those that ended within the tail.
+   */
+  const onsetIn = (line: string): number => (line === MAMMALS ? EARLY : Math.max(0, line.length * 100 - 2_500));
+  const LIGHTS = 'The lights are blue across the northern ridge.';
+  const STAGING = 'Please switch to staging, then run all of the tests.';
+  const MIGRATION = 'The schema is ready. Do you want me to continue with the migration?';
+  const TIMEOUT = 'I set it so the timeout is thirty seconds.';
+  const ORIGIN = 'Then I will push the branch to origin.';
+  test.each([
+    // 1, B3: a word of the person's after the reply is sent; one that needs the reply's words around it is sent with them.
+    [LIGHTS, 'The lights are blue across the northern ridge. Yes', 'Yes'],
+    [LIGHTS, 'The lights are blue across the northern ridge. Continue', 'Continue'],
+    [LIGHTS, 'The lights are blue across the northern ridge. Mario', 'Mario'],
+    [STAGING, 'Please switch to production', 'Please switch to production'],
+    [MIGRATION, 'Yes, continue with the migration', 'Yes, continue with the migration'],
+    [MIGRATION, 'okay, continue with the migration', 'okay, continue with the migration'],
+    ['Should I deploy to staging?', 'sure, deploy to staging', 'sure, deploy to staging'],
+    [
+      'Should I push it to the staging branch?',
+      'yes push it to the staging branch',
+      'yes push it to the staging branch',
+    ],
+    [TIMEOUT, 'the timeout is forty seconds', 'the timeout is forty seconds'],
+    [TIMEOUT, 'set the timeout to forty seconds', 'set the timeout to forty seconds'],
+    ['Next I will deploy to staging.', 'deploy to staging please', 'deploy to staging please'],
+    [ORIGIN, 'push the branch to origin later', 'push the branch to origin later'],
+    [
+      'Then I will run the tests and push the branch to main.',
+      'run the tests now and then push the branch to main',
+      'run the tests now and then push the branch to main',
+    ],
+    [ORIGIN, 'no, push the branch to upstream', 'no, push the branch to upstream'],
+    // 2, B1, B2: a number, a negation or a name is never taken by sound, joined, or eaten between echo words.
+    [
+      'Please open port 80 before running the test.',
+      'Please open port 800 before running the test',
+      'Please open port 800 before running the test',
+    ],
+    [LIGHTS, 'The lights are blue 40 across the northern ridge', 'The lights are blue 40 across the northern ridge'],
+    [
+      'The lights are blue across the northern ridge and the ocean is very cold.',
+      'The lights are blue across the northern ridge. Not thirty, forty. The ocean is very cold',
+      'Not thirty, forty',
+    ],
+    ['Send the invite to Maria.', 'Send the invite to Mario', 'Send the invite to Mario'],
+    [OTTER, 'they live all along the pacific. Mario, not Maria. coast of north america', 'Mario, not Maria'],
+    [MAMMALS, 'the smallest marine mammals. yes. they are the only mammals', 'yes'],
+    // 3, B4: the person's words between echo are sent as said; a sentence that quotes the reply is sent whole.
+    [
+      'They live all along the Pacific coast of North America and they eat sea urchins.',
+      'They live all along the Pacific. No, Mario, not Maria. North America and they eat sea urchins.',
+      'No, Mario, not Maria',
+    ],
+    [OTTER, 'they live all along the pacific. No, Mario, not Maria. coast of North America', 'No, Mario, not Maria'],
+    [
+      'You can say open the staging database when ready.',
+      'I would rather open the staging database tomorrow',
+      'I would rather open the staging database tomorrow',
+    ],
+    // 4: pure echo is dropped.
+    ['The water is very cold today.', 'The water is very very cold today', undefined],
+    ['They depend on dense fur to keep warm.', 'dense for', undefined],
+    ['Their fur grows thick and warm.', 'fur thick', undefined],
+    [
+      'We traveled north before breakfast.',
+      'We traveled north before breakfast. We traveled north before breakfast.',
+      undefined,
+    ],
+  ])('over %p, %p sends %p (3397 r1)', async (line, said, message) => {
+    const r = await heardBack(said, { line, waitMs: onsetIn(line) });
+    if (message === undefined) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${message}`]);
+  });
+
+  // A stop word that is all the person said, left once the echo goes, is the cut itself over the reply: dropped as when said
+  // alone (the page has already stopped the reply on it).
+  test.each([
+    ['are one of the smallest marine mammals. Stop.', MAMMALS],
+    ['the smallest marine mammals stop they are', MAMMALS],
+    ['they live all along the pacific. Wait. coast', OTTER],
+  ])('%p over the reply is the cut itself', async (said, line) => {
+    const r = await heardBack(said, { line, waitMs: onsetIn(line) });
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
 
   test.each([
