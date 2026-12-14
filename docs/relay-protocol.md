@@ -283,7 +283,7 @@ minutes without a `held`, and a current rendezvous sends `held` unasked on every
 asks at all. It changes no frame. It exists so an operator can **require** it: a Worker whose
 `REQUIRE_DAEMON_CAPS` names it refuses a daemon route that did not announce it, with `4434`, **before**
 anything is reserved or woken — no control request, no Durable Object — so a refused daemon that redials
-costs one stateless Worker request and keeps nothing awake. The setting is **off by default**, takes
+costs one stateless Worker request and keeps nothing awake. The setting is **off by default** (the hosted deployment turns it on with `hibernate-v1` since 2026-12-12), takes
 spaces or commas, and counts only names this version knows (an unknown name would otherwise refuse every
 daemon). Clients never announce features and are never refused for it. A daemon refused `4434` does not
 retry on the ordinary schedule — redialling cannot change what its build announces — but asks again once

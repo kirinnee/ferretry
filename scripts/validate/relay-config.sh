@@ -44,9 +44,10 @@ assert_hosted '.vars.RELAY_MODE == "hosted"' 'vars.RELAY_MODE must be "hosted"'
 # An allowlist here is a contradiction the code cannot report: hosted mode never consults it, so a
 # fingerprint list would read as access control while enforcing nothing.
 assert_hosted '.vars | has("RELAY_DAEMON_IDS") | not' 'a hosted deployment must not carry RELAY_DAEMON_IDS'
-# The capability gate (docs/relay-protocol.md §13) ships OFF. Turning it on is a deliberate, reviewed edit to
-# this one value, never a side effect of some other change to the file.
-assert_hosted '.vars.REQUIRE_DAEMON_CAPS == ""' 'vars.REQUIRE_DAEMON_CAPS must be "" (the capability gate ships off)'
+# The capability gate (docs/relay-protocol.md §13) is ON: every machine the owner runs announces hibernate-v1
+# (owner decision 2026-12-11: "refuse it"). Changing it is a deliberate, reviewed edit to this one value and the
+# matching wrangler var, never a side effect of some other change to the file.
+assert_hosted '.vars.REQUIRE_DAEMON_CAPS == "hibernate-v1"' 'vars.REQUIRE_DAEMON_CAPS must be "hibernate-v1" (the capability gate is on)'
 assert_hosted '.main == "src/adapters/worker.ts"' 'main must stay the Worker entry that exports both Durable Objects'
 # The deploy job derives this deployment's public origin from the Worker name plus the account's
 # workers.dev subdomain. A rename would leave the workflow probing a hostname that does not exist,
