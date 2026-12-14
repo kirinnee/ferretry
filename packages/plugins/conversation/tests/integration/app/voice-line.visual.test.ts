@@ -78,12 +78,13 @@ afterAll(async () => {
 
 const VIEWPORTS = [
   { name: '390', viewport: { width: 390, height: 1_100 }, deviceScaleFactor: 2, phone: true },
-  { name: '1440', viewport: { width: 1_440, height: 900 }, deviceScaleFactor: 1, phone: false },
+  { name: '1280', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1, phone: false },
 ] as const;
 
 const open = async (
   viewport: (typeof VIEWPORTS)[number],
   scheme: 'light' | 'dark',
+  scene = '',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: viewport.viewport,
@@ -97,8 +98,9 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  await tab.goto(`${origin}/?theme=studio-${scheme}`);
+  await tab.goto(`${origin}/?theme=studio-${scheme}${scene === '' ? '' : `&scene=${scene}`}`);
   await tab.waitForSelector('[data-fy-voice-line]');
+  if (scene !== '') return { tab, close: async () => await context.close() };
   // The first answer's prose is read in a worker: wait until its terminal is drawn.
   await tab.waitForSelector('.dh-doc .term');
   await tab.waitForFunction(
@@ -178,4 +180,27 @@ describe('a spoken line in a chat reply', () => {
           await close();
         }
       });
+});
+
+describe('a whole answer inside one tag (and a tag left open)', () => {
+  for (const viewport of VIEWPORTS)
+    it(`is one speaker line, with no raw tag (${viewport.name})`, async () => {
+      const { tab, close } = await open(viewport, 'light', 'whole');
+      try {
+        const m = await tab.evaluate(() => ({
+          lines: [...document.querySelectorAll('[data-fy-voice-line] .fy-voice-line__words')].map(w => w.textContent),
+          text: document.querySelector('.fy-chat-log__messages')?.textContent ?? '',
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        }));
+        expect(m.lines).toEqual([
+          'Small folder with three files, all short text. The README is a one-line note titled Garden, saying the tomatoes need water on Tuesdays. The notes folder holds a shopping list: eggs. milk. And pets.csv is a tiny two-column table counting three ferrets. Nothing hidden or unusual.',
+          'The folder is fine and nothing needs fixing.',
+        ]);
+        expect(m.text).not.toMatch(/<\/?voice>/u);
+        expect(m.overflow).toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `whole-${viewport.name}.png`) });
+      } finally {
+        await close();
+      }
+    });
 });

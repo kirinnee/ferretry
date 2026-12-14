@@ -302,11 +302,13 @@ spoken line is.
   holding the same sentence are both marked.
 - **Said:** when a reply holds at least one **closed** line, Read aloud and Auto-read say **only those lines** (same sentence splitting,
   same one-minute cap) and none of the written work around them. A reply with no closed line is read exactly as before.
-- **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); an
-  opening tag whose closing tag is not in the same paragraph; a stray closing tag; an empty line (the tags are dropped). Nested opening
-  tags fold into one line that ends at the first closing tag.
-- **Still arriving:** an unclosed tag at the very end of a message that is streaming is drawn as an open line (with "…") and never
-  said; in a finished message it stays visible as the text it was.
+- **One block, many paragraphs:** a spoken block may run over several paragraphs and hold markdown (lists, bold, links, inline code). The
+  chat shows it as ONE speaker line of plain words (markup gone, code blocks left out, a paragraph or list item with no stop gets one).
+- **What is not a line:** a tag inside a code fence, an indented block or an inline `code span` (a reply that _teaches_ the tag); a stray
+  closing tag; an empty block (the tags are dropped). Nested opening tags fold into one line that ends at the first closing tag.
+- **Unclosed:** an opening tag that starts a line, with no closing tag, runs to the end of the message. While the message is arriving it is
+  drawn as an open line (with "…") and never said; in a finished message it is the spoken answer (drawn and read aloud). A raw `<voice>`
+  tag is never drawn. An opening tag in the middle of a sentence with no closing tag is just text.
 
 ## Auto-read replies: a finished turn, read aloud
 

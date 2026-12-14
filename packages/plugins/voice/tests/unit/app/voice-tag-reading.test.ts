@@ -25,9 +25,19 @@ describe('a reply with spoken lines', () => {
     expect(said(reply)).toEqual(['Let me check.', 'The build is red.', 'I fixed it.']);
   });
 
-  test('says a line only once it is closed; with none closed the reply is read as written', () => {
-    expect(said('Written words.\n\n<voice>Let me chec')).toEqual(['Written words.', 'Let me chec.']);
-    expect(said('<voice>Done.</voice>\n\n<voice>Let me chec')).toEqual(['Done.']);
+  test('a finished reply that left its tag open says the block as the answer, and only that', () => {
+    expect(said('Written words.\n\n<voice>Let me chec')).toEqual(['Let me chec.']);
+    expect(said('<voice>Done.</voice>\n\n<voice>Let me chec')).toEqual(['Done.', 'Let me chec.']);
+  });
+
+  test('a whole multi-paragraph answer in one block is said as the answer, not as "Reading the reply"', () => {
+    const answer =
+      '<voice>Small folder with three files.\n\nThe README is a note about **tomatoes**.\n\n- eggs\n- milk\n\nNothing hidden.</voice>';
+    expect(said(answer)).toEqual([
+      'Small folder with three files.',
+      'The README is a note about tomatoes. eggs. milk.',
+      'Nothing hidden.',
+    ]);
   });
 
   test('a tag shown inside code does not make the reply a spoken one', () => {

@@ -51,7 +51,7 @@ describe('a spoken line in a reply', () => {
 
   it('keeps words as text, never as markup', async () => {
     const { container, unmount } = await draw('<voice>I <b>said</b> **this**</voice>');
-    expect(lines(container)[0]?.words).toBe('I <b>said</b> **this**');
+    expect(lines(container)[0]?.words).toBe('I <b>said</b> this');
     expect(container.querySelector('[data-fy-voice-line] b')).toBeNull();
     await unmount();
   });
@@ -65,10 +65,32 @@ describe('a spoken line in a reply', () => {
     await unmount();
   });
 
-  it('shows an unclosed tag in a finished message as the text it is', async () => {
+  it('draws an unclosed tag in a finished message as the spoken line it was, with no raw tag', async () => {
     const { container, unmount } = await draw('Hello.\n\n<voice>never closed');
-    expect(lines(container)).toEqual([]);
-    expect(container.textContent).toContain('<voice>never closed');
+    expect(lines(container)).toEqual([{ words: 'never closed', state: 'closed' }]);
+    expect(container.textContent).not.toContain('<voice>');
+    await unmount();
+  });
+
+  it('draws a five-paragraph answer with markdown as ONE spoken line and never a raw tag', async () => {
+    const answer =
+      '<voice>Small folder with three files.\n\nThe **README** is a one-line note.\n\n- eggs\n- milk\n\nSee `pets.csv` for the ferrets.\n\nNothing hidden.</voice>';
+    const { container, unmount } = await draw(answer);
+    expect(lines(container)).toEqual([
+      {
+        words:
+          'Small folder with three files. The README is a one-line note. eggs. milk. See pets.csv for the ferrets. Nothing hidden.',
+        state: 'closed',
+      },
+    ]);
+    expect(container.textContent).not.toMatch(/<\/?voice>/u);
+    await unmount();
+  });
+
+  it('never shows a raw tag when the closing tag is still being typed', async () => {
+    const { container, unmount } = await draw('<voice>First part.\n\nSecond part</voi', true);
+    expect(lines(container)).toEqual([{ words: 'First part. Second part', state: 'open' }]);
+    expect(container.textContent).not.toMatch(/<\/?voi/u);
     await unmount();
   });
 

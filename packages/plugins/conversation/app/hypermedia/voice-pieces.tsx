@@ -18,8 +18,8 @@ interface PieceProps {
  * THE SPOKEN LINES ARE DRAWN AT THE BOTTOM of the message, after all its prose, in the order they were said: the written answer
  * comes first and what was spoken sits below it (owner decision 2026-12-12). The prose keeps its own order.
  *
- * A line with no closing tag is a speaker line only while it arrives (drawn as it grows, never spoken); a finished message shows
- * the text it was, tag and all, so nothing the agent wrote is hidden.
+ * A block with no closing tag is an open speaker line while the message arrives (drawn as it grows, never spoken); a finished message
+ * draws it as the spoken line it was meant to be. A raw `<voice>` tag is never drawn.
  */
 export function VoicePieces({
   text,
@@ -27,19 +27,23 @@ export function VoicePieces({
   arriving = false,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
-  const pieces = useMemo(() => (text.includes('<voice>') ? splitVoice(text) : null), [text]);
+  const pieces = useMemo(
+    () => (text.includes('<voice>') ? splitVoice(text, { final: !arriving }) : null),
+    [text, arriving],
+  );
   const mark = useReadingMark();
   const own = className === undefined ? {} : { className };
-  if (pieces === null || !pieces.some(piece => piece.kind === 'voice' && (arriving || !piece.open))) {
+  if (pieces === null || !pieces.some(piece => piece.kind === 'voice')) {
     return <Document arriving={arriving} text={text} {...own} />;
   }
-  const lines = pieces.flatMap(piece => (piece.kind === 'voice' && (arriving || !piece.open) ? [piece] : []));
+  const lines = pieces.flatMap(piece => (piece.kind === 'voice' ? [piece] : []));
   return (
     <>
       {pieces.map((piece, index) => {
-        if (piece.kind === 'voice' && (arriving || !piece.open)) return null;
-        const words = piece.kind === 'voice' ? text.slice(piece.start, piece.end) : piece.text;
-        return <Document arriving={arriving && index === pieces.length - 1} key={piece.start} text={words} {...own} />;
+        if (piece.kind === 'voice') return null;
+        return (
+          <Document arriving={arriving && index === pieces.length - 1} key={piece.start} text={piece.text} {...own} />
+        );
       })}
       {lines.map(line => (
         <VoiceLine key={line.start} mark={mark} open={line.open} text={line.text} />

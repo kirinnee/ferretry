@@ -65,13 +65,12 @@ describe('code is text, never a spoken line', () => {
 });
 
 describe('what ends or breaks a line', () => {
-  test('a blank line before the closing tag leaves the opener unclosed (text)', () => {
-    expect(spokenLines('<voice>one\n\ntwo</voice>')).toEqual([]);
-    expect(shape('<voice>one\n\ntwo</voice>')[0]).toContain('<voice>one');
+  test('a blank line inside the tags does not end the block: paragraphs are one spoken answer', () => {
+    expect(shape('<voice>one\n\ntwo</voice>')).toEqual(['voice:one. two']);
   });
 
-  test('a fence before the closing tag leaves the opener unclosed', () => {
-    expect(spokenLines(`<voice>one\n${FENCE}\nx\n${FENCE}\n</voice>`)).toEqual([]);
+  test('a code block inside the tags is not said', () => {
+    expect(shape(`<voice>one\n${FENCE}\nx = 1\n${FENCE}\ntwo</voice>`)).toEqual(['voice:one. two']);
   });
 
   test('nested openers are one line: the first closer ends it, inner openers go', () => {
@@ -82,9 +81,25 @@ describe('what ends or breaks a line', () => {
     expect(shape('hello </voice> there')).toEqual(['text:hello </voice> there']);
   });
 
-  test('an unclosed opener mid-message is text', () => {
+  test('an unclosed opener that starts a line runs to the end of the message (open, never said)', () => {
+    expect(shape('<voice>one\n\nmore words')).toEqual(['open:one. more words']);
     expect(spokenLines('<voice>one\n\nmore words')).toEqual([]);
-    expect(splitVoice('<voice>one\n\nmore words').every(piece => piece.kind === 'text')).toBe(true);
+  });
+
+  test('an unclosed opener in a FINAL message is the spoken answer', () => {
+    expect(spokenLines('Hi.\n\n<voice>one\n\nmore words', { final: true }).map(line => line.text)).toEqual([
+      'one. more words',
+    ]);
+  });
+
+  test('an unclosed opener mid-sentence is text, even when final', () => {
+    expect(splitVoice('Wrap it in <voice> tags.\n\nThen go.', { final: true }).every(p => p.kind === 'text')).toBe(
+      true,
+    );
+  });
+
+  test('a closing tag still being typed is not shown', () => {
+    expect(shape('<voice>one two</voi')).toEqual(['open:one two']);
   });
 
   test('an unclosed opener at the very end is an OPEN line, never a spoken one', () => {
@@ -125,5 +140,51 @@ describe('total and linear', () => {
 
   test('a long run of closed lines is that many lines', () => {
     expect(spokenLines('<voice>x</voice>'.repeat(200))).toHaveLength(200);
+  });
+});
+
+describe('a whole answer in one block (what MiniMax wrote through Claude Code)', () => {
+  const answer = [
+    '<voice>Small folder with three files, all short text.',
+    '',
+    'The README is a one-line note titled Garden, saying the tomatoes need water on Tuesdays.',
+    '',
+    'The notes folder holds a shopping list with eggs, milk, and bread.',
+    '',
+    'And pets.csv is a tiny two-column table counting three ferrets.',
+    '',
+    'Nothing hidden or unusual — it looks like a scratch folder for a household checklist and a pet count.</voice>',
+  ].join('\n');
+
+  test('is ONE closed spoken line holding every paragraph, and no text is left over', () => {
+    const pieces = splitVoice(answer);
+    expect(pieces).toHaveLength(1);
+    expect(pieces[0]).toMatchObject({ kind: 'voice', open: false });
+    expect(spokenLines(answer)[0]?.text).toContain('Small folder with three files, all short text. The README');
+    expect(spokenLines(answer)[0]?.text).toContain('a pet count.');
+  });
+
+  test('markdown inside is plain words: list items, bold, links, inline code', () => {
+    const [line] = spokenLines(
+      '<voice>Plan:\n\n1. **Fix** the `parser`\n2. See [the docs](https://x.test/a)\n\n- done\n</voice>',
+    );
+    expect(line?.text).toBe('Plan: Fix the parser. See the docs. done');
+  });
+
+  test('white space around the tags and CRLF newlines do not matter', () => {
+    expect(shape('\n\n  <voice>\r\n one\r\n\r\n two \r\n</voice>  \n')).toEqual(['voice:one. two']);
+  });
+
+  test('no tags: unchanged', () => {
+    expect(shape('Just text.\n\nMore.')).toEqual(['text:Just text.\n\nMore.']);
+  });
+
+  test('the text pieces never carry a raw tag', () => {
+    for (const source of [answer, `${answer}\n\nafter`, answer.replace('</voice>', ''), 'x\n\n<voice>a\n\nb']) {
+      for (const final of [false, true]) {
+        const texts = splitVoice(source, { final }).flatMap(piece => (piece.kind === 'text' ? [piece.text] : []));
+        expect(texts.join('')).not.toMatch(/<\/?voice>/u);
+      }
+    }
   });
 });

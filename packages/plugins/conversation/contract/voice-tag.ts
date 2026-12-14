@@ -6,17 +6,18 @@
  *
  * THE GRAMMAR
  *
- *   `<voice>words</voice>`      a spoken line: exactly those two tags, lower case, no attributes. The words are read as
- *                               plain text, white space folded to single spaces.
+ *   `<voice>words</voice>`      a spoken block: exactly those two tags, lower case, no attributes. It may run over several
+ *                               lines and paragraphs and hold markdown (lists, bold, links, inline code); the words are read as
+ *                               plain text: the markup goes, code blocks are not said, white space is folded to single spaces,
+ *                               and a paragraph or list item that ends without a stop gets one.
  *   nothing between the tags    no line: the tags go, nothing is drawn or said.
  *   a tag inside code           text, never a line: a fenced block (``` or ~~~), an indented block, or an inline `code span`
  *                               is the reader's own example of the tag, so a reply that TEACHES the tag is not a spoken one.
- *   a blank line or a fence     ends a line: `<voice>` may not run across a paragraph or a code block. If the closing
- *                               tag is not in the same paragraph, the opening tag is unclosed.
  *   nested `<voice>`            one line: the first closing tag ends it and the inner opening tags are dropped.
  *   `</voice>` with no opening  text.
- *   unclosed `<voice>`          text, EXCEPT at the very end of the message (`open`): that is a line still arriving, which
- *                               the page may draw as it grows and the voice never says.
+ *   unclosed `<voice>`          a block that starts a line runs to the end of the message: while the message is still arriving it
+ *                               is `open` (drawn as it grows, never said); in a `final` message it is the spoken answer, said.
+ *                               An unclosed tag in the middle of a sentence is text (a reply that mentions the tag).
  *
  * PURE AND TOTAL. Any string — empty, huge, half-typed, lone surrogates — returns pieces and never throws. Every scan is a
  * single left-to-right pass (the code spans are paired with a lookup table, not a rescan), so a message of a hundred
@@ -169,27 +170,74 @@ const codeSpansIn = (source: string, { start, end }: Range): Range[] => {
   return spans;
 };
 
-/** Where code is: the ranges (sorted, not overlapping) no tag in them counts. */
-const protectedRanges = (source: string): Range[] => {
+/** Where code is: the ranges (sorted, not overlapping) no tag in them counts, and the whole code blocks among them. */
+const protectedRanges = (source: string): { readonly code: Range[]; readonly blocks: Range[] } => {
   const { blocks, paragraphs } = structureOf(source);
   const spans = paragraphs.flatMap(paragraph => codeSpansIn(source, paragraph));
-  return [...blocks, ...spans].sort((left, right) => left.start - right.start);
+  return { code: [...blocks, ...spans].sort((left, right) => left.start - right.start), blocks };
 };
 
 const fold = (words: string): string => words.replace(/\s+/gu, ' ').trim();
 
+const LEADING_MARK = /^(?:#{1,6}[ \t]+|>[ \t]?)+/u;
+const LIST_MARK = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/u;
+const LINK = /\[([^\]]{0,200})\]\([^)\s]{0,500}\)/gu;
+const MARKUP = /\*+|__|~~|`+/gu;
+const ENDS_A_SENTENCE = /[.!?…:;,]$/u;
+const PARTIAL_CLOSER = /<\/(?:v(?:o(?:i(?:c(?:e)?)?)?)?)?$/u;
+
+/**
+ * The words of a spoken block, as plain text. The block may hold paragraphs, lists, bold, links and inline code (the agent
+ * wrote the answer as it would write it); none of that markup is said or shown. Code blocks are dropped, a paragraph or list
+ * item that ends without a stop gets one (so the voice pauses), and the white space is folded. `open` strips a closing tag
+ * still being typed.
+ */
+const wordsOf = (content: string, open: boolean): string => {
+  const chunks: string[] = [];
+  let current = '';
+  const flush = (): void => {
+    if (current !== '') chunks.push(current);
+    current = '';
+  };
+  for (const raw of (open ? content.replace(PARTIAL_CLOSER, '') : content)
+    .split(VOICE_OPEN_TAG)
+    .join(' ')
+    .split('\n')) {
+    let line = raw.trim().replace(LEADING_MARK, '');
+    if (line === '') {
+      flush();
+      continue;
+    }
+    if (LIST_MARK.test(line)) {
+      flush();
+      line = line.replace(LIST_MARK, '');
+    }
+    line = fold(line.replace(LINK, '$1').replace(MARKUP, ''));
+    if (line !== '') current = current === '' ? line : `${current} ${line}`;
+  }
+  flush();
+  return chunks
+    .map((chunk, index) => (index < chunks.length - 1 && !ENDS_A_SENTENCE.test(chunk) ? `${chunk}.` : chunk))
+    .join(' ');
+};
+
 const textPiece = (source: string, start: number, end: number): VoiceTextPiece[] =>
   end > start ? [{ kind: 'text', text: source.slice(start, end), start, end }] : [];
+
+/** `final`: the message is finished, so a block left open at its end is the spoken answer, not a line still arriving. */
+export interface SplitOptions {
+  readonly final?: boolean;
+}
 
 /**
  * The message cut into text and spoken lines, in order and covering the whole of it except the tags themselves and the
  * words of an empty line. Always a value, never a throw.
  */
-export function splitVoice(source: string): readonly VoicePiece[] {
+export function splitVoice(source: string, options: SplitOptions = {}): readonly VoicePiece[] {
   try {
     const message = typeof source === 'string' ? source : '';
     if (!message.includes(VOICE_OPEN_TAG)) return textPiece(message, 0, message.length);
-    const code = protectedRanges(message);
+    const { code, blocks } = protectedRanges(message);
     // A cursor over the sorted ranges: `inCode(at)` moves forward only, so the whole walk is one pass.
     let cursor = 0;
     const codeAt = (at: number): Range | undefined => {
@@ -197,10 +245,29 @@ export function splitVoice(source: string): readonly VoicePiece[] {
       const range = code[cursor];
       return range !== undefined && range.start <= at ? range : undefined;
     };
-    const opaque = (start: number, end: number): boolean => code.some(range => range.start < end && range.end > start);
+    // The words of [from, to): code blocks inside it are cut out (a spoken block never says code). Blocks are walked forward only.
+    let block = 0;
+    const wordsBetween = (from: number, to: number, open: boolean): string => {
+      while (block < blocks.length && (blocks[block]?.end ?? 0) <= from) block += 1;
+      let kept = '';
+      let position = from;
+      for (let index = block; index < blocks.length && (blocks[index]?.start ?? to) < to; index += 1) {
+        const range = blocks[index];
+        if (range === undefined) break;
+        kept += `${message.slice(position, Math.max(position, range.start))}\n\n`;
+        position = Math.max(position, range.end);
+      }
+      return wordsOf(kept + message.slice(Math.min(position, to), to), open);
+    };
+    // Where the message last has a blank line, and where its code last ends: whether the tail of a message is one paragraph of
+    // prose is then a comparison, so a message of a hundred thousand open tags does not rescan its tail for each.
+    let lastBreak = -1;
+    for (const match of message.matchAll(/\n[ \t]*\n/gu)) lastBreak = match.index;
+    const lastCodeEnd = code.at(-1)?.end ?? 0;
     const pieces: VoicePiece[] = [];
     let copied = 0;
     let at = 0;
+    let noCloserFrom = Number.POSITIVE_INFINITY;
     while (at < message.length) {
       const open = message.indexOf(VOICE_OPEN_TAG, at);
       if (open === -1) break;
@@ -210,34 +277,34 @@ export function splitVoice(source: string): readonly VoicePiece[] {
         continue;
       }
       const contentStart = open + VOICE_OPEN_TAG.length;
-      // The closing tag: the first one outside code, in the same paragraph (no blank line and no code between).
-      let close = message.indexOf(VOICE_CLOSE_TAG, contentStart);
+      // The closing tag: the first one outside code. The block may hold paragraphs, lists and code (the answer, as the agent wrote it).
+      let close = contentStart >= noCloserFrom ? -1 : message.indexOf(VOICE_CLOSE_TAG, contentStart);
       for (let inside = close === -1 ? undefined : codeAt(close); inside !== undefined; inside = codeAt(close)) {
         close = message.indexOf(VOICE_CLOSE_TAG, inside.end);
         if (close === -1) break;
       }
-      const sameParagraph = (end: number): boolean =>
-        !/\n[ \t]*\n/u.test(message.slice(contentStart, end)) && !opaque(contentStart, end);
-      const closed = close !== -1 && sameParagraph(close);
-      if (!closed) {
-        // Unclosed. At the very tail of the message (nothing after it but its own words) it is a line still arriving.
-        const tail = message.slice(contentStart);
-        const arriving = !/\n[ \t]*\n/u.test(tail) && !opaque(contentStart, message.length);
-        if (arriving && close === -1) {
-          pieces.push(...textPiece(message, copied, open));
-          const words = fold(tail.split(VOICE_OPEN_TAG).join(' '));
-          if (words !== '') {
-            pieces.push({ kind: 'voice', text: words, start: open, end: message.length, contentStart, open: true });
-          }
-          copied = message.length;
-          at = message.length;
-          break;
+      if (close === -1) {
+        noCloserFrom = Math.min(noCloserFrom, contentStart);
+        // Unclosed. An opener that starts a line (or ends the one paragraph that is arriving) is the spoken block, to the end of
+        // the message: still arriving (drawn, never spoken) unless the message is `final`. Any other is text (a reply that
+        // mentions the tag in a sentence).
+        const lineStart = /(?:^|\n)[ \t]*$/u.test(message.slice(Math.max(0, open - 64), open));
+        const arriving = lastBreak < contentStart && lastCodeEnd <= contentStart;
+        if (!lineStart && !arriving) {
+          at = contentStart;
+          continue;
         }
-        at = contentStart;
-        continue;
+        pieces.push(...textPiece(message, copied, open));
+        const words = wordsBetween(contentStart, message.length, true);
+        if (words !== '') {
+          const done = options.final === true;
+          pieces.push({ kind: 'voice', text: words, start: open, end: message.length, contentStart, open: !done });
+        }
+        copied = message.length;
+        break;
       }
       pieces.push(...textPiece(message, copied, open));
-      const words = fold(message.slice(contentStart, close).split(VOICE_OPEN_TAG).join(' '));
+      const words = wordsBetween(contentStart, close, false);
       const end = close + VOICE_CLOSE_TAG.length;
       if (words !== '') pieces.push({ kind: 'voice', text: words, start: open, end, contentStart, open: false });
       copied = end;
@@ -252,5 +319,5 @@ export function splitVoice(source: string): readonly VoicePiece[] {
 }
 
 /** The words the voice says: the closed lines of the message, in order. Empty when it has none (nothing is a spoken reply). */
-export const spokenLines = (source: string): readonly VoiceLinePiece[] =>
-  splitVoice(source).filter((piece): piece is VoiceLinePiece => piece.kind === 'voice' && !piece.open);
+export const spokenLines = (source: string, options: SplitOptions = {}): readonly VoiceLinePiece[] =>
+  splitVoice(source, options).filter((piece): piece is VoiceLinePiece => piece.kind === 'voice' && !piece.open);
