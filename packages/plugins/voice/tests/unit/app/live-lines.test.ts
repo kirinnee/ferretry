@@ -39,6 +39,12 @@ interface Fake {
   readonly plainHushes: () => number;
   readonly lines: ReturnType<typeof createLiveLines>;
   readonly active: boolean[];
+  /** What `onWaiting` was told, in order. */
+  readonly waits: boolean[];
+  /** Opens or closes the stream (a reopen after a lost link). */
+  setStream(open: boolean): void;
+  /** Runs the catching-up timer of the newest line, if it is still running. */
+  timeUp(): void;
   /** Milliseconds of sound the player still holds. */
   remaining: number;
   tick(): void;
@@ -54,11 +60,13 @@ function fake(options: { reply?: 'ready' | 'absent' | 'loading' | undefined; str
   let nextId = 0;
   let ticker: (() => void) | undefined;
   const active: boolean[] = [];
-  const state = { remaining: 0 };
+  const waits: boolean[] = [];
+  let late: (() => void) | undefined;
+  const state = { remaining: 0, open: options.streamOpen !== false };
   const player: Pick<ReplyPlayer, 'remainingMs'> = { remainingMs: () => state.remaining };
   const lines = createLiveLines({
     stream: () =>
-      options.streamOpen === false
+      !state.open
         ? undefined
         : {
             speak: text =>
@@ -79,6 +87,13 @@ function fake(options: { reply?: 'ready' | 'absent' | 'loading' | undefined; str
     replyState: () => (options.reply === undefined && 'reply' in options ? undefined : (options.reply ?? 'ready')),
     player,
     onActive: next => void active.push(next),
+    onWaiting: next => void waits.push(next),
+    after: fn => {
+      late = fn;
+      return () => {
+        late = undefined;
+      };
+    },
     every: tick => {
       ticker = tick;
       return () => {
@@ -93,6 +108,11 @@ function fake(options: { reply?: 'ready' | 'absent' | 'loading' | undefined; str
     plainHushes: () => plain,
     lines,
     active,
+    waits,
+    setStream: open => {
+      state.open = open;
+    },
+    timeUp: () => late?.(),
     get remaining() {
       return state.remaining;
     },
@@ -177,17 +197,28 @@ describe('live lines: speaking while the ferret works', () => {
     expect(t.outcomes).toEqual({ 'Step one.': 'played' });
   });
 
-  test('a line whose sound failed is told as failed', () => {
-    const f = fake();
-    const t = track();
-    f.lines.say({ id: 'Step one.', text: 'Step one.', kind: 'first' }, t.ended('Step one.'));
-    f.lines.onSpeech({ id: 0, event: 'failed', code: 'reply_voice_failed' });
-    expect(t.outcomes).toEqual({ 'Step one.': 'failed' });
+  test('a line the machine refuses (queue_full, reply_voice_failed) ends dropped: skipped, never read by another voice', () => {
+    for (const code of ['queue_full', 'reply_voice_failed']) {
+      const f = fake();
+      const t = track();
+      f.lines.say({ id: 'Step one.', text: 'Step one.', kind: 'first' }, t.ended('Step one.'));
+      f.lines.onSpeech({ id: 0, event: 'failed', code });
+      expect(t.outcomes).toEqual({ 'Step one.': 'dropped' });
+    }
   });
 
-  test('a machine voice that is absent, or no stream, takes nothing, so the end-of-turn reading keeps it', () => {
+  test('a line whose voice is gone (reply_voice_absent, reply_voice_slow) ends failed: the end-of-turn reading says it', () => {
+    for (const code of ['reply_voice_absent', 'reply_voice_slow']) {
+      const f = fake();
+      const t = track();
+      f.lines.say({ id: 'Step one.', text: 'Step one.', kind: 'first' }, t.ended('Step one.'));
+      f.lines.onSpeech({ id: 0, event: 'failed', code });
+      expect(t.outcomes).toEqual({ 'Step one.': 'failed' });
+    }
+  });
+
+  test('a machine voice that is absent takes nothing, so the end-of-turn reading keeps it', () => {
     expect(fake({ reply: 'absent' }).lines.say({ id: 'x', text: 'x', kind: 'first' }, noop)).toBe(false);
-    expect(fake({ streamOpen: false }).lines.say({ id: 'x', text: 'x', kind: 'first' }, noop)).toBe(false);
     // A voice still loading is not absent: the machine queues the line and speaks it as soon as it is ready.
     expect(fake({ reply: 'loading' }).lines.say({ id: 'x', text: 'x', kind: 'first' }, noop)).toBe(true);
   });
@@ -324,7 +355,7 @@ describe('the stop while sound is still draining', () => {
     f.lines.onSpeech(heard(0, 'started'));
     f.remaining = 900;
     f.lines.onSpeech(heard(0, 'finished'));
-    f.lines.onSpeech(heard(1, 'failed'));
+    f.lines.onSpeech({ id: 1, event: 'failed', code: 'reply_voice_absent' });
     expect(t.outcomes).toEqual({ 'Long.': 'failed' });
     // The queue is empty, but the first piece is still sounding.
     f.lines.quiet();
@@ -339,5 +370,128 @@ describe('the stop while sound is still draining', () => {
     f.tick();
     f.lines.quiet();
     expect(f.plainHushes()).toBe(0);
+  });
+});
+
+describe('live lines: one voice across a reopened stream and late sound', () => {
+  test('a line said while there is no stream, with the voice ready, is accepted and sent once the stream is back', () => {
+    const f = fake({ streamOpen: false });
+    const t = track();
+    expect(f.lines.say({ id: 'Gap.', text: 'Gap.', kind: 'first' }, t.ended('Gap.'))).toBe(true);
+    expect(f.spoken).toEqual([]);
+    // Nothing is playing for a line that has not been sent.
+    expect(f.active).toEqual([]);
+    // The panel opens the next stream: the old lines hand over what waited, and the new ones say it.
+    const waiting = f.lines.takePending();
+    expect(waiting.map(each => each.line.text)).toEqual(['Gap.']);
+    f.setStream(true);
+    const next = fake();
+    next.lines.adopt(waiting);
+    expect(next.spoken).toEqual([{ id: 0, text: 'Gap.' }]);
+    expect(t.outcomes).toEqual({});
+    next.lines.onSpeech(heard(0, 'started'));
+    next.lines.onSpeech(heard(0, 'finished'));
+    next.tick();
+    expect(t.outcomes).toEqual({ 'Gap.': 'played' });
+  });
+
+  test('at most 32 lines wait for a stream: the oldest past it is told dropped', () => {
+    const f = fake({ streamOpen: false });
+    const t = track();
+    for (let at = 0; at < 33; at += 1)
+      f.lines.say({ id: `L${at}`, text: `Line ${at}.`, kind: 'line' }, t.ended(`L${at}`));
+    expect(t.outcomes).toEqual({ L0: 'dropped' });
+    expect(f.lines.takePending()).toHaveLength(32);
+  });
+
+  test('a line that waited for a stream and the panel then leaves for good is told unplayed by whoever holds it, and a hush drops it', () => {
+    const f = fake({ streamOpen: false });
+    const t = track();
+    f.lines.say({ id: 'Gap.', text: 'Gap.', kind: 'first' }, t.ended('Gap.'));
+    f.lines.hush();
+    expect(t.outcomes).toEqual({ 'Gap.': 'dropped' });
+  });
+
+  test('a line with no sound after 1.5 s is told waiting; its first sound clears it, and it is never ended by lateness', () => {
+    const f = fake();
+    const t = track();
+    f.lines.say({ id: 'Slow.', text: 'Slow.', kind: 'first' }, t.ended('Slow.'));
+    expect(f.waits).toEqual([]);
+    f.timeUp();
+    expect(f.waits).toEqual([true]);
+    expect(t.outcomes).toEqual({});
+    expect(f.dropped).toEqual([]);
+    f.lines.onSpeech(heard(0, 'started'));
+    expect(f.waits).toEqual([true, false]);
+  });
+
+  test('a waiting line that is taken back clears the waiting', () => {
+    const f = fake();
+    f.lines.say({ id: 'A.', text: 'A.', kind: 'first' }, noop);
+    f.lines.say({ id: 'B.', text: 'B.', kind: 'line' }, noop);
+    f.timeUp();
+    expect(f.waits).toEqual([true]);
+    f.lines.hush();
+    expect(f.waits).toEqual([true, false]);
+  });
+});
+
+describe('live lines: a stream that goes away before a line is heard', () => {
+  test('a line handed to a stream that went away before it played (a retry that never opened) waits for the next stream, whole', () => {
+    const f = fake();
+    const t = track();
+    f.lines.say({ id: 'All done.', text: 'All done.', kind: 'first' }, t.ended('All done.'));
+    expect(f.spoken).toEqual([{ id: 0, text: 'All done.' }]);
+    // The stream closes before it opened: nothing of the line was heard, and nothing is told.
+    const waiting = f.lines.takePending();
+    f.lines.dispose();
+    expect(waiting.map(each => each.line.text)).toEqual(['All done.']);
+    expect(t.outcomes).toEqual({});
+    const next = fake();
+    next.lines.adopt(waiting);
+    expect(next.spoken).toEqual([{ id: 0, text: 'All done.' }]);
+    next.lines.onSpeech(heard(0, 'started'));
+    next.lines.onSpeech(heard(0, 'finished'));
+    next.tick();
+    expect(t.outcomes).toEqual({ 'All done.': 'played' });
+  });
+
+  test('the line the ears were in goes on from the word after the last one heard; a line heard before it is played', () => {
+    let at: { id: number; samples: number } | undefined;
+    let tick: (() => void) | undefined;
+    let nextId = 0;
+    const lines = createLiveLines({
+      stream: () => ({
+        speak: (text: string) => [{ id: nextId++, text }],
+        drop: noop,
+        interrupt: noop,
+        hush: noop,
+      }),
+      replyState: () => 'ready',
+      player: { remainingMs: () => 1_000, position: () => at },
+      onMark: noop,
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => noop,
+    });
+    const t = track();
+    lines.say({ id: 'A', text: 'Heard to the end.', kind: 'first' }, t.ended('A'));
+    lines.say({ id: 'B', text: 'Fix the build now.', kind: 'line' }, t.ended('B'));
+    lines.say({ id: 'C', text: 'Then run it.', kind: 'line' }, t.ended('C'));
+    lines.onSpeech(heard(0, 'started'));
+    lines.onSpeech(heard(0, 'finished'));
+    lines.onSpeech(heard(1, 'started'));
+    lines.onWords({ id: 1, offset: 0, text: 'Fix the build now.', wordsMs: [0, 200, 400, 600] });
+    // The ears are on "build" when the stream goes away.
+    at = { id: 1, samples: 450 * 16 };
+    tick?.();
+    const waiting = lines.takePending();
+    lines.dispose();
+    expect(waiting.map(each => each.line.text)).toEqual(['now.', 'Then run it.']);
+    expect(t.outcomes).toEqual({ A: 'played' });
   });
 });

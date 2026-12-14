@@ -99,8 +99,11 @@ export const CLASS_SWITCH_MS = 10_000;
 export const REOPEN_AFTER_MS = 60_000;
 /** One `speak` frame is exactly this many bytes of text (JSON, padded with spaces), whatever it says. */
 export const SPEAK_FRAME_BYTES = 1_024;
-/** The most lines the machine holds waiting to be spoken; one more is refused, and the device reads that one itself. */
-export const SPEAK_QUEUE_MAX = 16;
+/**
+ * The most lines the machine holds waiting to be spoken; one more is refused (`queue_full`) and that line is skipped, never read by
+ * another voice. 64 holds one 60 s reading (24 segments, measured) with live lines waiting too; the queue holds text only.
+ */
+export const SPEAK_QUEUE_MAX = 64;
 /** The largest line id: a frame is sized with it, so a line that fits fits at any id. */
 export const SPEAK_ID_MAX = 2_147_483_647;
 

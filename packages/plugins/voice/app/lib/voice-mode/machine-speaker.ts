@@ -1,29 +1,44 @@
 /**
  * THE MACHINE'S REPLY VOICE AS A SPEAKER. A `SpeakerPort` over the voice stream: the reading controller hands it the
  * captions of a reply (the `<voice>` lines), each is sent to the machine to be spoken in Kokoro, and the sound comes back
- * down the same stream into the player. Voice mode attaches it to the page's read-aloud controller for as long as it is on,
- * so Auto-read, the chip and "stop" all work on it as they do on the device's own voice.
+ * down the same stream into the player. Voice mode attaches ONE of it to the page's read-aloud controller for the whole
+ * session (every stream the session opens), so Auto-read, the chip and "stop" all work on it as they do on the device's own voice.
+ *
+ * ONE VOICE. Late sound never switches voice: a reading whose first sound is slow (it waits behind speech already queued, at the
+ * downlink's 1x pace) just waits, and `onWaiting` tells the panel to say it is catching up. The device's own voice reads a reading
+ * only when the machine's voice is GONE.
+ *
+ * A READING IS NEVER LOST TO A BUSY OR RECONNECTING STREAM. Its captions are handed to the machine a few at a time
+ * (`READING_WINDOW` lines not yet made), the rest wait here and go as lines are made, so a long reading never fills the machine's
+ * queue by itself. A line the machine refuses because its queue is full (live lines filled it) goes back to wait here with every
+ * later line of the reading, and is offered again a second later, in order, on the same voice. While there is no stream (a
+ * reconnect, or a retry that never opened) the reading waits here, and when the session's next stream is there, whatever of it was
+ * not heard is handed to that one: a line the ears were in the middle of goes on from the word after the last one heard, never
+ * from its start again.
  *
  * WHAT IT TELLS THE CONTROLLER
  *
- *   - `unavailable` BEFORE any sound was heard, whether the machine has no reply voice or it failed on the first line: the
- *     controller then reads the same words in the device's own voice, so a reply is never silent and never said twice.
- *   - `failed` AFTER sound was heard: the person heard its start, so it is not read again by another voice.
+ *   - `unavailable` BEFORE any sound was heard, only when the machine's voice is gone (no reply voice, or a line failed with
+ *     `reply_voice_absent` / `reply_voice_slow`): the controller then reads the same words in the device's own voice.
+ *   - `failed` when the voice goes after sound was heard, or when every line was refused for another reason (`reply_voice_failed`)
+ *     and nothing was heard: never read again by another voice. One line failing that way is only skipped; the rest still play.
  *   - `segment` when a caption's first sound arrives, `end` once all of it has arrived AND been played, `stopped` after
  *     `stop()` (the person's own "stop", or barge-in).
  *
  * `stop()` silences the player and tells the machine to drop what it has not yet spoken. When it is the PERSON who stopped (the
  * reason says so), it also tells where their ears were, so the ferret can be told what was heard; any other stop (a reading
- * replaced, the tab going to the background) is a plain hush. Nothing here keeps the words.
+ * replaced, the tab going to the background) is a plain hush. Nothing here keeps the words beyond the reading being said.
  */
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest, SpokenWord } from '../voice-chat/ports.ts';
 import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
 import { createLineTimings, type LineTimings } from './line-timings.ts';
 
+type StreamView = Pick<VoiceStreamHandle, 'speak' | 'hush' | 'interrupt' | 'drop'>;
+
 export interface MachineSpeakerDeps {
-  /** The open stream, once there is one. */
-  readonly stream: () => Pick<VoiceStreamHandle, 'speak' | 'hush' | 'interrupt'> | undefined;
+  /** The open stream, once there is one. A new value is a new stream (the session reopened it). */
+  readonly stream: () => StreamView | undefined;
   /** Where the machine's reply voice is; `undefined` before the stream said. */
   readonly replyState: () => ReplyState | undefined;
   /** `position` is what tells which word is sounding; without it no word is ever named. */
@@ -32,6 +47,8 @@ export interface MachineSpeakerDeps {
   readonly onActive?: (active: boolean) => void;
   /** Runs `tick` every `ms` until the returned function is called. A suite supplies its own clock. */
   readonly every?: (tick: () => void, ms: number) => () => void;
+  /** Told `true` when a reading has waited 1.5 s with no sound, and `false` once its first sound, its end or its stop comes: the panel says it is catching up. */
+  readonly onWaiting?: (waiting: boolean) => void;
   /** Runs `fn` once after `ms` unless the returned function is called first. A suite supplies its own clock. */
   readonly after?: (fn: () => void, ms: number) => () => void;
 }
@@ -58,31 +75,68 @@ export interface MachineSpeaker extends SpeakerPort {
 }
 
 /**
- * How long a reading may wait for its first sound before the device's own voice reads it instead. Measured: the first sound
- * comes 0.4 to 0.6 s after a line is sent; a reply voice stuck loading would otherwise leave the reading pending for ever.
+ * How long a reading waits for its first sound before the panel says it is catching up. Measured: the first sound comes 0.4 to
+ * 0.6 s after a line is sent when nothing is queued ahead of it; behind long speech it waits as long as that speech plays.
  */
-const FIRST_SOUND_LIMIT_MS = 8_000;
+export const CATCHING_UP_MS = 1_500;
 
-/** How often a finished line is checked for having been heard to its end. */
-const DRAIN_CHECK_MS = 100;
+/**
+ * The most lines of ONE reading the machine holds at a time (handed over, not yet made). The machine's queue holds 64
+ * (`SPEAK_QUEUE_MAX`); a reading takes at most a quarter of it, so live lines always find room beside it.
+ */
+export const READING_WINDOW = 16;
 
-/** How often the word sounding now is read off the player, for whoever marks the words said. */
-const WORD_CHECK_MS = 100;
+/** A line the machine said it cannot make at all (its voice is gone), as opposed to one it refused or failed to make. */
+export const isVoiceGone = (code: string | undefined): boolean =>
+  code === 'reply_voice_absent' || code === 'reply_voice_slow';
+
+/** The machine refused a line because too many were waiting: it is offered again, never skipped. */
+const QUEUE_FULL = 'queue_full';
+
+/** How often the reading is looked after: the word sounding, the next lines to hand over, and whether it has been heard to its end. */
+const TICK_MS = 100;
+
+/** After a full queue, how many ticks pass before the refused line is offered again (one second). */
+const REQUEUE_TICKS = 10;
+
+/** Words of a caption still to hand to the machine: the caption, where they start in it, and the words. */
+interface Piece {
+  readonly caption: number;
+  readonly start: number;
+  readonly text: string;
+}
+
+/** A line handed to the current stream. */
+interface Line extends Piece {
+  /** All its sound has arrived. */
+  finished: boolean;
+}
 
 interface Reading {
   readonly onEvent: (event: SpeakerEvent) => void;
-  /** Stream line id → the caption it belongs to. */
-  readonly captions: ReadonlyMap<number, number>;
-  /** Stream line id → where that piece starts in its caption: a piece's word positions are its own, so the mark adds this. */
-  readonly starts: ReadonlyMap<number, number>;
-  readonly pending: Set<number>;
+  /** What is still to be handed to the machine, in order. */
+  todo: Piece[];
+  /** The stream the lines below were handed to. */
+  via: StreamView | undefined;
+  /** That stream's id for each line → the line. */
+  readonly lines: Map<number, Line>;
+  /** The lines (of `via`) whose first sound has arrived: a line begun is never taken back. */
+  readonly begun: Set<number>;
+  /** Where the ears last were: a line of `via`, and the end of the word sounding in that line's own text. */
+  at: { readonly line: number; readonly charEnd: number } | undefined;
+  /** Any sound of this reading was heard. */
   heard: boolean;
+  /** A line was skipped (the machine failed to make it for a reason other than its voice being gone). */
+  skipped: boolean;
+  /** Ticks to wait before handing anything over again (the machine's queue was full). */
+  hold: number;
+  /** `onWaiting(true)` was told and not yet cleared. */
+  waiting: boolean;
   caption: number;
   /** Stream line id → its words in order, as the pieces' captions arrive. */
-  readonly timed: LineTimings;
-  stopDrain: (() => void) | null;
-  stopWords: (() => void) | null;
-  stopFirstSound: (() => void) | null;
+  timed: LineTimings;
+  stopTick: (() => void) | null;
+  stopWaiting: (() => void) | null;
 }
 
 const setTimeoutClock = (fn: () => void, ms: number): (() => void) => {
@@ -95,18 +149,34 @@ const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
   return () => clearInterval(timer);
 };
 
+/** The words of `line` after `charEnd`, as a piece of its caption; `undefined` when nothing is left. */
+const restOf = (line: Line, charEnd: number): Piece | undefined => {
+  const rest = line.text.slice(charEnd);
+  const text = rest.trimStart();
+  if (text === '') return undefined;
+  return { caption: line.caption, start: line.start + charEnd + (rest.length - text.length), text };
+};
+
 export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
   const every = deps.every ?? setIntervalClock;
   const after = deps.after ?? setTimeoutClock;
   let current: Reading | null = null;
   const wordListeners = new Set<(word: SpokenWord) => void>();
 
+  /** The reading is no longer waiting for sound: the panel stops saying it is catching up (only if it was told so). */
+  const settleWaiting = (reading: Reading): void => {
+    reading.stopWaiting?.();
+    reading.stopWaiting = null;
+    if (!reading.waiting) return;
+    reading.waiting = false;
+    deps.onWaiting?.(false);
+  };
+
   const finish = (reading: Reading, event: SpeakerEvent, hush: 'none' | 'flush' | 'person'): void => {
     if (current !== reading) return;
     current = null;
-    reading.stopDrain?.();
-    reading.stopWords?.();
-    reading.stopFirstSound?.();
+    reading.stopTick?.();
+    settleWaiting(reading);
     if (hush === 'person') deps.stream()?.interrupt();
     else if (hush === 'flush') deps.stream()?.hush();
     deps.onActive?.(false);
@@ -117,10 +187,84 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     const reading = current;
     const at = reading === null ? undefined : deps.player.position?.();
     if (reading === null || at === undefined) return undefined;
-    const caption = reading.captions.get(at.id);
+    const line = reading.lines.get(at.id);
     const sounding = reading.timed.at(at.id, at.samples);
-    if (caption === undefined || sounding === undefined) return undefined;
-    return { caption, line: at.id, ...sounding, charEnd: (reading.starts.get(at.id) ?? 0) + sounding.charEnd };
+    if (line === undefined || sounding === undefined) return undefined;
+    return { caption: line.caption, line: at.id, ...sounding, charEnd: line.start + sounding.charEnd };
+  };
+
+  /**
+   * The stream the lines went to is gone (or replaced): its sound will never come. What was heard stays heard; the rest goes back
+   * to the front of what is still to say: the line the ears were in from the word after the last one heard, the later lines whole.
+   * Where the ears were is not known, a line that had begun counts as heard.
+   */
+  const rehome = (reading: Reading, stream: StreamView | undefined): void => {
+    const back: Piece[] = [];
+    const at = reading.at !== undefined && reading.lines.has(reading.at.line) ? reading.at : undefined;
+    for (const id of [...reading.lines.keys()].sort((a, b) => a - b)) {
+      const line = reading.lines.get(id);
+      if (line === undefined) continue;
+      if (at === undefined) {
+        if (!reading.begun.has(id)) back.push(line);
+      } else if (id === at.line) {
+        const rest = restOf(line, at.charEnd);
+        if (rest !== undefined) back.push(rest);
+      } else if (id > at.line) back.push(line);
+    }
+    reading.todo = [...back.map(({ caption, start, text }) => ({ caption, start, text })), ...reading.todo];
+    reading.lines.clear();
+    reading.begun.clear();
+    reading.at = undefined;
+    reading.timed = createLineTimings();
+    reading.hold = 0;
+    reading.via = stream;
+  };
+
+  /** Hands the next lines to the stream, up to the window. Nothing while there is no stream or the machine's queue was just full. */
+  const feed = (reading: Reading): void => {
+    const stream = deps.stream();
+    if (stream !== reading.via) rehome(reading, stream);
+    if (stream === undefined || reading.hold > 0) return;
+    let open = [...reading.lines.values()].filter(line => !line.finished).length;
+    while (open < READING_WINDOW) {
+      const piece = reading.todo[0];
+      if (piece === undefined) return;
+      const made = stream.speak(piece.text);
+      // The stream takes nothing (it is over and the session has not yet replaced it): the piece waits for the next one.
+      if (made.length === 0) return;
+      reading.todo.shift();
+      // The pieces are the words cut at spaces and joined by one space again: each starts after the pieces before it and their space.
+      let start = piece.start;
+      for (const line of made) {
+        reading.lines.set(line.id, { caption: piece.caption, start, text: line.text, finished: false });
+        start += line.text.length + 1;
+        open += 1;
+      }
+    }
+  };
+
+  /** The machine's queue was full at line `id`: it and the later lines of the reading go back to wait, in order, and are offered again shortly. */
+  const requeue = (reading: Reading, id: number): void => {
+    const later = [...reading.lines.keys()]
+      .filter(each => each >= id && !reading.begun.has(each))
+      .sort((a, b) => a - b);
+    const back = later.flatMap(each => {
+      const line = reading.lines.get(each);
+      return line === undefined ? [] : [{ caption: line.caption, start: line.start, text: line.text }];
+    });
+    for (const each of later) reading.lines.delete(each);
+    // The refused line never reached the machine's queue; the later ones may have: they are taken back so the order holds.
+    const queued = later.filter(each => each !== id);
+    if (queued.length > 0) reading.via?.drop(queued);
+    reading.todo = [...back, ...reading.todo];
+    reading.hold = REQUEUE_TICKS;
+  };
+
+  /** Everything was handed over, all its sound arrived and the player has played it: the reading is over. */
+  const settle = (reading: Reading): void => {
+    if (reading.todo.length > 0 || [...reading.lines.values()].some(line => !line.finished)) return;
+    if (deps.player.remainingMs() > 0) return;
+    finish(reading, reading.heard || !reading.skipped ? { type: 'end' } : { type: 'error', reason: 'failed' }, 'none');
   };
 
   return {
@@ -135,55 +279,62 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     unlock: () => undefined,
     speak(request: SpeakRequest, onEvent) {
       if (current !== null) finish(current, { type: 'stopped' }, 'flush');
-      const stream = deps.stream();
-      if (stream === undefined || deps.replyState() === 'absent') {
-        onEvent({ type: 'error', reason: 'unavailable' });
-        return;
-      }
-      const captions = new Map<number, number>();
-      const starts = new Map<number, number>();
-      request.segments.forEach((segment, index) => {
-        // The pieces are the segment cut at spaces and joined by one space again: each starts after the pieces before it and their space.
-        let start = 0;
-        for (const line of stream.speak(segment)) {
-          captions.set(line.id, index);
-          starts.set(line.id, start);
-          start += line.text.length + 1;
-        }
-      });
-      if (captions.size === 0) {
+      const todo = request.segments.flatMap((text, caption) =>
+        text.trim() === '' ? [] : [{ caption, start: 0, text }],
+      );
+      // Gone is the machine's voice being absent. No stream right now is a reconnect, not a gone voice: the reading waits for it.
+      if (deps.replyState() === 'absent' || todo.length === 0) {
         onEvent({ type: 'error', reason: 'unavailable' });
         return;
       }
       const reading: Reading = {
         onEvent,
-        captions,
-        starts,
-        pending: new Set(captions.keys()),
+        todo,
+        via: undefined,
+        lines: new Map(),
+        begun: new Set(),
+        at: undefined,
         heard: false,
+        skipped: false,
+        hold: 0,
+        waiting: false,
         caption: -1,
         timed: createLineTimings(),
-        stopDrain: null,
-        stopWords: null,
-        stopFirstSound: null,
+        stopTick: null,
+        stopWaiting: null,
       };
       current = reading;
-      // The word sounding now, told when it changes (what marks the words said on the page).
+      feed(reading);
+      // The word sounding now, told when it changes (what marks the words said on the page); the next lines; and the end.
       let told = -1;
       let toldLine = -1;
-      reading.stopWords = every(() => {
+      reading.stopTick = every(() => {
         if (current !== reading) return;
+        if (deps.replyState() === 'absent') {
+          // The voice went while the reading waited: the device reads it if none of it was heard.
+          finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+          return;
+        }
         const heard = heardWord();
-        if (heard === undefined || (heard.word === told && heard.line === toldLine)) return;
+        if (heard !== undefined) {
+          const line = reading.lines.get(heard.line);
+          if (line !== undefined) reading.at = { line: heard.line, charEnd: heard.charEnd - line.start };
+        }
+        if (reading.hold > 0) reading.hold -= 1;
+        feed(reading);
+        settle(reading);
+        if (current !== reading || heard === undefined || (heard.word === told && heard.line === toldLine)) return;
         told = heard.word;
         toldLine = heard.line;
         for (const listener of [...wordListeners]) listener({ segment: heard.caption, charEnd: heard.charEnd });
-      }, WORD_CHECK_MS);
-      // No sound in time: the machine's voice is stuck, so nothing was heard and the device's own voice may read it all.
-      reading.stopFirstSound = after(
-        () => finish(reading, { type: 'error', reason: 'unavailable' }, 'flush'),
-        FIRST_SOUND_LIMIT_MS,
-      );
+      }, TICK_MS);
+      // No sound yet: the reading waits (behind what is queued) and the panel says so. It never moves to another voice.
+      reading.stopWaiting = after(() => {
+        reading.stopWaiting = null;
+        if (current !== reading || reading.heard) return;
+        reading.waiting = true;
+        deps.onWaiting?.(true);
+      }, CATCHING_UP_MS);
       deps.onActive?.(true);
     },
     stop(reason) {
@@ -191,33 +342,39 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     },
     onWords(words) {
       const reading = current;
-      if (reading === null || !reading.captions.has(words.id)) return;
+      if (reading === null || !reading.lines.has(words.id)) return;
       reading.timed.add(words);
     },
     heardWord,
     onSpeech(event) {
       const reading = current;
-      const caption = reading?.captions.get(event.id);
-      if (reading === null || caption === undefined) return;
+      const line = reading?.lines.get(event.id);
+      if (reading === null || line === undefined) return;
       if (event.event === 'started') {
         reading.heard = true;
-        reading.stopFirstSound?.();
-        reading.stopFirstSound = null;
-        if (caption !== reading.caption) {
-          reading.caption = caption;
-          reading.onEvent({ type: 'segment', index: caption });
+        reading.begun.add(event.id);
+        settleWaiting(reading);
+        if (line.caption !== reading.caption) {
+          reading.caption = line.caption;
+          reading.onEvent({ type: 'segment', index: line.caption });
         }
       } else if (event.event === 'failed') {
-        // Nothing was heard: another voice may read it all. Something was: the rest is dropped, never read again.
-        finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
-      } else {
-        reading.pending.delete(event.id);
-        if (reading.pending.size === 0) {
-          // All the sound is here; the reading ends when it has been heard.
-          reading.stopDrain = every(() => {
-            if (deps.player.remainingMs() <= 0) finish(reading, { type: 'end' }, 'none');
-          }, DRAIN_CHECK_MS);
+        if (isVoiceGone(event.code)) {
+          // The machine's voice is gone: another voice may read it all if nothing was heard, else the rest is not said.
+          finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+          return;
         }
+        if (event.code === QUEUE_FULL) requeue(reading, event.id);
+        else {
+          // This line could not be made: it alone is skipped, never read by another voice; the rest of the reading plays.
+          reading.lines.delete(event.id);
+          reading.skipped = true;
+          feed(reading);
+        }
+        settle(reading);
+      } else {
+        line.finished = true;
+        feed(reading);
       }
     },
   };
