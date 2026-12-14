@@ -8,8 +8,9 @@ describe('the voice-mode exit message', () => {
     expect(readVoiceMessage(VOICE_EXIT_MESSAGE)).toEqual({ markers: [{ kind: 'exit' }], words: '' });
   });
 
-  test('tells the ferret plainly that no reply is needed to it', () => {
-    expect(VOICE_EXIT_MESSAGE).toContain('No reply is needed to this message.');
+  test('tells the ferret to carry on if mid-task, otherwise that no reply is needed', () => {
+    expect(VOICE_EXIT_MESSAGE).toContain('If you are in the middle of a task, carry on with it;');
+    expect(VOICE_EXIT_MESSAGE).toContain('otherwise no reply is needed to this message.');
   });
 
   test('still says to stop writing <voice> lines and answer in normal text', () => {
