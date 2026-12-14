@@ -269,6 +269,42 @@ describe('the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop', 'pause', 'stop']);
   });
 
+  test('a near-miss of a name is a correction: it stops the reply, it does not just pause it', () => {
+    const r = rig();
+    r.wiring.spoken('Send the invite to Maria, then check your calendar.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 3, text: 'Send the invite to Mario' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('switching to another reading starts a new reply with no inactive microphone unit between: the old words are not echo', () => {
+    const r = rig();
+    r.wiring.spoken('Close the window and the door, then lock up.');
+    r.feedAll(repeat(ROOM, 20));
+    // Read aloud switches: the old reading is flushed and the new one starts in the same call, so the reader stays armed.
+    r.wiring.replyStarted();
+    r.wiring.spoken('Your settings are saved, and the theme is dark now.');
+    r.feedAll(repeat(ROOM, 20));
+    r.wiring.snapshot({ state: 'hearing', turn: 5, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 5, text: 'Close the window' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a turn already in flight when the reading switched still sees the old reply’s words', () => {
+    const r = rig();
+    r.wiring.spoken('Close the window and the door, then lock up.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.replyStarted();
+    r.wiring.spoken('Your settings are saved, and the theme is dark now.');
+    r.wiring.words({ turn: 3, text: 'Close the window' });
+    expect(r.effects).toEqual(['pause']);
+  });
+
   test('three seconds after the reply stopped being read, the same words are no longer filtered', () => {
     const r = rig();
     r.wiring.spoken(LINE);

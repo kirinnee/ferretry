@@ -488,6 +488,8 @@ function VoiceModeSession({
             replyState: machineReply,
             player,
             onActive: active => {
+              // A new reading is a new reply: the page's echo memory must not carry the one it replaced.
+              if (active) barge.replyStarted();
               voices.current.reading = active;
               if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
             },

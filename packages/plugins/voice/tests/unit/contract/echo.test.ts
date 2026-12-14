@@ -17,10 +17,6 @@ describe('an echo of the reply', () => {
     expect(isEchoOf('Which hosts the chess club', wordsOf(LINE))).toBe(true);
   });
 
-  test('a recognition slip between two words does not break it', () => {
-    expect(isEchoOf('ceder planks', wordsOf('the cedar planks dry overnight'))).toBe(true);
-  });
-
   test('a reply word the recognizer dropped does not break it', () => {
     expect(isEchoOf('hosts chess club', wordsOf(LINE))).toBe(true);
   });
@@ -31,6 +27,13 @@ describe('an echo of the reply', () => {
 });
 
 describe('a person is not an echo', () => {
+  test('a near-miss is a correction, never an echo: one letter apart is a different word', () => {
+    expect(isEchoOf('ceder planks', wordsOf('the cedar planks dry overnight'))).toBe(false);
+    expect(isEchoOf('Send the invite to Mario', wordsOf('Send the invite to Maria, then check your calendar.'))).toBe(
+      false,
+    );
+  });
+
   test('the same words with a real question of their own added', () => {
     expect(isEchoOf('from cedar but where do i park', wordsOf(LINE))).toBe(false);
   });

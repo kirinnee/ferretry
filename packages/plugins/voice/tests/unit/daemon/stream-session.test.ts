@@ -2192,6 +2192,13 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     ]);
   });
 
+  test('a near-miss of a name over the reply is a correction and is sent', async () => {
+    const said = 'Send the invite to Mario';
+    const r = await heardBack(said, { line: 'Send the invite to Maria, then check your calendar.' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe(`(voice) ${said}`);
+  });
+
   test.each([
     ['Stop.', 'stop_word'],
     ['Mm-hm.', 'backchannel'],

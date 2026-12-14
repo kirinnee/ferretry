@@ -42,6 +42,11 @@ export interface BargeWiring {
   snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began'>): void;
   /** The text of a piece of the reply that is being played: its words are what an echo is compared with. */
   spoken(text: string): void;
+  /**
+   * A new reply begins now (the machine's voice switched to another reading, which no microphone unit need see): its echo memory
+   * starts empty, so only its own words count. The old reply's words stay for a turn that was already in flight.
+   */
+  replyStarted(): void;
   /** A whole revision of the open turn's words. */
   words(words: { readonly turn: number; readonly text: string }): void;
   /** Gives a pause back (the stream or the microphone went away). */
@@ -85,6 +90,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
         replies.began(turn, began);
       }
     },
+    replyStarted: () => replies.startReply(units),
     spoken: text => replies.spoken(text, units),
     words({ turn, text }) {
       wins.observe({ working, openTurn });
@@ -125,6 +131,12 @@ function createHeardReplies() {
     },
     cut(): void {
       ended = true;
+    },
+    /** A new reply starts at `unit`, empty: the words it says are its own. */
+    startReply(unit: number): void {
+      quiet = 0;
+      replies = [...replies.slice(-1), { from: unit, words: [] }];
+      ended = false;
     },
     began(turn: number, unit: number): void {
       onsets.delete(turn);
