@@ -55,6 +55,8 @@ describe('the gh shim file', () => {
     expect(folders).toEqual(ghShimFolders(folder));
     expect(folders?.shims).toBe(`${folder.path}/shims`);
     expect(statSync(`${folder.path}/shims/gh`).mode & 0o777).toBe(0o755);
+    expect(statSync(`${folder.path}/shims/git-ssh`).mode & 0o777).toBe(0o755);
+    expect(readFileSync(`${folder.path}/shims/git-ssh`, 'utf8')).toContain('exec fy git-ssh -- "$@"');
     expect(statSync(`${folder.path}/shims`).mode & 0o077).toBe(0);
     expect(readdirSync(`${folder.path}/pane-gh-config`)).toEqual([]);
     expect(statSync(`${folder.path}/pane-gh-config`).mode & 0o777).toBe(0o500);
@@ -765,7 +767,7 @@ describe('the daemon half', () => {
       expect(writes).toBe(1);
       release.resolve();
       for (const parts of await Promise.all(launches)) expect(parts?.[0]).toHaveProperty('pathPrepend');
-      expect(writes).toBe(1);
+      expect(writes).toBe(2); // one shared repair publishes both gh and git-ssh
     } finally {
       release.resolve();
       await host.stop();

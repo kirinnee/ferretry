@@ -1,5 +1,6 @@
 /** `launch.parts`: a ferret in a project linked to a Git account gets that account's agent and git settings (r9 B4). */
 import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
@@ -17,6 +18,8 @@ export interface AccountLaunchDeps {
   kit(account: GitAccountId, project: string): Promise<AccountKit>;
   /** The account's memory signer and public-only keyring, started on first ask; `undefined` when it signs another way. */
   gpg?(account: GitAccountId): Promise<GpgKit | undefined>;
+  /** The managed helper; a linked launch cannot fall back to direct SSH when repair fails. */
+  sshHelper?(): Promise<string | undefined>;
 }
 
 const KEY_UNAVAILABLE =
@@ -57,7 +60,14 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       } catch {
         return unavailable(account, gpg);
       }
-      return [{ kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg) }];
+      const helper = kit.auth && deps.sshHelper !== undefined ? await deps.sshHelper() : undefined;
+      if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
+        throw new LaunchRefusal('Git SSH helper unavailable');
+      const project = projects.find(each => each.id === found.project);
+      const aliases = (project?.repos ?? []).flatMap(repo => (repo.via === undefined ? [] : [repo.via]));
+      return [
+        { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg, helper, aliases) },
+      ];
     },
   };
 }

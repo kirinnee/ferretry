@@ -260,6 +260,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",
     },
     {
+      pkg: 'git-accounts',
+      folder: 'cli/adapters/ssh.ts',
+      reason:
+        'fy git-ssh, run by git as core.sshCommand in the ferret terminal, execs the ONE absolute ssh binary with argv the daemon approved and inherited stdio so the pack stream flows; never through a shell (lead ruling, like terminals tmux-attacher)',
+    },
+    {
       pkg: 'acp',
       folder: 'daemon/adapters/process-groups.ts',
       reason:
