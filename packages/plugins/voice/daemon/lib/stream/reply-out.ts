@@ -61,12 +61,15 @@ interface Outgoing {
   readonly said?: string;
 }
 
-/** The caption of a piece, or of two joined when the first made no whole frame: `undefined` when it would not fit one unit. */
-function captionOf(held: LineCaption | undefined, next: LineCaption): LineCaption | undefined {
+/**
+ * The caption of a piece, or of two joined when the first made no whole frame. When the two would not fit one unit, the newer
+ * piece's own caption goes alone (the short held one is a word or two), so the phone never gets a piece's sound without its words.
+ */
+function captionOf(held: LineCaption | undefined, next: LineCaption): LineCaption {
   if (held === undefined) return next;
   const text = `${held.text} ${next.text}`;
   const wordsMs = [...(held.wordsMs ?? []), ...(next.wordsMs ?? [])];
-  if (text.length > LINE_CAPTION_MAX_CHARS || wordsMs.length > LINE_CAPTION_WORDS_MAX) return undefined;
+  if (text.length > LINE_CAPTION_MAX_CHARS || wordsMs.length > LINE_CAPTION_WORDS_MAX) return next;
   return { ...held, text, wordsMs };
 }
 
@@ -192,9 +195,11 @@ export class ReplyOut {
     this.extendRun(samples);
     const end = this.runs.at(-1)?.end;
     if (end === undefined) return;
-    // A unit that opens no piece carries on the one before it, whose sound now runs as far as the run does.
+    // A unit that opens no piece carries on the one before it, whose sound now runs as far as the run does. Every hush starts a
+    // new reply: its replacement never inherits the cut one's words.
     if (room.said.length === 0) this.echo.extend(end);
-    for (const text of room.said) this.echo.line(text, end);
+    const now = this.host.clock.nowMs();
+    for (const text of room.said) this.echo.line(text, this.hushes, now, end);
   }
 
   /**

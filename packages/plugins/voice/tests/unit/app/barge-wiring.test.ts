@@ -195,9 +195,9 @@ describe('words decide', () => {
   });
 });
 
-// The reply's own words coming back through the microphone (voice echo fix). The lines are made up, in the shape of a real one.
+// The reply's own words coming back through the microphone (voice echo fix). Every line is invented.
 describe('the reply heard back decides nothing', () => {
-  const LINE = '…from Vega, which climbs in the north around midnight.';
+  const LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
   /** The reply is playing and its line is known; turn 3 opened over it and the person's voice units are in. */
   const playing = (options: { working?: boolean } = {}) => {
     const r = rig();
@@ -210,26 +210,63 @@ describe('the reply heard back decides nothing', () => {
 
   test('two words of the line heard back neither stop the reply nor interrupt work; the pause they started is given back', () => {
     const r = playing();
-    r.wiring.words({ turn: 3, text: 'From Vega' });
+    r.wiring.words({ turn: 3, text: 'From Cedar' });
     r.feedAll(repeat(ROOM, 100));
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 
   test('three words of it heard back while the ferret works do not interrupt its work', () => {
     const r = playing({ working: true });
-    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    r.wiring.words({ turn: 3, text: 'which hosts the chess club' });
     expect(r.effects).not.toContain('interruptWork');
     expect(r.effects).not.toContain('stop');
   });
 
   test.each([
-    ['the line with a question of the person’s own', 'from Vega but where do I look'],
+    ['the line with a question of the person’s own', 'from Cedar but where do I park'],
     ['a bare stop', 'Stop.'],
     ['other words', 'actually change it'],
   ])('%s still stops the reply, with the same line known', (_name, text) => {
     const r = playing();
     r.wiring.words({ turn: 3, text });
     expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
+    const r = rig();
+    r.wiring.spoken('Hold on while I check the build.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 3, text: 'Hold on' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a correction with a changed value still stops it (review 3378, 1)', () => {
+    const r = rig();
+    r.wiring.spoken('Please switch to staging, then run the tests.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 3, text: 'Please switch to production' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a replacement reply does not inherit the cut reply’s words (review 3378, 3)', () => {
+    const r = rig();
+    r.wiring.spoken('Close the window and the door, then lock up.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 3, text: 'stop' });
+    // The cut reply's reader stops; a replacement about settings starts well within the echo tail.
+    r.feedAll(repeat(ROOM, 5), { armed: false });
+    r.wiring.spoken('Your settings are saved, and the theme is dark now.');
+    r.feedAll(repeat(ROOM, 75));
+    r.wiring.snapshot({ state: 'hearing', turn: 5, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 5, text: 'Close the window' });
+    expect(r.effects).toEqual(['pause', 'stop', 'pause', 'stop']);
   });
 
   test('three seconds after the reply stopped being read, the same words are no longer filtered', () => {
@@ -239,7 +276,7 @@ describe('the reply heard back decides nothing', () => {
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     // The reply is over; the ferret is working. Words of turn 3 that look like the line are now the person's.
     r.feedAll(repeat(ROOM, 75), { armed: false, working: true });
-    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    r.wiring.words({ turn: 3, text: 'which hosts the chess club' });
     expect(r.effects).toEqual(['interruptWork', 'stop']);
   });
 
@@ -249,7 +286,7 @@ describe('the reply heard back decides nothing', () => {
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(ROOM, 25), { armed: false, working: true });
-    r.wiring.words({ turn: 3, text: 'which climbs in the north' });
+    r.wiring.words({ turn: 3, text: 'which hosts the chess club' });
     expect(r.effects).toEqual([]);
   });
 });

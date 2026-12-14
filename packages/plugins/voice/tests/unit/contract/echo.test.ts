@@ -1,67 +1,84 @@
 import { describe, expect, test } from 'bun:test';
 import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, isEchoOf, wordsOf } from '../../../contract/index.ts';
 
-/** When heard words are only the reply coming back (`contract/echo.ts`). The lines are made up; they keep the SHAPE of real ones. */
+/** When heard words are only the reply coming back (`contract/echo.ts`). Every line here is invented. */
 
-const LINE = '…from Vega, which climbs in the north around midnight.';
+const LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
 const LONG_REPLY = wordsOf(
-  "The comets seem to come from Vega, which climbs in the north around midnight. I'm checking the clock now, and I'll tell you the answer in a moment.",
+  "The games seem to start from Cedar Hall, which hosts the chess club every Thursday evening. I'm checking the calendar now, and I'll tell you the date in a moment.",
 );
 
 describe('an echo of the reply', () => {
   test('the first words of a line, cut short, are an echo', () => {
-    expect(isEchoOf('From Vega.', wordsOf(LINE))).toBe(true);
+    expect(isEchoOf('From Cedar.', wordsOf(LINE))).toBe(true);
   });
 
   test('a run from the middle of the line is an echo', () => {
-    expect(isEchoOf('Which climbs in the north', wordsOf(LINE))).toBe(true);
+    expect(isEchoOf('Which hosts the chess club', wordsOf(LINE))).toBe(true);
   });
 
   test('a recognition slip between two words does not break it', () => {
-    expect(isEchoOf('plant parade', wordsOf('the planet parade peaks tonight'))).toBe(true);
+    expect(isEchoOf('ceder planks', wordsOf('the cedar planks dry overnight'))).toBe(true);
+  });
+
+  test('a reply word the recognizer dropped does not break it', () => {
+    expect(isEchoOf('hosts chess club', wordsOf(LINE))).toBe(true);
   });
 
   test('a hesitation filler heard inside it is left out', () => {
-    expect(isEchoOf('from um Vega', wordsOf(LINE))).toBe(true);
-  });
-
-  test('one long word of the reply is an echo', () => {
-    expect(isEchoOf('midnight', wordsOf(LINE))).toBe(true);
+    expect(isEchoOf('from um Cedar', wordsOf(LINE))).toBe(true);
   });
 });
 
 describe('a person is not an echo', () => {
-  test('the same two words with a real question of their own added', () => {
-    expect(isEchoOf('from vega but where do i look', wordsOf(LINE))).toBe(false);
+  test('the same words with a real question of their own added', () => {
+    expect(isEchoOf('from cedar but where do i park', wordsOf(LINE))).toBe(false);
+  });
+
+  test('one word of their own after an echoed run is enough', () => {
+    expect(isEchoOf('close the window now', wordsOf('I will close the window and the door.'))).toBe(false);
+  });
+
+  test('a correction with a changed value (review 3378, 1)', () => {
+    expect(isEchoOf('Please switch to production', wordsOf('Please switch to staging, then run the tests.'))).toBe(
+      false,
+    );
+    expect(isEchoOf('open port 8081', wordsOf('I will open port 8080 for you.'))).toBe(false);
+    expect(isEchoOf('set it to nine', wordsOf('I will set it to none.'))).toBe(false);
+  });
+
+  test('a negation of what the reply said', () => {
+    expect(isEchoOf("Don't switch to staging", wordsOf('I will switch to staging now.'))).toBe(false);
+  });
+
+  test.each(['Continue', 'Continue.', 'Yes', 'No', 'Wait', 'Thursday'])(
+    'a standalone command or answer, %p, is never an echo even when the reply holds the word',
+    heard => {
+      expect(isEchoOf(heard, wordsOf("Say yes or no, wait, or I'll continue on Thursday."))).toBe(false);
+    },
+  );
+
+  test.each([
+    ['Hold on', 'Hold on while I check the build.'],
+    ['Stop.', 'I will stop the build, then start it again.'],
+    ['stop the build', 'I will stop the build, then start it again.'],
+    ['wait for it', 'You can wait for it or leave.'],
+  ])('a stop word reaches barge-in even when the reply said it: %p (review 3378, 2)', (heard, reply) => {
+    expect(isEchoOf(heard, wordsOf(reply))).toBe(false);
   });
 
   test.each([
     [
-      'Can you say something?',
-      "I can't tell what mm means. Say yes and I'll look up cheap food open near the harbor, or tell me what else you need.",
+      'Can you read that back?',
+      "I can't tell what hmm means. Say yes and I'll look up the bus times from the station, or tell me what else you need.",
     ],
-    ['Just check the time now and tell me the new answer.', LONG_REPLY.join(' ')],
+    ['Just check the calendar again and give me the new date.', LONG_REPLY.join(' ')],
     [
-      "There's uh comet tonight. I want to go see the comet. Should I eat before going?",
-      "I'd go for local fish: the harbor stew is in season, and the bakery by the pier is open late.",
+      "There's uh tournament tonight. I want to go play in the tournament. Should I practise first?",
+      "I'd start with the openings: the club has a beginner table, and the coach is there until nine.",
     ],
-  ])('a real turn from a session: %p', (heard, reply) => {
+  ])('a question of the person’s own: %p', (heard, reply) => {
     expect(isEchoOf(heard, wordsOf(reply))).toBe(false);
-  });
-
-  test('a stop word the reply did not say always works', () => {
-    expect(isEchoOf('Stop.', wordsOf(LINE))).toBe(false);
-    expect(isEchoOf('stop from Vega', wordsOf(LINE))).toBe(false);
-  });
-
-  test('a short answer is not an echo even when the reply holds the word', () => {
-    expect(isEchoOf('no', wordsOf('There is no moon tonight, so the north is dark.'))).toBe(false);
-    expect(isEchoOf('yes', wordsOf('Say yes and I will look.'))).toBe(false);
-  });
-
-  test('a lone short word of the reply is not an echo', () => {
-    expect(isEchoOf('north', wordsOf(LINE))).toBe(true);
-    expect(isEchoOf('east', wordsOf('it rises in the east'))).toBe(false);
   });
 });
 
@@ -70,17 +87,18 @@ describe('total', () => {
     expect(isEchoOf('', wordsOf(LINE))).toBe(false);
     expect(isEchoOf('...', wordsOf(LINE))).toBe(false);
     expect(isEchoOf('um uh', wordsOf(LINE))).toBe(false);
-    expect(isEchoOf('From Vega.', [])).toBe(false);
+    expect(isEchoOf('From Cedar.', [])).toBe(false);
   });
 
   test('more heard words than the reply window could hold is a person', () => {
-    const many = Array.from({ length: ECHO_WORDS_KEPT + 1 }, () => 'climbs').join(' ');
+    const many = Array.from({ length: ECHO_WORDS_KEPT + 1 }, () => 'hosts').join(' ');
     expect(isEchoOf(many, wordsOf(LINE))).toBe(false);
   });
 
   test('a long reply window and long words are handled', () => {
     const reply = Array.from({ length: ECHO_WORDS_KEPT + 30 }, (_, at) => `word${at}`);
     expect(isEchoOf(`${reply.at(-3)} ${reply.at(-2)} ${reply.at(-1)}`, reply)).toBe(true);
+    expect(isEchoOf(`${reply[0]} ${reply[1]}`, reply)).toBe(false);
     expect(isEchoOf('a'.repeat(60) + ' ' + 'b'.repeat(60), wordsOf(LINE))).toBe(false);
   });
 

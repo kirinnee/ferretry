@@ -51,19 +51,20 @@ export interface BargeWiring {
 export function createBargeWiring(effects: BargeEffects): BargeWiring {
   const detector = createBargeInDetector();
   const confirm = createBargeConfirm();
+  /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
+  const replies = createHeardReplies();
   const wins = createSpeechWins(() => {
     effects.interruptWork();
     // The turn is being stopped: whatever it still had to say is dropped with it.
+    replies.cut();
     effects.stop();
   });
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
   let openTurn = 0;
   let working = false;
-  /** The reply's words heard recently, oldest first, and how many units have passed since the machine's voice last read. */
-  let recent: string[] = [];
-  let quiet = 0;
   const act = (action: BargeAction | undefined): void => {
+    if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
   };
   return {
@@ -72,26 +73,76 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
-      quiet = armed ? 0 : quiet + 1;
-      if (quiet * UNIT_MS > ECHO_TAIL_MS) recent = [];
+      replies.unit(armed);
       wins.observe({ working, openTurn });
       const fired = detector.push(samples, armed);
       act(confirm.unit({ now, unit, armed, sounding, fired, loud: detector.loud() }));
     },
     snapshot({ state, turn, began }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
-      if (began !== undefined) confirm.began(turn, began);
+      if (began !== undefined) {
+        confirm.began(turn, began);
+        replies.began(turn, began);
+      }
     },
-    spoken(text) {
-      quiet = 0;
-      recent = [...recent, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
-    },
+    spoken: text => replies.spoken(text, units),
     words({ turn, text }) {
       wins.observe({ working, openTurn });
-      if (isEchoOf(text, recent)) return;
+      // A stop word never reaches this filter as an echo (`isEchoOf`): it always goes on to stop the reply.
+      if (isEchoOf(text, replies.of(turn))) return;
       act(confirm.words(turn, text));
       wins.words(turn, text);
     },
     release: () => act(confirm.release()),
+  };
+}
+
+/** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
+const TURNS_KEPT = 8;
+
+/**
+ * The reply words the page heard read, PER REPLY (review 3378, 3). A turn is compared with the reply that was being read when its
+ * speech began, so a replacement never inherits the cut reply's words, while the turn that was in flight when it was cut (and its
+ * tail) still sees them. A reply ends when this page stops it, or when the reader stops; the words are forgotten
+ * {@link ECHO_TAIL_MS} after the reader stopped. Time is counted in the microphone units it is fed.
+ */
+function createHeardReplies() {
+  /** The newest last; at most two: the one being read and the one cut before it. */
+  let replies: { readonly from: number; words: readonly string[] }[] = [];
+  /** The next text read starts a new reply. */
+  let ended = true;
+  /** Units since the reader last read, and whether it was reading at the last unit. */
+  let quiet = 0;
+  let reading = false;
+  const onsets = new Map<number, number>();
+  return {
+    unit(armed: boolean): void {
+      // The reader stopping ends the reply (text that arrives before it starts belongs to the reply it starts).
+      if (reading && !armed) ended = true;
+      reading = armed;
+      quiet = armed ? 0 : quiet + 1;
+      if (quiet * UNIT_MS > ECHO_TAIL_MS) replies = [];
+    },
+    cut(): void {
+      ended = true;
+    },
+    began(turn: number, unit: number): void {
+      onsets.delete(turn);
+      onsets.set(turn, unit);
+      if (onsets.size > TURNS_KEPT) onsets.delete(onsets.keys().next().value as number);
+    },
+    spoken(text: string, unit: number): void {
+      quiet = 0;
+      if (ended || replies.length === 0) replies = [...replies.slice(-1), { from: unit, words: [] }];
+      ended = false;
+      const newest = replies.at(-1);
+      if (newest !== undefined) newest.words = [...newest.words, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
+    },
+    /** The words of the reply being read when `turn`'s speech began (the newest, when the machine has not placed it). */
+    of(turn: number): readonly string[] {
+      const onset = onsets.get(turn);
+      const reply = onset === undefined ? replies.at(-1) : replies.findLast(each => each.from <= onset);
+      return reply?.words ?? [];
+    },
   };
 }
