@@ -1,0 +1,41 @@
+/**
+ * WHEN A TURN HAS NOT ENDED YET: the words the person stopped on read as unfinished ("Our budget for dinner is"), so voice mode
+ * holds them and keeps listening instead of sending half a sentence. Pure text rules, no audio and no I/O.
+ *
+ * A missing end mark is deliberately NOT a signal: the Google engine and the unit rig write unpunctuated words, and it would hold
+ * every turn there.
+ */
+
+/**
+ * Last words that leave a sentence open: articles, prepositions, conjunctions, auxiliaries, subject pronouns and fillers.
+ * `it`, `this` and `that` are NOT here: they end finished sentences ("merge it?", "do this.", "fix that."); nor are `there`,
+ * `now`, `please` and `ok`.
+ */
+const DANGLING: ReadonlySet<string> = new Set([
+  ...['a', 'an', 'the', 'my', 'your', 'our', 'their', 'his', 'her', 'its', 'some', 'any', 'every'],
+  ...['to', 'for', 'of', 'in', 'on', 'at', 'with', 'from', 'into', 'onto', 'about', 'by', 'as', 'than', 'like', 'via'],
+  ...['and', 'but', 'or', 'nor', 'so', 'because', 'if', 'when', 'while', 'whereas', 'although', 'though', 'unless'],
+  ...['until', 'since', 'whether', 'then', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am', 'will', 'would'],
+  ...['can', 'could', 'should', 'shall', 'may', 'might', 'must', 'have', 'has', 'had', 'do', 'does', 'did'],
+  ...['i', 'we', 'you', 'they', 'he', 'she', 'um', 'uh', 'er', 'erm', 'hmm'],
+]);
+
+const OPEN_MARK = /(?:[,;:\-–—…]|\.\.\.)$/u;
+
+/** Whether these words read as stopped in the middle: a trailing comma, dash or ellipsis, or a last word that needs a next one. */
+export function looksUnfinished(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === '') return false;
+  if (OPEN_MARK.test(trimmed)) return true;
+  const last = trimmed.split(/\s+/u).at(-1) ?? '';
+  const word = last.toLowerCase().replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+  return DANGLING.has(word);
+}
+
+/** The held words and the words that carried on, as one message. The decoder capitalises each take, so a continuation is lower-cased. */
+export function joinHeld(held: string, next: string): string {
+  const open = !/[.?!]$/u.test(held.trim());
+  const keepCase = /^I(?:\s|')/u.test(next);
+  const tail = open && !keepCase ? next.replace(/^\p{Lu}/u, letter => letter.toLowerCase()) : next;
+  return `${held} ${tail}`;
+}
