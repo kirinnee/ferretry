@@ -843,3 +843,101 @@ describe('local only: the page hears the microphone, the machine is sent silence
     expect(units[5]?.local).toBeUndefined();
   });
 });
+
+describe("the page's echo canceller sits between the capture and the units", () => {
+  /** A stand-in canceller: it halves the block and says which echo it expects, and logs when it was asked. */
+  const rig = async (echoes: number[] = [7]) => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    const log: string[] = [];
+    const asked: { block: Float32Array; playbackTime: number | undefined }[] = [];
+    let call = 0;
+    const encoding = encoderOf({ encoded: 0 });
+    const mic = browserMic(
+      f.environment,
+      linkClass =>
+        encoding(linkClass).then(real => ({
+          ...real,
+          encode: async samples => {
+            log.push('encode');
+            return await real.encode(samples);
+          },
+        })),
+      (block, _context, playbackTime) => {
+        log.push('cancel');
+        asked.push({ block: Float32Array.from(block), playbackTime });
+        const echo = echoes[Math.min(call, echoes.length - 1)] as number;
+        call += 1;
+        return { out: Float32Array.from(block, sample => sample / 2), echo };
+      },
+    );
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    log.length = 0; // the silence packet encoded at start
+    return { f, units, mic, log, asked };
+  };
+
+  test('each unmuted block is cancelled before it is cut and encoded: the encoder and the units get the cancelled sound', async () => {
+    const { f, units, log, asked } = await rig();
+    f.node.onaudioprocess?.({
+      inputBuffer: { getChannelData: () => new Float32Array(1920).fill(0.5) },
+      playbackTime: 3.25,
+    });
+    await flush();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.playbackTime).toBe(3.25);
+    expect(asked[0]?.block).toHaveLength(1920);
+    expect(log.slice(0, 4)).toEqual(['cancel', 'encode', 'encode', 'encode']);
+    expect(units).toHaveLength(3);
+    expect(units[0]?.samples[0]).toBe(8_192); // 0.5 halved, not 0.5
+    expect(peakOf(units[0] as MicUnit)).toBe(8_192);
+  });
+
+  test('every unit says the echo expected in it: the most of the blocks that make it', async () => {
+    const { f, units } = await rig([1, 5, 2]);
+    const block = (): { inputBuffer: { getChannelData: () => Float32Array } } => ({
+      inputBuffer: { getChannelData: () => new Float32Array(1000).fill(0.1) },
+    });
+    f.node.onaudioprocess?.(block()); // samples 0-999: unit 0 (0-639) is block 1's alone; 640-999 wait
+    f.node.onaudioprocess?.(block()); // 1000-1999: unit 1 (640-1279) is blocks 1 and 2; unit 2 (1280-1919) block 2's
+    f.node.onaudioprocess?.(block()); // 2000-2999: unit 3 (1920-2559) is blocks 2 and 3
+    await flush();
+    expect(units.map(unit => unit.echo)).toEqual([1, 5, 5, 5]);
+  });
+
+  test('a muted block is never cancelled and never encoded as sound; its units say no echo', async () => {
+    const { f, units, mic, asked } = await rig();
+    mic.setMuted(true);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(0);
+    expect(units).toHaveLength(3);
+    expect(units.every(unit => peakOf(unit) === 0 && unit.echo === undefined)).toBe(true);
+    // The first block after Unmute may hold audio from while muted: it goes as zeros and is not cancelled either.
+    mic.setMuted(false);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(0);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
+  test("under the phone's own voice the cancelled sound is what the page hears, and the echo rides it, while zeros go upstream", async () => {
+    const { f, units, mic } = await rig([3]);
+    mic.setLocalOnly?.(true);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(units).toHaveLength(3);
+    expect(units.every(unit => peakOf(unit) === 0)).toBe(true);
+    expect(units[0]?.local?.[0]).toBe(8_192);
+    expect(units[0]?.echo).toBe(3);
+  });
+
+  test("keeps the browser's own echo cancellation on", () => {
+    const f = fake(16_000);
+    void browserMic(f.environment, encoder).start(() => undefined, 'clean', FAILED);
+    return flush().then(() => {
+      expect(f.constraints[0]).toMatchObject({ audio: { echoCancellation: true } });
+    });
+  });
+});

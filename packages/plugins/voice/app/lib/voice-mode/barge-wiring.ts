@@ -33,8 +33,9 @@ export interface BargeWiring {
    * One unit of the microphone as the machine hears it: EVERY unit the stream sends, in order, from its first, so the count here is
    * the machine's (a snapshot's `began` is a unit number on it). `armed`: the machine's voice is reading (from before its first sound).
    * `working`: the ferret is. `sounding`: the reply's sound is actually in the player (left out, the same as `armed`).
+   * `echo`: the echo the page's canceller expects is left in this unit (`MicUnit.echo`): while armed, sound under twice it never counts.
    */
-  unit(samples: Int16Array, armed: boolean, working: boolean, sounding?: boolean): void;
+  unit(samples: Int16Array, armed: boolean, working: boolean, sounding?: boolean, echo?: number): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
    * words count as talking over the reply, `barge-confirm.ts`).
@@ -73,14 +74,14 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking, sounding = armed) {
+    unit(samples, armed, isWorking, sounding = armed, echo = 0) {
       const unit = units;
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
       replies.unit(armed);
       wins.observe({ working, openTurn });
-      const fired = detector.push(samples, armed);
+      const fired = detector.push(samples, armed, echo);
       act(confirm.unit({ now, unit, armed, sounding, fired, loud: detector.loud() }));
     },
     snapshot({ state, turn, began }) {

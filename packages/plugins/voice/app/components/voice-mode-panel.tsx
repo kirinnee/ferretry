@@ -63,6 +63,7 @@ import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
+import { echoReference } from '../lib/stream/echo-reference.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
@@ -175,6 +176,8 @@ export function VoiceModeSlot({
   useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // How well the page cancelled its own reply, as counts only, when a reply ends.
+  useEffect(() => echoReference.onReplyEnd(counts => console.info('[voice-mode] echo', counts)), []);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
   return (
@@ -666,14 +669,20 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture) => {
+        onMicUnit: (samples, local, heardAtCapture, echo) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, heardAtCapture ?? replyHeard(player));
+          barge.unit(
+            samples,
+            live.current.machineVoice,
+            workNow.current.working,
+            heardAtCapture ?? replyHeard(player),
+            echo,
+          );
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

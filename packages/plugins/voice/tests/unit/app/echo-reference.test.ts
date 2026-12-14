@@ -1,0 +1,225 @@
+import { describe, expect, test } from 'bun:test';
+import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import type { EchoCanceller } from '../../../app/lib/stream/echo-canceller.ts';
+import { type ClockContext, createEchoReference } from '../../../app/lib/stream/echo-reference.ts';
+import { forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
+import { createReplyPlayer, createVoiceModePlayer, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
+import { outputRig } from '../../support/app/output-env.ts';
+
+const RATE = STREAM_SAMPLE_RATE;
+
+/** A canceller that records the reference it is handed and passes the microphone through. */
+function spy() {
+  const refs: Float32Array[] = [];
+  const canceller: EchoCanceller = {
+    process: (mic, ref) => {
+      refs.push(Float32Array.from(ref));
+      return { out: Float32Array.from(mic), echo: 7 };
+    },
+    stats: () => ({ erleDb: 12.34, delayMs: 41.6, warm: true }),
+    reset: () => undefined,
+  };
+  return { canceller, refs };
+}
+
+/** A context whose clock and wall-clock stamp the suite controls. */
+const clock = (contextTime: number, performanceTime: number, state = 'running'): ClockContext & { state: string } => ({
+  currentTime: contextTime,
+  state,
+  getOutputTimestamp: () => ({ contextTime, performanceTime }),
+});
+
+/** One second of 1…n so a sample's value says where in the played sound it is. */
+const ramp = (length: number, from = 1): Float32Array => Float32Array.from({ length }, (_, index) => from + index);
+
+describe('the played-sound timeline', () => {
+  test('maps the microphone block onto the output clock through both contexts', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    // Output: context second 5 is heard at wall 1000 ms. Microphone: its second 2 is at wall 1000 ms too.
+    reference.bind(clock(5, 1000));
+    reference.note(ramp(RATE), 5.5);
+    const micContext = clock(2, 1000);
+    // A 256-sample block is "played" at 2.5 s; it began two blocks (512 samples = 32 ms) before that: mic second 2.468 = wall 1468 ms = output 5.468.
+    const playback = 2.5;
+    const block = new Float32Array(256);
+    const result = reference.cancel(block, micContext, playback);
+    expect(result.echo).toBe(7);
+    // Output second 5.468 is 0.032 s before the piece starts (5.5): the first 512 samples of the reference are zeros, so the whole block is.
+    expect(refs[0]?.every(sample => sample === 0)).toBe(true);
+    // A block that began exactly at the piece's start reads its first samples.
+    const later = reference.cancel(block, micContext, playback + 0.032);
+    expect(later.echo).toBe(7);
+    expect(refs[1]?.[0]).toBe(1);
+    expect(refs[1]?.[255]).toBe(256);
+  });
+
+  test('the fallback clock is currentTime less the output latency, read now', () => {
+    const { canceller, refs } = spy();
+    let wall = 1000;
+    const reference = createEchoReference({ canceller, now: () => wall });
+    reference.bind({ currentTime: 10, outputLatency: 0.1, state: 'running' });
+    // Heard now: output second 9.9. A piece scheduled at 9.9 starts right now.
+    reference.note(ramp(RATE), 9.9);
+    const mic: ClockContext = { currentTime: 3, outputLatency: 0, state: 'running' };
+    wall = 1000;
+    reference.cancel(new Float32Array(256), mic, 3 + (2 * 256) / RATE);
+    // The block began (playbackTime - 2 blocks) = 3 s = the mic's "now" = wall 1000 = output 9.9: it reads the piece's first samples.
+    expect(refs[0]?.[0]).toBe(1);
+  });
+
+  test('a suspended output gives a zero reference', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    const output = clock(5, 1000, 'suspended');
+    reference.bind(output);
+    reference.note(ramp(RATE), 5);
+    reference.cancel(new Float32Array(256), clock(2, 1000), 2.5);
+    expect(refs[0]?.every(sample => sample === 0)).toBe(true);
+    // No output at all: zeros as well.
+    reference.bind(undefined);
+    reference.cancel(new Float32Array(256), clock(2, 1000), 2.5);
+    expect(refs[1]?.every(sample => sample === 0)).toBe(true);
+  });
+
+  test('cut drops what was scheduled after it, keeping what came before', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    reference.bind(clock(5, 1000));
+    reference.note(ramp(RATE), 5);
+    // Cut half a second in.
+    reference.cut(5.5);
+    const micContext = clock(2, 1000);
+    // A block starting at output 5.4 (mic 2.4 - this is playbackTime 2.4 + 2 blocks) reads 0.1 s of sound, then zeros after the cut.
+    reference.cancel(new Float32Array(2048), micContext, 2.4 + (2 * 2048) / RATE);
+    const read = refs[0] as Float32Array;
+    const start = Math.round(0.4 * RATE);
+    expect(read[0]).toBe(start + 1);
+    expect(read[Math.round(0.1 * RATE) - 1]).toBeGreaterThan(0);
+    expect(read[Math.round(0.1 * RATE) + 5]).toBe(0);
+  });
+
+  test('a small clock jitter does not break the timeline; a large jump re-anchors it', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    reference.bind(clock(5, 1000));
+    reference.note(ramp(10 * RATE), 5);
+    const first = 2.2;
+    reference.cancel(new Float32Array(256), clock(2, 1000), first + 0.032);
+    // The next block is 1 ms late by the clocks: still continuous with the first (same reads, no skipped sample).
+    reference.cancel(new Float32Array(256), clock(2, 1000), first + 0.032 + 256 / RATE + 0.001);
+    const a = refs[0] as Float32Array;
+    const b = refs[1] as Float32Array;
+    expect(Math.abs((b[0] as number) - ((a[255] as number) + 1))).toBeLessThanOrEqual(1);
+    // A block 1.468 s after the first is a jump, not jitter: it reads where the clocks say.
+    reference.cancel(new Float32Array(256), clock(2, 1000), first + 1.5);
+    const c = refs[2] as Float32Array;
+    expect((c[0] as number) - (a[0] as number)).toBeCloseTo(1.468 * RATE, -1);
+  });
+
+  test('says its counts, and only counts, at the end of a reply: on a cut and when the sound has run out', () => {
+    const { canceller } = spy();
+    const reported: unknown[] = [];
+    const reference = createEchoReference({ canceller, now: () => 1000 });
+    const stop = reference.onReplyEnd(counts => reported.push(counts));
+    reference.bind({ currentTime: 5, outputLatency: 0, state: 'running' });
+    reference.note(ramp(RATE / 2), 5);
+    reference.cut(5.2);
+    expect(reported).toEqual([{ erleDb: 12.3, delayMs: 42, warm: true }]);
+    // A second cut with nothing played since says nothing.
+    reference.cut(5.3);
+    expect(reported).toHaveLength(1);
+    // A reply that plays out: reported once the sound has been over for half a second.
+    reference.note(ramp(RATE / 2), 6);
+    const output = { currentTime: 6.2, outputLatency: 0, state: 'running' };
+    reference.bind(output);
+    reference.cancel(new Float32Array(256), { currentTime: 6, state: 'running' }, 6.1);
+    expect(reported).toHaveLength(1);
+    reference.bind({ currentTime: 7.2, outputLatency: 0, state: 'running' });
+    reference.cancel(new Float32Array(256), { currentTime: 7, state: 'running' }, 7.1);
+    expect(reported).toHaveLength(2);
+    expect(Object.keys(reported[1] as object).sort()).toEqual(['delayMs', 'erleDb', 'warm']);
+    // A listener that has stopped hears no more.
+    stop();
+    reference.note(ramp(RATE / 2), 8);
+    reference.cut(8.2);
+    expect(reported).toHaveLength(2);
+  });
+
+  test('ignores a piece with no samples or a time that is not a number', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    reference.bind(clock(5, 1000));
+    reference.note(new Float32Array(0), 5);
+    reference.note(ramp(100), Number.NaN);
+    reference.cancel(new Float32Array(256), clock(2, 1000), 2.5);
+    expect(refs[0]?.every(sample => sample === 0)).toBe(true);
+  });
+
+  test('old sound is forgotten once it is well past', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    reference.bind(clock(5, 1000));
+    reference.note(ramp(100), 5);
+    // The output is now at 20 s: the piece due at 5 s is long past and is dropped on the first block.
+    reference.bind(clock(20, 1000));
+    reference.cancel(new Float32Array(256), clock(2, 1000), 2.5);
+    // Even asked for again on a clock that points back at it, there is nothing left to read.
+    reference.bind(clock(5, 1000));
+    reference.cancel(new Float32Array(256), clock(2, 1000), 2.5);
+    expect(refs[1]?.every(sample => sample === 0)).toBe(true);
+  });
+});
+
+/** Which player writes into the page's timeline: the voice-mode one does, Settings › Hear it never does. */
+describe('who notes into the timeline', () => {
+  const open = async () => ({
+    engine: 'wasm' as const,
+    decode: async () => new Float32Array(640).fill(0.5),
+    close: () => undefined,
+  });
+  const flush = async (): Promise<void> => {
+    for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const spyReference = () => {
+    const log = { bound: 0, noted: [] as { samples: Float32Array; at: number }[], cuts: [] as number[] };
+    return {
+      log,
+      reference: {
+        bind: () => {
+          log.bound += 1;
+        },
+        note: (samples: Float32Array, at: number) => void log.noted.push({ samples, at }),
+        cut: (at: number) => void log.cuts.push(at),
+      },
+    };
+  };
+
+  test('the voice-mode player binds the page output, notes each piece it schedules and cuts on stop', async () => {
+    const r = outputRig();
+    unlockVoiceOutput(r.environment);
+    const { log, reference } = spyReference();
+    const player = createVoiceModePlayer(open, reference);
+    expect(log.bound).toBe(1);
+    player.play([Uint8Array.of(1)], 640, 0);
+    await flush();
+    expect(log.noted).toHaveLength(1);
+    expect(log.noted[0]?.samples).toHaveLength(640);
+    expect(log.noted[0]?.at).toBeCloseTo(4.15, 5);
+    player.stop();
+    expect(log.cuts).toEqual([4]);
+    forgetVoiceOutput();
+  });
+
+  test('a Hear-it player (no listener) plays and stops without telling anyone', async () => {
+    const r = outputRig();
+    const context = r.environment.createContext() as unknown as PlayerContext;
+    const { log } = spyReference();
+    const player = createReplyPlayer(context, open);
+    player.play([Uint8Array.of(1)], 640, 0);
+    await flush();
+    player.stop();
+    expect(player.scheduled?.()).toBe(1);
+    expect(log).toEqual({ bound: 0, noted: [], cuts: [] });
+  });
+});

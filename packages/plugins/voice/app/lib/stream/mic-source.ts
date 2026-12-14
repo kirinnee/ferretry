@@ -1,4 +1,5 @@
 import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { type EchoCancel, echoReference } from './echo-reference.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
 import type { MicSource, MicState, MicUnit } from './voice-stream.ts';
 
@@ -66,13 +67,16 @@ export function resampler(from: number, to: number): (block: Float32Array) => Fl
 }
 
 /**
- * The real microphone: echo cancellation on (voice mode keeps the mic open while the machine speaks), 16 kHz mono, in
+ * The real microphone: the browser's echo cancellation on (voice mode keeps the mic open while the machine speaks) and the page's own
+ * on top of it (`echo-reference.ts`: each unmuted block less the reply the page was playing, BEFORE the units are made, so the
+ * encoder and barge-in both get the cancelled sound and each unit says how much echo may be left in it), 16 kHz mono, in
  * 640-sample units, each encoded to its constant-size Opus packet here, before it goes anywhere (the stream only frames it). A ScriptProcessor, not an AudioWorklet, on purpose: a worklet is a second script the page policy would
  * have to allow, and this one runs on the same schedule the whole time the mic is open, which is what the stream needs.
  */
 export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
+  cancel: EchoCancel = (block, from, at) => echoReference.cancel(block, from, at),
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
@@ -94,6 +98,8 @@ export function browserMic(
   let rate = STREAM_SAMPLE_RATE;
   let resample = resampler(rate, STREAM_SAMPLE_RATE);
   let queue = new Float32Array(0);
+  /** The echo expected in what `queue` holds of the block it came from. */
+  let queueEcho = 0;
   /** Muted time is zero samples, made HERE where the audio is captured, before any of it is buffered or resampled. */
   let muted = false;
   /** The first block after Unmute may hold audio captured while muted (a block is up to 128 ms old), so it is sent as zeros. */
@@ -118,6 +124,7 @@ export function browserMic(
   /** Pending samples and resampler state belong to one side of a mute edge: neither crosses it. */
   const reset = (): void => {
     queue = new Float32Array(0);
+    queueEcho = 0;
     resample = resampler(rate, STREAM_SAMPLE_RATE);
   };
   const pause = (): void => {
@@ -250,7 +257,7 @@ export function browserMic(
       }
       /** Units go out in the order they were captured, each after its own encode. */
       let encoding: Promise<void> = Promise.resolve();
-      const emit = (samples: Int16Array, mutedAtCapture: boolean, heard: boolean): void => {
+      const emit = (samples: Int16Array, mutedAtCapture: boolean, heard: boolean, echo: number): void => {
         encoding = encoding
           .then(async () => {
             if (wanted !== generation) return;
@@ -261,11 +268,11 @@ export function browserMic(
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet, heard });
+                kept.push({ samples, packet, heard, echo });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard });
-            } else onUnit({ samples, packet, heard });
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo });
+            } else onUnit({ samples, packet, heard, echo });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -283,10 +290,11 @@ export function browserMic(
         });
       };
       stream = granted;
-      context = environment.createContext(STREAM_SAMPLE_RATE);
-      source = context.createMediaStreamSource(stream);
-      node = context.createScriptProcessor(2048, 1, 1);
-      rate = context.sampleRate;
+      const captureContext = environment.createContext(STREAM_SAMPLE_RATE);
+      context = captureContext;
+      source = captureContext.createMediaStreamSource(stream);
+      node = captureContext.createScriptProcessor(2048, 1, 1);
+      rate = captureContext.sampleRate;
       reset();
       node.onaudioprocess = event => {
         // Zeros stand in for a muted block, so the unit cadence goes on and no muted sample is ever buffered or interpolated.
@@ -294,18 +302,25 @@ export function browserMic(
         const raw = event.inputBuffer.getChannelData(0);
         const mutedAtCapture = muted || straddles;
         const heardAtCapture = heardNow();
-        const fresh = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
+        const resampled = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
+        // A muted or straddling block is zeros and stays so: it is never cancelled, never encoded as sound.
+        const cancelled = mutedAtCapture ? undefined : cancel(resampled, captureContext, event.playbackTime);
+        const fresh = cancelled?.out ?? resampled;
+        const blockEcho = cancelled?.echo ?? 0;
         straddles = false;
         const joined = new Float32Array(queue.length + fresh.length);
         joined.set(queue, 0);
         joined.set(fresh, queue.length);
         let at = 0;
+        let carried = queueEcho;
         for (; at + UNIT_SAMPLES <= joined.length; at += UNIT_SAMPLES) {
           const unitSamples = new Int16Array(UNIT_SAMPLES);
           for (let index = 0; index < UNIT_SAMPLES; index += 1)
             unitSamples[index] = Math.max(-32768, Math.min(32767, Math.round((joined[at + index] ?? 0) * 32768)));
-          emit(unitSamples, mutedAtCapture, heardAtCapture);
+          emit(unitSamples, mutedAtCapture, heardAtCapture, Math.max(carried, blockEcho));
+          carried = 0;
         }
+        queueEcho = at < joined.length ? Math.max(carried, blockEcho) : 0;
         queue = joined.slice(at);
       };
       // The node only runs while it is connected to an output; a gain of zero keeps the person from hearing themselves.
