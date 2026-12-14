@@ -17,7 +17,7 @@ export function parseFerretryNotice(text: string): string | null {
 }
 
 const TURN_POINTER_TAIL =
-  ' now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.';
+  ' now, then carefully follow every instruction inside it. This is your complete task for this turn.';
 const TURN_POINTER_HEAD = 'Read the file ';
 const QUEUED_POINTER_HEAD = 'Read the queued message file at ';
 const QUEUED_POINTER_TAIL = ' completely now, then follow every instruction inside it.';

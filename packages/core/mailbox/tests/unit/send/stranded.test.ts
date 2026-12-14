@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import { queuedMessageInstruction, turnFileInstruction } from '../../../contract/index.ts';
 import should from 'should';
-import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   retractedText,
   sameComposerText,
@@ -50,7 +50,7 @@ function wrapped(text: string, width: number): string {
 
 describe('recognising our own stranded pointer', () => {
   it('matches the pointer exactly, re-wrapped at any width, and clipped after the whole path', () => {
-    const clipped = `${OURS.slice(0, OURS.indexOf('.md') + ' now. It'.length + 3)}…`;
+    const clipped = `${OURS.slice(0, OURS.indexOf('.md') + ' now, then'.length + 3)}…`;
 
     should(showsOwnPointer(OURS, OURS)).be.true();
     should(showsOwnPointer(wrapped(OURS, 37), OURS)).be.true();
@@ -97,7 +97,7 @@ describe('leaving everything else alone', () => {
     should(showsOwnPointer(`${OURS} and also fix the tests`, OURS)).be.false();
     should(showsOwnPointer(OURS.slice(0, -10), OURS)).be.false();
     should(showsOwnPointer(OURS.replace('turn-012', 'turn-013'), OURS)).be.false();
-    should(showsOwnPointer(OURS.replace('act on it directly, ', ''), OURS)).be.false();
+    should(showsOwnPointer(OURS.replace('carefully ', ''), OURS)).be.false();
   });
 
   it('refuses another session’s pointer, and a clip that cut into the path so it could be anyone’s', () => {
@@ -317,10 +317,10 @@ describe('&B153: a taken-back pointer is claimed only whole (review round 4)', (
 
   it('claims it re-wrapped, never clipped, cut short or edited', () => {
     should(strandedSend(wrapped(OURS, 37), [delivered])?.sendId).equal('send-1');
-    const clipped = `${OURS.slice(0, OURS.indexOf('.md') + ' now. It'.length + 3)}…`;
+    const clipped = `${OURS.slice(0, OURS.indexOf('.md') + ' now, then'.length + 3)}…`;
     should(strandedSend(clipped, [delivered])).be.undefined();
     should(strandedSend(`${OURS.slice(0, OURS.indexOf('.md') + 3)} …`, [delivered])).be.undefined();
-    should(strandedSend(OURS.replace('act on it directly, ', ''), [delivered])).be.undefined();
+    should(strandedSend(OURS.replace('carefully ', ''), [delivered])).be.undefined();
     should(strandedSend(`${OURS} and also this`, [delivered])).be.undefined();
     // The same clip of an OPEN send is still claimed, as B144 always did.
     should(strandedSend(clipped, [record()])?.sendId).equal('send-1');

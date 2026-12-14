@@ -34,7 +34,7 @@ import {
 
 /** The wording Conversation writes for a turn pointer and a peer banner (the recognisers read exactly this). */
 const turnFileInstruction = (file: string): string =>
-  `Read the file ${file} now. It is the message the person sent: act on it directly, as if they had typed it here, and never mention the file or that you read it.`;
+  `Read the file ${file} now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
 const peerBanner = (name: string, sessionId: string): string =>
   `[message from ferret ${name} (session ${sessionId}) — not from the owner] To reply: fy send ${name} "<reply>"\n`;
 

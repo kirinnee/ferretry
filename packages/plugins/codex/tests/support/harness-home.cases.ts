@@ -171,6 +171,38 @@ export function harnessHomeCases(): void {
         });
   });
 
+  describe('the AGENTS.md a launch writes tells a ferret to act on a turn file without mentioning it', () => {
+    // Mailbox owns the sentence (`instructions/turn-file.md`; its own unit test pins the declaration): a long message is
+    // delivered as a "Read the file …/turns/turn-N.md now…" pointer, and a ferret that narrates reading it shows a person
+    // words they never typed. Same active path as above, for auto and interactive ferrets, lead and helper alike.
+    const TURN_FILE = join(import.meta.dir, '../../../../core/mailbox/instructions/turn-file.md');
+    const snapshot = buildSnapshot(
+      [
+        {
+          id: 'mailbox',
+          instructions: [{ id: 'turn-file', text: 'instructions/turn-file.md', when: { role: 'any' } }],
+        } as never,
+      ],
+      [],
+      () => readFileSync(TURN_FILE, 'utf8'),
+    );
+    const WORDS = readFileSync(TURN_FILE, 'utf8').trim();
+
+    for (const mode of ['auto', 'interactive'] as const)
+      for (const role of ['lead', 'helper'] as const)
+        test(`a ${mode} ${role} reads it`, async () => {
+          const { harness } = build();
+          const home = await harness.homeFor('f2' as FerretId);
+          const instructions = snapshot.instructions.filter(
+            entry => entry.when.role === undefined || entry.when.role === 'any' || entry.when.role === role,
+          );
+          await harness.prepareHome({ ...spec('f2', home), role, mode, instructions } as unknown as LaunchSpec);
+          const agents = await readFile(join(home, 'AGENTS.md'), 'utf8');
+          expect(agents).toContain(WORDS);
+          expect(agents).toContain('never mention the file or that you read it');
+        });
+  });
+
   describe('the Codex harness over the real kernel roots', () => {
     test('S42 the home homeFor names ends 0700 before launch, a link at agent-homes/<ferret> is refused, and nothing runs', async () => {
       const { harness } = build();
