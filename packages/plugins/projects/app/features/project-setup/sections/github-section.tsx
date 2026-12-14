@@ -1,55 +1,45 @@
 /**
- * THE GITHUB BODY (wizard step 4, and a setup section later): who acts for each GitHub owner the project's repos are under.
+ * THE GITHUB BODY (wizard step 4, and a setup section later): which connected GitHub account this project uses.
  *
- * Git accounts proposes it from the SSH nicknames the repos use ("AtomiCloud → @adelphi-liong · from your `github-atomi`
- * key"), and ONE press, "Use these", writes the owner map and links the accounts to the project. Each owner then reads as
- * ready, needing a push key, needing its account connected (as exactly that login), or waiting for a pick.
+ * The person picks ONE by hand from the accounts connected on this machine, and ONE press ("Use this account") links it to
+ * the project: `PUT /v1/projects/:id/accounts`. Nothing is proposed from SSH nicknames and the machine-wide owner map is not
+ * touched. A picked account that has no push key yet offers "Set up push and signing"; with no account connected the
+ * body shows Git accounts' own connect card.
  *
- * `useGithubSetup` is the state and the one write; `GithubSection` draws it. Nothing here is secret: logins, owner names,
- * account ids, SSH host names, and a public key fingerprint.
+ * `useGithubSetup` is the state and the one write; `GithubSection` draws it. Nothing here is secret: logins, account ids
+ * and a public key fingerprint.
  */
-import { ConfirmToSee, SelectBox, Spinner } from '@ferretry/app/ui';
+import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
+import { ConfirmToSee, Spinner } from '@ferretry/app/ui';
 import { Check, KeyRound, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
-import { setProjectAccounts, setUpKeys } from '../../create-project/accounts-api.ts';
+import {
+  type GitAccountRow,
+  accountHasKeys,
+  setProjectAccounts,
+  setUpKeys,
+} from '../../create-project/accounts-api.ts';
 import { ConnectCard } from '../../create-project/connect-card.tsx';
 import type { GitAccountsState } from '../../create-project/use-git-accounts.ts';
 import {
-  canUse,
-  checkLine,
-  choices,
-  fallbackRows,
-  linkedAfter,
+  accountsAfter,
+  CHECK_LINE,
+  chosenAccount,
+  hasGithubRepos,
+  isChange,
+  NO_ACCOUNT_LINE,
   NO_GITHUB_LINE,
-  type OwnerLine,
-  ownerLines,
-  proposalRepos,
-  shareLine,
+  pushLine,
   SKIP_LINE,
 } from '../github-model.ts';
-import {
-  type OwnerCheck,
-  type OwnerRow,
-  ownerKey,
-  type ProposalFollow,
-  proposeOwners,
-  readOwnerMap,
-  saveOwnerMap,
-} from '../owner-map-api.ts';
 import { StepWait, type StepWaitProps } from '../step-wait.tsx';
-
-type Proposal =
-  | { readonly phase: 'none' }
-  | { readonly phase: 'running'; readonly checks: readonly OwnerCheck[] }
-  | { readonly phase: 'done'; readonly rows: readonly OwnerRow[] }
-  | { readonly phase: 'failed'; readonly message: string; readonly rows: readonly OwnerRow[] };
 
 type Link =
   | { readonly phase: 'idle' }
   | { readonly phase: 'busy' }
-  | { readonly phase: 'done'; readonly held: boolean }
+  | { readonly phase: 'done' }
   | { readonly phase: 'failed'; readonly message: string };
 
 type KeyState =
@@ -64,79 +54,31 @@ export interface GithubSetupInputs {
   readonly repos: readonly ProjectRepo[];
   readonly accounts: GitAccountsState;
   readonly onLinked?: (accountIds: readonly string[]) => void;
-  /** Tests' polling. */
-  readonly follow?: ProposalFollow;
 }
 
-export function useGithubSetup({ client, project, repos, accounts, onLinked, follow }: GithubSetupInputs) {
-  // Polling is read when a check starts, never a reason to start another.
-  const polling = useRef(follow);
-  polling.current = follow;
-  const asked = useMemo(() => proposalRepos(repos), [repos]);
-  const [proposal, setProposal] = useState<Proposal>(
-    asked.length === 0 ? { phase: 'none' } : { phase: 'running', checks: [] },
-  );
-  const [map, setMap] = useState<Readonly<Record<string, string>>>({});
-  const [picks, setPicks] = useState<Readonly<Record<string, string>>>({});
+export function useGithubSetup({ client, project, repos, accounts, onLinked }: GithubSetupInputs) {
+  const [picked, setPicked] = useState<string | null>(null);
   const [link, setLink] = useState<Link>({ phase: 'idle' });
   const [keys, setKeys] = useState<Readonly<Record<string, KeyState>>>({});
 
-  useEffect(() => {
-    if (asked.length === 0) {
-      setProposal({ phase: 'none' });
-      return undefined;
-    }
-    const stop = new AbortController();
-    setProposal({ phase: 'running', checks: [] });
-    void proposeOwners(client, asked, {
-      ...polling.current,
-      signal: stop.signal,
-      onProgress: each => !stop.signal.aborted && setProposal({ phase: 'running', checks: each.checks }),
-    }).then(
-      done => !stop.signal.aborted && setProposal({ phase: 'done', rows: done.rows }),
-      (cause: unknown) =>
-        !stop.signal.aborted && setProposal({ phase: 'failed', message: reasonOf(cause), rows: fallbackRows(asked) }),
-    );
-    return () => stop.abort();
-  }, [client, asked]);
-
-  // What the map already says only pre-selects an owner; a map that cannot be read changes nothing here (a save reads it again, and says why).
-  useEffect(() => {
-    let current = true;
-    readOwnerMap(client).then(
-      view => current && setMap(view.owners),
-      () => undefined,
-    );
-    return () => {
-      current = false;
-    };
-  }, [client]);
-
-  const rows = proposal.phase === 'done' || proposal.phase === 'failed' ? proposal.rows : [];
-  const lines = useMemo(
-    () => ownerLines({ rows, accounts: accounts.accounts ?? [], picks, map }),
-    [rows, accounts.accounts, picks, map],
-  );
-  const pick = useCallback(
-    (owner: string, accountId: string) => setPicks(current => ({ ...current, [ownerKey(owner)]: accountId })),
-    [],
-  );
+  const chosen = chosenAccount(picked, project.accounts, accounts.accounts ?? []);
+  const choose = useCallback((accountId: string): void => {
+    setPicked(accountId);
+    setLink({ phase: 'idle' });
+  }, []);
 
   const use = useCallback((): void => {
-    if (link.phase === 'busy') return;
+    if (link.phase === 'busy' || chosen === undefined) return;
     setLink({ phase: 'busy' });
-    const { owners, accounts: ids } = choices(lines);
-    void (async () => {
-      try {
-        const write = await saveOwnerMap(client, owners);
-        await setProjectAccounts(client, project.id, linkedAfter(project.accounts, ids));
-        setLink({ phase: 'done', held: write === 'held' });
+    const ids = accountsAfter(chosen.id, repos);
+    void setProjectAccounts(client, project.id, ids).then(
+      () => {
+        setLink({ phase: 'done' });
         onLinked?.(ids);
-      } catch (cause) {
-        setLink({ phase: 'failed', message: reasonOf(cause) });
-      }
-    })();
-  }, [client, lines, link.phase, onLinked, project.accounts, project.id]);
+      },
+      (cause: unknown) => setLink({ phase: 'failed', message: reasonOf(cause) }),
+    );
+  }, [chosen, client, link.phase, onLinked, project.id, repos]);
 
   const setUpKey = useCallback(
     (accountId: string): void => {
@@ -153,20 +95,19 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
     [accounts, client],
   );
 
-  const read = accounts.accounts !== null;
   return {
-    proposal,
-    lines,
-    total: asked.length,
+    chosen,
     link,
     keys,
-    pick,
+    choose,
     use,
     setUpKey,
-    /** Every owner has an account, the connected accounts were read, and no check is still running. */
-    canUse: read && proposal.phase !== 'running' && proposal.phase !== 'none' && canUse(lines),
+    /** An account is picked, the connected accounts were read, and no link is in flight. */
+    canUse: accounts.accounts !== null && chosen !== undefined && link.phase !== 'busy',
+    /** The pick differs from what the project holds now: the settings Save is for this. */
+    changed: isChange(chosen, project.accounts),
     /** The step has nothing to write: no GitHub repos, so Next is just Next. */
-    nothingToDo: proposal.phase === 'none',
+    nothingToDo: !hasGithubRepos(repos),
   };
 }
 type GithubSetup = ReturnType<typeof useGithubSetup>;
@@ -179,48 +120,46 @@ export interface GithubSectionProps {
   readonly wait?: Pick<StepWaitProps, 'now' | 'tickMs' | 'gate'>;
 }
 
-export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
-  const { proposal, lines, link, keys } = setup;
-  const connected = accounts.accounts?.length ?? 0;
-  const picking = lines.filter(line => line.state.kind === 'pick');
-  const connectedTo = (line: OwnerLine) => (accountId: string) => {
-    accounts.reload();
-    setup.pick(line.owner, accountId);
-  };
+const optionOf = (account: GitAccountRow): ChoiceListOption => ({
+  id: account.id,
+  title: `@${account.login}`,
+  value: account.name === undefined || account.name === '' ? 'GitHub' : `${account.name} · GitHub`,
+  // The app's Content-Security-Policy lets no image in from GitHub's avatar host: the avatar is the login's first letter.
+  icon: (
+    <span
+      aria-hidden="true"
+      className="flex size-6 items-center justify-center rounded-full bg-accent-soft text-meta font-semibold uppercase text-accent"
+    >
+      {account.login.slice(0, 1)}
+    </span>
+  ),
+});
 
-  if (proposal.phase === 'none')
+export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
+  const { chosen, link, keys } = setup;
+  const [more, setMore] = useState(false);
+  const list = accounts.accounts;
+  /** The project holds this account now: just linked, or it was already its account and the pick did not change. */
+  const linked = link.phase === 'done' || (chosen !== undefined && !setup.changed);
+
+  if (setup.nothingToDo)
     return (
       <p className="m-0 text-ui text-muted" data-github="none">
         {NO_GITHUB_LINE}
       </p>
     );
 
+  const connectCard = (onConnected: (accountId: string) => void) => (
+    <ConnectCard provided={connectAccount} connected={list?.length ?? 0} onConnected={onConnected} />
+  );
+  const connected = (accountId: string): void => {
+    accounts.reload();
+    setup.choose(accountId);
+    setMore(false);
+  };
+
   return (
-    <div className="grid min-w-0 gap-md" data-github={proposal.phase}>
-      {proposal.phase === 'running' && (
-        <div data-github-checking="">
-          <StepWait
-            active
-            label="Checking who your SSH keys sign in as…"
-            detail={
-              proposal.checks.length === 0 ? undefined : (
-                <span className="grid gap-0.5">
-                  {proposal.checks.map(check => (
-                    <span key={check.alias}>{checkLine(check)}</span>
-                  ))}
-                </span>
-              )
-            }
-            {...wait}
-          />
-        </div>
-      )}
-      {proposal.phase === 'failed' && (
-        <p className="m-0 flex items-start gap-xs text-meta text-warn" role="status" data-github-proposal-failed="">
-          <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-          Could not check who your SSH keys sign in as: {proposal.message}. Pick the accounts below.
-        </p>
-      )}
+    <div className="grid min-w-0 gap-md" data-github={list === null ? 'reading' : list.length === 0 ? 'empty' : 'pick'}>
       {accounts.stepUp ? (
         <div data-create-accounts-step-up="">
           <ConfirmToSee
@@ -234,72 +173,56 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
           Could not read the connected accounts: {accounts.error}
         </p>
       ) : (
-        accounts.accounts === null && (
+        list === null && (
           <div data-github-reading="">
             <StepWait active label="Reading connected accounts…" {...wait} />
           </div>
         )
       )}
-      {proposal.phase !== 'running' && accounts.accounts !== null && (
-        <ul className="m-0 grid list-none gap-sm p-0">
-          {lines.map(line => (
-            <li
-              key={line.key}
-              className="grid min-w-0 gap-xs rounded-control bg-surface-2 px-sm py-xs"
-              data-github-owner={line.owner}
-            >
-              <p className="m-0 min-w-0 break-words text-ui text-fg">
-                <strong>{line.owner}</strong>
-                {line.state.kind === 'ready' || line.state.kind === 'needs-key'
-                  ? ` → @${line.state.account.login}`
-                  : ''}
-                {line.state.kind === 'connect' ? ` → @${line.state.login}` : ''}
-              </p>
-              <p className="m-0 text-meta text-muted">
-                {line.via === 'github.com' ? 'github.com' : `from your ${line.via} key`} ·{' '}
-                {shareLine(line.repos, setup.total)}
-              </p>
-              {line.problem !== undefined && (
-                <p className="m-0 text-meta text-warn" data-github-problem="">
-                  Couldn&apos;t check: {line.problem}
-                </p>
-              )}
-              <LineState
-                line={line}
-                accounts={accounts}
-                connectAccount={connectAccount}
-                keyState={line.state.kind === 'needs-key' ? keys[line.state.account.id] : undefined}
-                onKey={setup.setUpKey}
-                onPick={id => setup.pick(line.owner, id)}
-                onConnected={connectedTo(line)}
-                connected={connected}
-              />
-            </li>
-          ))}
-        </ul>
+      {list !== null && list.length === 0 && (
+        <div className="grid gap-xs" data-github-connect="">
+          <p className="m-0 text-ui text-muted">{NO_ACCOUNT_LINE}</p>
+          {connectCard(connected)}
+        </div>
       )}
-      {picking.length > 0 && accounts.accounts !== null && (
-        <div data-github-connect-another="">
-          <ConnectCard
-            provided={connectAccount}
-            connected={connected}
-            onConnected={id => {
-              accounts.reload();
-              const first = picking[0];
-              if (first !== undefined) setup.pick(first.owner, id);
-            }}
+      {list !== null && list.length > 0 && (
+        <div className="grid gap-xs" data-github-accounts="">
+          <ChoiceList
+            mode="one"
+            label="GitHub account for this project"
+            groups={[{ id: 'accounts', label: 'Connected accounts', options: list.map(optionOf) }]}
+            value={chosen?.id ?? null}
+            onChange={setup.choose}
+            disabled={link.phase === 'busy'}
           />
+          {more ? (
+            <div data-github-connect-another="">{connectCard(connected)}</div>
+          ) : (
+            <div>
+              <button type="button" className="kt-btn kt-btn--sm" data-github-more="" onClick={() => setMore(true)}>
+                Connect another account
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {chosen !== undefined && (
+        <div className="grid gap-xs" data-github-picked={chosen.login}>
+          {linked && <p className="m-0 text-ui text-fg">{pushLine(chosen.login)}</p>}
+          <KeyLine account={chosen} keyState={keys[chosen.id]} onKey={setup.setUpKey} />
         </div>
       )}
       {link.phase === 'done' && (
         <p className="m-0 flex items-start gap-xs text-meta text-ok" role="status" data-github-linked="">
           <Check className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-          {link.held
-            ? 'Accounts linked. The owner map change is waiting for the owner to confirm it.'
-            : 'Accounts linked to this project.'}
+          Account linked to this project.
         </p>
       )}
-      {link.phase !== 'done' && (
+      {linked ? (
+        <p className="m-0 text-meta text-faint" data-github-check-line="">
+          {CHECK_LINE}
+        </p>
+      ) : (
         <p className="m-0 text-meta text-faint" data-github-skip-line="">
           {SKIP_LINE}
         </p>
@@ -308,87 +231,48 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
   );
 }
 
-interface LineStateProps {
-  readonly line: OwnerLine;
-  readonly accounts: GitAccountsState;
-  readonly connectAccount: ProjectsConnectAccount | undefined;
+interface KeyLineProps {
+  readonly account: GitAccountRow;
   readonly keyState: KeyState | undefined;
-  readonly connected: number;
   readonly onKey: (accountId: string) => void;
-  readonly onPick: (accountId: string) => void;
-  readonly onConnected: (accountId: string) => void;
 }
 
-function LineState({
-  line,
-  accounts,
-  connectAccount,
-  keyState,
-  connected,
-  onKey,
-  onPick,
-  onConnected,
-}: LineStateProps) {
-  const { state } = line;
-  if (state.kind === 'ready')
+/** Whether the picked account has a push key: ready, or the one button that adds it. */
+function KeyLine({ account, keyState, onKey }: KeyLineProps) {
+  if (keyState?.phase === 'done')
     return (
-      <p className="m-0 flex items-center gap-xs text-meta text-ok" data-github-chip="ready">
-        <Check size={14} aria-hidden="true" /> ready
+      <p className="m-0 flex items-center gap-xs text-meta text-ok" role="status" data-github-key="done">
+        <Check className="shrink-0" size={14} aria-hidden="true" />
+        <span className="shrink-0 whitespace-nowrap">Key added</span>
+        <span className="mono min-w-0 break-all text-muted">{keyState.fingerprint}</span>
       </p>
     );
-  if (state.kind === 'needs-key')
+  if (accountHasKeys(account))
     return (
-      <div className="grid gap-xs" data-github-chip="needs-key">
-        <p className="m-0 text-meta text-muted">no push key</p>
-        {keyState?.phase === 'done' ? (
-          <p className="m-0 flex items-center gap-xs text-meta text-ok" role="status">
-            <Check className="shrink-0" size={14} aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap">Key added</span>
-            <span className="mono min-w-0 break-all text-muted">{keyState.fingerprint}</span>
-          </p>
-        ) : (
-          <div>
-            <button
-              type="button"
-              className="kt-btn min-h-control max-w-full"
-              disabled={keyState?.phase === 'working'}
-              onClick={() => onKey(state.account.id)}
-            >
-              {keyState?.phase === 'working' ? <Spinner size={14} wait /> : <KeyRound size={14} aria-hidden="true" />}
-              {keyState?.phase === 'working' ? 'Adding the key to GitHub…' : 'Set up push and signing'}
-            </button>
-          </div>
-        )}
-        {keyState?.phase === 'refused' && (
-          <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
-            <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-            {keyState.message}
-          </p>
-        )}
-      </div>
-    );
-  if (state.kind === 'connect')
-    return (
-      <div className="grid gap-xs" data-github-chip="connect">
-        <p className="m-0 text-meta text-muted">not connected</p>
-        <ConnectCard
-          provided={connectAccount}
-          connected={connected}
-          expectedLogin={state.login}
-          onConnected={onConnected}
-        />
-      </div>
+      <p className="m-0 flex items-center gap-xs text-meta text-ok" data-github-key="ready">
+        <Check size={14} aria-hidden="true" /> push key ready
+      </p>
     );
   return (
-    <div className="grid max-w-md gap-xs" data-github-chip="pick">
-      <p className="m-0 text-meta text-muted">Who acts for {line.owner}?</p>
-      <SelectBox
-        label={`Account for ${line.owner}`}
-        value=""
-        placeholder={accounts.accounts?.length === 0 ? 'No account connected yet' : 'Choose an account'}
-        options={(accounts.accounts ?? []).map(account => ({ value: account.id, label: `@${account.login}` }))}
-        onChange={onPick}
-      />
+    <div className="grid gap-xs" data-github-key="missing">
+      <p className="m-0 text-meta text-muted">no push key</p>
+      <div>
+        <button
+          type="button"
+          className="kt-btn min-h-control max-w-full"
+          disabled={keyState?.phase === 'working'}
+          onClick={() => onKey(account.id)}
+        >
+          {keyState?.phase === 'working' ? <Spinner size={14} wait /> : <KeyRound size={14} aria-hidden="true" />}
+          {keyState?.phase === 'working' ? 'Adding the key to GitHub…' : 'Set up push and signing'}
+        </button>
+      </div>
+      {keyState?.phase === 'refused' && (
+        <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
+          <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+          {keyState.message}
+        </p>
+      )}
     </div>
   );
 }
