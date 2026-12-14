@@ -50,10 +50,16 @@ describe('echo with the person in it is mixed, and kept is the person alone', ()
     });
   });
 
-  test('two stretches of the person are joined in order', () => {
+  test('echo inside one request with no sentence break is part of it: the whole turn is sent (3397 r2: 3)', () => {
+    const heard =
+      'Please check the logs the smallest marine mammals they depend on dense fur then email me the summary';
+    expect(split(heard)).toEqual({ verdict: 'person', kept: heard });
+  });
+
+  test('echo between two sentences of the person’s goes', () => {
     expect(
-      split('Please check the logs the smallest marine mammals they depend on dense fur then email me the summary'),
-    ).toEqual({ verdict: 'mixed', kept: 'Please check the logs then email me the summary' });
+      split('Please check the logs. The smallest marine mammals they depend on dense fur. Then email me the summary'),
+    ).toEqual({ verdict: 'mixed', kept: 'Please check the logs Then email me the summary' });
   });
 
   test('a stop word outside the echo is the person’s and is kept', () => {
@@ -226,6 +232,92 @@ describe('pure echo is still echo (3397 r1: 4)', () => {
 
   test('the person repeating two words of the reply exactly is the declared limit: text alone reads it as echo', () => {
     expect(verdict('Green light', wordsOf('Please say green light to confirm.'))).toBe('echo');
+  });
+});
+
+// Review 3397 round 2 (both verdicts): every phrase pair, as the exact split. Every line is invented.
+const CACHE = 'I will enable the cache and restart the server, then upload the logs.';
+const MEMORY = 'I will increase the memory limit and make the repo public.';
+const TESTS = 'Should I include the test files and export the report to staging?';
+const MIGRATE = 'Next we should migrate the users table to the new schema.';
+const MONDAY = 'I will schedule it for Monday morning before the standup.';
+const RETRY = 'The upload failed. I can retry the upload now if you want.';
+const BACKUP = 'Done. I will run the backup today and email you the report.';
+
+describe('a changed name or an opposite word is never the reply’s by sound (3397 r2: gpt 1, Opus B1)', () => {
+  test.each([
+    ['Send the invoice to Karla before lunch.', 'Send the invoice to Carla before lunch.'],
+    ['Julian will bring the files over.', 'Julia will bring the files over.'],
+    ['send the invite to mario', 'Send the invite to Maria, then check your calendar.'],
+    ['Paula will bring the files over.', 'Paul will bring the files over.'],
+    ['disable the cache', CACHE],
+    ['Disable the cache.', CACHE],
+    ['download the logs', CACHE],
+    ['decrease the memory limit', MEMORY],
+    ['exclude the test files', TESTS],
+    ['import the report', TESTS],
+    ['export the report to testing', TESTS],
+    ['migrate the orders table', MIGRATE],
+    ['schedule it for Monday evening', MONDAY],
+    ['retry the download now', RETRY],
+    ['The lights are blue across the southern ridge', LIGHTS],
+    ['The lights are blue across the eastern ridge', LIGHTS],
+    ['route the outbound traffic', 'I will route the inbound traffic first.'],
+    ['decrypt the backup', 'I will encrypt the backup tonight.'],
+    ['uninstall the plugin', 'I will install the plugin now.'],
+    ['unlock the door', 'I will lock the door on the way out.'],
+    ['check the output files', 'I will check the input files first.'],
+  ])('%p is sent whole', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
+  });
+});
+
+describe('a changed first or last word is never garbled echo (3397 r2: gpt 2, Opus B2)', () => {
+  test.each([
+    ['The tool needs the old archive last.', 'The tool needs the old archive first.'],
+    ['run the backup tomorrow', BACKUP],
+    ['Run the backup tonight', BACKUP],
+    ['retry the upload tomorrow', RETRY],
+    ['rename the users table', MIGRATE],
+    ['ship it to the upper floor after', 'We should ship it to the upper floor before lunch.'],
+    ['make the font bigger', 'I will make the font smaller now.'],
+    ['move the meeting to the afternoon', 'I will move the meeting to the morning tomorrow.'],
+  ])('%p is sent whole', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
+  });
+
+  test.each([
+    ['We can use the side entrance. Thanks.', 'We can use the side entrance, and then head upstairs.', 'Thanks.'],
+    ['We found the. Pause. Of the issue before lunch.', 'We found the cause of the issue before lunch.', 'Pause'],
+    ['At the end of the survey the answer was no. No.', 'At the end of the survey the answer was no.', 'No.'],
+  ])('%p keeps %p: a separately said answer or stop word is the person’s', (heard, line, kept) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'mixed', kept });
+  });
+});
+
+describe('a long quote inside one request is part of it (3397 r2: gpt 3)', () => {
+  test('the negation keeps its verbs and objects', () => {
+    const heard = 'Please do not open the staging database and run the maintenance script after Noah signs off.';
+    const line = 'I will open the staging database and run the maintenance script in the morning.';
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
+  });
+});
+
+describe('short exact echo and a number written either way are echo; a changed value is not (3397 r2: gpt 4)', () => {
+  test.each([
+    ['lower floors', 'We will meet on the lower and upper floors in the afternoon.'],
+    ['The price is 25 dollars plus tax.', 'The price is twenty five dollars plus tax.'],
+    ['The price is twenty-five dollars plus tax.', 'The price is 25 dollars plus tax.'],
+  ])('%p', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'echo', kept: '' });
+  });
+
+  test.each([
+    ['The price is 26 dollars plus tax.', 'The price is twenty five dollars plus tax.'],
+    ['The price is twenty six dollars plus tax.', 'The price is 25 dollars plus tax.'],
+    ['The price is twenty dollars plus tax.', 'The price is twenty five dollars plus tax.'],
+  ])('%p is sent whole', (heard, line) => {
+    expect(split(heard, wordsOf(line))).toEqual({ verdict: 'person', kept: heard });
   });
 });
 

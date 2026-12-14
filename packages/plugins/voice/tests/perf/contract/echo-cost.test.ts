@@ -22,6 +22,17 @@ const FIVE_RUNS = Array.from({ length: 5 }, (_, at) => [
   .flat()
   .slice(0, 99);
 
+/** Review 3397 r2 (gpt 5): a long reply with hardly a word twice, the shape that made the page slow. */
+const EXHIBITION = wordsOf(
+  'During the winter exhibition, volunteers visit the regional archives to catalogue photographs, inscriptions, maps and documents reflecting urban development around the old harbor. Architects examine structural drawings to identify restoration priorities before construction begins. Afterwards curators prepare explanatory labels, coordinate translation, plan lighting and organize public talks. Important specimens require conservation, especially delicate textiles that arrived damaged. Technicians monitor humidity inside temperature controlled display cases, examine ventilation and vibration, and keep detailed records of replenishment cycles. School groups usually reserve a weekday guided visit, while residents may explore galleries during extended weekend hours. Accessibility coordinators distribute printed guides and tablets showing alternate captions. Staff evaluate visitor feedback at their monthly planning session, redesign confusing signs and adjust opening times.',
+);
+/** An ordinary turn of the person's own, as long and as varied, against it. */
+const REVIEW = wordsOf(
+  'Our quarterly engineering review covered several topics including deployment reliability, database migrations, observability gaps and customer escalations. Engineers proposed splitting the monolith gradually, starting with billing, notifications and search. Product managers questioned timelines because hiring remains slow and onboarding takes months. Security asked everyone to rotate credentials, audit permissions and document incident response playbooks thoroughly. Finance requested clearer cost attribution across cloud accounts, especially storage, networking and compute reservations. Designers presented refreshed navigation prototypes, accessibility improvements, darker themes and simplified onboarding flows for mobile users. Leadership summarized priorities: stability first, measured growth second, experimentation third. Afterwards teams scheduled followups, assigned owners, wrote action items and shared notes widely with stakeholders before Friday afternoon.',
+);
+/** Half of it heard back, then the person's own words. */
+const HALF = [...EXHIBITION.slice(0, 60), ...REVIEW.slice(0, 59)];
+
 /** The median of 16 warm calls, in ms. */
 const median = (heard: readonly string[], reply: readonly string[]): number => {
   splitEcho(heard.join(' '), reply);
@@ -41,5 +52,14 @@ describe('the echo split stays a small slice at the largest window', () => {
     ['five stretches of echo among the person’s words', FIVE_RUNS, WINDOW],
   ])('%s: under 40 ms', (_name, heard, reply) => {
     expect(median(heard, reply)).toBeLessThan(40);
+  });
+
+  // About 3 ms each on a desktop host (Bun); a page frame is 16 ms, and these were 28-51 ms before review 3397 r2.
+  test.each([
+    ['a long reply of distinct words heard back', EXHIBITION, EXHIBITION],
+    ['as long a turn of the person’s own distinct words', REVIEW, EXHIBITION],
+    ['half of it heard back, then the person’s own', HALF, EXHIBITION],
+  ])('%s: under a frame', (_name, heard, reply) => {
+    expect(median(heard, reply)).toBeLessThan(16);
   });
 });

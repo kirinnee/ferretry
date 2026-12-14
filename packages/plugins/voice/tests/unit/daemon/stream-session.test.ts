@@ -2037,6 +2037,115 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
 
+  // Review 3397 round 2, both verdicts: every phrase pair through the send path, over the reply and in the tail just after its
+  // last sound, as the exact message sent (or dropped as an echo). Every line is invented.
+  const CACHE = 'I will enable the cache and restart the server, then upload the logs.';
+  const MEMORY = 'I will increase the memory limit and make the repo public.';
+  const FILES = 'Should I include the test files and export the report to staging?';
+  const MIGRATE = 'Next we should migrate the users table to the new schema.';
+  const RETRY = 'The upload failed. I can retry the upload now if you want.';
+  const BACKUP = 'Done. I will run the backup today and email you the report.';
+  const R2: readonly (readonly [string, string, string | undefined])[] = [
+    // gpt 1, Opus B1: a changed name or an opposite word is the person's.
+    ['Send the invoice to Carla before lunch.', 'Send the invoice to Karla before lunch.', undefined],
+    ['Julia will bring the files over.', 'Julian will bring the files over.', undefined],
+    ['Send the invite to Maria, then check your calendar.', 'send the invite to mario', undefined],
+    [CACHE, 'disable the cache', undefined],
+    [CACHE, 'Disable the cache.', undefined],
+    [CACHE, 'download the logs', undefined],
+    [MEMORY, 'decrease the memory limit', undefined],
+    [FILES, 'exclude the test files', undefined],
+    [FILES, 'import the report', undefined],
+    [FILES, 'export the report to testing', undefined],
+    [MIGRATE, 'migrate the orders table', undefined],
+    ['I will schedule it for Monday morning before the standup.', 'schedule it for Monday evening', undefined],
+    [RETRY, 'retry the download now', undefined],
+    [LIGHTS, 'The lights are blue across the southern ridge', undefined],
+    [LIGHTS, 'The lights are blue across the eastern ridge', undefined],
+    // gpt 2, Opus B2: a changed first or last word; a separately said answer.
+    ['The tool needs the old archive first.', 'The tool needs the old archive last.', undefined],
+    [BACKUP, 'run the backup tomorrow', undefined],
+    [BACKUP, 'Run the backup tonight', undefined],
+    [RETRY, 'retry the upload tomorrow', undefined],
+    [MIGRATE, 'rename the users table', undefined],
+    ['We can use the side entrance, and then head upstairs.', 'We can use the side entrance. Thanks.', 'Thanks.'],
+    ['At the end of the survey the answer was no.', 'At the end of the survey the answer was no. No.', 'No.'],
+    // gpt 3: a long quote inside one request.
+    [
+      'I will open the staging database and run the maintenance script in the morning.',
+      'Please do not open the staging database and run the maintenance script after Noah signs off.',
+      undefined,
+    ],
+    // gpt 4: short exact echo and a number written either way are dropped.
+    ['We will meet on the lower and upper floors in the afternoon.', 'lower floors', ''],
+    ['The price is twenty five dollars plus tax.', 'The price is 25 dollars plus tax.', ''],
+  ];
+  const sends = (said: string, message: string | undefined): string | undefined =>
+    message === undefined ? said : message === '' ? undefined : message;
+  test.each(R2)('over %p, %p (3397 r2)', async (line, said, message) => {
+    const r = await heardBack(said, { line, waitMs: onsetIn(line) });
+    const sent = sends(said, message);
+    if (sent === undefined) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+  });
+  test.each(R2)('just after %p, %p (3397 r2)', async (line, said, message) => {
+    const r = await heardBack(said, { line, waitMs: line.length * 100 });
+    const sent = sends(said, message);
+    if (sent === undefined) {
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+  });
+
+  test.each([
+    [
+      'echo and the person',
+      'Are one of the smallest marine mammals. Logs folder please.',
+      'Please check the logs folder please.',
+    ],
+    ['nothing but echo', 'Are one of the smallest marine mammals.', 'Please check the'],
+  ])(
+    'held words and a second take of %s are sent once, the held words never filtered again (3397 r2)',
+    async (_name, take, sent) => {
+      let opened = 0;
+      const texts = ['Please check the', take];
+      const r = await rig({
+        reply: voice(),
+        engine: {
+          openTurn: async () => {
+            const text = texts[Math.min(opened, texts.length - 1)] ?? '';
+            opened += 1;
+            return { push: async () => undefined, finish: async () => said(text), cancel: () => undefined };
+          },
+        },
+      });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, OTTER);
+      await r.talk(1_500);
+      await r.talk(1_500, { loud: true });
+      await r.talk(1_200);
+      expect(r.sent).toEqual([]);
+      await r.talk(1_500, { loud: true });
+      await r.talk(4_000);
+      expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+      const shown = r.snapshots().filter(snapshot => snapshot.words?.final === true);
+      expect(shown.at(-1)?.words?.text).toBe(sent);
+    },
+  );
+
+  test('a stop word said apart from the echo is the cut over the reply and the person’s words just after it (3397 r2)', async () => {
+    const line = 'We found the cause of the issue before lunch.';
+    const said = 'We found the. Pause. Of the issue before lunch.';
+    const over = await heardBack(said, { line, waitMs: onsetIn(line) });
+    expect(over.sent).toEqual([]);
+    expect(over.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    const after = await heardBack(said, { line, waitMs: line.length * 100 });
+    expect(after.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) Pause']);
+  });
+
   test.each([
     ['Stop.', 'stop_word'],
     ['Mm-hm.', 'backchannel'],
