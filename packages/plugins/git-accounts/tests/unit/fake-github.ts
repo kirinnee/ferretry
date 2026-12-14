@@ -107,7 +107,7 @@ export class FakeGithub {
     // A job's log (P4): the logs endpoint answers 302 to a signed blob address, which answers the text.
     if (url.host === 'api.github.com' && /^\/repos\/[^/]+\/[^/]+\/actions\/jobs\/([0-9]+)\/logs$/u.test(url.pathname)) {
       const job = url.pathname.split('/')[6] as string;
-      if (job === '404') return json({ message: 'Not Found' }, 404);
+      if (job === '404' || job === '403' || job === '500') return json({ message: 'no' }, Number(job));
       return new Response(null, {
         status: 302,
         headers: { location: `https://productionresultssa1.blob.core.windows.net/logs/${job}?sig=s` },

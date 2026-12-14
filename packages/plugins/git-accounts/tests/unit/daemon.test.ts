@@ -366,6 +366,15 @@ describe('listing, removing and the port', () => {
     await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 404 })).rejects.toMatchObject({
       status: 404,
     });
+    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 403 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 500 })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(
+      (await port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: Number.NaN })).truncated,
+    ).toBe(false);
     await expect(port.jobLog('gha_4242' as never, { owner: '..', repo: 'r', jobId: 7 })).rejects.toMatchObject({
       status: 403,
     });
