@@ -145,7 +145,7 @@ test('a first-line failure after the 500 ms reply decision still gets read', asy
   await settle();
   expect(r.synth.spoken).toHaveLength(0);
 
-  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_failed'));
+  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_absent'));
   await settle();
   expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('Do not deploy');
 });
@@ -156,12 +156,12 @@ test('sequential failures keep every result line available until it is read', as
   const ask = person('u1');
   const result = ferret('<voice>Do not deploy.</voice>\n\n<voice>The database check failed.</voice>');
   await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'working', at: 1_000 }));
-  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_failed'));
+  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_absent'));
   await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'your-turn', at: 10_000 }));
   await settle();
   expect(r.synth.queue.map(each => each.text)).toEqual(['Do not deploy.']);
 
-  await interact(() => r.machine.heard(1, 'failed', 'reply_voice_failed'));
+  await interact(() => r.machine.heard(1, 'failed', 'reply_voice_absent'));
   await settle();
   expect(r.synth.queue.map(each => each.text).join(' ')).toContain('Do not deploy');
   // The browser voice says one piece at a time: once the first line is said, the second follows it.
@@ -175,13 +175,13 @@ test('sequential live failures do not hush the first machine fallback', async ()
   const ask = person('u1');
   const result = ferret('<voice>Do not deploy.</voice>\n\n<voice>The database check failed.</voice>');
   await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'working', at: 1_000 }));
-  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_failed'));
+  await interact(() => r.machine.heard(0, 'failed', 'reply_voice_absent'));
   await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'your-turn', at: 10_000 }));
   await settle();
   expect(r.machine.pending).toEqual([1, 2]);
   expect(r.machine.spoken.at(-1)?.text).toBe('Do not deploy.');
 
-  await interact(() => r.machine.heard(1, 'failed', 'reply_voice_failed'));
+  await interact(() => r.machine.heard(1, 'failed', 'reply_voice_absent'));
   await settle();
   const queued = r.machine.spoken.filter(line => r.machine.pending.includes(line.id));
   expect(queued.map(line => line.text).join(' ')).toContain('Do not deploy');

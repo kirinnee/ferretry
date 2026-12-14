@@ -21,6 +21,12 @@
  * A LINE IS KNOWN BY ITS ID, never by its words: the same sentence can be progress in one place and the result in another, and
  * only the line the reader named is outdated.
  *
+ * ONE VOICE. A line is refused at the door (`say` is false) only when the machine's voice is ABSENT. While there is no stream (a
+ * reopen after a lost link) the line waits, up to 32 lines (the oldest told `dropped` past it), and the panel hands it to the
+ * next stream's lines (`takePending`, `adopt`). A line the machine refuses for any reason but its voice being gone (`queue_full`,
+ * `reply_voice_failed`) ends `dropped`: it is skipped and never read by another voice. Late sound never ends a line: after 1.5 s with
+ * no sound `onWaiting` tells the panel it is catching up.
+ *
  * WHAT BECAME OF EACH LINE is told to whoever handed it over (`ended`): `played` (every piece finished playing), `dropped`
  * (outdated on purpose: it is never read again), `hushed` (the tab went to the background: the line counts as said, heard or not,
  * and is never read again), `failed` (a piece could not be made: the end-of-turn reading says it, and one
@@ -33,6 +39,7 @@
 import { staleProgress, type LineKind, type LineOutcome, type ReplyState } from '../../../contract/index.ts';
 import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
 import { createLineTimings, type LineTimings } from './line-timings.ts';
+import { CATCHING_UP_MS, isVoiceGone } from './machine-speaker.ts';
 
 export interface LiveLine {
   /** The reader's identity of the line (its row and place in it): what `outdate` names. */
@@ -41,10 +48,19 @@ export interface LiveLine {
   readonly kind: LineKind;
 }
 
+/** The most lines kept while no stream is open; past it the oldest is told `dropped`. */
+const PENDING_MAX = 32;
+
+/** A line that was waiting for a stream, with whoever is to be told what became of it. */
+export interface PendingLine {
+  readonly line: LiveLine;
+  readonly ended: (outcome: LineOutcome) => void;
+}
+
 /** What the voice-mode panel offers the page's reader of live lines. */
 export interface LiveSink {
   /**
-   * Speaks the line now (behind what is playing). `false`: the machine's voice cannot take it, and nothing was queued. `ended`
+   * Speaks the line now (behind what is playing), or keeps it until the stream is back. `false`: the machine's voice is gone, and nothing was queued. `ended`
    * is told what became of the line, once, when it is settled.
    */
   say(line: LiveLine, ended: (outcome: LineOutcome) => void): boolean;
@@ -71,6 +87,10 @@ export interface LiveLinesDeps {
   readonly onMark?: (mark: { readonly text: string; readonly charEnd: number } | null) => void;
   /** Told when the machine's voice starts and stops being heard for live lines. */
   readonly onActive?: (active: boolean) => void;
+  /** Told `true` while any line handed to the stream has waited 1.5 s with no sound, and `false` once none does: the panel says it is catching up. */
+  readonly onWaiting?: (waiting: boolean) => void;
+  /** Runs `fn` once after `ms` unless the returned function is called first. A suite supplies its own clock. */
+  readonly after?: (fn: () => void, ms: number) => () => void;
   /** Runs `tick` every `ms` until the returned function is called. A suite supplies its own clock. */
   readonly every?: (tick: () => void, ms: number) => () => void;
 }
@@ -80,6 +100,10 @@ export interface LiveLines extends LiveSink {
   onSpeech(event: SpeechLineEvent): void;
   /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being said. */
   onWords(words: LineWordsEvent): void;
+  /** The stream is going away: the lines still waiting for one are taken out (not told anything) to be adopted by the next stream's lines. */
+  takePending(): readonly PendingLine[];
+  /** The lines a stream before this one was still holding, said in order as if they had just arrived. */
+  adopt(pending: readonly PendingLine[]): void;
   /** The person talked over it (barge-in): everything waiting and playing is dropped for good (told `dropped`, never read again). */
   hush(): void;
   /** The panel is going away: nothing is watched any more, and whatever was not played is told as such. */
@@ -101,13 +125,24 @@ interface Entry {
   failed: boolean;
   /** Every piece has been handed to the player; it is PLAYED once the player has no sound left. */
   done: boolean;
-  /** The ids the stream gave the line (one unless it was cut to fit a frame). */
-  readonly ids: readonly number[];
+  /** A piece was refused for a reason other than the machine's voice being gone: the line is skipped, never read by another voice. */
+  skipped: boolean;
+  /** Handed to the stream; until then it waits for one to open and has no ids. */
+  sent: boolean;
+  /** The ids the stream gave the line (one unless it was cut to fit a frame); empty until it is sent. */
+  ids: readonly number[];
   /** Where each stream piece starts in the whole line: a piece's word positions are its own, so the mark adds this. */
-  readonly starts: ReadonlyMap<number, number>;
-  readonly open: Set<number>;
+  starts: ReadonlyMap<number, number>;
+  open: Set<number>;
   started: boolean;
+  /** Stops the timer that says the line is catching up. */
+  stopWait: (() => void) | null;
 }
+
+const setTimeoutClock = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
 
 const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
   const timer = setInterval(tick, ms);
@@ -116,7 +151,10 @@ const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
 
 export function createLiveLines(deps: LiveLinesDeps): LiveLines {
   const every = deps.every ?? setIntervalClock;
+  const after = deps.after ?? setTimeoutClock;
   let entries: Entry[] = [];
+  /** The lines that have waited past 1.5 s with no sound. */
+  const catchingUp = new Set<Entry>();
   let stopWatch: (() => void) | null = null;
   let active = false;
   /** The line whose words are marked now, and the last word told for it. */
@@ -139,8 +177,44 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     deps.onMark?.({ text: entry.text, charEnd: (entry.starts.get(at.id) ?? 0) + sounding.charEnd });
   };
 
+  /** The line is no longer waiting for its first sound. */
+  const unwait = (entry: Entry): void => {
+    entry.stopWait?.();
+    entry.stopWait = null;
+    if (catchingUp.delete(entry) && catchingUp.size === 0) deps.onWaiting?.(false);
+  };
+  const waitFor = (entry: Entry): void => {
+    entry.stopWait = after(() => {
+      entry.stopWait = null;
+      if (entry.started || !entries.includes(entry)) return;
+      catchingUp.add(entry);
+      if (catchingUp.size === 1) deps.onWaiting?.(true);
+    }, CATCHING_UP_MS);
+  };
+
+  /** Hands a line to the stream. `false`: there is no stream, or the line has nothing to say. */
+  const send = (entry: Entry): boolean => {
+    const stream = deps.stream();
+    if (stream === undefined) return false;
+    const lines = stream.speak(entry.text);
+    if (lines.length === 0) return false;
+    const ids = lines.map(each => each.id);
+    // The pieces are the line cut at spaces and joined by one space again: each starts after the pieces before it and their space.
+    const starts = new Map<number, number>();
+    let start = 0;
+    for (const each of lines) {
+      starts.set(each.id, start);
+      start += each.text.length + 1;
+    }
+    entry.ids = ids;
+    entry.starts = starts;
+    entry.open = new Set(ids);
+    entry.sent = true;
+    waitFor(entry);
+    return true;
+  };
   const settle = (): void => {
-    const now = entries.length > 0 || deps.player.remainingMs() > 0;
+    const now = entries.some(entry => entry.sent) || deps.player.remainingMs() > 0;
     if (now === active) return;
     active = now;
     deps.onActive?.(now);
@@ -152,7 +226,10 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     if (finished.length === 0) return;
     entries = entries.filter(entry => !entry.done);
     if (marked !== null && finished.includes(marked.entry)) unmark();
-    for (const entry of finished) entry.ended('played');
+    for (const entry of finished) {
+      unwait(entry);
+      entry.ended('played');
+    }
   };
   const watch = (): void => {
     if (stopWatch !== null) return;
@@ -176,6 +253,7 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     entries = entries.filter((_, index) => !stale.has(index));
     if (marked !== null && gone.includes(marked.entry)) unmark();
     for (const entry of gone) {
+      unwait(entry);
       stream?.drop(entry.ids);
       entry.ended('dropped');
     }
@@ -187,7 +265,10 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     stopWatch?.();
     stopWatch = null;
     unmark();
-    for (const entry of left) entry.ended(outcome);
+    for (const entry of left) {
+      unwait(entry);
+      entry.ended(outcome);
+    }
     if (active) {
       active = false;
       deps.onActive?.(false);
@@ -196,19 +277,9 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
 
   return {
     say(line, ended) {
-      const stream = deps.stream();
-      if (stream === undefined || deps.replyState() === 'absent') return false;
-      const lines = stream.speak(line.text);
-      if (lines.length === 0) return false;
-      const ids = lines.map(each => each.id);
-      // The pieces are the line cut at spaces and joined by one space again: each starts after the pieces before it and their space.
-      const starts = new Map<number, number>();
-      let start = 0;
-      for (const each of lines) {
-        starts.set(each.id, start);
-        start += each.text.length + 1;
-      }
-      entries.push({
+      // Gone is the voice being absent; no stream right now is a reopen, and the line waits for it.
+      if (deps.replyState() === 'absent') return false;
+      const entry: Entry = {
         id: line.id,
         text: line.text,
         timed: createLineTimings(),
@@ -216,12 +287,24 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
         ended,
         progress: false,
         failed: false,
+        skipped: false,
         done: false,
-        ids,
-        starts,
-        open: new Set(ids),
+        sent: false,
+        ids: [],
+        starts: new Map(),
+        open: new Set(),
         started: false,
-      });
+        stopWait: null,
+      };
+      if (!send(entry) && deps.stream() !== undefined) return false;
+      entries.push(entry);
+      // Past the bound the oldest line still waiting for a stream is let go.
+      const waiting = entries.filter(each => !each.sent);
+      if (waiting.length > PENDING_MAX && waiting[0] !== undefined) {
+        const oldest = waiting[0];
+        entries = entries.filter(each => each !== oldest);
+        oldest.ended('dropped');
+      }
       // A newer line is in: older lines that were already known to be progress are stale NOW, not at the next tool call.
       prune();
       settle();
@@ -237,18 +320,33 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     onWords(words) {
       entries.find(each => each.ids.includes(words.id))?.timed.add(words);
     },
+    takePending() {
+      const waiting = entries.filter(each => !each.sent);
+      entries = entries.filter(each => each.sent);
+      return waiting.map(each => ({ line: { id: each.id, text: each.text, kind: each.kind }, ended: each.ended }));
+    },
+    adopt(pending) {
+      for (const each of pending) if (!this.say(each.line, each.ended)) each.ended('dropped');
+    },
     onSpeech(event) {
       const entry = entries.find(each => each.ids.includes(event.id));
       if (entry === undefined) return;
-      if (event.event === 'started') entry.started = true;
-      else {
-        if (event.event === 'failed') entry.failed = true;
+      if (event.event === 'started') {
+        entry.started = true;
+        unwait(entry);
+      } else {
+        if (event.event === 'failed') {
+          // Only a voice that is gone is a failure the end-of-turn reading may say; any other refusal skips the line for good.
+          if (isVoiceGone(event.code)) entry.failed = true;
+          else entry.skipped = true;
+        }
         entry.open.delete(event.id);
         if (entry.open.size === 0) {
-          if (entry.failed) {
+          if (entry.failed || entry.skipped) {
             entries = entries.filter(each => each !== entry);
+            unwait(entry);
             if (marked?.entry === entry) unmark();
-            entry.ended('failed');
+            entry.ended(entry.failed ? 'failed' : 'dropped');
           } else entry.done = true;
           flush();
           settle();

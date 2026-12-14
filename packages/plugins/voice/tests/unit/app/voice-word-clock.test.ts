@@ -163,7 +163,12 @@ describe('the machine voice tells where it is', () => {
     const ticks = new Set<() => void>();
     let at = { id: 0, samples: 0 };
     const speaker = createMachineSpeaker({
-      stream: () => ({ speak: text => [{ id: 0, text }], hush: () => undefined, interrupt: () => undefined }),
+      stream: () => ({
+        speak: text => [{ id: 0, text }],
+        hush: () => undefined,
+        interrupt: () => undefined,
+        drop: () => undefined,
+      }),
       replyState: () => 'ready',
       player: { remainingMs: () => 1000, position: () => at },
       every: fn => {

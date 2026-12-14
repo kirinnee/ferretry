@@ -555,9 +555,20 @@ describe('the voice stream: the reply voice', () => {
     ]);
   });
 
-  test('more than the queue holds is refused for that line only, so the device reads it', async () => {
+  test('a whole 60 s reading sent in one burst (24 lines) is made: none is refused as queue_full', async () => {
+    const r = await rig();
+    await r.run(400);
+    for (let id = 0; id < 24; id += 1) r.speak(id, `Line number ${id}.`);
+    await r.run(90_000);
+    expect(r.audio().some(unit => unit.snapshot.audio?.failed !== undefined)).toBe(false);
+    expect(r.audio().filter(unit => unit.snapshot.audio?.last === true)).toHaveLength(24);
+  }, 60_000);
+
+  test('a line past the queue is refused for that line only (the device does not read it) and the refusal is logged with its code', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
     let release: (() => void) | undefined;
     const r = await rig({
+      logs,
       fake: {
         gate: new Promise<void>(resolve => {
           release = resolve;
@@ -570,6 +581,13 @@ describe('the voice stream: the reply voice', () => {
     // The first line is being made (it left the queue), SPEAK_QUEUE_MAX wait behind it, and two more do not fit.
     const refused = r.audio().filter(unit => unit.snapshot.audio?.failed === 'queue_full');
     expect(refused.map(unit => unit.snapshot.audio?.id)).toEqual([SPEAK_QUEUE_MAX + 1, SPEAK_QUEUE_MAX + 2]);
+    // Which refusal reached the phone is in the log, by code and line: never the words.
+    const logged = logs.filter(line => line.message === 'voice.stream.line_refused');
+    expect(logged.map(line => [line.fields?.line, line.fields?.code])).toEqual([
+      [SPEAK_QUEUE_MAX + 1, 'queue_full'],
+      [SPEAK_QUEUE_MAX + 2, 'queue_full'],
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('Line ');
     release?.();
     await r.run(2_000);
   });
@@ -643,6 +661,40 @@ describe('the voice stream: the reply voice', () => {
         .slice(before)
         .some(unit => unit.snapshot.audio?.id === 3 && unit.snapshot.audio.last),
     ).toBe(true);
+  });
+
+  test('a hush logs whether the person cut it and how many lines it dropped (a count, never the words)', async () => {
+    let release: (() => void) | undefined;
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({
+      logs,
+      fake: {
+        gate: new Promise<void>(resolve => {
+          release = resolve;
+        }),
+      },
+    });
+    await r.run(400);
+    r.speak(0, 'Being made.');
+    r.speak(1, 'Waiting one.');
+    r.speak(2, 'Waiting two.');
+    await r.run(200);
+    r.hush();
+    const hushed = logs.filter(line => line.message === 'voice.stream.hush');
+    expect(hushed).toHaveLength(1);
+    expect(hushed[0]?.fields).toMatchObject({ cut: false, dropped: 2 });
+    expect(JSON.stringify(hushed)).not.toContain('Waiting');
+    release?.();
+    await r.run(1_000);
+  });
+
+  test('lines failed because the voice is gone are logged one by one with their code', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({ fake: { warmHangs: true }, logs });
+    r.speak(0, 'Waiting for the voice.');
+    await r.run(20_500);
+    const logged = logs.filter(line => line.message === 'voice.stream.line_refused');
+    expect(logged.map(line => [line.fields?.line, line.fields?.code])).toEqual([[0, 'reply_voice_slow']]);
   });
 
   test('a hush while a line is being made throws that line away when it is done, and the lines queued behind it are never made', async () => {
