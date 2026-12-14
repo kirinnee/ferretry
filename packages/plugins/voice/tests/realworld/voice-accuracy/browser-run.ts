@@ -14,7 +14,7 @@ import { readPcm, wavOf } from '../voice-rig/clip.ts';
 import { buildScene, runPage, startBridge, startEngines, startLinks, writeMic } from '../voice-rig/world.ts';
 import { allocatePrivateEngineDirs } from './private-engines.ts';
 import { pct } from './wer.ts';
-import { scoreSends, spoken } from './score-sends.ts';
+import { scoreSends, splitsByTime, spoken } from './score-sends.ts';
 
 const GAP_S = 4;
 
@@ -61,7 +61,8 @@ try {
     refs,
     spoken(stamps.sent),
   );
-  const summary = `pooled WER ${pct(out.pooledWer)}; ${String(out.messages)} messages for ${String(placed.length)} clips (${String(out.splits)} extra = split turns)`;
+  const byTime = splitsByTime(placed, stamps.sent, t0);
+  const summary = `pooled WER ${pct(out.pooledWer)}; ${String(out.messages)} messages for ${String(placed.length)} clips (${String(out.splits)} extra = split turns by text, ${String(byTime.splits)} by time)`;
   const lines = [`## ${label}`, '', ...out.lines, '', summary];
   console.log(lines.join('\n'));
   await writeFile(join(dir, `browser-${label}.md`), `${lines.join('\n')}\n`);
