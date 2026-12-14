@@ -144,7 +144,7 @@
 }
 /* THE CONTROLS WHILE VOICE MODE IS ON (voice-mode-button.tsx): the waveform, then Mute mic, Mute reply voice and Stop, each a
    44 px square. A toggle that is ON (muted) shows it with a different icon, a filled warn ring and aria-pressed: never colour alone.
-   They are the WHOLE of the composer's right side: Send, Interrupt & send (and the empty place held for it) are not drawn (nothing
+   They are the WHOLE of the composer's right side (on a phone Send returns while typed words are in the box): Send, Interrupt & send (and the empty place held for it) are not drawn (nothing
    needs pressing: Enter sends typed words, a file attached is sent at once, and the machine sends what is said) and the dictation
    mic is not drawn (voice's own panel returns nothing while the mode is on). The group never shrinks below its four parts: a group
    that could was squeezed by a narrow row, and its buttons then overflowed it and painted over the Send button beside it
@@ -156,7 +156,13 @@
   gap: 2px;
   margin-inline-start: auto;
 }
-.fy-composer:has(.fy-voice-talk-group) :is([data-composer-send], [data-composer-interrupt], .fy-composer-slot) {
+.fy-composer:has(.fy-voice-talk-group) :is([data-composer-interrupt], .fy-composer-slot) {
+  display: none;
+}
+/* Send is drawn on a PHONE once the box holds typed words (a bare Enter there is a new line, so it could never be sent): the
+   composer stamps `data-composer-empty` on its form while the draft is blank, and then the voice controls are alone again. */
+.fy-composer:has(.fy-voice-talk-group):is([data-composer-empty], :not([data-composer-layout='phone']))
+[data-composer-send] {
   display: none;
 }
 .fy-composer-row:has(.fy-voice-talk-group) {
