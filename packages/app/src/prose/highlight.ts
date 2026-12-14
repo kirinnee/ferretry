@@ -17,7 +17,7 @@
  *   - nothing is auto-detected.
  *
  * Adding a language is deliberate: add the extension to `EXTENSION_LANGUAGES`
- * in `tool-extract.ts` AND the definition here, or the extension simply renders
+ * (below) AND the definition here, or the extension simply renders
  * as plain text.
  */
 
@@ -140,4 +140,70 @@ export const highlightToHtml = (code: string, lang?: string, tokenize: Tokenizer
 export const fenceLanguage = (className?: string): string | undefined => {
   const match = /(?:^|\s)language-([\w+#-]+)/.exec(className ?? '');
   return match?.[1]?.toLowerCase();
+};
+
+/**
+ * Filename extension to a highlight.js language id: THE one table every surface reads (the transcript's tool rows, the
+ * file viewer and the pull request diff). Undefined means "render as plain text": auto-detection stays off by design, it
+ * is slow and it is wrong on logs and command output. Adding an entry is deliberate: the language must also be
+ * registered above, or the extension simply renders as plain text.
+ */
+const EXTENSION_LANGUAGES: Readonly<Record<string, string>> = {
+  ts: 'typescript',
+  tsx: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  js: 'javascript',
+  jsx: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  json: 'json',
+  md: 'markdown',
+  mdx: 'markdown',
+  css: 'css',
+  scss: 'scss',
+  html: 'xml',
+  xml: 'xml',
+  svg: 'xml',
+  sh: 'bash',
+  bash: 'bash',
+  zsh: 'bash',
+  fish: 'bash',
+  py: 'python',
+  rb: 'ruby',
+  go: 'go',
+  rs: 'rust',
+  java: 'java',
+  kt: 'kotlin',
+  c: 'c',
+  h: 'c',
+  cpp: 'cpp',
+  cc: 'cpp',
+  hpp: 'cpp',
+  cs: 'csharp',
+  php: 'php',
+  yml: 'yaml',
+  yaml: 'yaml',
+  toml: 'ini',
+  ini: 'ini',
+  sql: 'sql',
+  lua: 'lua',
+  nix: 'nix',
+  dockerfile: 'dockerfile',
+  swift: 'swift',
+  scala: 'scala',
+  pl: 'perl',
+  r: 'r',
+  diff: 'diff',
+  patch: 'diff',
+};
+
+/** The highlighter language for a path, from its extension (or the name `Dockerfile`) only; `undefined` is plain text. */
+export const langFromPath = (path?: string): string | undefined => {
+  if (!path) return undefined;
+  const base = path.split(/[/\\]/).pop() ?? path;
+  if (/^dockerfile$/i.test(base)) return 'dockerfile';
+  const extension = base.includes('.') ? (base.split('.').pop() ?? '').toLowerCase() : '';
+  const lang = EXTENSION_LANGUAGES[extension];
+  return isKnownLanguage(lang) ? lang : undefined;
 };

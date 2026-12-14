@@ -4,7 +4,7 @@ import type { PullFile } from '../../../contract/index.ts';
 import { parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
-import { languageOf } from './language.ts';
+import { langFromPath } from '@ferretry/app';
 import { useWide } from './use-wide.ts';
 import { VisibleRuns } from './visible-text.tsx';
 
@@ -66,7 +66,7 @@ function DiffBody({
   const parsed = useMemo(() => parsePatch(patch), [patch]);
   const [budget, setBudget] = useState(FIRST_LINES);
   const visible = useMemo(() => takeLines(parsed.hunks, budget), [parsed, budget]);
-  const lang = languageOf(path);
+  const lang = langFromPath(path);
   return (
     <>
       <div className="overflow-x-auto" data-diff-body={split ? 'split' : 'unified'}>

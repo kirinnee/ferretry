@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { escapeHtml, fenceLanguage, highlightToHtml, isKnownLanguage } from '../../../src/prose/highlight.ts';
+import {
+  escapeHtml,
+  fenceLanguage,
+  highlightToHtml,
+  isKnownLanguage,
+  langFromPath,
+} from '../../../src/prose/highlight.ts';
 
 describe('escapeHtml', () => {
   it('should neutralise every character that could open a tag', () => {
@@ -128,5 +134,23 @@ describe('fenceLanguage', () => {
 
     // Assert
     should(actual === undefined).be.true();
+  });
+});
+
+describe('langFromPath', () => {
+  it('should read the language from the extension, or the name Dockerfile, in any case', () => {
+    should(langFromPath('src/app.tsx')).equal('typescript');
+    should(langFromPath('src/mod.mts')).equal('typescript');
+    should(langFromPath('a/b/Config.YAML')).equal('yaml');
+    should(langFromPath('deploy/Dockerfile')).equal('dockerfile');
+    should(langFromPath('C:\\code\\main.rs')).equal('rust');
+  });
+
+  it('should be plain text for anything it does not know, and never guess from content', () => {
+    should(langFromPath('LICENSE')).be.undefined();
+    should(langFromPath('notes.txt')).be.undefined();
+    should(langFromPath('x.unknownext')).be.undefined();
+    should(langFromPath(undefined)).be.undefined();
+    should(langFromPath('')).be.undefined();
   });
 });

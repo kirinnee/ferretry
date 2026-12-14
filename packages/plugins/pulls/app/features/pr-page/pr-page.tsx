@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { budgetSentence, type PullPage } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, readPullPage, reasonOf } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
-import { ComposeDock } from '../compose/index.ts';
+import { useEnqueueSend } from '../../lib/enqueue-send.ts';
+import { ComposeDock, ReviewButton } from '../compose/index.ts';
 import { CiTab } from './ci-tab.tsx';
 import { Conversation } from './conversation.tsx';
 import { FilesTab } from './files-tab.tsx';
@@ -80,9 +81,19 @@ function Body({
 }) {
   const [tab, setTab] = useState<TabId>('conversation');
   const { pull } = page;
+  const enqueueSend = useEnqueueSend(daemon);
   return (
-    <ComposeDock address={address} client={client} headSha={pull.headSha} onChanged={refresh} pullUrl={pull.url}>
+    <ComposeDock
+      address={address}
+      author={pull.author.login}
+      client={client}
+      enqueueSend={enqueueSend}
+      headSha={pull.headSha}
+      onChanged={refresh}
+      pullUrl={pull.url}
+    >
       <PullHeader pull={pull} />
+      <ReviewButton open={pull.state === 'open'} />
       <UnderlineTabs
         current={tab}
         label="Pull request"
