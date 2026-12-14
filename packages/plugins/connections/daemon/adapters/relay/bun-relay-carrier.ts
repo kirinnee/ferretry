@@ -77,6 +77,8 @@ export interface RelayWebSocket {
  */
 const RELAY_LEG_SAMPLES = 20;
 export const RELAY_LEG_STALE_MS = 3 * RELAY_KEEPALIVE_MS;
+/** The numbers of one leg; the carrier that took them knows no address to name it by, the caller adds it. */
+export type RelayLegSample = Omit<RelayLeg, 'url'>;
 
 export type RelayWebSocketFactory = (url: string) => RelayWebSocket;
 
@@ -211,7 +213,7 @@ export class BunRelayCarrier {
    * answers at the Durable Object's location, so it is the object ↔ daemon leg. `undefined` while no socket is carrying or
    * no answer is fresh.
    */
-  relayLeg(): RelayLeg | undefined {
+  relayLeg(): RelayLegSample | undefined {
     const newest = this.#legs.at(-1);
     if (this.#phase !== 'carrying' || newest === undefined || this.#now() - newest.at > RELAY_LEG_STALE_MS)
       return undefined;
@@ -586,7 +588,7 @@ export class RelayCarrier implements Carrier {
     this.#running.start();
   }
   /** The daemon's own leg to Cloudflare, for `GET /v1/carriers`. */
-  relayLeg(): RelayLeg | undefined {
+  relayLeg(): RelayLegSample | undefined {
     return this.#running?.relayLeg();
   }
   status(): CarrierStatus {

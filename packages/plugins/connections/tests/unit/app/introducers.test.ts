@@ -142,23 +142,3 @@ describe('the clients the router asks through', () => {
     expect(fake.calls).toEqual([]);
   });
 });
-
-describe("the machine's own relay leg, read off the carriers answer", () => {
-  const registryWith = (answer: unknown | Error) => {
-    const registry = new IntroducerRegistry();
-    registry.attach('daemon-a', clientAnswering(answer).client);
-    return registry;
-  };
-
-  test("it is the answer's relayLeg, numbers only", async () => {
-    const registry = registryWith({ carriers: [], relayLeg: { nowMs: 41, medianMs: 38 } });
-    expect(await registry.relayLeg('daemon-a')).toEqual({ nowMs: 41, medianMs: 38 });
-  });
-
-  test('it is nothing for an answer without one, an unreadable answer, a failed read or a machine no client holds', async () => {
-    expect(await registryWith({ carriers: [] }).relayLeg('daemon-a')).toBeUndefined();
-    expect(await registryWith({ carriers: 'nope' }).relayLeg('daemon-a')).toBeUndefined();
-    expect(await registryWith(new Error('carrier ended')).relayLeg('daemon-a')).toBeUndefined();
-    expect(await new IntroducerRegistry().relayLeg('daemon-a')).toBeUndefined();
-  });
-});

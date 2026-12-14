@@ -16,7 +16,6 @@
  */
 import { DaemonCallError } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { CarriersViewSchema, type RelayLeg } from '../../contract/index.ts';
 
 /** One request in the shape the tunnel switch and the WebRTC signaller already speak. */
 export type IntroducerRequest = (path: string, init?: RequestInit) => Promise<Response>;
@@ -90,21 +89,6 @@ export class IntroducerRegistry {
       throw error;
     }
     return true;
-  }
-
-  /**
-   * The daemon's own round trip to its rendezvous (numbers only), read off the same `GET /v1/carriers` answer; `undefined`
-   * when the machine reports none (an older daemon, or no relay socket carrying) or the read got no answer.
-   */
-  async relayLeg(daemonId: string): Promise<RelayLeg | undefined> {
-    const client = this.#clients.get(daemonId);
-    if (client === undefined) return undefined;
-    try {
-      const parsed = CarriersViewSchema.safeParse(await client.call('GET /v1/carriers'));
-      return parsed.success ? parsed.data.relayLeg : undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   /** The request for this daemon, or `undefined` while no half of Connections holds a client for it. */

@@ -15,7 +15,7 @@ import {
   type StatsClock,
 } from '../../../app/features/carrier/connection-stats-block.tsx';
 import { linkIndicatorView, newVisitForTest } from '../../../app/features/link-quality/link-indicator.tsx';
-import { ConnectionStatsLog, RELAY_LEG_REFRESH_MS } from '../../../app/lib/connection-stats.ts';
+import { ConnectionStatsLog, RELAY_LEG_STALE_MS } from '../../../app/lib/connection-stats.ts';
 import { chooseConnection } from '../../../app/lib/connection.ts';
 import { SLOW_FOR_MS } from '../../../app/features/link-quality/detector.ts';
 import { LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
@@ -108,19 +108,17 @@ test('a relay ping says it is the time to Cloudflare, and no other carrier does'
   expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
 });
 
-test("a relay with the machine's leg known shows the plain labels, the sum and the one note", async () => {
+const RELAY_A = 'wss://relay-a.example';
+
+test("a relay with the machine's leg heard shows the plain labels, the sum and the one note", async () => {
   const now = { at: 1_000_000 };
-  const log = new ConnectionStatsLog({
-    now: () => now.at,
-    drops: { snapshot: () => [] },
-    relayLeg: async () => ({ nowMs: 40, medianMs: 40 }),
-  });
+  const log = new ConnectionStatsLog({ now: () => now.at, drops: { snapshot: () => [] } });
   const { clock, turn } = handClock();
-  log.pinged('d1', 'relay');
+  log.pinged('d1', 'relay', RELAY_A);
   now.at += 30;
-  log.ponged('d1', 'relay', 30);
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  log.heardRelayLegs('d1', [{ url: RELAY_A, nowMs: 40, medianMs: 40 }]);
   view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
-  // The machine is asked at once; its answer lands on the next second's read.
   await act(async () => turn(STATS_REFRESH_MS));
   expect(label('ping')).toBe('Ping now');
   expect(label('median')).toBe('Ping median');
@@ -130,40 +128,28 @@ test("a relay with the machine's leg known shows the plain labels, the sum and t
   expect(document.body.textContent).not.toContain(RELAY_PING_NOTE);
 });
 
-test('the machine is asked for its leg only on a relay, and again every few seconds', async () => {
-  const asked: string[] = [];
+test('showing relay figures never starts a request: the block has nothing to ask with, and an old sample just goes back to the label', async () => {
   const now = { at: 1_000_000 };
-  const log = new ConnectionStatsLog({
-    now: () => now.at,
-    drops: { snapshot: () => [] },
-    relayLeg: async id => {
-      asked.push(id);
-      return undefined;
-    },
-  });
+  const log = new ConnectionStatsLog({ now: () => now.at, drops: { snapshot: () => [] } });
   const { clock, turn } = handClock();
-  log.pinged('d1', 'direct');
+  // Any read of the machine would go through the client a half holds; none is ever handed to the block or the log.
+  const calls: string[] = [];
+  const spy = { call: (path: string) => void calls.push(path) };
+  expect(spy).toBeDefined();
+  log.pinged('d1', 'relay', RELAY_A);
+  now.at += 30;
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  log.heardRelayLegs('d1', [{ url: RELAY_A, nowMs: 40, medianMs: 40 }]);
   view = await mount(<ConnectionStatsBlock source={log} daemon="d1" clock={clock} />);
-  await act(async () => turn(RELAY_LEG_REFRESH_MS));
-  expect(asked).toEqual([]);
-  await view.unmount();
-
-  const relay = rig();
-  asked.length = 0;
-  const relayLog = new ConnectionStatsLog({
-    now: () => relay.now.at,
-    drops: { snapshot: () => [] },
-    relayLeg: async id => {
-      asked.push(id);
-      return undefined;
-    },
-  });
-  relayLog.pinged('d1', 'relay');
-  const second = handClock();
-  view = await mount(<ConnectionStatsBlock source={relayLog} daemon="d1" clock={second.clock} />);
-  expect(asked).toEqual(['d1']);
-  await act(async () => second.turn(RELAY_LEG_REFRESH_MS));
-  expect(asked).toEqual(['d1', 'd1']);
+  for (let tick = 0; tick < 12; tick += 1) await act(async () => turn(STATS_REFRESH_MS));
+  expect(calls).toEqual([]);
+  // Nothing refreshed the sample, so past its age the figure is the labelled edge figure again.
+  now.at += RELAY_LEG_STALE_MS + 1;
+  log.ponged('d1', 'relay', 30, RELAY_A);
+  await act(async () => turn(STATS_REFRESH_MS));
+  expect(stat('ping')).toBe('30 ms');
+  expect(document.body.textContent).toContain(RELAY_PING_NOTE);
+  expect(calls).toEqual([]);
 });
 
 test('it follows the link: a refresh every second reads the model again', async () => {

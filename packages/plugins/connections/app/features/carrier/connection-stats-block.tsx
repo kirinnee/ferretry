@@ -12,7 +12,6 @@ import type { ConnectionMethod } from '../../lib/connection.ts';
 import {
   type ConnectionStats,
   type ConnectionStatsLog,
-  RELAY_LEG_REFRESH_MS,
   percentWords,
   pingWords,
   rateWords,
@@ -56,7 +55,7 @@ export const RELAY_SUM_NOTE =
 export const MISSED_PINGS_NOTE = 'Missed pings are pings that got no answer. A reliable link hides true packet loss.';
 
 export interface ConnectionStatsBlockProps {
-  readonly source: Pick<ConnectionStatsLog, 'read'> & Partial<Pick<ConnectionStatsLog, 'refreshRelayLeg'>>;
+  readonly source: Pick<ConnectionStatsLog, 'read'>;
   /** One machine's figures; absent, the whole device's. */
   readonly daemon?: string;
   /** Reads the WebRTC path's own loss figure; asked only while the carrier is WebRTC. */
@@ -84,14 +83,6 @@ export function ConnectionStatsBlock({ source, daemon, loss, clock = browserCloc
   const onRelay = stats.carrier === 'relay';
   // A relay figure that lacks the machine's leg is only the time to Cloudflare, and says so.
   const toEdge = onRelay && !stats.relayLegIncluded;
-  // While a relay's figures are on screen, ask the machine for its own leg now and every few seconds.
-  useEffect(() => {
-    const refresh = source.refreshRelayLeg;
-    if (!onRelay || refresh === undefined) return undefined;
-    const read = (): void => void refresh.call(source, daemon);
-    read();
-    return clock.every(read, RELAY_LEG_REFRESH_MS);
-  }, [onRelay, source, daemon, clock]);
   useEffect(() => {
     setLossPercent(undefined);
     if (!peerToPeer || loss === undefined) return undefined;

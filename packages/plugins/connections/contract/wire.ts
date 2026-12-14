@@ -184,12 +184,14 @@ export const PublishedCarriersSchema = z.array(PublishedCarrierSchema).max(MAX_P
 export type PublishedCarriers = z.infer<typeof PublishedCarriersSchema>;
 
 /**
- * The daemon's OWN round trip to the rendezvous's edge, in milliseconds (`docs/relay-protocol.md`, "What a relay ping
- * measures"): its `fy-ping` timed against the auto-responder's `fy-pong`, newest and rolling median. Numbers only, never an
- * address. Added to a device's own relay ping it is the whole phone → rendezvous → daemon path. Absent from an older daemon,
- * and while no relay socket carries or no answer is fresh: a device then keeps the figure labelled "to Cloudflare".
+ * The daemon's OWN round trip to one rendezvous's edge, in milliseconds (`docs/relay-protocol.md`, "What a relay ping
+ * measures"): its `fy-ping` timed against the auto-responder's `fy-pong`, newest and rolling median, FOR THE RELAY NAMED
+ * BY `url` (the same address that relay is published under). Added to a device's own ping on that same relay it is the
+ * whole phone → rendezvous → daemon path; a device never adds it to a ping taken on another path. Absent from an older
+ * daemon, and while no relay socket carries or no answer is fresh: a device then keeps the figure labelled "to Cloudflare".
  */
 export const RelayLegSchema = z.strictObject({
+  url: SocketEndpointSchema,
   nowMs: z.number().finite().nonnegative(),
   medianMs: z.number().finite().nonnegative(),
 });
@@ -197,7 +199,7 @@ export type RelayLeg = z.infer<typeof RelayLegSchema>;
 
 export const CarriersViewSchema = z.strictObject({
   carriers: PublishedCarriersSchema,
-  relayLeg: RelayLegSchema.optional(),
+  relayLegs: z.array(RelayLegSchema).max(MAX_PUBLISHED_CARRIERS).readonly().optional(),
 });
 export type CarriersView = z.infer<typeof CarriersViewSchema>;
 

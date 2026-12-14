@@ -65,7 +65,7 @@ import type { PublishedCarrierView } from '../published-carriers.ts';
  */
 export function carrierRoutes(
   carriers: PublishedCarrierView,
-  relayLeg?: () => RelayLeg | undefined,
+  relayLegs?: () => readonly RelayLeg[],
 ): readonly ApiRoute[] {
   // PARSED HERE, WHERE THE TABLE IS BUILT, AND NOT INSIDE THE HANDLER.
   //
@@ -91,10 +91,10 @@ export function carrierRoutes(
       noStore: true,
       audit: SKIP_READ,
       guard: GUARD_NONE,
-      // The daemon's own leg to the rendezvous rides the same read (numbers only), so a device sums it with its own relay ping.
+      // Each relay's own leg to its rendezvous rides the same read (numbers only, named by the relay's published address).
       handle: async () => {
-        const leg = relayLeg?.();
-        return jsonResponse({ carriers: carriers.current(), ...(leg === undefined ? {} : { relayLeg: leg }) });
+        const legs = relayLegs?.() ?? [];
+        return jsonResponse({ carriers: carriers.current(), ...(legs.length === 0 ? {} : { relayLegs: legs }) });
       },
     },
   ];

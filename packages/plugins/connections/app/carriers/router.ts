@@ -1003,10 +1003,11 @@ export class CarrierRouter {
       ) => this.deps.drops?.dropped(daemonId, method.kind, 'requests', end),
       rtt: (method: ConnectionMethod, ms: number) => {
         this.deps.rtt?.(ms);
-        this.deps.stats?.ponged(daemonId, method.kind, ms);
+        this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
       },
-      pinged: (method: ConnectionMethod) => this.deps.stats?.pinged(daemonId, method.kind),
+      pinged: (method: ConnectionMethod) =>
+        this.deps.stats?.pinged(daemonId, method.kind, method.kind === 'relay' ? method.relayUrl : undefined),
       carried: (method: ConnectionMethod, direction: 'in' | 'out', bytes: number) =>
         this.deps.stats?.carried(daemonId, method.kind, direction, bytes),
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
