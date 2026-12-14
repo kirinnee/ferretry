@@ -72,12 +72,19 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
           'launch.roots:projects': {
-            roots: async () => (await registry.list()).map(project => project.path),
+            roots: async () =>
+              (await registry.list()).flatMap(project => [
+                project.path,
+                ...(project.extraRepos ?? []).map(extra => extra.path),
+              ]),
             // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
             repository: async (project, commonDirectory) => {
               const found = await registry.find(project as ProjectId);
               if (found === undefined) return undefined;
               if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
+                const extra = found.extraRepos?.find(extra => path.join(extra.path, '.git') === commonDirectory);
+                if (extra !== undefined)
+                  return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
                 const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
                 return repo === undefined
                   ? undefined

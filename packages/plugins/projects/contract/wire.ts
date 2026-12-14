@@ -1,7 +1,14 @@
 import type { Brand } from '@ferretry/std';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { MAX_PROJECT_ACCOUNTS, MAX_PROJECT_REPOS, ProjectAccountIdSchema, ProjectRepoSchema } from './repos.ts';
+import {
+  ExtraRepoSchema,
+  MAX_EXTRA_REPOS,
+  MAX_PROJECT_ACCOUNTS,
+  MAX_PROJECT_REPOS,
+  ProjectAccountIdSchema,
+  ProjectRepoSchema,
+} from './repos.ts';
 
 /** A project's stable, daemon-local id. A path is not an identity. */
 export type ProjectId = Brand<string, 'ProjectId'>;
@@ -29,6 +36,11 @@ export const ProjectInfoSchema = z.strictObject({
   accounts: z.array(ProjectAccountIdSchema).max(MAX_PROJECT_ACCOUNTS).optional(),
   /** The repositories last found inside the folder (`GET /v1/projects/:id/repos` refreshes it). Absent reads as none yet. */
   repos: z.array(ProjectRepoSchema).max(MAX_PROJECT_REPOS).optional(),
+  /**
+   * Repositories from elsewhere: git repositories outside the folder that belong to the project. Kept apart from `repos`
+   * so a rescan never drops one. Absent reads as none.
+   */
+  extraRepos: z.array(ExtraRepoSchema).max(MAX_EXTRA_REPOS).optional(),
 });
 export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
 
@@ -157,7 +169,13 @@ export const ProjectsFileSchema = z.strictObject({
 export type ProjectsFile = z.infer<typeof ProjectsFileSchema>;
 
 /** Why a registration or removal was refused. `registration_failed` is today's `project_registration_failed` (422). */
-export const PROJECT_REFUSAL_CODES = ['registration_failed', 'not_found', 'inside_project'] as const;
+export const PROJECT_REFUSAL_CODES = ['registration_failed', 'not_found', 'inside_project', 'repo_clash'] as const;
+
+/**
+ * The code (and 422 body) of a repository from elsewhere that another project already holds, as its folder, something in it
+ * or one of ITS repositories from elsewhere: the body names that project as `project: { id, name }`.
+ */
+export const REPO_CLASH_CODE = 'repo_clash';
 
 /**
  * The code (and 422 body) of a registration of a folder that sits INSIDE a registered project: no second project is made;
@@ -168,7 +186,7 @@ export type ProjectRefusalCode = (typeof PROJECT_REFUSAL_CODES)[number];
 export const ProjectRefusalSchema = z.strictObject({
   code: z.enum(PROJECT_REFUSAL_CODES),
   message: z.string().min(1),
-  /** With `inside_project`: the project the folder is inside. */
+  /** With `inside_project` or `repo_clash`: the project the folder is inside, or the one that already holds the repository. */
   project: ProjectRefSchema.optional(),
 });
 export type ProjectRefusal = z.infer<typeof ProjectRefusalSchema>;

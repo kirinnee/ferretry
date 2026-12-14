@@ -554,3 +554,14 @@ describe('the key service hands a launch its kit, and brings the agents back at 
     w.folder.destroy();
   });
 });
+
+describe('a repository from elsewhere belongs to its project', () => {
+  const extra = (path: string) => ({ path, addedAt: '2026-12-14T00:00:00.000Z' as never });
+  test('a folder in an extra repository takes the project’s first account, and the project is named', () => {
+    const projects = [{ ...project('/work/app', { accounts: ['gha_1'] }), extraRepos: [extra('/srv/lib')] }];
+    const found = accountForFolder('/srv/lib/src', projects, () => true);
+    expect(found?.account).toBe('gha_1');
+    expect(found?.project).toBe(projects[0]?.id);
+    expect(accountForFolder('/srv/library', projects, () => true)).toBeUndefined();
+  });
+});
