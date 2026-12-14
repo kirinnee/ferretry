@@ -676,13 +676,8 @@ function VoiceModeSession({
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
-          barge.unit(
-            samples,
-            live.current.machineVoice,
-            workNow.current.working,
-            heardAtCapture ?? replyHeard(player),
-            echo,
-          );
+          const sounding = heardAtCapture ?? replyHeard(player);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
