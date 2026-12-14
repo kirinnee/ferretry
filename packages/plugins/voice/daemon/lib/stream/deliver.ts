@@ -2,6 +2,7 @@ import type { Clock } from '@ferretry/kernel/contract';
 import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
+import type { Announcer } from './announce.ts';
 import type { Said } from './said.ts';
 
 /**
@@ -13,7 +14,7 @@ const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this,
 const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
 /** What a send answers: the ferret has the message, or the machine could not hand it over (a code, never a sentence). */
-export type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
+type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
 
@@ -37,6 +38,8 @@ interface DeliverParts {
 /** What delivering needs from the stream that owns it. */
 export interface DeliverHost {
   readonly parts: DeliverParts;
+  /** Carries the ON marker on the session's first spoken turn. */
+  readonly announcer: Announcer;
   readonly said: Said;
   readonly ended: () => boolean;
   readonly ferretId: () => string | undefined;
@@ -64,7 +67,8 @@ export class Deliverer {
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
     const sending = host.said.carry();
-    const message = formatSpokenTurn(text, sending.note?.text);
+    const announce = host.announcer.pending();
+    const message = formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
     try {
       result = await parts.send(ferretId, message, sendId);
@@ -76,6 +80,7 @@ export class Deliverer {
       return host.settle({ turn, outcome: 'failed', code: result.code });
     }
     host.said.delivered(sending);
+    if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
     parts.log.info('voice.stream.sent', { stream: parts.streamId, turn });
     host.settle({ turn, outcome: 'sent', sendId });

@@ -1,6 +1,6 @@
 /**
- * THE VOICE MARKERS, QUIET, in a real browser (`fixtures/voice-markers-scene.tsx`): the voice-mode entry message is one quiet chip
- * ("Voice mode on"; the chat's own quiet row is Conversation's test), and a spoken turn is chips ("Spoken", "You cut in after: '…'") above the person's words. Nothing on screen
+ * THE VOICE MARKERS, QUIET, in a real browser (`fixtures/voice-markers-scene.tsx`): the first spoken turn of a voice-mode session is chips
+ * ("Voice mode on", "Spoken") above the person's words inside one bubble, and a later one is chips ("Spoken", "You cut in after: '…'") above its words. Nothing on screen
  * prints a raw `(voice)` or `[cut after: …]`, nothing crosses the viewport, at 390 and 1280, light and dark. `?before=1` is the
  * raw text the chat used to show (kept as the "before" pictures).
  * Set `FY_VOICE_MARKERS_SHOTS_DIR` to keep the pictures.
@@ -89,31 +89,36 @@ describe('the voice markers in the chat', () => {
           const text = await tab.locator('.scene-chat').innerText();
           expect(text).toContain('(voice) check the logs');
           expect(text).toContain('[cut after:');
-          expect(text).toContain('(voice mode off)');
+          expect(text).toContain('(voice mode on) (voice) check the logs');
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `before-${viewport.name}-${mode}.png`) });
         } finally {
           await context.close();
         }
       });
 
-      it(`after: quiet chips and one quiet row, no raw marker, nothing past the screen (${viewport.name}, ${mode})`, async () => {
+      it(`after: quiet chips in the person's bubble, no raw marker, nothing past the screen (${viewport.name}, ${mode})`, async () => {
         const { context, tab } = await open(false);
         try {
           const text = await tab.locator('.scene-chat').innerText();
           expect(text).not.toContain('(voice');
           expect(text).not.toContain('[cut after');
           expect(text).toContain('Voice mode on');
-          expect(text).toContain('Voice mode off');
           const chips = await tab.locator('[data-voice-marker]').allInnerTexts();
           expect(chips).toEqual([
             'Voice mode on',
             'Spoken',
+            'Spoken',
             "You cut in after: 'use the old name, and then'",
             'Spoken',
-            'Voice mode off',
           ]);
+          // The ON chip sits inside the person's own bubble, with their words, never a row of its own.
+          expect(await tab.locator('[data-scene-spoken] article').first().innerText()).toContain('check the logs');
+          expect(
+            await tab.locator('[data-scene-spoken] article').first().locator('[data-voice-marker="entry"]').count(),
+          ).toBe(1);
           expect(await tab.locator('[data-scene-spoken] p').allInnerTexts()).toEqual([
             'check the logs for the failing build',
+            'and tell me what failed',
             'stop, use the other folder instead',
           ]);
           // The chips wrap inside their bubble: nothing is wider than the screen.

@@ -612,15 +612,9 @@ describe('classifySystemText — never demote a human message', () => {
   });
 });
 
-describe('Voice mode’s entry message', () => {
-  test('is one quiet row (Voice mode on) with its rules kept behind the disclosure', () => {
-    const text = '(voice mode on) Speak a short reply first, before any tool or long work.';
-    should(classifySystemText(text)).deepEqual({ label: 'voice', summary: 'Voice mode on', raw: text });
-  });
-
-  test('the exit message is one quiet row too (Voice mode off)', () => {
-    const text = '(voice mode off) Voice mode is over: stop writing <voice> lines and answer in normal text.';
-    should(classifySystemText(text)).deepEqual({ label: 'voice', summary: 'Voice mode off', raw: text });
+describe('Voice mode’s markers', () => {
+  test('a turn carrying the ON marker is the person’s own words, never a system row', () => {
+    should(classifySystemText('(voice mode on) (voice) check the logs')).be.null();
   });
 
   test('is not a system row when it is somebody’s own sentence', () => {

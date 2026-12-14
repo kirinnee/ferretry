@@ -28,7 +28,7 @@ import {
 } from '../../../contract/index.ts';
 import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
-import { Announcer, type ExitPart } from './announce.ts';
+import { Announcer, type AnnouncedPart } from './announce.ts';
 import { Deliverer, type SendMessage } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { applyGlossary } from './glossary.ts';
@@ -99,13 +99,8 @@ export interface StreamParts {
   };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
   readonly claimFerret: (ferretId: string) => (() => void) | undefined;
-  /** Shared entry claim: only `enter: true` sends. Without a registry (a suite), every entry sends. */
-  readonly entry?: {
-    readonly enter: (ferretId: string) => boolean;
-    readonly leave: (ferretId: string) => void;
-  };
-  /** Telling the ferret voice mode is off. Without it (a suite) a stopped stream says nothing. */
-  readonly exit?: ExitPart;
+  /** Which session each ferret was last told voice mode is on in. Without it (a suite) a reconnect carries the marker again. */
+  readonly announced?: AnnouncedPart;
   /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
    */
   readonly reply?: ReplySpeakerApi | undefined;
@@ -146,7 +141,7 @@ export class VoiceStream implements SocketHandler {
     codec: () => this.codec,
     stopped: () => this.ended,
     failed: () => this.refuse('codec_failed'),
-    ended: () => this.endWith(this.announcer.stopped(STREAM_CLOSES.ended)),
+    ended: () => this.endWith(STREAM_CLOSES.ended),
     samples: this.samples,
     cap: SAMPLES_CAP,
   });
@@ -210,9 +205,10 @@ export class VoiceStream implements SocketHandler {
       backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
-    this.announcer = new Announcer(parts, () => this.ended);
+    this.announcer = new Announcer(parts.announced);
     this.deliverer = new Deliverer({
       parts,
+      announcer: this.announcer,
       said: this.replyOut.said,
       ended: () => this.ended,
       ferretId: () => this.ferretId,
@@ -243,7 +239,6 @@ export class VoiceStream implements SocketHandler {
   }
 
   close(ended?: SocketEnded): void {
-    this.announcer.peerClosed(ended?.code);
     // 1005 is "no status was given": the peer went without saying why.
     this.finish(ended?.code ?? 1005);
   }
@@ -314,7 +309,7 @@ export class VoiceStream implements SocketHandler {
     this.ferretId = id;
     this.begin('chat');
     this.followTail(id);
-    this.cancels.push(this.announcer.enter(id, session));
+    this.announcer.begin(id, session);
   }
 
   /** A machine-voice chat stream speaks what its ferret's tail says (V-3); the following ends with the stream. */
@@ -687,7 +682,6 @@ export class VoiceStream implements SocketHandler {
     this.codec = undefined;
     this.replyOut.end();
     this.parts.onEnd();
-    this.announcer.over();
   }
 }
 

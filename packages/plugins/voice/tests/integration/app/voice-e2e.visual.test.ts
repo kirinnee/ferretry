@@ -8,8 +8,8 @@
  *
  * ONE run proves, in order:
  *
- *   1. ENTRY ONCE. Pressing Voice mode sends the ferret `(voice mode on) …` exactly once under `voice-on:<session>`, before
- *      anything the person says, and never again for the rest of the run.
+ *   1. NOTHING ON START, THE MARKER ONCE. Pressing Voice mode sends the ferret nothing. The first spoken turn carries
+ *      `(voice mode on) ` in front of `(voice) …`, and no later turn of the run does.
  *   2. LIVE LINES PLAY AT ONCE. Each `<voice>` line reaches the machine within a few hundred ms of the ferret finishing it
  *      (while the turn is still working), and the ferret's tool rows are never held back for the sound.
  *   3. STALE PROGRESS IS DROPPED ON ARRIVAL, NEVER THE FIRST LINE OR THE RESULT. A progress line (one a tool call followed) that
@@ -39,9 +39,7 @@ import {
   type HushFrame,
   type SampleCut,
   type SpeakFrame,
-  VOICE_ENTRY_MESSAGE,
   decodeLineFrame,
-  entrySendId,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
@@ -233,7 +231,6 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
     const lineFrames: { at: number; frame: SpeakFrame | HushFrame | DropFrame }[] = [];
     const made: string[] = [];
     const failed = new Set<string>();
-    const claimed = new Set<string>();
     const says = { text: SAYS[0] as string };
     const scripts: Promise<void>[] = [];
     /** How many lines the page had asked the machine to speak when each message reached the ferret. */
@@ -364,7 +361,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
             send: async (_ferret, message, sendId) => {
               sends.push({ at: performance.now(), message, sendId });
               speaksWhenSent.set(sendId, lineFrames.filter(item => item.frame.t === 'speak').length);
-              if (!message.startsWith('(voice mode on)') && !sendId.includes(':heard:')) {
+              if (!sendId.includes(':heard:')) {
                 utterances += 1;
                 scripts.push(agentScript(utterances, message));
               }
@@ -374,10 +371,6 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
             resolveFerret: async reference => reference,
             recordSent: () => undefined,
             claimFerret: () => () => undefined,
-            entry: {
-              enter: ferret => !claimed.has(ferret) && !!claimed.add(ferret),
-              leave: ferret => void claimed.delete(ferret),
-            },
             onEnd: () => undefined,
             log: { info: () => undefined },
           });
@@ -439,27 +432,24 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       const idle = async (): Promise<boolean> => await tab.evaluate(() => (window as unknown as Win).__e2e.idle());
       const speaks = (): { at: number; frame: SpeakFrame }[] =>
         lineFrames.filter((item): item is { at: number; frame: SpeakFrame } => item.frame.t === 'speak');
-      const utteranceSends = (): Sent[] =>
-        sends.filter(item => !item.message.startsWith('(voice mode on)') && !item.sendId.includes(':heard:'));
+      const utteranceSends = (): Sent[] => sends.filter(item => !item.sendId.includes(':heard:'));
       const playedSamples = (rec: PageRecord, id: number): number =>
         rec.played.filter(item => item.id === id).reduce((total, item) => total + item.samples, 0);
 
-      // ── 1. ENTRY ONCE ──────────────────────────────────────────────────────────────────────────────────────────────
+      // ── 1. NOTHING ON START, THE MARKER ONCE ──────────────────────────────────────────────────────────────────────────────────────────────
       await tab.locator('[data-voice-mode-start]').click();
       await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
-      await until('the stream opened and the ferret was told', () => starts.length > 0 && sends.length > 0);
+      await until('the stream opened', () => starts.length > 0);
       const session = starts[0]?.session as string;
       expect(session).toMatch(/^vm-[0-9a-f-]{36}$/u);
-      expect(sends).toHaveLength(1);
-      expect(sends[0]?.message).toBe(VOICE_ENTRY_MESSAGE);
-      expect(sends[0]?.sendId).toBe(entrySendId(session));
+      expect(sends).toHaveLength(0);
       // The room is heard quiet for a second first (steady noise is not a person starting to talk).
       await sleep(1_600);
 
       // ── 2 + 3. TURN ONE: live lines, a stale progress line dropped ─────────────────────────────────────────────
       await person(SAYS[0], 1_200);
       await until('the first utterance was sent', () => utteranceSends().length === 1);
-      expect(utteranceSends()[0]?.message).toBe('(voice) please check the build');
+      expect(utteranceSends()[0]?.message).toBe('(voice mode on) (voice) please check the build');
       expect(utteranceSends()[0]?.sendId).toBe('e2e:1');
       await scripts[0];
       await until(
@@ -752,21 +742,13 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(speaks().filter(item => item.frame.text === LINES.first7)).toHaveLength(1);
       expect(lineFrames.filter(item => item.frame.t === 'hush')).toHaveLength(hushesBefore7 + 1);
       expect(sends.filter(item => item.message.includes('[cut after'))).toHaveLength(1);
-      // ── the whole run: entry exactly once, then only what the person said ──────────────────────────────────────
+      // ── the whole run: the marker exactly once, on the first turn, then only what the person said ──────────────────────────────────────
       await tab.locator('[data-voice-mode-start]').click();
       await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });
       await sleep(500);
-      expect(sends.filter(item => item.message.startsWith('(voice mode on)'))).toHaveLength(1);
-      expect(sends.map(item => item.sendId)).toEqual([
-        entrySendId(session),
-        'e2e:1',
-        'e2e:2',
-        'e2e:3',
-        'e2e:4',
-        'e2e:5',
-        'e2e:6',
-        'e2e:7',
-      ]);
+      expect(sends.filter(item => item.message.includes('(voice mode on)'))).toHaveLength(1);
+      expect(sends[0]?.message).toStartWith('(voice mode on) (voice) ');
+      expect(sends.map(item => item.sendId)).toEqual(['e2e:1', 'e2e:2', 'e2e:3', 'e2e:4', 'e2e:5', 'e2e:6', 'e2e:7']);
       expect(starts).toHaveLength(1);
       expect(errors).toEqual([]);
       for (const script of scripts) await script;

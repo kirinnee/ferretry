@@ -85,7 +85,6 @@ interface Fake {
   composed: { words: string; files: string[] }[];
   sounds: number;
   clock: number;
-  entries: { ferretId: string; session: string }[];
 }
 
 /** The tallest run of solid pixels in any column of the waveform canvas: moving bars are tall when loud and 2 px when flat. */
