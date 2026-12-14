@@ -10,6 +10,8 @@
  *  - The drawer's rows (an owner's title, a conversation's title, an untitled ferret) carry no callsign line: no
  *    `[data-sbar-ferret]`, and no row's visible text contains its ferret's callsign. The untitled row shows its folder's name.
  *  - The chat header shows the title alone (no `[data-ferret-callsign]`); the callsign stays in the tooltip.
+ *  - In the REAL `ferret.toolbar` slot a 4-5 word title reads in full at 390 (wrapping to at most two lines, no ellipsis) and the
+ *    bar never scrolls sideways at the window's width; at 1280 it stays one line.
  *
  * Set `FY_FERRET_TITLES_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png` (desktop 1280 and phone 390, light and dark).
  */
@@ -145,6 +147,41 @@ describe('the chat header name', () => {
         expect(await tab.locator('[data-ferret-name]').innerText()).toBe('Fix Flaky Login Test');
         expect(await tab.locator('[data-ferret-name]').getAttribute('title')).toContain('Kai');
         await shotOf(tab, variant, 'header');
+      } finally {
+        await close();
+      }
+    });
+});
+
+const FIVE_WORDS = 'Give Me One Short Fact';
+
+describe('the title in the real ferret toolbar', () => {
+  for (const variant of VARIANTS)
+    it(`${variant.name}: a five-word title reads in full, within two lines, and the bar fits the window`, async () => {
+      await daemon.rename('f-ora', { title: FIVE_WORDS });
+      const { tab, close } = await open(variant, 'view=toolbar&ferret=f-ora', '[data-ferret-name]');
+      try {
+        const measured = await tab.evaluate(() => {
+          const title = document.querySelector('.fy-ferret-name__title') as HTMLElement;
+          const bar = document.querySelector('[data-testid="toolbar"]') as HTMLElement;
+          const line = Number.parseFloat(getComputedStyle(title).lineHeight);
+          return {
+            text: title.innerText,
+            lines: Math.round(title.getBoundingClientRect().height / line),
+            // Clipped: the text needs more room than the element has (an ellipsis, or a third line cut off).
+            clippedX: title.scrollWidth > title.clientWidth + 1,
+            clippedY: title.scrollHeight > title.clientHeight + 1,
+            barOverflow: bar.scrollWidth - bar.clientWidth,
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        await shotOf(tab, variant, 'toolbar');
+        expect(measured.text).toBe(FIVE_WORDS);
+        expect(measured.clippedX, 'the title is cut off sideways (an ellipsis)').toBe(false);
+        expect(measured.clippedY, 'the title is cut off below (a third line)').toBe(false);
+        expect(measured.lines, 'at most two lines').toBeLessThanOrEqual(variant.phone ? 2 : 1);
+        expect(measured.barOverflow, 'the bar scrolls sideways').toBeLessThanOrEqual(0);
+        expect(measured.pageOverflow, 'the page scrolls sideways').toBeLessThanOrEqual(0);
       } finally {
         await close();
       }

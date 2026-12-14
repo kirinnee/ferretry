@@ -158,3 +158,31 @@
   position: relative;
   z-index: 36;
 }
+
+/* On a phone the button is the sliders icon alone (its word stays for screen readers): the ferret's name beside it gets the
+   room, so a 4-5 word title reads in two lines instead of "Give Me …". It stays a 44px square. */
+@media (max-width: 767.98px) {
+  .fy-modes {
+    padding-right: 0;
+  }
+  .fy-modes [data-modes-trigger] {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+    position: relative;
+  }
+  .fy-modes [data-modes-trigger] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .fy-modes [data-modes-trigger] > svg:last-child {
+    display: none;
+  }
+}
