@@ -23,7 +23,8 @@ export interface LiveVoiceLinesInput {
   /**
    * "Speak progress" (device setting, off by default in the app). Off: while the ferret is `working` only the FIRST line of the
    * turn (its opener, or the clarifying question it stops on) is said as it closes; the lines after it are HELD, one that proves
-   * to be progress (the ferret used a tool after it) is dropped and never said, and the lines still held when the turn ends
+   * to be progress (the ferret used a tool after it) is dropped and never said (whatever turn state the transcript is drawn against:
+   * it can be drawn before the state moves), and the lines still held when the turn ends
    * (its answer) are said then. Absent or on: every line is said as it closes, as before.
    */
   readonly speakProgress?: boolean;
@@ -45,7 +46,9 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const latest = useRef(input);
   latest.current = input;
   const { active, rows, live, visible } = input;
-  const holding = input.speakProgress === false && input.working === true;
+  /** Speak progress is off: progress is never said, whatever the turn state the transcript is drawn against. */
+  const quiet = input.speakProgress === false;
+  const holding = quiet && input.working === true;
   /** Lines the reader has handed out that are held back until the turn ends (Speak progress off). */
   const held = useRef<{ id: string; text: string; kind: LineKind }[]>([]);
 
@@ -72,12 +75,14 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       held.current = held.current.filter(line => !gone.has(line.id));
     }
     const sameUpdate = (line: { id: string; kind: LineKind }): boolean => line.kind !== 'first' && gone.has(line.id);
-    if (holding) for (const line of looked.lines) if (sameUpdate(line)) current.accepted(line.id)('dropped');
+    // This holds in ANY turn state: the transcript can be drawn before the turn state moves, so `your-turn` is no proof it is the answer.
+    const progressNow = (line: { id: string; kind: LineKind }): boolean => quiet && sameUpdate(line);
+    for (const line of looked.lines) if (progressNow(line)) current.accepted(line.id)('dropped');
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
     const due = holding ? [] : held.current.splice(0);
     const flushed = new Set(due.map(line => line.id));
     // The opener is never held: it is what tells the person the ferret has started, before any tool runs.
-    const said = looked.lines.filter(line => !holding || line.kind === 'first');
+    const said = looked.lines.filter(line => !progressNow(line) && (!holding || line.kind === 'first'));
     for (const line of [...due, ...said]) {
       // A voice that cannot take the line leaves it to the reading at the end of the turn. One that can is told what became of it.
       // A HELD line is never started from a hidden tab (the person left while it was held): it is left to that reading too.
@@ -86,7 +91,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     }
     if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first' && !gone.has(line.id)));
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
-  }, [active, rows, live, visible, holding]);
+  }, [active, rows, live, visible, quiet, holding]);
 
   // The person cut the voice off: the rest of this turn is never said (a line still being written is consumed, the end of the turn says nothing).
   useEffect(() => {

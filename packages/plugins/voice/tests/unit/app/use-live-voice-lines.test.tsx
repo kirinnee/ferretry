@@ -528,6 +528,30 @@ describe('Speak progress off (the default in the app): the opener and the answer
     expect(r.synth.spoken).toHaveLength(0);
   });
 
+  describe('the transcript drawn ahead of the turn state, with the real queue', () => {
+    const SPOKEN = (r: ReturnType<typeof rig>) => r.machine.spoken.map(line => line.text);
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+
+    for (const before of ['working', 'your-turn'] as const) {
+      test(`narration arriving with its tool call at your-turn (the view before was ${before}) is never queued: opener, then the answer`, async () => {
+        const r = rig({ sink: 'real', speakProgress: false });
+        mounted = await mount(r.tree(START));
+        const opener = ferret(OPENER);
+        await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: before, at: 1_000 }));
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+        // The transcript got ahead of the turn state: narration and the tool after it, drawn while the state is not `working`.
+        const rows = [person('u0'), ask, opener, tool(), step, tool('t2')];
+        await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+        await settle();
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+        await mounted.render(r.tree({ rows: [...rows, answer], turn: 'your-turn', at: 10_000 }));
+        await settle();
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      });
+    }
+  });
+
   test('a ferret that starts with a tool skipped the opener: its first tagged line is progress, held, not said at once', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
