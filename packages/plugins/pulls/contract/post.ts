@@ -30,7 +30,7 @@ const BodySchema = z
 
 /** The account the person was SHOWN ("Post as @login"): the post is refused when the project posts as another by then. */
 const ExpectedAccountSchema = z.strictObject({
-  id: z.string().regex(/^gha_[0-9]{1,20}$/u),
+  id: z.string().regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u),
   login: z.string().min(1).max(100),
 });
 export type ExpectedAccount = z.infer<typeof ExpectedAccountSchema>;

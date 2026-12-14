@@ -31,7 +31,7 @@ const project = (over: Record<string, unknown> = {}) => ({
   path: '/work/widgets',
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
-  accounts: ['gha_4242'],
+  accounts: ['github-4242'],
   repos: [{ path: '.', provider: 'github', remote: 'https://github.com/octo/widgets' }],
   ...over,
 });
@@ -563,7 +563,7 @@ describe('watch: a look that lands after its project is gone', () => {
 
   test('its account removed: the snapshot has none of its repositories, and nothing is sent', async () => {
     const out = await held(async host => {
-      host.emit(GitAccountDisconnected, { id: 'gha_4242' as never });
+      host.emit(GitAccountDisconnected, { id: 'github-4242' as never });
     });
     expect(JSON.parse(out.folder.raw(WATCH_STATE, P1) ?? '{}').repos).toEqual([]);
     expect(out.buzzes).toEqual([]);

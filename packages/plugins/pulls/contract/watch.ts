@@ -136,8 +136,8 @@ export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
 export const WatchedRepoSchema = z.strictObject({
   repo: RepoRefSchema,
-  /** A `gha_…` id: the account whose eyes these are. */
-  account: z.string().regex(/^gha_[0-9]{1,20}$/u),
+  /** A `github-…` id: the account whose eyes these are. */
+  account: z.string().regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u),
   login: z.string().min(1).max(100),
   pulls: z.array(WatchedPullSchema).max(100),
   checkedAt: z.iso.datetime(),

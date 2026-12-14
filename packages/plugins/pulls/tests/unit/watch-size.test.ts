@@ -31,7 +31,7 @@ const snapshot = (repos: number, pulls: number, titleChars: number, urlChars: nu
   WatchSnapshotSchema.parse({
     repos: Array.from({ length: repos }, (_, r) => ({
       repo: repo(r),
-      account: 'gha_12345678901234567890',
+      account: 'github-12345678901234567890',
       login: 'l'.repeat(100),
       pulls: Array.from({ length: pulls }, (_, n) => pull(n, titleChars, urlChars, refChars)),
       checkedAt: AT,

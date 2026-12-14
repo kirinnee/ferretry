@@ -11,23 +11,25 @@ export const EXPIRES = '2026-11-19T08:15:00.000Z';
 export const NOW = Date.parse('2026-11-19T08:00:00.000Z');
 
 export const octo: GitAccount = {
-  id: 'gha_4242',
+  id: 'github-4242',
   provider: 'github',
-  githubId: 4242,
+  host: 'github.com',
+  hostUserId: '4242',
   login: 'octo-fake',
   name: 'Octo Fake',
   avatarUrl: 'https://avatars.example/u/4242',
   scopes: ['read:user', 'repo'],
   keys: {
-    ssh: { githubKeyId: '11', title: 'Ferretry laptop' },
-    signing: { githubKeyId: '12', title: 'Ferretry laptop' },
+    ssh: { hostKeyId: '11', title: 'Ferretry laptop' },
+    signing: { hostKeyId: '12', title: 'Ferretry laptop' },
   },
   createdAt: '2026-11-01T10:00:00.000Z',
 };
 export const hubot: GitAccount = {
-  id: 'gha_777',
+  id: 'github-777',
   provider: 'github',
-  githubId: 777,
+  host: 'github.com',
+  hostUserId: '777',
   login: 'hubot-fake',
   scopes: ['read:user'],
   keys: {},
@@ -87,7 +89,7 @@ export function scriptedGithub(options: ScriptOptions = {}) {
         }
         return structuredClone(accounts);
       }
-      if (route === 'POST /v1/git-accounts/github/device')
+      if (route === 'POST /v1/git-accounts/:provider/device')
         return {
           flowId: FLOW_ID,
           provider: 'github',
@@ -96,7 +98,7 @@ export function scriptedGithub(options: ScriptOptions = {}) {
           expiresAt: EXPIRES,
           interval: 1,
         };
-      if (route === 'GET /v1/git-accounts/github/device/:flowId') {
+      if (route === 'GET /v1/git-accounts/:provider/device/:flowId') {
         const pressed = init?.quiet === false;
         if (options.pollNeedsPress === true && !pressed) throw stepUpRefusal();
         if (pressed) {

@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import type { GitAccountId, GitAccountsApi } from '../../contract/index.ts';
 import { GIT_ACCOUNT_TOKENS, GitAccountsPort, GitDeviceFlowStatusSchema } from '../../contract/index.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';
-import { GithubDeviceFlows } from '../../daemon/lib/device-flow.ts';
+import { DeviceFlows } from '../../daemon/lib/device-flow.ts';
 import type { GithubHttp, GithubRequest, GithubResponse } from '../../daemon/lib/github-http.ts';
 import daemon from '../../daemon/index.ts';
 import { FAKE_DEVICE_CODE, FAKE_TOKEN, FAKE_USER_CODE, FakeGithub } from './fake-github.ts';
@@ -51,7 +51,7 @@ async function boot(
           spawn: (program: string, args: readonly string[], opts?: SpawnOptions) =>
             options.spawn?.({ program, args, ...(opts === undefined ? {} : { options: opts }) }) as SpawnResult,
         }),
-    config: { 'git-accounts.yaml': { github: { clientId: options.clientId ?? CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: options.clientId ?? CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -117,7 +117,7 @@ describe('GitHub device flow', () => {
     const done = await request('GET', path);
     expect(GitDeviceFlowStatusSchema.parse(done.json())).toEqual({
       status: 'done',
-      accountId: 'gha_4242',
+      accountId: 'github-4242',
       login: 'octo-fake',
     });
     // Asked again once done: the same answer, GitHub not asked again.
@@ -136,17 +136,18 @@ describe('GitHub device flow', () => {
     const list = await request('GET', '/v1/git-accounts');
     expect(list.json()).toEqual([
       expect.objectContaining({
-        id: 'gha_4242',
+        id: 'github-4242',
         provider: 'github',
-        githubId: 4242,
+        host: 'github.com',
+        hostUserId: '4242',
         login: 'octo-fake',
         name: 'Octo Fake',
         keys: {},
       }),
     ]);
     const handle = sealed.handle as SealedDocumentHandle;
-    expect(await handle.names()).toEqual(['gha_4242']);
-    expect(await handle.get('gha_4242' as never)).toBe(FAKE_TOKEN);
+    expect(await handle.names()).toEqual(['github-4242']);
+    expect(await handle.get('github-4242' as never)).toBe(FAKE_TOKEN);
 
     expectNoSecretAnywhere(responses, host.logs);
     expect(JSON.stringify(host.published)).not.toContain(FAKE_TOKEN);
@@ -195,6 +196,17 @@ describe('GitHub device flow', () => {
     expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(502);
   });
 
+  test('a provider that is not in the list has no sign-in: 404 on start and on poll, and nothing is asked of any host', async () => {
+    const github = new FakeGithub();
+    const { request } = await boot(github);
+    for (const provider of ['gitlab', 'GitHub', 'gha_1', 'x%2Fy']) {
+      const started = await request('POST', `/v1/git-accounts/${provider}/device`);
+      expect(started.status).toBe(404);
+      expect(started.json<{ code?: string }>().code).toBe('unknown_provider');
+      expect((await request('GET', `/v1/git-accounts/${provider}/device/aaaaaaaaaaaaaaaaaaaaaaaa`)).status).toBe(404);
+    }
+  });
+
   test('an unknown or malformed flow id is a 404; more than eight open flows are refused', async () => {
     const github = new FakeGithub();
     const { request } = await boot(github);
@@ -229,14 +241,14 @@ describe('GitHub device flow', () => {
     };
     await connect();
     const port = host.provided(GitAccountsPort);
-    await port.recordKeys('gha_4242' as never, { ssh: { githubKeyId: '77', title: 'Ferretry box' } });
+    await port.recordKeys('github-4242' as never, { ssh: { hostKeyId: '77', title: 'Ferretry box' } });
     const before = (await request('GET', '/v1/git-accounts')).json<{ createdAt: string }[]>();
     await wait(60);
     await connect();
     const after = (await request('GET', '/v1/git-accounts')).json<{ createdAt: string; keys: unknown }[]>();
     expect(after).toHaveLength(1);
     expect(after[0]?.createdAt).toBe(before[0]?.createdAt as string);
-    expect(after[0]?.keys).toEqual({ ssh: { githubKeyId: '77', title: 'Ferretry box' } });
+    expect(after[0]?.keys).toEqual({ ssh: { hostKeyId: '77', title: 'Ferretry box' } });
   });
 });
 
@@ -252,15 +264,15 @@ describe('listing, removing and the port', () => {
 
   test('remove deletes the registered keys at GitHub FIRST, then the sealed token, then the record', async () => {
     const { host, sealed, github, request, responses } = await connected();
-    await host.provided(GitAccountsPort).recordKeys('gha_4242' as never, {
-      ssh: { githubKeyId: '11', title: 'Ferretry box (auth)' },
-      signing: { githubKeyId: '22', title: 'Ferretry box (signing)' },
+    await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
+      ssh: { hostKeyId: '11', title: 'Ferretry box (auth)' },
+      signing: { hostKeyId: '22', title: 'Ferretry box (signing)' },
     });
     const handle = sealed.handle as SealedDocumentHandle;
-    const removed = await request('DELETE', '/v1/git-accounts/gha_4242');
+    const removed = await request('DELETE', '/v1/git-accounts/github-4242');
     expect(removed.status).toBe(200);
     expect(removed.json()).toEqual({
-      id: 'gha_4242',
+      id: 'github-4242',
       removed: true,
       keysLeftOnProvider: [],
       gpgUploadsToCheck: [],
@@ -275,7 +287,7 @@ describe('listing, removing and the port', () => {
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
     expect(host.state('git-accounts')).toBeDefined();
     // One event, the id and nothing else.
-    expect(host.published).toEqual([{ event: 'git-accounts.removed', payload: { id: 'gha_4242' } }]);
+    expect(host.published).toEqual([{ event: 'git-accounts.removed', payload: { id: 'github-4242' } }]);
     expectNoSecretAnywhere(responses, host.logs);
   });
 
@@ -284,25 +296,25 @@ describe('listing, removing and the port', () => {
     github.deleteStatus.set('/user/keys/11', 403);
     github.deleteStatus.set('/user/ssh_signing_keys/22', 404);
     const { host, request } = await connected(github);
-    await host.provided(GitAccountsPort).recordKeys('gha_4242' as never, {
-      ssh: { githubKeyId: '11', title: 'stuck key' },
-      signing: { githubKeyId: '22', title: 'already gone' },
+    await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
+      ssh: { hostKeyId: '11', title: 'stuck key' },
+      signing: { hostKeyId: '22', title: 'already gone' },
     });
-    const removed = (await request('DELETE', '/v1/git-accounts/gha_4242')).json<{ keysLeftOnProvider: string[] }>();
+    const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['stuck key']);
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });
 
   test('removing what is not there, or with a malformed id, is a 404', async () => {
     const { request } = await connected();
-    expect((await request('DELETE', '/v1/git-accounts/gha_1')).status).toBe(404);
+    expect((await request('DELETE', '/v1/git-accounts/github-1')).status).toBe(404);
     expect((await request('DELETE', '/v1/git-accounts/..%2f..')).status).toBe(404);
   });
 
   test('the port forwards api calls with the token, and never returns it', async () => {
     const { host, github } = await connected();
     const port = host.provided(GitAccountsPort);
-    const ok = await port.api('gha_4242' as never, {
+    const ok = await port.api('github-4242' as never, {
       method: 'POST',
       path: '/user/keys',
       body: { title: 't', key: 'ssh-ed25519 AAAA' },
@@ -316,8 +328,10 @@ describe('listing, removing and the port', () => {
       `Bearer ${FAKE_TOKEN}`,
     ]);
     for (const path of ['/graphql', '/user/keys?x=<1>', '/user/keys#frag'])
-      await expect(port.api('gha_4242' as never, { method: 'GET', path })).rejects.toMatchObject({ status: 403 });
-    await expect(port.api('gha_9' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({ status: 404 });
+      await expect(port.api('github-4242' as never, { method: 'GET', path })).rejects.toMatchObject({ status: 403 });
+    await expect(port.api('github-9' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({
+      status: 404,
+    });
     // The listing has no method that returns a token.
     expect(Object.keys(port).sort()).toEqual(['agentSocket', 'api', 'knownHostsFile', 'list', 'recordKeys', 'run']);
     expect(JSON.stringify(await port.list())).not.toContain(FAKE_TOKEN);
@@ -326,7 +340,10 @@ describe('listing, removing and the port', () => {
   test('the api seam: conditional GETs, 304, pagination and rate-limit headers, PATCH and GraphQL, a plain query', async () => {
     const { host, github } = await connected();
     const port = host.provided(GitAccountsPort);
-    const fresh = await port.api('gha_4242' as never, { method: 'GET', path: '/repos/o/r/pulls?per_page=100&page=1' });
+    const fresh = await port.api('github-4242' as never, {
+      method: 'GET',
+      path: '/repos/o/r/pulls?per_page=100&page=1',
+    });
     expect(fresh.status).toBe(200);
     expect(fresh.headers).toEqual({
       etag: 'W/"abc123"',
@@ -338,7 +355,7 @@ describe('listing, removing and the port', () => {
     expect(JSON.stringify(fresh)).not.toContain('SHOULD-NEVER-PASS');
     expect(new URL(github.seen.at(-1)?.url ?? 'x:').search).toBe('?per_page=100&page=1');
 
-    const unchanged = await port.api('gha_4242' as never, {
+    const unchanged = await port.api('github-4242' as never, {
       method: 'GET',
       path: '/repos/o/r/pulls',
       ifNoneMatch: 'W/"abc123"',
@@ -349,7 +366,7 @@ describe('listing, removing and the port', () => {
 
     expect(
       (
-        await port.api('gha_4242' as never, {
+        await port.api('github-4242' as never, {
           method: 'PATCH',
           path: '/repos/o/r/issues/comments/5',
           body: { body: 'x' },
@@ -358,7 +375,7 @@ describe('listing, removing and the port', () => {
     ).toBe(200);
     expect(
       (
-        await port.api('gha_4242' as never, {
+        await port.api('github-4242' as never, {
           method: 'POST',
           path: '/graphql',
           body: { query: '{ viewer { login } }' },
@@ -379,7 +396,7 @@ describe('listing, removing and the port', () => {
       { method: 'GET', path: '/repos/../user' },
       { method: 'GET', path: '//evil.example/x' },
     ] as const)
-      await expect(port.api('gha_4242' as never, call)).rejects.toMatchObject({ status: 403 });
+      await expect(port.api('github-4242' as never, call)).rejects.toMatchObject({ status: 403 });
   });
 
   test('the api seam hands on Retry-After, so a caller can wait as long as GitHub asked', async () => {
@@ -388,7 +405,7 @@ describe('listing, removing and the port', () => {
     const { host } = await connected(github);
     const answer = await host
       .provided(GitAccountsPort)
-      .api('gha_4242' as never, { method: 'GET', path: '/repos/o/r/pulls' });
+      .api('github-4242' as never, { method: 'GET', path: '/repos/o/r/pulls' });
     expect(answer.headers.retryAfter).toBe('120');
   });
 
@@ -399,7 +416,7 @@ describe('listing, removing and the port', () => {
       return { exitCode: 0, signal: null, stdout: `as ${FAKE_TOKEN}`, stderr: `bad ${FAKE_TOKEN} and ${FAKE_TOKEN}` };
     });
     const port = host.provided(GitAccountsPort);
-    const result = await port.run('gha_4242' as never, { program: 'gh', args: ['pr', 'list'], timeoutMs: 5_000 });
+    const result = await port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'], timeoutMs: 5_000 });
     expect(result).toEqual({ exitCode: 0, stdout: 'as [redacted]', stderr: 'bad [redacted] and [redacted]' });
     expect(JSON.stringify(result)).not.toContain(FAKE_TOKEN);
     expect(calls).toHaveLength(1);
@@ -409,10 +426,12 @@ describe('listing, removing and the port', () => {
     expect((calls[0]?.options?.env as Record<string, string> | undefined)?.GH_TOKEN).toBe(FAKE_TOKEN);
     expect(calls[0]?.options?.sealed).toBe(true);
     // Only gh, only a connected account.
-    await expect(port.run('gha_4242' as never, { program: 'sh' as never, args: ['-c', 'env'] })).rejects.toMatchObject({
+    await expect(
+      port.run('github-4242' as never, { program: 'sh' as never, args: ['-c', 'env'] }),
+    ).rejects.toMatchObject({
       status: 403,
     });
-    await expect(port.run('gha_9' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
+    await expect(port.run('github-9' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
       status: 404,
     });
     expect(calls).toHaveLength(1);
@@ -435,7 +454,7 @@ describe('who may do what (existing capabilities, no new one)', () => {
     } as never);
     const { request } = await boot(github, { standing: () => noConfigure });
     expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(403);
-    expect((await request('DELETE', '/v1/git-accounts/gha_1')).status).toBe(403);
+    expect((await request('DELETE', '/v1/git-accounts/github-1')).status).toBe(403);
     expect(github.seen).toEqual([]);
   });
 });
@@ -459,7 +478,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
     return { ...world, calls, port: world.host.provided(GitAccountsPort) };
   }
   const run = (port: Pick<GitAccountsApi, 'run'>, args: string[]) =>
-    port.run('gha_4242' as never, { program: 'gh', args });
+    port.run('github-4242' as never, { program: 'gh', args });
 
   const REFUSED: readonly (readonly string[])[] = [
     ['auth', 'token'],
@@ -770,7 +789,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
       stdout: `${FAKE_TOKEN} ${other} ok`,
       stderr: `${pat} gho_0123456789abcdefghij ghs_0123456789abcdefghij ghu_0123456789abcdefghij`,
     }));
-    const result = (await port.run('gha_4242' as never, { program: 'gh', args: ['pr', 'list'] })) as {
+    const result = (await port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'] })) as {
       stdout: string;
       stderr: string;
     };
@@ -793,7 +812,7 @@ describe('a provider that reflects the bearer (review MED 2)', () => {
 
   test('a body that echoes the token in any spelling, a key that holds it, and headers that carry it are masked', async () => {
     const { port } = await connectedReflecting();
-    const answer = await port.api('gha_4242' as never, { method: 'GET', path: '/reflect' });
+    const answer = await port.api('github-4242' as never, { method: 'GET', path: '/reflect' });
     const everything = JSON.stringify(answer);
     expect(everything).not.toContain(FAKE_TOKEN);
     expect(everything).not.toContain(encodeURIComponent(FAKE_TOKEN));
@@ -809,7 +828,7 @@ describe('a provider that reflects the bearer (review MED 2)', () => {
 
   test('a body that is not JSON is not passed on', async () => {
     const { port } = await connectedReflecting();
-    const answer = await port.api('gha_4242' as never, { method: 'GET', path: '/html' });
+    const answer = await port.api('github-4242' as never, { method: 'GET', path: '/html' });
     expect(answer.body).toBeNull();
     expect(JSON.stringify(answer)).not.toContain(FAKE_TOKEN);
   });
@@ -849,7 +868,7 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
       },
     } as unknown as StatePort;
     const book = new AccountBook(stateStub, new FakeSealedDocuments().open(stateStub, GIT_ACCOUNT_TOKENS), () => 'now');
-    const flows = new GithubDeviceFlows({
+    const flows = new DeviceFlows({
       http,
       book,
       clientId: () => 'cid',
@@ -877,7 +896,7 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
     for (const error of ['access_denied', 'expired_token']) {
       const { flows, http, advance } = world();
       http.answers = [{ error }];
-      const started = await flows.start();
+      const started = await flows.start('github');
       expect(flows.liveDeviceCodes()).toBe(1);
       advance(5_000);
       expect((await flows.poll(started.flowId)).status).toBe(error === 'access_denied' ? 'denied' : 'expired');
@@ -887,7 +906,7 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
 
   test('a flow nobody polls drops its code at its expiry, by timer, with no start or read needed', async () => {
     const { flows, advance } = world();
-    const started = await flows.start();
+    const started = await flows.start('github');
     expect(flows.liveDeviceCodes()).toBe(1);
     advance(59_000);
     expect(flows.liveDeviceCodes()).toBe(1);
@@ -898,12 +917,12 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
 
   test('a read past the expiry drops it too, and a done flow drops it and cancels its timer', async () => {
     const { flows, http, advance } = world();
-    const first = await flows.start();
+    const first = await flows.start('github');
     advance(61_000);
     // (the timer already ran in this harness; a read stays expired)
     expect((await flows.poll(first.flowId)).status).toBe('expired');
     http.answers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
-    const second = await flows.start();
+    const second = await flows.start('github');
     advance(5_000);
     expect((await flows.poll(second.flowId)).status).toBe('done');
     expect(flows.liveDeviceCodes()).toBe(0);
@@ -917,7 +936,14 @@ describe('a token with no record (review MED 4)', () => {
       update: async () => ({ ok: false, error: { kind: 'io' } }),
     } as unknown as StatePort;
   }
-  const facts = { id: 'gha_9' as GitAccountId, githubId: 9, login: 'nine', scopes: [] as string[] };
+  const facts = {
+    id: 'github-9' as GitAccountId,
+    provider: 'github' as const,
+    host: 'github.com',
+    hostUserId: '9',
+    login: 'nine',
+    scopes: [] as string[],
+  };
 
   test('a record that cannot be written leaves no sealed entry for a new account', async () => {
     const state = failingState();
@@ -930,25 +956,25 @@ describe('a token with no record (review MED 4)', () => {
   test('for an account already connected the old token is put back', async () => {
     const state = failingState();
     const handle = new FakeSealedDocuments().open(state, GIT_ACCOUNT_TOKENS);
-    await handle.put('gha_9' as never, 'gho_OLD_TOKEN_0123456789abcdef');
+    await handle.put('github-9' as never, 'gho_OLD_TOKEN_0123456789abcdef');
     const book = new AccountBook(state, handle, () => 'now');
     await expect(book.upsert(facts, 'gho_NEW_TOKEN_0123456789abcdef')).rejects.toMatchObject({ status: 500 });
-    expect(await handle.get('gha_9' as never)).toBe('gho_OLD_TOKEN_0123456789abcdef');
+    expect(await handle.get('github-9' as never)).toBe('gho_OLD_TOKEN_0123456789abcdef');
   });
 
   test('disconnect removes a sealed entry that has no record, and still 404s when there is neither', async () => {
     const github = new FakeGithub();
     const { host, sealed, request } = await boot(github);
-    expect((await request('DELETE', '/v1/git-accounts/gha_77')).status).toBe(404);
+    expect((await request('DELETE', '/v1/git-accounts/github-77')).status).toBe(404);
     // Open the plugin's handle by asking for anything, then strand an entry the way a failed record write would have.
     await request('GET', '/v1/git-accounts');
-    await (sealed.handle as SealedDocumentHandle).put('gha_77' as never, FAKE_TOKEN);
-    const removed = await request('DELETE', '/v1/git-accounts/gha_77');
+    await (sealed.handle as SealedDocumentHandle).put('github-77' as never, FAKE_TOKEN);
+    const removed = await request('DELETE', '/v1/git-accounts/github-77');
     expect(removed.status).toBe(200);
-    expect(removed.json()).toMatchObject({ id: 'gha_77', removed: true, keysLeftOnProvider: [] });
+    expect(removed.json()).toMatchObject({ id: 'github-77', removed: true, keysLeftOnProvider: [] });
     expect(await (sealed.handle as SealedDocumentHandle).names()).toEqual([]);
-    expect(host.published).toEqual([{ event: 'git-accounts.removed', payload: { id: 'gha_77' } }]);
-    expect((await request('DELETE', '/v1/git-accounts/gha_77')).status).toBe(404);
+    expect(host.published).toEqual([{ event: 'git-accounts.removed', payload: { id: 'github-77' } }]);
+    expect((await request('DELETE', '/v1/git-accounts/github-77')).status).toBe(404);
     expect(host.published).toHaveLength(1); // a refused removal says nothing
   });
 });
@@ -966,7 +992,7 @@ describe('git-account.added is recorded once per connect, by account (review MED
     await wait(5);
     for (let n = 0; n < 4; n += 1) expect((await request('GET', path)).json()).toMatchObject({ status: 'done' });
     expect(gate.audits).toHaveLength(1);
-    expect(gate.audits[0]).toMatchObject({ subject: 'gha_4242', outcome: 'succeeded', actor: { kind: 'host' } });
+    expect(gate.audits[0]).toMatchObject({ subject: 'github-4242', outcome: 'succeeded', actor: { kind: 'host' } });
     expect(String(gate.audits[0]?.event)).toContain('git-account.added');
     expect(JSON.stringify(gate.audits)).not.toContain(flow.flowId);
     expect(JSON.stringify(gate.audits)).not.toContain(FAKE_TOKEN);
@@ -1039,7 +1065,7 @@ describe('the failure branches of the flow and the service', () => {
     await expect(
       host
         .provided(GitAccountsPort)
-        .api('gha_4242' as never, { method: 'POST', path: '/user/keys', body: { key: 'x'.repeat(300 * 1024) } }),
+        .api('github-4242' as never, { method: 'POST', path: '/user/keys', body: { key: 'x'.repeat(300 * 1024) } }),
     ).rejects.toMatchObject({ status: 413 });
     expect(github.seen).toHaveLength(sent);
   });
@@ -1047,18 +1073,18 @@ describe('the failure branches of the flow and the service', () => {
   test('an account whose sealed token is gone: api and run say to connect again, remove names its keys and still disconnects', async () => {
     const { host, sealed, request } = await connected();
     const port = host.provided(GitAccountsPort);
-    await port.recordKeys('gha_4242' as never, {
-      ssh: { githubKeyId: '11', title: 'auth key' },
-      signing: { githubKeyId: '22', title: 'signing key' },
+    await port.recordKeys('github-4242' as never, {
+      ssh: { hostKeyId: '11', title: 'auth key' },
+      signing: { hostKeyId: '22', title: 'signing key' },
     });
-    await (sealed.handle as SealedDocumentHandle).delete('gha_4242' as never);
-    await expect(port.api('gha_4242' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({
+    await (sealed.handle as SealedDocumentHandle).delete('github-4242' as never);
+    await expect(port.api('github-4242' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({
       status: 409,
     });
-    await expect(port.run('gha_4242' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
+    await expect(port.run('github-4242' as never, { program: 'gh', args: ['pr', 'list'] })).rejects.toMatchObject({
       status: 409,
     });
-    const removed = (await request('DELETE', '/v1/git-accounts/gha_4242')).json<{ keysLeftOnProvider: string[] }>();
+    const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['auth key', 'signing key']);
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });
@@ -1067,10 +1093,10 @@ describe('the failure branches of the flow and the service', () => {
     const github = new FakeGithub();
     github.deleteThrows.add('/user/keys/11');
     const { host, request } = await connected(github);
-    await host.provided(GitAccountsPort).recordKeys('gha_4242' as never, {
-      ssh: { githubKeyId: '11', title: 'unreachable key' },
+    await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
+      ssh: { hostKeyId: '11', title: 'unreachable key' },
     });
-    const removed = (await request('DELETE', '/v1/git-accounts/gha_4242')).json<{ keysLeftOnProvider: string[] }>();
+    const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['unreachable key']);
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });

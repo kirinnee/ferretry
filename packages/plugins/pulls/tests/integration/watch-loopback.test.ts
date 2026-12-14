@@ -27,7 +27,7 @@ const project = (id: string, repo: string, over: Record<string, unknown> = {}) =
   path: `/work/${repo}`,
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
-  accounts: ['gha_4242'],
+  accounts: ['github-4242'],
   repos: [{ path: '.', provider: 'github', remote: `https://github.com/octo/${repo}` }],
   ...over,
 });
@@ -169,7 +169,7 @@ describe('r11 S7 over a loopback GitHub: what the real watch asks, and what it p
   test('a project with no linked account, or one naming an account that is gone, is never asked about', async () => {
     const { host, loopback } = await boot([
       project(P1, 'widgets', { accounts: undefined }),
-      project(P2, 'gadgets', { accounts: ['gha_9999'] }),
+      project(P2, 'gadgets', { accounts: ['github-9999'] }),
     ]);
     servePull(loopback.github, 'widgets', running);
     servePull(loopback.github, 'gadgets', running);

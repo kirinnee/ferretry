@@ -162,7 +162,7 @@ export class PullsCache {
           continue;
         }
         for (const file of await this.state.entries(PULLS_CACHE, project)) {
-          const owner = /^(gha_[0-9]{1,20})-/u.exec(file.name)?.[1];
+          const owner = /^([a-z]{2,20}-[A-Za-z0-9_]{1,20})-/u.exec(file.name)?.[1];
           if (file.kind !== 'file' || owner === undefined || !accounts.has(owner)) {
             if (owner !== undefined) this.#bump(`a:${owner}`);
             await this.state.remove(PULLS_CACHE, `${project}/${file.name}`);

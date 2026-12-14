@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import {
   GIT_PROVIDERS,
+  GitAccountIdSchema,
+  gitAccountIdOf,
+  GitHostUserIdSchema,
+  GitProviderSchema,
   GitAccountListSchema,
   GitAccountRemovedSchema,
   GitAccountSchema,
@@ -19,6 +23,8 @@ import {
   type GitDeviceFlow,
   type GitDeviceFlowStatus,
 } from '../../contract/index.ts';
+import { GIT_PROVIDERS as STD_GIT_PROVIDERS } from '@ferretry/std';
+import { ProjectRepoSchema } from '@ferretry/plugin-projects/contract';
 import manifest from '../../manifest.ts';
 
 /** Every key of a zod schema's object shape, through unions and arrays. */
@@ -71,9 +77,10 @@ describe('git-accounts contract', () => {
 
   test('wire objects are strict: an extra field (a smuggled token) does not parse', () => {
     const account = {
-      id: 'gha_1',
+      id: 'github-1',
       provider: 'github',
-      githubId: 1,
+      host: 'github.com',
+      hostUserId: '1',
       login: 'a',
       scopes: [],
       keys: {},
@@ -82,12 +89,65 @@ describe('git-accounts contract', () => {
     expect(GitAccountSchema.safeParse(account).success).toBe(true);
     expect(GitAccountSchema.safeParse({ ...account, token: 'gho_x' }).success).toBe(false);
     expect(
-      GitDeviceFlowStatusSchema.safeParse({ status: 'done', accountId: 'gha_1', login: 'a', token: 'x' }).success,
+      GitDeviceFlowStatusSchema.safeParse({ status: 'done', accountId: 'github-1', login: 'a', token: 'x' }).success,
     ).toBe(false);
   });
 
   test('the provider is a closed union with room for GitLab later', () => {
     expect(GIT_PROVIDERS).toEqual(['github']);
+  });
+
+  test('the provider list has ONE owner (std): Git accounts re-exports that array, and Projects reads the same members', () => {
+    expect(GIT_PROVIDERS).toBe(STD_GIT_PROVIDERS);
+    expect(GitProviderSchema.options).toEqual([...STD_GIT_PROVIDERS]);
+    const repo = { path: '.', remote: 'https://github.com/o/r' };
+    for (const provider of STD_GIT_PROVIDERS)
+      expect(ProjectRepoSchema.safeParse({ ...repo, provider }).success).toBe(true);
+    expect(ProjectRepoSchema.safeParse({ ...repo, provider: 'gitlab' }).success).toBe(false);
+  });
+
+  test('an account id is <provider>-<host user id>, safe in a file or socket name', () => {
+    expect(gitAccountIdOf('github', '15990242')).toBe('github-15990242');
+    for (const good of ['github-15990242', 'gitlab-7', 'bitbucket-abc_DEF'])
+      expect(GitAccountIdSchema.safeParse(good).success).toBe(true);
+    for (const bad of [
+      'gha_1',
+      'github_1',
+      'github-',
+      '-1',
+      'GitHub-1',
+      'github-1/2',
+      'github-a.b',
+      'github-1:2',
+      'github-'.padEnd(40, '9'),
+    ])
+      expect(GitAccountIdSchema.safeParse(bad).success).toBe(false);
+    expect(GitHostUserIdSchema.safeParse('15990242').success).toBe(true);
+    expect(GitHostUserIdSchema.safeParse('1 2').success).toBe(false);
+  });
+
+  test('an account keeps its host and its host user id as text; the old github-only fields do not parse', () => {
+    const account = {
+      id: 'github-1',
+      provider: 'github',
+      host: 'github.com',
+      hostUserId: '1',
+      login: 'a',
+      scopes: [],
+      keys: { ssh: { hostKeyId: '42', title: 'k' } },
+      createdAt: '2026-11-19T00:00:00.000Z',
+    };
+    expect(GitAccountSchema.safeParse(account).success).toBe(true);
+    expect(GitAccountSchema.safeParse({ ...account, hostUserId: 1 }).success).toBe(false);
+    expect(GitAccountSchema.safeParse({ ...account, provider: 'gitlab' }).success).toBe(false);
+  });
+
+  test('the config default names the GitHub app under providers.github; a changed client id is held for the owner', () => {
+    expect(GitAccountsConfigSchema.parse({})).toEqual({ providers: { github: { clientId: GITHUB_DEVICE_CLIENT_ID } } });
+    const changed = GitAccountsConfigSchema.parse({ providers: { github: { clientId: 'Ov23other' } } });
+    expect(gitAccountsLoosens(undefined, changed)).toHaveLength(1);
+    expect(gitAccountsLoosens(undefined, GitAccountsConfigSchema.parse({}))).toEqual([]);
+    expect(GitAccountsConfigSchema.safeParse({ github: { clientId: 'Ov23x' } }).success).toBe(false);
   });
 
   test('the connect-time scopes are one constant, with repo and read:org but never workflow', () => {
@@ -112,7 +172,7 @@ describe('git-accounts contract', () => {
 
   test('the client id is the owner’s public app id, and no client secret is a field of the config', () => {
     expect(GITHUB_DEVICE_CLIENT_ID).toBe('Ov23liHZjkFulWlicHXd');
-    expect(GitAccountsConfigSchema.parse({}).github.clientId).toBe(GITHUB_DEVICE_CLIENT_ID);
+    expect(GitAccountsConfigSchema.parse({}).providers.github.clientId).toBe(GITHUB_DEVICE_CLIENT_ID);
   });
 
   test('the API rules: REST reads and writes, GraphQL by POST, and DELETE only for the two key kinds', () => {
@@ -135,12 +195,14 @@ describe('git-accounts contract', () => {
   });
 
   test('changing the OAuth client id is a loosening held for the owner; leaving it is not', () => {
-    const a = GitAccountsConfigSchema.parse({ github: { clientId: 'Ov23a' } });
-    const b = GitAccountsConfigSchema.parse({ github: { clientId: 'Ov23b' } });
+    const a = GitAccountsConfigSchema.parse({ providers: { github: { clientId: 'Ov23a' } } });
+    const b = GitAccountsConfigSchema.parse({ providers: { github: { clientId: 'Ov23b' } } });
     expect(gitAccountsLoosens(a, a)).toEqual([]);
     expect(gitAccountsLoosens(a, b)).toHaveLength(1);
-    expect(GitAccountsConfigSchema.safeParse({ github: { clientId: 'has space' } }).success).toBe(false);
-    expect(GitAccountsConfigSchema.safeParse({ github: { clientId: 'x', clientSecret: 'no' } }).success).toBe(false);
+    expect(GitAccountsConfigSchema.safeParse({ providers: { github: { clientId: 'has space' } } }).success).toBe(false);
+    expect(
+      GitAccountsConfigSchema.safeParse({ providers: { github: { clientId: 'x', clientSecret: 'no' } } }).success,
+    ).toBe(false);
   });
 });
 
@@ -153,11 +215,11 @@ describe('git-accounts manifest', () => {
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
-      'GET /v1/git-accounts/github/device/:flowId',
+      'GET /v1/git-accounts/:provider/device/:flowId',
       'GET /v1/git-accounts/owner-map/proposals/:id',
       'POST /v1/git-accounts/:id/keys',
+      'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/gh/run',
-      'POST /v1/git-accounts/github/device',
       'POST /v1/git-accounts/owner-map/proposals',
     ]);
     for (const route of byKey.values()) expect(route.capability?.axis).toBeDefined();
@@ -171,8 +233,8 @@ describe('git-accounts manifest', () => {
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'POST /v1/git-accounts/:id/keys',
-      'POST /v1/git-accounts/github/device',
-      'GET /v1/git-accounts/github/device/:flowId',
+      'POST /v1/git-accounts/:provider/device',
+      'GET /v1/git-accounts/:provider/device/:flowId',
       'POST /v1/git-accounts/owner-map/proposals',
     ])
       expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);

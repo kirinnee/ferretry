@@ -78,22 +78,24 @@ describe('what ssh says', () => {
 
 describe('the owner map file', () => {
   test('owners are matched without case: two spellings of one owner are refused', () => {
-    expect(GitOwnersSchema.safeParse({ owners: { AtomiCloud: 'gha_1', atomicloud: 'gha_2' } }).success).toBe(false);
+    expect(GitOwnersSchema.safeParse({ owners: { AtomiCloud: 'github-1', atomicloud: 'github-2' } }).success).toBe(
+      false,
+    );
     expect(GitOwnersSchema.parse({})).toEqual({ owners: {} });
-    expect(GitOwnersSchema.safeParse({ owners: { 'not an owner': 'gha_1' } }).success).toBe(false);
+    expect(GitOwnersSchema.safeParse({ owners: { 'not an owner': 'github-1' } }).success).toBe(false);
     expect(GitOwnersSchema.safeParse({ owners: { AtomiCloud: 'not-an-account' } }).success).toBe(false);
     expect(GitOwnersSchema.safeParse({ owners: {}, extra: 1 }).success).toBe(false);
   });
 
   test('ANY change of who acts for an owner is a loosening, and says what moved', () => {
-    const was = { owners: { AtomiCloud: 'gha_1' } };
+    const was = { owners: { AtomiCloud: 'github-1' } };
     expect(gitOwnersLoosens(undefined, { owners: {} })).toEqual([]);
     expect(gitOwnersLoosens(was, was)).toEqual([]);
     // Case alone moves nothing.
-    expect(gitOwnersLoosens(was, { owners: { atomicloud: 'gha_1' } })).toEqual([]);
-    expect(gitOwnersLoosens(undefined, was)).toEqual(['AtomiCloud would be pushed to as gha_1']);
-    expect(gitOwnersLoosens(was, { owners: { AtomiCloud: 'gha_2' } })).toEqual([
-      'AtomiCloud would be pushed to as gha_2 instead of gha_1',
+    expect(gitOwnersLoosens(was, { owners: { atomicloud: 'github-1' } })).toEqual([]);
+    expect(gitOwnersLoosens(undefined, was)).toEqual(['AtomiCloud would be pushed to as github-1']);
+    expect(gitOwnersLoosens(was, { owners: { AtomiCloud: 'github-2' } })).toEqual([
+      'AtomiCloud would be pushed to as github-2 instead of github-1',
     ]);
     expect(gitOwnersLoosens(was, { owners: {} })).toEqual(['AtomiCloud no longer has a Git account that acts for it']);
     expect(gitOwnersLoosens(was, undefined)).toEqual(['AtomiCloud no longer has a Git account that acts for it']);
@@ -106,9 +108,10 @@ describe('the owner map file', () => {
 });
 
 const account = (id: number, login: string): GitAccount => ({
-  id: `gha_${String(id)}`,
+  id: `github-${String(id)}`,
   provider: 'github',
-  githubId: id,
+  host: 'github.com',
+  hostUserId: String(id),
   login,
   scopes: [],
   keys: {},
@@ -176,7 +179,7 @@ describe('the proposal', () => {
     expect(OwnerProposalSchema.parse(done)).toEqual(done);
     expect(done.status).toBe('done');
     expect(done.rows).toEqual([
-      { owner: 'AtomiCloud', login: 'adelphi-liong', accountId: 'gha_1', repos: 3, via: 'github-atomi' },
+      { owner: 'AtomiCloud', login: 'adelphi-liong', accountId: 'github-1', repos: 3, via: 'github-atomi' },
       { owner: 'ProtoDurian', login: 'someone-else', repos: 1, via: 'github-durian' },
       {
         owner: 'kirinnee',
@@ -299,7 +302,7 @@ describe('the proposal over HTTP', () => {
         if (args[0] === '-G') return result({ exitCode: 0, stdout: 'user git\nhostname github.com\n' });
         return result({ exitCode: 1, stderr: HI('octo-fake') });
       },
-      config: { 'git-accounts.yaml': { github: { clientId: 'Ov23FAKECLIENTID' } } },
+      config: { 'git-accounts.yaml': { providers: { github: { clientId: 'Ov23FAKECLIENTID' } } } },
     });
     const flow = (await host.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await host.clock.advance(5000);
@@ -325,7 +328,7 @@ describe('the proposal over HTTP', () => {
       );
     }
     expect(last.rows).toEqual([
-      { owner: 'AtomiCloud', login: 'octo-fake', accountId: 'gha_4242', repos: 1, via: 'github-atomi' },
+      { owner: 'AtomiCloud', login: 'octo-fake', accountId: 'github-4242', repos: 1, via: 'github-atomi' },
     ]);
     expect(calls.map(call => call.program)).toEqual(['ssh', 'ssh']);
     // Recorded once, with the proposal's id and a host count: never a login or a key.

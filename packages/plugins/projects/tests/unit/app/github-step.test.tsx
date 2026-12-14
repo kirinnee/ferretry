@@ -50,7 +50,7 @@ const open = async (
     <GithubStep
       step={recorder.host}
       client={client}
-      connectAccount={'provided' in options ? options.provided : card('gha_2')}
+      connectAccount={'provided' in options ? options.provided : card('github-2')}
     />,
   );
   await settleUntil(() => recorder.calls.includes('ready'), 'the page is drawn', interact);
@@ -68,7 +68,7 @@ describe('the Connect GitHub step', () => {
   });
 
   it('lists the connected accounts by login and never draws anything token-shaped', async () => {
-    const { mounted } = await open({ [ACCOUNTS]: [account('gha_1', 'octocat')] });
+    const { mounted } = await open({ [ACCOUNTS]: [account('github-1', 'octocat')] });
     const text = mounted.container.textContent ?? '';
     expect(text).toContain('@octocat');
     expect(text).not.toContain('ghp_');
@@ -77,7 +77,7 @@ describe('the Connect GitHub step', () => {
   });
 
   it('is never walled by the passkey step-up: the connect card is there, the list is one press away', async () => {
-    const inner = scripted({ [ACCOUNTS]: [account('gha_1', 'octocat')] });
+    const inner = scripted({ [ACCOUNTS]: [account('github-1', 'octocat')] });
     // A read the page makes on its own is refused; only the person's press (`quiet: false`) is answered.
     const asking: ProjectsClient = {
       call: <Answer,>(route: string, init?: { readonly quiet?: boolean }) =>
@@ -114,7 +114,7 @@ describe('the Connect GitHub step', () => {
   });
 
   it('with no project made, a connected account is listed with no link to offer', async () => {
-    const { recorder, mounted } = await open({ [ACCOUNTS]: [account('gha_1', 'octocat')] });
+    const { recorder, mounted } = await open({ [ACCOUNTS]: [account('github-1', 'octocat')] });
     expect(mounted.container.querySelector('input[type="checkbox"]')).toBeNull();
     expect(recorder.committed).toBeNull();
     await mounted.unmount();
@@ -139,13 +139,15 @@ describe('the Connect GitHub step', () => {
     const { recorder, mounted, calls } = await open(
       {
         [ACCOUNTS]: () =>
-          connected ? [account('gha_1', 'octocat'), account('gha_2', 'newcomer')] : [account('gha_1', 'octocat')],
+          connected
+            ? [account('github-1', 'octocat'), account('github-2', 'newcomer')]
+            : [account('github-1', 'octocat')],
         [PROJECTS]: [held()],
-        [SET_ACCOUNTS]: held(['gha_2']),
+        [SET_ACCOUNTS]: held(['github-2']),
       },
       {
         project: true,
-        provided: card('gha_2', () => {
+        provided: card('github-2', () => {
           connected = true;
         }),
       },
@@ -163,7 +165,7 @@ describe('the Connect GitHub step', () => {
 
   it('a visible tick links the account and Next sends it; unticking it again sends nothing', async () => {
     const { recorder, mounted, calls } = await open(
-      { [ACCOUNTS]: [account('gha_1', 'octocat')], [PROJECTS]: [held()], [SET_ACCOUNTS]: held(['gha_1']) },
+      { [ACCOUNTS]: [account('github-1', 'octocat')], [PROJECTS]: [held()], [SET_ACCOUNTS]: held(['github-1']) },
       { project: true },
     );
     const [box] = checkboxes(mounted);
@@ -172,7 +174,7 @@ describe('the Connect GitHub step', () => {
     await must(recorder.committed, 'a save').call(null);
     const sent = calls.find(call => call.route === SET_ACCOUNTS);
     expect(sent?.params).toEqual({ id: PROJECT_ID });
-    expect(sent?.body).toEqual({ accounts: ['gha_1'] });
+    expect(sent?.body).toEqual({ accounts: ['github-1'] });
     await press(must(checkboxes(mounted)[0], 'the tick'));
     expect(recorder.committed).toBeNull();
     await mounted.unmount();
@@ -181,23 +183,25 @@ describe('the Connect GitHub step', () => {
   it('a project that already uses accounts keeps them: the ticked account is ADDED to its list, never replacing it', async () => {
     const { recorder, mounted, calls } = await open(
       {
-        [ACCOUNTS]: [account('gha_1', 'octocat'), account('gha_2', 'newcomer')],
-        [PROJECTS]: [held(['gha_9', 'gha_1'])],
-        [SET_ACCOUNTS]: held(['gha_9', 'gha_1', 'gha_2']),
+        [ACCOUNTS]: [account('github-1', 'octocat'), account('github-2', 'newcomer')],
+        [PROJECTS]: [held(['github-9', 'github-1'])],
+        [SET_ACCOUNTS]: held(['github-9', 'github-1', 'github-2']),
       },
       { project: true },
     );
     await press(must(checkboxes(mounted)[1], 'the tick for newcomer'));
     await must(recorder.committed, 'a save').call(null);
-    // The default (first) account stays first; gha_1 was already there and is not repeated.
-    expect(calls.find(call => call.route === SET_ACCOUNTS)?.body).toEqual({ accounts: ['gha_9', 'gha_1', 'gha_2'] });
+    // The default (first) account stays first; github-1 was already there and is not repeated.
+    expect(calls.find(call => call.route === SET_ACCOUNTS)?.body).toEqual({
+      accounts: ['github-9', 'github-1', 'github-2'],
+    });
     await mounted.unmount();
   });
 
   it('a registry that cannot be read before the link, or no longer lists the project, saves nothing and says why', async () => {
     const unread = await open(
       {
-        [ACCOUNTS]: [account('gha_1', 'octocat')],
+        [ACCOUNTS]: [account('github-1', 'octocat')],
         [PROJECTS]: refusal(500, 'the registry is busy'),
         [SET_ACCOUNTS]: held(),
       },
@@ -208,7 +212,7 @@ describe('the Connect GitHub step', () => {
     expect(unread.calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await unread.mounted.unmount();
     const gone = await open(
-      { [ACCOUNTS]: [account('gha_1', 'octocat')], [PROJECTS]: [], [SET_ACCOUNTS]: held() },
+      { [ACCOUNTS]: [account('github-1', 'octocat')], [PROJECTS]: [], [SET_ACCOUNTS]: held() },
       { project: true },
     );
     await press(must(checkboxes(gone.mounted)[0], 'the tick'));
@@ -220,7 +224,7 @@ describe('the Connect GitHub step', () => {
   it('a refused link keeps the page and says why', async () => {
     const { recorder, mounted } = await open(
       {
-        [ACCOUNTS]: [account('gha_1', 'octocat')],
+        [ACCOUNTS]: [account('github-1', 'octocat')],
         [PROJECTS]: [held()],
         [SET_ACCOUNTS]: refusal(404, 'that project is gone'),
       },

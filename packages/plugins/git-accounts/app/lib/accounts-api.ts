@@ -14,6 +14,7 @@ import {
   type GitDeviceFlowStatus,
   GitDeviceFlowStatusSchema,
   type GitKeyFormat,
+  type GitProvider,
   GitGpgKeyResultSchema,
   GitKeyResultSchema,
   GitKeyRemovedSchema,
@@ -21,8 +22,8 @@ import {
 import type { GitAccountsClient } from '../shell.tsx';
 
 const LIST_ROUTE = 'GET /v1/git-accounts';
-const START_ROUTE = 'POST /v1/git-accounts/github/device';
-const POLL_ROUTE = 'GET /v1/git-accounts/github/device/:flowId';
+const START_ROUTE = 'POST /v1/git-accounts/:provider/device';
+const POLL_ROUTE = 'GET /v1/git-accounts/:provider/device/:flowId';
 const REMOVE_ROUTE = 'DELETE /v1/git-accounts/:id';
 
 /** `pressed`: the owner pressed for this read (a retry after a cancelled passkey prompt), so it may ask again. */
@@ -36,9 +37,11 @@ export async function startFlow(
   client: GitAccountsClient,
   signingFormat: GitKeyFormat = 'ssh',
   expectedLogin?: string,
+  provider: GitProvider = 'github',
 ): Promise<GitDeviceFlow> {
   return GitDeviceFlowSchema.parse(
     await client.call(START_ROUTE, {
+      params: { provider },
       body: { signingFormat, ...(expectedLogin === undefined ? {} : { expectedLogin }) },
     }),
   );
@@ -67,8 +70,9 @@ export async function pollFlow(
   client: GitAccountsClient,
   flowId: string,
   pressed = false,
+  provider: GitProvider = 'github',
 ): Promise<GitDeviceFlowStatus> {
-  const params = { flowId };
+  const params = { provider, flowId };
   return GitDeviceFlowStatusSchema.parse(
     await (pressed
       ? client.call(POLL_ROUTE, { params, quiet: false })

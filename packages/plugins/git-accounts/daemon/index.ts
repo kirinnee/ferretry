@@ -32,7 +32,8 @@ import { SshKeyService } from './features/ssh-keys/service.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder } from './lib/account-for-folder.ts';
 import { AccountLocks } from './lib/account-locks.ts';
-import { GithubDeviceFlows } from './lib/device-flow.ts';
+import { DeviceFlows } from './lib/device-flow.ts';
+import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 
 /**
@@ -60,10 +61,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       const http = new FetchGithubHttp(kernel.fetch);
       const settings = () => kernel.config.file(GitAccountsConfigFile) ?? GitAccountsConfigSchema.parse({});
-      const flows = new GithubDeviceFlows({
+      const flows = new DeviceFlows({
         http,
         book,
-        clientId: () => settings().github.clientId,
+        clientId: provider => forgeFor(provider).clientId(settings()),
         nowMs: () => kernel.clock.nowMs(),
         after: (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
       });

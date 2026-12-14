@@ -22,7 +22,7 @@ import { GH_REAL, ghHost } from './gh-host.ts';
 import { testClient } from './run-folder.ts';
 
 const CLIENT = 'Ov23FAKECLIENTID';
-const ACCOUNT = 'gha_4242';
+const ACCOUNT = 'github-4242';
 const OK: SpawnResult = { exitCode: 0, signal: null, stdout: '', stderr: '' };
 
 type Call = { program: string; args: readonly string[]; options?: SpawnOptions };
@@ -83,7 +83,7 @@ async function boot(
       calls.push(call);
       return options.spawn?.(call) ?? OK;
     },
-    config: { 'git-accounts.yaml': { github: { clientId: CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -815,7 +815,8 @@ describe('bounds', () => {
             {
               id: ACCOUNT,
               provider: 'github',
-              githubId: 1,
+              host: 'github.com',
+              hostUserId: '1',
               login: 'octo',
               scopes: [],
               keys: {},
