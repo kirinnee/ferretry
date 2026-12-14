@@ -503,13 +503,21 @@ export class VoiceStream implements SocketHandler {
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
-    const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
-    if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
+    const said = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
+    if (!/[\p{L}\p{N}]/u.test(said)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
-    const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
-    if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
+    const over = this.replyOut.dropOver({
+      text: said,
+      purpose: this.start?.purpose,
+      over: this.overReply,
+      onset,
+      turn,
+    });
+    if (over?.drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: over.drop });
+    // Mixed with the reply's own words: only the person's are sent, and shown.
+    const text = over?.send ?? said;
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);

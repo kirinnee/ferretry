@@ -8,15 +8,16 @@
  *   - `stop`    words proved it: today's cut (hush, the cut note, the rest of the turn dropped).
  *   - `interruptWork`  three real words, or a stop word, while the ferret works (the spoken reply is stopped with it).
  *
- * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
+ * Words that are only the reply's own coming back through the microphone (`splitEcho`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
- * machine's own timer, so an echo costs a moment of the reply, never the reply.
+ * machine's own timer, so an echo costs a moment of the reply, never the reply. Words that are the reply's AND the person's
+ * ("mixed") are read without the reply's: only the person's own words decide.
  *
  * TIME is counted in the 40 ms microphone units it is fed (they arrive in real time), so a paused or muted microphone never
  * makes a pause run out by itself; the panel releases a pause when the microphone goes away.
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
-import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, isEchoOf, wordsOf } from '../../../contract/index.ts';
+import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, splitEcho, wordsOf } from '../../../contract/index.ts';
 import { createBargeInDetector } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
@@ -94,10 +95,12 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     spoken: text => replies.spoken(text, units),
     words({ turn, text }) {
       wins.observe({ working, openTurn });
-      // A stop word never reaches this filter as an echo (`isEchoOf`): it always goes on to stop the reply.
-      if (isEchoOf(text, replies.of(turn))) return;
-      act(confirm.words(turn, text));
-      wins.words(turn, text);
+      // A stop word outside the echo is the person's (`splitEcho`): it always goes on to stop the reply.
+      const split = splitEcho(text, replies.of(turn));
+      if (split.verdict === 'echo') return;
+      const own = split.verdict === 'mixed' ? split.kept : text;
+      act(confirm.words(turn, own));
+      wins.words(turn, own);
     },
     release: () => act(confirm.release()),
   };
