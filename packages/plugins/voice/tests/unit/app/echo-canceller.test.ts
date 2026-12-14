@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createEchoCanceller, ECHO_RATE } from '../../../app/lib/stream/echo-canceller.ts';
+import { createBargeInDetector } from '../../../app/lib/voice-mode/barge-in.ts';
 
 /** A seeded generator in -1…1, so a failure is the same failure every run. */
 const rng = (seed: number): (() => number) => {
@@ -10,9 +11,24 @@ const rng = (seed: number): (() => number) => {
   };
 };
 
+/**
+ * An integer xorshift in -1…1. `rng` multiplies past 2^53, so two of its seeds can fall into the same sequence a few thousand
+ * samples apart: a "person" made from it may be a delayed copy of the reply, which is echo. A person is made from this one.
+ */
+const independent = (seed: number): (() => number) => {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state ^= state << 13;
+    state >>>= 0;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return (state / 2 ** 32) * 2 - 1;
+  };
+};
+
 /** Speech-like: amplitude-modulated coloured noise (a low and a high band, a syllable rhythm, a slower phrase rhythm). */
-function speechLike(seconds: number, seed: number, level = 0.3): Float32Array {
-  const random = rng(seed);
+function speechLike(seconds: number, seed: number, level = 0.3, random = rng(seed)): Float32Array {
   const out = new Float32Array(Math.round(seconds * ECHO_RATE));
   let high = 0;
   let low = 0;
@@ -27,9 +43,10 @@ function speechLike(seconds: number, seed: number, level = 0.3): Float32Array {
 }
 
 const rms = (signal: Float32Array, from = 0, to = signal.length): number => {
+  const end = Math.min(to, signal.length);
   let sum = 0;
-  for (let index = from; index < to; index += 1) sum += (signal[index] as number) ** 2;
-  return Math.sqrt(sum / Math.max(1, to - from));
+  for (let index = from; index < end; index += 1) sum += (signal[index] as number) ** 2;
+  return Math.sqrt(sum / Math.max(1, end - from));
 };
 const db = (ratio: number): number => 20 * Math.log10(ratio);
 const at = (seconds: number): number => Math.round(seconds * ECHO_RATE);
@@ -58,23 +75,43 @@ function echoOf(played: Float32Array, delayMs: number, gain: number, room = fals
   return out;
 }
 
-/** Feeds the canceller 2048-sample calls (a ScriptProcessor block at 16 kHz) and returns what it gave back. */
+/**
+ * Feeds the canceller calls of `size` samples (2048: a ScriptProcessor block at 16 kHz) and returns what it gave back, in order
+ * (a call hands out whole blocks, so the output is the input's length less what is still held).
+ */
 function run(
   mic: Float32Array,
   ref: Float32Array,
   canceller = createEchoCanceller(),
+  size = 2048,
 ): { out: Float32Array; echoes: number[]; canceller: ReturnType<typeof createEchoCanceller> } {
   const out = new Float32Array(mic.length);
   const echoes: number[] = [];
-  for (let from = 0; from + 2048 <= mic.length; from += 2048) {
-    const result = canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
-    out.set(result.out, from);
+  let made = 0;
+  for (let from = 0; from + size <= mic.length; from += size) {
+    const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size));
+    out.set(result.out, made);
+    made += result.out.length;
     echoes.push(result.echo);
   }
-  return { out, echoes, canceller };
+  return { out: out.subarray(0, made), echoes, canceller };
+}
+
+/** The barge-in detector fed 40 ms units of `out`, each with the largest `echo` of the calls that made it: the seconds it fired at. */
+function fires(out: Float32Array, echoes: number[], size = 2048): number[] {
+  const detector = createBargeInDetector();
+  const at: number[] = [];
+  for (let from = 0; from + 640 <= out.length; from += 640) {
+    const unit = new Int16Array(640);
+    for (let index = 0; index < 640; index += 1)
+      unit[index] = Math.max(-32768, Math.min(32767, Math.round((out[from + index] as number) * 32768)));
+    const echo = Math.max(echoes[Math.floor(from / size)] ?? 0, echoes[Math.floor((from + 639) / size)] ?? 0);
+    if (detector.push(unit, true, echo)) at.push(from / ECHO_RATE);
+  }
+  return at;
 }
 const erle = (mic: Float32Array, out: Float32Array, from: number, to: number): number =>
-  db(rms(mic, at(from), at(to)) / rms(out, at(from), at(to)));
+  db(rms(mic, at(from), Math.min(at(to), out.length)) / rms(out, at(from), at(to)));
 
 describe('echo canceller', () => {
   for (const delayMs of [30, 120, 260]) {
@@ -147,12 +184,14 @@ describe('echo canceller', () => {
     expect(erle(mic, out, 6.8 + 3, 14)).toBeGreaterThanOrEqual(12);
   });
 
-  test('echo is Infinity until warm, then a finite expected residual that sits well under the mic', () => {
+  test('echo is never Infinity: before the filter is warm it is the echo the microphone proves, then a residual well under the mic', () => {
     const ref = speechLike(8, 13);
     const mic = echoOf(ref, 40, 0.5);
-    const { echoes, canceller } = run(mic, ref);
-    expect(echoes[0]).toBe(Number.POSITIVE_INFINITY);
-    expect(echoes.slice(0, 10).every(value => value === Number.POSITIVE_INFINITY)).toBe(true);
+    const { out, echoes, canceller } = run(mic, ref);
+    expect(echoes.every(Number.isFinite)).toBe(true);
+    // Before warm-up the echo expected is about the echo itself, so the echo alone never fires barge-in.
+    expect(echoes[3] as number).toBeGreaterThan(rms(mic, at(0.4), at(0.6)) / 2);
+    expect(fires(out, echoes)).toEqual([]);
     expect(canceller.stats().warm).toBe(true);
     const last = echoes.at(-1) as number;
     expect(Number.isFinite(last)).toBe(true);
@@ -201,32 +240,105 @@ describe('echo canceller', () => {
     expect(Array.from(out)).toEqual(Array.from(mic.subarray(0, 640)));
   });
 
-  test('odd-sized calls keep every sample once the reply is over: the quiet that follows passes the microphone through', () => {
+  for (const size of [683, 1000, 682]) {
+    test(`${size}-sample calls (a 48 kHz capture resampled): never a zero put in, and once the reply's tail is over the microphone passes straight through, on time`, () => {
+      const ref = new Float32Array(at(5));
+      ref.set(speechLike(2, 51));
+      const mic = Float32Array.from(echoOf(ref, 40, 0.5), (sample, index) => sample + 0.1 * Math.sin(index / 7) + 0.01);
+      const { out, echoes } = run(mic, ref, createEchoCanceller(), size);
+      const fed = Math.floor(mic.length / size) * size;
+      // Every sample came out, none twice and none made up (the microphone never reads exactly zero here).
+      expect(out.length).toBe(fed);
+      expect(out.every(sample => sample !== 0)).toBe(true);
+      expect(echoes.at(-1)).toBe(0);
+      // The last two seconds are the microphone itself, bit for bit and at the same place: no lingering delay.
+      expect(Array.from(out.subarray(at(3), fed))).toEqual(Array.from(mic.subarray(at(3), fed)));
+    });
+  }
+
+  test('a clean microphone (the browser already took the echo out) is never touched, and talking over the reply pauses it as fast as with no canceller', () => {
+    const ref = speechLike(16, 71);
+    const room = Float32Array.from(ref, (_, index) => 0.0015 * Math.sin(index * 1.3) * Math.cos(index / 9));
+    const person = speechLike(1.2, 0, 0.2, independent(73));
+    for (const start of [0.4, 12]) {
+      const mic = Float32Array.from(room);
+      mic.set(
+        person.map((sample, index) => sample + (room[at(start) + index] as number)),
+        at(start),
+      );
+      const { out, echoes } = run(mic, ref);
+      expect(Array.from(out)).toEqual(Array.from(mic.subarray(0, out.length)));
+      const plain = fires(
+        mic.subarray(0, out.length),
+        echoes.map(() => 0),
+      );
+      const ours = fires(out, echoes);
+      // The same pause, at the same unit, as with no canceller, within 0.4 s of the person starting.
+      expect(ours[0]).toBe(plain[0] as number);
+      expect(ours.length).toBe(plain.length);
+      expect((plain[0] as number) - start).toBeLessThan(0.4);
+      expect((plain[0] as number) - start).toBeGreaterThan(0);
+      expect(echoes.every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  test('a stale path (the echo stops dead as the person starts talking): the speech is handed on within 30 dB of the microphone, and the filter is thrown away', () => {
+    const ref = speechLike(16, 79);
+    const echo = echoOf(ref, 30, 0.6);
+    const person = speechLike(3, 0, 0.3, independent(83));
+    const mic = Float32Array.from(echo, (sample, index) => (index < at(10) ? sample : 0));
+    mic.set(person, at(10));
     const canceller = createEchoCanceller();
-    const ref = new Float32Array(at(5));
-    ref.set(speechLike(2, 51));
-    const mic = Float32Array.from(echoOf(ref, 40, 0.5), (sample, index) => sample + 0.1 * Math.sin(index / 7));
-    const out = new Float32Array(mic.length);
-    let echo = 1;
-    let gaps = 0;
-    for (let from = 0; from + 1000 <= mic.length; from += 1000) {
-      const result = canceller.process(mic.subarray(from, from + 1000), ref.subarray(from, from + 1000));
-      out.set(result.out, from);
-      echo = result.echo;
-      gaps += result.out.length === 1000 ? 0 : 1;
-    }
-    expect(gaps).toBe(0);
-    expect(echo).toBe(0);
-    // The last second is the microphone itself, however late (by less than a block): the same signal, shifted.
-    const tail = out.subarray(at(4), at(4) + 4000);
-    let best = Number.POSITIVE_INFINITY;
-    for (let shift = 0; shift < 256; shift += 1) {
-      let error = 0;
-      for (let index = 300; index < 3000; index += 1)
-        error += ((tail[index + shift] as number) - (mic[at(4) + index] as number)) ** 2;
-      best = Math.min(best, error);
-    }
-    expect(best).toBeLessThan(1e-6);
+    const before = run(mic.subarray(0, at(10)), ref.subarray(0, at(10)), canceller);
+    expect(canceller.stats().warm).toBe(true);
+    expect(before.out.length).toBe(at(10) - (at(10) % 2048));
+    // From the next call on (the warm-up's run ended on a call boundary, so the output stays aligned with the input).
+    const from = before.out.length;
+    const { out, echoes } = run(mic.subarray(from), ref.subarray(from), canceller);
+    expect(canceller.stats().warm).toBe(false);
+    // Speech band (300–3,400 Hz, one pole each) of the damage, against the microphone it was handed.
+    const band = (signal: Float32Array): Float32Array => {
+      const result = new Float32Array(signal.length);
+      const high = Math.exp((-2 * Math.PI * 300) / ECHO_RATE);
+      const low = Math.exp((-2 * Math.PI * 3400) / ECHO_RATE);
+      let passed = 0;
+      let last = 0;
+      let smooth = 0;
+      for (let index = 0; index < signal.length; index += 1) {
+        passed = high * (passed + (signal[index] as number) - last);
+        last = signal[index] as number;
+        smooth = (1 - low) * passed + low * smooth;
+        result[index] = smooth;
+      }
+      return result;
+    };
+    const start = at(10) - from;
+    const end = start + person.length - 2048;
+    const heard = band(mic.subarray(from + start, from + end));
+    const damage = band(
+      Float32Array.from(
+        { length: end - start },
+        (_, index) => (out[start + index] as number) - (mic[from + start + index] as number),
+      ),
+    );
+    expect(db(rms(heard) / rms(damage))).toBeGreaterThanOrEqual(30);
+    // And the person still pauses the reply within 0.4 s: the echo the microphone proved went with the path.
+    const whole = new Float32Array(before.out.length + out.length);
+    whole.set(before.out);
+    whole.set(out, before.out.length);
+    const paused = fires(whole, [...before.echoes, ...echoes]).find(second => second >= 10);
+    expect((paused as number) - 10).toBeLessThan(0.4);
+  });
+
+  test('drop forgets what a call held: nothing heard before a mute or a reopen comes out after it', () => {
+    const canceller = createEchoCanceller();
+    const ref = speechLike(2, 89);
+    const mic = Float32Array.from(echoOf(ref, 30, 0.6), sample => sample + 0.2);
+    run(mic.subarray(0, at(1) + 100), ref.subarray(0, at(1) + 100), canceller, 683);
+    canceller.drop();
+    // A silent microphone from here on, the reply still playing: whatever comes out is zero.
+    const after = canceller.process(new Float32Array(2048), ref.subarray(at(1), at(1) + 2048));
+    expect(after.out.every(sample => sample === 0)).toBe(true);
   });
 
   test('a filter that makes things worse is thrown away: warm or not, it starts again', () => {

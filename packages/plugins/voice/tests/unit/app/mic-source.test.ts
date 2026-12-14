@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { createEchoReference } from '../../../app/lib/stream/echo-reference.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
 import {
   type MicState,
@@ -81,6 +82,7 @@ function fake(sampleRate: number): Fake {
   const timers = new Set<{ run: () => void; ms: number; at: number }>();
   const context = {
     sampleRate,
+    currentTime: 0,
     destination: {},
     resume: async () => {
       resumes += 1;
@@ -852,6 +854,7 @@ describe("the page's echo canceller sits between the capture and the units", () 
     const log: string[] = [];
     const asked: { block: Float32Array; playbackTime: number | undefined }[] = [];
     let call = 0;
+    let drops = 0;
     const encoding = encoderOf({ encoded: 0 });
     const mic = browserMic(
       f.environment,
@@ -863,18 +866,45 @@ describe("the page's echo canceller sits between the capture and the units", () 
             return await real.encode(samples);
           },
         })),
-      (block, _context, playbackTime) => {
-        log.push('cancel');
-        asked.push({ block: Float32Array.from(block), playbackTime });
-        const echo = echoes[Math.min(call, echoes.length - 1)] as number;
-        call += 1;
-        return { out: Float32Array.from(block, sample => sample / 2), echo };
+      {
+        cancel: (block, _context, playbackTime) => {
+          log.push('cancel');
+          asked.push({ block: Float32Array.from(block), playbackTime });
+          const echo = echoes[Math.min(call, echoes.length - 1)] as number;
+          call += 1;
+          return { out: Float32Array.from(block, sample => sample / 2), echo };
+        },
+        drop: () => {
+          drops += 1;
+        },
       },
     );
     await mic.start(unit => void units.push(unit), 'clean', FAILED);
     log.length = 0; // the silence packet encoded at start
-    return { f, units, mic, log, asked };
+    return { f, units, mic, log, asked, drops: () => drops };
   };
+
+  test('a microphone given no canceller (Settings, dictation) never cancels: what it hears is what it sends', async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    await browserMic(f.environment, encoder).start(unit => void units.push(unit), 'clean', FAILED);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(units.every(unit => unit.samples[0] === 16_384 && unit.echo === 0)).toBe(true);
+  });
+
+  test('the canceller is told at every break in the sound: the stream starts, Mute, Unmute, a reopen, the stream ends', async () => {
+    const { f, mic, drops } = await rig();
+    expect(drops()).toBe(1); // start
+    mic.setMuted(true);
+    mic.setMuted(false);
+    expect(drops()).toBe(3);
+    f.tracks[0]?.fire('ended');
+    await flush();
+    expect(drops()).toBe(4); // the reopen
+    mic.stop();
+    expect(drops()).toBe(5);
+  });
 
   test('each unmuted block is cancelled before it is cut and encoded: the encoder and the units get the cancelled sound', async () => {
     const { f, units, log, asked } = await rig();
@@ -939,5 +969,88 @@ describe("the page's echo canceller sits between the capture and the units", () 
     return flush().then(() => {
       expect(f.constraints[0]).toMatchObject({ audio: { echoCancellation: true } });
     });
+  });
+});
+
+describe('voice mode: the real canceller behind the real microphone, at 48 kHz', () => {
+  /** The page's output and a timeline of its own; the reply plays from output second 0. */
+  const voiceMode = () => {
+    const output = { currentTime: 0, state: 'running' };
+    const reference = createEchoReference({ now: () => 0 });
+    reference.bind(output);
+    let seed = 7;
+    const noise = (length: number, level: number): Float32Array =>
+      Float32Array.from({ length }, () => {
+        seed = (seed * 16_807) % 2_147_483_647;
+        return level * ((seed / 2_147_483_647) * 2 - 1);
+      });
+    reference.note(noise(16_000, 0.3), 0);
+    /** A 48 kHz microphone on the timeline; returns its units and the fake. */
+    const open = async () => {
+      const f = fake(48_000);
+      const units: MicUnit[] = [];
+      const mic = browserMic(f.environment, encoder, reference);
+      await mic.start(unit => void units.push(unit), 'clean', FAILED);
+      const hear = (level: number, playbackTime: number): void =>
+        f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => noise(2048, level) }, playbackTime });
+      return { f, units, mic, hear };
+    };
+    return { output, reference, open };
+  };
+
+  test('a new stream starts clean: nothing the last one held comes out of the next one', async () => {
+    const { output, reference, open } = voiceMode();
+    const first = await open();
+    first.hear(0.2, 0.25);
+    first.hear(0.2, 0.5);
+    reference.cut(0.6);
+    first.mic.stop();
+    output.currentTime = 5;
+    const second = await open();
+    for (const at of [5.1, 5.2, 5.3]) second.hear(0, at);
+    await flush();
+    expect(second.units.length).toBeGreaterThan(0);
+    expect(second.units.every(unit => peakOf(unit) === 0)).toBe(true);
+  });
+
+  test('Mute and Unmute: the first unmuted block carries nothing from before the mute', async () => {
+    const { reference, open } = voiceMode();
+    const { mic, units, hear } = await open();
+    hear(0.2, 0.25);
+    hear(0.2, 0.5);
+    await flush();
+    const before = units.length;
+    mic.setMuted(true);
+    hear(0.2, 0.6);
+    reference.cut(0.6);
+    mic.setMuted(false);
+    hear(0, 0.7); // straddles the edge: zeros
+    for (const at of [0.8, 0.9, 1.0]) hear(0, at);
+    await flush();
+    expect(units.slice(before).every(unit => peakOf(unit) === 0)).toBe(true);
+  });
+
+  test('once the reply is over, the microphone goes straight through again: every unit whole, none expecting echo', async () => {
+    const { output, reference, open } = voiceMode();
+    const { units, hear } = await open();
+    const step = 2048 / 48_000;
+    let at = 0.25;
+    hear(0.2, at);
+    reference.cut(0.3);
+    // The capture goes on, block after block: quiet for a second and a half, then the person, long after the reply.
+    for (; at < 2; at += step) {
+      output.currentTime = at;
+      hear(0, at);
+    }
+    await flush();
+    const mark = units.length;
+    for (let block = 0; block < 15; block += 1, at += step) {
+      output.currentTime = at;
+      hear(0.25, at);
+    }
+    await flush();
+    const after = units.slice(mark + 1);
+    expect(after.length).toBeGreaterThan(10);
+    expect(after.every(unit => unit.echo === 0 && peakOf(unit) > 0)).toBe(true);
   });
 });

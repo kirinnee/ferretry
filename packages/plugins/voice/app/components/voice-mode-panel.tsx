@@ -63,8 +63,8 @@ import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
-import { echoReference } from '../lib/stream/echo-reference.ts';
-import { browserMic } from '../lib/stream/mic-source.ts';
+import { echoSession } from '../lib/stream/echo-reference.ts';
+import { voiceModeMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
@@ -164,7 +164,7 @@ export function VoiceModeSlot({
   client,
   turn,
   fallback,
-  createMic = browserMic,
+  createMic = voiceModeMic,
   createPlayer = createVoiceModePlayer,
   deviceSpeaker = browserSpeaker,
   switchWaitMs = SWITCH_WAIT_MS,
@@ -176,8 +176,6 @@ export function VoiceModeSlot({
   useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
-  // How well the page cancelled its own reply, as counts only, when a reply ends.
-  useEffect(() => echoReference.onReplyEnd(counts => console.info('[voice-mode] echo', counts)), []);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
   return (
@@ -282,6 +280,8 @@ function VoiceModeSession({
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [outcome, setOutcome] = useState<string | null>(null);
+  // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
+  useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
   const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */

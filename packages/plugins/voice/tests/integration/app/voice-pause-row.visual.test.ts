@@ -1,6 +1,6 @@
 /**
  * Settings › Voice mode › "Pause before sending" in a real browser (`fixtures/voice-mode-scene.tsx`), at 390 and 1280 px, light
- * and dark: the three choices are drawn with their seconds, Quick (1 s) is chosen, every choice is a 44 px target on a phone, and nothing
+ * and dark: the three choices are drawn with their seconds, Quick (0.6 s) is chosen, every choice is a 44 px target on a phone, and nothing
  * sticks out of the row. Set `FY_VOICE_PAUSE_SHOTS_DIR` to keep the pictures.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -77,7 +77,7 @@ describe('Pause before sending', () => {
           const labels = (await row.locator('[role="radiogroup"] label').allInnerTexts()).map(text =>
             text.replaceAll(' ', ' '),
           );
-          expect(labels).toEqual(['Quick (1 s)', 'Normal (1.5 s)', 'Thinker (2.5 s)']);
+          expect(labels).toEqual(['Quick (0.6 s)', 'Normal (1 s)', 'Thinker (1.5 s)']);
           expect(await row.locator('input[value="quick"]').isChecked()).toBe(true);
           const boxes = await row.locator('[role="radiogroup"] label').evaluateAll(nodes =>
             nodes.map(node => {

@@ -44,7 +44,7 @@ export interface MicUnit {
   readonly local?: Int16Array;
   /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
   readonly heard?: boolean;
-  /** Echo RMS expected left in `samples` (the page's canceller): `Infinity` while it is not warm, 0 with no reply playing. */
+  /** Echo RMS expected left in `samples` (voice mode's canceller, never `Infinity`); 0 with no reply playing or no canceller. */
   readonly echo?: number;
 }
 

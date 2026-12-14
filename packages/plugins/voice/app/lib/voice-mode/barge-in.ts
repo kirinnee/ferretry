@@ -9,7 +9,7 @@
  * each unit how much echo it expects is left (`echo`), so while the reply plays the bar is a multiple of the room's own level (the
  * quietest tenth of the last three seconds, which includes the left-over echo), twice that expected echo, and never lower than
  * {@link MIN_SPEECH_RMS}. A person's voice is several times louder than what is left, so it clears the bar; the left-over does
- * not. While the canceller is not yet warm `echo` is `Infinity`: sound alone never pauses the reply, and words still stop it.
+ * not. Before the canceller is warm `echo` is what the microphone itself proves of the echo, so a clean microphone pauses as without it.
  * Only the person's own speakers and microphone can prove the numbers, so they are measured on a recorded clip here and on the
  * owner's laptop and phone (`docs/voice.md`).
  *
