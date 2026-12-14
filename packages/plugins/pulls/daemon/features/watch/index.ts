@@ -5,8 +5,11 @@ import type { ConfigDoor } from './config-door.ts';
 import { watchRoutes } from './routes.ts';
 import { WatchService, type WatchDeps } from './service.ts';
 
-/** The finest cadence is 30 s (CI running); a look at a project that is not due yet costs nothing. */
-const WATCH_TICK_MS = 30_000;
+/**
+ * The pass runs every 5 s: the finest cadence is 20 s and a poke may want a look 5 s after the last one. A pass that finds
+ * nothing due asks GitHub for nothing (it reads the project list and the snapshots kept in memory).
+ */
+const WATCH_TICK_MS = 5_000;
 
 export interface WatchFeatureDeps extends WatchDeps {
   readonly jobs: JobsPort;

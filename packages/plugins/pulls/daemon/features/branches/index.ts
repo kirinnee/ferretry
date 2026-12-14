@@ -61,7 +61,7 @@ export const branchesRoutes = (
 });
 
 /** The same read for another plugin (Tidy): a project, repository or account that cannot be resolved is all `unknown`. */
-export const branchPullsPort = (deps: BranchesDeps): PullsApi => ({
+export const branchPullsPort = (deps: BranchesDeps): Pick<PullsApi, 'branchPulls'> => ({
   branchPulls: async (projectId, repo, branches) => {
     const resolved = await resolveRepo(deps.projects, projectId, repo);
     if (!resolved.ok) {

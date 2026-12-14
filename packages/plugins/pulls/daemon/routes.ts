@@ -19,8 +19,8 @@ export interface PullsServices {
   readonly projects: Pick<ProjectsApi, 'find'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   readonly nowMs: () => number;
-  /** E7: what a post needs besides the client (Gate's audit door). */
-  readonly post: Pick<PostServices, 'record' | 'log'>;
+  /** E7: what a post needs besides the client (Gate's audit door), and P10's poke. */
+  readonly post: Pick<PostServices, 'record' | 'log' | 'poke'>;
   /** P5: the fleet, for choosing where a quote goes. */
   readonly ferrets: FerretChoiceServices['ferrets'];
 }

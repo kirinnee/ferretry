@@ -8,7 +8,6 @@ import {
   settingsOf,
   WATCH_CADENCE_MS,
   type WatchedPull,
-  type WatchedRepo,
 } from '../../contract/index.ts';
 import { intervalFor, isViewed } from '../../daemon/features/watch/cadence.ts';
 import { foldCi } from '../../daemon/features/watch/ci-fold.ts';
@@ -166,21 +165,18 @@ describe('buzzOf: words only', () => {
   });
 });
 
-describe('cadence', () => {
-  const repoWith = (ci: WatchedPull['ci']): WatchedRepo => ({
-    repo,
-    account: 'gha_1',
-    login: 'me',
-    pulls: [pull({ ci })],
-    checkedAt: '2026-11-01T00:00:00Z',
-  });
-  test('30 s with CI running or queued, 60 s with a screen open, 5 min otherwise', () => {
-    expect(intervalFor([repoWith('running')], false)).toBe(WATCH_CADENCE_MS.running);
-    expect(intervalFor([repoWith('queued')], true)).toBe(WATCH_CADENCE_MS.running);
-    expect(intervalFor([repoWith('passing')], true)).toBe(WATCH_CADENCE_MS.viewed);
-    expect(intervalFor([repoWith('passing')], false)).toBe(WATCH_CADENCE_MS.idle);
+describe('cadence (per repository)', () => {
+  test('20 s where a PR is open or CI is queued or running, 60 s with a screen open, 5 min otherwise', () => {
+    expect(intervalFor([pull({ ci: 'running' })], false)).toBe(WATCH_CADENCE_MS.hot);
+    expect(intervalFor([pull({ ci: 'queued' })], true)).toBe(WATCH_CADENCE_MS.hot);
+    // An open PR with settled CI is still the level check's business.
+    expect(intervalFor([pull({ ci: 'passing' })], false)).toBe(WATCH_CADENCE_MS.hot);
+    expect(intervalFor([pull({ ci: 'none' })], true)).toBe(WATCH_CADENCE_MS.hot);
+    // No PR open and nothing running: quiet, so a screen speeds it to a minute and nothing else does.
+    expect(intervalFor([], true)).toBe(WATCH_CADENCE_MS.viewed);
     expect(intervalFor([], false)).toBe(WATCH_CADENCE_MS.idle);
-    expect(WATCH_CADENCE_MS).toMatchObject({ running: 30_000, viewed: 60_000, idle: 300_000 });
+    expect(intervalFor([pull({ state: 'merged', ci: 'passing' })], false)).toBe(WATCH_CADENCE_MS.idle);
+    expect(WATCH_CADENCE_MS).toMatchObject({ hot: 20_000, viewed: 60_000, idle: 300_000 });
   });
   test('a screen counts as open for a little over two reads', () => {
     expect(isViewed(undefined, 1_000_000)).toBe(false);

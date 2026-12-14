@@ -66,6 +66,18 @@ export default definePlugin({
         audit: PULLS_AUDIT_SKIP.read,
         guard: PULLS_GUARD,
       }),
+      // P10 · the edge: a ferret (or the daemon) just pushed, opened or merged, so that repository is looked at now. Names a
+      // repository and one reason word; brings a look forward and reads nothing back, so any caller may make it.
+      route('POST /v1/pulls/poke', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: 'brings a look at a repository forward; nothing is changed and no text is recorded' },
+        guard: { none: 'one word naming whether a look was scheduled; no PR text and never a token' },
+        naturallyIdempotent:
+          'a repeat joins the look already wanted for that repository (one real look per 5 s), so it changes nothing more',
+      }),
       route('PATCH /v1/pulls/watch/:project', {
         minimum: 'operator',
         caller: 'person',

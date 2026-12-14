@@ -201,8 +201,9 @@ describe('POST …/comment', () => {
   test('a call that may have reached GitHub answers "unknown" and is never sent again, under that id', async () => {
     let calls = 0;
     const w = await boot({
-      api: async () => {
-        calls += 1;
+      api: async (_account, call) => {
+        // A post also brings the repository's next look forward (a read): only the POST is what must never be sent twice.
+        if (call.method === 'POST') calls += 1;
         throw new ApiError(502, 'GitHub could not be reached (timeout)', 'provider_unreachable');
       },
     });
@@ -452,7 +453,7 @@ describe('a call that may have reached GitHub is never "unsent"', () => {
     let calls = 0;
     const w = await boot({
       wrap: real => async (account, call) => {
-        calls += 1;
+        if (call.method === 'POST') calls += 1;
         await real(account, call);
         // The seam read the reply as a stream and the stream died: the post is on GitHub.
         throw new TypeError('terminated');
@@ -540,5 +541,23 @@ describe('the audit trail of a post', () => {
     expect(said).toHaveLength(1);
     expect(JSON.stringify(said)).toContain(ID);
     expect(JSON.stringify(said)).not.toContain('Looks good');
+  });
+});
+
+describe('a post brings the next look forward', () => {
+  test('the repository is looked at right after a comment is posted (the edge), with no wait for the timer', async () => {
+    const w = await boot();
+    const looked = () => w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open')).length;
+    expect(looked()).toBe(0);
+    expect((await w.post('comment', comment())).status).toBe(201);
+    // The poke starts the pass without waiting for it; the same pass is what a tick would run.
+    await w.host.runJob('pulls-watch');
+    expect(looked()).toBe(1);
+  });
+
+  test('a refused post pokes nothing', async () => {
+    const w = await boot();
+    expect((await w.post('comment', comment({ account: { id: 'gha_9', login: 'someone-else' } }))).status).toBe(409);
+    expect(w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open'))).toHaveLength(0);
   });
 });

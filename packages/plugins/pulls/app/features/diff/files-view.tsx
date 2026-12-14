@@ -24,6 +24,8 @@ export interface PullFilesViewProps {
   readonly daemon?: string;
   /** Draws review threads under a line (E6). Absent: the diff has none. */
   readonly lineExtras?: LineExtras;
+  /** Moves when the page saw the PR change: the files are read again (a `304` while nothing moved). */
+  readonly refresh?: number;
 }
 
 /**
@@ -37,8 +39,9 @@ export function PullFilesView({
   number,
   daemon = 'this-daemon',
   lineExtras,
+  refresh = 0,
 }: PullFilesViewProps) {
-  const { state, reload } = usePullFiles(client, project, repo, number);
+  const { state, reload } = usePullFiles(client, project, repo, number, refresh);
   const wide = useWide();
   const [unified, setUnified] = useState(false);
   const files = state.status === 'ready' ? state.answer.files : [];
