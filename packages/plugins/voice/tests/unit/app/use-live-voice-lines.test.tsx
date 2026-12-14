@@ -510,6 +510,47 @@ describe('Speak progress off (the default in the app): the opener and the answer
     expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
   });
 
+  test('narration and the tool call after it arriving in ONE update is progress: never said, the answer still is', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const opener = ferret(OPENER);
+    await mounted.render(r.tree({ rows: [person('u0'), ask, opener], turn: 'working', at: 1_000 }));
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    // The narration, the tool after it and the answer all arrive together.
+    const rows = [person('u0'), ask, opener, step, tool(), answer];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+    await settle();
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    // The end-of-turn reading does not pick the dropped narration up either.
+    expect(r.synth.spoken).toHaveLength(0);
+  });
+
+  test('a ferret that starts with a tool skipped the opener: its first tagged line is progress, held, not said at once', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const status = ferret('<voice>Still reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), status], turn: 'working', at: 1_000 }));
+    expect(r.said).toEqual([]);
+    // A tool after it proves it progress; the answer that follows is said when the turn ends.
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    const rows = [person('u0'), ask, tool(), status, tool('t2'), answer];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said).toEqual([]);
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Found the cause.']);
+  });
+
+  test('Speak progress ON still says that first line after a tool as it closes', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    const status = ferret('<voice>Still reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), status], turn: 'working', at: 1_000 }));
+    expect(r.said.map(({ id: _id, ...line }) => line)).toEqual([{ text: 'Still reading the logs.', kind: 'line' }]);
+  });
+
   test('the answer is held while the ferret works and said once when the turn ends', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));

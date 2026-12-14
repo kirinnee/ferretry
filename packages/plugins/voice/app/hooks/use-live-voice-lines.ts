@@ -64,12 +64,15 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     if (looked.newTurn === true) latest.current.onNewTurn?.();
     // A new turn drops what the turn before still held.
     if (looked.newTurn === true) held.current = [];
-    // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said.
-    if (looked.progress.length > 0) {
-      const gone = new Set(looked.progress);
+    // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said. A line that
+    // arrives in the same update as the tool call after it is progress too, so it is judged here as well (the opener never is).
+    const gone = new Set(looked.progress);
+    if (gone.size > 0) {
       for (const line of held.current) if (gone.has(line.id)) current.accepted(line.id)('dropped');
       held.current = held.current.filter(line => !gone.has(line.id));
     }
+    const sameUpdate = (line: { id: string; kind: LineKind }): boolean => line.kind !== 'first' && gone.has(line.id);
+    if (holding) for (const line of looked.lines) if (sameUpdate(line)) current.accepted(line.id)('dropped');
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
     const due = holding ? [] : held.current.splice(0);
     const flushed = new Set(due.map(line => line.id));
@@ -81,7 +84,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       const settled = current.accepted(line.id);
       if ((flushed.has(line.id) && !visible) || sink?.say(line, settled) !== true) settled('unplayed');
     }
-    if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first'));
+    if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first' && !gone.has(line.id)));
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
   }, [active, rows, live, visible, holding]);
 
