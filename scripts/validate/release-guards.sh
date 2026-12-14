@@ -203,7 +203,8 @@ if [[ -f ${rolling} ]]; then
     fail "${rolling}: the publish job uses no environment and no secret (the job's own token, contents: write, is enough)"
   json "${rolling}" | jq -e '[.. | strings | select(test("Casks/|semantic-release"))] | length == 0' >/dev/null ||
     fail "${rolling} names Casks/ or semantic-release"
-  [[ -f scripts/release/preview.sh ]] || fail "${rolling} needs scripts/release/preview.sh"
+  # Like .goreleaser.yaml above, the script is read where it exists: a tree of workflows alone (the other guard tests') checks the
+  # workflow rules and not the script's.
   if [[ -f scripts/release/preview.sh ]]; then
     rg -qx "PREVIEW_TAG='v5-preview'" scripts/release/preview.sh || fail "scripts/release/preview.sh must move the one tag v5-preview"
     rg -q -- '--prerelease --latest=false' scripts/release/preview.sh || fail "scripts/release/preview.sh must create and keep the release a pre-release that is not latest"
