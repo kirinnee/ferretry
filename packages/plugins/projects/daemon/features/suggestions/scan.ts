@@ -1,19 +1,22 @@
 import { basename, dirname } from 'node:path';
 import {
+  MAX_SUGGESTION_CANDIDATES,
   MAX_SUGGESTION_REPO_NAMES,
-  MAX_SUGGESTIONS,
   type ProjectSuggestion,
   type SuggestionStopReason,
 } from '../../../contract/index.ts';
 import { isAtOrUnder, isHomeOrAbove } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
-import type { FolderBrowser } from '../folders/port.ts';
+import type { FolderBrowser, FolderVerdict } from '../folders/port.ts';
 import { commonDirOfGitFile, GITFILE_READ_LIMIT } from '../repos/scan.ts';
 
 /** How far below the home a repository is looked for: a repository at most this many names down (`~/a/b/c/repo` is 4). */
 const MAX_SUGGEST_DEPTH = 4;
-/** The most folders one suggestion scan opens: the bound that keeps a big home from holding the daemon. */
-const MAX_SUGGEST_FOLDERS = 3000;
+/**
+ * The most folders one suggestion scan INSPECTS: every folder it opens and every child it probes (device, privacy look, `.git`)
+ * is charged against this one cap, so a wide tree cannot do more work than it says. The bound that keeps a big home from holding the daemon.
+ */
+const MAX_SUGGEST_FOLDERS = 5000;
 /** The most names read from one folder. */
 const READ_LIMIT = 2000;
 /** How many child folders have their disk reads in flight at once. */
@@ -45,8 +48,10 @@ export interface SuggestScanDeps {
   readonly browser: FolderBrowser;
   /** The folders of the registered projects, asked once at the start: a folder at or inside one is never suggested. */
   readonly projects: readonly { readonly path: string; readonly commonDirectory?: string }[];
-  /** Whether the time allowed is spent, asked before each folder is opened. */
+  /** Whether the time allowed is spent (or the job was told to stop), asked before every folder is opened, probed or listed. */
   readonly expired?: () => boolean;
+  /** Gives up waiting on one disk call that is stuck past the deadline (see `bound.ts`); `undefined` is "gave up". Default: waits. */
+  readonly within?: <T>(work: Promise<T>) => Promise<T | undefined>;
   readonly maxFolders?: number;
 }
 
@@ -72,8 +77,10 @@ const primaryOf = (unit: Unit): string => {
 
 /**
  * Looks through the owner's home for folders worth offering as projects. Bounded breadth first: at most
- * {@link MAX_SUGGEST_DEPTH} names down, {@link MAX_SUGGEST_FOLDERS} folders opened and the caller's clock. A repository is
- * never entered. The privacy policy is the folder explorer's and the repository scan's own (`folders/policy.ts`), applied to
+ * {@link MAX_SUGGEST_DEPTH} names down, {@link MAX_SUGGEST_FOLDERS} folders inspected (opened or probed) and the caller's
+ * clock, which also reaches every privacy look and every listing. A repository is never entered. EVERY open is of the very
+ * folder that was listed: its real path and the held object's real path must equal the path the walk built from the listing
+ * (a name swapped for a link since is refused) and it must sit on the home's disk, so the walk never leaves the home. The privacy policy is the folder explorer's and the repository scan's own (`folders/policy.ts`), applied to
  * every child before anything of it is read, and the walk stays on the home's disk.
  *
  * A folder is suggested when it is a repository, or a plain folder that directly holds one or more repositories (they fold into
@@ -85,7 +92,9 @@ const primaryOf = (unit: Unit): string => {
 export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestScanResult> {
   const { browser } = deps;
   const home = await browser.home();
-  const policy = await folderPolicy(browser, home, undefined, { remember: true });
+  const spent = (): boolean => deps.expired?.() === true;
+  const within = deps.within ?? (<T>(work: Promise<T>): Promise<T | undefined> => work);
+  const policy = await folderPolicy(browser, home, undefined, { remember: true, budget: { expired: spent } });
   // A project at the home or above holds nothing (see the registry): it hides no repository below it.
   const projects = deps.projects.filter(project => !isHomeOrAbove(project.path, home));
   const covered = (path: string): boolean => projects.some(project => isAtOrUnder(path, project.path));
@@ -95,43 +104,79 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
 
   const units = new Map<string, Unit>();
   let stoppedBy: SuggestionStopReason | undefined;
-  let opened = 0;
+  let inspected = 0;
+  /** The walk must end: the one cap is reached or the time is up. */
+  let halted = false;
+  /** Charges one folder inspection to the one cap; `false` (and the reason said) when it may not be done. */
+  const charge = (): boolean => {
+    if (halted) return false;
+    if (inspected >= maxFolders) {
+      stoppedBy ??= 'folders';
+      halted = true;
+      return false;
+    }
+    if (spent()) {
+      stoppedBy ??= 'time';
+      halted = true;
+      return false;
+    }
+    inspected++;
+    return true;
+  };
+  /** A folder is opened only as the very place the walk named, inside the home. */
+  const exactly =
+    (expected: string, atHome: boolean): FolderVerdict =>
+    async real => {
+      if (real !== expected || !isAtOrUnder(real, home)) return 'outside';
+      return atHome ? undefined : await policy.verdict(real);
+    };
   let homeDevice: string | undefined;
   let queue: string[] = [home];
-  for (let depth = 0; depth < MAX_SUGGEST_DEPTH && queue.length > 0 && stoppedBy === undefined; depth++) {
+  for (let depth = 0; depth < MAX_SUGGEST_DEPTH && queue.length > 0 && !halted; depth++) {
     const next: string[] = [];
     for (const abs of queue) {
-      if (opened === maxFolders) {
-        stoppedBy = 'folders';
+      if (!charge()) break;
+      const attempt = browser.open(abs, exactly(abs, depth === 0));
+      const held = await within(attempt);
+      if (held === undefined) {
+        // Stuck past the deadline: given up on, and closed if it ever does come back.
+        void attempt.then(late => (late.ok ? late.folder.close() : undefined)).catch(() => undefined);
+        stoppedBy ??= 'time';
+        halted = true;
         break;
       }
-      if (deps.expired?.() === true) {
-        stoppedBy = 'time';
-        break;
-      }
-      opened++;
-      const held = await browser.open(abs, depth === 0 ? async () => undefined : policy.verdict);
       if (!held.ok) continue;
       const folder = held.folder;
       try {
+        // The disk is asked again of the HELD folder, not taken from the parent's listing: it must be the home's disk.
+        const device = await folder.device('');
         if (depth === 0) {
-          homeDevice = await folder.device('');
+          homeDevice = device;
           if (homeDevice === undefined) return { suggestions: [] };
+        } else if (device === undefined || device !== homeDevice) continue;
+        const read = await within(folder.entries(READ_LIMIT, { expired: spent }));
+        if (read === undefined) {
+          // Unreadable, or given up on past the deadline: the latter ends the walk, and says why.
+          if (spent()) {
+            stoppedBy ??= 'time';
+            halted = true;
+          }
+          continue;
         }
-        const read = await folder.entries(READ_LIMIT);
-        if (read === undefined) continue;
+        // More names than were read (or a listing cut by the clock): a repository past the cut is unseen, and that is said.
+        if (read.more) stoppedBy ??= spent() ? 'time' : 'names';
         const children = read.entries
           .filter(entry => entry.kind === 'directory' && isSuggestibleName(entry.name))
           .map(entry => ({ name: entry.name, abs: `${folder.real === '/' ? '' : folder.real}/${entry.name}` }))
           .filter(child => !covered(child.abs));
         const looked = new Map<string, { git: string | undefined; repo: boolean } | 'skip'>();
-        for (let at = 0; at < children.length; at += CHILD_BATCH) {
-          if (deps.expired?.() === true) {
-            stoppedBy = 'time';
-            break;
-          }
-          await Promise.all(
-            children.slice(at, at + CHILD_BATCH).map(async child => {
+        for (let at = 0; at < children.length && !halted; ) {
+          // Each child probed is charged first: a wide folder cannot cost more than the one cap says.
+          const batch: typeof children = [];
+          while (batch.length < CHILD_BATCH && at < children.length && charge()) batch.push(children[at++]!);
+          if (batch.length === 0) break;
+          const probes = Promise.all(
+            batch.map(async child => {
               // The same disk only, and only a folder the policy accepts in full is probed (not even for a `.git`).
               const device = await folder.device(child.name);
               const look = device === homeDevice ? await policy.childLook(child.abs) : undefined;
@@ -149,6 +194,10 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
               });
             }),
           );
+          if ((await within(probes)) === undefined) {
+            stoppedBy ??= 'time';
+            halted = true;
+          }
         }
         for (const child of children) {
           const found = looked.get(child.name);
@@ -208,8 +257,9 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
     });
   }
   chosen.sort((a, b) => byText(a.path, b.path));
-  if (chosen.length > MAX_SUGGESTIONS) {
-    chosen.length = MAX_SUGGESTIONS;
+  // The candidate cache is bounded on its own, and held larger than one answer plus every folder that can be put off.
+  if (chosen.length > MAX_SUGGESTION_CANDIDATES) {
+    chosen.length = MAX_SUGGESTION_CANDIDATES;
     stoppedBy ??= 'suggestions';
   }
   return { suggestions: chosen, ...(stoppedBy === undefined ? {} : { stoppedBy }) };
