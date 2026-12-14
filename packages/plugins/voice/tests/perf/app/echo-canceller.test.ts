@@ -44,3 +44,30 @@ test('costs under 10 ms of CPU per second of audio, delay estimates and re-warms
   const best = Math.min(pass(mic, ref), pass(mic, ref), pass(mic, ref));
   expect(best).toBeLessThan(10);
 });
+
+/**
+ * No single audio callback carries the delay search (review 3398: a whole search was 38–64 ms on one callback at 4x CPU
+ * slowdown). It is spread over blocks, so the longest call stays within a few times an ordinary one; the old whole-search call
+ * was about nine times. Measured as a ratio so a slower machine does not change the verdict.
+ */
+test('the longest call costs under 5 times an average one: the delay search is spread, never done in one callback', () => {
+  const { ref, mic } = make();
+  const worstRatio = (): number => {
+    const canceller = createEchoCanceller();
+    let worst = 0;
+    let total = 0;
+    let calls = 0;
+    for (let from = 0; from + 2048 <= mic.length; from += 2048) {
+      const started = performance.now();
+      canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
+      const spent = performance.now() - started;
+      worst = Math.max(worst, spent);
+      total += spent;
+      calls += 1;
+    }
+    return worst / (total / calls);
+  };
+  worstRatio();
+  const ratios = [worstRatio(), worstRatio(), worstRatio()].sort((a, b) => a - b);
+  expect(ratios[1] as number).toBeLessThan(5);
+});

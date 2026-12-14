@@ -12,7 +12,12 @@ import { createEchoCanceller, type EchoCanceller } from './echo-canceller.ts';
  * where a context cannot say (a narrowed one, an old browser) `currentTime - outputLatency` read now stands in. What is still
  * unknown (the input latency, a Bluetooth speaker) is the canceller's delay estimator's to find, within 500 ms.
  *
- * Only counts are ever reported, at the end of a reply (the panel logs them): never audio, never words.
+ * IT BELONGS TO THE VOICE-MODE SESSION ({@link echoSession}): only the voice-mode microphone cancels with it (`voiceModeMic`), the
+ * microphone tells it where its sound is not continuous ({@link EchoReference.drop}: a mute, a reopen, a stream's start and end), and
+ * the session's end forgets the played sound and everything the canceller learned. Played sound is kept {@link KEEP_S} seconds
+ * whether or not the microphone asks (it may be muted, or the page hidden), so it never grows with a reply nobody cancels against.
+ *
+ * Only counts are ever reported, at the end of a reply (to {@link echoSession}'s listener): never audio, never words.
  */
 
 /** The slice of an AudioContext the clock mapping reads. */
@@ -43,10 +48,14 @@ export interface EchoReference {
     micContext: ClockContext,
     playbackTime?: number,
   ): { readonly out: Float32Array; readonly echo: number };
+  /** The microphone's sound is not continuous here (a mute, a reopen, a stream's start or end): nothing held crosses it. */
+  drop(): void;
+  /** The voice-mode session ended: the played sound and everything the canceller learned are forgotten. */
+  reset(): void;
 }
 
-/** How the microphone's block is cancelled: the page's timeline, or a suite's stand-in. */
-export type EchoCancel = EchoReference['cancel'];
+/** What the microphone needs of the timeline: the page's, or a suite's stand-in. */
+export type MicEcho = Pick<EchoReference, 'cancel' | 'drop'>;
 
 /** What a reply's end says of the canceller: numbers only. */
 interface EchoCounts {
@@ -124,10 +133,17 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
     return Number.isFinite(measured) ? { measured, out: heard } : undefined;
   };
 
+  /** Drops what ended more than {@link KEEP_S} before `point` (samples on the output's timeline). */
+  const prune = (point: number): void => {
+    pieces = pieces.filter(piece => piece.from + piece.samples.length > point - KEEP_S * STREAM_SAMPLE_RATE);
+  };
+
   return {
     note(samples, at) {
       if (samples.length === 0 || !Number.isFinite(at)) return;
       const from = Math.round(at * STREAM_SAMPLE_RATE);
+      // Bounded by time whether or not the microphone asks: by the output's clock, or by the newest sound when there is none.
+      prune(output === undefined ? from : output.currentTime * STREAM_SAMPLE_RATE);
       pieces.push({ from, samples });
       lastEnd = Math.max(lastEnd, from + samples.length);
       unreported = true;
@@ -168,13 +184,39 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
           if (hi > lo) reference.set(piece.samples.subarray(lo - piece.from, hi - piece.from), lo - first);
         }
         const heardNow = (out.contextTime + (now() - out.performanceTime) / 1000) * STREAM_SAMPLE_RATE;
-        pieces = pieces.filter(piece => piece.from + piece.samples.length > heardNow - KEEP_S * STREAM_SAMPLE_RATE);
+        prune(heardNow);
         if (unreported && heardNow > lastEnd + ENDED_S * STREAM_SAMPLE_RATE) finish();
       } else expected = undefined;
       return canceller.process(block, reference);
+    },
+    drop() {
+      expected = undefined;
+      canceller.drop();
+    },
+    reset() {
+      pieces = [];
+      lastEnd = 0;
+      unreported = false;
+      expected = undefined;
+      canceller.reset();
     },
   };
 }
 
 /** The page's one timeline (like `media-output.ts`'s `shared`): the voice-mode player notes into it, the microphone cancels with it. */
 export const echoReference: EchoReference = createEchoReference();
+
+/**
+ * One voice-mode session's hold on the timeline: `onCounts` is told each reply's counts while it lasts, and its end forgets
+ * everything (call the returned function). Shaped for a React effect.
+ */
+export function echoSession(
+  onCounts: (counts: EchoCounts) => void,
+  reference: EchoReference = echoReference,
+): () => void {
+  const stop = reference.onReplyEnd(onCounts);
+  return () => {
+    stop();
+    reference.reset();
+  };
+}

@@ -1,5 +1,5 @@
 import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { type EchoCancel, echoReference } from './echo-reference.ts';
+import { echoReference, type MicEcho } from './echo-reference.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
 import type { MicSource, MicState, MicUnit } from './voice-stream.ts';
 
@@ -67,16 +67,17 @@ export function resampler(from: number, to: number): (block: Float32Array) => Fl
 }
 
 /**
- * The real microphone: the browser's echo cancellation on (voice mode keeps the mic open while the machine speaks) and the page's own
- * on top of it (`echo-reference.ts`: each unmuted block less the reply the page was playing, BEFORE the units are made, so the
- * encoder and barge-in both get the cancelled sound and each unit says how much echo may be left in it), 16 kHz mono, in
+ * The real microphone: the browser's echo cancellation on (voice mode keeps the mic open while the machine speaks), and where it is
+ * given `echo` (voice mode only, {@link voiceModeMic}) the page's own on top of it (`echo-reference.ts`: each unmuted block less
+ * the reply the page was playing, BEFORE the units are made, so the encoder and barge-in both get the cancelled sound and each unit
+ * says how much echo may be left in it; nothing held by it crosses a mute, a reopen or a stream's start or end), 16 kHz mono, in
  * 640-sample units, each encoded to its constant-size Opus packet here, before it goes anywhere (the stream only frames it). A ScriptProcessor, not an AudioWorklet, on purpose: a worklet is a second script the page policy would
  * have to allow, and this one runs on the same schedule the whole time the mic is open, which is what the stream needs.
  */
 export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
-  cancel: EchoCancel = (block, from, at) => echoReference.cancel(block, from, at),
+  echo?: MicEcho,
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
@@ -126,6 +127,7 @@ export function browserMic(
     queue = new Float32Array(0);
     queueEcho = 0;
     resample = resampler(rate, STREAM_SAMPLE_RATE);
+    echo?.drop();
   };
   const pause = (): void => {
     if (paused) return;
@@ -304,7 +306,7 @@ export function browserMic(
         const heardAtCapture = heardNow();
         const resampled = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
         // A muted or straddling block is zeros and stays so: it is never cancelled, never encoded as sound.
-        const cancelled = mutedAtCapture ? undefined : cancel(resampled, captureContext, event.playbackTime);
+        const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
         const fresh = cancelled?.out ?? resampled;
         const blockEcho = cancelled?.echo ?? 0;
         straddles = false;
@@ -344,6 +346,7 @@ export function browserMic(
     },
     stop() {
       generation += 1;
+      echo?.drop();
       kept = [];
       localOnly = false;
       releasing = false;
@@ -365,6 +368,10 @@ export function browserMic(
     },
   };
 }
+
+/** Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. */
+export const voiceModeMic = (): MicSource & { resume(): Promise<void> } =>
+  browserMic(undefined, undefined, echoReference);
 
 function browserEnvironment(): MicEnvironment {
   return {

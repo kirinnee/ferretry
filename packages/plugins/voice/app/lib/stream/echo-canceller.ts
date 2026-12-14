@@ -1,24 +1,41 @@
 /**
  * THE PAGE'S OWN ECHO CANCELLER (voice echo plan, PR A). Pure DSP, 16 kHz mono, no browser types: it is handed what the microphone
  * heard and what the page played (already on the microphone's clock, `echo-reference.ts`) and hands back the microphone less the
- * played sound, plus how loud the echo it could not take out is expected to be.
+ * played sound, plus how loud the echo left in it is expected to be.
  *
  * WHY HERE AND NOT THE BROWSER'S. The browser's own cancellation may or may not hear this page's `<audio>` output as its
  * reference, and on a laptop it is weak. The page holds the exact samples it played, so one cancel here cleans BOTH the barge-in
  * detector and the audio the machine's voice-activity detector and transcriber hear. The browser's stays on and ours runs on top.
  *
+ * THE RULE: IT NEVER MAKES THE PERSON WORSE THAN NO CANCELLER. Where it is not sure, it gets out of the way: `out` is the
+ * microphone bit for bit and `echo` is only what the microphone itself proves (below), so barge-in behaves as it would without it.
+ *
  * HOW. A partitioned-block frequency-domain NLMS (MDF): blocks of {@link BLOCK} samples (16 ms), FFT {@link FRAME}, {@link PARTITIONS}
  * partitions, so a tail of 128 ms. Its step is `mu * min(1, echo / residual) ^ 0.5`, frozen while the output is louder than the
- * microphone (it diverged), while the reference is silent, and while the filter has seen no reference. A coarse delay estimator
- * (4x decimated normalised cross-correlation, 0–500 ms) finds what the clocks missed and the reference is read at `lag - 32 ms`, so
- * the filter reaches 32 ms before the peak and 96 ms after it. A per-bin residual echo suppressor (Wiener-like, 30 dB floor) takes
- * out part of what the filter leaves; a bin where the person speaks is left alone, so a person talking over the reply survives.
+ * microphone and while the reference is silent. A coarse delay estimator (4x decimated normalised cross-correlation, 0–500 ms)
+ * finds what the clocks missed and the reference is read at `lag - 32 ms`; its search is spread over half a second of blocks
+ * ({@link LAGS_PER_BLOCK} lags a block), so no audio callback ever carries a whole one. A per-bin residual echo suppressor
+ * (Wiener-like, 30 dB floor) takes out part of what the filter leaves.
  *
- * WHAT IT TELLS BARGE-IN: `echo`, the expected RMS of the echo still in `out`. It is `Infinity` while the reference sounds and the
- * filter is not yet WARM (two seconds of reference sound and an ERLE of 10 dB), so sound alone never pauses a reply on a filter that
- * has not converged, and `0` when nothing was played (then `out` is the microphone, bit for bit). No block of `out` is ever louder
- * than the same block of the microphone: a filter that has diverged hands the microphone through until it is thrown away. It re-warms by itself when the
- * echo path changes (the delay moves more than 16 ms, the filter diverges, or the live ERLE stays under 3 dB).
+ * TRUST, CHECKED EVERY BLOCK BEFORE ANYTHING IS TAKEN OUT. The filter's echo estimate `y` must be FOUND in the microphone: over the
+ * last few blocks, `<mic, y> / <y, y>` is about 1 when `y` is real echo, near-end speech or not (speech is not correlated with
+ * the reply), and about 0 when the path is gone (headphones, the browser took the echo out, a stale delay). Subtracting `y` lowers
+ * the microphone's power only above 0.5. So the output is filtered only while the filter is TRUSTED (that ratio reached 0.7 with an
+ * estimate within 20 dB of the microphone); the moment it falls under 0.5 the block, and every one after it, is the microphone
+ * again (subtraction AND suppression bypassed) and the filter is thrown away to learn afresh. No block of `out` is ever louder
+ * than the same block of the microphone either.
+ *
+ * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`, and never `Infinity`. Trusted and WARM (two seconds of
+ * reference sound and an ERLE of 10 dB): the filter's estimate over the ERLE it has shown. Otherwise the most the MICROPHONE allows:
+ * per lag 0–{@link BOUND_LAGS} blocks, how loud the microphone has been, at its quietest, for how loud the reference was that lag
+ * before ({@link evidence}). A clean microphone (the browser already took the echo out) drives that to the room's own noise within
+ * a third of a second of reply, so a person talking over it pauses the reply as fast as with no canceller; a real echo keeps it at
+ * the echo's level, so the echo does not. `0` when nothing was played.
+ *
+ * NOTHING CROSSES A GAP. `out` holds only whole processed blocks (a call that is not a whole number of blocks hands the rest out with
+ * the next one, never zeros in their place), and once nothing has played for the tail the held samples go out at once and the
+ * microphone passes straight through again. {@link EchoCanceller.drop} forgets the held samples and every overlap (a mute, a
+ * reopen, a new stream); {@link EchoCanceller.reset} forgets everything (the voice-mode session ended).
  *
  * Everything is allocated once; a call allocates only its result.
  */
@@ -41,7 +58,9 @@ const DECIMATION = 4;
 const MAX_LAG = Math.round(0.5 * ECHO_RATE);
 /** Decimated window the delay is measured on: 1.5 s. */
 const WINDOW = 6_000;
-const FIRST_ESTIMATE_BLOCKS = Math.ceil(ECHO_RATE / BLOCK); // 1 s of reference sound
+/** Candidate lags scored per block: a whole search (2,001 lags) takes 32 blocks, about half a second. */
+const LAGS_PER_BLOCK = 64;
+const FIRST_ESTIMATE_BLOCKS = Math.ceil((0.75 * ECHO_RATE) / BLOCK); // 0.75 s of reference sound (half the window)
 const RECHECK_BLOCKS = Math.ceil((5 * ECHO_RATE) / BLOCK); // every 5 s of reference sound
 const WARM_BLOCKS = Math.ceil((2 * ECHO_RATE) / BLOCK);
 const WARM_ERLE = 10;
@@ -58,6 +77,36 @@ const GAIN_FLOOR = 10 ** (-30 / 20);
 const OVER = 2;
 /** Blocks (0.5 s) of a filter that makes things worse before it is thrown away. */
 const DIVERGED_BLOCKS = 32;
+/**
+ * Trust: how fast the evidence moves per block (fast: this block and the last few, which decide whether THIS block is filtered;
+ * slow: about a third of a second, which earns trust and throws a filter away), where it is earned and lost, and how loud the
+ * estimate must be for it to count.
+ */
+const TRUST_FAST = 0.3;
+const TRUST_SLOW = 0.05;
+const TRUST_ON = 0.7;
+const TRUST_OFF = 0.5;
+const TRUST_LEVEL = 0.1;
+const LOSE_LEVEL = 0.001;
+/**
+ * When a trusted filter is thrown away: a path of which less than this part is found over the last few blocks has VANISHED
+ * (headphones, the browser took the echo out), and what the microphone proved of it is forgotten with it; a path that only
+ * drifted is usually still partly found and keeps that proof (the drift follow-up tracks it instead).
+ */
+const VANISHED = 0.25;
+/** The microphone's own evidence: lags of 0..15 blocks (0–240 ms), each judged on 4 blocks (64 ms) of sound. */
+const BOUND_LAGS = 16;
+const BOUND_SPAN = 4;
+const HISTORY = 32;
+/** How far one block of evidence pulls a lag's bound down, and how fast an unproved bound creeps back up (1 dB a second). */
+const BOUND_FALL = 0.3;
+const BOUND_RISE = 10 ** (1 / 10 / (ECHO_RATE / BLOCK));
+/** Before any evidence, the echo may be as loud as what was played. */
+const BOUND_START = 1;
+/** An unproved bound creeps up from at least this (-40 dB), so one forgotten by a vanished path can come back. */
+const BOUND_FLOOR = 1e-4;
+/** Blocks after the last reference sound for which echo may still arrive: the bound's reach (the filter's 8 is shorter). */
+const TAIL = BOUND_LAGS + BOUND_SPAN;
 
 // ---- FFT (radix-2, in place, Float32 storage) -------------------------------------------------------------------------------
 const COS = new Float32Array(FRAME / 2);
@@ -116,27 +165,29 @@ interface EchoStats {
   readonly erleDb: number;
   /** The delay the estimator found between what was played and what the microphone heard, in ms (0 until found). */
   readonly delayMs: number;
-  /** Whether {@link EchoCanceller.process} reports a finite `echo` while the reference sounds. */
+  /** Whether the filter is trusted and has shown 10 dB: then `echo` is the filter's own estimate over its ERLE. */
   readonly warm: boolean;
 }
 
 export interface EchoCanceller {
   /**
-   * `mic` and `ref` are the same length: what the microphone heard and what was played, on the microphone's clock. `out` is the
-   * same length (any length works; a block that is not a whole number of {@link BLOCK}s is carried to the next call, so `out`
-   * then lags by the carried samples). `echo` is the expected RMS of the echo left in it: `Infinity` while not warm and the
-   * reference sounds (the largest over the blocks of the call), `0` when nothing was played.
+   * `mic` and `ref` are the same length: what the microphone heard and what was played, on the microphone's clock. `out` holds
+   * whole processed blocks of {@link BLOCK} samples, so it may be up to a block shorter or longer than `mic` (what is held goes out
+   * with a later call, and all of it the moment the microphone passes straight through again); with nothing played it is `mic`.
+   * `echo` is the expected RMS of the echo left in it (the largest over the blocks of the call), `0` when nothing was played.
    */
   process(mic: Float32Array, ref: Float32Array): { readonly out: Float32Array; readonly echo: number };
   stats(): EchoStats;
-  /** Forgets everything learned (a new session). */
+  /** The microphone's sound is not continuous here (a mute, a reopen, a new stream): forgets the held samples and every overlap. */
+  drop(): void;
+  /** Forgets everything learned (the voice-mode session ended). */
   reset(): void;
 }
 
 const power = (block: Float32Array, length: number): number => {
   let sum = 0;
   for (let index = 0; index < length; index += 1) sum += (block[index] as number) ** 2;
-  return sum / length;
+  return sum / Math.max(1, length);
 };
 
 export function createEchoCanceller(): EchoCanceller {
@@ -145,7 +196,6 @@ export function createEchoCanceller(): EchoCanceller {
   const xIm = new Float32Array(PARTITIONS * BINS);
   const wRe = new Float32Array(PARTITIONS * BINS);
   const wIm = new Float32Array(PARTITIONS * BINS);
-  const xPower = new Float32Array(BINS);
   let head = 0;
   let constrain = 0;
   // Scratch (never reallocated).
@@ -170,7 +220,7 @@ export function createEchoCanceller(): EchoCanceller {
   const RING = 16_384;
   const ring = new Float32Array(RING);
   let written = 0;
-  // Decimated mic and reference for the delay estimate.
+  // Decimated mic and reference for the delay estimate, and the window one search scores.
   const D_RING = 16_384;
   const decimatedMic = new Float32Array(D_RING);
   const decimatedRef = new Float32Array(D_RING);
@@ -179,34 +229,53 @@ export function createEchoCanceller(): EchoCanceller {
   const windowRef = new Float32Array(WINDOW);
   const prefixMic = new Float64Array(WINDOW + 1);
   const prefixRef = new Float64Array(WINDOW + 1);
+  let searching = false;
+  /** Where (in decimated samples) the evidence a search may use starts: a thrown-away filter's path is not evidence for the next. */
+  let searchFrom = 0;
+  let searchFilled = 0;
+  let searchLags = 0;
+  let searchNext = 0;
+  let searchBest = 0;
+  let searchScore = 0;
 
-  // Input carried between calls, and processed samples not yet returned.
+  // The microphone's own evidence: block powers (raw reference and microphone), and per lag the bound on the echo's gain.
+  const micPowers = new Float64Array(HISTORY);
+  const refPowers = new Float64Array(HISTORY);
+  const bound = new Float64Array(BOUND_LAGS);
+  let blocks = 0;
+
+  // Input carried between calls.
   const pendingMic = new Float32Array(BLOCK);
   const pendingRef = new Float32Array(BLOCK);
   let pending = 0;
-  const FIFO = 1 << 15;
-  const fifo = new Float32Array(FIFO);
-  let fifoStart = 0;
-  let fifoLength = 0;
 
   let shift = 0;
   let lag = 0;
   let lagKnown = false;
   let soundSinceEstimate = 0;
   let soundBlocks = 0;
+  /** Blocks since the reference (as read, at the shift) last sounded, and since the reference as given did. */
   let silentRun = PARTITIONS + 1;
+  let quiet = Number.MAX_SAFE_INTEGER;
   let erle = 1;
   let warm = false;
   let lowErleBlocks = 0;
   let divergedBlocks = 0;
   let lastEcho = 0;
+  let trusted = false;
+  // The evidence: <mic, y>, <y, y> and <mic, mic> per sample, fast and slow.
+  let fastFound = 0;
+  let fastEstimated = 0;
+  let fastHeard = 0;
+  let slowFound = 0;
+  let slowEstimated = 0;
+  let slowHeard = 0;
 
   const clearFilter = (): void => {
     xRe.fill(0);
     xIm.fill(0);
     wRe.fill(0);
     wIm.fill(0);
-    xPower.fill(0);
     previousX.fill(0);
     gain.fill(1);
     smoothedPower.fill(0);
@@ -214,33 +283,51 @@ export function createEchoCanceller(): EchoCanceller {
     warm = false;
     lowErleBlocks = 0;
     divergedBlocks = 0;
+    trusted = false;
+    fastFound = 0;
+    fastEstimated = 0;
+    fastHeard = 0;
+    slowFound = 0;
+    slowEstimated = 0;
+    slowHeard = 0;
+  };
+  const drop = (): void => {
+    pending = 0;
+    previousE.fill(0);
+    previousY.fill(0);
+    // What was played and heard just before the break says nothing of the blocks after it (the bound itself is kept).
+    micPowers.fill(0);
+    refPowers.fill(0);
   };
   const reset = (): void => {
     clearFilter();
+    drop();
     ring.fill(0);
     decimatedMic.fill(0);
     decimatedRef.fill(0);
-    previousE.fill(0);
-    previousY.fill(0);
-    pending = 0;
-    fifoStart = 0;
-    fifoLength = 0;
+    micPowers.fill(0);
+    refPowers.fill(0);
+    bound.fill(BOUND_START);
+    blocks = 0;
     written = 0;
     decimated = 0;
+    searchFrom = 0;
+    searching = false;
     shift = 0;
     lag = 0;
     lagKnown = false;
     soundSinceEstimate = 0;
     soundBlocks = 0;
     silentRun = PARTITIONS + 1;
+    quiet = Number.MAX_SAFE_INTEGER;
     lastEcho = 0;
   };
   reset();
 
-  /** The lag (samples) that best lines the reference up with the microphone over the last 1.5 s, or `undefined` for none. */
-  const estimate = (): number | undefined => {
-    const filled = Math.min(WINDOW, decimated);
-    if (filled < WINDOW / 2) return undefined;
+  /** Starts a search for the lag over the last 1.5 s; false when there is not enough of it yet. */
+  const startSearch = (): boolean => {
+    const filled = Math.min(WINDOW, decimated - searchFrom);
+    if (filled < WINDOW / 2) return false;
     const first = decimated - filled;
     prefixMic[0] = 0;
     prefixRef[0] = 0;
@@ -253,25 +340,79 @@ export function createEchoCanceller(): EchoCanceller {
       prefixMic[index + 1] = (prefixMic[index] as number) + m * m;
       prefixRef[index + 1] = (prefixRef[index] as number) + r * r;
     }
-    let best = 0;
-    let bestScore = 0;
-    const lags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - 1);
-    for (let candidate = 0; candidate <= lags; candidate += 1) {
+    searching = true;
+    searchFilled = filled;
+    searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - 1);
+    searchNext = 0;
+    searchBest = 0;
+    searchScore = 0;
+    return true;
+  };
+  /** Scores the next {@link LAGS_PER_BLOCK} lags: `'busy'` until the last, then the lag (samples) or `undefined` for none. */
+  const searchStep = (): number | undefined | 'busy' => {
+    const filled = searchFilled;
+    const last = Math.min(searchLags, searchNext + LAGS_PER_BLOCK - 1);
+    for (let candidate = searchNext; candidate <= last; candidate += 1) {
       let dot = 0;
       for (let index = candidate; index < filled; index += 1)
         dot += (windowMic[index] as number) * (windowRef[index - candidate] as number);
       const refEnergy = (prefixRef[filled - candidate] as number) - (prefixRef[0] as number);
       const micEnergy = (prefixMic[filled] as number) - (prefixMic[candidate] as number);
       const score = Math.abs(dot) / Math.sqrt(refEnergy * micEnergy + 1e-12);
-      if (score > bestScore) {
-        bestScore = score;
-        best = candidate;
+      if (score > searchScore) {
+        searchScore = score;
+        searchBest = candidate;
       }
     }
-    return bestScore >= 0.08 ? best * DECIMATION : undefined;
+    searchNext = last + 1;
+    if (searchNext <= searchLags) return 'busy';
+    searching = false;
+    return searchScore >= 0.08 ? searchBest * DECIMATION : undefined;
   };
 
-  /** One block. Returns the expected echo RMS left in `outBlock`. */
+  /**
+   * THE MICROPHONE'S OWN EVIDENCE of how loud the echo can be in this block, as an RMS. For each lag, the bound on the echo's
+   * power gain falls toward the quietest the microphone has been (over 64 ms) for how loud the reference was (over 64 ms) that lag
+   * earlier, and creeps back up 1 dB a second; the echo now is at most the largest lag's bound times the reference that lag ago.
+   */
+  const evidence = (micPower: number, refPower: number): number => {
+    const at = blocks & (HISTORY - 1);
+    micPowers[at] = micPower;
+    refPowers[at] = refPower;
+    blocks += 1;
+    let heard = 0;
+    for (let back = 0; back < BOUND_SPAN; back += 1) heard += micPowers[(at - back) & (HISTORY - 1)] as number;
+    let expected = 0;
+    for (let lagBlocks = 0; lagBlocks < BOUND_LAGS; lagBlocks += 1) {
+      let played = 0;
+      for (let back = 0; back < BOUND_SPAN; back += 1)
+        played += refPowers[(at - lagBlocks - back) & (HISTORY - 1)] as number;
+      if (played >= BOUND_SPAN * SOUND_POWER) {
+        const ratio = heard / played;
+        const before = bound[lagBlocks] as number;
+        bound[lagBlocks] =
+          ratio < before
+            ? before + BOUND_FALL * (ratio - before)
+            : Math.min(BOUND_START, Math.max(before, BOUND_FLOOR) * BOUND_RISE);
+      }
+    }
+    for (let lagBlocks = 0; lagBlocks < BOUND_LAGS; lagBlocks += 1) {
+      // The echo of a block straddles two lags, so a lag's bound is the larger of it and its neighbours'.
+      const gainBound = Math.max(
+        bound[Math.max(0, lagBlocks - 1)] as number,
+        bound[lagBlocks] as number,
+        bound[Math.min(BOUND_LAGS - 1, lagBlocks + 1)] as number,
+      );
+      const played = Math.max(
+        refPowers[(at - lagBlocks) & (HISTORY - 1)] as number,
+        refPowers[(at - lagBlocks - 1) & (HISTORY - 1)] as number,
+      );
+      expected = Math.max(expected, gainBound * played);
+    }
+    return Math.sqrt(expected);
+  };
+
+  /** One block into `outBlock`. Returns the expected echo RMS left in it. */
   const block = (mic: Float32Array, ref: Float32Array): number => {
     // The reference as given, for the delay shift; the decimated pair for the estimator.
     for (let index = 0; index < BLOCK; index += 1) ring[(written + index) & (RING - 1)] = ref[index] as number;
@@ -290,6 +431,10 @@ export function createEchoCanceller(): EchoCanceller {
     for (let index = 0; index < BLOCK; index += 1)
       xBlock[index] = ring[(written + index - shift) & (RING - 1)] as number;
     written += BLOCK;
+    const micPower = power(mic, BLOCK);
+    const givenPower = power(ref, BLOCK);
+    quiet = givenPower >= SILENT_POWER ? 0 : quiet + 1;
+    const proved = evidence(micPower, givenPower);
     const refPower = power(xBlock, BLOCK);
     const sounds = refPower >= SOUND_POWER;
     silentRun = refPower >= SILENT_POWER ? 0 : silentRun + 1;
@@ -301,26 +446,29 @@ export function createEchoCanceller(): EchoCanceller {
       previousY.fill(0);
       previousX.fill(0);
       gain.fill(1);
-      return 0;
+      return proved;
     }
     if (sounds) {
       soundBlocks += 1;
       soundSinceEstimate += 1;
-      if (soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : FIRST_ESTIMATE_BLOCKS)) {
-        const found = estimate();
-        if (found === undefined) soundSinceEstimate = Math.floor(FIRST_ESTIMATE_BLOCKS / 2);
-        else {
-          soundSinceEstimate = 0;
-          const moved = Math.abs(found - lag) > LAG_RESET;
-          lag = found;
-          lagKnown = true;
-          if (moved) {
-            shift = Math.max(0, lag - PRE_ROLL);
-            clearFilter();
-            // The block in hand is read at the new shift.
-            for (let index = 0; index < BLOCK; index += 1)
-              xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
-          }
+      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : FIRST_ESTIMATE_BLOCKS) && !startSearch())
+        soundSinceEstimate = Math.floor(FIRST_ESTIMATE_BLOCKS / 2);
+    }
+    if (searching) {
+      const result = searchStep();
+      if (result === undefined) soundSinceEstimate = Math.floor(FIRST_ESTIMATE_BLOCKS / 2);
+      else if (result !== 'busy') {
+        soundSinceEstimate = 0;
+        // Only a move of where the reference is READ resets the filter: a lag the filter already reaches (under 32 ms) needs none.
+        const next = Math.max(0, result - PRE_ROLL);
+        lag = result;
+        lagKnown = true;
+        if (Math.abs(next - shift) > LAG_RESET) {
+          shift = next;
+          clearFilter();
+          // The block in hand is read at the new shift.
+          for (let index = 0; index < BLOCK; index += 1)
+            xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
         }
       }
     }
@@ -365,22 +513,46 @@ export function createEchoCanceller(): EchoCanceller {
       }
     }
     fft(aRe, aIm, true);
-    let micPower = 0;
     let outPower = 0;
     let echoPower = 0;
+    let crossPower = 0;
     for (let index = 0; index < BLOCK; index += 1) {
       const estimateAt = aRe[BLOCK + index] as number;
       const heard = mic[index] as number;
       const left = heard - estimateAt;
       yBlock[index] = estimateAt;
       eBlock[index] = left;
-      micPower += heard * heard;
       outPower += left * left;
       echoPower += estimateAt * estimateAt;
+      crossPower += heard * estimateAt;
     }
-    micPower /= BLOCK;
     outPower /= BLOCK;
     echoPower /= BLOCK;
+    crossPower /= BLOCK;
+
+    // Trust, from this block's evidence before anything is taken out of it: is the estimate in the microphone?
+    fastFound += TRUST_FAST * (crossPower - fastFound);
+    fastEstimated += TRUST_FAST * (echoPower - fastEstimated);
+    fastHeard += TRUST_FAST * (micPower - fastHeard);
+    slowFound += TRUST_SLOW * (crossPower - slowFound);
+    slowEstimated += TRUST_SLOW * (echoPower - slowEstimated);
+    slowHeard += TRUST_SLOW * (micPower - slowHeard);
+    // Not in the microphone NOW: this block is the microphone, and the echo in it is no more than the part of the estimate found.
+    const absent = fastEstimated > LOSE_LEVEL * fastHeard && fastFound < TRUST_OFF * fastEstimated;
+    const projection = Math.sqrt(Math.max(0, fastFound) ** 2 / Math.max(fastEstimated, 1e-20));
+    let discard = false;
+    if (trusted && slowEstimated > LOSE_LEVEL * slowHeard && slowFound < TRUST_OFF * slowEstimated) {
+      // The path the filter learned is gone. Where almost none of it is found now (it vanished, it did not drift), what the
+      // microphone proved of the echo goes with it, by the part still found.
+      discard = true;
+      const still = Math.max(0, fastFound / Math.max(fastEstimated, 1e-20));
+      if (still < VANISHED)
+        for (let lagBlocks = 0; lagBlocks < BOUND_LAGS; lagBlocks += 1)
+          bound[lagBlocks] = (bound[lagBlocks] as number) * still * still;
+    } else if (!trusted)
+      // Earned only on a path the delay search found since the last filter was thrown away, so a filter that learned the person's
+      // own voice by chance is never trusted.
+      trusted = sounds && lagKnown && fastEstimated > TRUST_LEVEL * fastHeard && slowFound >= TRUST_ON * slowEstimated;
 
     // The live ERLE: only on blocks that carry echo and no near end (the output is below the echo the filter claims).
     if (echoPower > 1e-6 && outPower < echoPower) {
@@ -393,7 +565,7 @@ export function createEchoCanceller(): EchoCanceller {
     if (warm) {
       lowErleBlocks = sounds && erleDb < REWARM_ERLE ? lowErleBlocks + 1 : 0;
       if (lowErleBlocks >= WARM_BLOCKS || divergedBlocks >= DIVERGED_BLOCKS) {
-        clearFilter();
+        discard = true;
         lag = 0;
         shift = 0;
         lagKnown = false;
@@ -401,12 +573,23 @@ export function createEchoCanceller(): EchoCanceller {
         soundBlocks = 0;
       }
     } else if (divergedBlocks >= DIVERGED_BLOCKS) {
-      clearFilter();
+      discard = true;
       soundBlocks = 0;
     }
+    if (discard) {
+      // The path is not what the filter learned: this block is the microphone, and the filter starts again on a path searched afresh.
+      clearFilter();
+      lagKnown = false;
+      searching = false;
+      searchFrom = decimated;
+      soundSinceEstimate = 0;
+      outBlock.set(mic.subarray(0, BLOCK));
+      previousE.set(mic.subarray(0, BLOCK));
+      previousY.fill(0);
+      return Math.min(proved, projection);
+    }
 
-    // Adapt: NLMS per bin, the gradient constrained to the first block in time. Two partitions per transform: two real time
-    // signals are the real and imaginary parts of one complex one.
+    // Adapt: NLMS per bin, the gradient constrained to the first block in time.
     const step =
       refPower < STEP_POWER || outPower > 4 * micPower
         ? 0
@@ -494,9 +677,9 @@ export function createEchoCanceller(): EchoCanceller {
       const ei = (zi - mi) / 2;
       const yr = (zi + mi) / 2;
       const yi = -(zr - mr) / 2;
-      const heardPower = er * er + ei * ei;
+      const binPower = er * er + ei * ei;
       const echoSpectrum = (yr * yr + yi * yi) / erle;
-      const wanted = heardPower > 0 ? Math.max(GAIN_FLOOR * GAIN_FLOOR, 1 - (OVER * echoSpectrum) / heardPower) : 1;
+      const wanted = binPower > 0 ? Math.max(GAIN_FLOOR * GAIN_FLOOR, 1 - (OVER * echoSpectrum) / binPower) : 1;
       rawGain[bin] = Math.sqrt(wanted);
       // The error's own spectrum goes to bRe/bIm for the filtering below (full Hermitian).
       bRe[bin] = er;
@@ -512,8 +695,7 @@ export function createEchoCanceller(): EchoCanceller {
       const upper = rawGain[Math.min(BLOCK, bin + 1)] as number;
       const target = 0.25 * lower + 0.5 * (rawGain[bin] as number) + 0.25 * upper;
       const before = gain[bin] as number;
-      const next = target >= before ? target : 0.5 * before + 0.5 * target;
-      gain[bin] = next;
+      gain[bin] = target >= before ? target : 0.5 * before + 0.5 * target;
     }
     for (let bin = 0; bin < BINS; bin += 1) {
       const g = gain[bin] as number;
@@ -531,29 +713,41 @@ export function createEchoCanceller(): EchoCanceller {
       outBlock[index] = value;
       finalPower += value * value;
     }
-    // Never worse than what the microphone heard: a block the filter and suppressor made louder than the microphone is the microphone.
-    if (finalPower / BLOCK > micPower) outBlock.set(mic.subarray(0, BLOCK));
+    // Untrusted, not found now, or louder than what the microphone heard: the block is the microphone, bit for bit.
+    if (!trusted || absent || finalPower / BLOCK > micPower) outBlock.set(mic.subarray(0, BLOCK));
 
     // Warm: two seconds of reference sound, and the filter takes out 10 dB.
     if (!warm && soundBlocks >= WARM_BLOCKS && erleDb >= WARM_ERLE) warm = true;
-    // What the filter leaves, by its own measure: the echo it takes out, over the ERLE it has shown. The suppressor takes more, unclaimed.
-    return warm ? Math.sqrt(echoPower / erle) : Number.POSITIVE_INFINITY;
+    // Trusted and warm, what the filter leaves by its own measure (the suppressor takes more, unclaimed); else what the mic proves.
+    if (absent) return Math.min(proved, projection);
+    return trusted && warm ? Math.sqrt(echoPower / erle) : proved;
   };
   return {
     process(mic, ref) {
       const length = Math.min(mic.length, ref.length);
-      if (pending === 0 && fifoLength === 0 && silentRun > PARTITIONS && power(ref, length) < SILENT_POWER) {
-        // Nothing is playing and nothing was within the filter's tail: the microphone goes through at once, whatever its length.
-        for (let index = 0; index < length; index += 1) ring[(written + index) & (RING - 1)] = 0;
-        written += length;
+      const idle =
+        quiet > TAIL + Math.ceil(shift / BLOCK) &&
+        power(ref, length) < SILENT_POWER &&
+        (pending === 0 || power(pendingRef, pending) < SILENT_POWER);
+      if (idle) {
+        // Nothing is playing and nothing can still be echoing: what was held goes out first, then the microphone, untouched.
+        const out = new Float32Array(pending + length);
+        out.set(pendingMic.subarray(0, pending), 0);
+        out.set(mic.subarray(0, length), pending);
+        for (let index = 0; index < pending + length; index += 1) ring[(written + index) & (RING - 1)] = 0;
+        written += pending + length;
+        pending = 0;
         decimated = 0;
+        searchFrom = 0;
+        searching = false;
         previousE.fill(0);
         previousY.fill(0);
         lastEcho = 0;
-        return { out: Float32Array.from(mic.subarray(0, length)), echo: 0 };
+        return { out, echo: 0 };
       }
+      const out = new Float32Array(Math.floor((pending + length) / BLOCK) * BLOCK);
+      let made = 0;
       let echo = 0;
-      let produced = false;
       for (let index = 0; index < length; index += 1) {
         const m = mic[index] as number;
         const r = ref[index] as number;
@@ -563,26 +757,18 @@ export function createEchoCanceller(): EchoCanceller {
         if (pending < BLOCK) continue;
         pending = 0;
         echo = Math.max(echo, block(pendingMic, pendingRef));
-        produced = true;
-        for (let at = 0; at < BLOCK; at += 1) fifo[(fifoStart + fifoLength + at) & (FIFO - 1)] = outBlock[at] as number;
-        fifoLength += BLOCK;
+        out.set(outBlock, made);
+        made += BLOCK;
       }
-      if (produced) lastEcho = echo;
-      const out = new Float32Array(length);
-      // Samples not yet processed leave zeros in front (a call that is not a whole number of blocks lags by what it carries).
-      const lagging = Math.max(0, length - fifoLength);
-      const take = length - lagging;
-      for (let index = 0; index < take; index += 1)
-        out[lagging + index] = fifo[(fifoStart + index) & (FIFO - 1)] as number;
-      fifoStart = (fifoStart + take) & (FIFO - 1);
-      fifoLength -= take;
+      if (made > 0) lastEcho = echo;
       return { out, echo: lastEcho };
     },
     stats: () => ({
       erleDb: 10 * Math.log10(erle),
       delayMs: (lag / ECHO_RATE) * 1000,
-      warm,
+      warm: trusted && warm,
     }),
+    drop,
     reset,
   };
 }
