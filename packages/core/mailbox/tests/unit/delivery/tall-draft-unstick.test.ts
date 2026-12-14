@@ -11,8 +11,7 @@ import {
   type OutboundMessage,
   parseSessionId,
   type PeerWaitEnder,
-  SendComposerOccupied,
-  SendDraftRefused,
+  SendComposerUnreadable,
   type SendChannel,
   type SendHeldAt,
   type SendLaunchGate,
@@ -36,11 +35,10 @@ import { at } from '../../support/instant.ts';
  * The stuck state of 2026-12-14, end to end: the REAL tracker and the REAL send service over one ledger.
  *
  * Send A is a long owner message of ours, typed and never submitted. A phone narrowed the pane, so the draft is taller
- * than the pane and its prompt row scrolled off the top. The terminal used to call that box unreadable, so every send
- * was kept `untyped` and retried in silence for two hours. The terminal now reports it OCCUPIED, shown as
- * `…<visible end>` (PR 3381). Its visible end matches A, but that is no proof the hidden head is A's, untouched (a
- * person may have edited it), so nothing automatic presses a key on it: a person's send is refused AT ONCE with that
- * draft, and the person's own Send or Clear decides.
+ * than the pane and its prompt row scrolled off the top. The box is unreadable, so every later send was kept `untyped`
+ * and retried in silence until the stuck alarm. The terminal now also says the box holds a draft taller than the pane
+ * (`draftClipped`, PR 3381) and nothing else: no draft text, and no key from any path. The waiting send is said
+ * stuck AT ONCE, and goes by itself, once, when the box reads empty again.
  */
 
 const ID = parseSessionId('session-1');
@@ -55,11 +53,11 @@ class World implements SendLedger, SendTerminal {
   readonly records = new Map<string, SendRecord>();
   readonly journal: Array<{ event: string; data: Readonly<Record<string, unknown>> }> = [];
   readonly typed: string[] = [];
-  readonly enters: string[] = [];
+  /** Every key a composer act would have pressed (the real terminal's acts press none on an unreadable box). */
+  readonly keys: string[] = [];
   readonly alarms: string[] = [];
-  /** What the composer reads, as the pane draws it: `undefined` is empty. */
-  draft: string | undefined = `…${LONG_A.slice(-300)}`;
-  working = false;
+  /** A draft taller than the pane: occupied, and its text cannot be read. */
+  clipped = true;
   private current: SendTarget = { id: ID, status: 'awaiting_user', mode: 'auto', turn: 4 };
 
   // SendLedger
@@ -105,38 +103,27 @@ class World implements SendLedger, SendTerminal {
 
   // SendTerminal
   async observe(): Promise<SendPaneObservation> {
-    return {
-      alive: true,
-      dead: false,
-      promptReady: !this.working,
-      activeWork: this.working,
-      ...(this.draft === undefined ? {} : { draft: this.draft }),
-    };
+    return { alive: true, dead: false, promptReady: !this.clipped, activeWork: false, draftClipped: this.clipped };
   }
   async deliver(_id: SessionId, text: string): Promise<void> {
-    if (this.draft !== undefined) throw new SendComposerOccupied(this.draft);
+    if (this.clipped) throw new SendComposerUnreadable();
     this.typed.push(text);
   }
   async queue(_id: SessionId, text: string): Promise<SendQueueOutcome> {
-    if (this.draft !== undefined) throw new SendComposerOccupied(this.draft);
+    if (this.clipped) throw new SendComposerUnreadable();
     this.typed.push(text);
     return 'held';
   }
-  /** Once Enter took A, the running turn holds it in its own queue, which is where the tracker finds it. */
-  async heldAt(_id: SessionId, text: string): Promise<SendHeldAt | undefined> {
-    return this.working && text === LONG_A ? 'queue' : undefined;
+  async heldAt(): Promise<SendHeldAt | undefined> {
+    return undefined;
   }
   async clearComposer(): Promise<ComposerClearOutcome> {
-    this.draft = undefined;
-    return 'cleared';
+    this.keys.push('C-u');
+    return 'stuck';
   }
-  /** The terminal's gate: a clipped draft is pressed only for exactly the text it was shown as. */
-  async submitComposer(_id: SessionId, text: string): Promise<ComposerSubmitOutcome> {
-    if (text !== this.draft) return 'absent';
-    this.enters.push(this.draft);
-    this.draft = undefined;
-    this.working = true;
-    return 'submitted';
+  async submitComposer(): Promise<ComposerSubmitOutcome> {
+    this.keys.push('Enter');
+    return 'absent';
   }
   async stopActiveTurn(): Promise<SendPaneObservation> {
     return await this.observe();
@@ -246,41 +233,48 @@ function sends(): readonly SendRecord[] {
   ];
 }
 
-describe('a tall draft in a narrow pane is the person’s to decide, never pressed by the daemon', () => {
-  it('presses nothing for it on any look, though its visible end matches our own typed-not-sent send', async () => {
+describe('a tall draft in a narrow pane: said stuck at once, never keyed', () => {
+  it('says the waiting send stuck on its first due look and presses nothing on any look (before: silent for minutes)', async () => {
     const world = new World();
     for (const record of sends()) world.records.set(record.sendId, record);
     const { tracker } = build(world);
     const { untypedLookMs, stuckAlarmMs } = defaultSendTrackerSettings;
 
-    for (let ms = untypedLookMs; ms <= stuckAlarmMs + untypedLookMs; ms += untypedLookMs) {
+    // Send B's look falls due at its `deadlineAt`, five seconds in: far inside the two-minute alarm.
+    world.nowMs = T0 + 5_000;
+    await tracker.check(ID);
+
+    should(world.alarms).eql(['send-b']);
+    should(world.records.get('send-b')?.stuckAt).not.be.undefined();
+    for (let ms = 5_000 + untypedLookMs; ms <= stuckAlarmMs + untypedLookMs; ms += untypedLookMs) {
       world.nowMs = T0 + ms;
       await tracker.check(ID);
     }
-
-    should(world.enters).be.empty();
-    should(world.journal.map(entry => entry.event)).not.containEql('control.send_resubmitted');
+    should(world.alarms).eql(['send-b']);
+    should(world.keys).be.empty();
     should(world.typed).be.empty();
-    should(world.draft).equal(`…${LONG_A.slice(-300)}`);
+    should(world.journal.map(entry => entry.event)).not.containEql('control.send_resubmitted');
   });
 
-  it('refuses a person’s send at once with the draft, and their explicit Send lets the next send through', async () => {
+  it('keeps a person’s send, says it stuck at once, and types it once when the box reads empty again', async () => {
     const world = new World();
-    const { service } = build(world);
-    const shown = world.draft as string;
+    const { service, tracker } = build(world);
+    const { untypedLookMs } = defaultSendTrackerSettings;
 
-    const refused = await service.send({ id: ID, sendId: 'send-c', message: 'please run the suite' }).catch(e => e);
+    await service.send({ id: ID, sendId: 'send-c', message: 'please run the suite' });
+    should(world.records.get('send-c')?.untyped).equal(true);
+    world.nowMs = T0 + untypedLookMs;
+    await tracker.check(ID);
+    should(world.alarms).eql(['send-c']);
 
-    should(refused).be.instanceof(SendDraftRefused);
-    should((refused as SendDraftRefused).draft).equal(shown);
-    should(world.enters).be.empty();
-    should(world.records.has('send-c')).be.false();
+    world.clipped = false;
+    world.nowMs = T0 + 2 * untypedLookMs;
+    await tracker.check(ID);
+    world.nowMs = T0 + 3 * untypedLookMs;
+    await tracker.check(ID);
 
-    should(await service.resolveDraft(ID, 'submit', shown)).equal('submitted');
-    should(world.enters).eql([shown]);
-    world.working = false;
-    const sent = await service.send({ id: ID, sendId: 'send-d', message: 'please run the suite' });
-    should(sent.disposition).equal('delivered');
     should(world.typed).eql(['please run the suite']);
+    should(world.records.get('send-c')?.stuckAt).be.undefined();
+    should(world.keys).be.empty();
   });
 });

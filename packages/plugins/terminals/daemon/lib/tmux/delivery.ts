@@ -44,18 +44,11 @@ export interface DeliveryFrame {
    */
   readonly composerInk?: ComposerInk | undefined;
   /**
-   * The visible END of a Claude draft taller than the pane (`claudeHeadClip`), set by `captureFrame` only with proof it
-   * is the active Claude composer: the runner registered the pane as a Claude Code launch, tmux says the pane is in no
-   * mode (copy mode), and no prompt, permission or dialog is drawn. The head is off screen, so this is NOT the draft:
-   * it only makes the box read as occupied ({@link composerState}, {@link occupiedComposer}) instead of unreadable, and
-   * lets a PERSON's explicit Send or Clear act on exactly what they were shown. Nothing automatic presses a key on it.
-   * Every other reader ignores it, so a frame without a prompt row reads exactly as before.
+   * A Claude draft taller than the pane: its `❯` row is off the top, so the box is OCCUPIED and its text cannot be read
+   * (set by `captureFrame` only). Every reader still sees an unreadable composer; no key is ever pressed on such a frame.
    */
-  readonly clippedDraft?: string | undefined;
+  readonly draftClipped?: true | undefined;
 }
-
-/** How a clipped draft is shown to a person: the clip marker, then the visible end (never compared as a payload). */
-export const shownClippedDraft = (visibleEnd: string): string => `…${visibleEnd}`;
 
 /** What a frame says about its composer beside the text: the cursor, and the ink when it was read. */
 export function frameCursor(frame: DeliveryFrame): ComposerCursor {
@@ -267,9 +260,6 @@ export type ComposerState =
 
 export function composerState(frame: DeliveryFrame): ComposerState {
   const composer = readComposer(frame.visible, frameCursor(frame));
-  // A tall Claude draft whose head is off screen is occupied, so the person is asked at once; the text is what they see.
-  if (composer === undefined && frame.clippedDraft !== undefined)
-    return { kind: 'input', text: shownClippedDraft(frame.clippedDraft) };
   if (composer === undefined) return { kind: 'unreadable' };
   if (composer.text === '' || composer.placeholder === true) return { kind: 'empty' };
   return composer.placeholder === false ? { kind: 'input', text: composer.text } : { kind: 'unreadable' };
@@ -286,7 +276,6 @@ export function composerState(frame: DeliveryFrame): ComposerState {
  */
 export function occupiedComposer(frame: DeliveryFrame): string | undefined {
   const composer = readComposer(frame.visible, frameCursor(frame));
-  if (composer === undefined && frame.clippedDraft !== undefined) return shownClippedDraft(frame.clippedDraft);
   return composer?.placeholder === false && composer.text !== '' ? composer.text : undefined;
 }
 

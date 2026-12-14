@@ -22,7 +22,6 @@ import {
   paneShowsStartupWait,
   readComposer,
   showsPayload,
-  shownClippedDraft,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
 import { captureFrame, type DeliverySleep } from './composer-fill.ts';
@@ -33,8 +32,6 @@ import { captureFrame, type DeliverySleep } from './composer-fill.ts';
  * GUARDED binding, so every key goes through `kernel.act` on that exact pane and is re-checked in the write; this file
  * never opens a pane of its own.
  */
-
-const squeeze = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
 
 /** Whether a frame's composer holds this payload and nothing else, at a pane where Enter submits it. */
 function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boolean {
@@ -47,10 +44,6 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
   )
     return false;
   const composer = readComposer(frame.visible, frameCursor(frame));
-  // A Claude draft taller than the pane: its head is off screen, so nothing proves it ours, untouched. Only a PERSON's
-  // Send on exactly what they were shown (`…<visible end>`) passes; strict (&B153) never does.
-  if (composer === undefined && frame.clippedDraft !== undefined)
-    return !strict && squeeze(text) === squeeze(shownClippedDraft(frame.clippedDraft));
   if (frame.screen !== undefined && (!frame.screen.atPrompt || frame.screen.working || composer?.placeholder !== false))
     return false;
   if (composer === undefined || composer.placeholder === true) return false;
@@ -60,6 +53,8 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
   if (strict) return sameTypedText(input, text);
   return showsPayload(input, text) || (composerTransport(text) === 'paste' && lonePasteOf(input, text));
 }
+
+const squeeze = (value: string): string => value.normalize('NFC').replace(/\s+/gu, '');
 
 /** True while what the composer holds is the start of the payload: what erasing from its end leaves. */
 function erasing(shown: string, text: string): boolean {
@@ -94,6 +89,7 @@ function observationOf(frame: DeliveryFrame): RunnerPaneObservation {
     startupParked: paneShowsStartupWait(frame.visible),
     ...(blocking === undefined ? {} : { blockingPrompt: blocking }),
     ...(draft === undefined ? {} : { draft }),
+    ...(frame.draftClipped === true ? { draftClipped: true } : {}),
   };
 }
 
@@ -139,16 +135,6 @@ export class ComposerActs {
       // A parked composer holds a message Codex already accepted: C-u would erase text that is about to be sent.
       if (paneShowsStartupWait(frame.visible)) return 'stuck';
       const composer = readComposer(frame.visible, frameCursor(frame));
-      // A PERSON's Clear on exactly the clipped Claude draft they were shown: ONE C-u, which erases the visible last
-      // row, then whatever the box shows is read afresh. Nothing hidden is ever erased blind, and no caller but that
-      // Clear names the shown text.
-      if (composer === undefined && frame.clippedDraft !== undefined) {
-        if (round > 0) return 'stuck';
-        if (squeeze(text) !== squeeze(shownClippedDraft(frame.clippedDraft))) return 'foreign';
-        await this.tmux.sendKey(this.session, 'C-u');
-        await this.sleep(this.keys.pollMs);
-        continue;
-      }
       if (
         frame.screen !== undefined &&
         (!frame.screen.atPrompt || frame.screen.working || composer?.placeholder === undefined)

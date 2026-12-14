@@ -542,6 +542,11 @@ export interface RunnerPaneObservation {
   readonly blockingPrompt?: string;
   /** Input typed in the composer and not submitted: anything typed now would be submitted joined to it. */
   readonly draft?: string;
+  /**
+   * The composer holds a draft taller than the pane, its start off screen: occupied, and its text cannot be read (so no
+   * `draft`). Nothing may be typed or pressed on it; a send waits, and is said stuck at once instead of after minutes.
+   */
+  readonly draftClipped?: boolean;
   /** A PERSON pressed a key in this pane within the last few seconds (the Console's keys, or `tmux attach`'s). */
   readonly typing?: boolean;
 }

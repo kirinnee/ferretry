@@ -173,7 +173,7 @@ async function readComposerInk(
 export async function captureFrame(tmux: TmuxController, session: string): Promise<DeliveryFrame> {
   const state = await tmux.state(session);
   const ink = state.alive && !state.dead ? await readComposerInk(tmux, session, state.visible) : undefined;
-  const clipped = await clippedClaudeDraft(tmux, session, state);
+  const clipped = await draftClipped(tmux, session, state);
   return {
     alive: state.alive,
     dead: state.dead,
@@ -185,28 +185,23 @@ export async function captureFrame(tmux: TmuxController, session: string): Promi
     ...(state.cursorX === undefined ? {} : { cursorX: state.cursorX }),
     ...(state.cursorY === undefined ? {} : { cursorY: state.cursorY }),
     ...(ink === undefined ? {} : { composerInk: ink }),
-    ...(clipped === undefined ? {} : { clippedDraft: clipped }),
+    ...(clipped ? { draftClipped: true } : {}),
   };
 }
 
 /**
- * The visible end of a Claude draft taller than the pane, only with proof the frame IS the active Claude composer: the
- * runner registered the pane as a Claude Code launch with no screen reader of its own (never screen content), the pane is
- * alive, no prompt, permission or dialog is drawn, the shape holds (`claudeHeadClip`: full-width rule, indented footer,
- * cursor on the draft rows) and tmux says, asked only now, that the pane is in no mode (copy mode). A pager or editor
- * in the foreground never gets here: a guarded binding refuses every read once the pane's program changed.
+ * Whether the frame shows a Claude draft taller than the pane (its `❯` row scrolled off the top), with evidence it is the
+ * Claude composer: the runner registered the pane as a Claude Code launch with no screen reader of its own (never screen
+ * content), the pane is alive, no prompt, permission or dialog is drawn, the shape holds (`claudeHeadClip`) and tmux
+ * says the pane is in no mode (copy mode). NOTHING keys on it: such a box is occupied and unreadable, every gate treats
+ * it as unconfirmed, and it only lets a waiting send be said stuck at once. A false read changes that notice, nothing else.
  */
-async function clippedClaudeDraft(
-  tmux: TmuxController,
-  session: string,
-  state: PaneState,
-): Promise<string | undefined> {
-  if (tmux.launchFamily !== 'claude-code' || state.screen !== undefined || !state.alive || state.dead) return undefined;
+async function draftClipped(tmux: TmuxController, session: string, state: PaneState): Promise<boolean> {
+  if (tmux.launchFamily !== 'claude-code' || state.screen !== undefined || !state.alive || state.dead) return false;
   const visible = state.visible;
-  if (paneBlockingPrompt(visible) ?? paneBlockingPermission(visible) ?? paneBlockingDialog(visible)) return undefined;
-  const shown = claudeHeadClip(visible, state.cursorY, state.width);
-  if (shown === undefined) return undefined;
-  return (await tmux.inMode(session)) === false ? shown : undefined;
+  if (paneBlockingPrompt(visible) ?? paneBlockingPermission(visible) ?? paneBlockingDialog(visible)) return false;
+  if (claudeHeadClip(visible, state.cursorY, state.width) === undefined) return false;
+  return (await tmux.inMode(session)) === false;
 }
 
 /** The composer as the first readable frame shows it — with that frame — or `unreadable`. */
@@ -286,7 +281,8 @@ async function watchLanding(
       return { kind: 'landed', evidence: read, chip: chipOf(last, text, read) };
     // A composer the reading cannot place falls back to the payload newly on screen. A composer the
     // cursor PROVES holds other text as well is never "landed": Enter would submit it too.
-    if (last.screen !== undefined || read !== 'unreadable') continue;
+    // A clipped draft (`draftClipped`) hides the composer's head: nothing on screen proves what it holds.
+    if (last.screen !== undefined || read !== 'unreadable' || last.draftClipped === true) continue;
     const proved = landingEvidence(baseline, composerEvidence(last.visible, text));
     if (proved === 'chars' || (proved === 'placeholder' && paste))
       return { kind: 'landed', evidence: proved, chip: chipOf(last, text, proved) };
@@ -295,7 +291,12 @@ async function watchLanding(
   // there (a repaint can hide the counter bump, and re-pasting identical text may not move it). A
   // literal payload never draws one, so for it a placeholder somewhere in the frame proves nothing.
   // Submitting that is correct; retyping would duplicate it.
-  if (last.screen === undefined && paste && composerEvidence(last.visible, text).placeholders > 0)
+  if (
+    last.screen === undefined &&
+    last.draftClipped !== true &&
+    paste &&
+    composerEvidence(last.visible, text).placeholders > 0
+  )
     return { kind: 'landed', evidence: 'placeholder' };
   const responded = respondedAt !== undefined;
   const empty = composerState(last).kind === 'empty';

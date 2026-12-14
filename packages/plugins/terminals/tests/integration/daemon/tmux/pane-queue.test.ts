@@ -11,6 +11,7 @@ import {
 import { TmuxPaneQueue } from '../../../../daemon/adapters/tmux/pane-queue.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/tmux/contracts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
+import { FakeTmuxServer } from '../support/fake-tmux-server.ts';
 
 const SESSION = 'fy-session-1';
 
@@ -143,6 +144,35 @@ describe('tmux pane queue', () => {
     should((failure as Error).name).equal('ComposerUnconfirmedError');
     should(pane.keysSent()).deepEqual([]);
     should(pane.composer).equal('read the queued brief and my draft');
+  });
+
+  it('should press nothing when the pane clips the composer after the fill landed (before: Enter)', async () => {
+    const PERSON = Array.from({ length: 10 }, (_, index) => `A made-up line ${index} a person typed above it.`).join(
+      ' ',
+    );
+    const server = new (class extends FakeTmuxServer {
+      private capturesShowingPayload = 0;
+      override async execute(argv: readonly string[], stdin?: string) {
+        if (
+          argv[0] === 'capture-pane' &&
+          this.composer === 'read the queued brief' &&
+          ++this.capturesShowingPayload === 3
+        ) {
+          this.composer = `${PERSON} read the queued brief`;
+          this.headClipped = true;
+        }
+        return await super.execute(argv, stdin);
+      }
+    })();
+    const subject = new TmuxPaneQueue(new TmuxController(server, undefined, undefined, 'claude-code'), async ms =>
+      server.advance(ms),
+    );
+
+    const failure = await subject.queue(SESSION, 'read the queued brief').catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(ComposerUnconfirmedError);
+    should((failure as Error).message).match(/start went off screen before Enter/u);
+    should(server.calls.filter(call => call[0] === 'send-keys' && !call.includes('-l'))).be.empty();
   });
 
   it('should report a message that left the composer of a working pane as left, never as held', async () => {

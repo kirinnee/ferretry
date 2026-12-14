@@ -79,6 +79,8 @@ export interface SendPaneObservation {
    * joined to it, so a send refuses rather than type.
    */
   readonly draft?: string | undefined;
+  /** A draft taller than the pane, its start off screen: occupied and unreadable, so a send waiting on it is said stuck at once. */
+  readonly draftClipped?: boolean | undefined;
   /** A person pressed a key in this pane a moment ago: the daemon's own writes wait until they stop (the owner's idea A563). */
   readonly typing?: boolean | undefined;
 }

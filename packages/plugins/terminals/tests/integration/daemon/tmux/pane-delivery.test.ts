@@ -990,6 +990,56 @@ describe('tmux pane delivery — text that joins a literal turn before Enter', (
   });
 });
 
+describe('tmux pane delivery — a composer whose start goes off screen (a Claude draft taller than the pane)', () => {
+  const PERSON = Array.from({ length: 10 }, (_, index) => `A made-up line ${index} a person typed above it.`).join(' ');
+
+  /** Once the fill has seen its literal land, a person types above it and the draft grows taller than the pane. */
+  class ClipsAfterLanding extends FakeTmuxServer {
+    private capturesShowingPayload = 0;
+    constructor(private readonly payload: string) {
+      super();
+    }
+    override async execute(argv: readonly string[], stdin?: string) {
+      if (argv[0] === 'capture-pane' && this.composer === this.payload && ++this.capturesShowingPayload === 3) {
+        this.composer = `${PERSON} ${this.payload}`;
+        this.headClipped = true;
+      }
+      return await super.execute(argv, stdin);
+    }
+  }
+
+  const claudeDelivery = (server: FakeTmuxServer) =>
+    new TmuxPaneDelivery(new TmuxController(server, undefined, undefined, 'claude-code'), async milliseconds =>
+      server.advance(milliseconds),
+    );
+
+  it('should press no Enter when the pane clips the composer after the fill landed (before: Enter)', async () => {
+    const server = new ClipsAfterLanding('continue');
+
+    const refused: unknown = await claudeDelivery(server)
+      .deliver(SESSION, 'continue')
+      .catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(ComposerUnconfirmedError);
+    should((refused as ComposerUnconfirmedError).message).match(/start went off screen before Enter/u);
+    should(enters(server)).equal(0);
+    should(server.submitted).be.empty();
+  });
+
+  it('should never call a landing proved by a clipped frame, so no Enter goes (before: the text on screen proved it)', async () => {
+    const server = new FakeTmuxServer();
+    server.headClipped = true;
+
+    const refused: unknown = await claudeDelivery(server)
+      .deliver(SESSION, PERSON)
+      .catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(ComposerUnconfirmedError);
+    should(enters(server)).equal(0);
+    should(server.submitted).be.empty();
+  });
+});
+
 describe('tmux pane delivery — the development-channels confirm at launch (answerDevChannels)', () => {
   const devChannels = async (): Promise<string> =>
     (

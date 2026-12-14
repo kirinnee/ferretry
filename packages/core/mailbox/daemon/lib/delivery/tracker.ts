@@ -820,7 +820,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    */
   private async raiseStuck(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
     const waited = now - Date.parse(record.acceptedAt);
-    if (record.stuckAt !== undefined || waited < this.settings.stuckAlarmMs) return record;
+    if (record.stuckAt !== undefined) return record;
+    // A draft taller than the pane (its start off screen) will not clear by waiting: it is said at once, not in minutes.
+    if (waited < this.settings.stuckAlarmMs && !(await this.clippedDraft(id))) return record;
     const marked =
       (await this.ports.ledger.settle(id, record.sendId, { stuckAt: new Date(now).toISOString() })) ?? record;
     await this.ports.repository.journal(id, 'control.send_stuck', {
@@ -831,6 +833,11 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // A failing alarm never fails the look: the mark and the journal already say it.
     await this.ports.alarm.stuck(id, marked, waited).catch(() => undefined);
     return marked;
+  }
+
+  /** Whether the pane shows a draft taller than itself; a pane that cannot be looked at says no. */
+  private async clippedDraft(id: SessionId): Promise<boolean> {
+    return (await this.ports.terminal.observe(id).catch(() => undefined))?.draftClipped === true;
   }
 
   /** A stuck send that a try finally typed: the mark comes off, and the journal says how long it waited. */

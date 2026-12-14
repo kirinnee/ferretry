@@ -106,6 +106,12 @@ export class TmuxPaneQueue {
         `the message was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
         1,
       );
+    // A draft now taller than the pane hides the composer's head: nothing proves what Enter would queue.
+    if (before.draftClipped === true)
+      throw new ComposerUnconfirmedError(
+        `the message was typed into tmux session ${session}, and the composer's start went off screen before Enter; Enter was not pressed`,
+        1,
+      );
     // &B153: except the countless chip (`[Pasted text #30]`) Claude draws a one-line paste as, carrying the counter the
     // fill read off the very frame that proved its own paste landed in an empty composer — the chip has no count.
     // A person who replaced it draws a new counter.

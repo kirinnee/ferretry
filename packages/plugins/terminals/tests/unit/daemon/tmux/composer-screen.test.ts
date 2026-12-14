@@ -780,10 +780,9 @@ describe('B187: a daemon message drawn with a quoted or tree line is still read 
 });
 
 /**
- * A tall Claude draft in a short pane (a phone viewer narrows the pane): the prompt row has scrolled off the top. It
- * used to read "no composer", which refused every later send for two hours. Now, WITH proof the frame is the active
- * Claude composer (`DeliveryFrame.clippedDraft`, set only by `captureFrame`), the box reads OCCUPIED, shown to the
- * person as `…<visible end>`; nothing else changes, and nothing here ever treats it as the daemon's own text.
+ * A tall Claude draft in a short pane (a phone viewer narrows the pane): the prompt row has scrolled off the top. The
+ * shape check only marks the frame (`DeliveryFrame.draftClipped`, set by `captureFrame`); every reader still sees an
+ * unreadable box, so nothing keys on it.
  */
 describe('a Claude draft taller than a short pane: its prompt row is off the top', () => {
   const NOTE = Array.from(
@@ -819,16 +818,6 @@ describe('a Claude draft taller than a short pane: its prompt row is off the top
     return { visible: lines.join('\n'), cursor, rows: lines.slice(0, -2) };
   }
 
-  const frameOf = (visible: string, cursorY: number, clippedDraft?: string): DeliveryFrame => ({
-    alive: true,
-    dead: false,
-    promptReady: false,
-    visible,
-    cursorX: 20,
-    cursorY,
-    ...(clippedDraft === undefined ? {} : { clippedDraft }),
-  });
-
   it('should read the visible rows as the end of a draft (the shape only), and readComposer still as no composer', () => {
     const { visible, cursor, rows } = claudeFrame(NOTE);
     should(NOTE.length).be.above(600);
@@ -842,14 +831,20 @@ describe('a Claude draft taller than a short pane: its prompt row is off the top
     should(readComposer(visible, cursor)).be.undefined();
   });
 
-  it('should read the box as occupied, shown as `…<end>`, only when the frame carries the proof (before: unreadable)', () => {
+  it('should keep a marked frame unreadable with no draft text: nothing may act on what it cannot see', () => {
     const { visible, cursor } = claudeFrame(NOTE);
-    const shown = claudeHeadClip(visible, cursor.y, WIDTH) as string;
+    const frame: DeliveryFrame = {
+      alive: true,
+      dead: false,
+      promptReady: false,
+      visible,
+      cursorX: 20,
+      cursorY: cursor.y,
+      draftClipped: true,
+    };
 
-    should(composerState(frameOf(visible, cursor.y))).deepEqual({ kind: 'unreadable' });
-    should(occupiedComposer(frameOf(visible, cursor.y))).be.undefined();
-    should(composerState(frameOf(visible, cursor.y, shown))).deepEqual({ kind: 'input', text: `…${shown}` });
-    should(occupiedComposer(frameOf(visible, cursor.y, shown))).equal(`…${shown}`);
+    should(composerState(frame)).deepEqual({ kind: 'unreadable' });
+    should(occupiedComposer(frame)).be.undefined();
   });
 
   it('should read a clipped draft whose top visible row is a blank paragraph break (review item 3)', () => {
@@ -892,31 +887,5 @@ describe('a Claude draft taller than a short pane: its prompt row is off the top
     should(claudeHeadClip(visible.replaceAll('─'.repeat(WIDTH), ''), cursor.y, WIDTH)).be.undefined();
     const short = claudeFrame('A short made-up note about lanterns.');
     should(claudeHeadClip(short.visible, short.cursor.y, WIDTH)).be.undefined();
-  });
-});
-
-describe('a real draft that begins with `…`, in a normal pane', () => {
-  const FULL = 'Open the made-up garden gate, walk past the quiet fountain, and then count the lanterns by the wall.';
-
-  it('should read exactly as before: the `…` is the person’s text, never a clip marker', () => {
-    const draft = '…and then count the lanterns by the wall.';
-    const visible = ['─'.repeat(60), `❯ ${draft}`, '─'.repeat(60), '  ? for shortcuts'].join('\n');
-    const cursor = { x: 2 + draft.length, y: 1 };
-    const frame: DeliveryFrame = {
-      alive: true,
-      dead: false,
-      promptReady: false,
-      visible,
-      cursorX: cursor.x,
-      cursorY: 1,
-    };
-
-    should(readComposer(visible, cursor)?.text).equal(draft);
-    should(composerState(frame)).deepEqual({ kind: 'input', text: draft });
-    should(claudeHeadClip(visible, 1, 60)).be.undefined();
-  });
-
-  it('should not match a payload it merely ends: a leading `…` is never read as a head clip', () => {
-    should(showsPayload('…walk past the quiet\nfountain, and then count the lanterns by the wall.', FULL)).be.false();
   });
 });

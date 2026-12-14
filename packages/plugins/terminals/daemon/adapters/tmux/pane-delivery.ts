@@ -326,6 +326,12 @@ export class TmuxPaneDelivery {
           `the turn was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
           1,
         );
+      // A draft now taller than the pane hides the composer's head: nothing proves what Enter would submit.
+      if (before.draftClipped === true)
+        throw new ComposerUnconfirmedError(
+          `the turn was typed into tmux session ${session}, and the composer's start went off screen before Enter; Enter was not pressed`,
+          1,
+        );
       // A person who typed after the fill shares the composer with the payload now: Enter would submit their
       // words with it. Nothing is pressed; the send is typed and unconfirmed, and never typed again.
       if (composerHoldsOtherText(before.visible, frameCursor(before), text)) {
