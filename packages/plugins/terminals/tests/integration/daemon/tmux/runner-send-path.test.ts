@@ -276,8 +276,11 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
       pressed: false,
       questionOpen: true,
     });
-    world.server.working = true;
+    // A frame that also reads as working: the status line drawn ABOVE the form, since an open form is the last thing
+    // Claude draws (every recorded form ends with its footer; the fake's `working` would draw it below).
+    world.server.transcript = 'the last frame\n✻ Lollygagging… (34s · ⚒ 2.1k tokens · esc to interrupt)';
     expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false })).toMatchObject({
+      working: true,
       pressed: false,
       questionOpen: true,
     });

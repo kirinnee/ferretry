@@ -8,7 +8,9 @@ import { TmuxPaneQueue } from '../../../../daemon/adapters/tmux/pane-queue.ts';
 import { ComposerUnreadableError } from '../../../../daemon/adapters/tmux/composer-fill.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/tmux/contracts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
-import { QUESTION_FORM_SAYS } from '../../../../daemon/lib/tmux/pane.ts';
+import { type DeliveryFrame, nextReadinessStep } from '../../../../daemon/lib/tmux/delivery.ts';
+import { paneShowsQuestionForm, QUESTION_FORM_SAYS } from '../../../../daemon/lib/tmux/pane.ts';
+import { startupDialogAction } from '../../../../daemon/lib/tmux/startup.ts';
 
 /**
  * An open AskUserQuestion form on a REAL pane (Claude Code 2.1.327, 120x40): a message sent mid-turn waited in Claude's
@@ -340,5 +342,239 @@ describe('an open structured-question form holding a queued message', () => {
     // Assert
     should(heldAfter).equal('composer');
     should(pane.enters()).equal(1);
+  });
+});
+
+/** Claude 2.1.327's footer with vim mode on and the editor hint, as a 20-column pane (the narrowest the terminal allows) wraps it onto five rows. */
+const VIM_FOOTER = '-- INSERT -- Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Vim';
+
+/** Claude's footer quoted in a message, as Codex wraps it onto two rows. */
+const QUOTED_FOOTER = ['Enter to select · Tab/Arrow keys to', 'navigate · Esc to cancel'];
+
+/**
+ * A recorded Codex frame with `rows` drawn in place of row `at` (`drop` rows replaced), the frame keeping its height:
+ * the extra rows come out of the empty rows under the status row, then out of the blank rows above `at`. The cursor keeps
+ * its column and follows the composer's `›` row (the last one).
+ */
+function codexFrame(name: string, at: number, drop: number, rows: readonly string[]): Shown {
+  const shown = recorded(name);
+  const lines = shown.visible.split('\n');
+  const spliced = [...lines.slice(0, at), ...rows, ...lines.slice(at + drop)];
+  let extra = spliced.length - lines.length;
+  const lastDrawn = spliced.findLastIndex(line => line !== '');
+  for (let index = spliced.length - 1; extra > 0 && index > lastDrawn; index -= 1, extra -= 1) spliced.splice(index, 1);
+  for (let index = at - 1; extra > 0 && index > 2; index -= 1)
+    if (spliced[index] === '') {
+      spliced.splice(index, 1);
+      extra -= 1;
+    }
+  const [x] = shown.cursor.split('|');
+  return { visible: spliced.join('\n'), cursor: `${x}|${spliced.findLastIndex(line => line.startsWith('›'))}` };
+}
+
+/** The 0.163 composer row (36) holding a draft whose later rows quote Claude's footer; the cursor at its end. */
+function codexDraftQuotingFooter(): Shown {
+  const rows = ['› Note the footer:', ...QUOTED_FOOTER.map(row => `  ${row}`)];
+  const shown = codexFrame('codex-0.163.0-idle-typed', 36, 1, rows);
+  const lines = shown.visible.split('\n');
+  const last = lines.findIndex(line => line === `  ${QUOTED_FOOTER[1]}`);
+  return { ...shown, cursor: `${(lines[last] as string).length}|${last}` };
+}
+
+/** The 0.166 idle composer under an agent reply that quotes Claude's footer (the rows above `› Ask Codex …`). */
+function codexIdleUnderQuotedFooter(): Shown {
+  return codexFrame('codex-0.166.0-started-idle', 6, 1, [
+    '• The Claude form footer reads:',
+    ...QUOTED_FOOTER.map(row => `  ${row}`),
+    '',
+  ]);
+}
+
+/**
+ * The 0.166 idle composer under a transcript about the theme picker: its heading indented in the agent's reply, the
+ * person's earlier `› 1. pick dark mode for me`, and the agent's answer.
+ */
+function codexIdleUnderQuotedTheme(): Shown {
+  return codexFrame('codex-0.166.0-started-idle', 6, 1, [
+    '• The first-run screen read:',
+    '',
+    '  Select theme',
+    '',
+    '› 1. pick dark mode for me',
+    '',
+    '• Dark mode it is.',
+    '',
+  ]);
+}
+
+/**
+ * A pane that moves through frames as a harness would: `typed` once anything is written into the composer, `sent` once
+ * Enter is pressed. Every write is recorded.
+ */
+class ScriptedPane implements TmuxCommandPort {
+  readonly calls: Array<readonly string[]> = [];
+  shown: Shown;
+  constructor(
+    idle: Shown,
+    private readonly typed: Shown,
+    private readonly sent: Shown,
+  ) {
+    this.shown = idle;
+  }
+  advance(): void {}
+  enters(): number {
+    return this.calls.filter(call => call[0] === 'send-keys' && call.at(-1) === 'Enter').length;
+  }
+  async execute(argv: readonly string[]): Promise<TmuxCommandResult> {
+    this.calls.push(argv);
+    const command = argv[0];
+    if (command === 'send-keys' && argv.at(-1) === 'Enter') this.shown = this.sent;
+    else if (command === 'paste-buffer' || (command === 'send-keys' && argv.includes('-l'))) this.shown = this.typed;
+    const [x, y] = this.shown.cursor.split('|');
+    if (command === 'display-message') return { code: 0, stdout: `0||${x}|${y}|40|120\n`, stderr: '' };
+    if (command === 'capture-pane') return { code: 0, stdout: this.shown.visible, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  }
+}
+
+describe('3449 r3: a form is read by its structure and its harness, never by its words', () => {
+  it('should read the form, and press nothing, with its footer wrapped at every width from 20 to 60 columns, vim footer included', async () => {
+    for (const footer of [FOOTER, VIM_FOOTER]) {
+      for (const width of [20, 30, 40, 50, 60]) {
+        for (const mode of ['words', 'hard'] as const) {
+          // Arrange — at 20 columns the vim footer takes five rows, its fifth the last letter of "Vim".
+          const rows = wrapped(footer, width, mode);
+          const pane = new FramePane(footerDrawnAs(recorded(FORM), ...rows));
+          const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+
+          // Act
+          const seen = await acts.observe();
+          const held = await acts.heldAt(QUEUED);
+          const submitted = await acts.submitComposer(QUEUED);
+
+          // Assert
+          const label = `${width} columns, ${mode}: ${rows.join(' / ')}`;
+          should(seen.blockingPrompt).equal(QUESTION_FORM_SAYS, label);
+          should(held).equal('queue', label);
+          should(submitted).equal('absent', label);
+          should(pane.writes()).be.empty();
+        }
+      }
+    }
+  });
+
+  it("should deliver, Enter included, a Codex draft quoting Claude's wrapped footer, and hold it as the composer's", async () => {
+    // Arrange
+    const draft = ['Note the footer:', ...QUOTED_FOOTER].join('\n');
+    const typed = codexDraftQuotingFooter();
+    const sent = codexFrame('codex-0.163.0-idle-empty', 5, 1, [
+      '› review',
+      '',
+      '› Note the footer:',
+      ...QUOTED_FOOTER.map(row => `  ${row}`),
+    ]);
+    const pane = new ScriptedPane(recorded('codex-0.163.0-idle-empty'), typed, sent);
+    const delivery = new TmuxPaneDelivery(new TmuxController(pane), sleeper(pane as unknown as FramePane), {
+      readinessAttempts: 3,
+    });
+    const holding = new FramePane(typed);
+    const acts = new ComposerActs(new TmuxController(holding), SESSION, sleeper(holding), {
+      clearMargin: 2,
+      submitPolls: 1,
+      pollMs: 1,
+    });
+
+    // Act
+    await delivery.deliver(SESSION, draft);
+    const seen = await acts.observe();
+    const held = await acts.heldAt(draft);
+    await acts.submitComposer(draft);
+
+    // Assert
+    should(pane.enters()).equal(1);
+    should(seen.blockingPrompt).be.undefined();
+    should(held).equal('composer');
+    should(holding.enters()).equal(1);
+  });
+
+  it("should read a Codex idle composer under a reply quoting Claude's footer as ready, with no form, and deliver to it", async () => {
+    // Arrange
+    const idle = codexIdleUnderQuotedFooter();
+    const typed = codexFrame('codex-0.166.0-started-idle', 6, 3, [
+      '• The Claude form footer reads:',
+      ...QUOTED_FOOTER.map(row => `  ${row}`),
+      '',
+      '› hello',
+    ]);
+    const lines = typed.visible.split('\n');
+    const row = lines.indexOf('› hello');
+    const pane = new ScriptedPane(idle, { ...typed, cursor: `7|${row}` }, idle);
+    const acts = new ComposerActs(new TmuxController(new FramePane(idle)), SESSION, sleeper(new FramePane(idle)));
+    const delivery = new TmuxPaneDelivery(new TmuxController(pane), sleeper(pane as unknown as FramePane), {
+      readinessAttempts: 3,
+    });
+
+    // Act
+    const seen = await acts.observe();
+    await delivery.deliver(SESSION, 'hello');
+
+    // Assert
+    should(seen.promptReady).be.true();
+    should(seen.blockingPrompt).be.undefined();
+    should(pane.enters()).equal(1);
+  });
+
+  it('should hold no Codex send on a quoted theme heading over its idle composer, and press no startup key there', async () => {
+    // Arrange
+    const shown = codexIdleUnderQuotedTheme();
+    const pane = new FramePane(shown);
+    const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+    const frame = { alive: true, dead: false, visible: shown.visible, promptReady: true } as unknown as DeliveryFrame;
+
+    // Act
+    const seen = await acts.observe();
+    const steps = [nextReadinessStep(frame, new Map(), { harness: 'codex' }), nextReadinessStep(frame, new Map())];
+    const actions = [startupDialogAction(shown.visible, { harness: 'codex' }), startupDialogAction(shown.visible)];
+
+    // Assert
+    should(seen.promptReady).be.true();
+    should(seen.blockingPrompt).be.undefined();
+    should(steps).deepEqual([{ kind: 'ready' }, { kind: 'ready' }]);
+    should(actions).deepEqual([undefined, undefined]);
+    should(pane.writes()).be.empty();
+  });
+
+  it("should still press Enter on Claude's real theme menu, and read no form or picker that a Codex pane cannot draw", () => {
+    // Arrange
+    const picker = [
+      " Let's get started.",
+      '',
+      ' Choose the text style that looks best with your terminal',
+      ' To change this later, run /theme',
+      '',
+      ' ❯ 1. Dark mode ✔',
+      '   2. Light mode',
+    ].join('\n');
+    const form = recorded(FORM).visible;
+
+    // Act
+    const actual = [
+      startupDialogAction(picker),
+      startupDialogAction(picker, { harness: 'claude-code' }),
+      startupDialogAction(picker, { harness: 'codex' }),
+      paneShowsQuestionForm(form),
+      paneShowsQuestionForm(form, 'claude-code'),
+      paneShowsQuestionForm(form, 'codex'),
+    ];
+
+    // Assert
+    should(actual).deepEqual([
+      { kind: 'onboarding', keys: ['Enter'] },
+      { kind: 'onboarding', keys: ['Enter'] },
+      undefined,
+      QUESTION_FORM_SAYS,
+      QUESTION_FORM_SAYS,
+      undefined,
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { COMPACTING_LINE } from '@ferretry/std/compaction-line';
 import type { PaneActivity, PaneMetadata, PaneState } from './contracts.ts';
 import { parseHarnessDialog } from './harness-dialog.ts';
@@ -310,31 +311,46 @@ export function paneBlockingPrompt(pane: string): string | undefined {
  * Claude's question page footer (`Enter to select · Tab/Arrow keys to navigate · Esc to cancel`), and the other ways
  * Claude 2.1.327 draws it (4.x PR 3446): led by vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>`
  * with no `Esc to cancel` left. Matched with every space taken out, against the footer READ ACROSS ITS PHYSICAL ROWS
- * ({@link claudeFooterFrom}), so a narrow pane that wraps it anywhere — between words, or mid-word as a terminal does —
- * still reads as one footer. Each must start a row, so prose quoting one mid-sentence never does.
+ * ({@link claudeFooterEndsFrame}), so a narrow pane that wraps it anywhere — between words, or mid-word as a terminal
+ * does — still reads as one footer. Each is matched whole, to its last character: nothing else may follow the hint.
  */
 const CLAUDE_FORM_FOOTERS = [
   /^entertoselect·.+·esctocancel$/u,
-  /^(?:--insert--)?entertoselect·(?:(?:↑\/↓|tab\/arrowkeys)tonavigate.*)?$/u,
+  /^(?:--insert--)?entertoselect·(?:(?:↑\/↓|tab\/arrowkeys)tonavigate(?:·ctrl\+gtoeditin[^·]+)?)?$/u,
 ];
 
 /**
- * Whether a Claude form footer starts at row `start`: that row alone, or joined to the rows drawn directly under it (no
- * blank row between) — a footer a narrow pane wrapped onto two or more rows (2.1.327 at 40 columns splits the navigation
- * hint) is one footer. Conversation's form reader reads the footer the same way, as the text below the form's rows.
+ * The most footer text, spaces out, read upward before giving up. The longest footer Claude draws (`-- INSERT --`, the
+ * navigation hint and `ctrl+g to edit in <Editor>`) is about 90 characters, which at the narrowest pane the terminal
+ * allows (`TERMINAL_MIN_COLUMNS`, 20) is five rows; this bound covers every width with room for a long editor name.
  */
-function claudeFooterFrom(lines: readonly string[], start: number): boolean {
+const CLAUDE_FOOTER_MAX_CHARS = 160;
+
+/**
+ * Whether the frame ENDS with a Claude form footer: read from the last drawn row upward, joining as many physical rows as
+ * the footer needs (no blank row between), until the joined text starts with the footer. Ending the frame is the
+ * structure: an open form is the last thing Claude draws (every recorded form has no drawn row after its footer), while
+ * the same words quoted in a transcript or typed into a composer always have the composer — and Codex its status row —
+ * drawn below them.
+ */
+function claudeFooterEndsFrame(lines: readonly string[]): boolean {
+  let row = lines.length - 1;
+  while (row >= 0 && lines[row] === '') row -= 1;
   let joined = '';
-  for (let index = start; index < lines.length && lines[index] !== ''; index++) {
-    joined += (lines[index] as string).replace(/\s+/gu, '');
+  for (; row >= 0 && lines[row] !== ''; row -= 1) {
+    // A rule is a composer's (or the form's own top edge), never a row of the footer.
+    if (RULE_ROW.test(lines[row] as string)) return false;
+    joined = (lines[row] as string).replace(/\s+/gu, '') + joined;
+    if (joined.length > CLAUDE_FOOTER_MAX_CHARS) return false;
     if (CLAUDE_FORM_FOOTERS.some(footer => footer.test(joined))) return true;
   }
   return false;
 }
 
-/** Claude's review page: this row, then its choices, `❯ 1. Submit answers` first. */
+/** Claude's review page: this row, then its choices to the bottom of the frame, `❯ 1. Submit answers` first. */
 const CLAUDE_REVIEW_LINE = /^ready to submit your answers\?$/u;
 const FIRST_CHOICE = /^(?:❯\s*)?1\.\s/u;
+const REVIEW_CHOICE = /^(?:❯\s*)?[1-9]\.\s/u;
 
 /**
  * Codex's form footer (`tab to add notes | enter to submit answer | esc to interrupt`): the bottom row, or followed only
@@ -362,26 +378,33 @@ export const QUESTION_FORM_SAYS = 'A structured question is open';
  * composer holding a draft — and a nudge that read it as its own unsent message pressed Enter into the form and
  * answered it for the owner (4.x, 2026-12-15).
  *
- * It reads the form's STRUCTURE, never its words alone: a footer row counts only with no composer rule below it (text a
- * person typed into Claude's composer always has the composer's own rule under it), the review line only with its first
- * choice on the next row, and Codex's footer only at the bottom. So `Ready to submit your answers?` typed into a
- * composer stays an ordinary draft.
+ * It reads the form's STRUCTURE, never its words alone: Claude's footer only where it ends the frame, the review line
+ * only with nothing but its choices below it, and Codex's footer only at the bottom. So `Ready to submit your
+ * answers?` typed into a composer stays an ordinary draft, and a footer quoted above a composer is conversation.
+ *
+ * `harness` is the REGISTERED key of the harness whose pane this is, where the caller knows it: each harness's form is
+ * then read on its own panes only, so Claude's footer words in a Codex draft or transcript never hold that pane. Absent
+ * (or a key the family table has no row for), both shapes are read, by structure alone.
  */
-export function paneShowsQuestionForm(pane: string): string | undefined {
+export function paneShowsQuestionForm(pane: string, harness?: string): string | undefined {
+  const family = harness === undefined ? undefined : recordedFamilyOfKey(harness);
   const lines = pane
     .replaceAll('\r\n', '\n')
     .split('\n')
     .map(line => line.trim().toLowerCase());
-  const drawn = lines.flatMap((line, at) => (line === '' ? [] : [at]));
-  const rows = drawn.map(at => lines[at] as string);
+  if (family !== 'codex' && claudeFooterEndsFrame(lines)) return QUESTION_FORM_SAYS;
+  const rows = lines.filter(line => line !== '');
   const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
   for (let index = first; index < rows.length; index++) {
     const row = rows[index] as string;
-    if (rows.slice(index + 1).some(below => RULE_ROW.test(below))) continue;
+    const below = rows.slice(index + 1);
+    if (below.some(line => RULE_ROW.test(line))) continue;
     const form =
-      claudeFooterFrom(lines, drawn[index] as number) ||
-      (CLAUDE_REVIEW_LINE.test(row) && FIRST_CHOICE.test(rows[index + 1] ?? '')) ||
-      (CODEX_FORM_FOOTER.test(row) && rows.slice(index + 1).every(below => CODEX_FOOTER_TAIL.test(below)));
+      (family !== 'codex' &&
+        CLAUDE_REVIEW_LINE.test(row) &&
+        FIRST_CHOICE.test(below[0] ?? '') &&
+        below.every(line => REVIEW_CHOICE.test(line))) ||
+      (family !== 'claude' && CODEX_FORM_FOOTER.test(row) && below.every(line => CODEX_FOOTER_TAIL.test(line)));
     if (form) return QUESTION_FORM_SAYS;
   }
   return undefined;

@@ -131,7 +131,7 @@ export function nextReadinessStep(
   }
   // An open structured-question form comes before every automatic answer: its keys are answers, and a startup
   // dialog's words read off a question would press one. Nothing is pressed; wait for it to close.
-  if (paneShowsQuestionForm(frame.visible) !== undefined) return { kind: 'wait' };
+  if (paneShowsQuestionForm(frame.visible, options.harness) !== undefined) return { kind: 'wait' };
   const action = frame.screen === undefined ? startupDialogAction(frame.visible, options) : undefined;
   if (action !== undefined) {
     const attempt = (attemptsByKind.get(action.kind) ?? 0) + 1;

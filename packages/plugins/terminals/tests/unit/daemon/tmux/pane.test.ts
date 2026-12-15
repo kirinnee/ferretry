@@ -788,6 +788,23 @@ describe('an open structured-question form', () => {
     should(paneShowsQuestionForm('› note\n  enter to submit answer\n\n  ? for shortcuts')).be.undefined();
   });
 
+  it('3449 r3: should not be read on form words with anything drawn below them, whatever the harness', () => {
+    const codexIdle = (...quote: string[]) =>
+      ['• It said:', ...quote, '', '› Ask Codex to do anything', '', '  gpt-5 default · ~/work'].join('\n');
+
+    should(paneShowsQuestionForm(codexIdle('  Ready to submit your answers?', '  1. Submit answers'))).be.undefined();
+    should(
+      paneShowsQuestionForm(codexIdle('Enter to select · Tab/Arrow keys to navigate · Esc to cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(codexIdle('Enter to select · Tab/Arrow keys to navigate and wraps at 40', 'columns.')),
+    ).be.undefined();
+    // The footer must be read whole: words after the navigation hint are not one of its shapes.
+    should(
+      paneShowsQuestionForm('❯ 1. Red\n\nEnter to select · Tab/Arrow keys to navigate and wraps at 40'),
+    ).be.undefined();
+  });
+
   it('should stay the question service’s, never a harness dialog the turn look reads as stuck', () => {
     should(paneBlockingPrompt(FORM)).be.undefined();
   });
