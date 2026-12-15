@@ -5,7 +5,7 @@
  * "Interrupt turn" does (`conversation.interrupt-turn`: Claude Code is interrupted, Codex's turn is interrupted).
  *
  * WORDS ONLY, NEVER SOUND. Stopping work is expensive (the ferret redoes what it was stopped in), so a cough, a fan or typing
- * must never do it: it takes the machine's own words for the open turn — at least {@link INTERRUPT_WORK_WORDS} that are not
+ * must never do it: it takes the machine's own words for the open turn — the first real word ({@link INTERRUPT_WORDS}), one that is not
  * backchannel, or one stop word (`contract/backchannel.ts`). There is no energy path at all. Under the phone's own voice the
  * machine is sent zeros, so there are no words and nothing fires until talking over it has released the microphone.
  *
@@ -28,7 +28,7 @@ export interface SpeechWins {
   /** What is true now. Call it every unit and before each `words`: it is how the start of a working turn is seen. */
   observe(state: SpeechWinsState): void;
   /** The words so far of a turn (a whole revision). True when this is what asked for the stop. */
-  words(turn: number, text: string): boolean;
+  words(turn: number, text: string, nearEcho?: boolean): boolean;
 }
 
 export function createSpeechWins(interrupt: () => void): SpeechWins {
@@ -41,8 +41,8 @@ export function createSpeechWins(interrupt: () => void): SpeechWins {
         asked = false;
       } else if (from === undefined) from = openTurn;
     },
-    words(turn, text) {
-      if (from === undefined || asked || turn < from || !interruptsWork(text)) return false;
+    words(turn, text, nearEcho = false) {
+      if (from === undefined || asked || turn < from || !interruptsWork(text, nearEcho)) return false;
       asked = true;
       interrupt();
       return true;

@@ -38,7 +38,7 @@
  *
  * BARGE-IN. The microphone stays open while the MACHINE's voice speaks (echo cancellation is on in the browser's own
  * capture). Sound over it, for `BARGE_IN_MS` (300 ms), only PAUSES it in place; the machine is told nothing. Its own words for
- * the open turn then decide (`barge-confirm.ts`): two real words or a stop word stop the reply and tell it to drop the rest (it
+ * the open turn then decide (`barge-confirm.ts`): one real word or a stop word stop the reply and tell it to drop the rest (it
  * sends those words after the pause as usual); no words within 1.5 s give the reply back. A cough or a fan costs a moment only.
  *
  * THE MICROPHONE IS LOCAL ONLY WHILE THE DEVICE'S OWN VOICE READS (V3). A speech-synthesis voice is not part of the page's audio

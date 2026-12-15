@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { createEchoCanceller, ECHO_RATE } from '../../../app/lib/stream/echo-canceller.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 /**
@@ -88,7 +89,7 @@ describe('noise pauses the reply and then gives it back', () => {
 });
 
 describe('words decide', () => {
-  test('two real words stop the reply; the ferret is not working, so its work is untouched', () => {
+  test('one real word stops the reply; the ferret is not working, so its work is untouched', () => {
     const r = rig();
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -119,7 +120,7 @@ describe('words decide', () => {
     expect(r.effects).toEqual(['stop']);
   });
 
-  test('two real words stop a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
+  test('one real word stops a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
     const r = rig();
     // The person's turn 2 was just sent and the reply began; its final words are still arriving.
     r.wiring.snapshot({ state: 'listening', turn: 2, began: 0 });
@@ -128,7 +129,7 @@ describe('words decide', () => {
     quietRoom(r);
     r.wiring.words({ turn: 2, text: 'please change the name' });
     expect(r.effects).toEqual([]);
-    // Turn 3 opens over the reply: "mm-hm" is no interruption, two real words are.
+    // Turn 3 opens over the reply: "mm-hm" is no interruption, a real word is.
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.wiring.words({ turn: 3, text: 'Mm-hm.' });
     expect(r.effects).toEqual([]);
@@ -155,15 +156,15 @@ describe('words decide', () => {
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 
-  test('three words while the ferret works interrupt its work (and stop the speech with it); two do not', () => {
+  test('one real word while the ferret works interrupts its work (and stops the speech with it), once', () => {
     const r = rig();
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     // The ferret has been working since before the turn opened.
     r.feedAll(repeat(ROOM, 2), { working: true });
     r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'change that' });
-    expect(r.effects).toEqual(['pause', 'stop']);
+    r.wiring.words({ turn: 3, text: 'change' });
+    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
     r.wiring.words({ turn: 3, text: 'change that name' });
     expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
   });
@@ -508,5 +509,149 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
       const plain = pausesOf(units, false);
       for (const pause of pausesOf(units, true)) expect(plain).toContain(pause);
     }
+  });
+});
+
+// ONE REAL WORD INTERRUPTS (`INTERRUPT_WORDS = 1`): the price of a one-word bar is that the reply's own sound must never come
+// back as a word, so the reply played alone, through the page's canceller, must start nothing.
+describe('one real word interrupts', () => {
+  test('one real word stops the reply and, while the ferret works, interrupts its work once', () => {
+    const r = rig();
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'No' });
+    r.wiring.words({ turn: 3, text: 'No, Mario' });
+    r.wiring.words({ turn: 3, text: 'No, Mario, not Maria' });
+    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+    expect(r.effects).toContain('stop');
+  });
+
+  test('words the text matcher reads as the reply heard back never Esc the work on one or two words, though the reply may still stop', () => {
+    const r = rig();
+    r.wiring.spoken('They depend on dense fur to keep warm in the water.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    // "dense for" is the reply misheard (not exact, so the exact check lets it through): echo to the matcher.
+    r.wiring.words({ turn: 3, text: 'dense for' });
+    expect(r.effects).not.toContain('interruptWork');
+    // The reply path is exactly as before: two real words stop it.
+    expect(r.effects).toContain('stop');
+  });
+
+  test('a real word of the person’s own, beside the echo, Escs the work on that word', () => {
+    const r = rig();
+    r.wiring.spoken('They depend on dense fur to keep warm in the water.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'Mario' });
+    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+  });
+
+  test.each(['Mm-hm.', 'uh', 'um', 'yeah', 'uh-huh', 'okay, yeah'])('%p alone interrupts nothing', text => {
+    const r = rig();
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('a word that is no backchannel but is the reply heard back does not interrupt; the person’s own word after it does', () => {
+    const r = rig();
+    r.wiring.spoken('…from Cedar Hall, which hosts the chess club.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'which hosts the chess' });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+    r.wiring.words({ turn: 3, text: 'which hosts the chess Mario' });
+    expect(r.effects).toContain('interruptWork');
+  });
+
+  // ECHO INJECTION, ported from the live harness (every reply buffer copied into the fake microphone at play time + 30 ms, gain 0.6
+  // on a wide screen and 0.3 on a narrow one, with the browser's own echo cancellation bypassed: the worst case). The reply plays
+  // and nobody speaks: the page's canceller takes it out of the microphone, and the recogniser may still write words down.
+  const REPLY =
+    'The flood of rubber ducks reached the harbour before noon. Not blood rubber, the sign said. And the crowd on the pier cheered every one of them.';
+  const echoRun = (gain: number, heard: readonly string[], person?: string) => {
+    let state = 12_345;
+    const random = (): number => {
+      state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
+      return (state / 2 ** 31) * 2 - 1;
+    };
+    const ref = new Float32Array(25 * ECHO_RATE);
+    let high = 0;
+    let low = 0;
+    for (let index = 0; index < ref.length; index += 1) {
+      high = 0.7 * high + 0.3 * random();
+      low = 0.95 * low + 0.05 * random();
+      const time = index / ECHO_RATE;
+      const envelope = 0.55 + 0.45 * Math.sin(2 * Math.PI * 3.7 * time) * Math.sin(2 * Math.PI * 0.9 * time + 1);
+      ref[index] = 0.3 * envelope * (high + 2 * low);
+    }
+    const delay = Math.round(0.03 * ECHO_RATE);
+    const mic = new Float32Array(ref.length);
+    for (let index = delay; index < mic.length; index += 1) mic[index] = gain * (ref[index - delay] as number);
+
+    const canceller = createEchoCanceller();
+    const r = rig();
+    r.wiring.spoken(REPLY);
+    const size = 640;
+    const held: number[] = [];
+    let pending = 0;
+    let units = 0;
+    let turn = 0;
+    for (let from = 0; from + size <= mic.length; from += size) {
+      const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size));
+      for (const sample of result.out) held.push(sample);
+      pending = Math.max(pending, result.echo);
+      while (held.length >= UNIT_SAMPLES) {
+        const unit = new Int16Array(UNIT_SAMPLES);
+        for (let index = 0; index < UNIT_SAMPLES; index += 1)
+          unit[index] = Math.max(-32768, Math.min(32767, Math.round((held[index] as number) * 32768)));
+        held.splice(0, UNIT_SAMPLES);
+        r.wiring.unit(unit, true, true, true, pending);
+        pending = 0;
+        units += 1;
+        // Every 4 s the recogniser writes something down for a turn that opens over the reply.
+        if (units % 100 === 0) {
+          turn += 1;
+          r.wiring.snapshot({ state: 'hearing', turn, began: r.unit() });
+          for (const text of person !== undefined && units === 400 ? [person] : heard) r.wiring.words({ turn, text });
+        }
+      }
+    }
+    const selfInterrupts = r.effects.filter(effect => effect === 'stop' || effect === 'interruptWork').length;
+    const selfPauses = r.effects.filter(effect => effect === 'pause').length;
+    console.info(
+      `echo +30 ms gain ${gain} heard ${JSON.stringify(heard)}: self-interrupts ${selfInterrupts}, pauses ${selfPauses}`,
+    );
+    return { selfInterrupts, selfPauses, effects: r.effects };
+  };
+
+  test.each([0.3, 0.6])('the reply played back alone (+30 ms, gain %p), no words written: 0 self-interrupts', gain => {
+    expect(echoRun(gain, []).selfInterrupts).toBe(0);
+  });
+
+  test.each([0.3, 0.6])('the reply heard back word for word (+30 ms, gain %p): 0 self-interrupts', gain => {
+    expect(echoRun(gain, ['of rubber ducks', 'ducks reached the harbour before noon']).selfInterrupts).toBe(0);
+  });
+
+  test.each([0.3, 0.6])(
+    'a misheard two-word echo the reply itself carries (“blood rubber”, +30 ms, gain %p): 0 self-interrupts',
+    gain => {
+      expect(echoRun(gain, ['blood rubber']).selfInterrupts).toBe(0);
+    },
+  );
+
+  test.each([0.3, 0.6])('one real word over the same echo (gain %p) still interrupts the work and the reply', gain => {
+    const run = echoRun(gain, ['of rubber ducks'], 'Mario');
+    expect(run.effects).toContain('interruptWork');
+    expect(run.effects).toContain('stop');
   });
 });

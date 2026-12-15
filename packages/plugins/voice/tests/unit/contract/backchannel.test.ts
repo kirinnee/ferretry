@@ -63,21 +63,25 @@ describe('stop words', () => {
 });
 
 describe('how many real words it takes', () => {
-  test('one real word is not enough to stop the reply; two are', () => {
-    expect(stopsSpeech('banana')).toBe(false);
+  test('one real word stops the reply', () => {
+    expect(stopsSpeech('banana')).toBe(true);
     expect(stopsSpeech('change the')).toBe(true);
     expect(stopsSpeech('yeah change the name')).toBe(true);
   });
 
-  test('backchannel words do not count toward the two', () => {
-    expect(stopsSpeech('yeah okay mm-hm change')).toBe(false);
+  test('backchannel words do not count', () => {
+    expect(stopsSpeech('yeah okay mm-hm')).toBe(false);
+    expect(stopsSpeech('yeah okay mm-hm change')).toBe(true);
     expect(stopsSpeech('yeah okay change name')).toBe(true);
   });
 
-  test('stopping the ferret’s WORK takes three real words, not two', () => {
-    expect(interruptsWork('please change')).toBe(false);
-    expect(interruptsWork('please change the')).toBe(true);
-    expect(interruptsWork('yeah yeah please change')).toBe(false);
+  test('stopping the ferret’s WORK takes the same one real word as stopping the reply', () => {
+    expect(interruptsWork('please')).toBe(true);
+    expect(interruptsWork('yeah yeah please change')).toBe(true);
+    expect(interruptsWork('yeah yeah uh')).toBe(false);
+    for (const text of ['please', 'yeah okay mm-hm', 'stop', 'no way', 'uh-huh']) {
+      expect(interruptsWork(text)).toBe(stopsSpeech(text));
+    }
   });
 
   test('words are lower-cased letters and digits; apostrophes join, punctuation splits', () => {

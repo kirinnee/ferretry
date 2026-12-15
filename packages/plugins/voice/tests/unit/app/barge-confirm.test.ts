@@ -156,13 +156,13 @@ describe('words stop', () => {
     expect(r.actions).toEqual(['pause', 'stop']);
   });
 
-  test('"mm-hm", "yeah", or a single real word do not stop it: the pause runs out and the reply resumes', () => {
+  test('"mm-hm", "yeah okay" and "uh" do not stop it: the pause runs out and the reply resumes', () => {
     const r = rig();
     overReply(r);
     sound(r);
     r.words(1, 'mm-hm');
     r.words(1, 'yeah okay');
-    r.words(1, 'banana');
+    r.words(1, 'uh');
     expect(r.actions).toEqual(['pause']);
     r.run(RESUME_AFTER_MS + 200);
     expect(r.actions).toEqual(['pause', 'resume']);

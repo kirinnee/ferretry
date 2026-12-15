@@ -6,7 +6,11 @@
  *   - `pause`   the reply goes quiet in place (the sound's own clock stops); nothing is said to the machine.
  *   - `resume`  it carries on from the same word: it was noise, and nothing was dropped.
  *   - `stop`    words proved it: today's cut (hush, the cut note, the rest of the turn dropped).
- *   - `interruptWork`  three real words, or a stop word, while the ferret works (the spoken reply is stopped with it).
+ *   - `interruptWork`  one real word, or a stop word, while the ferret works (the spoken reply is stopped with it).
+ *
+ * ONE REAL WORD interrupts the work (and the reply), except that words the text matcher (`splitEcho`) reads as the reply heard back
+ * wait for three real words before the work is interrupted: it decides only WHEN the Esc happens, never what is sent or whether the
+ * reply stops. A garbled echo of words the reply did not say ("blood rubber" over "flood") reads as a person: a declared gap.
  *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
@@ -16,7 +20,16 @@
  * makes a pause run out by itself; the panel releases a pause when the microphone goes away.
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
-import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, isEchoOf, wordsOf } from '../../../contract/index.ts';
+import {
+  countRealWords,
+  ECHO_TAIL_MS,
+  ECHO_WORDS_KEPT,
+  echoWordsOf,
+  isEchoOf,
+  splitEcho,
+  UNIT_MS,
+  wordsOf,
+} from '../../../contract/index.ts';
 import { createBargeInDetector, createSpeechCount } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
@@ -125,7 +138,13 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       // A stop word never reaches this filter as an echo (`isEchoOf`): it always goes on to stop the reply.
       if (isEchoOf(text, replies.of(turn))) return;
       act(confirm.words(turn, text));
-      wins.words(turn, text);
+      // The text matcher only decides WHEN the work is interrupted: words that may be the reply heard back wait for three real words.
+      const split = splitEcho(text, replies.readOf(turn));
+      wins.words(
+        turn,
+        text,
+        split.verdict === 'echo' || (split.verdict === 'mixed' && countRealWords(split.kept) === 0),
+      );
     },
     release: () => act(confirm.release()),
   };
@@ -142,13 +161,17 @@ const TURNS_KEPT = 8;
  */
 function createHeardReplies() {
   /** The newest last; at most two: the one being read and the one cut before it. */
-  let replies: { readonly from: number; words: readonly string[] }[] = [];
+  let replies: { readonly from: number; words: readonly string[]; read: readonly string[] }[] = [];
   /** The next text read starts a new reply. */
   let ended = true;
   /** Units since the reader last read, and whether it was reading at the last unit. */
   let quiet = 0;
   let reading = false;
   const onsets = new Map<number, number>();
+  const replyOf = (turn: number) => {
+    const onset = onsets.get(turn);
+    return onset === undefined ? replies.at(-1) : replies.findLast(each => each.from <= onset);
+  };
   return {
     unit(armed: boolean): void {
       // The reader stopping ends the reply (text that arrives before it starts belongs to the reply it starts).
@@ -163,7 +186,7 @@ function createHeardReplies() {
     /** A new reply starts at `unit`, empty: the words it says are its own. */
     startReply(unit: number): void {
       quiet = 0;
-      replies = [...replies.slice(-1), { from: unit, words: [] }];
+      replies = [...replies.slice(-1), { from: unit, words: [], read: [] }];
       ended = false;
     },
     began(turn: number, unit: number): void {
@@ -173,16 +196,16 @@ function createHeardReplies() {
     },
     spoken(text: string, unit: number): void {
       quiet = 0;
-      if (ended || replies.length === 0) replies = [...replies.slice(-1), { from: unit, words: [] }];
+      if (ended || replies.length === 0) replies = [...replies.slice(-1), { from: unit, words: [], read: [] }];
       ended = false;
       const newest = replies.at(-1);
-      if (newest !== undefined) newest.words = [...newest.words, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
+      if (newest === undefined) return;
+      newest.words = [...newest.words, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
+      newest.read = [...newest.read, ...echoWordsOf(text)].slice(-ECHO_WORDS_KEPT);
     },
     /** The words of the reply being read when `turn`'s speech began (the newest, when the machine has not placed it). */
-    of(turn: number): readonly string[] {
-      const onset = onsets.get(turn);
-      const reply = onset === undefined ? replies.at(-1) : replies.findLast(each => each.from <= onset);
-      return reply?.words ?? [];
-    },
+    of: (turn: number): readonly string[] => replyOf(turn)?.words ?? [],
+    /** The same words as the text matcher reads them (numbers as one value, names with their capital). */
+    readOf: (turn: number): readonly string[] => replyOf(turn)?.read ?? [],
   };
 }

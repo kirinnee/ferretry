@@ -5,9 +5,9 @@
  *   - A BACKCHANNEL is the little noise a listener makes to say "I am here" (`mm-hm`, `yeah`, `okay`, `got it`). It is not a
  *     turn: said over the reply it must not stop it, and a turn that is nothing else, said over the reply, is dropped.
  *   - A STOP WORD (`stop`, `wait`, `hold on`, `no`, `pause`, `cancel`, `shut up`) is one word that is enough to stop the reply.
- *   - A REAL WORD is any other word. Two of them stop the reply; three stop the ferret's work.
+ *   - A REAL WORD is any other word. ONE of them stops the reply and the ferret's work alike ({@link INTERRUPT_WORDS}).
  *
- * ENGLISH ONLY, on purpose: another language has no entry here, so every word of it is a real word and the "two real words"
+ * ENGLISH ONLY, on purpose: another language has no entry here, so every word of it is a real word and the "one real word"
  * rule still holds (a backchannel in another language can stop a reply; that is the declared gap, never a lost message).
  *
  * Both sides read the same lists: the page decides on interim words (`barge-confirm.ts`, `speech-wins.ts`), and the machine
@@ -110,14 +110,22 @@ export function isStopWordOnly(text: string): boolean {
   return true;
 }
 
-/** Real words that stop the SPOKEN reply. */
-export const STOP_SPEECH_WORDS = 2;
-/** Real words that interrupt the ferret's WORK: the stricter bar, because the ferret redoes what it was stopped in. */
-export const INTERRUPT_WORK_WORDS = 3;
+/**
+ * Real words that interrupt, for the spoken reply AND the ferret's work: ONE rule in ONE place. The first real word (never a
+ * backchannel, never a word the page's echo check reads as the reply coming back: `barge-wiring.ts` drops those before it asks)
+ * is enough, so nothing the person says stacks up behind the work or the reply.
+ */
+export const INTERRUPT_WORDS = 1;
 
 /** Whether these interim words are enough to stop the spoken reply. */
-export const stopsSpeech = (text: string): boolean => hasStopWord(text) || countRealWords(text) >= STOP_SPEECH_WORDS;
+export const stopsSpeech = (text: string): boolean => hasStopWord(text) || countRealWords(text) >= INTERRUPT_WORDS;
 
-/** Whether these interim words are enough to interrupt the ferret's work. */
-export const interruptsWork = (text: string): boolean =>
-  hasStopWord(text) || countRealWords(text) >= INTERRUPT_WORK_WORDS;
+/** Real words the ferret's WORK waits for instead, when the text matcher says the words may be the reply heard back (`nearEcho`). */
+export const INTERRUPT_WORK_NEAR_ECHO_WORDS = 3;
+
+/**
+ * Whether these interim words are enough to interrupt the ferret's work: the same rule as {@link stopsSpeech}, except that words
+ * which may be the reply heard back (`nearEcho`, decided by the caller) wait for {@link INTERRUPT_WORK_NEAR_ECHO_WORDS}.
+ */
+export const interruptsWork = (text: string, nearEcho = false): boolean =>
+  hasStopWord(text) || countRealWords(text) >= (nearEcho ? INTERRUPT_WORK_NEAR_ECHO_WORDS : INTERRUPT_WORDS);
