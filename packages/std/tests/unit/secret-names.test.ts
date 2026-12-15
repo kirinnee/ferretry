@@ -6,6 +6,7 @@ import {
   isPrivateFolder,
   isSecretFileName,
   isSecretFolderName,
+  isSecretPath,
   PRIVATE_FOLDERS,
   SIGN_IN_FILES,
 } from '../../src/secret-names.ts';
@@ -45,8 +46,10 @@ describe('isSecretFileName', () => {
     should(isSecretFileName('.env​')).be.true();
   });
 
-  it('leaves ordinary names alone', () => {
+  it('leaves the example env files and ordinary names alone', () => {
     for (const name of [
+      '.env.example',
+      '.ENV.SAMPLE',
       'environment.ts',
       'secrets-policy.md',
       'keyboard.ts',
@@ -101,4 +104,56 @@ describe('isSecretFolderName', () => {
   it('leaves the folders a project keeps for itself', () => {
     for (const name of ['.claude', '.codex', '.docker', '.config', 'ssh']) should(isSecretFolderName(name)).be.false();
   });
+});
+
+describe('isSecretPath', () => {
+  const SECRET = [
+    '.bash_history',
+    '.zsh_history',
+    'a/b/node_history',
+    '.aws/credentials',
+    '.kube/config',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.config/gcloud/credentials.db',
+    '.okta_aws_login_config',
+    '.secrets',
+    '.secrets.bak',
+    '.git-credentials',
+    'credentials',
+    'credentials.json',
+    '.credentials.bak',
+    '.ferretry5/config/machine.yaml',
+    '.claude.json',
+    '.claude/history.jsonl',
+    '.codex/auth.json',
+    '.ssh/config',
+    '.env',
+    '.env.production',
+    'tls/server.pem',
+    'work/proj/.AWS/credentials',
+    'ＩＤ_ＲＳＡ',
+  ];
+  for (const path of SECRET)
+    it(`${path} is secret`, () => {
+      should(isSecretPath(path)).be.true();
+    });
+
+  const ORDINARY = [
+    'README.md',
+    'src/app.ts',
+    '.env.example',
+    'app/.env.sample',
+    'src/credentials.ts',
+    'docs/credentials-policy.md',
+    'docs/history.md',
+    'src/order_history.ts',
+    'deploy/.docker/compose.yml',
+    '.gitignore',
+    '',
+  ];
+  for (const path of ORDINARY)
+    it(`${path || '(root)'} is ordinary`, () => {
+      should(isSecretPath(path)).be.false();
+    });
 });

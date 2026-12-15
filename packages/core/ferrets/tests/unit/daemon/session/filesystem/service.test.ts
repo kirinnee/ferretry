@@ -1079,6 +1079,87 @@ describe('SessionFilesystem.diff behind the agent fence', () => {
   });
 });
 
+describe('a session rooted at a home folder', () => {
+  // A person confirms their home as a project: the ferret routes (list, index, file, media's read) must not serve what a
+  // home holds. Direct paths are refused with the denial badge, listings badge the name, the index never holds it.
+  const HOME_SECRETS = [
+    '.bash_history',
+    '.zsh_history',
+    '.okta_aws_login_config',
+    '.secrets',
+    '.git-credentials',
+    '.aws/credentials',
+    '.kube/config',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.claude.json',
+    '.codex/auth.json',
+    'credentials',
+  ];
+
+  for (const path of HOME_SECRETS) {
+    it(`should refuse to read ${path} by its direct path`, async () => {
+      // Arrange
+      const { filesystem } = viewer({ tree: treeOf([path, textFile('SECRET=1')]) });
+
+      // Act
+      const view = await filesystem.readFile(CWD, path);
+
+      // Assert
+      should(view.denied).be.true();
+      should((view as { text?: string }).text).be.undefined();
+    });
+  }
+
+  it('should badge every top-level secret name in a listing and leave ordinary names alone', async () => {
+    // Arrange
+    const names = [
+      '.bash_history',
+      '.okta_aws_login_config',
+      '.secrets',
+      '.git-credentials',
+      '.aws',
+      '.kube',
+      '.claude.json',
+    ];
+    const { filesystem } = viewer({
+      tree: treeOf([
+        '',
+        directory([
+          ...names.map(name => ({
+            name,
+            type: (name === '.aws' || name === '.kube' ? 'dir' : 'file') as 'dir' | 'file',
+          })),
+          { name: '.env.example', type: 'file' },
+          { name: 'credentials.ts', type: 'file' },
+        ]),
+      ]),
+    });
+
+    // Act
+    const listing = await filesystem.list(CWD);
+    const byName = new Map(listing.entries.map(entry => [entry.name, entry]));
+
+    // Assert
+    for (const name of names) should(byName.get(name)?.denied).be.true();
+    should(byName.get('.env.example')?.denied).be.undefined();
+    should(byName.get('credentials.ts')?.denied).be.undefined();
+  });
+
+  it('should refuse to enumerate .aws and .kube', async () => {
+    // Arrange
+    const { filesystem } = viewer({ tree: treeOf(['.aws', directory([])], ['.kube', directory([])]) });
+
+    // Act
+    const aws = await refusalFrom(async () => await filesystem.list(CWD, '.aws'));
+    const kube = await refusalFrom(async () => await filesystem.list(CWD, '.kube'));
+
+    // Assert
+    should(aws.code).eql('denied');
+    should(kube.code).eql('denied');
+  });
+});
+
 describe('a session rooted AT a key store', () => {
   // The per-request gates judge names relative to the root, so every name beneath a root that is itself `~/.ssh`
   // or `.git` is innocent. The shared secret-name rule is applied to the pinned root's own real path (&F6061 U2).

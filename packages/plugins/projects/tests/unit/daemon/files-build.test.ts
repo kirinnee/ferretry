@@ -358,7 +358,7 @@ describe('the Files list never holds a private name (the ONE predicate in fence.
     '.secrets.old': file(),
     '.okta_aws_login_config': file(),
     '.git-credentials': file(),
-    'credentials.txt': file(),
+    credentials: file(),
     '.profile': file(),
     '.envrc': file(),
     'README.md': file(),

@@ -1,4 +1,11 @@
-import { foldName, isPrivateFolder, isSecretFileName, isSecretFolderName, PRIVATE_FOLDERS } from '@ferretry/std';
+import {
+  foldName,
+  isPrivateFolder,
+  isSecretFileName,
+  isSecretFolderName,
+  isSecretPath,
+  PRIVATE_FOLDERS,
+} from '@ferretry/std';
 import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
 
 /**
@@ -6,7 +13,7 @@ import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
  * this fence and the ferret file reader (`core/ferrets` `path-policy.ts`) both read. Re-exported so the explorer reads
  * its fence from one place; a name is never decided here.
  */
-export { foldName, holdsSignIn, isPrivateFolder } from '@ferretry/std';
+export { foldName, holdsSignIn, isPrivateFolder, isSecretPath } from '@ferretry/std';
 
 /**
  * What a PROJECT reader keeps out under the home beyond that list: the macOS `~/Library` (Mail, Messages, Keychains, browser
@@ -48,41 +55,6 @@ const OPEN_DOT_NAMES: ReadonlySet<string> = new Set([
   '.tool-versions',
 ]);
 const OPEN_DOT_PREFIXES: readonly string[] = ['.prettierrc', '.eslintrc'];
-
-/** Secret names beyond the shared list in `@ferretry/std`, judged on the folded name of ONE segment. */
-const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
-  /^\.secrets/,
-  /^\.okta/,
-  /^\.ferretry/,
-  /^\.claude/,
-  /^\.codex/,
-  /^\.aws$/,
-  /^\.kube$/,
-  /^\.git-credentials/,
-  /^credentials/,
-  /_history$/,
-];
-
-/** Pairs that are secret only together (`.docker/config.json` holds a registry sign-in; the rest of `.docker` is ordinary). */
-const SECRET_SEGMENT_PAIRS: readonly (readonly [string, string])[] = [
-  ['.config', 'gh'],
-  ['.docker', 'config.json'],
-];
-
-/** Whether the path names a key, a sign-in or a history the Files list never shows. Judged on every segment. */
-export const isSecretPath = (rel: string): boolean => {
-  const segments = rel.split('/').filter(segment => segment !== '');
-  const folded = segments.map(foldName);
-  return (
-    segments.some(
-      (segment, index) => isDeniedName(segment) || SECRET_SEGMENT_PATTERNS.some(p => p.test(folded[index] as string)),
-    ) ||
-    folded.some((name, index) =>
-      SECRET_SEGMENT_PAIRS.some(([first, second]) => name === first && folded[index + 1] === second),
-    ) ||
-    isPrivateFolder(segments)
-  );
-};
 
 /** Whether the path has a dot-entry that is not one a project keeps in the open. */
 export const isHiddenPath = (rel: string): boolean =>
