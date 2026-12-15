@@ -17,13 +17,7 @@ export interface ConsentLine {
   readonly text: string;
 }
 
-const GRANT = [
-  /\byou\s+(?:may|can|are\s+(?:allowed|permitted|free)\s+to)\s+merge\b/iu,
-  /\b(?:ferrets?|agents?|claude|bots?)\s+(?:may|can|are\s+(?:allowed|permitted|free)\s+to)\s+merge\b/iu,
-  /\b(?:may|can)\s+merge\s+(?:pull\s+requests?|prs?|prs)\b/iu,
-  /\b(?:are|is)\s+(?:allowed|permitted)\s+to\s+merge\b/iu,
-  /\bfeel\s+free\s+to\s+merge\b/iu,
-] as const;
+const GRANT = [/^(?:you|ferrets?|agents?|AI|Claude|Codex|assistants?)\s+may\s+merge\b/iu] as const;
 
 const NEGATION =
   /\b(?:never|not|no|cannot|can't|cant|don't|dont|doesn't|won't|mustn't|shouldn't|forbid\w*|prohibit\w*|disallow\w*)\b|n't\b/iu;
@@ -32,13 +26,23 @@ const CONDITION =
   /\b(?:only|unless|if|when|whenever|after|before|once|until|provided|except|ask|asks|approval|approve[sd]?|permission|confirm\w*|review\w*|green|passing|ci|checks?|with|without|but)\b/iu;
 
 /** The line number and text a file's rule is, after the code fences and comments are taken out. */
-function rules(text: string): readonly ConsentLine[] {
-  const out: ConsentLine[] = [];
+function rules(text: string): readonly (ConsentLine & { readonly original: string })[] {
+  const out: (ConsentLine & { readonly original: string })[] = [];
   let fence: string | undefined;
   let comment = false;
+  let quote = false;
   const lines = text.split(/\r?\n/u);
   for (let at = 0; at < lines.length; at += 1) {
     const raw = lines[at] as string;
+    if (/^\s*>/u.test(raw)) {
+      quote = true;
+      continue;
+    }
+    if (quote) {
+      if (raw.trim() === '') quote = false;
+      else continue;
+    }
+    if (/^(?: {4}|\t)/u.test(raw)) continue;
     const opener = /^\s*(`{3,}|~{3,})/u.exec(raw);
     if (fence !== undefined) {
       if (
@@ -72,7 +76,7 @@ function rules(text: string): readonly ConsentLine[] {
       .replace(/[*_`~]/gu, '')
       .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
       .trim();
-    if (plain !== '') out.push({ line: at + 1, text: plain.slice(0, 300) });
+    if (plain !== '') out.push({ line: at + 1, text: plain, original: raw.trim().slice(0, 300) });
   }
   return out;
 }
@@ -87,7 +91,7 @@ export function readMergeLines(text: string): MergeLines {
   const lines = rules(text);
   const veto = lines.some(entry => MERGING.test(entry.text) && NEGATION.test(entry.text));
   const grant = lines.find(entry => GRANT.some(pattern => pattern.test(entry.text)) && !CONDITION.test(entry.text));
-  return { veto, ...(grant === undefined ? {} : { grant }) };
+  return { veto, ...(grant === undefined ? {} : { grant: { line: grant.line, text: grant.original } }) };
 }
 
 /**

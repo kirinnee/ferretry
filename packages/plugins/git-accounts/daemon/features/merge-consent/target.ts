@@ -1,122 +1,169 @@
-/**
- * Which merge a `gh` argv is. Pure: argv in, an act out, so the gate decides on exactly what would run.
- *
- * Three acts are a merge (a ferret needs consent for each):
- * - `gh pr merge <number|url|branch>` (and `--auto`, which merges later);
- * - `gh api -X PUT repos/o/r/pulls/N/merge` (a method that writes: `PUT`/`POST`, or any `-f` field with no `-X`);
- * - `gh api -X POST repos/o/r/merges` (one branch into another, with no pull request to look at).
- * `gh pr merge --disable-auto` ends an auto-merge; it merges nothing, so it is not an act here.
- */
-
+/** Classify on resources, then dispatch only constructed commands. */
+import type { MergeMethod } from '../../../contract/index.ts';
 export type MergeAct =
   | {
       readonly kind: 'pr';
-      /** What names the pull request: its number, its address, or a branch. `undefined`: the argv names none. */
       readonly selector: string | undefined;
       readonly repo: string | undefined;
+      readonly method: MergeMethod;
       readonly auto: boolean;
       readonly admin: boolean;
-      /** The value of `--match-head-commit`, when given. */
-      readonly matchHead: string | undefined;
+      readonly cancel: boolean;
     }
-  | { readonly kind: 'api'; readonly repo: string; readonly number: number }
-  | { readonly kind: 'branches' };
-
-/** `pr merge`'s flags that take a value in the next argument. */
-const VALUED = new Set([
-  '-R',
-  '--repo',
-  '-b',
-  '--body',
-  '-t',
-  '--subject',
-  '-A',
-  '--author-email',
-  '--match-head-commit',
-]);
-const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]{0,9})(?:[/?#].*)?$/u;
-const REPO = /^(?:github\.com\/)?([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/u;
-const MERGE_ENDPOINT =
-  /^(?:https:\/\/api\.github\.com)?\/?repos\/([^/?]+)\/([^/?]+)\/pulls\/([1-9][0-9]{0,9})\/merge(?:\?.*)?$/u;
-const BRANCHES_ENDPOINT = /^(?:https:\/\/api\.github\.com)?\/?repos\/[^/?]+\/[^/?]+\/merges(?:\?.*)?$/u;
-
-const repoName = (text: string | undefined): string | undefined => {
-  const match = text === undefined ? null : REPO.exec(text);
-  return match === null || match === undefined ? undefined : `${match[1] as string}/${match[2] as string}`;
-};
-
-function prMerge(argv: readonly string[]): MergeAct | undefined {
-  let selector: string | undefined;
-  let repo: string | undefined;
-  let auto = false;
-  let admin = false;
-  let matchHead: string | undefined;
-  for (let at = 2; at < argv.length; at += 1) {
+  | {
+      readonly kind: 'api';
+      readonly repo: string;
+      readonly number: number;
+      readonly method: MergeMethod;
+      readonly sha?: string;
+    }
+  | { readonly kind: 'invalid' };
+const invalid: MergeAct = { kind: 'invalid' };
+const repoOf = (s: string): string | undefined =>
+  /^(?:github\.com\/)?[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/iu.test(s)
+    ? s.replace(/^github\.com\//iu, '').toLowerCase()
+    : undefined;
+const numberOf = (s: string): number | undefined =>
+  /^0*[1-9][0-9]*$/u.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : undefined;
+function prMerge(argv: readonly string[]): MergeAct {
+  let selector: string | undefined, repo: string | undefined;
+  let method: MergeMethod = 'squash';
+  let auto = false,
+    admin = false,
+    cancel = false;
+  const seen = new Set<string>();
+  for (let at = 2; at < argv.length; at++) {
     const arg = argv[at] as string;
-    if (arg === '--disable-auto') return undefined;
     if (!arg.startsWith('-')) {
-      selector ??= arg;
+      if (selector !== undefined) return invalid;
+      selector = arg;
       continue;
     }
-    const [name, inline] = arg.startsWith('--') ? (arg.split(/=(.*)/su, 2) as [string, string?]) : [arg, undefined];
-    if (name === '--auto' || name === '-a') auto = true;
-    if (name === '--admin') admin = true;
-    const takesNext = inline === undefined && VALUED.has(name);
-    if (takesNext) at += 1;
-    const value = inline ?? (takesNext ? argv[at] : undefined);
-    if (name === '-R' || name === '--repo') repo = repoName(value);
-    if (name === '--match-head-commit') matchHead = value;
+    const [raw, inline] = arg.split(/=(.*)/su, 2);
+    const name =
+      (
+        { '-R': '--repo', '-s': '--squash', '-m': '--merge', '-r': '--rebase', '-a': '--auto' } as Record<
+          string,
+          string
+        >
+      )[raw as string] ?? (raw as string);
+    if (seen.has(name)) return invalid;
+    seen.add(name);
+    if (name === '--repo' || name === '--match-head-commit') {
+      const value = inline ?? argv[++at];
+      if (value === undefined || value.startsWith('-')) return invalid;
+      if (name === '--repo') {
+        repo = repoOf(value);
+        if (repo === undefined) return invalid;
+      }
+      continue;
+    }
+    if (inline !== undefined) return invalid;
+    if (name === '--merge' || name === '--squash' || name === '--rebase') {
+      if (['--merge', '--squash', '--rebase'].filter(key => seen.has(key)).length !== 1) return invalid;
+      method = name.slice(2) as MergeMethod;
+    } else if (name === '--auto') auto = true;
+    else if (name === '--admin') admin = true;
+    else if (name === '--disable-auto') cancel = true;
+    else return invalid;
   }
-  return { kind: 'pr', selector, repo, auto, admin, matchHead };
+  if (cancel && [...seen].some(name => name !== '--repo' && name !== '--disable-auto')) return invalid;
+  return { kind: 'pr', selector, repo, method, auto, admin, cancel };
 }
-
 function apiMerge(argv: readonly string[]): MergeAct | undefined {
-  let method: string | undefined;
-  let fields = false;
-  let endpoint: string | undefined;
-  for (let at = 1; at < argv.length; at += 1) {
+  let method: string | undefined, endpoint: string | undefined;
+  let bad = false,
+    hasFields = false;
+  const fields = new Map<string, string>();
+  for (let at = 1; at < argv.length; at++) {
     const arg = argv[at] as string;
-    if (arg.startsWith('-')) {
-      const [name, inline] = arg.startsWith('--') ? (arg.split(/=(.*)/su, 2) as [string, string?]) : [arg, undefined];
-      const valued =
-        name === '-X' ||
-        name === '--method' ||
-        name === '-H' ||
-        name === '--header' ||
-        name === '-f' ||
-        name === '--raw-field';
-      const takesNext = inline === undefined && valued;
-      if (takesNext) at += 1;
-      const value = inline ?? (takesNext ? argv[at] : undefined);
-      if (name === '-X' || name === '--method') method = value?.toUpperCase();
-      if (name === '-f' || name === '--raw-field') fields = true;
+    if (!arg.startsWith('-')) {
+      if (endpoint !== undefined) bad = true;
+      endpoint ??= arg;
       continue;
     }
-    endpoint ??= arg;
+    const [raw, inline] = arg.split(/=(.*)/su, 2);
+    const name = raw as string;
+    if (['-X', '--method', '-f', '--raw-field', '-F', '--field', '-H', '--header', '--input'].includes(name)) {
+      const value = inline ?? argv[++at];
+      if (value === undefined) {
+        bad = true;
+        continue;
+      }
+      if (name === '-X' || name === '--method') {
+        if (method !== undefined) bad = true;
+        method = value.toUpperCase();
+      } else if (name === '-f' || name === '--raw-field') {
+        hasFields = true;
+        const pair = /^([^=]+)=(.*)$/su.exec(value);
+        if (pair === null || fields.has(pair[1] as string)) bad = true;
+        else fields.set(pair[1] as string, pair[2] as string);
+      } else {
+        bad = true;
+        if (['-F', '--field', '--input'].includes(name)) hasFields = true;
+      }
+    } else bad = true;
   }
-  if (endpoint === undefined) return undefined;
-  // gh sends POST when a field is given and no method is; a bare GET only reads ("is it merged").
-  const writes = method === 'PUT' || method === 'POST' || method === 'PATCH' || (method === undefined && fields);
-  if (!writes) return undefined;
-  const merge = MERGE_ENDPOINT.exec(endpoint);
-  if (merge !== null)
-    return { kind: 'api', repo: `${merge[1] as string}/${merge[2] as string}`, number: Number(merge[3]) };
-  return BRANCHES_ENDPOINT.test(endpoint) ? { kind: 'branches' } : undefined;
+  const resource = (endpoint ?? '').replace(/^https:\/\/api\.github\.com\//iu, '').replace(/^\//u, '');
+  if (
+    resource.split('?')[0]?.toLowerCase() === 'graphql' &&
+    argv.some(arg => /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/iu.test(arg))
+  )
+    return invalid;
+  if ((method ?? (hasFields ? 'POST' : 'GET')) === 'GET') return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(resource).split('?')[0] ?? '';
+  } catch {
+    return invalid;
+  }
+  if (!/(?:^|\/)merges?(?:\/|$)/iu.test(decoded)) return undefined;
+  const match = /^repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/(0*[1-9][0-9]*)\/merge$/iu.exec(resource);
+  if (bad || method !== 'PUT' || match === null) return invalid;
+  const number = numberOf(match[3] as string),
+    mergeMethod = fields.get('merge_method') ?? 'squash',
+    sha = fields.get('sha');
+  if (
+    number === undefined ||
+    !['merge', 'squash', 'rebase'].includes(mergeMethod) ||
+    [...fields.keys()].some(key => key !== 'merge_method' && key !== 'sha')
+  )
+    return invalid;
+  if (sha !== undefined && !/^[0-9a-f]{40,64}$/u.test(sha)) return invalid;
+  return {
+    kind: 'api',
+    repo: `${match[1]}/${match[2]}`.toLowerCase(),
+    number,
+    method: mergeMethod as MergeMethod,
+    ...(sha === undefined ? {} : { sha }),
+  };
 }
-
-/** The merge `argv` would make, or `undefined` when it is not one. */
 export function mergeActOf(argv: readonly string[]): MergeAct | undefined {
   if (argv[0] === 'pr' && argv[1] === 'merge') return prMerge(argv);
   if (argv[0] === 'api') return apiMerge(argv);
   return undefined;
 }
-
-/** A pull request named by a number, or by its address (which also names the repository). */
 export function pullOf(
   selector: string,
 ): { readonly number: number; readonly repo?: string } | { readonly branch: string } {
-  if (/^[1-9][0-9]{0,9}$/u.test(selector)) return { number: Number(selector) };
-  const url = PR_URL.exec(selector);
-  if (url !== null) return { number: Number(url[3]), repo: `${url[1] as string}/${url[2] as string}` };
-  return { branch: selector };
+  const number = numberOf(selector);
+  if (number !== undefined) return { number };
+  const url = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(0*[1-9][0-9]*)\/?$/iu.exec(
+    selector,
+  );
+  const n = url === null ? undefined : numberOf(url[3] as string);
+  return url === null || n === undefined
+    ? { branch: selector }
+    : { number: n, repo: `${url[1]}/${url[2]}`.toLowerCase() };
 }
+/** Immediate REST merge never silently enables auto-merge or queues another head. */
+export const immediateMergeArgs = (repo: string, number: number, method: MergeMethod, sha: string): string[] => [
+  'api',
+  '-X',
+  'PUT',
+  `repos/${repo}/pulls/${number}/merge`,
+  '-f',
+  `merge_method=${method}`,
+  '-f',
+  `sha=${sha}`,
+];

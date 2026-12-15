@@ -10,8 +10,10 @@
  * Nothing here holds a token: GitHub is read through the account seam. A read that fails is "no standing consent", never a
  * yes, so every doubt falls to the owner's question.
  */
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import type { StatePort } from '@ferretry/kernel/contract';
 import type { AsksApiV2, AskId, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { mergeIdentity } from './claims.ts';
 import type {
   GitAccountId,
   GitApiAnswer,
@@ -20,12 +22,13 @@ import type {
   MergeConsentSource,
   MergeConsentStatus,
 } from '../../../contract/index.ts';
-import { MERGE_ASK_MINUTES } from '../../../contract/index.ts';
+import { MERGE_ASK_MINUTES, MergeRequestsState } from '../../../contract/index.ts';
 import { readMergeLines } from './phrases.ts';
 
 export type MergeSetting = 'ask' | 'always' | 'never';
 
 export interface MergeConsentDeps {
+  readonly state: StatePort;
   /** What the project's settings say (`ProjectsApi.mergeConsent`). */
   readonly setting: (project: string) => Promise<MergeSetting>;
   /** Reads GitHub as the account. GET only is ever asked. */
@@ -36,6 +39,8 @@ export interface MergeConsentDeps {
   /** How long one call waits for the owner before it answers "still waiting"; a retry waits again. */
   readonly waitMs: number;
   readonly sleep: (ms: number) => Promise<void>;
+  /** Atomic durable claim; absent means one-time consent cannot dispatch. */
+  readonly claim?: (target: MergeTarget, ask: string) => Promise<boolean>;
 }
 
 /** The pull request a merge is of, as GitHub has it right now. */
@@ -77,7 +82,6 @@ const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:
 export class MergeConsent {
   readonly #memo = new Map<string, Memo>();
   readonly #etags = new Map<string, { readonly etag: string; readonly body: unknown }>();
-  readonly #used = new Set<string>();
 
   constructor(private readonly deps: MergeConsentDeps) {}
 
@@ -106,7 +110,10 @@ export class MergeConsent {
   }
 
   /** Whether this ferret may merge this pull request now. May raise (and wait a moment on) the owner's question. */
-  async decide(target: MergeTarget, options: { readonly standingOnly?: boolean } = {}): Promise<MergeVerdict> {
+  async decide(
+    target: MergeTarget,
+    options: { readonly standingOnly?: boolean; readonly fresh?: boolean } = {},
+  ): Promise<MergeVerdict> {
     const setting = await this.deps.setting(target.project);
     if (setting === 'never')
       return {
@@ -115,7 +122,7 @@ export class MergeConsent {
           'This project is set to never let ferrets merge. The owner can change it under Merging in the project settings, or merge it themselves.',
       };
     if (setting === 'always') return { allowed: true, source: { kind: 'settings', value: 'always' } };
-    const standing = await this.#standingLine(target.account, target.repo);
+    const standing = await this.#standingLine(target.account, target.repo, options.fresh === true);
     if (standing.source !== undefined) return { allowed: true, source: standing.source };
     if (options.standingOnly === true)
       return {
@@ -123,16 +130,30 @@ export class MergeConsent {
         sentence:
           'Merging through the API needs standing consent, and this project has none. Use `gh pr merge <number>` and the owner will be asked, or ask the owner to merge it.',
       };
-    return await this.#ask(target);
+    const answer = await this.#ask(target);
+    if ((await this.deps.setting(target.project)) === 'never')
+      return { allowed: false, sentence: 'This project is now set to never let ferrets merge.' };
+    return answer;
   }
 
-  /** The owner's yes was used by a merge that went through: it covers no second one. */
-  spent(target: MergeTarget): void {
-    this.#used.add(this.#id(target));
-  }
-
-  #id(target: MergeTarget): string {
-    return createHash('sha256').update(`${target.repo}#${target.number}@${target.headSha}`).digest('hex').slice(0, 24);
+  /** Revalidate and durably spend one approval BEFORE sending, including uncertain delivery. */
+  async dispatch(target: MergeTarget, source: MergeConsentSource): Promise<MergeVerdict> {
+    // Recheck live settings and GitHub at the last boundary; the display cache never authorizes a dispatch.
+    const live = await this.decide(target, { standingOnly: source.kind !== 'owner-yes', fresh: true });
+    if (!live.allowed) return live;
+    const setting = await this.deps.setting(target.project);
+    if (setting === 'never' || (live.source.kind === 'settings' && setting !== 'always'))
+      return { allowed: false, sentence: 'The project merge setting changed; check consent again.' };
+    if (source.kind === 'owner-yes') {
+      if (live.source.kind !== 'owner-yes' || live.source.ask !== source.ask)
+        return { allowed: false, sentence: 'Consent changed; run the merge again to check it.' };
+      if ((await this.deps.claim?.(target, source.ask)) !== true)
+        return {
+          allowed: false,
+          sentence: "The owner's yes was already used or could not be recorded. Ask again before merging.",
+        };
+    }
+    return live;
   }
 
   async #ask(target: MergeTarget): Promise<MergeVerdict> {
@@ -143,24 +164,44 @@ export class MergeConsent {
         allowed: false,
         sentence: `Merging ${where} needs the owner's yes, and there is no agenda here to ask on. The owner can merge it on GitHub, or write "Ferrets may merge pull requests." in the repository's CLAUDE.md on its default branch.`,
       };
-    const id = this.#id(target);
-    const bucket = Math.floor(this.deps.nowMs() / WINDOW_MS);
-    const key = (at: number): string => `merge:${target.project.slice(0, 8)}:${id}:${at}`;
+    // The state update serializes creation per requester/PR/head and remembers the current ask across restarts.
+    const slot = await this.deps.state.update(
+      MergeRequestsState,
+      async current => {
+        const row = current === undefined ? undefined : await asks.show(current.ask as AskId);
+        if (row !== undefined) {
+          const age = this.deps.nowMs() - Date.parse(row.at);
+          if (Number.isFinite(age) && age < WINDOW_MS) return current!;
+          if (row.state === 'open')
+            await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
+        }
+        const id = `merge:${mergeIdentity(target)}:${randomUUID()}`;
+        const ask = await asks.raise(askOf(target, where), { requestId: id, raiseKey: id });
+        return { format: 1 as const, ask: String(ask) };
+      },
+      mergeIdentity(target),
+    );
+    if (!slot.ok)
+      return { allowed: false, sentence: 'The merge question could not be recorded, so nothing was merged.' };
+    const raised = slot.value.ask;
     const asked = async (): Promise<MergeVerdict | undefined> => {
-      for (const at of [bucket, bucket - 1]) {
-        const [row] = (await asks.find({ key: key(at), state: ['open', 'answered', 'dismissed', 'archived'] })).rows;
-        if (row === undefined) continue;
+      const row = await asks.show(raised as AskId);
+      if (row !== undefined) {
+        const age = this.deps.nowMs() - Date.parse(row.at);
+        if (!Number.isFinite(age) || age >= WINDOW_MS) {
+          if (row.state === 'open')
+            await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
+          return {
+            allowed: false,
+            sentence: 'This merge question expired. Run the command again to ask a new question.',
+          };
+        }
+        if (row.state === 'dismissed' || row.state === 'archived')
+          return { allowed: false, sentence: 'The owner closed this merge question. Ask them before trying again.' };
         const [answer] = (await asks.answers({ ask: row.id as AskId })).rows;
         if (answer !== undefined) {
-          const fresh = this.deps.nowMs() - Date.parse(answer.at) <= WINDOW_MS;
-          if (!isOwner(answer.by) || !fresh) continue;
-          if (answer.answer.effect === 'approve')
-            return this.#used.has(id)
-              ? {
-                  allowed: false,
-                  sentence: `The owner's yes for ${where} was already used. Ask again if it needs another merge.`,
-                }
-              : { allowed: true, source: { kind: 'owner-yes', ask: row.id } };
+          if (!isOwner(answer.by)) return { allowed: false, sentence: 'Only the owner can approve this merge.' };
+          if (answer.answer.effect === 'approve') return { allowed: true, source: { kind: 'owner-yes', ask: row.id } };
           if (answer.answer.effect === 'reject')
             return {
               allowed: false,
@@ -172,11 +213,12 @@ export class MergeConsent {
       return undefined;
     };
     const first = await asked();
-    if (first !== undefined) return first;
-    const raised = await asks.raise(askOf(target, where), { requestId: key(bucket), raiseKey: key(bucket) });
+    if (first !== undefined && (first.allowed || !first.sentence.includes('Still waiting'))) return first;
     // A short wait, so a ferret that asked and an owner who is looking agree in one call; otherwise the ferret runs it again.
     for (let waited = 0; waited < this.deps.waitMs; waited += POLL_MS) {
       await this.deps.sleep(Math.min(POLL_MS, this.deps.waitMs - waited));
+      if ((await this.deps.setting(target.project)) === 'never')
+        return { allowed: false, sentence: 'This project is now set to never let ferrets merge.' };
       const verdict = await asked();
       if (verdict !== undefined && (verdict.allowed || !verdict.sentence.includes('Still waiting'))) return verdict;
     }
@@ -184,10 +226,10 @@ export class MergeConsent {
   }
 
   /** The leave CLAUDE.md or AGENTS.md gives on the default branch, as GitHub has it (memoised for a minute). */
-  async #standingLine(account: GitAccountId, repo: string): Promise<Memo['value']> {
+  async #standingLine(account: GitAccountId, repo: string, fresh = false): Promise<Memo['value']> {
     const memoKey = `${account}:${repo}`;
     const hit = this.#memo.get(memoKey);
-    if (hit !== undefined && this.deps.nowMs() - hit.at < MEMO_MS) return hit.value;
+    if (!fresh && hit !== undefined && this.deps.nowMs() - hit.at < MEMO_MS) return hit.value;
     const value = await this.#fetchStanding(account, repo).catch((): Memo['value'] => ({
       note: 'GitHub could not be asked for CLAUDE.md just now, so it counts as no leave.',
     }));
@@ -251,7 +293,7 @@ function askOf(target: MergeTarget, where: string): RaiseInput {
     kind: 'yesno',
     title: oneLine(`${target.ferret} wants to merge ${where}`, 200),
     why: oneLine(
-      `“${target.title}” at commit ${target.headSha.slice(0, 7)}. Yes lets this one merge go through; it covers nothing else.`,
+      `“${target.title}” at commit ${target.headSha}. Yes lets this one merge go through; it covers nothing else.`,
       600,
     ),
     recommendation: 'Check the pull request first.',

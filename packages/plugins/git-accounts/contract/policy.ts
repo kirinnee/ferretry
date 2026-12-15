@@ -20,6 +20,7 @@ export const GIT_ACCOUNT_AUDIT = {
   ownerProposal: 'git-account.owner-proposal',
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
+  mergeIntent: 'git-account.merge.intent',
 } as const;
 
 export const GIT_ACCOUNT_AUDIT_SKIP = {

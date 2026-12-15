@@ -910,7 +910,10 @@ describe('bounds', () => {
         api: async () => ({ status: 200, body: null, headers: {} }),
         run: () => new Promise(resolve => release.push(() => resolve({ exitCode: 0, stdout: '', stderr: '' }))),
       },
-      consent: { decide: async () => ({ allowed: false, sentence: 'unused' }), spent: () => undefined },
+      consent: {
+        decide: async () => ({ allowed: false, sentence: 'unused' }),
+        dispatch: async () => ({ allowed: false, sentence: 'unused' }),
+      },
       projects: async () => [linked('/w')] as never,
       workFolder: async () => undefined,
       audit: async () => undefined,

@@ -20,6 +20,8 @@ import {
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
+  MergeClaimsState,
+  MergeRequestsState,
 } from './contract/index.ts';
 
 /** The repeat rule of a delete of a named thing. */
@@ -154,6 +156,7 @@ export default definePlugin({
         // refuses a ferret that names an account, and a folder that is not the ferret's own.
         caller: 'any',
         capability: GIT_ACCOUNT_CAPS.list,
+        consultsGrants: true,
         noStore: true,
         audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
         guard: GIT_ACCOUNT_GH_GUARD,
@@ -203,9 +206,9 @@ export default definePlugin({
   hooks: { takes: [{ hook: LaunchParts }] },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
-  privacy: { private: ['tokens.json', 'keys.json'] },
+  privacy: { private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests'] },
   data: {
-    state: [GitAccountsState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [GitAccountsState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state, MergeClaimsState, MergeRequestsState],
     config: [GitAccountsConfigDef, GitOwnersConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],

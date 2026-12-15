@@ -35,7 +35,7 @@ import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository
 import { remoteRepository } from '../../../contract/repository.ts';
 import { ghWriteRefusal } from '../push-check/gh-write.ts';
 import type { MergeConsent, MergeTarget } from '../merge-consent/resolver.ts';
-import { type MergeAct, mergeActOf, pullOf } from '../merge-consent/target.ts';
+import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
 
 const PLAIN_RUN_MS = 120_000;
 /** The seam clamps a run to 5 minutes; a followed workflow gets all of it. */
@@ -52,6 +52,8 @@ const NO_REPOSITORY =
 /** Who is calling: a ferret (with the one folder it may work in) or a person. */
 export interface GhCaller {
   readonly actor: AuditActor;
+  /** Set only after the route checks secrets.configure and claims its passkey. */
+  readonly personMerge?: true;
   /** The calling ferret's id, when it is one. */
   readonly ferret?: string;
 }
@@ -59,7 +61,7 @@ export interface GhCaller {
 export interface GhRunnerDeps {
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
-  readonly consent: Pick<MergeConsent, 'decide' | 'spent'>;
+  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
@@ -165,13 +167,20 @@ export class GhRunner {
     // A ferret's merge needs consent, found in one place and named in the record (owner, Q4).
     let consent: MergeConsentSource | undefined;
     let merged: MergeTarget | undefined;
-    const act = caller.ferret === undefined ? undefined : mergeActOf(argv);
+    const act = mergeActOf(argv);
+    if (act !== undefined && caller.ferret === undefined && caller.personMerge !== true)
+      return refused('Merging needs secrets.configure and a passkey confirmation. Use the governed merge route.', {
+        account: account.id,
+      });
+    if (act?.kind === 'invalid')
+      return refused('This merge command is ambiguous or unsupported. Name one PR and one merge method.', {
+        account: account.id,
+      });
     if (act !== undefined && caller.ferret !== undefined) {
       const gate = await this.#mergeGate(caller.ferret, act, {
         project: found?.project,
         account: account.id,
         repo,
-        argv,
       });
       if (!gate.ok) return refused(gate.sentence, { account: account.id });
       argv = gate.argv;
@@ -181,17 +190,60 @@ export class GhRunner {
 
     return this.#limited(caller, verdict.command, account.id, async () => {
       try {
+        if (merged !== undefined && consent !== undefined) {
+          const live = await this.deps.consent.dispatch(merged, consent);
+          if (!live.allowed) return refused(live.sentence, { account: account.id });
+          consent = live.source;
+        }
+        if (act !== undefined) {
+          const named = act.kind === 'pr' && act.selector !== undefined ? pullOf(act.selector) : undefined;
+          const mergeRepo =
+            merged?.repo ??
+            (act.kind === 'api'
+              ? act.repo
+              : named !== undefined && 'repo' in named
+                ? named.repo
+                : act.kind === 'pr'
+                  ? act.repo
+                  : undefined) ??
+            repo;
+          const number =
+            merged?.number ??
+            (act.kind === 'api' ? act.number : named !== undefined && 'number' in named ? named.number : undefined);
+          await this.deps.audit({
+            event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
+            actor: caller.actor,
+            subject: account.id,
+            outcome: 'succeeded',
+            detail: {
+              command: verdict.command,
+              ...(mergeRepo === undefined ? {} : { repo: mergeRepo }),
+              ...(number === undefined ? {} : { number }),
+              ...(merged === undefined ? {} : { sha: merged.headSha.slice(0, 12), ferret: merged.ferret }),
+              ...(consent === undefined
+                ? { consent: caller.ferret === undefined ? 'person' : 'cancel-auto' }
+                : consentDetail(consent)),
+            },
+          });
+        }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });
-        if (result.exitCode === 0 && merged !== undefined && consent?.kind === 'owner-yes')
-          this.deps.consent.spent(merged);
+        if (
+          consent?.kind === 'owner-yes' &&
+          result.exitCode !== 0 &&
+          /merge queue/iu.test(result.stderr + result.stdout)
+        )
+          return refused(
+            'This branch requires a merge queue. Use GitHub to queue it; one-time consent only allows an immediate merge.',
+            { account: account.id, ...consentDetail(consent) },
+          );
         await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
           command: verdict.command,
           account: account.id,
-          ...(repo === undefined ? {} : { repo }),
+          ...((merged?.repo ?? repo) === undefined ? {} : { repo: merged?.repo ?? repo }),
           ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
           ...(consent === undefined ? {} : consentDetail(consent)),
         });
@@ -225,12 +277,11 @@ export class GhRunner {
       readonly project: string | undefined;
       readonly account: GitAccountId;
       readonly repo: string | undefined;
-      readonly argv: readonly string[];
     },
   ): Promise<Gate> {
     const no = (sentence: string): Gate => ({ ok: false, sentence });
     if (context.project === undefined) return no(NO_PROJECT);
-    if (act.kind === 'branches')
+    if (act.kind === 'invalid')
       return no(
         'Merging one branch into another through the API is not run for ferrets: open a pull request and merge that.',
       );
@@ -249,6 +300,7 @@ export class GhRunner {
       }
     }
     if (repo === undefined) return no(NO_REPOSITORY);
+    repo = repo.toLowerCase();
     const [owner, name] = repo.split('/') as [string, string];
     if (!REPO_PART.test(owner) || !REPO_PART.test(name)) return no(NO_REPOSITORY);
     const read = (path: string) => this.deps.accounts.api(context.account, { method: 'GET', path });
@@ -279,17 +331,30 @@ export class GhRunner {
         headSha: sha,
         ferret,
       };
+      if (act.kind === 'api' && act.sha !== undefined && act.sha !== sha)
+        return no('The PR head changed; check it and try again.');
+      if (act.kind === 'pr' && act.cancel)
+        return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence);
-      if (act.kind === 'api') return { ok: true, argv: context.argv, source: verdict.source, target };
-      if (verdict.source.kind !== 'owner-yes') return { ok: true, argv: context.argv, source: verdict.source, target };
-      if (act.auto)
+      if (act.kind === 'pr' && act.auto && verdict.source.kind === 'owner-yes')
         return no('--auto would merge a later commit than the one the owner said yes to. Run it without --auto.');
-      if (act.matchHead !== undefined && !sha.startsWith(act.matchHead) && !act.matchHead.startsWith(sha))
-        return no('--match-head-commit names a different commit than the pull request is at now.');
       return {
         ok: true,
-        argv: act.matchHead === undefined ? [...context.argv, '--match-head-commit', sha] : context.argv,
+        argv:
+          act.kind === 'pr' && verdict.source.kind !== 'owner-yes'
+            ? [
+                'pr',
+                'merge',
+                String(number),
+                '-R',
+                repo,
+                `--${act.method}`,
+                '--match-head-commit',
+                sha,
+                ...(act.auto ? ['--auto'] : []),
+              ]
+            : immediateMergeArgs(repo, number as number, act.method, sha),
         source: verdict.source,
         target,
       };
@@ -373,8 +438,8 @@ type Gate =
   | {
       readonly ok: true;
       readonly argv: readonly string[];
-      readonly source: MergeConsentSource;
-      readonly target: MergeTarget;
+      readonly source?: MergeConsentSource;
+      readonly target?: MergeTarget;
     }
   | { readonly ok: false; readonly sentence: string };
 

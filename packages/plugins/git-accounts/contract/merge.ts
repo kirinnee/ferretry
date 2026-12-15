@@ -3,6 +3,25 @@
  * project holds, where it came from, and the one merge call the seam makes. No shape carries a token.
  */
 import { z } from 'zod';
+import { defineState } from '@ferretry/kernel/contract';
+
+/** Durable immutable one-time consent claims. Damage refuses dispatch. */
+export const MergeClaimsState = defineState({
+  name: 'merge-claims',
+  path: 'merge-claims/*.json',
+  store: 'json',
+  maxBytes: 1_024,
+  format: 1,
+  schema: z.strictObject({ format: z.literal(1), key: z.string().regex(/^[0-9a-f]{64}$/u) }),
+});
+export const MergeRequestsState = defineState({
+  name: 'merge-requests',
+  path: 'merge-requests/*.json',
+  store: 'json',
+  maxBytes: 1_024,
+  format: 1,
+  schema: z.strictObject({ format: z.literal(1), ask: z.string().regex(/^A[1-9][0-9]*$/u) }),
+});
 
 /** The three ways GitHub merges a pull request. */
 export const MERGE_METHODS = ['merge', 'squash', 'rebase'] as const;

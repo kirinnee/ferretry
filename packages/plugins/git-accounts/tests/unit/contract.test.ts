@@ -263,7 +263,7 @@ describe('git-accounts manifest', () => {
   });
   test('only GitHub is reached, the tokens and keys files are private, and no secret is named', () => {
     expect(manifest.permissions?.network).toEqual(['github.com', 'api.github.com']);
-    expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json']);
+    expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json', 'merge-claims', 'merge-requests']);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
       'cliEnvReads',

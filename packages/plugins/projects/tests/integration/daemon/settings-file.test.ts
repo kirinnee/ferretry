@@ -96,11 +96,13 @@ describe('config/projects/<project-id>.yaml', () => {
 });
 
 describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
-  test('`always` is the one value that loosens: moving into it is held for the owner, and nothing else is', () => {
+  test('every rise in merge permission is held for the owner, including removing never', () => {
     const loosens = PROJECT_SETTINGS_CONFIG.loosens;
     expect(loosens(undefined, { consent: { merge: 'always' } })).toHaveLength(1);
     expect(loosens({ consent: { merge: 'ask' } }, { consent: { merge: 'always' } })).toHaveLength(1);
     expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'always' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'ask' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'never' } }, undefined)).toHaveLength(1);
     expect(
       loosens({ defaults: { runtime: 'a' } }, { defaults: { runtime: 'a' }, consent: { merge: 'always' } }),
     ).toHaveLength(1);

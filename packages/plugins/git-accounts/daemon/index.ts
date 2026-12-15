@@ -26,6 +26,7 @@ import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { MergeConsent } from './features/merge-consent/resolver.ts';
+import { MergeClaims } from './features/merge-consent/claims.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { ownerMapRoutes } from './features/owner-map/routes.ts';
 import { OwnerProposals } from './features/owner-map/proposals.ts';
@@ -169,6 +170,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       keys.gpg = gpgService;
       // Whether a ferret may merge (owner, Q4): the project's setting, a CLAUDE.md line on the default branch, or the owner's yes.
       const consent = new MergeConsent({
+        state: kernel.state,
+        claim: (target, ask) => new MergeClaims(kernel.state).claim(target, ask),
         setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
         api: (account, call) => service.api(account, call),
         asks: () => asks.current(),
