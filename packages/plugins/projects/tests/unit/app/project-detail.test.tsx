@@ -130,6 +130,7 @@ describe('ProjectDetailPage', () => {
       'Provenance',
       'Repositories',
       'GitHub accounts',
+      'Merging',
       'Board',
       'Active ferrets',
       'Branches & worktrees',

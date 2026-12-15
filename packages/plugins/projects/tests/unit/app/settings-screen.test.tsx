@@ -108,7 +108,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     expect(
       [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
-    ).toEqual(['name', 'repos', 'github', 'defaults', 'remove']);
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'remove']);
     await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
 
     // Nothing to save yet: both Saves wait.
