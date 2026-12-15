@@ -75,7 +75,12 @@ const WINDOW = 3_000;
  * window costs less per lag, so it scores more of them a block (at most {@link SHORT_LAGS_PER_BLOCK}), and its search ends sooner.
  */
 const LAGS_PER_BLOCK = 32;
-/** The most lags a block scores on a short window: twice a whole window's, and the work a block stays below a whole search's. */
+/**
+ * The most lags a block scores on a short window once a delay is known: twice a whole window's (unbounded, a re-search moved the
+ * trust flicker of a drifting path). The FIRST search of a stretch (no delay known) is not capped: it scores a whole window's work
+ * a block, so a reply's echo is found in one block and cancelled from the first words (capped, it took 3 blocks, 48 ms, and its
+ * first echo paused the reply again: 28 of 70 echo-only replays against 2).
+ */
 const SHORT_LAGS_PER_BLOCK = 2 * LAGS_PER_BLOCK;
 /**
  * PRIMED FROM THE FIRST PLAYED SAMPLE. The first search waits for only 256 ms of reference sound, so a reply's echo is found while
@@ -628,10 +633,8 @@ export function createEchoCanceller(): EchoCanceller {
     searchFilled = filled;
     searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - MIN_OVERLAP);
     searchShort = filled < WINDOW / 2;
-    searchPerBlock = Math.min(
-      SHORT_LAGS_PER_BLOCK,
-      Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled)),
-    );
+    const perBlock = Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled));
+    searchPerBlock = lagKnown ? Math.min(SHORT_LAGS_PER_BLOCK, perBlock) : perBlock;
     searchNext = 0;
     searchBest = 0;
     searchScore = 0;
