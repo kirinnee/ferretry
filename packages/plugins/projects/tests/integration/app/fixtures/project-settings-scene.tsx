@@ -90,12 +90,6 @@ const client = scripted({
   [FILES]: (call: { query?: Readonly<Record<string, string>> }) =>
     answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
   'GET /v1/git-accounts': [{ id: 'github-1', login: 'fake-octocat', keys: { ssh: { id: 1 } } }],
-  'POST /v1/git-accounts/owner-map/proposals': {
-    id: 'proposal-0000000001',
-    status: 'done',
-    checks: [],
-    rows: [{ owner: 'fake-org', login: 'fake-octocat', accountId: 'github-1', repos: 3, via: 'github-fake' }],
-  },
   'GET /v1/config/file': (call: { query?: Readonly<Record<string, string>> }) =>
     (call.query?.path ?? '').startsWith('projects/')
       ? {
