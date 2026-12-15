@@ -131,10 +131,12 @@ export function gitEnvironment(
       [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
     );
   if (kit?.auth && sshHelper !== undefined) {
-    settings.push(['ssh.variant', 'ssh']);
+    settings.push(['ssh.variant', 'ssh'], ['lfs.ssh.automultiplex', 'false']);
     for (const alias of new Set(aliases)) {
       settings.push([`url.${forge.insteadOf.ssh}.insteadOf`, `git@${alias}:`]);
+      settings.push([`url.${forge.insteadOf.ssh}.insteadOf`, `${alias}:`]);
       settings.push([`url.ssh://git@${forge.host}/.insteadOf`, `ssh://git@${alias}/`]);
+      settings.push([`url.ssh://git@${forge.host}/.insteadOf`, `ssh://${alias}/`]);
     }
   }
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
