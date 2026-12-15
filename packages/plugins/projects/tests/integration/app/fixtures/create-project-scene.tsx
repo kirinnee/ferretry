@@ -99,6 +99,8 @@ const ACCOUNTS = [
  * code, countdown) are Git accounts', so here it is only its idle button, in the position and size the real one has.
  */
 const connectProvider = {
+  /** The provider's public key record says the project's key is complete: the sentence appears only then. */
+  projectKeyStatus: async () => ({ phase: 'ready' as const }),
   panel: ({ connected }: ProjectsConnectAccountProps) => (
     <div>
       <button type="button" className="kt-btn min-h-[44px]" data-fake-connect-card="">

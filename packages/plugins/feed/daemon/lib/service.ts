@@ -101,7 +101,6 @@ export class FeedService {
       return finish('unchanged', `model feed is up to date (sequence ${String(feed.sequence)})`);
     }
 
-    this.#held = { feed, readAt: now };
     await this.deps.documents
       .write({ envelope: envelope.value, readAt: instantFromEpochMs(now) })
       .catch((error: unknown) =>
@@ -109,11 +108,15 @@ export class FeedService {
           reason: error instanceof Error ? error.message : 'unknown',
         }),
       );
-    this.deps.onChanged(feed.sequence);
-    return finish(
+    // The held feed and the read that brought it are set together, AFTER the save: a status read during a slow save sees
+    // the old picture whole, never a fresh feed with no last read.
+    this.#held = { feed, readAt: now };
+    const read = finish(
       'updated',
       `model feed read: sequence ${String(feed.sequence)}, ${String(idCount(feed))} model ids from ${String(Object.keys(feed.models).length)} providers`,
     );
+    this.deps.onChanged(feed.sequence);
+    return read;
   }
 
   /** The model ids the held feed lists for a provider. */
