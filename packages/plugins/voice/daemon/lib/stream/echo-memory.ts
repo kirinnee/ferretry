@@ -83,16 +83,19 @@ export interface OverReplyInput {
   readonly near: boolean;
   /** The reply words recently heard ({@link EchoMemory.recent}). */
   readonly recent: readonly string[];
-  /** Counts only, never words: the log line `voice.stream.echo_dropped`. */
+  /** Counts only, never words: the log line `voice.stream.echo_checked`. */
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly stream: string;
   readonly turn: number;
+  /** Whether an echo verdict decides anything ({@link ECHO_TEXT_ACTS}); off, it is only counted in the log. */
+  readonly acts: boolean;
 }
 
 /**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), or the
  * reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
- * A turn that is the reply's words AND the person's ("mixed") sends the person's words alone. `undefined`: send the turn as heard.
+ * The echo check is LOG-ONLY unless `acts`: it counts what it would have dropped and the turn is sent whole. On, a turn that is
+ * the reply's words AND the person's ("mixed") sends the person's words alone. `undefined`: send the turn as heard.
  */
 export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
   if (!input.chat) return undefined;
@@ -100,19 +103,20 @@ export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
   if (input.over && isStopWordOnly(input.text)) return { drop: 'stop_word' };
   if (!input.over && !input.near) return undefined;
   const split = splitEcho(input.text, input.recent);
-  if (split.verdict === 'person') return undefined;
   const words = wordsOf(input.text).length;
-  if (split.verdict === 'echo') {
-    input.log.info('voice.stream.echo_dropped', { stream: input.stream, turn: input.turn, words });
-    return { drop: 'echo' };
-  }
-  // What is left over the reply is a bare "Stop.": it is the cut itself, as when it is said alone.
-  if (input.over && isStopWordOnly(split.kept)) return { drop: 'stop_word' };
-  input.log.info('voice.stream.echo_trimmed', {
+  const kept = wordsOf(split.kept).length;
+  input.log.info('voice.stream.echo_checked', {
     stream: input.stream,
     turn: input.turn,
+    verdict: split.verdict,
     words,
-    kept: wordsOf(split.kept).length,
+    kept,
+    wouldDrop: words - kept,
+    acted: input.acts,
   });
+  if (!input.acts || split.verdict === 'person') return undefined;
+  if (split.verdict === 'echo') return { drop: 'echo' };
+  // What is left over the reply is a bare "Stop.": it is the cut itself, as when it is said alone.
+  if (input.over && isStopWordOnly(split.kept)) return { drop: 'stop_word' };
   return { send: split.kept };
 }

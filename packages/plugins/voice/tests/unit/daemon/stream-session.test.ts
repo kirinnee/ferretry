@@ -1814,20 +1814,19 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     return r;
   };
 
-  test('the first words of the line, heard back over it, are dropped as an echo and the ferret is sent nothing', async () => {
+  // The echo TEXT check is log-only (ECHO_TEXT_ACTS off): whatever it would have said, the turn is sent whole, as on base.
+  test('the first words of the line, heard back over it, are sent whole: the echo check decides nothing', async () => {
     const r = await heardBack(SAID_BACK);
-    expect(r.sent).toEqual([]);
-    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${SAID_BACK}`]);
   });
 
-  test('a cut that hushed the reply first does not erase what the echo is compared with', async () => {
+  test('a cut that hushed the reply first still sends what was heard', async () => {
     const r = await heardBack(SAID_BACK, { cut: true });
-    // The cut's own note ("[cut after: …]") may go on its own; the echo is never sent as the person's words.
-    expect(r.sent.filter(each => each.message.includes('(voice)'))).toEqual([]);
-    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    // The cut's own note ("[cut after: …]") rides with it, as for any turn after a cut.
+    expect(r.sent.map(each => each.message)).toEqual([`[cut after: nothing] (voice mode on) (voice) ${SAID_BACK}`]);
   });
 
-  test('the echo is counted in the log, never its words', async () => {
+  test('the echo check is counted in the log, never its words', async () => {
     const logged: { message: string; fields?: Record<string, unknown> }[] = [];
     const r = await rig({
       ...decoding(SAID_BACK),
@@ -1839,19 +1838,20 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     say(r, ECHO_LINE);
     await r.talk(1_000);
     await talkThenPause(r);
-    const echoed = logged.filter(entry => entry.message === 'voice.stream.echo_dropped');
-    expect(echoed).toHaveLength(1);
-    expect(echoed[0]?.fields).toMatchObject({ words: 2 });
+    const checked = logged.filter(entry => entry.message === 'voice.stream.echo_checked');
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.fields).toMatchObject({ verdict: 'echo', words: 2, kept: 0, wouldDrop: 2, acted: false });
+    // Counts and the verdict only: no word of what was said, or of the reply, reaches the log.
     expect(JSON.stringify(logged)).not.toContain('Cedar');
+    expect(JSON.stringify(logged)).not.toContain('chess');
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${SAID_BACK}`]);
   });
 
-  test('the last words of the line, whose onset is just after its last sound, are an echo; the same words long after are sent', async () => {
-    const near = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 1_000 });
-    expect(near.sent).toEqual([]);
-    expect(near.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    const far = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 4_000 });
-    expect(far.sent).toHaveLength(1);
-    expect(far.sent[0]?.message).toBe(`(voice mode on) (voice) ${LAST_WORDS}`);
+  test('the last words of the line, near its last sound or long after, are sent whole', async () => {
+    for (const waitMs of [ECHO_LINE.length * 100, ECHO_LINE.length * 100 + 3_000]) {
+      const r = await heardBack(LAST_WORDS, { waitMs });
+      expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${LAST_WORDS}`]);
+    }
   });
 
   test('speech that differs, or adds real words of its own, over the reply is still sent', async () => {
@@ -1899,13 +1899,12 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     'Sea otters live all along the Pacific coast of North America and they depend on dense fur to keep warm.';
   const MIXED = 'Live all all along the Pacific coast of North America. No, Mario, use the staging database.';
 
-  test('a turn of misheard echo and the person’s words sends only the person’s words', async () => {
+  test('a turn of misheard echo and the person’s words is sent whole', async () => {
     const r = await heardBack(MIXED, { line: MISHEARD_LINE });
-    expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) No, Mario, use the staging database.');
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${MIXED}`]);
   });
 
-  test('the person’s words are what is shown, and the log counts words only', async () => {
+  test('the whole turn is what is shown, and the log counts words only', async () => {
     const logged: { message: string; fields?: Record<string, unknown> }[] = [];
     const r = await rig({
       ...decoding(MIXED),
@@ -1917,20 +1916,20 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     say(r, MISHEARD_LINE);
     await r.talk(1_000);
     await talkThenPause(r);
-    expect(logged.filter(entry => entry.message === 'voice.stream.echo_trimmed')).toHaveLength(1);
+    const checked = logged.filter(entry => entry.message === 'voice.stream.echo_checked');
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.fields).toMatchObject({ verdict: 'mixed', acted: false });
     expect(JSON.stringify(logged)).not.toContain('Mario');
-    // What the phone shows as the turn's final words is what was sent, not the whole heard transcript.
+    expect(JSON.stringify(logged)).not.toContain('staging');
     const shown = r.snapshots().filter(snapshot => snapshot.words?.final === true);
-    expect(shown.at(-1)?.words?.text).toBe('No, Mario, use the staging database.');
-    expect(r.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) No, Mario, use the staging database.']);
+    expect(shown.at(-1)?.words?.text).toBe(MIXED);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${MIXED}`]);
   });
 
-  test('a misheard turn that is mostly echo is dropped as an echo', async () => {
-    const r = await heardBack('Live all along the Pacific coast of North America', {
-      line: MISHEARD_LINE,
-    });
-    expect(r.sent).toEqual([]);
-    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+  test('a misheard turn that is mostly echo is sent whole', async () => {
+    const said = 'Live all along the Pacific coast of North America';
+    const r = await heardBack(said, { line: MISHEARD_LINE });
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
   test('a near-miss of a name over the reply is a correction and is sent', async () => {
@@ -2009,7 +2008,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       'I would rather open the staging database tomorrow',
       'I would rather open the staging database tomorrow',
     ],
-    // 4: pure echo is dropped.
+    // 4: pure echo (the matcher alone would drop it).
     ['The water is very cold today.', 'The water is very very cold today', undefined],
     ['They depend on dense fur to keep warm.', 'dense for', undefined],
     ['Their fur grows thick and warm.', 'fur thick', undefined],
@@ -2018,24 +2017,24 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       'We traveled north before breakfast. We traveled north before breakfast.',
       undefined,
     ],
-  ])('over %p, %p sends %p (3397 r1)', async (line, said, message) => {
+  ])('over %p, %p is sent whole (3397 r1; the matcher alone would keep %p)', async (line, said) => {
     const r = await heardBack(said, { line, waitMs: onsetIn(line) });
-    if (message === undefined) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${message}`]);
+    // A turn that reads as unfinished ("dense for") is held first (#3391); quiet then sends it.
+    if (r.snapshot().last === undefined) await r.talk(4_000);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
-  // A stop word that is all the person said, left once the echo goes, is the cut itself over the reply: dropped as when said
-  // alone (the page has already stopped the reply on it).
+  // A stop word beside the reply's words is not a bare stop word, so the turn is sent whole as on base (the matcher alone would
+  // read what is left as the cut itself).
   test.each([
     ['are one of the smallest marine mammals. Stop.', MAMMALS],
     ['the smallest marine mammals stop they are', MAMMALS],
     ['they live all along the pacific. Wait. coast', OTTER],
-  ])('%p over the reply is the cut itself', async (said, line) => {
+  ])('%p over the reply is sent whole', async (said, line) => {
     const r = await heardBack(said, { line, waitMs: onsetIn(line) });
-    expect(r.sent).toEqual([]);
-    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    // A turn that reads as unfinished ("…they are") is held first (#3391); quiet then sends it.
+    if (r.snapshot().last === undefined) await r.talk(4_000);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
   // Review 3397 round 2, both verdicts: every phrase pair through the send path, over the reply and in the tail just after its
@@ -2081,104 +2080,81 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     ['We will meet on the lower and upper floors in the afternoon.', 'lower floors', ''],
     ['The price is twenty five dollars plus tax.', 'The price is 25 dollars plus tax.', ''],
   ];
-  const sends = (said: string, message: string | undefined): string | undefined =>
-    message === undefined ? said : message === '' ? undefined : message;
-  test.each(R2)('over %p, %p (3397 r2)', async (line, said, message) => {
+  test.each(R2)('over %p, %p is sent whole (3397 r2)', async (line, said) => {
     const r = await heardBack(said, { line, waitMs: onsetIn(line) });
-    const sent = sends(said, message);
-    if (sent === undefined) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
-  test.each(R2)('just after %p, %p (3397 r2)', async (line, said, message) => {
+  test.each(R2)('just after %p, %p is sent whole (3397 r2)', async (line, said) => {
     const r = await heardBack(said, { line, waitMs: line.length * 100 });
     if (r.snapshot().last === undefined) await r.talk(4_000);
-    const sent = sends(said, message);
-    if (sent === undefined) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
   test.each([
     [
       'echo and the person',
       'Are one of the smallest marine mammals. Logs folder please.',
-      'Please check the logs folder please.',
+      'Please check the are one of the smallest marine mammals. Logs folder please.',
     ],
-    ['nothing but echo', 'Are one of the smallest marine mammals.', 'Please check the'],
-  ])(
-    'held words and a second take of %s are sent once, the held words never filtered again (3397 r2)',
-    async (_name, take, sent) => {
-      let opened = 0;
-      const texts = ['Please check the', take];
-      const r = await rig({
-        reply: voice(),
-        engine: {
-          openTurn: async () => {
-            const text = texts[Math.min(opened, texts.length - 1)] ?? '';
-            opened += 1;
-            return { push: async () => undefined, finish: async () => said(text), cancel: () => undefined };
-          },
+    [
+      'nothing but echo',
+      'Are one of the smallest marine mammals.',
+      'Please check the are one of the smallest marine mammals.',
+    ],
+  ])('held words and a second take of %s are sent whole, once (3397 r2)', async (_name, take, sent) => {
+    let opened = 0;
+    const texts = ['Please check the', take];
+    const r = await rig({
+      reply: voice(),
+      engine: {
+        openTurn: async () => {
+          const text = texts[Math.min(opened, texts.length - 1)] ?? '';
+          opened += 1;
+          return { push: async () => undefined, finish: async () => said(text), cancel: () => undefined };
         },
-      });
-      r.start(chatWithVoice);
-      await r.talk(600);
-      say(r, OTTER);
-      await r.talk(1_500);
-      await r.talk(1_500, { loud: true });
-      await r.talk(1_200);
-      expect(r.sent).toEqual([]);
-      await r.talk(1_500, { loud: true });
-      await r.talk(4_000);
-      expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
-      const shown = r.snapshots().filter(snapshot => snapshot.words?.final === true);
-      expect(shown.at(-1)?.words?.text).toBe(sent);
-    },
-  );
+      },
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, OTTER);
+    await r.talk(1_500);
+    await r.talk(1_500, { loud: true });
+    await r.talk(1_200);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_500, { loud: true });
+    await r.talk(4_000);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+    const shown = r.snapshots().filter(snapshot => snapshot.words?.final === true);
+    expect(shown.at(-1)?.words?.text).toBe(sent);
+  });
 
-  test('a stop word said apart from the echo is the cut over the reply and the person’s words just after it (3397 r2)', async () => {
+  test('a stop word said apart from the reply’s words is sent whole, over the reply and just after it (3397 r2)', async () => {
     const line = 'We found the cause of the issue before lunch.';
     const said = 'We found the. Pause. Of the issue before lunch.';
     const over = await heardBack(said, { line, waitMs: onsetIn(line) });
-    expect(over.sent).toEqual([]);
-    expect(over.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    expect(over.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
     const after = await heardBack(said, { line, waitMs: line.length * 100 });
-    expect(after.sent.map(each => each.message)).toEqual(['(voice mode on) (voice) Pause']);
+    expect(after.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
-  // Review 3397 round 3, both verdicts, and fresh pairs of the round (`tests/support/echo-pairs.ts`): every pair through the send
-  // path, over the reply and in the tail just after its last sound. `undefined` sends the turn whole, '' drops it as an echo,
-  // and any other text is what is sent; over the reply, a kept bare cut is the cut itself.
-  const R3_ALL: readonly (readonly [string, string, string | undefined])[] = [
-    ...[...R3_PERSON, ...FRESH_PERSON].map(([line, said]) => [line, said, undefined] as const),
-    ...[...R3_CUT, ...FRESH_CUT].map(([line, said, kept]) => [line, said, kept] as const),
-    ...[...R3_ECHO, ...FRESH_ECHO].map(([line, said]) => [line, said, ''] as const),
+  // Review 3397 round 3, and fresh pairs of the round (`tests/support/echo-pairs.ts`): every pair through the send path, over the
+  // reply and in the tail just after its last sound. The echo check is log-only, so each turn is sent whole; the matcher's own
+  // verdicts stay documented in its unit tests.
+  const R3_ALL: readonly (readonly [string, string])[] = [
+    ...[...R3_PERSON, ...FRESH_PERSON, ...R3_CUT, ...FRESH_CUT, ...R3_ECHO, ...FRESH_ECHO].map(
+      ([line, said]) => [line, said] as const,
+    ),
   ];
-  const isCut = (kept: string | undefined): boolean =>
-    kept !== undefined && /^(hold on|shut up|hang on|wait)$/iu.test(kept);
-  test.each(R3_ALL)('over %p, %p (3397 r3)', async (line, said, message) => {
+  test.each(R3_ALL)('over %p, %p is sent whole (3397 r3)', async (line, said) => {
     const r = await heardBack(said, { line, waitMs: onsetIn(line) });
     // A turn that reads as unfinished ("…the chart in?") is held first (#3391); quiet then sends it.
     if (r.snapshot().last === undefined) await r.talk(4_000);
-    const sent = sends(said, message);
-    if (isCut(message)) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
-    } else if (sent === undefined) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
-  test.each(R3_ALL)('just after %p, %p (3397 r3)', async (line, said, message) => {
+  test.each(R3_ALL)('just after %p, %p is sent whole (3397 r3)', async (line, said) => {
     const r = await heardBack(said, { line, waitMs: line.length * 100 });
     await r.talk(4_000);
-    const sent = sends(said, message);
-    if (sent === undefined) {
-      expect(r.sent).toEqual([]);
-      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
-    } else expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${sent}`]);
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
   });
 
   test.each([

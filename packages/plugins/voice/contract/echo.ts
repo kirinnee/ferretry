@@ -68,12 +68,35 @@
  * is never worked out. The words of the reply are given already read by {@link echoWordsOf}; the caller keeps the window of
  * them (the reply heard in the last {@link ECHO_TAIL_MS}, at most {@link ECHO_WORDS_KEPT} words).
  */
-import { STOP_PHRASES, hasStopWord, isStopWordOnly, phraseAt } from './backchannel.ts';
+import { hasStopWord, isStopWordOnly } from './backchannel.ts';
+
+/**
+ * The phrases the matcher reads as one locked unit. Local to the matcher: what stops a reply is `backchannel.ts`, which this
+ * file never widens (the matcher is log-only, so it must not change a single stop-word outcome).
+ */
+const STOP_PHRASES: readonly (readonly string[])[] = [
+  ['hold', 'on'],
+  ['hang', 'on'],
+  ['shut', 'up'],
+  ['wait', 'a', 'sec'],
+  ['wait', 'a', 'second'],
+  ['wait', 'a', 'moment'],
+  ['wait', 'a', 'minute'],
+];
+
+/** How many words of `words` from `at` are one of `phrases`, word for word (0: none). */
+const phraseAt = (words: readonly string[], at: number, phrases: readonly (readonly string[])[]): number =>
+  phrases.find(phrase => phrase.every((word, step) => words[at + step] === word))?.length ?? 0;
 
 /** How long after the reply's last sound its words still count as heard (reverb, the canceller's tail). */
 export const ECHO_TAIL_MS = 2_000;
 /** The most reply words remembered. */
 export const ECHO_WORDS_KEPT = 120;
+/**
+ * Whether the text matcher DECIDES anything. Off: it is only measured (counts in a log line) and every turn is sent whole, since
+ * its review rounds still found real corrections it drops, and dropping a person's words costs more than an echo let through.
+ */
+export const ECHO_TEXT_ACTS: boolean = false;
 
 /** What recognition writes for a hesitation; it is neither echo nor not-echo. */
 const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);

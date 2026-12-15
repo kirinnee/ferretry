@@ -14,6 +14,7 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
+  ECHO_TEXT_ACTS,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
@@ -231,6 +232,7 @@ export class ReplyOut {
       log: this.host.log,
       stream: this.host.streamId,
       turn: turn.turn,
+      acts: ECHO_TEXT_ACTS,
     });
   }
 

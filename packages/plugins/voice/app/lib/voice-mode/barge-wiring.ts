@@ -8,7 +8,7 @@
  *   - `stop`    words proved it: today's cut (hush, the cut note, the rest of the turn dropped).
  *   - `interruptWork`  three real words, or a stop word, while the ferret works (the spoken reply is stopped with it).
  *
- * Words that are only the reply's own coming back through the microphone (`splitEcho`) decide nothing: they neither stop the reply
+ * With `ECHO_TEXT_ACTS` on, words that are only the reply's own coming back through the microphone (`splitEcho`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
  * machine's own timer, so an echo costs a moment of the reply, never the reply. Words that are the reply's AND the person's
  * ("mixed") are read without the reply's: only the person's own words decide.
@@ -19,6 +19,7 @@
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import {
   ECHO_TAIL_MS,
+  ECHO_TEXT_ACTS,
   ECHO_WORDS_KEPT,
   type EchoSplit,
   UNIT_MS,
@@ -61,7 +62,8 @@ export interface BargeWiring {
   release(): void;
 }
 
-export function createBargeWiring(effects: BargeEffects): BargeWiring {
+/** `echoActs`: whether the echo check decides anything ({@link ECHO_TEXT_ACTS}); a parameter only so a test can turn it on. */
+export function createBargeWiring(effects: BargeEffects, echoActs: boolean = ECHO_TEXT_ACTS): BargeWiring {
   const detector = createBargeInDetector();
   const confirm = createBargeConfirm();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
@@ -104,12 +106,16 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     spoken: text => replies.spoken(text, units),
     words({ turn, text }) {
       wins.observe({ working, openTurn });
-      // A stop word outside the echo is the person's (`splitEcho`): it always goes on to stop the reply.
-      const reply = replies.of(turn);
-      const split = compared?.text === text && compared.reply === reply ? compared.split : splitEcho(text, reply);
-      compared = { text, reply, split };
-      if (split.verdict === 'echo') return;
-      const own = split.verdict === 'mixed' ? split.kept : text;
+      // The echo check decides nothing while `ECHO_TEXT_ACTS` is off, and is then not even run (it costs main-thread time).
+      // On, a stop word outside the echo is the person's (`splitEcho`): it always goes on to stop the reply.
+      let own = text;
+      if (echoActs) {
+        const reply = replies.of(turn);
+        const split = compared?.text === text && compared.reply === reply ? compared.split : splitEcho(text, reply);
+        compared = { text, reply, split };
+        if (split.verdict === 'echo') return;
+        if (split.verdict === 'mixed') own = split.kept;
+      }
       act(confirm.words(turn, own));
       wins.words(turn, own);
     },
