@@ -455,12 +455,58 @@ describe('the chat keeps its floor at mid widths', () => {
 });
 
 /**
- * THE DIVIDER SPEAKS FOR THE WIDTH IT DRAWS (rv-2393 item 2): save 720 at 1440, narrow the window to 900, and the column renders
+ * THE FOLD (884px) WITH THE SIDE PANEL OPEN (p24-E): the column once squeezed the chat to ~320px and wrapped its tabs onto a second
+ * row ("Files" alone). Now a row that cannot hold the column AND a 420px chat stacks them, so the chat keeps a usable width and the
+ * tabs sit in one row; 1280 keeps the column beside the chat.
+ */
+describe('an open side panel at the Fold width', () => {
+  const FOLD = { name: '884', width: 884, height: 1_000, phone: false } as const;
+  const WIDE = { name: '1280', width: 1_280, height: 900, phone: false } as const;
+  const tabTops = async (tab: Page): Promise<number[]> =>
+    await tab.evaluate(
+      query => [...document.querySelectorAll(query)].map(node => Math.round(node.getBoundingClientRect().top)),
+      `${ASIDE} [role="tab"]`,
+    );
+  for (const mode of MODES)
+    it(`${mode}: at 884 the chat keeps >= 420px and the Live tabs fit one row`, async () => {
+      const { tab, close } = await open(FOLD, mode);
+      try {
+        await openColumn(tab);
+        const chat = await chatWidth(tab);
+        expect(chat, `the chat is ${chat}px beside an open column at 884`).toBeGreaterThanOrEqual(420);
+        const tops = await tabTops(tab);
+        expect(tops.length, 'the Live tabs are drawn').toBeGreaterThanOrEqual(5);
+        expect(new Set(tops).size, `the tabs wrap onto ${new Set(tops).size} rows`).toBe(1);
+        expect(await clippedText(tab, ASIDE)).toEqual([]);
+        await shot(tab, FOLD, mode, 'open-console');
+      } finally {
+        await close();
+      }
+    });
+  for (const mode of MODES)
+    it(`${mode}: at 1280 the column still sits beside the chat`, async () => {
+      const { tab, close } = await open(WIDE, mode);
+      try {
+        await openColumn(tab);
+        const chatBox = await tab.evaluate(
+          aside => document.querySelector(aside)?.parentElement?.firstElementChild?.getBoundingClientRect().right ?? -1,
+          ASIDE,
+        );
+        const side = await tab.locator(ASIDE).boundingBox();
+        expect(side?.x ?? -1, 'the column starts at the chat’s right edge').toBeGreaterThanOrEqual(chatBox - 0.5);
+        expect(await chatWidth(tab)).toBeGreaterThanOrEqual(420);
+      } finally {
+        await close();
+      }
+    });
+});
+/**
+ * THE DIVIDER SPEAKS FOR THE WIDTH IT DRAWS (rv-2393 item 2): save 720 at 1440, narrow the window to 1000, and the column renders
  * narrower than its saved width. The divider starts from what is DRAWN: it announces the drawn width and the room there really
  * is, and a key or a drag moves the edge from there at once.
  */
 describe('the divider uses the drawn width, not the saved one', () => {
-  const NARROWED = 900;
+  const NARROWED = 1_000;
   const narrowed = async (mode: Mode) => {
     const session = await open(DESK, mode);
     await openColumn(session.tab);
@@ -480,7 +526,7 @@ describe('the divider uses the drawn width, not the saved one', () => {
       const { tab, close } = await narrowed(mode);
       try {
         const drawn = await widthOf(tab, ASIDE);
-        expect(drawn, 'the saved 720 does not fit at 900').toBeLessThan(720);
+        expect(drawn, 'the saved 720 does not fit at 1000').toBeLessThan(720);
         const { now, max } = await announced(tab);
         expect(now, 'valuenow is the drawn width').toBe(Math.round(drawn));
         expect(max, 'valuemax is the most the window allows, not the saved range').toBeLessThanOrEqual(
