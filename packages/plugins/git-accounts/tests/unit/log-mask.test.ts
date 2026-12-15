@@ -102,6 +102,15 @@ describe('maskLog', () => {
     expect(maskLog('one\ntwo', long)).toBe(`${R}\n${R}`);
   });
 
+  test('a spent budget replaces every remaining line and lets no token through (small size; the speed is in tests/perf)', () => {
+    const lines = Array.from({ length: 100 }, (_, at) => `debug ${at} auth=${TOKEN}`);
+    lines.push(...filler(3000, 'ok'));
+    const out = maskLog(lines.join('\n'), around, { ...MASK_LIMITS, checks: 5 }).split('\n');
+    expect(out).toHaveLength(lines.length);
+    expect(out.join('\n')).not.toContain(TOKEN);
+    expect(out.every(line => line === R)).toBe(true);
+  });
+
   test('blank lines and an empty log pass through', () => {
     expect(maskLog('', around)).toBe('');
     expect(maskLog('a\n\n   \nb', around)).toBe('a\n\n   \nb');

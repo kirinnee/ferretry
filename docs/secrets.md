@@ -165,6 +165,10 @@ The rest of what keeps a pass short:
 - **Terminal captures** (up to 5,000 lines of scrollback) go through `cellsAsync`; the full read takes about 50% longer
   wall time than one block, in exchange for gaps of tens of milliseconds.
 
+A CI job log is masked in overlapping windows (overlap: at least 4 KiB, 16 times the longest credential). Declared gap: a
+deliberately inflated encoding of the user's own token (a numeric entity or `\u{…}` with thousands of leading zeros) that is
+longer than that overlap and straddles a window edge is not found.
+
 Other declared gaps: a single token longer than 128 KiB with no separator in a file is one unnamed-secret scan (about 30 ms per
 MiB, M, std rule unchanged); a vault build yields between secrets only once it has held the thread for 16 ms; and a
 provider whose scope has no `textAsync` answers `text` unbounded (the Vault always has it).
