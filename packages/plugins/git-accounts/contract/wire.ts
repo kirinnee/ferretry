@@ -64,16 +64,16 @@ export const GitAccountKeySchema = z.strictObject({
   revoking: z.literal(true).optional(),
   /** An upload whose final account write failed; removal reconciles it by public fingerprint. */
   registrationPending: z.literal(true).optional(),
-  /**
-   * `generated`: made here, private half sealed here. `imported`: the person handed Ferretry the private half (a GPG key),
-   * sealed here. `own`: the person's own SSH key, used through the host's ssh-agent.
-   */
-  source: z.enum(['generated', 'imported', 'own']).optional(),
+  /** `generated`: made here, private half sealed here. `imported`: the person handed Ferretry the private half (a GPG key), sealed here. */
+  source: z.enum(['generated', 'imported']).optional(),
 });
 export type GitAccountKey = z.infer<typeof GitAccountKeySchema>;
 
+/**
+ * What an ACCOUNT holds: a GPG signing key, when the person chose one. SSH keys are not here: each project has its own
+ * (`project-keys.ts`), made when the project gets this account and removed with the project.
+ */
 export const GitAccountKeysSchema = z.strictObject({
-  ssh: GitAccountKeySchema.optional(),
   signing: GitAccountKeySchema.optional(),
 });
 export type GitAccountKeys = z.infer<typeof GitAccountKeysSchema>;
@@ -170,15 +170,11 @@ export const GITHUB_REVOKE_URL = 'https://github.com/settings/applications';
 /** The words no field of any wire shape here may be named by. A test reads every schema against it. */
 export const NO_SECRET_FIELDS = /token|secret|password|private|deviceCode|device_code|accessToken|bearer|digest/iu;
 
-// ─── SSH keys per account (B3) ────────────────────────────────────────────────────────────────────────────────────────
+// ─── keys (B3; SSH keys are per project since P7) ───────────────────────────────────────────────────────────────────────
 
-/** What a key is for: `auth` (push and pull over SSH), `signing` (sign commits), or `both` (one key, two registrations). */
-export const GIT_KEY_PURPOSES = ['auth', 'signing', 'both'] as const;
-export const GitKeyPurposeSchema = z.enum(GIT_KEY_PURPOSES);
-export type GitKeyPurpose = z.infer<typeof GitKeyPurposeSchema>;
-/** The two registrations a key can hold at GitHub; `both` is a request for the two. */
+/** The two registrations a key holds at the host: `auth` (push and pull over SSH) and `signing` (sign commits). */
 export const GitKeyKindSchema = z.enum(['auth', 'signing']);
-/** `ssh`: an ed25519 key held by a per-account ssh-agent. `gpg`: an OpenPGP key held by an in-memory signer. */
+/** `ssh`: a project's own ed25519 key (`project-keys.ts`). `gpg`: an account's OpenPGP key held by an in-memory signer. */
 export const GitKeyFormatSchema = z.enum(['ssh', 'gpg']);
 export type GitKeyFormat = z.infer<typeof GitKeyFormatSchema>;
 export const GitConnectRequestSchema = z.strictObject({
@@ -191,44 +187,23 @@ export const GPG_KEY_BLOCK_MAX = 24 * 1024;
 export type GitKeyKind = z.infer<typeof GitKeyKindSchema>;
 
 /**
- * `POST /v1/git-accounts/:id/keys`. With no `publicKey` Ferretry makes an ed25519 key and registers its public half.
- * With one, the person says "I already have this key on GitHub": it is only recorded (after GitHub confirms the
- * account holds it), the private half is never asked for, and the host's own ssh-agent is used.
+ * `POST /v1/git-accounts/:id/keys`: an account's GPG signing key. With no `keyBlock` Ferretry makes the key; with one the
+ * person hands Ferretry an armored secret key to keep. An SSH key is never asked for here: every project makes its own.
  */
-export const GitKeyRequestSchema = z
-  .strictObject({
-    purpose: GitKeyPurposeSchema,
-    publicKey: SshPublicKeySchema.optional(),
-    /** `gpg`: a GPG signing key (purpose `signing` only). Absent: an SSH key, as before. */
-    format: GitKeyFormatSchema.optional(),
-    /**
-     * `format: gpg` only: an ASCII-armored OpenPGP secret key the person hands Ferretry to keep (sealed, never returned).
-     * Absent with `format: gpg`, Ferretry makes the key. It needs no passphrase.
-     */
-    keyBlock: z
-      .string()
-      .max(GPG_KEY_BLOCK_MAX)
-      .regex(/^\s*-----BEGIN PGP PRIVATE KEY BLOCK-----/u, 'an armored OpenPGP secret key')
-      .optional(),
-  })
-  .refine(
-    request =>
-      request.format === 'gpg'
-        ? request.purpose === 'signing' && request.publicKey === undefined
-        : request.keyBlock === undefined,
-    'a GPG key is for signing only and takes no SSH public key; a key block needs format gpg',
-  );
-export type GitKeyRequest = z.infer<typeof GitKeyRequestSchema>;
-
-/** The public half and what is registered. Never the private half. */
-export const GitKeyResultSchema = z.strictObject({
-  publicKey: SshPublicKeySchema,
-  fingerprint: SshFingerprintSchema,
-  /** The registrations this account holds for the key now. */
-  registered: z.array(GitKeyKindSchema).max(2),
-  source: z.enum(['generated', 'own']),
+export const GitKeyRequestSchema = z.strictObject({
+  purpose: z.literal('signing'),
+  format: z.literal('gpg'),
+  /**
+   * An ASCII-armored OpenPGP secret key the person hands Ferretry to keep (sealed, never returned).
+   * Absent, Ferretry makes the key. It needs no passphrase.
+   */
+  keyBlock: z
+    .string()
+    .max(GPG_KEY_BLOCK_MAX)
+    .regex(/^\s*-----BEGIN PGP PRIVATE KEY BLOCK-----/u, 'an armored OpenPGP secret key')
+    .optional(),
 });
-export type GitKeyResult = z.infer<typeof GitKeyResultSchema>;
+export type GitKeyRequest = z.infer<typeof GitKeyRequestSchema>;
 
 /** What a GPG key request answers: the PUBLIC armored block (GitHub's own copy) and the fingerprint; never the secret key. */
 export const GitGpgKeyResultSchema = z.strictObject({
@@ -240,7 +215,7 @@ export const GitGpgKeyResultSchema = z.strictObject({
 });
 export type GitGpgKeyResult = z.infer<typeof GitGpgKeyResultSchema>;
 
-/** Ferretry holds the private half of this key (the person's own SSH key is theirs, in the host's agent). */
+/** Ferretry holds the private half of this key. */
 export const keptHere = (key: GitAccountKey | undefined): boolean =>
   key !== undefined && (key.source === 'generated' || key.source === 'imported');
 /** A signing key that is an OpenPGP one. */

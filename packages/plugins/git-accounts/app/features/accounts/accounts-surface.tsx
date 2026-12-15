@@ -7,8 +7,13 @@
  */
 import { ConfirmToSee, ExternalLink, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import { useCallback, useEffect, useState } from 'react';
-import { GITHUB_REVOKE_URL, type GitAccount, type GitAccountRemoved } from '../../../contract/index.ts';
-import { listAccounts, removeAccount } from '../../lib/accounts-api.ts';
+import {
+  GITHUB_REVOKE_URL,
+  type GitAccount,
+  type GitAccountRemoved,
+  type GitProjectKeysAnswer,
+} from '../../../contract/index.ts';
+import { listAccounts, listProjectKeys, removeAccount } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { ConnectPanel } from '../connect/connect-panel.tsx';
@@ -19,6 +24,8 @@ export interface AccountsSurfaceProps {
   readonly pollDelay?: (seconds: number) => number;
   readonly now?: () => number;
 }
+
+const NO_PROJECT_KEYS: GitProjectKeysAnswer = { keys: [], pending: [], problems: [] };
 
 interface Removal {
   readonly login: string;
@@ -33,11 +40,17 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
   const [busy, setBusy] = useState(false);
   const [removeFailure, setRemoveFailure] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Removal | null>(null);
+  // What the host holds for each project: a read that fails is an empty list here, never a reason to hide the accounts.
+  const [projectKeys, setProjectKeys] = useState<GitProjectKeysAnswer>(NO_PROJECT_KEYS);
 
   useEffect(() => {
     let current = true;
     setLoadFailure(null);
     setStepUp(false);
+    void listProjectKeys(client).then(
+      next => current && setProjectKeys(next),
+      () => undefined,
+    );
     void listAccounts(client, reads > 0).then(
       next => {
         if (current) setAccounts(next);
@@ -55,6 +68,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
 
   /** Re-reads after a change, so what is on screen is what the daemon holds. */
   const reload = useCallback(() => {
+    void listProjectKeys(client).then(setProjectKeys, () => undefined);
     void listAccounts(client).then(setAccounts, cause => setLoadFailure(explainFailure(cause)));
   }, [client]);
 
@@ -67,6 +81,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
         const result = await removeAccount(client, account.id);
         setRemoved({ login: account.login, result });
         setAccounts(await listAccounts(client));
+        setProjectKeys(await listProjectKeys(client).catch(() => NO_PROJECT_KEYS));
       } catch (cause) {
         setRemoveFailure(explainFailure(cause));
       } finally {
@@ -120,6 +135,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
               busy={busy}
               client={client}
               onChanged={reload}
+              projectKeys={projectKeys}
               onRemove={account => void remove(account)}
             />
           ))}

@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
@@ -15,9 +14,7 @@ import {
   sshCommand,
 } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
-import { AgentSupervisor, type RunFolder } from '../../daemon/features/ssh-keys/agents.ts';
-import { SshKeyService } from '../../daemon/features/ssh-keys/service.ts';
-import { bareNames, tmpRunFolder } from './run-folder.ts';
+import type { GpgKit } from '../../daemon/features/gpg-keys/signer.ts';
 
 const account = (id: number, login: string, extra: Partial<GitAccount> = {}): GitAccount => ({
   id: `github-${String(id)}` as GitAccount['id'],
@@ -165,36 +162,32 @@ describe('the launch source', () => {
   const a = account(1, 'alice');
   const b = account(2, 'bob');
   const spec = (folder: string) => ({ folder }) as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
-  function source(
-    projects: readonly ProjectInfo[],
-    kits: Record<string, AccountKit | undefined> = {
-      'github-1': KIT,
-      'github-2': { ...KIT, socket: '/run/fy/github-2.sock' },
-    },
-  ) {
+  function source(projects: readonly ProjectInfo[], kits: Record<string, AccountKit> = {}) {
     const asked: string[] = [];
     return {
       asked,
       source: accountLaunchParts({
         projects: async () => projects,
         accounts: async () => [a, b],
-        kit: async id => {
-          asked.push(id);
-          return kits[id];
+        // `launchKit(account, project)`: the one function a launch and the push check both call.
+        kit: async (id, projectId) => {
+          asked.push(`${id}@${projectId}`);
+          return kits[id] ?? (id === 'github-1' ? KIT : { ...KIT, socket: '/run/fy/github-2.sock' });
         },
       }),
     };
   }
   const envOf = (parts: readonly LaunchPart[]) => parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []));
 
-  test('a launch inside a linked project gets the env, a launch outside gets none (and no agent is started for it)', async () => {
-    const world = source([project('/work/app', { accounts: ['github-1'] })]);
+  test('a launch inside a linked project gets the PROJECT’S key env, a launch outside gets none', async () => {
+    const app = project('/work/app', { accounts: ['github-1'] });
+    const world = source([app]);
     const inside = await world.source.parts(spec('/work/app/src'));
     expect(inside).toHaveLength(1);
     expect(inside[0]).toMatchObject({ kind: 'pane-env', plugin: 'git-accounts' });
     expect(envOf(inside)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
     expect(await world.source.parts(spec('/elsewhere'))).toEqual([]);
-    expect(world.asked).toEqual(['github-1']);
+    expect(world.asked).toEqual([`github-1@${app.id}`]);
   });
 
   test('two accounts on two projects get two sockets', async () => {
@@ -209,17 +202,22 @@ describe('the launch source', () => {
     expect(two?.GIT_CONFIG_VALUE_1).toBe('2+bob@users.noreply.github.com');
   });
 
-  test('an account with no key Ferretry made, or a project the registry does not know, gives nothing', async () => {
-    expect(
-      await source([project('/work/app', { accounts: ['github-1'] })], { 'github-1': undefined }).source.parts(
-        spec('/work/app'),
-      ),
-    ).toEqual([]);
-    expect(
-      await source([project('/work/app', { accounts: ['github-1'] })], {
-        'github-1': { ...KIT, auth: false, signing: false },
-      }).source.parts(spec('/work/app')),
-    ).toEqual([]);
+  test('a work tree OUTSIDE the project folder is handed the project’s key too (it used to get nothing and push with the host’s ssh)', async () => {
+    const app = project('/work/app', {
+      id: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc' as ProjectInfo['id'],
+      name: 'App',
+      accounts: ['github-1'],
+    });
+    const world = source([app]);
+    const tree = await world.source.parts(spec('/work-worktrees/app-3f2b8c1e/feature-x'));
+    expect(envOf(tree)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
+    expect(world.asked).toEqual([`github-1@${app.id}`]);
+    // Another project's group, a folder that only looks like one, and a group not under a `-worktrees` folder: nothing.
+    expect(await world.source.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+    expect(await world.source.parts(spec('/work/app-3f2b8c1e/x'))).toEqual([]);
+  });
+
+  test('a project the registry does not know, or an account that is not connected, gives nothing', async () => {
     expect(await source([]).source.parts(spec('/work/app'))).toEqual([]);
     expect(await source([project('/work/app', { accounts: ['github-77'] })]).source.parts(spec('/work/app'))).toEqual(
       [],
@@ -227,20 +225,43 @@ describe('the launch source', () => {
   });
 });
 
-describe('a key that cannot be started says so in the pane, and runs with no identity', () => {
-  const PUB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC';
-  const made = (source: 'generated' | 'own'): GitAccount['keys'] => ({
-    ssh: { title: 't', publicKey: PUB, source },
-    signing: { title: 't', publicKey: PUB, source },
+describe('the work tree rule of the one resolver', () => {
+  const app = project('/work/app', {
+    id: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc' as ProjectInfo['id'],
+    name: 'App',
+    accounts: ['github-1'],
   });
-  const launch = (who: GitAccount, kit: () => Promise<AccountKit | undefined>) =>
+  test('<name>-<id8> directly inside a `*-worktrees` folder is the project’s, however deep the tree', () => {
+    for (const folder of [
+      '/work-worktrees/app-3f2b8c1e',
+      '/work-worktrees/app-3f2b8c1e/feature',
+      '/work-worktrees/renamed-3f2b8c1e/feature/src',
+      '/work-worktrees/3f2b8c1e/feature',
+    ])
+      expect(accountForFolder(folder, [app], everyone)).toMatchObject({ account: 'github-1', project: app.id });
+  });
+  test('anything else is not', () => {
+    for (const folder of [
+      '/work-worktrees/app-3f2b8c1f/feature',
+      '/elsewhere/app-3f2b8c1e/feature',
+      '/work-worktrees/xapp3f2b8c1e/feature',
+    ])
+      expect(accountForFolder(folder, [app], everyone)).toBeUndefined();
+  });
+});
+
+describe('a key that cannot be served says so in the pane, and runs with no identity', () => {
+  const launch = (who: GitAccount, kit: () => Promise<AccountKit>, gpg?: () => Promise<GpgKit | undefined>) =>
     accountLaunchParts({
       projects: async () => [project('/work/app', { accounts: ['github-1'] })],
       accounts: async () => [who],
       kit,
+      ...(gpg === undefined ? {} : { gpg }),
     }).parts({ folder: '/work/app' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
+  const paneEnv = (parts: readonly LaunchPart[]): Record<string, string> =>
+    parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0] ?? {};
   const config = (parts: readonly LaunchPart[]): Record<string, string> => {
-    const env = parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0] ?? {};
+    const env = paneEnv(parts);
     return Object.fromEntries(
       Array.from({ length: Number(env.GIT_CONFIG_COUNT ?? 0) }, (_, i) => [
         env[`GIT_CONFIG_KEY_${String(i)}`] as string,
@@ -248,93 +269,57 @@ describe('a key that cannot be started says so in the pane, and runs with no ide
       ]),
     );
   };
+  const unavailable = async (): Promise<AccountKit> => {
+    throw new Error('ssh-agent did not start');
+  };
 
   test('the kit throws: the "key unavailable" sentence, and git is given no identity at all (no agent, no key file, no https)', async () => {
-    const parts = await launch(account(1, 'alice', { keys: made('generated') }), async () => {
-      throw new Error('ssh-agent did not start');
-    });
+    const parts = await launch(account(1, 'alice'), unavailable);
     const text = parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : [])).join('\n');
-    expect(text).toContain('Git account key for this project is unavailable');
+    expect(text).toContain('Git key for this project is unavailable');
     expect(text).toContain('given no identity at all');
     expect(text).not.toContain('did not start');
     const settings = config(parts);
     expect(settings['core.sshCommand']).toContain('IdentityAgent=none');
     expect(settings['core.sshCommand']).toContain('IdentityFile=/dev/null');
     expect(settings['core.sshCommand']).toContain('IdentitiesOnly=yes');
+    expect(paneEnv(parts).GIT_SSH_COMMAND).toBe(settings['core.sshCommand'] as string);
     expect(settings['url.git@github.com:.insteadOf']).toBe('https://github.com/');
     expect([settings['commit.gpgsign'], settings['tag.gpgsign']]).toEqual(['false', 'false']);
-    // Nothing of the account's own key is handed over, and no socket is named.
+    // Nothing of any key is handed over, and no socket is named.
     expect(JSON.stringify(parts)).not.toContain('.sock');
     expect(JSON.stringify(parts)).not.toContain('.pub');
   });
 
-  // Git reads GIT_SSH_COMMAND before core.sshCommand before GIT_SSH, and a configured login may set either variable; core
-  // ferrets merges the pane-env part AFTER the login (pinned in core-ferrets launch-login-env.test.ts). So the part itself
-  // must carry the no-identity command as GIT_SSH_COMMAND, for every kind of generated registration.
-  const paneEnv = (parts: readonly LaunchPart[]): Record<string, string> =>
-    parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0] ?? {};
-  const generatedKeys = (slot: 'ssh' | 'signing'): GitAccount['keys'] => ({
-    [slot]: { title: 't', publicKey: PUB, source: 'generated' },
+  test('a project key that fails does not take the account’s GPG signer with it', async () => {
+    const gpg: GpgKit = { home: '/run/fy/gpg-public', fingerprint: 'A'.repeat(40), program: '/run/fy/shim' };
+    const parts = await launch(account(1, 'alice'), unavailable, async () => gpg);
+    const settings = config(parts);
+    expect(settings['gpg.format']).toBe('openpgp');
+    expect(settings['user.signingkey']).toBe(gpg.fingerprint);
+    expect(settings['core.sshCommand']).toContain('IdentityAgent=none');
+    // Signing is the GPG signer's: it is not switched off.
+    expect(settings['commit.gpgsign']).toBe('true');
+    expect(paneEnv(parts).GIT_CONFIG_PARAMETERS).toBeUndefined();
   });
-  const unavailable = async (): Promise<AccountKit | undefined> => {
-    throw new Error('ssh-agent did not start');
-  };
 
-  test('both slots, auth-only and signing-only generated: the part sets GIT_SSH_COMMAND to the no-identity command', async () => {
-    for (const keys of [made('generated'), generatedKeys('ssh'), generatedKeys('signing')]) {
-      const env = paneEnv(await launch(account(1, 'alice', { keys }), unavailable));
-      for (const word of ['IdentityAgent=none', 'IdentityFile=/dev/null', 'IdentitiesOnly=yes'])
-        expect(env.GIT_SSH_COMMAND).toContain(word);
-      expect(env.GIT_SSH_COMMAND).toBe(config([{ kind: 'pane-env', plugin: 'git-accounts', env }])['core.sshCommand']);
-      expect(config([{ kind: 'pane-env', plugin: 'git-accounts', env }])['url.git@github.com:.insteadOf']).toBe(
-        'https://github.com/',
-      );
-    }
-    // A signing-only key is switched off too; an auth-only one leaves no signing key of Ferretry's to switch off.
-    const signingOnly = config(await launch(account(1, 'alice', { keys: generatedKeys('signing') }), unavailable));
-    expect([signingOnly['commit.gpgsign'], signingOnly['tag.gpgsign']]).toEqual(['false', 'false']);
+  test('a GPG signer that fails is the same sentence and signing is switched off', async () => {
+    const parts = await launch(
+      account(1, 'alice'),
+      async () => KIT,
+      async () => {
+        throw new Error('gpg did not start');
+      },
+    );
+    const settings = config(parts);
+    expect(parts.some(part => part.kind === 'instruction')).toBe(true);
+    expect([settings['commit.gpgsign'], settings['tag.gpgsign']]).toEqual(['false', 'false']);
+    expect(JSON.stringify(parts)).not.toContain('.sock');
   });
 
   // Git applies GIT_CONFIG_PARAMETERS AFTER GIT_CONFIG_COUNT, and a configured login may set it to keep signing on; core
   // ferrets APPENDS the part's value to the login's (pinned in core-ferrets launch-login-env.test.ts, with real git on the
   // merged env). So the part must end the parameters with signing off, and real git must read it that way.
-  test('a login that turns signing ON through GIT_CONFIG_PARAMETERS: after the merge, real git reads signing off', async () => {
-    const login = `'commit.gpgsign'='true' 'tag.gpgsign'='true' 'user.signingkey'='/login/key.pub' 'http.proxy'='http://login.example.test'`;
-    for (const keys of [made('generated'), generatedKeys('ssh'), generatedKeys('signing')]) {
-      const part = paneEnv(await launch(account(1, 'alice', { keys }), unavailable));
-      expect(part.GIT_CONFIG_PARAMETERS).toBeDefined();
-      const git = (name: string): string =>
-        new TextDecoder()
-          .decode(
-            Bun.spawnSync(['git', 'config', '--get', name], {
-              env: {
-                PATH: process.env.PATH ?? '',
-                HOME: '/nonexistent-fy-home',
-                GIT_CONFIG_NOSYSTEM: '1',
-                GIT_CONFIG_GLOBAL: '/dev/null',
-                ...part,
-                // The merge rule core ferrets applies: the part's entries come last.
-                GIT_CONFIG_PARAMETERS: `${login} ${part.GIT_CONFIG_PARAMETERS ?? ''}`,
-              },
-            }).stdout,
-          )
-          .trim();
-      expect(git('commit.gpgsign')).toBe('false');
-      expect(git('tag.gpgsign')).toBe('false');
-      // What the part does not say is the login's own.
-      expect(git('http.proxy')).toBe('http://login.example.test');
-    }
-  });
-
-  // EVERY git-config(1) key that makes git sign by default (spelled out here, not read from the code under test), each
-  // enabled by a login in turn, after the core merge rule: real git must read it false, for every generated-key shape.
-  const SIGNING_ON: readonly (readonly [string, string])[] = [
-    ['commit.gpgsign', 'true'],
-    ['tag.gpgsign', 'true'],
-    ['tag.forceSignAnnotated', 'true'],
-    ['push.gpgSign', 'true'],
-    ['push.gpgSign', 'if-asked'],
-  ];
   const mergedEnv = (part: Record<string, string>, login: string): Record<string, string> => ({
     PATH: process.env.PATH ?? '',
     HOME: '/nonexistent-fy-home',
@@ -343,22 +328,35 @@ describe('a key that cannot be started says so in the pane, and runs with no ide
     ...part,
     GIT_CONFIG_PARAMETERS: `${login} ${part.GIT_CONFIG_PARAMETERS ?? ''}`,
   });
+  // EVERY git-config(1) key that makes git sign by default (spelled out here, not read from the code under test), each
+  // enabled by a login in turn, after the core merge rule: real git must read it false.
+  const SIGNING_ON: readonly (readonly [string, string])[] = [
+    ['commit.gpgsign', 'true'],
+    ['tag.gpgsign', 'true'],
+    ['tag.forceSignAnnotated', 'true'],
+    ['push.gpgSign', 'true'],
+    ['push.gpgSign', 'if-asked'],
+  ];
 
-  test.each(SIGNING_ON)(
-    'a login enabling %s=%s: after the merge, real git reads it false (every key shape)',
-    async (key, value) => {
-      for (const keys of [made('generated'), generatedKeys('ssh'), generatedKeys('signing')]) {
-        const part = paneEnv(await launch(account(1, 'alice', { keys }), unavailable));
-        const out = Bun.spawnSync(['git', 'config', '--get', key], {
-          env: mergedEnv(part, `'${key}'='${value}'`),
-        });
-        expect(new TextDecoder().decode(out.stdout).trim()).toBe('false');
-      }
-    },
-  );
+  test.each(SIGNING_ON)('a login enabling %s=%s: after the merge, real git reads it false', async (key, value) => {
+    const part = paneEnv(await launch(account(1, 'alice'), unavailable));
+    const out = Bun.spawnSync(['git', 'config', '--get', key], { env: mergedEnv(part, `'${key}'='${value}'`) });
+    expect(new TextDecoder().decode(out.stdout).trim()).toBe('false');
+  });
+
+  test('a login that turns signing ON through GIT_CONFIG_PARAMETERS keeps its own other settings', async () => {
+    const login = `'commit.gpgsign'='true' 'user.signingkey'='/login/key.pub' 'http.proxy'='http://login.example.test'`;
+    const part = paneEnv(await launch(account(1, 'alice'), unavailable));
+    const git = (name: string): string =>
+      new TextDecoder()
+        .decode(Bun.spawnSync(['git', 'config', '--get', name], { env: mergedEnv(part, login) }).stdout)
+        .trim();
+    expect(git('commit.gpgsign')).toBe('false');
+    expect(git('http.proxy')).toBe('http://login.example.test');
+  });
 
   test('a login with tag.forceSignAnnotated and an unusable gpg: real `git tag -m` still succeeds (unsigned)', async () => {
-    const part = paneEnv(await launch(account(1, 'alice', { keys: made('generated') }), unavailable));
+    const part = paneEnv(await launch(account(1, 'alice'), unavailable));
     const dir = mkdtempSync(join(tmpdir(), 'fy-sign-'));
     try {
       const login = `'tag.forceSignAnnotated'='true' 'user.signingkey'='/login/key.pub' 'gpg.format'='ssh' 'gpg.ssh.program'='/bin/false'`;
@@ -391,73 +389,10 @@ describe('a key that cannot be started says so in the pane, and runs with no ide
     }
   });
 
-  test('the person’s OWN ssh key beside a generated signing key: ssh is not blocked, signing is off', async () => {
-    const keys: GitAccount['keys'] = {
-      ssh: { title: 't', publicKey: PUB, source: 'own' },
-      signing: { title: 't', publicKey: PUB, source: 'generated' },
-    };
-    const env = paneEnv(await launch(account(1, 'alice', { keys }), unavailable));
-    expect(env.GIT_SSH_COMMAND).toBeUndefined();
-    expect(env.GIT_CONFIG_COUNT).toBe('4');
-    expect(config([{ kind: 'pane-env', plugin: 'git-accounts', env }])['core.sshCommand']).toBeUndefined();
-  });
-
-  test('a key that is RECORDED but whose sealed entry is gone is that same case through the real key service', async () => {
-    const folder = tmpRunFolder();
-    const started: string[] = [];
-    const agents = new AgentSupervisor(
-      {
-        run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }),
-        start: (_program: string, args: readonly string[]) => {
-          started.push(args.at(-1) as string);
-          throw new Error('an agent must not start without a key');
-        },
-      },
-      folder,
-      { after: () => () => undefined, sleep: () => new Promise<void>(() => undefined) },
-      { warn: () => undefined },
-      bareNames,
-    );
-    const who = account(1, 'alice', { keys: made('generated') });
-    const service = new SshKeyService(
-      {
-        find: async () => who,
-        api: async () => {
-          throw new Error('not used');
-        },
-        recordKeys: async () => undefined,
-      },
-      { get: async () => undefined } as unknown as SealedDocumentHandle,
-      agents,
-      () => 'machine',
-    );
-    await expect(service.launchKit(who.id)).rejects.toMatchObject({ status: 503, code: 'agent_unavailable' });
-    const parts = await launch(who, () => service.launchKit(who.id));
-    expect(parts.some(part => part.kind === 'instruction' && part.id === 'git-accounts-key-unavailable')).toBe(true);
-    expect(config(parts)['core.sshCommand']).toContain('IdentityAgent=none');
-    expect(started).toEqual([]);
-    folder.destroy();
-  });
-
-  test('an account with no generated key (none, or the person’s own) keeps today’s launch: nothing, and no warning', async () => {
-    for (const keys of [{}, made('own')]) {
-      const who = account(1, 'alice', { keys });
-      const service = new SshKeyService(
-        { find: async () => who, api: async () => undefined as never, recordKeys: async () => undefined },
-        { get: async () => undefined } as unknown as SealedDocumentHandle,
-        {} as AgentSupervisor,
-        () => 'machine',
-      );
-      expect(await service.launchKit(who.id)).toBeUndefined();
-      expect(await launch(who, () => service.launchKit(who.id))).toEqual([]);
-    }
-  });
-
   test('git itself reads the no-identity command as: no agent, only /dev/null as an identity file, no default key', async () => {
     const ssh = Bun.which('ssh');
     if (ssh === null) return;
-    const env = noIdentityEnvironment(account(1, 'alice', { keys: made('generated') }));
-    const command = env.GIT_CONFIG_VALUE_0 as string;
+    const command = noIdentityEnvironment(account(1, 'alice')).GIT_SSH_COMMAND as string;
     const run = Bun.spawnSync([ssh, ...command.split(' ').slice(1), '-G', 'github.com'], {
       env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent-fy-home' },
     });
@@ -469,100 +404,6 @@ describe('a key that cannot be started says so in the pane, and runs with no ide
   });
 });
 
-describe('the key service hands a launch its kit, and brings the agents back at boot', () => {
-  const PUBLIC = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC';
-  const generated = (): GitAccount['keys'] => ({
-    ssh: { title: 't', publicKey: PUBLIC, source: 'generated' },
-    signing: { title: 't', publicKey: PUBLIC, source: 'generated' },
-  });
-  function world(accounts: readonly GitAccount[], folderOverrides: Partial<RunFolder> = {}) {
-    const folder = Object.assign(tmpRunFolder(), folderOverrides);
-    const started: string[] = [];
-    const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
-    const tools = {
-      run: async (_program: string, args: readonly string[]) => ({
-        exitCode: args[0] === '-' ? 0 : 1,
-        signal: null,
-        stdout: '',
-        stderr: '',
-      }),
-      start: (_program: string, args: readonly string[]) => {
-        started.push(args.at(-1) as string);
-        return {
-          pid: 1,
-          stdout: empty(),
-          stderr: empty(),
-          write: () => undefined,
-          kill: () => undefined,
-          exited: new Promise<number | null>(() => undefined),
-          pipes: [],
-          closePipes: () => undefined,
-        };
-      },
-    };
-    const clock = { after: () => () => undefined, sleep: () => new Promise<void>(() => undefined) };
-    const agents = new AgentSupervisor(tools, folder, clock, { warn: () => undefined }, bareNames);
-    const sealed = {
-      get: async () => JSON.stringify({ privateKey: 'k', publicKey: PUBLIC, fingerprint: 'SHA256:x' }),
-    } as unknown as SealedDocumentHandle;
-    const service = new SshKeyService(
-      {
-        find: async id => accounts.find(account => account.id === id),
-        api: async () => {
-          throw new Error('not used');
-        },
-        recordKeys: async () => undefined,
-      },
-      sealed,
-      agents,
-      () => 'machine',
-    );
-    return { folder, started, service };
-  }
-
-  test('a kit names the socket, a public key file and the pinned known_hosts, in one folder, and says what is registered', async () => {
-    const w = world([account(1, 'a', { keys: generated() })]);
-    const kit = await w.service.launchKit('github-1' as GitAccount['id']);
-    expect(kit).toEqual({
-      socket: `${w.folder.path}/github-1.sock`,
-      publicKeyFile: `${w.folder.path}/github-1.pub`,
-      knownHosts: `${w.folder.path}/known_hosts`,
-      auth: true,
-      signing: true,
-    });
-    expect(readFileSync(kit?.publicKeyFile as string, 'utf8')).toBe(`${PUBLIC}\n`);
-    expect(readFileSync(kit?.knownHosts as string, 'utf8')).toContain('github.com ssh-ed25519 ');
-    expect(statSync(kit?.knownHosts as string).mode & 0o777).toBe(0o600);
-    w.folder.destroy();
-  });
-
-  test('a key the person already had (the host’s agent holds it), or no key, starts no agent and gives no kit', async () => {
-    const own = account(1, 'a', { keys: { ssh: { title: 't', publicKey: PUBLIC, source: 'own' } } });
-    const w = world([own, account(2, 'b')]);
-    expect(await w.service.launchKit('github-1' as GitAccount['id'])).toBeUndefined();
-    expect(await w.service.launchKit('github-2' as GitAccount['id'])).toBeUndefined();
-    expect(await w.service.launchKit('github-3' as GitAccount['id'])).toBeUndefined();
-    expect(w.started).toEqual([]);
-    w.folder.destroy();
-  });
-
-  test('at boot every account with a key Ferretry made gets its agent back at its own path; one that fails is only logged', async () => {
-    const w = world([account(1, 'a', { keys: generated() }), account(2, 'b', { keys: generated() })]);
-    const failed: string[] = [];
-    await w.service.warm(['github-1', 'github-2'] as GitAccount['id'][], id => failed.push(id));
-    expect(w.started).toEqual([`${w.folder.path}/github-1.sock`, `${w.folder.path}/github-2.sock`]);
-    expect(failed).toEqual([]);
-    // An account that is gone, and an agent folder that is not private: logged by id, never thrown, nothing started.
-    await w.service.warm(['github-9'] as GitAccount['id'][], id => failed.push(id));
-    expect(failed).toEqual([]);
-    const open = world([account(1, 'a', { keys: generated() })], { isPrivate: async () => false });
-    await open.service.warm(['github-1'] as GitAccount['id'][], id => failed.push(id));
-    expect(failed).toEqual(['github-1']);
-    expect(open.started).toEqual([]);
-    open.folder.destroy();
-    w.folder.destroy();
-  });
-});
 
 describe('a repository from elsewhere belongs to its project', () => {
   const extra = (path: string) => ({
