@@ -50,10 +50,11 @@ const check = (projects: readonly ProjectInfo[] = [project]) =>
 
 describe('whole Git remote commands', () => {
   test('dot-prefixed repository names are valid, while dot path components are refused', () => {
-    expect(gitRemoteCommand("git-receive-pack 'Acme/.github.git'")).toEqual({
-      repository: 'acme/.github',
-      write: true,
-    });
+    for (const name of ['.github', '.github-private'])
+      expect(gitRemoteCommand(`git-receive-pack 'Acme/${name}.git'`)).toEqual({
+        repository: `acme/${name}`,
+        write: true,
+      });
     for (const path of ['acme/.', 'acme/..', './app', '../app'])
       expect(gitRemoteCommand(`git-receive-pack '${path}'`)).toBeUndefined();
   });
@@ -164,6 +165,18 @@ test('the scan’s canonical .git repo name is not stripped twice or confused wi
   ).toContain('not a repo');
 });
 
+test('dot-prefixed project repos allow both SSH pushes and gh writes', async () => {
+  for (const name of ['.github', '.github-private']) {
+    const dotted = { ...project, repos: [{ path: '.', remote: `https://github.com/acme/${name}` }] };
+    expect(
+      await check([dotted]).check('mine', { argv: ['git@github.com', `git-receive-pack 'acme/${name}.git'`] }),
+    ).toHaveProperty('argv');
+    expect(
+      ghWriteRefusal(['pr', 'edit', '1', '-R', `acme/${name}`, '--title', 'x'], undefined, dotted, account, [account]),
+    ).toBeUndefined();
+  }
+});
+
 test('unconfigured projects and plain folders get no SSH helper', async () => {
   const source = accountLaunchParts({
     projects: async () => [{ ...project, accounts: [] }],
@@ -187,7 +200,33 @@ test('linked launches pin both git SSH settings, set the variant and rewrite nic
   expect(entries).toContainEqual(['core.sshCommand', '/managed/git-ssh']);
   expect(entries).toContainEqual(['ssh.variant', 'ssh']);
   expect(entries).toContainEqual(['url.git@github.com:.insteadOf', 'git@work-host:']);
+  expect(entries).toContainEqual(['url.git@github.com:.insteadOf', 'work-host:']);
+  expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', 'ssh://git@work-host/']);
+  expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', 'ssh://work-host/']);
   expect(env.GIT_SSH_COMMAND).toBe('/managed/git-ssh');
+});
+
+test('managed LFS disables multiplexing and accepts git-lfs’s default argv after that setting', async () => {
+  const env = gitEnvironment(account, kit, undefined, '/managed/git-ssh');
+  const entries = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, at) => [
+    env[`GIT_CONFIG_KEY_${at}`],
+    env[`GIT_CONFIG_VALUE_${at}`],
+  ]);
+  expect(entries).toContainEqual(['lfs.ssh.automultiplex', 'false']);
+  // git-lfs ssh.GetLFSExeAndArgs: optional port, host, one shell-quoted command; no ControlMaster/ControlPath.
+  for (const port of [[], ['-p', '2222']]) {
+    for (const command of ['git-lfs-transfer acme/app.git upload', 'git-lfs-authenticate acme/app.git download']) {
+      const argv = [...port, 'git@github.com', command];
+      expect(gitSshInvocation(argv, 'github.com')?.argv).toEqual(argv);
+      expect(await check().check('mine', { argv })).toHaveProperty('argv');
+    }
+  }
+  expect(
+    gitSshInvocation(
+      ['-oControlMaster=no', '-oControlPath=/tmp/lfs.sock', 'git@github.com', 'git-lfs-transfer acme/app.git upload'],
+      'github.com',
+    ),
+  ).toBeUndefined();
 });
 
 describe('gh writes use the project fence', () => {
@@ -199,7 +238,12 @@ describe('gh writes use the project fence', () => {
     ['issue', 'comment', 'https://github.com/acme/other/issues/1', '--body', 'text'],
     ['run', 'cancel', '12', '-R', 'acme/other'],
     ['api', 'repos/acme/other/issues', '-f', 'title=text'],
-    ['api', '-X', 'DELETE', '/repos/acme/other/issues/1'],
+    ['api', '-X', 'DELETE', '/repos/acme/other/issues/comments/1'],
+    ['pr', 'edit', '5', '--remove-milestone', '-R', 'acme/other', '--title', 'x'],
+    ['issue', 'edit', '5', '--remove-milestone', '--repo=acme/other', '--title', 'x'],
+    ['pr', 'edit', '5', '--body', '-R', 'acme/other', '--title', 'x'],
+    ['pr', 'edit', '5', '--body', '--repo', 'acme/other', '--title', 'x'],
+    ['pr', 'edit', '5', '--body', '--repo=acme/other', '--title', 'x'],
   ])
     test(`${argv.join(' ')} refused`, () => expect(judge(argv)).toBe(refused));
   for (const argv of [
@@ -211,6 +255,18 @@ describe('gh writes use the project fence', () => {
     ['pr', 'view', '12', '-R', 'acme/other'],
     ['api', 'repos/acme/other/issues'],
     ['api', 'user', '-X', 'GET'],
+    ['api', 'graphql', '-f', 'query={viewer{login}}'],
+    ['api', 'graphql', '--method=POST', '--raw-field=query=query{viewer{login}}'],
+    ['api', 'https://api.github.com/graphql', '-f', 'query={viewer{login}}'],
+    ['pr', 'edit', '5', '--remove-milestone', '-R', 'acme/app', '--title', 'x'],
+    ['issue', 'edit', '5', '--remove-milestone', '--repo=acme/app'],
+    ['pr', 'close', '5', '-c', 'https://github.com/acme/other/pull/1'],
+    ['pr', 'close', '5', '--comment', 'https://github.com/acme/other/pull/1'],
+    ['issue', 'close', '5', '-r', 'completed', '-c', 'https://github.com/acme/other/issues/1'],
+    ['issue', 'close', '5', '--reason', 'completed'],
+    ['issue', 'create', '-m', 'https://github.com/acme/other/issues/1'],
+    ['issue', 'create', '--milestone', 'https://github.com/acme/other/issues/1'],
+    ['pr', 'comment', '5', '--edit-last', '--body', 'hello'],
   ])
     test(`${argv.join(' ')} allowed`, () => expect(judge(argv)).toBeUndefined());
   for (const argv of [
@@ -219,6 +275,61 @@ describe('gh writes use the project fence', () => {
     ['pr', 'merge', '--unknown', 'value'],
   ])
     test(`${argv.join(' ')} unresolved`, () => expect(judge(argv)).toContain('this write must name a repo'));
+  for (const endpoint of [
+    'forks',
+    'transfer',
+    'hooks',
+    'keys',
+    'collaborators/person',
+    'contents/file',
+    'git/refs',
+    'settings',
+    'pulls/1/unknown',
+    'issues/1/transfer',
+    'issues/1/../../other/forks',
+    'issues/1%2ftransfer',
+    'issues/1/',
+  ])
+    test(`REST ${endpoint} is outside the supported operations`, () => {
+      expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', 'POST'])).toContain(
+        'not a supported project repository operation',
+      );
+    });
+  for (const [method, endpoint] of [
+    ['POST', 'pulls'],
+    ['PATCH', 'pulls/1'],
+    ['POST', 'pulls/1/reviews'],
+    ['POST', 'pulls/1/comments'],
+    ['POST', 'pulls/1/comments/2/replies'],
+    ['POST', 'pulls/1/requested_reviewers'],
+    ['DELETE', 'pulls/1/requested_reviewers'],
+    ['PUT', 'pulls/1/merge'],
+    ['POST', 'issues'],
+    ['PATCH', 'issues/1'],
+    ['POST', 'issues/1/comments'],
+    ['PATCH', 'issues/comments/1'],
+    ['POST', 'issues/1/labels'],
+    ['PUT', 'issues/1/labels'],
+    ['DELETE', 'issues/1/labels/bug'],
+    ['POST', 'issues/1/assignees'],
+    ['DELETE', 'issues/1/assignees'],
+    ['POST', 'actions/runs/1/rerun'],
+    ['POST', 'actions/runs/1/rerun-failed-jobs'],
+    ['POST', 'actions/runs/1/cancel'],
+    ['POST', 'actions/jobs/1/rerun'],
+    ['POST', 'check-runs/1/rerequest'],
+    ['POST', 'statuses/abc123'],
+  ])
+    test(`REST ${method} ${endpoint} stays in the project`, () => {
+      expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', method as string])).toBeUndefined();
+      expect(judge(['api', `repos/acme/other/${endpoint}`, '-X', method as string])).toBe(refused);
+    });
+  test('REST allow-list is method-specific and unsupported endpoints remain readable', () => {
+    expect(judge(['api', 'repos/acme/app/pulls/1/merge', '-X', 'POST'])).toContain('not a supported');
+    expect(judge(['api', 'repos/acme/app/pulls/1/update-branch', '-X', 'PUT'])).toContain('not a supported');
+    expect(judge(['api', 'repos/acme/other/hooks', '-X', 'GET'])).toBeUndefined();
+    expect(judge(['api', 'graphql', '-f', 'query=mutation {addComment}'])).toBeDefined();
+  });
   test('REST and gh selectors keep literal .git names; only Git transport paths strip the suffix', () => {
     for (const argv of [
       ['api', 'repos/acme/app.git/issues', '-X', 'POST'],

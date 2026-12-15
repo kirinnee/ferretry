@@ -2523,6 +2523,11 @@ environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`
 accidentally bypass the helper. Projects without a connected account and plain folders keep their own Git setup,
 unchecked, until setup.
 
+P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
+mode for linked projects. Until P7 is connected here, a linked account with an own key or no managed push key gets no
+SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing; another Git client that uses
+that socket directly can bypass the helper.
+
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.
 
@@ -2598,9 +2603,14 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
   `PATH`), but `gh` is a large program and a new flag on an allowed command is not checked here.
 - **An agent reading the state home.** Like every holder here: a ferret's own shell runs as the same user.
 - **The credential's scope is the whole account.** GitHub cannot narrow this account's credential to a project.
-  Ferretry fences SSH pushes and `gh` writes against the project's recorded repositories and their account pins.
+  Ferretry fences ferrets' SSH pushes and `gh` writes against the project's recorded repositories and their account pins.
+  The person's own `fy gh` calls keep the account seam's checks but are not fenced to project repositories.
   `-R`, positional PR/issue URLs and non-GET REST endpoints are checked; fields without an explicit method mean POST.
   An unresolved write target is refused. Reads remain open to any repo the account can read.
+  REST writes use a method-specific list of PR, issue and CI operations; forks, transfers, settings, hooks, keys,
+  collaborators, contents and Git refs are refused. GraphQL queries remain readable; raw mutations remain refused by
+  the account seam. SSH compares the requested repository name; it does not verify where GitHub redirects that name
+  after a repository transfer.
   **This stops accidents, not a hostile ferret using the person's own keys by full path**, or deliberately invoking
   SSH itself with an already available agent socket. It is an application check, not a process sandbox.
 - **GAP: a folder decides the account, and a ferret's folder can be broad.** A ferret may name only its own work folder

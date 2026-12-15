@@ -2,6 +2,8 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { projectWriteRefusal } from './policy.ts';
+import { commandFlags } from './gh-flags.ts';
+import { projectRestWrite } from './rest-write.ts';
 
 const READS: ReadonlySet<string> = new Set([
   'pr list',
@@ -21,74 +23,13 @@ const READS: ReadonlySet<string> = new Set([
   'release view',
   'repo view',
 ]);
-const BOOLEAN_FLAGS = new Set([
-  '--draft',
-  '-d',
-  '--web',
-  '-w',
-  '--editor',
-  '-e',
-  '--allow-maintainer-edit',
-  '--no-maintainer-edit',
-  '--approve',
-  '-a',
-  '--request-changes',
-  '-r',
-  '--comment',
-  '-c',
-  '--merge',
-  '-m',
-  '--squash',
-  '-s',
-  '--rebase',
-  '--auto',
-  '--disable-auto',
-  '--admin',
-  '--delete-branch',
-  '--undo',
-  '--failed',
-  '--exit-status',
-]);
-const VALUE_FLAGS = new Set([
-  '-R',
-  '--repo',
-  '--title',
-  '--body',
-  '-b',
-  '--head',
-  '-H',
-  '--base',
-  '-B',
-  '--assignee',
-  '--add-assignee',
-  '--remove-assignee',
-  '--reviewer',
-  '--add-reviewer',
-  '--remove-reviewer',
-  '--label',
-  '-l',
-  '--add-label',
-  '--remove-label',
-  '--milestone',
-  '--remove-milestone',
-  '--project',
-  '-p',
-  '--add-project',
-  '--remove-project',
-  '--reason',
-  '--match-head-commit',
-  '--job',
-  '-j',
-  '--recover',
-  '--subject',
-]);
-
 interface ApiTarget {
   readonly write: boolean;
   readonly repository?: string;
+  readonly refused?: string;
 }
 
-/** Mirrors gh's method selection: fields default to POST; an explicit GET wins. GraphQL writes have no repo fence. */
+/** Mirrors gh's method selection. GraphQL queries read; raw mutations remain refused by the account seam. */
 function apiTarget(argv: readonly string[]): ApiTarget {
   let method: string | undefined;
   let fields = false;
@@ -107,32 +48,52 @@ function apiTarget(argv: readonly string[]): ApiTarget {
       endpoint = arg;
     }
   }
-  const write = (method ?? (fields ? 'POST' : 'GET')) !== 'GET';
+  const selectedMethod = method ?? (fields ? 'POST' : 'GET');
+  const write = selectedMethod !== 'GET';
   const resource = (endpoint ?? '')
     .replace(/^https:\/\/api\.github\.com\//u, '')
     .replace(/^\//u, '')
     .split('?')[0];
-  const match = /^repos\/([^/]+)\/([^/]+)(?:\/|$)/u.exec(resource ?? '');
+  if (resource === 'graphql') return { write: argv.some(arg => /\bmutation\b/u.test(arg)) };
+  const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/u.exec(resource ?? '');
   const repository = match === null ? undefined : repositoryPath(`${match[1]}/${match[2]}`);
+  if (write && repository !== undefined && !projectRestWrite(selectedMethod, match?.[3] ?? ''))
+    return {
+      write,
+      refused:
+        'Refused: this API write is not a supported project repository operation. Use a project PR, issue or CI command.',
+    };
   return { write, ...(repository === undefined ? {} : { repository }) };
+}
+
+/** Scan independently of flag arity. Even a token consumed as another flag's value must be fenced as a selector. */
+function repositorySelectors(argv: readonly string[]): readonly string[] | undefined {
+  const targets: string[] = [];
+  for (let at = 0; at < argv.length; at++) {
+    const arg = argv[at] as string;
+    if (arg !== '-R' && arg !== '--repo' && !arg.startsWith('--repo=')) continue;
+    const value = arg.startsWith('--repo=') ? arg.slice(7) : argv[at + 1];
+    const repository = value === undefined ? undefined : repositoryPath(value.replace(/^github\.com\//iu, ''));
+    if (repository === undefined) return undefined;
+    targets.push(repository);
+  }
+  return targets;
 }
 
 /** All repository selectors count: a PR/issue URL overrides -R in gh, so checking -R alone is insufficient. */
 function commandTargets(argv: readonly string[], fallback: string | undefined): readonly string[] | undefined {
-  const targets: string[] = [];
+  const selectors = repositorySelectors(argv);
+  const flags = commandFlags(`${argv[0]} ${argv[1]}`);
+  if (selectors === undefined || flags === undefined) return undefined;
+  const targets = [...selectors];
   for (let at = 2; at < argv.length; at++) {
     const arg = argv[at] as string;
     if (arg.startsWith('-')) {
       const [name, inline] = arg.split(/=(.*)/su, 2);
-      if (BOOLEAN_FLAGS.has(name as string)) continue;
-      if (!VALUE_FLAGS.has(name as string)) return undefined;
+      if (flags.boolean.has(name as string)) continue;
+      if (!flags.value.has(name as string)) return undefined;
       const value = inline ?? argv[++at];
       if (value === undefined) return undefined;
-      if (name === '-R' || name === '--repo') {
-        const repo = repositoryPath(value.replace(/^github\.com\//iu, ''));
-        if (repo === undefined) return undefined;
-        targets.push(repo);
-      }
     } else if (/^https?:/iu.test(arg)) {
       const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:pull|issues|actions\/runs)\/[0-9]+\/?$/iu.exec(arg);
       const repo = match === null ? undefined : repositoryPath(`${match[1]}/${match[2]}`);
@@ -154,6 +115,7 @@ export function ghWriteRefusal(
   if (argv[0] === 'search' || READS.has(`${argv[0]} ${argv[1]}`)) return undefined;
   const api = argv[0] === 'api' ? apiTarget(argv) : undefined;
   if (api !== undefined && !api.write) return undefined;
+  if (api?.refused !== undefined) return api.refused;
   const targets =
     api === undefined ? commandTargets(argv, fallback) : api.repository === undefined ? undefined : [api.repository];
   if (project === undefined || targets === undefined)
