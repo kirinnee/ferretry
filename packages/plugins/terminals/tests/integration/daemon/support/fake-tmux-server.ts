@@ -46,11 +46,6 @@ export class FakeTmuxServer implements TmuxCommandPort {
   working = false;
   /** What the composer currently holds, as the pane renders it. */
   composer = '';
-  /**
-   * Whether a submitted turn is echoed into the transcript as a sent message (`> continue`, its later lines indented),
-   * the way both harnesses draw one. A local command is never echoed.
-   */
-  echoSubmitted = true;
   /** Local-command mode: Enter consumes the payload without starting a turn. */
   localCommand = false;
   /**
@@ -189,9 +184,7 @@ export class FakeTmuxServer implements TmuxCommandPort {
     }
     if (key === 'Enter' && this.composer.length > 0) {
       // What the pane RECEIVED, which for a collapsed paste is the payload rather than its placeholder.
-      const payload = this.pastedPayloads.get(this.composer) ?? this.composer.trim();
-      this.submitted.push(payload);
-      if (this.echoSubmitted && !this.localCommand) this.transcript += `\n> ${payload.split('\n').join('\n  ')}`;
+      this.submitted.push(this.pastedPayloads.get(this.composer) ?? this.composer.trim());
       this.composer = '';
       this.working = !this.localCommand;
     }

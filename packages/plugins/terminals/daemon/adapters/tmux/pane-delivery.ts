@@ -30,7 +30,6 @@ import {
   paneBlockingPrompt,
   paneResponded,
   readComposer,
-  submitProven,
   retryDelays,
   startupSettleStep,
   type StartupDialogAction,
@@ -87,12 +86,6 @@ const DEFAULTS = {
   pollMs: 250,
   startupSettleMs: 30_000,
 } as const;
-
-/**
- * One look sooner than the first ordinary one after the first Enter: an idle pane has usually started its turn within
- * tens of ms. It may only ACCEPT this payload seen sent (`submitProven`), and it is extra only within that first poll.
- */
-const SUBMIT_GLANCE_MS = 50;
 
 /** A payload could not be delivered, and the message says which half failed. */
 export class PaneDeliveryError extends Error {
@@ -347,15 +340,6 @@ export class TmuxPaneDelivery {
           );
       }
       await this.tmux.sendKey(session, 'Enter');
-      // The glance may only accept this payload proven sent. Whatever else it sees decides nothing: the polls below run
-      // at the same times after this Enter as if it had never been taken, so no window or retry moves.
-      let ahead = 0;
-      if (attempt === 0 && SUBMIT_GLANCE_MS < this.settings.pollMs) {
-        await this.sleep(SUBMIT_GLANCE_MS);
-        const proven = submitProven(before, await captureFrame(this.tmux, session), text);
-        if (proven !== undefined) return proven;
-        ahead = SUBMIT_GLANCE_MS;
-      }
       // Polls counted from the pane's first repaint after this Enter; until then, time against the ceiling.
       let sinceResponse: number | undefined;
       for (
@@ -364,8 +348,7 @@ export class TmuxPaneDelivery {
           ? waited < this.settings.stalledWindowMs
           : sinceResponse < this.settings.submitPolls;
       ) {
-        await this.sleep(this.settings.pollMs - ahead);
-        ahead = 0;
+        await this.sleep(this.settings.pollMs);
         waited += this.settings.pollMs;
         const frame = await captureFrame(this.tmux, session);
         const step = classifySubmit(frame, text, evidence);

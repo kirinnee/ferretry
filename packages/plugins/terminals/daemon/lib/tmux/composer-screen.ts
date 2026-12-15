@@ -421,32 +421,6 @@ export function showsPayload(drawn: string, text: string): boolean {
 }
 
 /**
- * How many times the conversation ABOVE the composer shows this payload as a sent message: a prompt-glyph row
- * (`❯ continue`, `› continue`) and the indented rows wrapped under it, equal to the payload once whitespace is ignored.
- *
- * Both harnesses echo a submitted message that way. A frame showing one more echo than the frame before its Enter has
- * drawn THIS payload as sent — a working line over an empty prompt alone does not, since a TUI that swallowed the
- * Enter can draw exactly that while it still holds the draft. A message wrapped past a blank row is not matched, which
- * only ever leaves it to the ordinary looks.
- */
-export function payloadEchoes(visible: string, text: string): number {
-  const lines = visible.replaceAll('\r\n', '\n').split('\n');
-  const composer = lineIndexOfComposer(lines) ?? lines.length;
-  let echoes = 0;
-  for (let index = 0; index < composer; index += 1) {
-    const match = PROMPT_LINE.exec(lines[index] as string);
-    if (match === null || SELECTOR_ROW.test(lines[index] as string)) continue;
-    const parts = [match[2] ?? ''];
-    while (index + 1 < composer && CLAUDE_QUEUE_CONTINUATION.test(lines[index + 1] as string)) {
-      index += 1;
-      parts.push(lines[index] as string);
-    }
-    if (showsPayload(parts.join('\n'), text)) echoes += 1;
-  }
-  return echoes;
-}
-
-/**
  * Whether rows drawn from the middle of a message are the END of this payload — the part of a queued
  * message a short pane still shows once its head has scrolled off. Too short a tail proves nothing.
  */

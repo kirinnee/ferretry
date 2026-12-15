@@ -1091,8 +1091,9 @@ describe('tmux pane delivery — looking soon', () => {
     ],
     ['a multi-line message', 'first line\nsecond line\nthird line'],
   ] as const) {
-    it(`should spend at most 100 ms asleep delivering ${label} to an instant idle pane`, async () => {
-      // Arrange — a pane that draws at once: the old fixed sleeps cost 350 ms here (100 before the first look, 250 after Enter).
+    it(`should spend at most 275 ms asleep delivering ${label} to an instant idle pane`, async () => {
+      // Arrange — a pane that draws at once: the old fixed sleeps cost 350 ms here (100 before the first look, 250 after
+      // Enter). Only the landing look before Enter is sooner; after Enter nothing is accepted before the 250 ms look.
       const server = new FakeTmuxServer();
       const { subject, slept } = delivery(server);
 
@@ -1101,7 +1102,7 @@ describe('tmux pane delivery — looking soon', () => {
 
       // Assert
       should(server.submitted).deepEqual([text]);
-      should(total(slept)).be.belowOrEqual(100, `slept ${JSON.stringify(slept)}`);
+      should(total(slept)).be.belowOrEqual(275, `slept ${JSON.stringify(slept)}`);
     });
   }
 
@@ -1192,6 +1193,48 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
     // Assert — the working frame proved nothing: the retry came at the old 3 s, and the payload went once.
     should(outcome).equal('turn-started');
     should(server.submitted).deepEqual(['continue']);
+    should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);
+  });
+
+  it('should press Enter again, once, when an old identical echo scrolls back into view over an empty prompt', async () => {
+    // Arrange — the last turn was the same words, scrolled out of view. The first Enter is swallowed; for 180 ms the TUI
+    // draws that old echo back above a working line and an empty prompt, then restores the draft (PR 3444, round 3).
+    const server = new TimedPane();
+    server.swallowEnters = 1;
+    server.afterEnter = {
+      blankForMs: 180,
+      redraw: 'the last frame\n> continue\n• Working (1s • esc to interrupt)\n> \n',
+    };
+    const { subject } = delivery(server);
+
+    // Act
+    const outcome = await subject.deliver(SESSION, 'continue');
+
+    // Assert — an echo on screen is not proof THIS send went: the retry came at the old 3 s, and the payload went once.
+    should(outcome).equal('turn-started');
+    should(server.submitted).deepEqual(['continue']);
+    should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);
+  });
+
+  it('should press Enter again, once, when a clipped older prompt is drawn over an empty prompt', async () => {
+    // Arrange — an older prompt sharing the payload's opening words is drawn clipped (`…`) above a working line and an
+    // empty prompt for 180 ms after a swallowed Enter, then the draft is restored (PR 3444, round 3).
+    const text = 'Please continue checking the newer result';
+    const server = new TimedPane();
+    server.transcript = 'the last frame\n> Please continue checking the earlier result';
+    server.swallowEnters = 1;
+    server.afterEnter = {
+      blankForMs: 180,
+      redraw: 'the last frame\n> Please continue checking…\n• Working (1s • esc to interrupt)\n> \n',
+    };
+    const { subject } = delivery(server);
+
+    // Act
+    const outcome = await subject.deliver(SESSION, text);
+
+    // Assert — a clipped prefix matches either prompt, so it proves nothing: the retry came at the old 3 s, once.
+    should(outcome).equal('turn-started');
+    should(server.submitted).deepEqual([text]);
     should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);
   });
 
