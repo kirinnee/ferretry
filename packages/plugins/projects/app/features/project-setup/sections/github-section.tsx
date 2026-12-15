@@ -2,8 +2,8 @@
  * THE GITHUB BODY (wizard step 4, and a setup section later): which connected GitHub account this project uses.
  *
  * The person picks ONE by hand from the accounts connected on this machine, and ONE press ("Use this account") links it to
- * the project: `PUT /v1/projects/:id/accounts`. Nothing is proposed from SSH nicknames and the machine-wide owner map is not
- * touched. No key is asked for here: Ferretry makes the project its own key when it is linked. With no account connected
+ * the project: `PUT /v1/projects/:id/accounts`. Nothing is proposed from SSH nicknames and no machine-wide file is
+ * written. No key is asked for here: Ferretry makes the project its own key when it is linked. With no account connected
  * the body shows Git accounts' own connect card.
  *
  * `useGithubSetup` is the state and the one write; `GithubSection` draws it. Nothing here is secret: logins and account ids.

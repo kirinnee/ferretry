@@ -25,8 +25,6 @@ import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
-import { ownerMapRoutes } from './features/owner-map/routes.ts';
-import { OwnerProposals } from './features/owner-map/proposals.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
 import { AccountBook } from './lib/accounts.ts';
@@ -209,11 +207,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
       });
-      const ownerProposals = new OwnerProposals({
-        ssh: args => kernel.spawn.run('ssh', args, { timeout: milliseconds(15_000) }),
-        accounts: () => service.list(),
-        nowMs: () => kernel.clock.nowMs(),
-      });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       const boot = async (): Promise<void> => {
@@ -237,7 +230,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
-          ...ownerMapRoutes(ownerProposals, async draft => await needs.gate.audit(draft)),
         },
         hooks: {
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
