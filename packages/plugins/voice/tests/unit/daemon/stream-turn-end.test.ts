@@ -13,6 +13,10 @@ describe('looksUnfinished: the words stopped mid-sentence', () => {
     'Our budget for dinner is.',
     'Who should I send it to...',
     'What room did you leave the charger in…',
+    'Should I send it to the…?',
+    'Should I send it to the...?',
+    'Should I send it to the…?”',
+    'Should I send it to the...?!',
   ])('%s is unfinished', text => {
     expect(looksUnfinished(text)).toBe(true);
   });

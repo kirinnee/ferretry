@@ -45,8 +45,8 @@ const DANGLING: ReadonlySet<string> = new Set([
 
 const OPEN_MARK = /(?:[,;:\-–—…]|\.\.\.)$/u;
 
-/** A question or exclamation mark, possibly followed by closing quotes or brackets: the sentence is over. */
-const END_MARK = /[?!][\p{Pf}\p{Pe}"']*$/u;
+/** A question or exclamation mark, possibly followed by closing quotes or brackets: the sentence is over. Not after an ellipsis ("send it to the…?" trails off). */
+const END_MARK = /(?<!(?:…|\.\.\.)[?!]*)[?!][\p{Pf}\p{Pe}"']*$/u;
 
 /** Whether these words read as stopped in the middle: a trailing comma, dash or ellipsis, or a last word that needs a next one (unless `?`/`!` ends them). */
 export function looksUnfinished(text: string): boolean {
