@@ -141,9 +141,10 @@ describe('the GitHub accounts screen', () => {
         await two.tab.waitForSelector('[data-account]');
         await shot(two.tab, variant, 'connected');
         const hubot = two.tab.locator('[data-account="github-777"]');
-        await hubot.getByRole('radio', { name: 'GPG', exact: true }).check();
+        // The row offers one signing key, GPG (projects sign with their own key); there is no per-row format choice.
+        expect(await hubot.getByRole('radio').count()).toBe(0);
         await shot(two.tab, variant, 'signing-choice');
-        await hubot.getByRole('button', { name: 'Create GPG signing key' }).click();
+        await hubot.getByRole('button', { name: 'Create a GPG signing key' }).click();
         await hubot.getByText('Signing with GPG.').waitFor();
         await shot(two.tab, variant, 'gpg-signing');
         await hubot.getByRole('button', { name: 'Change signing key' }).click();
