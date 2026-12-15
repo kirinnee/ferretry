@@ -1,4 +1,5 @@
 import { milliseconds } from '@ferretry/std';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import { PullsChanged, PullsConfigDef } from '../contract/index.ts';
@@ -47,17 +48,38 @@ export default implementDaemon(manifest, {
         const access = uses.access.current();
         return access === undefined ? undefined : async buzz => await access.buzz(buzz);
       },
-      changed: project => kernel.events.publish(PullsChanged, { project }),
+      changed: (project, detail) =>
+        kernel.events.publish(PullsChanged, detail === undefined ? { project } : { project, ...detail }),
       nowMs: () => kernel.clock.nowMs(),
       random: () => Math.random(),
       log: kernel.log,
       jobs: kernel.jobs,
+      ferretProjects: async ferret => {
+        // Absent while Ferrets is not bound (or throws while the kernel is still building): then no ferret is placed.
+        const folder = await (async () => {
+          try {
+            return (await uses.ferrets.current()?.get(ferret as FerretId))?.folder;
+          } catch {
+            return undefined;
+          }
+        })();
+        if (folder === undefined) return [];
+        return (await needs.projects.list())
+          .filter(project => folder === project.path || folder.startsWith(`${project.path.replace(/\/+$/u, '')}/`))
+          .map(project => project.id);
+      },
       door: configDoorOf(kernel.config),
     });
 
     return {
-      // G3 U5: Tidy asks which PR each worktree branch had.
-      provides: { pulls: branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }) },
+      // G3 U5: Tidy asks which PR each worktree branch had. P10: the push helper, the `gh` shim and the in-app actions
+      // call `poke` the moment they act, so a look at that repository is brought forward.
+      provides: {
+        pulls: {
+          ...branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
+          poke: async request => await watch.service.poke(request),
+        },
+      },
       routes: pullsRoutes(
         {
           github,
@@ -73,6 +95,8 @@ export default implementDaemon(manifest, {
               return gate === undefined ? undefined : async draft => await gate.audit(draft);
             },
             log: kernel.log,
+            // A comment just posted from the app: look at the repository now (it never throws and never waits).
+            poke: request => void watch.service.poke(request),
           },
         },
         watch,

@@ -37,3 +37,26 @@ export function foldCi(signals: readonly CiSignal[]): CiState {
   if (cancelled) return 'cancelled';
   return 'passing';
 }
+
+/** What one check or run shows on a PR page, as far as a fingerprint needs it. */
+export interface CheckFace extends CiSignal {
+  readonly id?: number | undefined;
+  readonly name?: string | null | undefined;
+}
+
+/**
+ * A short, stable fingerprint of the per-check data a PR page draws (each check's name, state and result, in a fixed order).
+ * It moves when ONE check moves even if the folded word (`running`) does not, so the page is told to read again.
+ */
+export function fingerprintChecks(checks: readonly CheckFace[]): string {
+  const lines = checks.map(
+    check => `${check.id ?? ''}|${check.name ?? ''}|${check.status ?? ''}|${check.conclusion ?? ''}`,
+  );
+  let hash = 0x811c9dc5;
+  for (const char of lines.sort().join('\n')) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  return `${checks.length}:${hash.toString(16)}`;
+}
+
+/** Whether a run is queued or running now (it keeps a repository hot). */
+export const isActiveSignal = (signal: CiSignal): boolean =>
+  signal.status === 'in_progress' || WAITING.has(signal.status ?? '');

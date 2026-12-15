@@ -52,6 +52,7 @@ export default definePlugin({
   // E2 buzzes the phone through Access when it is there; without it the watch still keeps and shows PRs.
   // E7 records every post through Gate's audit door; with no Gate no post is made.
   // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
+  // P10: a ferret's poke is limited to its own project, and Ferrets says which folder a ferret works in.
   uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },
@@ -65,6 +66,18 @@ export default definePlugin({
         noStore: true,
         audit: PULLS_AUDIT_SKIP.read,
         guard: PULLS_GUARD,
+      }),
+      // P10 · the edge: a ferret (or the daemon) just pushed, opened or merged, so that repository is looked at now. Names a
+      // repository and one reason word; brings a look forward and reads nothing back, so any caller may make it.
+      route('POST /v1/pulls/poke', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: 'brings a look at a repository forward; nothing is changed and no text is recorded' },
+        guard: { none: 'one word naming whether a look was scheduled; no PR text and never a token' },
+        naturallyIdempotent:
+          'a repeat joins the look already wanted for that repository (one real look per 5 s), so it changes nothing more',
       }),
       route('PATCH /v1/pulls/watch/:project', {
         minimum: 'operator',
