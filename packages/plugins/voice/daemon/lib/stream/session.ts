@@ -14,6 +14,7 @@ import {
   StreamStartSchema,
   type StreamState,
   TICK_MS,
+  UNIT_MS,
   TURN_MAX_MS,
   type TurnOutcome,
   UnitAssembler,
@@ -27,7 +28,7 @@ import {
   decodeUplinkUnit,
 } from '../../../contract/index.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
-import { Deliverer, type SendMessage } from './deliver.ts';
+import { Deliverer, type SendMessage, type SendTiming } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { applyGlossary } from './glossary.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
@@ -119,6 +120,8 @@ export class VoiceStream implements SocketHandler {
     cap: SAMPLES_CAP,
   });
   private readonly cancels: (() => void)[] = [];
+  /** The one-shot that looks at the pause on time, when less than a tick of it is left (cancelled by new voice, the turn's end or the stream's). */
+  private pauseCheck: (() => void) | undefined;
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
   private readonly deliverer: Deliverer;
@@ -446,6 +449,7 @@ export class VoiceStream implements SocketHandler {
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
+    this.watchPause(silence, muted);
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
     const capped = length >= TURN_MAX_SAMPLES;
     if (muted || (!isDictation(this.start) && silence >= this.doneSamples) || capped) {
@@ -460,6 +464,26 @@ export class VoiceStream implements SocketHandler {
     const heard = await (await this.stream()).push(this.samples.slice(this.pushedTo, upTo));
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined) this.setWords(heard, false);
+  }
+
+  /**
+   * The pause rule is the same (`doneSamples` of arrived quiet); only WHEN it is looked at changes: with less than one tick of it left, one
+   * check is set for when it will have passed, so a turn is not finished up to a whole tick late. Voice that comes back cancels it.
+   */
+  private watchPause(silence: number, muted: boolean): void {
+    const left = this.doneSamples - silence;
+    if (muted || isDictation(this.start) || left <= 0 || left >= (TICK_MS / 1000) * SECOND) {
+      this.pauseCheck?.();
+      this.pauseCheck = undefined;
+      return;
+    }
+    if (this.pauseCheck !== undefined) return;
+    const cancel = this.parts.clock.after(milliseconds((left / SECOND) * 1000 + UNIT_MS), () => {
+      this.pauseCheck = undefined;
+      if (!this.ended) void this.step();
+    });
+    this.pauseCheck = cancel;
+    this.cancels.push(cancel);
   }
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
@@ -491,7 +515,14 @@ export class VoiceStream implements SocketHandler {
     this.samples.dropBefore(cut);
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
+    this.pauseCheck?.();
+    this.pauseCheck = undefined;
+    const flushStart = this.parts.clock.nowMs();
     const heard = await this.decodeWithin(audio, heardLength);
+    const timing = {
+      pauseLagMs: Math.max(0, Math.round(flushStart - speechEndMs)),
+      flushMs: Math.max(0, Math.round(this.parts.clock.nowMs() - flushStart)),
+    };
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
@@ -514,26 +545,30 @@ export class VoiceStream implements SocketHandler {
       this.phase = 'idle';
       return;
     }
-    return this.sendWords(words, turn);
+    return this.sendWords(words, turn, timing);
   }
 
   private async sendHeld(): Promise<void> {
     const held = this.held.waiting();
     if (held === undefined) return;
     this.phase = 'working';
-    await this.sendWords(held.text, held.turn);
+    await this.sendWords(held.text, held.turn, { pauseLagMs: 0, flushMs: 0 });
   }
 
   /** The tail of a turn: the phone is proved alive by a nonce issued after the decode, then the words go (or are kept). */
-  private async sendWords(text: string, turn: number): Promise<void> {
-    const pausedAfter = this.nonces.seq;
+  private async sendWords(text: string, turn: number, timing: Omit<SendTiming, 'proofMs'>): Promise<void> {
+    const pausedAfter = this.nonces.last;
     this.setWords(text, true);
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
+    // The final words go down at once, not on the next tick; their nonce is issued after the decode, so it is the one that proves the phone.
+    this.emit(false);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
+    const proofStart = this.parts.clock.nowMs();
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
+    const proofMs = Math.max(0, Math.round(this.parts.clock.nowMs() - proofStart));
     if (this.ended) return;
     const unsent = this.held.take();
     if (!proved) {
@@ -541,7 +576,7 @@ export class VoiceStream implements SocketHandler {
       if (unsent !== undefined) this.deliverer.keep(unsent.text, unsent.turn);
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
-    await this.deliverer.deliver(text, turn);
+    await this.deliverer.deliver(text, turn, { ...timing, proofMs });
   }
 
   private finalBudget(samples: number): number {
@@ -622,8 +657,11 @@ export class VoiceStream implements SocketHandler {
     this.words = newWords(this.words, this.turn, applyGlossary(text), final);
   }
 
-  /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
-  private emit(): void {
+  /**
+   * One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. `withSound: false` is a
+   * unit between ticks (state and words only): every unit carries one tick of reply audio, so an extra one with sound would play it too fast.
+   */
+  private emit(withSound = true): void {
     if (this.ended) return;
     if (this.parts.downstream.bufferedBytes() > MAX_BUFFERED) {
       this.endWith(STREAM_CLOSES.overloaded);
@@ -643,7 +681,9 @@ export class VoiceStream implements SocketHandler {
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
     const reply =
-      this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: this.replyOut.nextSound() } : undefined;
+      this.start?.reply === 'machine'
+        ? { state: this.replyOut.state, sound: withSound ? this.replyOut.nextSound() : undefined }
+        : undefined;
     const kept =
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined

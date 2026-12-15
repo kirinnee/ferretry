@@ -51,12 +51,19 @@ export interface DeliverHost {
   readonly settle: (outcome: TurnOutcome) => void;
 }
 
+/** Where a finished turn's time went, whole milliseconds (numbers only, never words): the pause check, the engine's flush, the phone's proof. */
+export interface SendTiming {
+  readonly pauseLagMs: number;
+  readonly flushMs: number;
+  readonly proofMs: number;
+}
+
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
 
   constructor(private readonly host: DeliverHost) {}
 
-  async deliver(text: string, turn: number): Promise<void> {
+  async deliver(text: string, turn: number, timing: SendTiming): Promise<void> {
     const { host } = this;
     const { parts } = host;
     // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
@@ -82,7 +89,7 @@ export class Deliverer {
     host.said.delivered(sending);
     if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
-    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn });
+    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, ...timing });
     host.settle({ turn, outcome: 'sent', sendId });
   }
 
