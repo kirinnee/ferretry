@@ -84,6 +84,7 @@ export function world(
       return ok(made);
     },
     remove: async id => ok(projects.find(each => each.id === id) as ProjectInfo),
+    mergeConsent: async () => 'ask',
     settings: async () => undefined,
     setAccounts: async (id, ids) => {
       linked.set(id, ids);
