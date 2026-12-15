@@ -224,6 +224,17 @@ describe('what the route refuses, with a sentence and nothing stored', () => {
     expectNoTokenAnywhere([CLASSIC], down.world);
   });
 
+  test('a good token whose /user answer says no who it is for is refused (502) and nothing is stored', async () => {
+    const { answer, world } = await refused({ token: CLASSIC }, github => {
+      classic(github);
+      github.user = { message: 'surprise' };
+    });
+    expect(answer.status).toBe(502);
+    expect(answer.json()).toMatchObject({ code: 'provider_refused' });
+    expect(answer.json<{ error: string }>().error).toContain('did not say who that token is for');
+    expectNoTokenAnywhere([CLASSIC], world);
+  });
+
   test('a token for another login than the step needs is refused and not stored', async () => {
     const { answer } = await refused({ token: CLASSIC, expectedLogin: 'someone-else' });
     expect(answer.status).toBe(409);
