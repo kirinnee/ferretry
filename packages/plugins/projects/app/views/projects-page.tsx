@@ -29,7 +29,7 @@ import { type ProjectsClient, reasonOf } from '../lib/client.ts';
 import { suggestedRows } from '../lib/suggestions-model.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
-import { alreadyRegistered, insideProjectOf, registerProject } from '../lib/projects-api.ts';
+import { alreadyRegistered, insideProjectOf, isHomeFolderRefusal, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
 import { projectsStoreFor } from './context.ts';
 import { ProjectsHub } from './projects-hub.tsx';
@@ -119,7 +119,13 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     } catch (reason) {
       if (onScreen.current !== issued) return false;
       const inside = insideProjectOf(reason);
-      setStatus({ phase: 'refused', request, message: reasonOf(reason), ...(inside === undefined ? {} : { inside }) });
+      setStatus({
+        phase: 'refused',
+        request,
+        message: reasonOf(reason),
+        ...(inside === undefined ? {} : { inside }),
+        ...(isHomeFolderRefusal(reason) ? { home: true as const } : {}),
+      });
       return false;
     }
   };

@@ -88,8 +88,8 @@ describe('a link to the home folder is the home folder', () => {
     const toHome = await w.register(join(w.home, 'linkhome'));
     const toParent = await w.register(join(w.home, 'uplink'));
 
-    expect([toHome.status, toHome.json<{ code: string }>().code]).toEqual([422, 'project_registration_failed']);
-    expect([toParent.status, toParent.json<{ code: string }>().code]).toEqual([422, 'project_registration_failed']);
+    expect([toHome.status, toHome.json<{ code: string }>().code]).toEqual([422, 'home_folder']);
+    expect([toParent.status, toParent.json<{ code: string }>().code]).toEqual([422, 'home_folder']);
     expect(await w.paths()).toEqual([]);
   });
 

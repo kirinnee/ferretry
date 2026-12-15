@@ -4,6 +4,7 @@ import { TriangleAlert } from 'lucide-react';
 import { useId } from 'react';
 import type { ProjectRef } from '../../../contract/index.ts';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
+import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
 import { CloneProgress } from './clone-progress.tsx';
 import {
   type CreateDraft,
@@ -19,7 +20,8 @@ export interface NameStepProps {
   readonly onDraftChange: (draft: CreateDraft) => void;
   readonly status: ProjectRegistrationStatus | null;
   readonly onBack: () => void;
-  readonly onCreate: () => void;
+  /** `confirmHome`: the person chose "Use my home folder anyway" for the folder this request names. */
+  readonly onCreate: (confirmHome?: boolean) => void;
   /** The folder is inside a project that already exists: open that one instead. */
   readonly onOpenInstead?: (project: ProjectRef) => void;
 }
@@ -31,6 +33,7 @@ export function NameStep({ draft, progress, onDraftChange, status, onBack, onCre
   const submit = (): void => {
     if (verdict.request !== null && !busy) onCreate();
   };
+  const refusedHome = status?.phase === 'refused' && status.home === true;
   return (
     <StepPageFrame
       title="What is it called?"
@@ -94,7 +97,8 @@ export function NameStep({ draft, progress, onDraftChange, status, onBack, onCre
             )}
           </div>
         )}
-        {status?.phase === 'refused' && status.inside === undefined && (
+        {refusedHome && <HomeFolderWarning busy={busy} onPickInside={onBack} onUseAnyway={() => onCreate(true)} />}
+        {status?.phase === 'refused' && status.inside === undefined && !refusedHome && (
           <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
             <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
             <span className="grid gap-0.5">

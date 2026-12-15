@@ -79,7 +79,14 @@ export const implementProjects = (
       return {
         routes: {
           'GET /v1/projects': listRoute(registry),
-          'POST /v1/projects': registerRoute(registry, jobs),
+          'POST /v1/projects': registerRoute(registry, jobs, {
+            home: () => machine.home(),
+            record: () => {
+              const gate = uses.gate.current();
+              return gate === undefined ? undefined : async draft => await gate.audit(draft);
+            },
+            log: kernel.log,
+          }),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),

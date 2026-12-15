@@ -119,9 +119,12 @@ export function CreateProjectFlow({
     })).catch(() => undefined);
   }, [client, finished]);
 
-  const create = (): void => {
-    const { request } = createVerdict(draft);
-    if (request === null) return;
+  const create = (confirmHome = false): void => {
+    const { request: drafted } = createVerdict(draft);
+    if (drafted === null) return;
+    // "Use my home folder anyway" is the person's word, sent only with the request for the folder they were warned about.
+    const request: RegisterProjectRequest =
+      confirmHome && drafted.kind === 'existing-folder' ? { ...drafted, confirmHome: true } : drafted;
     setRegistering(request);
     void onRegister(request).then(accepted => {
       if (!accepted) setRegistering(null);

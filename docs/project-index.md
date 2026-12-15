@@ -90,6 +90,19 @@ which would list what `.gitignore` hides.
 ferret file reader): `.env*`, `*.pem`, `*.key`, `id_*`, `.netrc`, `.npmrc`, sign-in files such as `auth.json` and
 `hosts.yml`, and anything under a key store folder. Matches are dropped and counted `denied`.
 
+**The Files list shows less than the index holds, and the secret set never.** One predicate (`visibilityOf` in
+`folders/fence.ts`) is read by the build and by the route:
+
+- **Secret (never listed, never searched, toggle or not, on the host too):** everything above, plus `.secrets*`, `.okta*`,
+  `.aws`, `.kube`, `.docker/config.json`, `.config/gh`, `.git-credentials`, `*_history`, `credentials*`, `.ferretry*`,
+  `.claude*` and `.codex*`, at any depth. The build drops them (counted `denied`); the route filters again, so an index that
+  held one still never answers it. `.env.example` stays in this set through the shared list (it over-matches on purpose).
+- **Hidden (default):** every other dot-entry at any depth, except `.github`, `.gitignore`, `.gitattributes`, `.editorconfig`,
+  `.prettierrc*`, `.eslintrc*`, `.nvmrc` and `.tool-versions`. `.envrc` is hidden, not allow-listed. `?showHidden=true`
+  (the app's "Show hidden files") lists them. A ferret never gets them, whatever it sends. The plain walk (a folder that is
+  not a repository) still does not enter dot-FOLDERS; it lists dot-FILES.
+- The app's footer says "Private files are never listed here."
+
 ## What is not read: the skip list
 
 **Shared path rules.** One policy judges the **real** path (links resolved) for the picker, the repository scan and the
@@ -117,8 +130,9 @@ not apply it.
 path outside it (`folders/policy.ts`). The anchors `/` and the home are never inspected for sign-in markers; their
 descendants are, one folder at a time.
 
-Registering a **broad root** (`/`, the home, `/home`, `/Users`) is allowed and the app warns first ("This is your whole disk or
-home folder — the index will be partial"). The caps below keep it finite.
+Registering a **broad root** (`/`, the home, `/home`, `/Users`) is a **warned, explicit choice**: `POST /v1/projects` refuses it
+with `422 home_folder` unless the request carries `confirmHome: true` (an `existing-folder` request from a person; a ferret that
+sends it gets `403 home_folder_person_only`). The app says "This is your whole home folder. Ferrets and paired devices could see every file in it. Pick a project folder inside it instead." with **Pick a folder inside** first and **Use my home folder anyway** second; a confirmed registration writes one `project.home-registered` audit line (project id and folder). A project that already is the home folder shows the same warning on its page (computed from the folder, never stored). Suggestions never offer the home or a folder above it. The caps below keep an index of a broad root finite.
 
 ## The cap, and what "partial" means
 
