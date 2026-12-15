@@ -276,6 +276,40 @@ describe('another project’s worktrees are never this project’s to remove', (
     expect(fake.removals.map(call => call.path)).toEqual([mine]);
   });
 
+  test('a checkout filed under this project that holds or sits inside another project is left, naming it, and never removed', async () => {
+    const probe = await nested([]);
+    const plain = probe.under(probe.parent, 'alpha-ab12/feat-plain-cd34');
+    const holder = probe.under(probe.parent, 'alpha-ab12/feat-holder-cd34');
+    const inner = `${holder}/sub`;
+    const machine = fakeMachine(['/work', MAIN_A, inner], { [MAIN_A]: COMMON_A, [inner]: `${inner}/.git` });
+    const { registry } = registryOver(machine);
+    const child = await registry.register({ kind: 'existing-folder', path: MAIN_A });
+    const parent = await registry.register({ kind: 'existing-folder', path: '/work' });
+    const stranger = await registry.register({ kind: 'existing-folder', path: inner });
+    if (!child.ok || !parent.ok || !stranger.ok) throw new Error('setup');
+    await registry.recordRepos(parent.value.id, [{ path: 'alpha' }], true);
+    const fake = world([
+      { path: plain, branch: 'plain' },
+      { path: holder, branch: 'holder' },
+    ]);
+    const removal = new ProjectRemoval({ registry, ferrets: () => fake.ferrets });
+
+    const shown = (await removal.preview(parent.value.id))?.worktrees ?? [];
+    expect(shown.map(each => [each.id, each.fate])).toEqual([
+      [holder, 'leave'],
+      [plain, 'remove'],
+    ]);
+    const held = shown.find(each => each.id === holder);
+    expect(held?.reason).toContain(stranger.value.name);
+    expect(held?.reason).toContain(inner);
+    expect(held?.stoppedBy).toEqual([]);
+
+    const answer = await removal.remove(parent.value.id, { worktrees: 'remove' });
+    expect(answer.removed).toEqual([plain]);
+    expect(answer.left).toEqual([{ id: holder, reason: held?.reason ?? '' }]);
+    expect(fake.removals.map(call => call.path)).toEqual([plain]);
+  });
+
   test('a repository nobody else holds still gives up every checkout of it, except one filed under another project', async () => {
     const machine = fakeMachine([MAIN_A, '/other'], { [MAIN_A]: COMMON_A, '/other': '/other/.git' });
     const { registry } = registryOver(machine);

@@ -213,11 +213,14 @@ export class ProjectRemoval {
     // another project's group, or at or around another project's folder, is never listed.
     const others = (await this.deps.registry.list()).filter(other => other.id !== project.id);
     const othersGroups = others.map(other => projectGroup(other));
+    // Another project's folder that this checkout is, holds, or sits inside.
+    const entangled = (row: RepoWorktreeRow): ProjectInfo | undefined =>
+      others.find(other => row.path === other.path || isInside(row.path, other.path) || isInside(other.path, row.path));
     const claimed = (row: RepoWorktreeRow): boolean =>
       othersGroups.some(other => filedUnderGroup(row.path, other)) ||
-      // What Ferretry filed under this project's own group is this project's wherever it sits (a parent's folder may hold it).
-      (!filedUnderGroup(row.path, group) &&
-        others.some(other => isInside(row.path, other.path) || isInside(other.path, row.path)));
+      // What Ferretry filed under this project's own group is this project's wherever it sits (a parent's folder may hold
+      // it), and is listed even around another project so it can be named and left; the rest is not this project's to show.
+      (!filedUnderGroup(row.path, group) && entangled(row) !== undefined);
     const sharedWithAnother = (repo: { folder: string; commonDirectory: string }): boolean =>
       others.some(
         other =>
@@ -267,7 +270,8 @@ export class ProjectRemoval {
     }
 
     const worktrees: RemovalWorktree[] = [];
-    for (const { row, repo } of rows.values()) worktrees.push(await this.#describe(project, ferrets, row, repo));
+    for (const { row, repo } of rows.values())
+      worktrees.push(await this.#describe(project, ferrets, row, repo, entangled(row)));
     worktrees.sort((a, b) => a.repo.localeCompare(b.repo) || a.id.localeCompare(b.id));
     return {
       project: { id: project.id, name: project.name },
@@ -283,9 +287,10 @@ export class ProjectRemoval {
     ferrets: RemovalFerrets,
     row: RepoWorktreeRow,
     repo: string,
+    holds?: ProjectInfo,
   ): Promise<RemovalWorktree> {
     const home = row.path === project.path || isInside(project.path, row.path);
-    const checkable = row.tracked !== 'none' && !home;
+    const checkable = row.tracked !== 'none' && !home && holds === undefined;
     let decision: WorktreeRemovalDecision | undefined;
     if (checkable) decision = await ferrets.checkWorktreeRemoval?.(row.path).catch(() => undefined);
 
@@ -326,12 +331,14 @@ export class ProjectRemoval {
     for (const blocker of blockers) if (blocker.override === undefined) stoppedBy.push(blocker.message);
     if (checkable && row.ferrets === undefined) stoppedBy.push('who is working in it could not be read');
 
-    const left = row.tracked === 'none' || home;
+    const left = row.tracked === 'none' || home || holds !== undefined;
     const reason = home
       ? 'It holds the project’s own folder, which stays.'
-      : row.tracked === 'none'
-        ? 'You made it by hand, not Ferretry, so it stays. Remove it with git if you want it gone.'
-        : undefined;
+      : holds !== undefined
+        ? `It is, holds or sits inside the project ${holds.name} (${holds.path}), which stays.`
+        : row.tracked === 'none'
+          ? 'You made it by hand, not Ferretry, so it stays. Remove it with git if you want it gone.'
+          : undefined;
     return {
       id: row.path,
       repo,
