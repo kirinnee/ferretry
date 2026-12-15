@@ -21,8 +21,12 @@ export const GITHUB_SCOPES = [
 ] as const;
 
 /** Revocation needs admin:gpg_key; only an explicit GPG consent asks for it. */
-export const githubScopes = (signingFormat: 'ssh' | 'gpg'): readonly string[] =>
-  signingFormat === 'gpg' ? [...GITHUB_SCOPES, 'admin:gpg_key'] : GITHUB_SCOPES;
+export const githubScopes = (signingFormat: 'ssh' | 'gpg', webhooks = false): readonly string[] => [
+  ...GITHUB_SCOPES,
+  ...(signingFormat === 'gpg' ? ['admin:gpg_key'] : []),
+  // P16: only a person who turns on instant PR updates is asked for hook management (a wider consent, said so on screen).
+  ...(webhooks ? ['admin:repo_hook'] : []),
+];
 
 /**
  * What the consent screen says about the scopes, in plain words. `repo` is the strong one and is said plainly: the

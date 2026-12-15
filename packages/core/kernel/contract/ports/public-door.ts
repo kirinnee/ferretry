@@ -1,7 +1,7 @@
 import type { ApiHeaders } from '../http.ts';
 
-/** The security allow-list for public HTTP routes and listeners; declaring a permission cannot extend it. */
-export const PUBLIC_DOOR_PLUGINS = ['connector'] as const;
+/** The security allow-list for public HTTP routes and listeners; declaring a permission cannot extend it. `pulls` serves exactly one route, the signed GitHub webhook poke (P16). */
+export const PUBLIC_DOOR_PLUGINS = ['connector', 'pulls'] as const;
 
 /** The manifest opt-in, checked in addition to the fixed security allow-list. */
 export interface PublicDoorPermission {

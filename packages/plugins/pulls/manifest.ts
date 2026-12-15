@@ -3,6 +3,8 @@ import { definePlugin, panel, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
+import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import {
@@ -14,6 +16,8 @@ import {
   PullsPort,
   PullsConfigDef,
   WATCH_STATE,
+  WEBHOOK_SECRETS,
+  WEBHOOK_STATE,
 } from './contract/index.ts';
 import { PULLS_ROUTES } from './manifest/routes.ts';
 
@@ -39,7 +43,14 @@ export default definePlugin({
   // E7 records every post through Gate's audit door; with no Gate no post is made.
   // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
   // P10: a ferret's poke is limited to its own project, and Ferrets says which folder a ferret works in.
-  uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
+  uses: {
+    access: AccessPort,
+    gate: GatePort,
+    ferrets: FerretsPort,
+    conversation: ConversationPort,
+    connections: ConnectionsPort,
+    sealed: SealedDocumentsPort,
+  },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },
 
@@ -68,7 +79,7 @@ export default definePlugin({
 
   data: {
     // Private code (diffs): `0600` files in `0700` folders, bounded, deleted with the project or account.
-    state: [PULLS_CACHE, WATCH_STATE],
+    state: [PULLS_CACHE, WATCH_STATE, WEBHOOK_STATE, WEBHOOK_SECRETS.state],
     // E2: which projects are watched and which events notify.
     config: [PullsConfigDef],
     publishes: [PullsChanged],
@@ -77,7 +88,7 @@ export default definePlugin({
   },
 
   // Private code: no ferret reaches the cache through any root.
-  privacy: { private: ['cache', 'watch'] },
+  privacy: { private: ['cache', 'watch', 'webhooks.json', 'webhook-secrets.json'] },
 
   permissions: { roots: [], spawn: [], network: [] },
 });
