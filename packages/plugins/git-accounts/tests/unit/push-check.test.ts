@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
@@ -192,7 +195,7 @@ test('unconfigured projects and plain folders get no SSH helper', async () => {
 });
 
 test('linked launches pin both git SSH settings, set the variant and rewrite nickname hosts', () => {
-  const env = gitEnvironment(account, kit, undefined, '/managed/git-ssh', ['work-host']);
+  const env = gitEnvironment(account, kit, undefined, '/managed/git-ssh', [{ name: 'work-host' }]);
   const entries = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, at) => [
     env[`GIT_CONFIG_KEY_${at}`],
     env[`GIT_CONFIG_VALUE_${at}`],
@@ -204,6 +207,76 @@ test('linked launches pin both git SSH settings, set the variant and rewrite nic
   expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', 'ssh://git@work-host/']);
   expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', 'ssh://work-host/']);
   expect(env.GIT_SSH_COMMAND).toBe('/managed/git-ssh');
+});
+
+test('a nickname is rewritten as written: its letter case and its explicit port', () => {
+  const env = gitEnvironment(account, kit, undefined, '/managed/git-ssh', [
+    { name: 'GitHub-Work' },
+    { name: 'github-work', port: 22 },
+  ]);
+  const entries = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, at) => [
+    env[`GIT_CONFIG_KEY_${at}`],
+    env[`GIT_CONFIG_VALUE_${at}`],
+  ]);
+  for (const prefix of ['git@GitHub-Work:', 'GitHub-Work:', 'git@github-work:', 'github-work:'])
+    expect(entries).toContainEqual(['url.git@github.com:.insteadOf', prefix]);
+  for (const prefix of ['ssh://GitHub-Work/', 'ssh://github-work:22/', 'ssh://git@github-work:22/'])
+    expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', prefix]);
+});
+
+describe('real git with the managed environment sends a nickname remote to the helper as GitHub', () => {
+  const root = mkdtempSync(`${tmpdir()}/p8-nickname-`);
+  const recorder = `${root}/git-ssh`;
+  const log = `${root}/argv`;
+  writeFileSync(recorder, `#!/bin/sh\nfor word in "$@"; do printf '%s\\n' "$word"; done > ${log}\nexit 1\n`);
+  chmodSync(recorder, 0o755);
+  const nicknamed = {
+    ...project,
+    repos: [
+      { path: 'a', remote: 'https://github.com/acme/app', via: 'GitHub-Work' },
+      { path: 'b', remote: 'https://github.com/acme/web', via: 'github-work', viaPort: 22 },
+    ],
+  } as ProjectInfo;
+  const nicknames = nicknamed.repos?.flatMap(repo =>
+    repo.via === undefined ? [] : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
+  );
+  const own = {
+    PATH: process.env.PATH ?? '',
+    HOME: `${root}/home`,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'x',
+    GIT_AUTHOR_EMAIL: 'x@example.com',
+    GIT_COMMITTER_NAME: 'x',
+    GIT_COMMITTER_EMAIL: 'x@example.com',
+  };
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root, env: own });
+  spawnSync('git', ['commit', '--allow-empty', '-q', '-m', 'x'], { cwd: root, env: own });
+  const git = (args: string[]) => {
+    const env = gitEnvironment(account, kit, undefined, recorder, nicknames);
+    rmSync(log, { force: true });
+    spawnSync('git', args, { cwd: root, env: { ...own, ...env } });
+    return readFileSync(log, 'utf8').trimEnd().split('\n');
+  };
+  for (const [remote, repository] of [
+    ['GitHub-Work:acme/app.git', 'acme/app'],
+    ['git@GitHub-Work:acme/app.git', 'acme/app'],
+    ['ssh://GitHub-Work/acme/app.git', 'acme/app'],
+    ['ssh://github-work:22/acme/web.git', 'acme/web'],
+    ['ssh://git@github-work:22/acme/web.git', 'acme/web'],
+    ['github-work:acme/web.git', 'acme/web'],
+  ] as const)
+    test(`${remote}`, async () => {
+      const argv = git(['ls-remote', remote]);
+      expect(argv.at(-2)).toBe('git@github.com');
+      expect(argv.at(-1)).toMatch(new RegExp(`^git-upload-pack '/?${repository}\\.git'$`, 'u'));
+      expect(await check([nicknamed]).check('mine', { argv })).toHaveProperty('argv');
+      const push = git(['push', remote, 'HEAD:refs/heads/x']);
+      expect(push.at(-2)).toBe('git@github.com');
+      expect(push.at(-1)).toMatch(new RegExp(`^git-receive-pack '/?${repository}\\.git'$`, 'u'));
+      expect(await check([nicknamed]).check('mine', { argv: push })).toHaveProperty('argv');
+    });
+  test('cleanup', () => rmSync(root, { recursive: true, force: true }));
 });
 
 test('managed LFS disables multiplexing and accepts git-lfs’s default argv after that setting', async () => {
@@ -244,6 +317,8 @@ describe('gh writes use the project fence', () => {
     ['pr', 'edit', '5', '--body', '-R', 'acme/other', '--title', 'x'],
     ['pr', 'edit', '5', '--body', '--repo', 'acme/other', '--title', 'x'],
     ['pr', 'edit', '5', '--body', '--repo=acme/other', '--title', 'x'],
+    ['pr', 'create', '--fill', '-R', 'acme/other'],
+    ['run', 'rerun', '12', '-d', '-R', 'acme/other'],
   ])
     test(`${argv.join(' ')} refused`, () => expect(judge(argv)).toBe(refused));
   for (const argv of [
@@ -267,6 +342,12 @@ describe('gh writes use the project fence', () => {
     ['issue', 'create', '-m', 'https://github.com/acme/other/issues/1'],
     ['issue', 'create', '--milestone', 'https://github.com/acme/other/issues/1'],
     ['pr', 'comment', '5', '--edit-last', '--body', 'hello'],
+    ['pr', 'create', '--fill'],
+    ['pr', 'create', '-f', '-d', '--head', 'branch'],
+    ['pr', 'create', '--fill-first', '--base', 'main'],
+    ['pr', 'create', '--fill-verbose', '--dry-run'],
+    ['pr', 'create', '--template', 'default.md', '--title', 'x'],
+    ['run', 'rerun', '12', '-d'],
   ])
     test(`${argv.join(' ')} allowed`, () => expect(judge(argv)).toBeUndefined());
   for (const argv of [
