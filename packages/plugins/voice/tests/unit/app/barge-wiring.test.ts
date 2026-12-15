@@ -11,7 +11,8 @@ import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
-type Feed = { armed?: boolean; working?: boolean; sounding?: boolean };
+/** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
+type Feed = { armed?: boolean; working?: boolean; sounding?: boolean; raw?: Int16Array };
 
 function rig() {
   const effects: Effect[] = [];
@@ -31,7 +32,7 @@ function rig() {
   const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
     const armed = options.armed ?? true;
-    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed);
+    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed, 0, options.raw);
   };
   const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
@@ -232,13 +233,15 @@ describe('the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
+  test('a stop phrase the reply also said does not count (review 3423 fix 4; was review 3378, 2); two words of the person’s own do', () => {
     const r = rig();
     r.wiring.spoken('Hold on while I check the build.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Hold on' });
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.words({ turn: 3, text: 'Hold on, use staging' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
@@ -508,5 +511,132 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
       const plain = pausesOf(units, false);
       for (const pause of pausesOf(units, true)) expect(plain).toContain(pause);
     }
+  });
+});
+
+// REVIEW 3423 FIX 4: one word acts only when it is a stop word (`contract/backchannel.ts`), and never when the reply itself is
+// saying it. Every other word keeps the bar: two real words stop the reply, three interrupt the work.
+describe('one word acts only as a stop word the reply is not saying', () => {
+  /** The reply is playing its line, the ferret works, and turn 3 opened over the reply with the person's voice units in. */
+  const over = (line = 'I looked at the login page and found the bug.') => {
+    const r = rig();
+    r.wiring.spoken(line);
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    return r;
+  };
+  const escs = (r: ReturnType<typeof rig>): number => r.effects.filter(effect => effect === 'interruptWork').length;
+
+  test.each(['Stop.', 'wait', 'Hold on', 'No.', 'cancel', 'pause', 'shut up'])(
+    '%p alone stops the reply and interrupts the work once',
+    text => {
+      const r = over();
+      r.wiring.words({ turn: 3, text });
+      r.wiring.words({ turn: 3, text });
+      expect(r.effects).toContain('stop');
+      expect(escs(r)).toBe(1);
+    },
+  );
+
+  test.each(['Mario', "It's", 'Weather'])(
+    '%p alone (no stop word) neither stops the reply nor interrupts the work',
+    text => {
+      const r = over();
+      r.wiring.words({ turn: 3, text });
+      expect(r.effects).toEqual(['pause']);
+    },
+  );
+
+  test('a word that is no stop word needs the bar: two real words stop the reply, three interrupt the work', () => {
+    const r = over();
+    r.wiring.words({ turn: 3, text: 'I know.' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+    r.wiring.words({ turn: 3, text: 'Mario, use staging' });
+    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
+  });
+
+  test.each([
+    ['“no” in the reply', 'No, the login page is fine.', 'No.'],
+    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.'],
+    ['“stop” in the reply, heard with its neighbours', 'I will stop the server and restart it.', 'stop the server'],
+  ])('a stop word the reply is saying (%s) counts for nothing', (_name, line, text) => {
+    const r = over(line);
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).toEqual(['pause']);
+  });
+
+  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
+    const r = over('No, the login page is fine.');
+    // Two real words of the person's own: the reply stops; three are needed for the work.
+    r.wiring.words({ turn: 3, text: 'No, use staging' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+    // A stop word the reply did NOT say still acts on one.
+    r.wiring.words({ turn: 3, text: 'No, use staging, wait' });
+    expect(escs(r)).toBe(1);
+  });
+
+  test.each(['Mm-hm.', 'uh', 'um', 'yeah', 'uh-huh', 'okay, yeah'])('%p alone interrupts nothing', text => {
+    const r = over();
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).toEqual(['pause']);
+  });
+
+  // The two reply-boundary probes of review 3423 r2 (a one-word echo after the canceller lost trust, and in a replacement reply).
+  test('after the canceller lost trust, one echo word ("It\'s") does nothing, even once the next reply starts', () => {
+    const r = rig();
+    r.wiring.replyStarted();
+    r.wiring.spoken('I looked at the login page.');
+    r.feedAll(repeat(ROOM, 75), { working: true, raw: SPEECH });
+    r.feed(ROOM, { working: true });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
+    r.wiring.words({ turn: 1, text: "It's" });
+    r.feed(ROOM, { working: true, armed: false });
+    r.wiring.replyStarted();
+    r.wiring.spoken('Here is what happened next.');
+    r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
+    r.wiring.words({ turn: 1, text: "It's" });
+    expect(r.effects).toEqual([]);
+  });
+
+  test('one echo word ("Weather") in a replacement reply’s first half-second does nothing', () => {
+    const r = rig();
+    r.wiring.replyStarted();
+    r.wiring.spoken('I looked at the login page.');
+    r.feedAll(repeat(ROOM, 75), { working: true });
+    r.wiring.replyStarted();
+    r.feedAll(repeat(ROOM, 3), { working: true, sounding: false });
+    r.wiring.spoken('Here is what happened next.');
+    r.feedAll(repeat(ROOM, 2), { working: true });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.feedAll(repeat(ROOM, 10), { working: true });
+    r.wiring.words({ turn: 1, text: 'Weather' });
+    expect(r.effects).toEqual([]);
+  });
+});
+
+describe('the reply’s stop words count only while its sound is heard (review 3423 r3)', () => {
+  test('a finished live line’s "Wait" does not hide a real "Wait" 3 s later while the next line is queued and silent', () => {
+    const r = rig();
+    // A live line says "Wait. I am checking." and finishes; one unit with no reader.
+    r.wiring.spoken('Wait. I am checking.');
+    r.feedAll(repeat(ROOM, 5), { working: true });
+    r.feed(ROOM, { working: true, armed: false });
+    // The next live line is queued: the reader is active, but no sound or caption of it has arrived for 3 s.
+    r.feedAll(repeat(ROOM, 75), { working: true, sounding: false });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.wiring.words({ turn: 1, text: 'Wait.' });
+    expect(r.effects).toEqual(['interruptWork', 'stop']);
+  });
+
+  test('the reply saying "wait" right now still hides the person’s "Wait"', () => {
+    const r = rig();
+    r.wiring.spoken('Wait. I am checking.');
+    r.feedAll(repeat(ROOM, 5), { working: true });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.feedAll(repeat(ROOM, 10), { working: true });
+    r.wiring.words({ turn: 1, text: 'Wait.' });
+    expect(r.effects).toEqual([]);
   });
 });
