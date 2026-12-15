@@ -66,6 +66,8 @@ interface Rig {
   ended: number;
 }
 
+const said = (text: string) => ({ text, decodeMs: 1, realTimeFactor: 0 });
+
 const settle = async (): Promise<void> => {
   for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
@@ -291,13 +293,25 @@ describe('the voice stream: when it sends, and when it must not', () => {
     expect(r.sent).toHaveLength(1);
   });
 
-  test('RED→GREEN: voice mode with no style ends the turn after 1.0 s of quiet (V6)', async () => {
+  test('RED→GREEN: voice mode with no style sends a finished turn after 0.6 s of quiet, and not before (V6)', async () => {
     const r = await rig();
     r.start(chat);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(1_700); // the 1.0 s pause plus the detector's margin (measured: sent at 1.56 s); the 1.5 s pause is not over yet
+    await r.talk(400); // under the 0.6 s the Quick style waits
+    expect(r.sent).toHaveLength(0);
+    await r.talk(1_000); // the 0.6 s plus the detector's margin and the phone's proof
     expect(r.sent).toHaveLength(1);
+  });
+
+  test('a finished take is sent at the pause, never held', async () => {
+    const r = await rig({ engine: { transcribe: async () => said('please check the build') } });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    await r.talk(1_500);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('please check the build');
   });
 
   test('V6: a style the start names still wins over the voice-mode default', async () => {
@@ -305,19 +319,21 @@ describe('the voice stream: when it sends, and when it must not', () => {
     r.start({ ...chat, style: 'normal' });
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(1_700);
+    await r.talk(800); // under the 1.0 s Normal waits
     expect(r.sent).toHaveLength(0);
-    await r.talk(800);
+    await r.talk(1_000);
     expect(r.sent).toHaveLength(1);
   });
 
-  test('V6: Talk to test keeps the 1.5 s pause', async () => {
+  test('V6: Talk to test keeps Normal (1.0 s)', async () => {
     const r = await rig();
     r.start(test_);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(1_700);
+    await r.talk(800);
     expect(r.snapshot().last).toBeUndefined();
+    await r.talk(1_000);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'heard' });
   });
 
   test('a second turn is a second message with its own id', async () => {
@@ -1193,7 +1209,7 @@ describe('the voice stream: the final decode starts in the pause, not at its end
     r.start(chat);
     await r.talk(1_500);
     await r.talk(1_500, { loud: true });
-    await r.talk(600); // an early decode of 1.5 s of speech starts…
+    await r.talk(400); // a short pause (under the 0.6 s that ends a turn)…
     await r.talk(2_500, { loud: true }); // …and the person goes on
     await r.talk(3_000);
     expect(r.sent).toHaveLength(1);
@@ -1942,7 +1958,7 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
   const ON = '(voice mode on) (voice) ';
 
   test('REGRESSION: ON then OFF 12 s later, with a turn queued while starting, sends only that one message', async () => {
-    const r = await rig();
+    const r = await rig({ engine: { transcribe: async () => said('please check the build') } });
     r.start(chat);
     await r.talk(400);
     // Starting alone sent nothing: no entry message, however long the stream stays open.
@@ -2054,5 +2070,314 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     noSession.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
     await speakThenPause(noSession);
     expect(noSession.sent[0]?.message).toStartWith('(voice) ');
+  });
+});
+
+describe('the voice stream: words that stop mid-sentence are held, then joined or sent', () => {
+  /** The nth take the engine opens says the nth text (the last one repeats). */
+  const takes = (texts: readonly string[]): NonNullable<NonNullable<Parameters<typeof rig>[0]>['engine']> => {
+    let opened = 0;
+    return {
+      openTurn: async () => {
+        const text = texts[Math.min(opened, texts.length - 1)] ?? '';
+        opened += 1;
+        return { push: async () => undefined, finish: async () => said(text), cancel: () => undefined };
+      },
+    };
+  };
+  const budget = ['our budget for dinner is', 'thirty dollars'] as const;
+  /** The person says the first half, then is quiet for `pause` ms. */
+  const firstHalf = async (r: Rig, pause: number): Promise<void> => {
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    await r.talk(pause);
+  };
+
+  test('RED→GREEN: a pause past done but under hold, then the rest of the sentence, is ONE message', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 1_500);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain('our budget for dinner is thirty dollars');
+    expect(r.sent[0]?.sendId).toBe('abc123:2');
+  });
+
+  test('RED→GREEN: unfinished words and then silence are sent once, at hold (3.0 s), not at done (0.6 s)', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 2_200);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().state).toBe('listening');
+    await r.talk(1_800);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+    expect(r.sent[0]?.sendId).toBe('abc123:1');
+    await r.talk(4_000);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('a held turn and then Mute is sent at once', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 1_200);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+  });
+
+  test('a held turn and then End is kept, not sent and not lost', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 1_200);
+    expect(r.sent).toEqual([]);
+    await r.talk(40, { control: 'end' });
+    await settle();
+    expect(r.sent).toEqual([]);
+    expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())?.words).toBe('our budget for dinner is');
+  });
+});
+
+describe('the voice stream: speech back before the hold ends is joined, and held words are never lost during the proof', () => {
+  const budget = ['our budget for dinner is', 'thirty dollars'] as const;
+  /** The nth take the engine opens says the nth text; `gate` (when given) holds the FIRST take's final decode until released. */
+  const takes = (texts: readonly string[], gate?: { wait: Promise<void> }) => {
+    let opened = 0;
+    return {
+      openTurn: async () => {
+        const nth = opened;
+        opened += 1;
+        const text = texts[Math.min(nth, texts.length - 1)] ?? '';
+        return {
+          push: async () => undefined,
+          finish: async () => {
+            if (nth === 0 && gate !== undefined) await gate.wait;
+            return said(text);
+          },
+          cancel: () => undefined,
+        };
+      },
+    };
+  };
+  const gateOf = () => {
+    let open: () => void = () => undefined;
+    const wait = new Promise<void>(resolve => (open = resolve));
+    return { wait, open };
+  };
+  const firstHalf = async (r: Rig, pause: number): Promise<void> => {
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    await r.talk(pause);
+  };
+  const KEPT = 'our budget for dinner is';
+  const JOINED = 'our budget for dinner is thirty dollars';
+  const keptWords = (r: Rig): string | undefined => r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())?.words;
+
+  test('RED→GREEN: speech that resumes just under the deadline (2.8 s) joins the held words: ONE send', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 2_800);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: a slow decode with speech already back at 1.5 s is ONE send, joined', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700); // the pause is heard: the first decode starts and is held
+    await r.talk(800);
+    await r.talk(1_000, { loud: true }); // speech back 1.5 s after the first half ended, while the decode is still out
+    await r.talk(1_000); // now past the 3 s deadline
+    gate.open();
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: speech that resumed during a slow decode and then Mute is ONE send, joined', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700);
+    await r.talk(400, { loud: true });
+    await r.talk(40, { control: 'muted' });
+    gate.open();
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: speech that starts one 40 ms unit before the 3 s deadline (2.96 s pause) is ONE send', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 2_960);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: a 2.8 s pause, a decode released after 480 ms of resumed speech and a slow scan is ONE send', async () => {
+    const gate = gateOf();
+    const lag = gateOf();
+    let lagging = false;
+    let lagged = false;
+    const r = await rig({
+      engine: {
+        ...takes(budget, gate),
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          if (lagging && !lagged && spans.length > 0) {
+            lagged = true;
+            await lag.wait; // the first scan that finds the resumed speech takes a second to answer
+          }
+          return spans;
+        },
+      },
+    });
+    r.start(chat);
+    await firstHalf(r, 700); // the pause is heard: the first decode starts and is held
+    await r.talk(2_100); // 2.8 s after the first half ended
+    await r.talk(480, { loud: true });
+    lagging = true;
+    gate.open();
+    await r.talk(1_500); // the scan that finds the speech answers a second and a half after it began
+    expect(lagged).toBe(true);
+    lag.open();
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: a 2.96 s pause, then the first scan of the resumed speech is held while 480 ms more arrives, is ONE send', async () => {
+    const lag = gateOf();
+    let lagging = false;
+    let lagged = false;
+    const r = await rig({
+      engine: {
+        ...takes(budget),
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          // The first scan that holds a little resumed speech (under 256 ms: no span yet) is answered late.
+          if (lagging && !lagged && spans.length === 0 && samples.some(sample => Math.abs(sample) * 32768 >= 1_000)) {
+            lagged = true;
+            await lag.wait;
+          }
+          return spans;
+        },
+      },
+    });
+    r.start(chat);
+    await firstHalf(r, 2_960);
+    lagging = true;
+    await r.talk(160, { loud: true });
+    await r.talk(480, { loud: true }); // buffers while that scan is out, past the end of the detection window
+    expect(lagged).toBe(true);
+    lag.open();
+    await r.talk(1_000, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('RED→GREEN: speech back at 1.5 s for 400 ms, then 2.4 s of Mute before the decode is released, is ONE send', async () => {
+    const gate = gateOf();
+    const r = await rig({ engine: takes(budget, gate) });
+    r.start(chat);
+    await firstHalf(r, 700);
+    await r.talk(800);
+    await r.talk(400, { loud: true });
+    await r.talk(2_400, { control: 'muted' });
+    gate.open();
+    await r.talk(1_000, { control: 'muted' });
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain(JOINED);
+  });
+
+  test('speech that begins well after the deadline is its own message', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await firstHalf(r, 4_200);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith(KEPT);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toEndWith('thirty dollars');
+  });
+
+  describe('a close during the phone proof keeps the one transcript, once', () => {
+    /** The hold runs out with a phone that no longer answers: the words are waiting for their proof. */
+    const timedOut = async (): Promise<Rig> => {
+      const r = await rig({ engine: takes(budget) });
+      r.start(chat);
+      await firstHalf(r, 1_000);
+      await r.talk(2_400, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBeUndefined();
+      return r;
+    };
+    /** The rest of the sentence arrives and the pause ends the turn with a phone that no longer answers. */
+    const joined = async (): Promise<Rig> => {
+      const r = await rig({ engine: takes(budget) });
+      r.start(chat);
+      await firstHalf(r, 1_000);
+      await r.talk(1_000, { loud: true });
+      await r.talk(1_000, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBeUndefined();
+      return r;
+    };
+
+    test('timed-out words: an abrupt close keeps them', async () => {
+      const r = await timedOut();
+      r.stream.close({ code: 1006, reason: '' });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(KEPT);
+    });
+
+    test('timed-out words: End keeps them', async () => {
+      const r = await timedOut();
+      await r.talk(40, { control: 'end', dead: true });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(KEPT);
+    });
+
+    test('joined words: an abrupt close keeps them', async () => {
+      const r = await joined();
+      r.stream.close({ code: 1006, reason: '' });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(JOINED);
+    });
+
+    test('joined words: End keeps them', async () => {
+      const r = await joined();
+      await r.talk(40, { control: 'end', dead: true });
+      await settle();
+      expect(r.sent).toEqual([]);
+      expect(keptWords(r)).toBe(JOINED);
+    });
+
+    test('a proof that fails keeps the words once, and a proof that succeeds keeps nothing', async () => {
+      const r = await timedOut();
+      await r.talk(7_000, { dead: true });
+      expect(r.sent).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'cancelled', code: 'phone_silent' });
+      expect(keptWords(r)).toBe(KEPT);
+      const sent = await rig({ engine: takes(budget) });
+      sent.start(chat);
+      await firstHalf(sent, 4_200);
+      expect(sent.sent).toHaveLength(1);
+      expect(keptWords(sent)).toBeUndefined();
+    });
   });
 });

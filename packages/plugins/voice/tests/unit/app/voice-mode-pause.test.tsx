@@ -34,7 +34,7 @@ const offline = async () => {
 };
 
 describe('Pause before sending', () => {
-  test('three plainly labelled choices with Quick (1 s) chosen; picking Normal is saved on this device', async () => {
+  test('three plainly labelled choices with Quick (0.6 s) chosen; picking Normal is saved on this device', async () => {
     const storage = memory();
     const store = new LiveVoiceSettingsStore(storage);
     mounted = await mount(
@@ -48,7 +48,7 @@ describe('Pause before sending', () => {
     const radios = [...row.querySelectorAll('[role="radiogroup"] label')].map(label =>
       label.textContent?.replaceAll('\u00a0', ' '),
     );
-    expect(radios).toEqual(['Quick (1 s)', 'Normal (1.5 s)', 'Thinker (2.5 s)']);
+    expect(radios).toEqual(['Quick (0.6 s)', 'Normal (1 s)', 'Thinker (1.5 s)']);
     expect((row.querySelector('input[value="quick"]') as HTMLInputElement).checked).toBe(true);
     await interact(() => (row.querySelector('input[value="normal"]') as HTMLInputElement).click());
     expect(store.get().pauseStyle).toBe('normal');

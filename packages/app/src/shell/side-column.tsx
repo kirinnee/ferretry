@@ -1,5 +1,5 @@
 import { needsSubject, type Route } from '../router/routes.ts';
-import type { SideHolds } from '../layout/engine.ts';
+import type { FramePlan, SideHolds } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
 import { useDrawerCollapsed } from './drawer-state.ts';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
@@ -38,6 +38,20 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
 }
 
 /**
+ * Whether the LEFT DRAWER holds the side column: a layout that puts it on the left, and ANY layout whose column holds THE FERRET
+ * LIST (`ferrets.ferrets`). A layout that names no edge draws its column on the right (the field's absent default), and a column
+ * on the right is no column at all on a phone, so the ferret list went missing from the drawer at every width of a device with
+ * such a layout. The drawer is the ferret list's home at every width and on every page; every other column (another screen, or
+ * panels) keeps the edge the layout saved, so a right-hand Inbox stays on the right whatever the drawer is doing.
+ */
+export function drawerHoldsSide(side: FramePlan['side']): boolean {
+  return (
+    side.at === 'left' ||
+    (side.holds.kind === 'screen' && side.holds.screen.plugin === 'ferrets' && side.holds.screen.id === 'ferrets')
+  );
+}
+
+/**
  * Whether the page is the screen the left drawer holds AND the wide drawer is drawing it right now (expanded, not the slim
  * rail, not the phone's overlay, which covers the page). Then the list is the drawer's alone: the page says where it is
  * instead of drawing a second copy beside it (a wide Fold, a tablet, a laptop). Everywhere else the page keeps its own.
@@ -49,7 +63,7 @@ export function useDrawerHoldsPage(route: Route, daemon: string | undefined): bo
   return (
     viewport !== 'phone' &&
     !collapsed &&
-    plan.side.at === 'left' &&
+    drawerHoldsSide(plan.side) &&
     holds?.kind === 'screen' &&
     route.kind === 'screen' &&
     route.screen.plugin === holds.screen.plugin &&
@@ -71,7 +85,9 @@ export function SideBody({ daemon, holds }: { readonly daemon: string; readonly 
 export function RightSide({ daemon, route }: { readonly daemon: string | undefined; readonly route: Route }) {
   const { plan, viewport } = useShell();
   const holds = useSideHolds(daemon, route);
-  if (plan.side.at !== 'right' || holds === undefined || daemon === undefined) return null;
+  // The ferret list is the drawer's whatever edge the layout names (`drawerHoldsSide`); any other column keeps its edge.
+  if (plan.side.at !== 'right' || drawerHoldsSide(plan.side) || holds === undefined || daemon === undefined)
+    return null;
   return (
     <>
       {/* The grab strip on the column's left edge; a phone has no column beside the page to resize. */}
