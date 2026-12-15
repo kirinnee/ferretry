@@ -2323,43 +2323,51 @@ may **use** it and can never **read** it. There is no key per account any more, 
 - **One rule keeps them.** `ProjectKeyService.reconcile` compares what the projects use (each project's linked accounts, and
   each repository's own account) with the keys on record. In this order it (1) retries deletions that are waiting, (2)
   removes every key nothing asks for any more (the project is gone, or the account was unlinked or replaced) and only then
-  (3) makes the keys that are missing. Removing first is what makes a changed account delete the old key before the new one
-  exists. It runs at boot, on `projects.registered`, `projects.removed` and `projects.accounts-changed`, when an account
-  connects, and once when a launch finds no key. Two runs never overlap. **When Projects cannot answer it does nothing**: a
-  list that could not be read is never read as "no projects", so a hiccup cannot delete a key.
+  (3) makes the keys that are missing. Removing first makes the old key unusable locally before its replacement exists;
+  an offline GitHub deletion can finish later. It runs at boot, on `projects.registered`, `projects.removed` and `projects.accounts-changed`, when an account
+  connects, and once when a launch finds no key. Two runs never overlap. **When Projects cannot answer it makes or removes
+  no active key and warms no agent**: a list that could not be read is never read as "no projects". Durable deletions and
+  orphan private entries can still be cleaned up. Provisioning and every capability answer recheck the current project link.
 - **Made in the daemon.** `node:crypto` makes an ed25519 key pair; the private half is written as an unencrypted
   `openssh-key-v1` file and **sealed** in the plugin's own document `state/git-accounts/keys.json` (`0600`, the vault's
   key) under the entry `<project id>:<account id>`. It is listed under `privacy.private`, so no root reaches it, and it is no
   more a `fy secret` than the token is: `use` and `${secret:}` never touch it.
 - **Only the public half leaves.** It is registered by `POST /user/keys` (authentication) and, unless the account signs with
   a GPG key, `POST /user/ssh_signing_keys`, titled `Ferretry <machine> · <project name>`, through the account's API seam.
+  Machine and project labels are truncated to 80 characters plus an ellipsis so a long project name cannot prevent setup.
   What is recorded is public: `state/git-accounts/project-keys.json` holds the project id and name, the account id, the
   title, the public key line, its fingerprint and the host's registration ids. `GET /v1/git-accounts/project-keys` answers the
   same facts (and the deletions waiting, and the keys that could not be made). A request body is never quoted back.
-- **Crash-safe.** The record is written first, marked incomplete, then each registration is added and noted. A record that
+- **Crash-safe.** The public record is written first, marked incomplete, before sealing the private half; then each registration is added and noted. A record that
   never finished is removed on the next run: its registrations are found by their public key at the host and deleted, and a
-  new key is made. A registration made for a key that then failed is rolled back at once.
-- **Removing a key.** The registrations are deleted at GitHub FIRST, then the record and the sealed private half go, and
-  the agent ends. A deletion GitHub does not take (offline, signed out, refused) becomes a **waiting record** (account,
-  registration id, title: nothing of the key). Boot and every later change retry it, and the account screen says it is
-  waiting. Removing an account deletes all its project keys the same way, with the token still in hand; one GitHub will
-  not delete is named in the answer for the person to remove at `github.com/settings/keys`.
+  new key is made. An unsuccessful or truncated host lookup is indeterminate, never proof of absence; its record stays
+  until a complete lookup or deletion confirms it is gone. Sealed project entries with no public record are swept too.
+- **Removing a key.** First an atomic write moves the key to a **waiting record** (project, account, optional registration
+  id, title, public key and fingerprint). Then the agent ends, the sealed private half and public file go, and local
+  completion is recorded. Only then does Ferretry ask GitHub to delete the public registrations. If GitHub is offline,
+  signed out or refuses, the durable record stays until deletion is confirmed; a replacement can already be made because
+  the old private half is gone. Boot and every later change retry it, and the account screen says it is waiting.
+  Disconnect writes records for every key before destroying any local capability or removing the token. Missing accounts
+  do not discard waiting records: reconnect retries them, including registrations whose POST response was lost.
 - **Used through an ssh-agent, one per project key.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
   key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
   **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
   nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
   private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
   (`<home>/state/git-accounts/downloads`, checked private before each use). The socket is `pk-<16 hex>.sock`, a short digest
-  of the project and account ids, so the path fits a unix socket on macOS (104 bytes) however long the project id is; it is
+  of the project and account ids; the actual path is checked in UTF-8 bytes before starting, with a 100-byte limit below
+  macOS's 104-byte maximum. A state path too long is refused. The socket is
   `0600`. The same path on every run is the point: a ferret started before a daemon restart keeps `SSH_AUTH_SOCK` in its
   environment. A stale file left by an agent that died unclean is removed before the next binds, and an agent that is still
-  stopping is waited for first. At boot every finished key gets its agent back, so a surviving ferret finds its socket where
+  stopping is waited for first. At boot every finished key whose project link is confirmed gets its agent back, so a surviving ferret finds its socket where
   it left it. The wait for an agent to listen is bounded to about five seconds.
-- **Which key a ferret gets.** The folder resolves to a project (the folder, a repository inside it, or a work tree in the
-  project's `<home>-worktrees/<name>-<id8>/` group, which sits OUTSIDE the project folder: judged by the group's name, no
-  disk read), then to its account (a repository's own, else the project's first), then to that pair's key
+- **Which key a ferret gets.** Git resolves the checkout's canonical common directory and compares it with the project's
+  registered repositories. This includes worktrees anywhere on disk, even under another project's folder. Group names
+  prove nothing; plain folders and unregistered nested checkouts get nothing, and ambiguous ownership is refused.
+  The matched repository chooses its own account, else the project's first, then that pair's key
   (`launchKit(account, project)`, the one function a launch and the push check both call). A project with an account whose
-  key cannot be served gives the ferret no identity at all (never the machine's own) and a sentence saying so.
+  key cannot be served, including a disconnected or missing account, gives the ferret no identity at all (never the
+  machine's own) and a sentence saying so. The same verified checkout decision feeds `gh`.
 - **Pinned host keys.** `known_hosts` for `github.com` is compiled from GitHub's published keys
   (`contract/known-hosts.ts`, with the update path in its header and a test that compares them with GitHub's published
   SHA256 fingerprints); `GitAccountsApi.knownHostsFile` writes it beside the sockets. Use it with `StrictHostKeyChecking=yes`.

@@ -2,13 +2,14 @@
 import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { accountForFolder } from '../../lib/account-for-folder.ts';
+import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, gitEnvironment, noIdentityEnvironment } from './environment.ts';
 
 const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
 
 export interface AccountLaunchDeps {
+  readonly commonDirectory: CommonDirectory;
   /** The registered projects; empty when Projects is not there (a ferret then gets nothing). */
   projects(): Promise<readonly ProjectInfo[]>;
   accounts(): Promise<readonly GitAccount[]>;
@@ -33,9 +34,15 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const projects = await deps.projects();
       if (projects.length === 0) return [];
       const accounts = await deps.accounts();
-      const found = accountForFolder(spec.folder, projects, id => accounts.some(account => account.id === id));
+      const found = await accountForFolder(
+        spec.folder,
+        projects,
+        id => accounts.some(account => account.id === id),
+        deps.commonDirectory,
+      );
+      if (found === undefined) return [];
       const account = accounts.find(each => each.id === found?.account);
-      if (account === undefined) return [];
+      if (account === undefined) return unavailable();
       // The two capabilities are asked separately: a project key that cannot be served must not take the account's GPG signer
       // with it, and a GPG signer that cannot be served must not hand out a project key to sign with.
       let gpg: GpgKit | undefined;
@@ -56,7 +63,7 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
 }
 
 /** Without a word the pane would push with the machine's own ssh identity: say so, never why (no error text), and give git no identity to fall back to. */
-function unavailable(account: GitAccount, gpg?: GpgKit): readonly LaunchPart[] {
+function unavailable(account?: GitAccount, gpg?: GpgKit): readonly LaunchPart[] {
   return [
     { kind: 'instruction', id: 'git-accounts-key-unavailable', text: KEY_UNAVAILABLE },
     { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: noIdentityEnvironment(account, gpg) },

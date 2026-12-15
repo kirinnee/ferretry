@@ -27,6 +27,7 @@ import { titleFor } from '../../daemon/features/project-keys/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
 import { tmpRunFolder } from './run-folder.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
 
 const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
 afterAll(() => {
@@ -145,7 +146,14 @@ async function boot(github: KeyGithub, initial: Project[]) {
   folders.push(runFolder);
   const projects = { list: [...initial] as Project[], down: false };
   const held: { source?: Source } = {};
-  const impl = gitAccountsDaemon({ runFolder });
+  const impl = gitAccountsDaemon({
+    runFolder,
+    commonDirectory: folder =>
+      fakeCheckouts(projects.list as never, {
+        '/work-worktrees/app-3f2b8c1e/feature-x': '/work/app',
+        '/home/u-worktrees/renamed-3f2b8c1e/x': '/work/app',
+      })(folder),
+  });
   const wrapped = {
     ...impl,
     build: (ctx: never) => {
@@ -194,7 +202,7 @@ async function boot(github: KeyGithub, initial: Project[]) {
     for (let round = 0; round < 400; round += 1) {
       await host.settle();
       const answer = await read();
-      if (done(answer)) return answer;
+      if (done(answer) && answer.keys.every(key => key.complete)) return answer;
       await new Promise(resolve => setTimeout(resolve, 2));
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);

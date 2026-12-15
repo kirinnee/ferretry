@@ -41,7 +41,10 @@ async function source(clients: string[], folder = tmpRunFolder(), linked = true,
   clean.push(() => folder.destroy());
   let parts: () => Promise<unknown> = async () => undefined;
   let ghSource: LaunchPartSource;
-  const impl = gitAccountsDaemon({ runFolder: folder });
+  const impl = gitAccountsDaemon({
+    runFolder: folder,
+    commonDirectory: async path => (path === '/synthetic-project' ? '/synthetic-project/.git' : undefined),
+  });
   const wrapped = {
     ...impl,
     build: (ctx: never) => {
