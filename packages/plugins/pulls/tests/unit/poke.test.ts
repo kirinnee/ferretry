@@ -75,7 +75,7 @@ const project = (over: Record<string, unknown> = {}) => ({
   path: '/work/widgets',
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
-  accounts: ['gha_4242'],
+  accounts: ['github-4242'],
   repos: [{ path: '.', provider: 'github', remote: 'https://github.com/octo/widgets' }],
   ...over,
 });

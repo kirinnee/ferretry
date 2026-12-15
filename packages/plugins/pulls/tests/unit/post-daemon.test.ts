@@ -557,7 +557,7 @@ describe('a post brings the next look forward', () => {
 
   test('a refused post pokes nothing', async () => {
     const w = await boot();
-    expect((await w.post('comment', comment({ account: { id: 'gha_9', login: 'someone-else' } }))).status).toBe(409);
+    expect((await w.post('comment', comment({ account: { id: 'github-9', login: 'someone-else' } }))).status).toBe(409);
     expect(w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open'))).toHaveLength(0);
   });
 });

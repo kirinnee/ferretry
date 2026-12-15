@@ -560,7 +560,7 @@ describe('a review and a resolved thread bring the next look forward', () => {
 
   test('a refused review pokes nothing', async () => {
     const w = await boot();
-    expect((await w.post('review', review({ account: { id: 'gha_9', login: 'someone-else' } }))).status).toBe(409);
+    expect((await w.post('review', review({ account: { id: 'github-9', login: 'someone-else' } }))).status).toBe(409);
     expect(looked(w)).toBe(0);
   });
 });

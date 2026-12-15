@@ -23,7 +23,7 @@ const project = (id: string, repos: string[], over: Record<string, unknown> = {}
   path: `/work/${id.slice(0, 2)}`,
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
-  accounts: ['gha_4242'],
+  accounts: ['github-4242'],
   repos: repos.map(repoOf),
   ...over,
 });
@@ -140,7 +140,7 @@ describe('finding 1: the background watch keeps its share of the account hour', 
     const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
     expect(view.projects[0]?.pausedUntil).toBeUndefined();
     expect(github.remaining).toBeGreaterThan(5000 * 0.35);
-    const read = await github.accounts.api('gha_4242' as never, { method: 'GET', path: '/repos/octo/r0/pulls/7' });
+    const read = await github.accounts.api('github-4242' as never, { method: 'GET', path: '/repos/octo/r0/pulls/7' });
     expect(read.status).not.toBe(403);
   });
 });
