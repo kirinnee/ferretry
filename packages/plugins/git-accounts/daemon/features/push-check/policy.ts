@@ -12,13 +12,13 @@ export function gitRemoteCommand(command: string): GitRemoteCommand | undefined 
   if (/\p{Cc}/u.test(command)) return undefined;
   const pack = /^(git-receive-pack|git-upload-pack|git-upload-archive) '([^']+)'$/u.exec(command);
   if (pack !== null) {
-    const repository = repositoryPath(pack[2] ?? '');
+    const repository = repositoryPath(pack[2] ?? '', true);
     return repository === undefined ? undefined : { repository, write: pack[1] === 'git-receive-pack' };
   }
   const lfs = /^(?:git-lfs-authenticate|git-lfs-transfer) ('[^']+'|[^\s'"`\\]+) (upload|download)$/u.exec(command);
   if (lfs === null) return undefined;
   const path = lfs[1] ?? '';
-  const repository = repositoryPath(path.startsWith("'") ? path.slice(1, -1) : path);
+  const repository = repositoryPath(path.startsWith("'") ? path.slice(1, -1) : path, true);
   return repository === undefined ? undefined : { repository, write: lfs[2] === 'upload' };
 }
 
