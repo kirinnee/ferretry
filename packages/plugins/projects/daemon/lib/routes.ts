@@ -1,6 +1,7 @@
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   INSIDE_PROJECT_CODE,
+  REPO_CLASH_CODE,
   ProjectIdSchema,
   ProjectPathMustBeAbsoluteMessage,
   type RegisterProjectRequest,
@@ -53,7 +54,8 @@ export const registerRoute =
     const registered = await registry.register(request);
     if (!registered.ok) {
       const { code, message, project } = registered.error;
-      if (code === INSIDE_PROJECT_CODE) throw new ApiError(422, message, INSIDE_PROJECT_CODE, undefined, { project });
+      if (code === INSIDE_PROJECT_CODE || code === REPO_CLASH_CODE)
+        throw new ApiError(422, message, code, undefined, { project });
       throw new ApiError(422, message, 'project_registration_failed');
     }
     return jsonResponse(registered.value);
@@ -73,16 +75,4 @@ export const renameRoute =
     const renamed = await registry.rename(id.data, body.name);
     if (!renamed.ok) throw new ApiError(404, renamed.error.message, 'not-found');
     return jsonResponse(renamed.value);
-  };
-
-/** `DELETE /v1/projects/:id`: forgets a project and answers the record it removed. The folder is left alone. */
-export const removeRoute =
-  (registry: ProjectRegistry): RouteHandler =>
-  async call => {
-    const decoded = decodeParameter(call.params.get('id') ?? '');
-    const id = ProjectIdSchema.safeParse(decoded);
-    if (!id.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
-    const removed = await registry.remove(id.data);
-    if (!removed.ok) throw new ApiError(404, removed.error.message, 'not-found');
-    return jsonResponse(removed.value);
   };

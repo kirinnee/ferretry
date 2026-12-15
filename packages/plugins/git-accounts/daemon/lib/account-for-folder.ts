@@ -32,9 +32,16 @@ export function accountForFolder(
 ): FolderAccount | undefined {
   const folder = plain(folderPath);
   let project: ProjectInfo | undefined;
+  let held = '';
   for (const candidate of projects) {
-    if (!holds(plain(candidate.path), folder)) continue;
-    if (project === undefined || plain(candidate.path).length > plain(project.path).length) project = candidate;
+    // A repository from elsewhere belongs to its project exactly as the project's own folder does.
+    for (const place of [candidate.path, ...(candidate.extraRepos ?? []).map(extra => extra.path)]) {
+      if (!holds(plain(place), folder)) continue;
+      if (project === undefined || plain(place).length > held.length) {
+        project = candidate;
+        held = plain(place);
+      }
+    }
   }
   if (project === undefined) return undefined;
   const root = plain(project.path);

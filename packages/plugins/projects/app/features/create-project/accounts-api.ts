@@ -27,9 +27,11 @@ const GitAccountRowSchema = z.looseObject({
 });
 export type GitAccountRow = z.infer<typeof GitAccountRowSchema>;
 
-/** Whether this machine has registered anything on the account yet: the offer to set up push and signing is for these. */
-export const accountHasKeys = (account: GitAccountRow): boolean =>
-  account.keys.ssh !== undefined || account.keys.signing !== undefined;
+/**
+ * Whether Ferretry holds an SSH authentication key for this account: the only thing that lets a ferret push as it. A
+ * signing-only account has none, so a push would go through the person's own SSH setup.
+ */
+export const accountCanPush = (account: GitAccountRow): boolean => account.keys.ssh !== undefined;
 
 /** `pressed`: the person pressed to confirm with their passkey, so this read may ask for the step-up. Every other read is the page's own. */
 export const readGitAccounts = async (client: ProjectsClient, pressed = false): Promise<readonly GitAccountRow[]> =>

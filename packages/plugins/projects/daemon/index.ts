@@ -17,7 +17,9 @@ import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
-import { listRoute, registerRoute, removeRoute, renameRoute } from './lib/routes.ts';
+import { listRoute, registerRoute, renameRoute } from './lib/routes.ts';
+import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
+import { ProjectRemoval } from './features/removal/service.ts';
 
 /**
  * Projects' daemon half: the registry of folders Ferretry knows by name (`state/projects/projects.json`), the three
@@ -52,6 +54,8 @@ export const implementProjects = (
       });
       const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser);
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
+      // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
+      const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -65,7 +69,14 @@ export const implementProjects = (
           'POST /v1/projects': registerRoute(registry, jobs),
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'PATCH /v1/projects/:id': renameRoute(registry),
-          'DELETE /v1/projects/:id': removeRoute(registry),
+          'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
+          'DELETE /v1/projects/:id': removeRoute(removal, {
+            record: () => {
+              const gate = uses.gate.current();
+              return gate === undefined ? undefined : async draft => await gate.audit(draft);
+            },
+            log: kernel.log,
+          }),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
           ...suggested.routes,
@@ -86,12 +97,19 @@ export const implementProjects = (
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
           'launch.roots:projects': {
-            roots: async () => (await registry.list()).map(project => project.path),
+            roots: async () =>
+              (await registry.list()).flatMap(project => [
+                project.path,
+                ...(project.extraRepos ?? []).map(extra => extra.path),
+              ]),
             // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
             repository: async (project, commonDirectory) => {
               const found = await registry.find(project as ProjectId);
               if (found === undefined) return undefined;
               if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
+                const extra = found.extraRepos?.find(extra => path.join(extra.path, '.git') === commonDirectory);
+                if (extra !== undefined)
+                  return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
                 const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
                 return repo === undefined
                   ? undefined

@@ -4,6 +4,8 @@
  * locally, so no capture ever carries a real key or makes a real request.
  *
  *   ?style=<style>&mode=light|dark   ?view=setting|setting-key|osm|google|fallback|needs-key|blocked
+ *   ?panel=<px>   the settings panel's width (the real panel is far narrower than the window beside the list and the drawer)
+ *   ?scale=<factor>   the text scale (`--fy-text-scale`)
  *
  * `blocked` is the Settings row beside a map with the driver blocking this page's storage: the person picks Google and
  * types a (fake) key, and the page must stay on OpenStreetMap.
@@ -23,6 +25,9 @@ html.dataset.palette = 'studio';
 html.dataset.mode = mode;
 html.dataset.theme = `studio-${mode}`;
 const view = params.get('view') ?? 'setting';
+const panel = Number(params.get('panel'));
+const scale = params.get('scale');
+if (scale !== null) html.style.setProperty('--fy-text-scale', scale);
 // The app locks the page to the screen; this scene is taller than the screen (settings, then a map), so let it grow.
 if (view === 'blocked') {
   html.style.overflow = 'visible';
@@ -83,7 +88,11 @@ if (root !== null)
       <section className="fy-page fy-settings" data-settings-open="panel">
         <div className="fy-settings-body">
           <div aria-hidden="true" className="fy-settings-nav" />
-          <section className="fy-settings-page" aria-label="Conversation">
+          <section
+            className="fy-settings-page"
+            aria-label="Conversation"
+            style={panel > 0 ? { flex: 'none', width: panel } : undefined}
+          >
             <Scene />
           </section>
         </div>

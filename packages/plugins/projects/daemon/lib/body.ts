@@ -13,6 +13,8 @@ const isBodyTooLarge = (error: unknown): error is Error => error instanceof Erro
 export async function parseBody<Schema extends z.ZodType>(
   request: ApiRequest,
   schema: Schema,
+  /** What a request with no body at all stands for, when that is a valid request (a DELETE that says nothing). */
+  whenEmpty?: unknown,
 ): Promise<z.output<Schema>> {
   let text: string;
   try {
@@ -23,7 +25,7 @@ export async function parseBody<Schema extends z.ZodType>(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = text.trim() === '' && whenEmpty !== undefined ? whenEmpty : JSON.parse(text);
   } catch {
     throw new ApiError(400, 'the request body is not valid JSON', 'invalid_json');
   }

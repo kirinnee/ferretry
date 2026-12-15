@@ -57,6 +57,7 @@ export async function noteStartedFolder(
     known.some(
       project =>
         (isAtOrUnder(root, project.path) && !isHomeOrAbove(project.path, home)) ||
+        (project.extraRepos ?? []).some(extra => isAtOrUnder(root, extra.path) || extra.commonDirectory === common) ||
         project.git?.commonDirectory === common,
     )
   )

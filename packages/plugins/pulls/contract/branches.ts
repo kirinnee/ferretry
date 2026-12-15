@@ -12,6 +12,7 @@
  */
 import { definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import type { PokeAnswer, PokeRequest } from './poke.ts';
 import { PULLS_CODES, type PullsCode } from './policy.ts';
 import { CI_STATES, PULL_STATES, RepoRefSchema } from './wire.ts';
 
@@ -68,5 +69,12 @@ export interface PullsApi {
     repo: { readonly owner: string; readonly name: string },
     branches: readonly string[],
   ): Promise<readonly BranchPullResult[]>;
+  /**
+   * The edge (P10): Ferretry just acted on a repository (a push, a PR opened or merged, a comment), so look at it now
+   * instead of at the next timer tick. Never throws and never waits for the look: it answers what it scheduled
+   * (`scheduled`, `coalesced`, or `unwatched` when no watched project reads that repository). Pokes are rate limited
+   * per repository (one real look per 5 s), so a caller may poke on every action without counting.
+   */
+  poke(request: PokeRequest): Promise<PokeAnswer>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

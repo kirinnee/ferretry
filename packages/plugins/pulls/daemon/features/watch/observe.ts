@@ -3,12 +3,13 @@ import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import { PULLS_CODES, WatchedPullSchema, type RepoRef, type WatchedPull } from '../../../contract/index.ts';
 import type { GithubClient, PagedAnswer, ReadAnswer, ReadFailure, Reading } from '../../adapters/github/client.ts';
 import { nextPagePath } from '../../adapters/github/link.ts';
-import { foldCi, type CiSignal } from './ci-fold.ts';
+import { fingerprintChecks, foldCi, isActiveSignal, type CiSignal } from './ci-fold.ts';
 import {
   CheckRunsSchema,
   parseEach,
   RawPullSchema,
   RawReviewSchema,
+  RepoRunsSchema,
   WorkflowRunsSchema,
   type RawPull,
 } from './github-shapes.ts';
@@ -44,6 +45,8 @@ export interface Observation {
   /** Open now, plus any earlier PR whose end could not be read yet (it is looked at again next tick). */
   readonly pulls: readonly WatchedPull[];
   readonly ended: readonly Ended[];
+  /** Workflow runs queued or running in the repository now, whether or not a PR is open for them. */
+  readonly activeRuns: number;
 }
 
 type Reader = Pick<GithubClient, 'get' | 'getAll'>;
@@ -147,8 +150,63 @@ async function describe(
     mine,
     requestedMe: requested.some(user => user.login.toLowerCase() === target.login.toLowerCase()),
     comments: mine ? comments.value.length : 0,
+    checks: fingerprintChecks([
+      ...(CheckRunsSchema.safeParse(checks.value).data?.check_runs ?? []),
+      ...(WorkflowRunsSchema.safeParse(runs.value).data?.workflow_runs ?? []),
+    ]),
   });
   return ok(built.success ? built.data : undefined);
+}
+
+/** How many branch-named PR lookups one look makes at most (a poke names few; this bounds a hostile list). */
+const MAX_BRANCH_LOOKUPS = 8;
+
+/**
+ * The PRs of the branches an edge named, read DIRECTLY (not through the newest-30 list): an open one is described and kept
+ * even when it is past that window, one that just ended is returned as ended when it is one of the account's own.
+ */
+async function resolveBranches(
+  github: Reader,
+  target: WatchTarget,
+  branches: readonly string[],
+  open: Set<number>,
+  known: ReadonlySet<number>,
+): Promise<Result<{ readonly pulls: WatchedPull[]; readonly ended: Ended[] }, ReadFailure>> {
+  const pulls: WatchedPull[] = [];
+  const ended: Ended[] = [];
+  for (const branch of branches.slice(0, MAX_BRANCH_LOOKUPS)) {
+    const head = encodeURIComponent(`${target.repo.owner}:${branch}`);
+    const read = await github.get({
+      project: target.project,
+      account: target.account,
+      path: `${base(target)}/pulls?state=all&head=${head}&sort=updated&direction=desc&per_page=5`,
+    });
+    if (!read.ok) return err(read.error);
+    for (const raw of parseEach(Array.isArray(read.value.body) ? read.value.body : [], RawPullSchema)) {
+      if (raw.state === 'open') {
+        if (open.has(raw.number)) continue;
+        const one = await describe(github, target, raw);
+        if (!one.ok) return err(one.error);
+        open.add(raw.number);
+        if (one.value !== undefined) pulls.push(one.value);
+      } else if (!known.has(raw.number) && raw.user?.login.toLowerCase() === target.login.toLowerCase()) {
+        // Never seen open, and already over: told once, as it ended.
+        const one = await describe(github, target, raw);
+        if (!one.ok) return err(one.error);
+        const merged = raw.merged_at !== null && raw.merged_at !== undefined;
+        if (one.value !== undefined)
+          ended.push({ pull: { ...one.value, state: merged ? 'merged' : 'closed' }, merged });
+      }
+    }
+  }
+  return ok({ pulls, ended });
+}
+
+/** Workflow runs queued or running now, any branch, from ONE conditional read of the repository's latest runs. */
+async function activeRunsOf(github: Reader, target: WatchTarget): Promise<Result<number, ReadFailure>> {
+  const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=20`);
+  if (!read.ok) return err(read.error);
+  return ok((RepoRunsSchema.safeParse(read.value).data?.workflow_runs ?? []).filter(isActiveSignal).length);
 }
 
 /**
@@ -166,6 +224,7 @@ export async function observeRepo(
   target: WatchTarget,
   previous: readonly WatchedPull[],
   linked: LinkGuard,
+  branches: readonly string[] = [],
 ): Promise<Result<Observation, ReadFailure>> {
   const github = guarded(client, linked);
   const list = await github.get({
@@ -188,9 +247,18 @@ export async function observeRepo(
     }
   }
 
+  // The branches an edge named: their PRs are read directly, so one past the newest 30 (or just merged) is still checked.
+  const known = new Set(previous.map(old => old.number));
+  const named = await resolveBranches(github, target, branches, new Set(raws.map(raw => raw.number)), known);
+  if (!named.ok) return err(named.error);
+  pulls.push(...named.value.pulls);
+  // CI where no PR is open: one conditional read of the latest runs, for every repository.
+  const active = await activeRunsOf(github, target);
+  if (!active.ok) return err(active.error);
+
   // An own PR that is no longer in the list: closed, merged, or only past the first page. Ask GitHub which.
-  const open = new Set(raws.map(raw => raw.number));
-  const ended: Ended[] = [];
+  const open = new Set([...raws.map(raw => raw.number), ...named.value.pulls.map(pull => pull.number)]);
+  const ended: Ended[] = [...named.value.ended];
   let failing = false;
   for (const old of previous) {
     if (open.has(old.number) || !old.mine) continue;
@@ -206,8 +274,15 @@ export async function observeRepo(
     });
     failing = !read.ok;
     const raw = read.ok ? RawPullSchema.safeParse(read.value.body) : undefined;
-    if (raw === undefined || !raw.success || raw.data.state === 'open') {
+    if (raw === undefined || !raw.success) {
       pulls.push(old);
+      continue;
+    }
+    if (raw.data.state === 'open') {
+      // Still open, only past the newest-30 window: read it afresh so it never goes stale.
+      const fresh = await describe(github, target, raw.data);
+      failing = !fresh.ok;
+      pulls.push(fresh.ok && fresh.value !== undefined ? fresh.value : old);
       continue;
     }
     ended.push({ pull: old, merged: raw.data.merged_at !== null && raw.data.merged_at !== undefined });
@@ -217,5 +292,5 @@ export async function observeRepo(
     pulls.length > MAX_RETAINED_PULLS
       ? [...pulls].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_RETAINED_PULLS)
       : pulls;
-  return ok({ pulls: kept, ended });
+  return ok({ pulls: kept, ended, activeRuns: active.value });
 }

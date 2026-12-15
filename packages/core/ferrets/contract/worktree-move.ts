@@ -1,16 +1,13 @@
 import { z } from 'zod';
 
-/** The same opaque group used by `fy worktree add --project` and the project's move action. */
-export function projectGroup(project: { readonly id: string; readonly name: string }): string {
-  const slug = project.name
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32)
-    .replace(/-+$/g, '');
-  const tag = project.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
-  return `${slug === '' ? 'project' : slug}-${tag}`;
+/**
+ * The opaque group used by `fy worktree add --project` and the project's move action.
+ *
+ * KEYED BY THE PROJECT'S ID ALONE, so renaming a project never strands the checkouts filed under the old name.
+ */
+export function projectGroup(project: { readonly id: string }): string {
+  const tag = project.id.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64);
+  return tag === '' || !/^[a-zA-Z0-9]/.test(tag) ? 'project' : tag;
 }
 
 /** A read-only offer. Only the daemon chooses a destination and fingerprints the checkout the person reviews. */
