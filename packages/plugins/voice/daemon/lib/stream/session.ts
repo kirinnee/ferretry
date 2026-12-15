@@ -526,7 +526,7 @@ export class VoiceStream implements SocketHandler {
 
   /** The tail of a turn: the phone is proved alive by a nonce issued after the decode, then the words go (or are kept). */
   private async sendWords(text: string, turn: number): Promise<void> {
-    const pausedAfter = this.nonces.seq;
+    const pausedAfter = this.nonces.last;
     this.setWords(text, true);
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')

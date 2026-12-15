@@ -2423,3 +2423,55 @@ describe('the voice stream: speech back before the hold ends is joined, and held
     });
   });
 });
+
+describe('the voice stream: a finished sentence sends soon after the last word', () => {
+  type Afterable = { after: (ms: never, fn: () => void) => unknown };
+  /** An engine whose final flush takes `finishMs` on the stream clock (an engine that is slow to finalise its words). */
+  const slowFinish = (finishMs: number, text: string, holder: { clock?: Afterable }) => ({
+    openTurn: async () => ({
+      push: async () => text,
+      finish: async () => {
+        await new Promise<void>(resolve => void holder.clock?.after(finishMs as never, resolve));
+        return { text, decodeMs: finishMs, realTimeFactor: 0 };
+      },
+      cancel: () => undefined,
+    }),
+  });
+
+  /** Milliseconds from the last word heard to the send, on the stream clock (null: not sent within 6 s). */
+  const sentAfter = async (finishMs: number, text: string): Promise<number | null> => {
+    const holder: { clock?: Afterable } = {};
+    const r = await rig({ engine: slowFinish(finishMs, text, holder) });
+    holder.clock = r.clock;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    const lastWord = r.clock.nowMs();
+    for (let at = 0; at < 6_000; at += 40) {
+      await r.talk(40);
+      if (r.sent.length > 0) return r.clock.nowMs() - lastWord;
+    }
+    return null;
+  };
+
+  // Before: 1160 / 1760 / 2160 / 2360 ms for a flush of 0 / 600 / 1000 / 1300 ms; after: 960 / 1560 / 1960 / 2160 (the proof wanted the
+  // SECOND nonce after the pause, a whole tick more than the first).
+  test('a finished sentence is sent within a pause, a flush and one nonce round of the last word', async () => {
+    for (const finishMs of [0, 600, 1_000, 1_300]) {
+      const after = await sentAfter(finishMs, 'please check the build');
+      expect(after).not.toBeNull();
+      // 0.6 s of quiet and the detector's margin (about 0.72 s), then the flush, then the next nonce's round trip (up to 0.25 s).
+      expect(after as number).toBeLessThanOrEqual(1_000 + finishMs);
+    }
+  });
+
+  test('with no flush wait a finished sentence is sent within 1.0 s of the last word', async () => {
+    expect(await sentAfter(0, 'please check the build')).toBeLessThanOrEqual(1_000);
+  });
+
+  test('unfinished words still hold for up to 3 s, then go', async () => {
+    const after = await sentAfter(0, 'our budget for dinner is');
+    expect(after).toBeGreaterThan(2_900);
+    expect(after).toBeLessThanOrEqual(3_900);
+  });
+});

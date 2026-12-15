@@ -17,6 +17,14 @@
  * ({@link LAGS_PER_BLOCK} lags a block), so no audio callback ever carries a whole one. A per-bin residual echo suppressor
  * (Wiener-like, 30 dB floor) takes out part of what the filter leaves.
  *
+ * DRIFT. Two clocks (the speaker's and the microphone's) never agree exactly, so the delay creeps: 0.1 ms a second is 100 ppm, and a
+ * delay that creeps is a path the filter cannot hold (a fixed delay cancels 33 dB and more, 0.1 ms/s only 13). Twice a second of
+ * reference sound the delay is measured again at full rate (±24 samples around where it is believed to be, a parabola through the
+ * peak for the fraction, scored a few lags a block like the search); the slope over the last few seconds is the drift, the delay is
+ * carried along by it, and the reference is read a fraction of a sample back through a windowed sinc so the filter sees a fixed
+ * delay again. What a measurement says the delay is, beyond noise, is slewed in over the next half second, never jumped. A fixed
+ * delay is left alone (the dead band).
+ *
  * NO ECHO, NO WORK. Until the search finds a delay nothing is filtered or learned; a search that finds nothing waits twice as long
  * before the next (up to 5 s), and a delay whose estimate is never found in the microphone within 3 s is dropped the same way. So
  * a clean microphone (headphones, the browser already took the echo out) costs about the decimation and a rare search.
@@ -24,7 +32,8 @@
  * FOUND, IN THIS BLOCK, BEFORE ANYTHING IS TAKEN OUT ({@link FOUND_WHOLE}). The estimate the filter made before it learned from
  * the block must take 6 dB out of the whole block and 3 dB out of every band that carries a share of it. Real echo does that;
  * the person's voice matched by chance against a stale estimate (the path just vanished) almost never does in every band at once,
- * and while they talk over a real echo the block is theirs, not the echo's, so it is not judged found either. A block is filtered
+ * and while they talk over a real echo the block is theirs, not the echo's, so it is not judged found either. Nor is a block whose
+ * every millisecond the estimate does not take 3 dB out of (the path vanished inside it, {@link SLICE}). A block is filtered
  * only when it is found AND the filter is TRUSTED: {@link TRUST_EARN} found blocks in a row earned it and none has missed since
  * (one miss revokes it). Everything else is the microphone, subtraction and suppression both bypassed. A learned path that is no
  * longer in the microphone over a third of a second is thrown away and searched afresh. No block of `out` is ever louder than
@@ -63,9 +72,11 @@ const MAX_LAG = Math.round(0.5 * ECHO_RATE);
 const WINDOW = 3_000;
 /**
  * Candidate lags scored per block on a whole window: a whole search (1,001 lags) takes 32 blocks, about half a second. A shorter
- * window costs less per lag, so it scores more of them a block (the same work a block), and its search ends sooner.
+ * window costs less per lag, so it scores more of them a block (at most {@link SHORT_LAGS_PER_BLOCK}), and its search ends sooner.
  */
 const LAGS_PER_BLOCK = 32;
+/** The most lags a block scores on a short window: twice a whole window's, and the work a block stays below a whole search's. */
+const SHORT_LAGS_PER_BLOCK = 2 * LAGS_PER_BLOCK;
 /**
  * PRIMED FROM THE FIRST PLAYED SAMPLE. The first search waits for only 256 ms of reference sound, so a reply's echo is found while
  * its first words play (an echo correlates 0.9 and more with the reference in a single 128 ms block). A search on less than half
@@ -99,6 +110,50 @@ const GAIN_FLOOR = 10 ** (-30 / 20);
 const OVER = 2;
 /** Blocks (0.5 s) of a filter that makes things worse before it is thrown away. */
 const DIVERGED_BLOCKS = 32;
+
+// ---- Drift: two clocks that disagree move the delay slowly, and a moving delay is a path the filter cannot hold --------------
+/** With a drift being followed the reference is never read closer than this to now (the resampler looks 8 samples ahead). */
+const MIN_SHIFT = 12;
+/** The delay is measured at full rate over this many samples (0.77 s), within `FINE_SPAN` samples of where it is believed to be. */
+const FINE_WINDOW = 12_288;
+const FINE_SPAN = 24;
+/** Every this-many-th sample of the window is scored (the delay is still found to the sample; only the noise in the score grows). */
+const FINE_STRIDE = 3;
+/** Candidate delays scored per block: a whole measurement (49) takes 7 blocks. */
+const FINE_LAGS_PER_BLOCK = 7;
+const FINE_BLOCKS = Math.ceil((0.5 * ECHO_RATE) / BLOCK); // a measurement per half second of reference sound
+/** A delay that has held still over the last few measurements is measured a quarter as often (every 2 s). */
+const FINE_RARE = 4;
+/** A measurement within this many samples of the believed delay (1) has not moved it. */
+const FINE_STILL = 1;
+const FINE_SCORE = 0.2;
+/** A measurement closer than this (samples) to the believed delay is noise: the path is left alone, so a fixed delay stays exact. */
+const DEADBAND = 0.15;
+/** How much of the error is taken out in one interval. */
+const SLEW_GAIN = 0.5;
+/** A measurement further than this (3 ms) is the coarse search's to judge, not the tracker's. */
+const FINE_REACH = 48;
+/** Measurements kept for the slope (6 s of them), and how far apart (1 s) they must reach before a slope is believed. */
+const POINTS = 12;
+const SLOPE_SPAN = ECHO_RATE;
+/** No two real clocks differ by more than 1 %: a steeper slope is a mistake; and under 10 ppm the delay is fixed for this purpose. */
+const MAX_DRIFT = 0.01;
+const MIN_DRIFT = 1e-5;
+/** The reference is read at a fraction of a sample through a 16-tap windowed sinc, tabulated at 256 phases. */
+const PHASES = 256;
+const TAPS = 16;
+const SINC = new Float32Array((PHASES + 1) * TAPS);
+for (let phase = 0; phase <= PHASES; phase += 1) {
+  let total = 0;
+  for (let tap = 0; tap < TAPS; tap += 1) {
+    const u = tap - (TAPS / 2 - 1) - phase / PHASES;
+    const sinc = Math.abs(u) < 1e-9 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u);
+    const weight = sinc * (0.5 + 0.5 * Math.cos((Math.PI * u) / (TAPS / 2)));
+    SINC[phase * TAPS + tap] = weight;
+    total += weight;
+  }
+  for (let tap = 0; tap < TAPS; tap += 1) SINC[phase * TAPS + tap] = (SINC[phase * TAPS + tap] as number) / total;
+}
 /**
  * FOUND, judged on THIS block before anything is taken out of it, with the filter's estimate made before it learned from the block
  * (so it cannot have learned the person's voice in it): subtracting the estimate takes at least 6 dB out of the whole block
@@ -117,6 +172,16 @@ const BAND_EDGES = [1, 4, 8, 13, 19, 26, 35, 48, 64, 90, 128, BINS];
  * {@link FOUND_BANDS} bands (a tone, a hum) is not judged: one band can match by chance.
  */
 const FOUND_BANDS = 3;
+/**
+ * And found in every {@link SLICE}-sample slice (1 ms) of the block: the estimate takes at least 3 dB out of each. A path that
+ * vanishes in the middle of a block (the person starts as the echo stops) leaves a block whose first part is echo enough for the
+ * whole to be found, and its last part the person's voice, which the estimate must not be subtracted from: such a block is not
+ * judged ('none'), so it goes out as the microphone, and the next one, all theirs, is the miss that revokes trust. A 1 ms slice
+ * still catches a voice that starts 16 samples before the block ends; it costs a drifting path under 1 dB of ERLE while it is
+ * still learning, and nothing once it has.
+ */
+const SLICE = 16;
+const FOUND_SLICE = 0.5;
 const TRUST_EARN = 4;
 /** About a third of a second of evidence (`<mic, y>` against `<y, y>`) that throws a learned filter away when its path is gone. */
 const TRUST_SLOW = 0.05;
@@ -253,14 +318,16 @@ export function createEchoCanceller(): EchoCanceller {
   const smoothedPower = new Float32Array(BINS);
   const outBlock = new Float32Array(BLOCK);
 
-  // The reference as given, kept for the delay shift (1 s of it, a power of two).
-  const RING = 16_384;
+  // The reference as given, and the microphone beside it, kept for the delay shift and its measurement (2 s, a power of two).
+  const RING = 32_768;
   const ring = new Float32Array(RING);
-  // The microphone at the same positions, for the seed's least-squares fit.
   const micRing = new Float32Array(RING);
+  // The seed's least-squares fit over the two rings.
   const seedAuto = new Float64Array(SEED_TAPS);
   const seedCross = new Float64Array(SEED_TAPS);
   const seedMatrix = new Float64Array(SEED_TAPS * SEED_TAPS);
+  /** The reference the seed fits against, read at the (fractional) read point: the newest sample last. */
+  const seedRef = new Float64Array(SEED_SPAN + SEED_TAPS);
   let written = 0;
   // Decimated mic and reference for the delay estimate, and the window one search scores.
   const D_RING = 16_384;
@@ -291,9 +358,28 @@ export function createEchoCanceller(): EchoCanceller {
   /** How many of the held samples already went out: they were known to pass through (see `process`), so they never go out twice. */
   let ahead = 0;
 
+  /** Where the reference is read from, samples before now (fractional while a drift is followed): `lag - PRE_ROLL`, never under 0. */
   let shift = 0;
+  /** The delay believed now (samples, fractional): found, then carried along by the drift. */
   let lag = 0;
   let lagKnown = false;
+  /** Samples of delay gained per sample played: the two clocks' difference. */
+  let driftRate = 0;
+  /** A correction still being spread over the next half second (samples of delay per sample played), and for how many samples more. */
+  let slew = 0;
+  let slewLeft = 0;
+  let sinceFine = 0;
+  const pointAt = new Float64Array(POINTS);
+  const pointLag = new Float64Array(POINTS);
+  let points = 0;
+  /** The delay has held still over the last few measurements: it is measured less often. */
+  let steady = false;
+  const fineScores = new Float64Array(2 * FINE_SPAN + 1);
+  let measuring = false;
+  let fineEnd = 0;
+  let fineCentre = 0;
+  let fineEnergy = 0;
+  let fineNext = 0;
   let soundSinceEstimate = 0;
   /** Reference sound a search waits for: {@link FIRST_ESTIMATE_BLOCKS}, then longer after each search that found nothing. */
   let searchWait = FIRST_ESTIMATE_BLOCKS;
@@ -359,6 +445,13 @@ export function createEchoCanceller(): EchoCanceller {
     shift = 0;
     lag = 0;
     lagKnown = false;
+    driftRate = 0;
+    slew = 0;
+    slewLeft = 0;
+    sinceFine = 0;
+    points = 0;
+    steady = false;
+    measuring = false;
     soundSinceEstimate = 0;
     searchWait = FIRST_ESTIMATE_BLOCKS;
     unproven = 0;
@@ -369,6 +462,151 @@ export function createEchoCanceller(): EchoCanceller {
     seeds = 0;
   };
   reset();
+
+  const setLag = (next: number): void => {
+    lag = next;
+    shift = Math.max(driftRate === 0 ? 0 : MIN_SHIFT, lag - PRE_ROLL);
+  };
+  /** How fast the delay is moving now: the drift, and a correction on its way. */
+  const rate = (): number => driftRate + (slewLeft > 0 ? slew : 0);
+  /** Time passes: the delay has moved by the drift. */
+  const carry = (samples: number): void => {
+    if (!lagKnown) return;
+    const corrected = Math.min(samples, slewLeft);
+    slewLeft -= corrected;
+    if (driftRate !== 0 || corrected > 0) setLag(lag + driftRate * samples + slew * corrected);
+  };
+
+  /** The reference at a ring position that may fall between samples, through the same sinc as {@link readReference}. */
+  const playedAt = (position: number): number => {
+    let whole = Math.floor(position);
+    let phase = Math.round((position - whole) * PHASES);
+    if (phase === PHASES) {
+      phase = 0;
+      whole += 1;
+    }
+    if (phase === 0) return ring[whole & (RING - 1)] as number;
+    let sum = 0;
+    for (let tap = 0; tap < TAPS; tap += 1)
+      sum += (SINC[phase * TAPS + tap] as number) * (ring[(whole - (TAPS / 2 - 1) + tap) & (RING - 1)] as number);
+    return sum;
+  };
+
+  /** `xBlock` from the reference as played `shift` samples ago, the first sample being the one at `start` of the ring. */
+  const readReference = (start: number): void => {
+    const moving = rate();
+    if (moving === 0 && Number.isInteger(shift)) {
+      for (let index = 0; index < BLOCK; index += 1)
+        xBlock[index] = ring[(start + index - shift) & (RING - 1)] as number;
+      return;
+    }
+    for (let index = 0; index < BLOCK; index += 1) {
+      // The delay is still moving by `moving` a sample: each sample is read a little further back.
+      const position = start + index - (shift + moving * index);
+      let whole = Math.floor(position);
+      let phase = Math.round((position - whole) * PHASES);
+      if (phase === PHASES) {
+        phase = 0;
+        whole += 1;
+      }
+      let sum = 0;
+      for (let tap = 0; tap < TAPS; tap += 1)
+        sum += (SINC[phase * TAPS + tap] as number) * (ring[(whole - (TAPS / 2 - 1) + tap) & (RING - 1)] as number);
+      xBlock[index] = sum;
+    }
+  };
+
+  /** Starts a measurement of the delay at full rate around where it is believed to be; false where there is not enough sound yet. */
+  const startMeasure = (): boolean => {
+    fineCentre = Math.round(lag);
+    fineEnd = written;
+    if (fineEnd < FINE_WINDOW + fineCentre + FINE_SPAN + 8) return false;
+    fineEnergy = 0;
+    for (let index = fineEnd - FINE_WINDOW; index < fineEnd; index += FINE_STRIDE) {
+      const m = micRing[index & (RING - 1)] as number;
+      fineEnergy += m * m;
+    }
+    fineNext = 0;
+    measuring = true;
+    return true;
+  };
+  /** Scores the next {@link FINE_LAGS_PER_BLOCK} delays: `'busy'` until the last, then the delay (samples, fractional) or `undefined`. */
+  const measureStep = (): number | undefined | 'busy' => {
+    const last = Math.min(fineScores.length - 1, fineNext + FINE_LAGS_PER_BLOCK - 1);
+    for (let candidate = fineNext; candidate <= last; candidate += 1) {
+      const delay = fineCentre - FINE_SPAN + candidate;
+      let dot = 0;
+      let refEnergy = 0;
+      for (let index = fineEnd - FINE_WINDOW; index < fineEnd; index += FINE_STRIDE) {
+        const r = ring[(index - delay) & (RING - 1)] as number;
+        dot += (micRing[index & (RING - 1)] as number) * r;
+        refEnergy += r * r;
+      }
+      fineScores[candidate] = Math.abs(dot) / Math.sqrt(refEnergy * fineEnergy + 1e-12);
+    }
+    fineNext = last + 1;
+    if (fineNext < fineScores.length) return 'busy';
+    measuring = false;
+    let best = 0;
+    for (let candidate = 1; candidate < fineScores.length; candidate += 1)
+      if ((fineScores[candidate] as number) > (fineScores[best] as number)) best = candidate;
+    const peak = fineScores[best] as number;
+    if (peak < FINE_SCORE || best === 0 || best === fineScores.length - 1) return undefined;
+    const before = fineScores[best - 1] as number;
+    const after = fineScores[best + 1] as number;
+    const bend = before - 2 * peak + after;
+    return fineCentre - FINE_SPAN + best + (bend < 0 ? (0.5 * (before - after)) / bend : 0);
+  };
+
+  /** One more measurement of the delay (as of the measurement's start): follow it, and from its slope over seconds learn the drift. */
+  const track = (found: number): void => {
+    if (Math.abs(found - lag) > FINE_REACH) return;
+    // A delay that has moved since it was last still starts a fresh line, so the slope is of the move and not of the stillness before.
+    if (steady && Math.abs(found - lag) > FINE_STILL) points = 0;
+    if (points === POINTS) {
+      pointAt.copyWithin(0, 1);
+      pointLag.copyWithin(0, 1);
+      points -= 1;
+    }
+    // A measurement is the delay over the window, so it belongs to the window's middle.
+    pointAt[points] = fineEnd - FINE_WINDOW / 2;
+    pointLag[points] = found;
+    points += 1;
+    steady = driftRate === 0 && points >= 6 && Math.abs(found - lag) <= FINE_STILL;
+    // The delay now, by this one measurement; by the line through the last few once there are enough, which is steadier.
+    let target = found + driftRate * (written - fineEnd + FINE_WINDOW / 2);
+    const span = (pointAt[points - 1] as number) - (pointAt[0] as number);
+    if (points >= 3 && span >= SLOPE_SPAN) {
+      let meanAt = 0;
+      let meanLag = 0;
+      for (let index = 0; index < points; index += 1) {
+        meanAt += pointAt[index] as number;
+        meanLag += pointLag[index] as number;
+      }
+      meanAt /= points;
+      meanLag /= points;
+      let covariance = 0;
+      let variance = 0;
+      for (let index = 0; index < points; index += 1) {
+        const dt = (pointAt[index] as number) - meanAt;
+        covariance += dt * ((pointLag[index] as number) - meanLag);
+        variance += dt * dt;
+      }
+      const slope = covariance / variance;
+      if (Math.abs(slope) <= MAX_DRIFT) {
+        const next = Math.abs(slope) < MIN_DRIFT ? 0 : driftRate === 0 ? slope : 0.5 * driftRate + 0.5 * slope;
+        driftRate = next;
+        // A delay that is being followed is a delay that is there: the back-off for an echo never found waits while it moves.
+        if (next !== 0) unproven = 0;
+        target = meanLag + (next === 0 ? 0 : slope * (written - meanAt));
+        setLag(lag);
+      }
+    }
+    // What is left of the error is spread over the next measurement's interval, so the path never jumps under the filter.
+    const error = SLEW_GAIN * (target - lag);
+    slewLeft = Math.abs(error) > DEADBAND ? FINE_BLOCKS * BLOCK : 0;
+    slew = slewLeft > 0 ? error / slewLeft : 0;
+  };
 
   /** Starts a search for the lag over the last 1.5 s (at least 256 ms of it); false when there is not enough of it yet. */
   const startSearch = (): boolean => {
@@ -390,7 +628,10 @@ export function createEchoCanceller(): EchoCanceller {
     searchFilled = filled;
     searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - MIN_OVERLAP);
     searchShort = filled < WINDOW / 2;
-    searchPerBlock = Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled));
+    searchPerBlock = Math.min(
+      SHORT_LAGS_PER_BLOCK,
+      Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled)),
+    );
     searchNext = 0;
     searchBest = 0;
     searchScore = 0;
@@ -427,14 +668,20 @@ export function createEchoCanceller(): EchoCanceller {
     const span = Math.min(SEED_SPAN, (decimated - searchFrom) * DECIMATION);
     const first = Math.max(0, Math.min(PARTITIONS * BLOCK - SEED_TAPS, found - shift - SEED_BEFORE));
     const mask = RING - 1;
+    // Read at the read point as the filter will read it: a followed drift makes `shift` fractional, and taps fitted a fraction of
+    // a sample off never cancel the upper bands, so they would never be trusted.
+    const moving = rate();
+    const oldest = written - span - (SEED_TAPS - 1);
+    for (let index = 0; index < span + SEED_TAPS - 1; index += 1)
+      seedRef[index] = playedAt(oldest + index - first - shift + moving * (span + SEED_TAPS - 1 - index));
     seedAuto.fill(0);
     seedCross.fill(0);
-    for (let position = written - span; position < written; position += 1) {
-      const heard = micRing[position & mask] as number;
-      const at = position - shift - first;
-      const newest = ring[at & mask] as number;
+    for (let position = 0; position < span; position += 1) {
+      const heard = micRing[(written - span + position) & mask] as number;
+      const at = position + SEED_TAPS - 1;
+      const newest = seedRef[at] as number;
       for (let tap = 0; tap < SEED_TAPS; tap += 1) {
-        const played = ring[(at - tap) & mask] as number;
+        const played = seedRef[at - tap] as number;
         seedCross[tap] = (seedCross[tap] as number) + heard * played;
         seedAuto[tap] = (seedAuto[tap] as number) + newest * played;
       }
@@ -488,7 +735,8 @@ export function createEchoCanceller(): EchoCanceller {
     smoothedPower.fill(0);
     for (let ago = 1; ago <= PARTITIONS; ago += 1) {
       const start = written - BLOCK - ago * BLOCK - shift;
-      for (let index = 0; index < FRAME; index += 1) aRe[index] = ring[(start - BLOCK + index) & mask] as number;
+      for (let index = 0; index < FRAME; index += 1)
+        aRe[index] = playedAt(start - BLOCK + index + moving * (ago * BLOCK + 2 * BLOCK - index));
       aIm.fill(0);
       fft(aRe, aIm, false);
       const base = ((head + ago - 1) % PARTITIONS) * BINS;
@@ -499,7 +747,7 @@ export function createEchoCanceller(): EchoCanceller {
           (smoothedPower[bin] as number) + ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2) / PARTITIONS;
     }
     for (let index = 0; index < BLOCK; index += 1)
-      previousX[index] = ring[(written - 2 * BLOCK + index - shift) & mask] as number;
+      previousX[index] = playedAt(written - 2 * BLOCK + index - shift + moving * (2 * BLOCK - index));
   };
 
   /**
@@ -553,7 +801,17 @@ export function createEchoCanceller(): EchoCanceller {
       if (left > FOUND_BAND * heard) return 'missing';
       bands += 1;
     }
-    return bands >= FOUND_BANDS ? 'found' : 'none';
+    if (bands < FOUND_BANDS) return 'none';
+    for (let start = 0; start < BLOCK; start += SLICE) {
+      let heard = 0;
+      let left = 0;
+      for (let index = start; index < start + SLICE; index += 1) {
+        heard += (mic[index] as number) ** 2;
+        left += (eBlock[index] as number) ** 2;
+      }
+      if (left > FOUND_SLICE * heard + SLICE * SILENT_POWER) return 'none';
+    }
+    return 'found';
   };
 
   /** One block into `outBlock`. Returns the expected echo RMS left in it. */
@@ -563,6 +821,7 @@ export function createEchoCanceller(): EchoCanceller {
       ring[(written + index) & (RING - 1)] = ref[index] as number;
       micRing[(written + index) & (RING - 1)] = mic[index] as number;
     }
+    carry(BLOCK);
     for (let index = 0; index < BLOCK; index += DECIMATION) {
       let m = 0;
       let r = 0;
@@ -575,8 +834,7 @@ export function createEchoCanceller(): EchoCanceller {
       decimatedRef[position] = r / DECIMATION;
       decimated += 1;
     }
-    for (let index = 0; index < BLOCK; index += 1)
-      xBlock[index] = ring[(written + index - shift) & (RING - 1)] as number;
+    readReference(written);
     written += BLOCK;
     const micPower = power(mic, BLOCK);
     const givenPower = power(ref, BLOCK);
@@ -602,6 +860,10 @@ export function createEchoCanceller(): EchoCanceller {
         // Never found in the microphone: no echo after all. The filter goes, and the next search waits longer.
         clearFilter();
         lagKnown = false;
+        points = 0;
+        steady = false;
+        slewLeft = 0;
+        measuring = false;
         searchFrom = decimated;
         soundSinceEstimate = 0;
         searchWait = Math.min(RECHECK_BLOCKS, 2 * searchWait);
@@ -626,18 +888,34 @@ export function createEchoCanceller(): EchoCanceller {
         soundSinceEstimate = 0;
         // Only a move of where the reference is READ resets the filter: a lag the filter already reaches (under 32 ms) needs none.
         const next = Math.max(0, result - PRE_ROLL);
-        lag = result;
+        const moved = Math.abs(next - shift) > LAG_RESET;
+        // A delay already followed stays as followed; a first one, or one that has jumped, is the search's reading.
+        if (moved || !lagKnown) {
+          setLag(result);
+          points = 0;
+          steady = false;
+          slewLeft = 0;
+          sinceFine = 0;
+          measuring = false;
+        }
         lagKnown = true;
-        if (Math.abs(next - shift) > LAG_RESET) {
-          shift = next;
+        if (moved) {
           clearFilter();
           // The block in hand is read at the new shift.
-          for (let index = 0; index < BLOCK; index += 1)
-            xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
+          readReference(written - BLOCK);
         }
         // Not trusted (a fresh filter, one that never earned it, or a reply whose delay moved): it starts from the path found now.
         if (!trusted) seed(result);
       }
+    }
+    if (lagKnown && sounds) {
+      sinceFine += 1;
+      if (!measuring && !searching && sinceFine >= FINE_BLOCKS * (steady ? FINE_RARE : 1) && startMeasure())
+        sinceFine = 0;
+    }
+    if (measuring) {
+      const found = measureStep();
+      if (found !== 'busy' && found !== undefined) track(found);
     }
     if (!lagKnown) {
       // No echo found (yet, or since a path was thrown away): nothing could be trusted, so nothing is filtered or learned and only
@@ -721,7 +999,7 @@ export function createEchoCanceller(): EchoCanceller {
     slowEstimated += TRUST_SLOW * (echoPower - slowEstimated);
     slowHeard += TRUST_SLOW * (micPower - slowHeard);
     // A learned path that is no longer in the microphone (headphones, the browser took the echo out, a new delay) is thrown away.
-    let discard = learned && slowEstimated > LOSE_LEVEL * slowHeard && slowFound < TRUST_OFF * slowEstimated;
+    const discard = learned && slowEstimated > LOSE_LEVEL * slowHeard && slowFound < TRUST_OFF * slowEstimated;
 
     // The live ERLE: only on blocks that carry echo and no near end (the output is below the echo the filter claims).
     if (echoPower > 1e-6 && outPower < echoPower) {
@@ -731,24 +1009,20 @@ export function createEchoCanceller(): EchoCanceller {
     const erleDb = 10 * Math.log10(erle);
     if (sounds && outPower > 4 * micPower) divergedBlocks += 1;
     else divergedBlocks = 0;
-    if (warm) {
-      lowErleBlocks = sounds && erleDb < REWARM_ERLE ? lowErleBlocks + 1 : 0;
-      if (lowErleBlocks >= WARM_BLOCKS || divergedBlocks >= DIVERGED_BLOCKS) {
-        discard = true;
-        lag = 0;
-        shift = 0;
-        lagKnown = false;
-        soundSinceEstimate = 0;
-        soundBlocks = 0;
-      }
-    } else if (divergedBlocks >= DIVERGED_BLOCKS) {
-      discard = true;
-      soundBlocks = 0;
-    }
-    if (discard) {
+    lowErleBlocks = warm && sounds && erleDb < REWARM_ERLE ? lowErleBlocks + 1 : 0;
+    // A warm filter whose ERLE has stayed under 3 dB for two seconds, or any filter that has made things worse for half a second, goes.
+    const lost = (warm && lowErleBlocks >= WARM_BLOCKS) || divergedBlocks >= DIVERGED_BLOCKS;
+    soundBlocks = lost ? 0 : soundBlocks;
+    if (discard || lost) {
       // The path is not what the filter learned: this block is the microphone, and the filter starts again on a path searched afresh.
       clearFilter();
+      lag = 0;
+      shift = 0;
       lagKnown = false;
+      points = 0;
+      steady = false;
+      slewLeft = 0;
+      measuring = false;
       searching = false;
       searchFrom = decimated;
       soundSinceEstimate = 0;
@@ -922,8 +1196,15 @@ export function createEchoCanceller(): EchoCanceller {
         const out = new Float32Array(pending - ahead + length);
         out.set(pendingMic.subarray(ahead, pending), 0);
         out.set(mic.subarray(0, length), pending - ahead);
-        for (let index = 0; index < pending + length; index += 1) ring[(written + index) & (RING - 1)] = 0;
+        for (let index = 0; index < pending + length; index += 1) {
+          ring[(written + index) & (RING - 1)] = 0;
+          micRing[(written + index) & (RING - 1)] = (
+            index < pending ? pendingMic[index] : mic[index - pending]
+          ) as number;
+        }
         written += pending + length;
+        carry(pending + length);
+        measuring = false;
         pending = 0;
         ahead = 0;
         decimated = 0;

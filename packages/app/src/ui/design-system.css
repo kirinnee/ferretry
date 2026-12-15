@@ -879,7 +879,7 @@ html[data-keyboard='open'] {
   .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome] .fy-ferret-side {
     padding-bottom: var(--safe-bottom);
   }
-  @container ferret-row (max-width: 619.98px) {
+  @container ferret-row (max-width: 719.98px) {
     .fy-frame:not(.fy-frame--nav-bottom)[data-chat-chrome]
       .fy-ferret-row:has(> .fy-ferret-side:not([style*='display']))
       [data-safe-bottom] {
