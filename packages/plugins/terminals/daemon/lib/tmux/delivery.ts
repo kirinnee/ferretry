@@ -16,7 +16,7 @@ import type { LandingEvidence } from './composer.ts';
 import { composerHolds } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
-import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
+import { composerContains, composerInput, readComposer, showsPayload } from './composer-screen.ts';
 import { paneShowsActiveWork, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { startupDialogAction } from './startup.ts';
@@ -221,6 +221,21 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
   // The payload left the composer and the pane is not idle: a turn beginning, a selector, or some
   // other local result. It was consumed whichever it is.
   return stillComposed(frame, text, evidence) ? { kind: 'holding' } : { kind: 'delivered', outcome: 'turn-started' };
+}
+
+/**
+ * What a frame taken SOONER than a submit's first ordinary look may decide: only a positive proof that the turn
+ * started — the pane alive and at work, with a composer it can read and the cursor proves empty, so the payload
+ * has left it. Anything less answers `undefined` and decides nothing: a blank or half-drawn frame, an unreadable
+ * composer or a status repaint is left to the ordinary looks, on their own clock — `classifySubmit` reads a blank
+ * frame as a turn started (the payload is not found), which is safe only on that clock.
+ */
+export function submitProven(frame: DeliveryFrame): 'turn-started' | undefined {
+  if (!frame.alive || frame.dead || !(frame.screen?.working ?? paneShowsActiveWork(frame.visible))) return undefined;
+  const composer = readComposer(frame.visible, frameCursor(frame));
+  return composer !== undefined && composer.placeholder !== undefined && composerInput(composer) === ''
+    ? 'turn-started'
+    : undefined;
 }
 
 /**

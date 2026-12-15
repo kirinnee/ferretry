@@ -1120,3 +1120,68 @@ describe('tmux pane delivery — looking soon', () => {
     should(total(slept)).be.aboveOrEqual(3 * 12 * 250 - 3 * 250);
   });
 });
+
+/**
+ * The review of the sooner looks (PR 3444, round 1): a look taken before the old first look may only ACCEPT a turn
+ * proven started. These panes each show something early that is not that proof, and must be delivered exactly as
+ * the old 250 ms looks delivered them.
+ */
+describe('tmux pane delivery — an early look decides nothing it cannot prove', () => {
+  /** A pane that records the virtual time of every Enter, and may draw something of its own after the first. */
+  class TimedPane extends FakeTmuxServer {
+    readonly enteredAt: number[] = [];
+    /** Drawn after the first Enter: a blank screen for a while, or a status repaint, at times after that Enter. */
+    afterEnter: { readonly blankForMs?: number; readonly repaintAtMs?: number; readonly readsAtMs?: number } = {};
+
+    override async execute(argv: readonly string[], stdin?: string) {
+      if (argv[0] === 'send-keys' && argv.at(-1) === 'Enter') {
+        this.enteredAt.push(this.nowMs);
+        if (this.enteredAt.length === 1 && this.afterEnter.readsAtMs !== undefined)
+          this.stalledUntilMs = this.nowMs + this.afterEnter.readsAtMs;
+      }
+      const first = this.enteredAt[0];
+      if (argv[0] === 'capture-pane' && first !== undefined && this.nowMs < first + (this.afterEnter.blankForMs ?? 0)) {
+        this.calls.push(argv);
+        return { stdout: '\n', stderr: '', code: 0 };
+      }
+      if (
+        first !== undefined &&
+        this.afterEnter.repaintAtMs !== undefined &&
+        this.nowMs >= first + this.afterEnter.repaintAtMs
+      )
+        this.transcript = 'the last frame\n  ⎿ status: 1 background task';
+      return await super.execute(argv, stdin);
+    }
+  }
+
+  it('should press Enter again, once, when a swallowed Enter is followed by a 180 ms blank redraw', async () => {
+    // Arrange — the first Enter is swallowed, and the screen is blank for 180 ms before the draft is drawn again.
+    const server = new TimedPane();
+    server.swallowEnters = 1;
+    server.afterEnter = { blankForMs: 180 };
+    const { subject } = delivery(server);
+
+    // Act
+    const outcome = await subject.deliver(SESSION, 'continue');
+
+    // Assert — the blank frame proved nothing: the retry came at the old 3 s, and the payload went once.
+    should(outcome).equal('turn-started');
+    should(server.submitted).deepEqual(['continue']);
+    should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);
+  });
+
+  it('should press Enter once when a status repaint comes 410 ms after it and the pane reads it at 3,210 ms', async () => {
+    // Arrange — a stalled pane, with an unrelated repaint first: the old looks saw it at 500 ms, and the submit at 3,250.
+    const server = new TimedPane();
+    server.afterEnter = { repaintAtMs: 410, readsAtMs: 3_210 };
+    const { subject } = delivery(server);
+
+    // Act
+    const outcome = await subject.deliver(SESSION, 'continue');
+
+    // Assert — no second Enter queued behind the first before the pane read it.
+    should(outcome).equal('turn-started');
+    should(server.submitted).deepEqual(['continue']);
+    should(server.enteredAt).have.length(1);
+  });
+});

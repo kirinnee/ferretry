@@ -30,6 +30,7 @@ import {
   paneBlockingPrompt,
   paneResponded,
   readComposer,
+  submitProven,
   retryDelays,
   startupSettleStep,
   type StartupDialogAction,
@@ -88,13 +89,10 @@ const DEFAULTS = {
 } as const;
 
 /**
- * How long to wait before each look at the pane after an Enter: soon first, because an idle pane has
- * usually submitted within a few tens of ms, then settling to `pollMs`. Only the spacing of the looks
- * changes — every window around them is counted in elapsed time.
+ * One look sooner than the first ordinary one after the first Enter: an idle pane has usually started its turn within
+ * tens of ms. It may only ACCEPT (`submitProven`), and it is extra only within that first poll.
  */
-const SUBMIT_LOOK_LADDER_MS = [25, 50, 100] as const;
-
-const submitLookMs = (look: number, pollMs: number): number => Math.min(pollMs, SUBMIT_LOOK_LADDER_MS[look] ?? pollMs);
+const SUBMIT_GLANCE_MS = 50;
 
 /** A payload could not be delivered, and the message says which half failed. */
 export class PaneDeliveryError extends Error {
@@ -349,24 +347,31 @@ export class TmuxPaneDelivery {
           );
       }
       await this.tmux.sendKey(session, 'Enter');
-      // Time counted from the look where the pane first repainted after this Enter (that look's own wait
-      // included, as its poll was); until then, time against the ceiling. Both are windows in ELAPSED time,
-      // so looking sooner never shortens how long a slow pane or a swallowed Enter is given.
-      const afterResponseMs = this.settings.submitPolls * this.settings.pollMs;
+      // The glance may only accept a turn proven started. Whatever else it sees decides nothing: the polls below run
+      // at the same times after this Enter as if it had never been taken, so no window or retry moves.
+      let ahead = 0;
+      if (attempt === 0 && SUBMIT_GLANCE_MS < this.settings.pollMs) {
+        await this.sleep(SUBMIT_GLANCE_MS);
+        const proven = submitProven(await captureFrame(this.tmux, session));
+        if (proven !== undefined) return proven;
+        ahead = SUBMIT_GLANCE_MS;
+      }
+      // Polls counted from the pane's first repaint after this Enter; until then, time against the ceiling.
       let sinceResponse: number | undefined;
       for (
-        let waited = 0, look = 0;
-        sinceResponse === undefined ? waited < this.settings.stalledWindowMs : sinceResponse < afterResponseMs;
-        look++
+        let waited = 0;
+        sinceResponse === undefined
+          ? waited < this.settings.stalledWindowMs
+          : sinceResponse < this.settings.submitPolls;
       ) {
-        const wait = submitLookMs(look, this.settings.pollMs);
-        await this.sleep(wait);
-        waited += wait;
+        await this.sleep(this.settings.pollMs - ahead);
+        ahead = 0;
+        waited += this.settings.pollMs;
         const frame = await captureFrame(this.tmux, session);
         const step = classifySubmit(frame, text, evidence);
         if (step.kind === 'delivered') return step.outcome;
-        if (sinceResponse !== undefined) sinceResponse += wait;
-        else if (paneResponded(before, frame)) sinceResponse = wait;
+        if (sinceResponse !== undefined) sinceResponse += 1;
+        else if (paneResponded(before, frame)) sinceResponse = 1;
       }
     }
     throw new PaneStrandedError(`the turn landed but stayed in the composer of tmux session ${session}`);

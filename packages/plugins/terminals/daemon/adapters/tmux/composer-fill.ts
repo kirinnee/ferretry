@@ -122,10 +122,14 @@ export interface ComposerFillSettings extends LandingWindow {
 }
 
 /** The first look for landing evidence: an echo on a healthy host is drawn within a few tens of ms. */
-const LANDING_FIRST_LOOK_MS = 25;
+const LANDING_FIRST_LOOK_MS = 100;
 
-/** The spacing of the floor's looks once the window is spent: unchanged, so a slow pane is read as before. */
-const LANDING_FLOOR_LOOK_MS = 100;
+/**
+ * One look before the first, which may only ACCEPT: an echo on a healthy host is drawn within a few tens of ms,
+ * and a composer already showing the payload proves the landing sooner. Anything else it sees decides nothing —
+ * not a response, not a deadline — and the looks after it run on the same clock as if it had never been taken.
+ */
+const LANDING_GLANCE_MS = 25;
 
 /** Looks back off to this, so a stalled pane is not polled hot for the whole of its window. */
 const LANDING_LOOK_CEILING_MS = 1_000;
@@ -137,9 +141,6 @@ const LANDING_LOOK_CEILING_MS = 1_000;
  * when a caller configures a window too short to hold it.
  */
 const LANDING_MIN_LOOKS = 5;
-
-/** The floor is also a TIME: however soon the first looks come, a fill waits at least as long as the five 100 ms looks it always had. */
-const LANDING_MIN_WAIT_MS = LANDING_MIN_LOOKS * LANDING_FLOOR_LOOK_MS;
 
 /**
  * Frames a fill reads, a poll apart, for a composer it can place before it gives up typing nothing.
@@ -172,7 +173,9 @@ async function readComposerInk(
 
 /** One capture, shaped the way the decision layer reads a pane. */
 export async function captureFrame(tmux: TmuxController, session: string): Promise<DeliveryFrame> {
-  const state = await tmux.state(session);
+  // The scrollback — tens of kB on a long session — is read only for a pane that died, whose exit reason it holds.
+  const state = await tmux.state(session, { history: false });
+  const history = state.alive && state.dead ? await tmux.capture(session, true) : state.history;
   const ink = state.alive && !state.dead ? await readComposerInk(tmux, session, state.visible) : undefined;
   return {
     alive: state.alive,
@@ -180,7 +183,7 @@ export async function captureFrame(tmux: TmuxController, session: string): Promi
     promptReady: state.promptReady,
     visible: state.visible,
     ...(state.screen === undefined ? {} : { screen: state.screen }),
-    ...(state.dead ? { history: state.history } : {}),
+    ...(state.dead ? { history } : {}),
     ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
     ...(state.cursorX === undefined ? {} : { cursorX: state.cursorX }),
     ...(state.cursorY === undefined ? {} : { cursorY: state.cursorY }),
@@ -252,13 +255,16 @@ async function watchLanding(
   let respondedAt: number | undefined;
   let last = before;
   let looks = 0;
-  for (
-    let deadline = landingDeadlineMs(settings, undefined);
-    waited < deadline || looks < LANDING_MIN_LOOKS || waited < LANDING_MIN_WAIT_MS;
-    looks++
-  ) {
-    const wait = waited < deadline ? Math.min(look, deadline - waited) : LANDING_FLOOR_LOOK_MS;
-    await sleep(wait);
+  for (let deadline = landingDeadlineMs(settings, undefined); waited < deadline || looks < LANDING_MIN_LOOKS; looks++) {
+    const wait = waited < deadline ? Math.min(look, deadline - waited) : LANDING_FIRST_LOOK_MS;
+    if (looks === 0 && wait > LANDING_GLANCE_MS) {
+      await sleep(LANDING_GLANCE_MS);
+      const glance = await captureFrame(tmux, session);
+      const seen = composerLanding(glance, text, paste);
+      if (seen === 'chars' || seen === 'placeholder')
+        return { kind: 'landed', evidence: seen, chip: chipOf(glance, text, seen) };
+      await sleep(wait - LANDING_GLANCE_MS);
+    } else await sleep(wait);
     waited += wait;
     look = Math.min(look * 2, LANDING_LOOK_CEILING_MS);
     last = await captureFrame(tmux, session);
