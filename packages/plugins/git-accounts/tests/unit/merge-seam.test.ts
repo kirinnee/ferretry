@@ -73,7 +73,7 @@ describe('the one PUT: a pull request’s merge', () => {
       {} as never,
       {} as never,
       () => undefined,
-      async () => undefined,
+      async () => [],
       (async () => {
         throw new Error('no gh here');
       }) as never,
@@ -124,7 +124,7 @@ function serviceOver(http: FetchGithubHttp): GitAccountsService {
     {} as never,
     {} as never,
     () => undefined,
-    async () => undefined,
+    async () => [],
     (async () => {
       throw new Error('no gh here');
     }) as never,

@@ -18,6 +18,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { AuditActor, AuditDraft } from '@ferretry/core-gate/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
@@ -69,6 +70,8 @@ export interface GhRunnerDeps {
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
+  readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
 
 const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
@@ -247,6 +250,7 @@ export class GhRunner {
             'This branch requires a merge queue. Use GitHub to queue it; one-time consent only allows an immediate merge.',
             { account: account.id, ...consentDetail(consent) },
           );
+        if (merged !== undefined) await this.#pokeMerged(merged);
         await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
           command: verdict.command,
           account: account.id,
@@ -378,6 +382,17 @@ export class GhRunner {
       // An answer that could not be read is no consent, never a yes. Said plainly, with no GitHub text.
       if (error instanceof ApiError && error.status === 404) return no('That account cannot reach this repository.');
       return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+    }
+  }
+
+  /** A merge went out (or may have): bring the next look at its repository forward. Never throws, never waits long. */
+  async #pokeMerged(target: MergeTarget): Promise<void> {
+    try {
+      const [owner, repo] = target.repo.split('/');
+      if (this.deps.poke === undefined || owner === undefined || repo === undefined) return;
+      await this.deps.poke({ owner, repo, reason: 'pr_merged' });
+    } catch {
+      // best effort
     }
   }
 

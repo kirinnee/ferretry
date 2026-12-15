@@ -6,6 +6,7 @@ import { MergeClaims } from '../../daemon/features/merge-consent/claims.ts';
 import { immediateMergeArgs } from '../../daemon/features/merge-consent/target.ts';
 import type { GitApiAnswer, GitApiCall } from '../../contract/index.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
 import { MergeConsent, type MergeSetting, type MergeTarget } from '../../daemon/features/merge-consent/resolver.ts';
 
 const ACCOUNT = 'github-4242';
@@ -330,9 +331,11 @@ function ferretRunner(
   } = {},
 ) {
   const ran: string[][] = [];
+  const poked: object[] = [];
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const pull = options.pull ?? { state: 'open', title: 'Fix the thing', head: { sha: HEAD } };
   const runner = new GhRunner({
+    commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     accounts: {
       list: async () =>
@@ -359,6 +362,9 @@ function ferretRunner(
       },
     },
     consent: w.consent,
+    poke: async request => {
+      poked.push(request);
+    },
     projects: async () =>
       [
         {
@@ -379,7 +385,7 @@ function ferretRunner(
   });
   const ferret = (argv: string[]) => runner.run({ actor: { kind: 'host' }, ferret: 'ferret-1' }, { argv, cwd: '/w' });
   const person = (argv: string[]) => runner.run({ actor: { kind: 'host' }, personMerge: true }, { argv, cwd: '/w' });
-  return { ferret, person, ran, audits, runner };
+  return { ferret, person, ran, audits, runner, poked };
 }
 
 describe('review regressions: merge authority at dispatch', () => {
@@ -678,6 +684,17 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toEqual([['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD]]);
     expect(gh.audits.at(-1)).toMatchObject({ outcome: 'succeeded', detail: { consent: 'settings', repo: 'acme/app' } });
+  });
+
+  test('a merge the tool ran pokes the repository (P10); a refused one pokes nothing', async () => {
+    const refused = ferretRunner(world());
+    await refused.ferret(['pr', 'merge', '12']);
+    expect(refused.poked).toEqual([]);
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w);
+    await gh.ferret(['pr', 'merge', '12', '--squash']);
+    expect(gh.poked).toEqual([{ owner: 'acme', repo: 'app', reason: 'pr_merged' }]);
   });
 
   test('a CLAUDE.md consent is audited with the file and the commit it was read at', async () => {
