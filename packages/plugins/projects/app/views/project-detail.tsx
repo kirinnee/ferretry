@@ -28,6 +28,8 @@ import { ferretPath, projectLanesPath, projectPath, projectSettingsScreenPath, p
 import { startFerretHref } from '../lib/start-href.ts';
 import { ProjectAccountLinks } from '../features/create-project/account-links.tsx';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
+import { isBroadRootSpelling } from '../lib/registration-model.ts';
+import { HomeFolderWarning } from './home-folder-warning.tsx';
 import { SetupBanner } from '../features/project-setup/setup-banner.tsx';
 import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
@@ -159,6 +161,9 @@ function ProjectDetailView({
           </div>
         </div>
       </div>
+
+      {/* Computed from the folder, never stored: a project that already is the home folder says so every time it is opened. */}
+      {isBroadRootSpelling(project.path) && <HomeFolderWarning />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner

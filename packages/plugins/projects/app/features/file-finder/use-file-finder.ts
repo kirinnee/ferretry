@@ -36,6 +36,9 @@ export interface FileFinderState {
    */
   readonly refused: string | null;
   readonly rescan: () => void;
+  /** Whether ordinary dot-files are listed (the person's switch; private files are never listed either way). */
+  readonly showHidden: boolean;
+  readonly setShowHidden: (value: boolean) => void;
 }
 
 export interface FileFinderTimings {
@@ -60,6 +63,7 @@ export function useFileFinder(
   const [refused, setRefused] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [first, setFirst] = useState(true);
+  const [showHidden, setShowHidden] = useState(false);
 
   // A different project is a different list: nothing of the last one is kept.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `projectId` is the trigger; the body only resets
@@ -70,6 +74,7 @@ export function useFileFinder(
     setRescanning(false);
     setRefused(null);
     setFirst(true);
+    setShowHidden(false);
   }, [projectId, client]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` is the re-read trigger; the read itself does not use it
@@ -78,7 +83,7 @@ export function useFileFinder(
     setLoading(true);
     const timer = setTimeout(
       () => {
-        void findFiles(client, projectId, query, undefined, abort.signal)
+        void findFiles(client, projectId, query, undefined, abort.signal, showHidden)
           .then(read => {
             if (abort.signal.aborted) return;
             setAnswer(read);
@@ -100,7 +105,7 @@ export function useFileFinder(
       clearTimeout(timer);
       abort.abort();
     };
-  }, [client, projectId, query, tick, debounceMs, first]);
+  }, [client, projectId, query, tick, debounceMs, first, showHidden]);
 
   const rebuilding = refused === null && (rescanning || answer?.rebuilding === true);
   useEffect(() => {
@@ -148,5 +153,5 @@ export function useFileFinder(
       });
   }, [client, projectId]);
 
-  return { answer, answeredFor, loading, error, rebuilding, refused, rescan };
+  return { answer, answeredFor, loading, error, rebuilding, refused, rescan, showHidden, setShowHidden };
 }

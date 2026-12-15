@@ -131,10 +131,12 @@ export interface Bridge {
   stop(): void;
 }
 
-/** Builds the scene bundle once. */
-export async function buildScene(work: string): Promise<{ css: string; js: string }> {
+/** Builds the scene bundle once: `./scene.tsx` of `from` (this folder by default; another rig builds its own). */
+export async function buildScene(work: string, from: string = import.meta.dir): Promise<{ css: string; js: string }> {
   const built = Bun.spawn([process.execPath, sceneBuilder, '--out', join(work, 'scene'), '--entry', './scene.tsx'], {
-    cwd: import.meta.dir,
+    cwd: from,
+    // The scene cache is keyed by files a rig's own scene is not among: an edited scene must never be served its older bundle.
+    env: { ...process.env, FY_FIXTURE_CACHE: 'off' },
     stderr: 'pipe',
     stdout: 'pipe',
   });

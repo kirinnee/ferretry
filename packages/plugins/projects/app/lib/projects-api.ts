@@ -12,6 +12,7 @@
  * made against the rows the app already has.
  */
 import {
+  HOME_FOLDER_CODE,
   INSIDE_PROJECT_CODE,
   isFinishedPhase,
   type ProjectInfo,
@@ -183,6 +184,10 @@ export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
   const parsed = ProjectRefSchema.safeParse((body as { project?: unknown }).project);
   return parsed.success ? parsed.data : undefined;
 };
+
+/** Whether a refused registration was the home folder (or one above it) asked for without a person's confirmation. */
+export const isHomeFolderRefusal = (cause: unknown): boolean =>
+  typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === HOME_FOLDER_CODE;
 
 /** What deleting one project would do to its worktrees: unpushed work, uncommitted files, live ferrets. Reads only. */
 export const readRemovalPreview = async (client: ProjectsClient, id: string): Promise<ProjectRemovalPreview> =>

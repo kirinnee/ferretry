@@ -104,6 +104,7 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
 export function registryOver(machine: FakeMachine = fakeMachine(), store = memoryStore()) {
   let counter = 0;
   const said: string[] = [];
+  const changes: string[] = [];
   const registry = new ProjectRegistry({
     store,
     folders: machine,
@@ -112,8 +113,9 @@ export function registryOver(machine: FakeMachine = fakeMachine(), store = memor
     registered: id => said.push(`registered ${id}`),
     removed: id => void said.push(`removed ${id}`),
     accountsChanged: id => void said.push(`accounts ${id}`),
+    changed: id => void changes.push(id),
   });
-  return { registry, store, said, machine };
+  return { registry, store, said, machine, changes };
 }
 
 /** A folder browser over `root` whose repositories are whatever `names()` says now (a clone adds one while a test runs). */

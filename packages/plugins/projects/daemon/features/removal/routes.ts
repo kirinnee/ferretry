@@ -1,17 +1,11 @@
-import { type AuditActor, type AuditDraft } from '@ferretry/core-gate/contract';
-import {
-  ApiError,
-  type CallContext,
-  decodeParameter,
-  jsonResponse,
-  type Log,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import { ApiError, decodeParameter, jsonResponse, type Log, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   PROJECT_WORKTREE_REMOVED_AUDIT,
   ProjectIdSchema,
   RemoveProjectRequestSchema,
 } from '../../../contract/index.ts';
+import { actorOf, auditText } from '../../lib/audit.ts';
 import { parseBody } from '../../lib/body.ts';
 import type { ProjectRemoval } from './service.ts';
 
@@ -29,22 +23,6 @@ export const removalPreviewRoute =
     if (preview === undefined) throw new ApiError(404, 'no such project', 'not-found');
     return jsonResponse(preview);
   };
-
-/** Who the log says removed it: from the credential admission derived, never from the request. */
-function actorOf(call: CallContext): AuditActor {
-  const credential = (call as { credential?: { tokenClass: string; principal?: { holder: string } } }).credential;
-  if (credential === undefined) return { kind: 'anonymous' };
-  if (credential.tokenClass === 'device' && credential.principal !== undefined)
-    return { kind: 'device', deviceId: credential.principal.holder };
-  return credential.tokenClass === 'warden' ? { kind: 'warden' } : { kind: 'host' };
-}
-
-/** One audit line is one line of text: a path is cut from the front and stripped of anything that is not printable. */
-const auditText = (value: string): string =>
-  [...value]
-    .filter(character => !/[\p{Cc}\p{Cf}]/u.test(character))
-    .join('')
-    .slice(-160);
 
 export interface RemoveRouteDeps {
   /** Gate's audit door, or nothing when Gate is not there. */

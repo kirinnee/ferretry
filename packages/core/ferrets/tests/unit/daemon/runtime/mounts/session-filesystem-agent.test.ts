@@ -109,7 +109,7 @@ describe('the state home, for an agent', () => {
     should(listing).eql(403);
   });
 
-  it('should mark the home denied in a listing of the folder that holds it', async () => {
+  it('should leave the home out of a listing of the folder that holds it', async () => {
     // Arrange
     const { asFerret } = fixture({ rootReal: USER_HOME, tree: userHomeTree() });
 
@@ -119,7 +119,7 @@ describe('the state home, for an agent', () => {
     // Assert
     should(response.status).eql(200);
     const entries = jsonOf<{ entries: { name: string; denied?: boolean }[] }>(response).entries;
-    should(entries.find(entry => entry.name === '.ferretry')?.denied).be.true();
+    should(entries.some(entry => entry.name === '.ferretry')).be.false();
     should(entries.find(entry => entry.name === 'notes.md')?.denied).be.undefined();
   });
 
