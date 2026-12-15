@@ -136,8 +136,8 @@ export type GitDeviceFlowStatus = z.infer<typeof GitDeviceFlowStatusSchema>;
 export const GitAccountRemovedSchema = z.strictObject({
   id: GitAccountIdSchema,
   removed: z.literal(true),
-  /** Registered keys that could not be taken off the account at GitHub (the person deletes them there). */
-  keysLeftOnProvider: z.array(z.string().min(1).max(200)).max(8),
+  /** Registered keys and webhooks that could not be taken off the account at GitHub (the person deletes them there). */
+  keysLeftOnProvider: z.array(z.string().min(1).max(200)).max(64),
   /** Upload outcomes without a confirmed provider id: check identity and ownership, never advise deletion by title. */
   gpgUploadsToCheck: z.array(OpenpgpFingerprintSchema).max(8),
   /** Revoking an OAuth token needs the client secret, which Ferretry deliberately does not have. */

@@ -19,6 +19,7 @@ import {
   GIT_ACCOUNT_TOKENS,
   GIT_JOB_LOG_HOSTS,
   GIT_ACCOUNTS_WORDS,
+  GitAccountRetirers,
   GitAccountsConfigDef,
   GitOwnersConfigDef,
   GitAccountDisconnected,
@@ -191,7 +192,7 @@ export default definePlugin({
     settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
-  hooks: { takes: [{ hook: LaunchParts }] },
+  hooks: { takes: [{ hook: LaunchParts }], offers: [{ hook: GitAccountRetirers }] },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {

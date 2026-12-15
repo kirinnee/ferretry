@@ -156,6 +156,10 @@ export default implementDaemon(manifest, {
         ),
       },
       hooks: {
+        // P16: a disconnect asks while the token still exists, so this account's hooks are deleted on GitHub then.
+        'git-accounts.retirers': () => [
+          { id: 'pulls-webhooks', item: { retire: async id => await webhooks.retireAccount(id) } },
+        ],
         // P12: ONE instruction, the push → PR → CI loop, for a ferret in a project with a linked GitHub account.
         'launch.parts': () => [
           {

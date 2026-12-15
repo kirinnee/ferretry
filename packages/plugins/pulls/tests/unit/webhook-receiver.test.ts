@@ -141,4 +141,19 @@ describe('webhook receiver', () => {
     await w.send(PUSH);
     expect(w.pokes).toHaveLength(WEBHOOK_RATE.perWindow + 1);
   });
+
+  test('unsigned posts at a real hook URL cannot spend its budget; signed deliveries still get through', async () => {
+    const w = world();
+    for (let i = 0; i < WEBHOOK_RATE.perWindow * 3; i += 1)
+      expect(await w.send(PUSH, { sign: 'sha256=' + '0'.repeat(64) })).toBe(401);
+    expect(await w.send(PUSH)).toBe(204);
+    expect(w.pokes).toHaveLength(1);
+  });
+
+  test('a flood of unknown hook ids shares one bucket and never touches a real hook', async () => {
+    const w = world();
+    for (let i = 0; i < WEBHOOK_RATE.perWindow * 3; i += 1) await w.send(PUSH, { hook: 'b'.repeat(32) });
+    expect(await w.send(PUSH)).toBe(204);
+    expect(w.pokes).toHaveLength(1);
+  });
 });

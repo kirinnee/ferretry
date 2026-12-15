@@ -25,6 +25,7 @@ import {
 } from './model.ts';
 import type { ListClient } from './api.ts';
 import { WatchControls } from './watch-controls.tsx';
+import { WebhookSwitches } from './webhook-switches.tsx';
 
 interface Shared {
   readonly daemon: string;
@@ -185,6 +186,7 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
         })}
       {/* At the foot: the PRs come first, the one quiet control after them (r11 S7). */}
       <WatchControls client={client} onChanged={onChanged} view={view} />
+      {view.watch && <WebhookSwitches client={client} project={view.project} />}
     </div>
   );
 }

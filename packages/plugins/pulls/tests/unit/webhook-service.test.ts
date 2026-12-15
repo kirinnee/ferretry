@@ -172,7 +172,7 @@ describe('webhook registration', () => {
     expect(w.file()?.retiring).toEqual([]);
   });
 
-  test('retire after an account is gone (unsent, refused) is dropped: no retry can ever succeed', async () => {
+  test('a delete the account cannot carry yet (refused) is kept and retried, and dropped only after a day of tries', async () => {
     const w = world({
       reply: call =>
         call.method === 'DELETE'
@@ -180,7 +180,45 @@ describe('webhook registration', () => {
           : { kind: 'answered', status: 201, body: { id: 777 }, paused: undefined },
     });
     await w.service.enable(P1, 'octo', 'widgets');
-    await w.service.retireWhere(hook => hook.account === 'github-1');
+    await w.service.retireWhere(hook => hook.project === P1);
+    expect(w.file()?.retiring).toHaveLength(1);
+    for (let i = 0; i < 719; i += 1) await w.service.drain();
+    expect(w.file()?.retiring).toHaveLength(1);
+    await w.service.drain();
+    await w.service.drain();
     expect(w.file()?.retiring).toEqual([]);
+  });
+
+  test('disconnect: retireAccount deletes the hook on GitHub while the token exists and names nothing', async () => {
+    const w = world();
+    await w.service.enable(P1, 'octo', 'widgets');
+    expect(await w.service.retireAccount('github-1' as never)).toEqual([]);
+    expect(w.calls.at(-1)).toEqual({ method: 'DELETE', path: '/repos/octo/widgets/hooks/777' });
+    expect(w.file()?.hooks).toEqual([]);
+    expect(w.file()?.retiring).toEqual([]);
+    expect(w.secrets.size).toBe(0);
+  });
+
+  test('disconnect: a hook GitHub will not delete is named for the person and its record is kept', async () => {
+    const w = world({
+      reply: call =>
+        call.method === 'DELETE'
+          ? { kind: 'answered', status: 500, body: undefined, paused: undefined }
+          : { kind: 'answered', status: 201, body: { id: 777 }, paused: undefined },
+    });
+    await w.service.enable(P1, 'octo', 'widgets');
+    const left = await w.service.retireAccount('github-1' as never);
+    expect(left).toEqual(['webhook octo/widgets (github.com/octo/widgets/settings/hooks)']);
+    expect(w.file()?.retiring).toHaveLength(1);
+    expect(w.secrets.size).toBe(0);
+  });
+
+  test("disconnect: another account's hooks are left alone", async () => {
+    const w = world();
+    await w.service.enable(P1, 'octo', 'widgets');
+    const before = w.calls.length;
+    expect(await w.service.retireAccount('github-2' as never)).toEqual([]);
+    expect(w.calls.length).toBe(before);
+    expect(w.file()?.hooks).toHaveLength(1);
   });
 });

@@ -151,7 +151,7 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
           <p className="m-0 text-ui text-fg">Removed @{removed.login}.</p>
           {removed.result.keysLeftOnProvider.length === 0 ? null : (
             <p className="m-0 text-warn">
-              These keys could not be taken off GitHub; delete them there:{' '}
+              These keys or webhooks could not be taken off GitHub; delete them there:{' '}
               {removed.result.keysLeftOnProvider.join(', ')}.
             </p>
           )}
