@@ -40,9 +40,9 @@ export interface BargeWiring {
    * itself; no echo claimed) and is never reset from outside. Barge-in fires only on a unit where it fires, so a path that makes no
    * pause without the canceller (a lost or changed path included) makes none with it. The canceller can only take a pause AWAY: a
    * unit counts toward it only when the baseline finds it loud AND, where the canceller changed it, the cleaned sound is loud too
-   * (against its room and twice the echo expected), so that count never runs ahead of the baseline's. Where the canceller has
-   * stood aside for {@link STOOD_ASIDE_UNITS} units in a row (a person talking over the reply sends it out of the way), the
-   * baseline's own fire stands, so the person is heard on the same unit as with no canceller.
+   * (against its room and twice the echo expected), so that count never runs ahead of the baseline's. On a unit the canceller
+   * passed through (a person talking over the reply sends it out of the way) the baseline's own fire stands, so the person is
+   * heard on the same unit as with no canceller.
    */
   unit(
     samples: Int16Array,
@@ -70,9 +70,6 @@ export interface BargeWiring {
   release(): void;
 }
 
-/** Units in a row the canceller passed through before the baseline's fire stands by itself (120 ms; one lost block is ~2). */
-const STOOD_ASIDE_UNITS = 3;
-
 export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** The cleaned sound: only its judgement of each unit (loud or not) is used. */
   const detector = createBargeInDetector();
@@ -80,8 +77,6 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   const baseline = createBargeInDetector();
   /** Speech counted on units both judge loud; reset whenever the baseline fires, so it never runs ahead of it. */
   const count = createSpeechCount();
-  /** Units in a row the canceller passed through. */
-  let stoodAside = 0;
   const confirm = createBargeConfirm();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
   const replies = createHeardReplies();
@@ -110,11 +105,10 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const baseFired = baseline.push(raw ?? samples, armed);
       detector.push(samples, armed, echo);
       const passed = raw === undefined;
-      stoodAside = passed ? stoodAside + 1 : 0;
       const loud = baseline.loud() && (passed || detector.loud());
       const counted = count.push(loud, armed);
       if (baseFired) count.reset();
-      const fired = baseFired && (counted || stoodAside >= STOOD_ASIDE_UNITS);
+      const fired = baseFired && (passed || counted);
       act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
     snapshot({ state, turn, began }) {

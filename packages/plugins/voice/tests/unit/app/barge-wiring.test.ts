@@ -473,14 +473,24 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
     expect(pausesOf(units, true)).toEqual([]);
   });
 
-  test('a unit or two where the canceller loses its footing mid-echo does not hand the plain microphone its pause', () => {
-    // Echo the canceller mostly takes out, with a passed-through unit every fourth: the plain microphone hears it all as sound.
+  test('a person whose first units were cleaned, then passed through for ONE unit: paused on that unit, as with no canceller', () => {
+    // The canceller takes part of their onset out and stands aside only on the unit the plain microphone fires on (review 3401).
+    const onset = history.length;
+    const units = [...history, ...Array.from({ length: 7 }, () => filtered(0.005, 0.05, 0.001)), passed(0.05)];
+    expect(pausesOf(units, false)).toEqual([onset + 7]);
+    expect(pausesOf(units, true)).toEqual([onset + 7]);
+  });
+
+  test('echo the canceller mostly takes out, passed through every fourth unit: no pause the plain microphone does not make', () => {
     const units = [
       ...history,
       ...Array.from({ length: 60 }, (_, index) => (index % 4 === 3 ? passed(0.05) : filtered(0.002, 0.05, 0.002))),
     ];
-    expect(pausesOf(units, false).length).toBeGreaterThan(0);
-    expect(pausesOf(units, true)).toEqual([]);
+    const plain = pausesOf(units, false);
+    const ours = pausesOf(units, true);
+    expect(plain.length).toBeGreaterThan(0);
+    expect(ours.length).toBeLessThanOrEqual(plain.length);
+    for (const pause of ours) expect(plain).toContain(pause);
   });
 
   test('every pause with the canceller is on a unit the plain microphone pauses on, in each of these scenes', () => {

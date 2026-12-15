@@ -221,7 +221,7 @@ Backchannel and stop lists are English; another language has no entry, so every 
   the delay search backs off (up to 5 s apart), and samples it cannot filter go out at once, never a block late. **Barge-in can
   only lose a pause to the canceller, never gain or delay one**: a second detector hears the raw microphone as with no canceller,
   the reply pauses only on a unit where that one fires, a unit the canceller changed counts only if its cleaned sound is loud too,
-  and once the canceller has passed three units in a row through (the person talking) that detector's own fire stands. A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
+  and on a unit the canceller passed through (the person talking sends it aside) that detector's own fire stands. A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
   at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing. Firing means **sound only**: it pauses (above).
 - **The hush.** `VoiceStreamHandle.hush()` stops the player, sends a **`hush` text frame** (the same fixed 1,024 bytes as a
   `speak` frame, `encodeHushFrame`; `decodeLineFrame` reads either) and ignores the sound of every line sent before it that
