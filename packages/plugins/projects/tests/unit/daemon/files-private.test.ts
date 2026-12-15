@@ -47,7 +47,8 @@ describe('visibilityOf: the secret set is never listed', () => {
     '.password-store/x.gpg',
     '.ferretry/config/machine.yaml',
     '.ferretry5',
-    '.claude/settings.json',
+    '.claude/.credentials.json',
+    'repo/.codex/auth.json',
     '.claude.json',
     '.codex/auth.json',
     '.config/gcloud/credentials.db',
@@ -79,6 +80,24 @@ describe('visibilityOf: the secret set is never listed', () => {
     'src/order_history.ts',
   ];
   for (const path of NOT_SECRET) test(`${path} is not secret`, () => expect(isSecretPath(path)).toBe(false));
+});
+
+describe('a repository keeps its own .claude/ and .codex/; the home folder does not', () => {
+  const HOME = '/home/owner';
+  const inRepo = { root: `${HOME}/repo`, home: HOME };
+  const inHome = { root: HOME, home: HOME };
+
+  for (const path of ['.claude/skills/x.md', '.claude/settings.json', '.claude/commands/ship.md', '.codex/config.toml'])
+    test(`${path} is hidden (a dot-entry), not secret, in a repository`, () => {
+      expect(visibilityOf(path, inRepo)).toBe('hidden');
+      expect(visibilityOf(path)).toBe('hidden');
+    });
+
+  for (const path of ['.claude/skills/x.md', '.claude/history.jsonl', '.codex/config.toml'])
+    test(`${path} is secret directly in the home folder`, () => expect(visibilityOf(path, inHome)).toBe('secret'));
+
+  for (const path of ['.claude/.credentials.json', '.codex/auth.json', '.claude.json'])
+    test(`${path} is secret in a repository too`, () => expect(visibilityOf(path, inRepo)).toBe('secret'));
 });
 
 describe('visibilityOf: dot-entries are hidden by default, with a small explicit allow-list', () => {

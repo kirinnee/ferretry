@@ -109,6 +109,40 @@ const skip = (
   reason: string,
 ) => index.summary.skipped.find(row => row.reason === reason)?.count ?? 0;
 
+describe('the harness homes are secret only directly in the home folder', () => {
+  const world = () =>
+    disk({
+      '.claude': dir(),
+      '.claude/skills': dir(),
+      '.claude/skills/x.md': file(),
+      '.claude/.credentials.json': file(),
+      'a.txt': file(),
+    });
+  /** A repository: Git names every tracked file, dot-folders included (the plain walk never enters one). */
+  const git: ProjectIndexDeps['git'] = {
+    isInsideWorkTree: async () => true,
+    listFiles: async () => ({
+      paths: ['.claude/skills/x.md', '.claude/.credentials.json', 'a.txt'],
+      truncated: false,
+    }),
+  };
+
+  test('a repository (home elsewhere) lists its own .claude/ files, never its sign-in file', async () => {
+    const index = await build(world(), { git, pins: { home: '/h' } });
+
+    expect(paths(index)).toContain('.claude/skills/x.md');
+    expect(paths(index)).not.toContain('.claude/.credentials.json');
+    expect(index.base).toEqual({ root: '/p', home: '/h' });
+  });
+
+  test('the home folder itself holds back everything under .claude/', async () => {
+    const index = await build(world(), { git, pins: { home: '/p' } });
+
+    expect(paths(index)).toEqual(['a.txt']);
+    expect(skip(index, 'denied')).toBeGreaterThanOrEqual(1);
+  });
+});
+
 describe('a folder on another device (a mount) is not entered, by the held descriptor’s own device', () => {
   test('the plain walk leaves a mounted folder out and counts it', async () => {
     const world = disk({ same: dir(), 'same/a.txt': file(), mnt: dir(2n), 'mnt/b.txt': file() });

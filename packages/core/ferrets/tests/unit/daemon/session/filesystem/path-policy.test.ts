@@ -174,7 +174,7 @@ describe('isDeniedPath', () => {
     '.credentials.bak',
     '.ferretry/config/machine.yaml',
     '.claude.json',
-    '.claude/history.jsonl',
+    '.claude/.credentials.json',
     '.codex/auth.json',
     'work/.AWS/credentials',
   ];
@@ -185,6 +185,23 @@ describe('isDeniedPath', () => {
       should(deniedSegment(path)).not.be.undefined();
     });
   }
+
+  it('should deny the harness homes only directly in the home folder, and a repository keeps its own', () => {
+    // Arrange
+    const home = '/home/kirin';
+    const inHome = { root: home, home };
+    const inRepo = { root: `${home}/repo`, home };
+
+    // Act / Assert
+    should(isDeniedPath('.claude/skills/x.md', inHome)).be.true();
+    should(isDeniedPath('.codex/config.toml', inHome)).be.true();
+    should(isDeniedPath('.claude/skills/x.md', inRepo)).be.false();
+    should(isDeniedPath('.claude/settings.json', inRepo)).be.false();
+    should(isDeniedPath('.claude/.credentials.json', inRepo)).be.true();
+    should(isDeniedPath('.codex/auth.json', inRepo)).be.true();
+    should(isDeniedPath('.claude.json', inRepo)).be.true();
+    should(isDeniedPath('.ferretry/x', inRepo)).be.true();
+  });
 
   it('should name the segment that completes a pair', () => {
     // Arrange / Act / Assert

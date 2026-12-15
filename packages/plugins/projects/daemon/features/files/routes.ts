@@ -131,7 +131,7 @@ export const filesRoute =
     const held = await admit(call, cache, project, place)
       .then(() => cache.read(project.id, project.path))
       .catch(refusal);
-    const matches = searchFiles(listable(held.index.files, showHidden), query, limit);
+    const matches = searchFiles(listable(held.index.files, showHidden, held.index.base), query, limit);
     const answer: ProjectFilesAnswer = {
       files: [...matches.files],
       total: matches.total,

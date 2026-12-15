@@ -5,6 +5,7 @@ import {
   isSecretFolderName,
   isSecretPath,
   PRIVATE_FOLDERS,
+  type SecretPathBase,
 } from '@ferretry/std';
 import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
 
@@ -14,6 +15,7 @@ import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
  * its fence from one place; a name is never decided here.
  */
 export { foldName, holdsSignIn, isPrivateFolder, isSecretPath } from '@ferretry/std';
+export type { SecretPathBase } from '@ferretry/std';
 
 /**
  * What a PROJECT reader keeps out under the home beyond that list: the macOS `~/Library` (Mail, Messages, Keychains, browser
@@ -67,8 +69,8 @@ export const isHiddenPath = (rel: string): boolean =>
         name.startsWith('.') && !OPEN_DOT_NAMES.has(name) && !OPEN_DOT_PREFIXES.some(prefix => name.startsWith(prefix)),
     );
 
-export const visibilityOf = (rel: string): FileVisibility =>
-  isSecretPath(rel) ? 'secret' : isHiddenPath(rel) ? 'hidden' : 'plain';
+export const visibilityOf = (rel: string, base?: SecretPathBase): FileVisibility =>
+  isSecretPath(rel, base) ? 'secret' : isHiddenPath(rel) ? 'hidden' : 'plain';
 
 /** Every private folder as an absolute spelling under `home`: the paths whose REAL location is then looked up per request. */
 export const privateSpellings = (home: string): readonly string[] => {

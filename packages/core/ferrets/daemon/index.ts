@@ -1005,6 +1005,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       new KernelSessionRootPinner(kernel.roots.root('work', { ferret: ferret as FerretId })),
       sessionGit,
       () => kernel.clock.nowMs(),
+      kernel.paths.home(),
     );
 
   const parseJson = (text: string): unknown => {

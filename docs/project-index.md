@@ -95,12 +95,13 @@ ferret file reader): `.env*`, `*.pem`, `*.key`, `id_*`, `.netrc`, `.npmrc`, sign
 
 - **Secret (never listed, never searched, toggle or not, on the host too):** everything above, plus `.secrets*`, `.okta*`,
   `.aws`, `.kube`, `.docker/config.json`, `.config/gh`, `.config/gcloud`, `.git-credentials`, `*_history`, the known sign-in
-  names `credentials`, `credentials*.json` and `.credentials*`, `.ferretry*`, `.claude*` and `.codex*`, at any depth. The build
+  names `credentials`, `credentials*.json` and `.credentials*`, `.ferretry*` and `.claude.json`, at any depth, and
+  `.claude*` and `.codex*` directly in the person's home folder (not in a repository, which keeps its own `.claude/`). The build
   drops them (counted `denied`); the route filters again, so an index that held one still never answers it.
   `.env.example` and `.env.sample` are NOT secret (exact names); `src/credentials.ts` is ordinary source. **The ferret file
   routes use the same predicate** (`isSecretPath` in `@ferretry/std`): the conversation's file list, index (`@file`),
   file and media routes refuse these names for everyone, so a ferret working in a home folder serves none of them. A
-  project's own `.claude/` is therefore not served there either.
+  project's own `.claude/` is served (hidden by default); only the home folder's is not, and `.credentials.json` and `auth.json` stay secret anywhere.
 - **Hidden (default):** every other dot-entry at any depth, except `.github`, `.gitignore`, `.gitattributes`, `.editorconfig`,
   `.prettierrc*`, `.eslintrc*`, `.nvmrc` and `.tool-versions`. `.envrc` is hidden, not allow-listed. `?showHidden=true`
   (the app's "Show hidden files") lists them. A ferret never gets them, whatever it sends. The plain walk (a folder that is
