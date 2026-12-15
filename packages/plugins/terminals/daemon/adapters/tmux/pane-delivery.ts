@@ -87,6 +87,15 @@ const DEFAULTS = {
   startupSettleMs: 30_000,
 } as const;
 
+/**
+ * How long to wait before each look at the pane after an Enter: soon first, because an idle pane has
+ * usually submitted within a few tens of ms, then settling to `pollMs`. Only the spacing of the looks
+ * changes — every window around them is counted in elapsed time.
+ */
+const SUBMIT_LOOK_LADDER_MS = [25, 50, 100] as const;
+
+const submitLookMs = (look: number, pollMs: number): number => Math.min(pollMs, SUBMIT_LOOK_LADDER_MS[look] ?? pollMs);
+
 /** A payload could not be delivered, and the message says which half failed. */
 export class PaneDeliveryError extends Error {
   constructor(message: string) {
@@ -340,21 +349,24 @@ export class TmuxPaneDelivery {
           );
       }
       await this.tmux.sendKey(session, 'Enter');
-      // Polls counted from the pane's first repaint after this Enter; until then, time against the ceiling.
+      // Time counted from the look where the pane first repainted after this Enter (that look's own wait
+      // included, as its poll was); until then, time against the ceiling. Both are windows in ELAPSED time,
+      // so looking sooner never shortens how long a slow pane or a swallowed Enter is given.
+      const afterResponseMs = this.settings.submitPolls * this.settings.pollMs;
       let sinceResponse: number | undefined;
       for (
-        let waited = 0;
-        sinceResponse === undefined
-          ? waited < this.settings.stalledWindowMs
-          : sinceResponse < this.settings.submitPolls;
+        let waited = 0, look = 0;
+        sinceResponse === undefined ? waited < this.settings.stalledWindowMs : sinceResponse < afterResponseMs;
+        look++
       ) {
-        await this.sleep(this.settings.pollMs);
-        waited += this.settings.pollMs;
+        const wait = submitLookMs(look, this.settings.pollMs);
+        await this.sleep(wait);
+        waited += wait;
         const frame = await captureFrame(this.tmux, session);
         const step = classifySubmit(frame, text, evidence);
         if (step.kind === 'delivered') return step.outcome;
-        if (sinceResponse !== undefined) sinceResponse += 1;
-        else if (paneResponded(before, frame)) sinceResponse = 1;
+        if (sinceResponse !== undefined) sinceResponse += wait;
+        else if (paneResponded(before, frame)) sinceResponse = wait;
       }
     }
     throw new PaneStrandedError(`the turn landed but stayed in the composer of tmux session ${session}`);

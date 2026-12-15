@@ -1079,3 +1079,44 @@ describe('tmux pane delivery — the development-channels confirm at launch (ans
     should(keys(wedged)).deepEqual([]);
   });
 });
+
+describe('tmux pane delivery — looking soon', () => {
+  const total = (slept: readonly number[]): number => slept.reduce((sum, ms) => sum + ms, 0);
+
+  for (const [label, text] of [
+    ['a short message', 'continue'],
+    [
+      'a voice-like message',
+      'please look at the failing build on the preview machine and tell me which test is slow. '.repeat(3),
+    ],
+    ['a multi-line message', 'first line\nsecond line\nthird line'],
+  ] as const) {
+    it(`should spend at most 100 ms asleep delivering ${label} to an instant idle pane`, async () => {
+      // Arrange — a pane that draws at once: the old fixed sleeps cost 350 ms here (100 before the first look, 250 after Enter).
+      const server = new FakeTmuxServer();
+      const { subject, slept } = delivery(server);
+
+      // Act
+      await subject.deliver(SESSION, text);
+
+      // Assert
+      should(server.submitted).deepEqual([text]);
+      should(total(slept)).be.belowOrEqual(100, `slept ${JSON.stringify(slept)}`);
+    });
+  }
+
+  it('should keep every Enter retry window the same length when each one is swallowed', async () => {
+    // Arrange — the pane draws but every Enter is swallowed, so all three attempts run their whole window.
+    const server = new FakeTmuxServer();
+    server.swallowEnters = Number.MAX_SAFE_INTEGER;
+    const { subject, slept } = delivery(server);
+
+    // Act
+    const failure = await subject.deliver(SESSION, 'continue').catch((error: unknown) => error);
+
+    // Assert — windows are time, so spacing the looks closer changes none of them: 3 attempts x 12 polls x 250 ms.
+    should(failure).be.instanceOf(PaneStrandedError);
+    should(enters(server)).equal(3);
+    should(total(slept)).be.aboveOrEqual(3 * 12 * 250 - 3 * 250);
+  });
+});

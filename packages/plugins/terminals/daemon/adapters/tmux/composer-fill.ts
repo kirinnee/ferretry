@@ -122,7 +122,10 @@ export interface ComposerFillSettings extends LandingWindow {
 }
 
 /** The first look for landing evidence: an echo on a healthy host is drawn within a few tens of ms. */
-const LANDING_FIRST_LOOK_MS = 100;
+const LANDING_FIRST_LOOK_MS = 25;
+
+/** The spacing of the floor's looks once the window is spent: unchanged, so a slow pane is read as before. */
+const LANDING_FLOOR_LOOK_MS = 100;
 
 /** Looks back off to this, so a stalled pane is not polled hot for the whole of its window. */
 const LANDING_LOOK_CEILING_MS = 1_000;
@@ -134,6 +137,9 @@ const LANDING_LOOK_CEILING_MS = 1_000;
  * when a caller configures a window too short to hold it.
  */
 const LANDING_MIN_LOOKS = 5;
+
+/** The floor is also a TIME: however soon the first looks come, a fill waits at least as long as the five 100 ms looks it always had. */
+const LANDING_MIN_WAIT_MS = LANDING_MIN_LOOKS * LANDING_FLOOR_LOOK_MS;
 
 /**
  * Frames a fill reads, a poll apart, for a composer it can place before it gives up typing nothing.
@@ -246,8 +252,12 @@ async function watchLanding(
   let respondedAt: number | undefined;
   let last = before;
   let looks = 0;
-  for (let deadline = landingDeadlineMs(settings, undefined); waited < deadline || looks < LANDING_MIN_LOOKS; looks++) {
-    const wait = waited < deadline ? Math.min(look, deadline - waited) : LANDING_FIRST_LOOK_MS;
+  for (
+    let deadline = landingDeadlineMs(settings, undefined);
+    waited < deadline || looks < LANDING_MIN_LOOKS || waited < LANDING_MIN_WAIT_MS;
+    looks++
+  ) {
+    const wait = waited < deadline ? Math.min(look, deadline - waited) : LANDING_FLOOR_LOOK_MS;
     await sleep(wait);
     waited += wait;
     look = Math.min(look * 2, LANDING_LOOK_CEILING_MS);
