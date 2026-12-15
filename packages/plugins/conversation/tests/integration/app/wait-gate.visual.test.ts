@@ -50,13 +50,32 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-interface Sample {
-  readonly firstVisible: number | null;
-  readonly lastVisible: number | null;
-  readonly frames: number;
+/** What the page reports about its wait status at one point on the gate's clock. */
+interface Seen {
+  readonly present: boolean;
+  readonly visible: boolean;
 }
 
-const run = async (scene: string, ms: number, theme = 'studio-light'): Promise<Sample> => {
+interface Wait {
+  readonly answer: () => void;
+  readonly present: () => boolean;
+  readonly visible: () => boolean;
+}
+
+/**
+ * Open the scene with its read held, and hand back a way to put the page's animation clock at an exact time.
+ *
+ * The gate is a CSS delay on the page's animation clock, so the test drives THAT clock instead of waiting on the wall
+ * clock: every animation is paused and set to `at` ms into the wait, then the status is read. A runner that is loaded
+ * (one shared browser, other suites on the same cores) can stall the page for tens of ms; a real-time "250 ms read" was
+ * then answered late by the page's own timer, after the gate had opened, and the status honestly showed. Here a read
+ * "answers at 250 ms" because the clock is at 250, whatever the runner is doing.
+ */
+const withWait = async <T>(
+  scene: string,
+  theme: string,
+  body: (at: (ms: number) => Promise<Seen>, answer: () => Promise<void>) => Promise<T>,
+): Promise<T> => {
   const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
   const origin = server?.url.origin ?? '';
   await context.route('**/*', async route =>
@@ -65,17 +84,26 @@ const run = async (scene: string, ms: number, theme = 'studio-light'): Promise<S
   const tab = await context.newPage();
   tab.setDefaultTimeout(10_000);
   try {
-    await tab.goto(`${origin}/?theme=${theme}&scene=${scene}&ms=${ms}`);
-    await tab.waitForFunction(
-      expected =>
-        (window as unknown as { __loader: { frames: number } }).__loader.frames > 0 && performance.now() > expected,
-      ms + 1_700,
-    );
-    const measured = await tab.evaluate(() => (window as unknown as { __loader: Sample }).__loader);
-    console.log(
-      `measured ${scene} ${ms}ms: first=${measured.firstVisible?.toFixed(0) ?? 'never'} last=${measured.lastVisible?.toFixed(0) ?? 'never'} frames=${measured.frames}`,
-    );
-    return measured;
+    await tab.goto(`${origin}/?theme=${theme}&scene=${scene}`);
+    // The status is in the DOM for as long as the read is held: without this, a status that never rendered would pass as "blank".
+    await tab.waitForFunction(() => (window as unknown as { __wait: Wait }).__wait.present());
+    const at = async (ms: number): Promise<Seen> => {
+      const seen = await tab.evaluate(time => {
+        const wait = (window as unknown as { __wait: Wait }).__wait;
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = time;
+        }
+        return { present: wait.present(), visible: wait.visible() };
+      }, ms);
+      console.log(`${scene} at ${ms}ms: present=${seen.present} visible=${seen.visible}`);
+      return seen;
+    };
+    const answer = async (): Promise<void> => {
+      await tab.evaluate(() => (window as unknown as { __wait: Wait }).__wait.answer());
+      await tab.waitForFunction(() => !(window as unknown as { __wait: Wait }).__wait.present());
+    };
+    return await body(at, answer);
   } finally {
     await context.close();
   }
@@ -84,15 +112,21 @@ const run = async (scene: string, ms: number, theme = 'studio-light'): Promise<S
 for (const scene of ['popover', 'search'] as const) {
   describe(`${scene}: the wait status holds back for 300 ms`, () => {
     it('a 250 ms read stays blank', async () => {
-      const seen = await run(scene, 250);
-      expect(seen.frames).toBeGreaterThan(20);
-      expect(seen.firstVisible).toBeNull();
+      await withWait(scene, 'studio-light', async (at, answer) => {
+        for (const ms of [50, 150, 250, 299]) {
+          const seen = await at(ms);
+          expect(seen.present).toBe(true);
+          expect(seen.visible).toBe(false);
+        }
+        await answer();
+      });
     });
     it('a 600 ms read shows it from about 300 ms', async () => {
-      const seen = await run(scene, 600, 'studio-dark');
-      expect(seen.firstVisible).not.toBeNull();
-      expect(seen.firstVisible as number).toBeGreaterThanOrEqual(295);
-      expect(seen.firstVisible as number).toBeLessThanOrEqual(420);
+      await withWait(scene, 'studio-dark', async at => {
+        expect((await at(295)).visible).toBe(false);
+        expect((await at(420)).visible).toBe(true);
+        expect((await at(600)).visible).toBe(true);
+      });
     });
   });
 }

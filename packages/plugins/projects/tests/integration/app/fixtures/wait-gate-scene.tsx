@@ -2,10 +2,12 @@
  * The browser entry for the 300 ms wait gate on the folder explorer's "Reading your home folder…" status, over the REAL
  * `FolderExplorer` and the real stylesheet, every frame sampled.
  *
- *   ?theme=<family>-<mode>   ?ms=<n>   the folder read answers after n ms
+ *   ?theme=<family>-<mode>
  *
- * Leaves `window.__loader` = `{ firstVisible, lastVisible, frames }` (ms since the wait began; null = never visible).
- * "Visible" is the status in the DOM whose computed opacity, and every ancestor's, is above zero.
+ * The folder read is HELD: it answers only when the test calls `window.__wait.answer()`, never on a timer, so how long it
+ * "took" is the test's to choose (it drives the page's animation clock, which the gate runs on) and a loaded runner
+ * cannot make a 250 ms read late. `window.__wait.present()` says the status is in the DOM; `window.__wait.visible()`
+ * says it is painted: its computed opacity, and every ancestor's, is above zero.
  */
 
 import { useEffect, useState } from 'react';
@@ -14,13 +16,14 @@ import { FolderExplorer } from '../../../../app/features/folder-explorer/folder-
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
-const ms = Number(params.get('ms') ?? '250');
+
+/** The one held read: what answers it. */
+const held = { answer: (): void => undefined };
 
 function Scene() {
   const [waiting, setWaiting] = useState(true);
   useEffect(() => {
-    const timer = setTimeout(() => setWaiting(false), ms);
-    return () => clearTimeout(timer);
+    held.answer = () => setWaiting(false);
   }, []);
   return waiting ? (
     <FolderExplorer
@@ -41,30 +44,17 @@ function Scene() {
 
 const LOADER = '[data-explorer-state="loading"] [role="status"]';
 
-interface Sample {
-  firstVisible: number | null;
-  lastVisible: number | null;
-  frames: number;
-}
-const sample: Sample = { firstVisible: null, lastVisible: null, frames: 0 };
-(window as unknown as { __loader: Sample }).__loader = sample;
-
-const began = performance.now();
-const tick = (): void => {
-  const at = performance.now() - began;
-  sample.frames += 1;
-  const seen = [...document.querySelectorAll<HTMLElement>(LOADER)].some(element => {
-    for (let node: HTMLElement | null = element; node !== null; node = node.parentElement)
-      if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
-    return true;
-  });
-  if (seen) {
-    sample.firstVisible ??= at;
-    sample.lastVisible = at;
-  }
-  if (at < ms + 1_500) requestAnimationFrame(tick);
+const statuses = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(LOADER)];
+(window as unknown as { __wait: unknown }).__wait = {
+  answer: () => held.answer(),
+  present: () => statuses().length > 0,
+  visible: () =>
+    statuses().some(element => {
+      for (let node: HTMLElement | null = element; node !== null; node = node.parentElement)
+        if (Number(getComputedStyle(node).opacity) <= 0.01) return false;
+      return true;
+    }),
 };
-requestAnimationFrame(tick);
 
 const root = document.getElementById('root');
 if (root !== null)
