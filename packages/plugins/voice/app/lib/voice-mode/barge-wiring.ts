@@ -12,6 +12,13 @@
  * wait for three real words before the work is interrupted: it decides only WHEN the Esc happens, never what is sent or whether the
  * reply stops. A garbled echo of words the reply did not say ("blood rubber" over "flood") reads as a person: a declared gap.
  *
+ * COLD ONSET (review 3423 r1). Before the canceller has found the delay, the reply comes back through the microphone and the
+ * recogniser writes it down, often misheard ("Welcome.", "I look" over "I looked"). So a turn whose speech began in the reply's first
+ * {@link COLD_MS} of sound (pauses not counted: nothing plays to learn from) keeps the old bar: two real words stop the reply, three
+ * interrupt the work. And anywhere in a reply, ONE real word that IS a word of the reply being read (and no stop word) waits for a
+ * second real word. A stop word still acts on one. Nothing sent changes: only when it acts. Measured with the real canceller and
+ * recogniser by `tests/realworld/barge-echo.realworld.test.ts`.
+ *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
  * machine's own timer, so an echo costs a moment of the reply, never the reply.
@@ -22,6 +29,7 @@
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import {
   countRealWords,
+  hasStopWord,
   ECHO_TAIL_MS,
   ECHO_WORDS_KEPT,
   echoWordsOf,
@@ -101,6 +109,12 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   });
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
+  /**
+   * The newest reply heard: the unit of its first sound, its units of sound so far, and the unit its cold start ended on (after
+   * {@link COLD_UNITS} of sound, or when it ended sooner). Kept after the reply ends: a turn's last words often come after the cut.
+   */
+  let sound: { readonly first: number; heard: number; warmAt?: number } | undefined;
+  let hearing = false;
   let openTurn = 0;
   let working = false;
   const act = (action: BargeAction | undefined): void => {
@@ -114,6 +128,17 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const now = units * UNIT_MS;
       working = isWorking;
       replies.unit(armed);
+      if (!armed) {
+        if (hearing && sound !== undefined) sound.warmAt ??= unit;
+        hearing = false;
+      } else if (sounding && !hearing) {
+        hearing = true;
+        sound = { first: unit, heard: 0 };
+      }
+      if (hearing && sound !== undefined && sounding && !confirm.paused) {
+        sound.heard += 1;
+        if (sound.heard === COLD_UNITS) sound.warmAt = unit;
+      }
       wins.observe({ working, openTurn });
       const baseFired = baseline.push(raw ?? samples, armed);
       detector.push(samples, armed, echo);
@@ -136,18 +161,35 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     words({ turn, text }) {
       wins.observe({ working, openTurn });
       // A stop word never reaches this filter as an echo (`isEchoOf`): it always goes on to stop the reply.
-      if (isEchoOf(text, replies.of(turn))) return;
-      act(confirm.words(turn, text));
+      const said = replies.of(turn);
+      if (isEchoOf(text, said) || isLoneReplyWord(text, said)) return;
+      const onset = replies.onset(turn);
+      const cold =
+        onset !== undefined && sound !== undefined && onset >= sound.first && onset < (sound.warmAt ?? units);
+      if (!cold || hasStopWord(text) || countRealWords(text) >= COLD_STOP_WORDS) act(confirm.words(turn, text));
       // The text matcher only decides WHEN the work is interrupted: words that may be the reply heard back wait for three real words.
       const split = splitEcho(text, replies.readOf(turn));
       wins.words(
         turn,
         text,
-        split.verdict === 'echo' || (split.verdict === 'mixed' && countRealWords(split.kept) === 0),
+        cold || split.verdict === 'echo' || (split.verdict === 'mixed' && countRealWords(split.kept) === 0),
       );
     },
     release: () => act(confirm.release()),
   };
+}
+
+/** The reply's first sound the canceller cannot yet have learned from (it searches after 0.75 s of it and trusts after more). */
+const COLD_MS = 2_000;
+const COLD_UNITS = COLD_MS / UNIT_MS;
+/** Real words that stop the reply in its cold start: the bar before one real word. */
+const COLD_STOP_WORDS = 2;
+
+/** One real word, no stop word, and that word is one the reply said: the reply's own word heard back before the canceller found it. */
+function isLoneReplyWord(text: string, said: readonly string[]): boolean {
+  if (hasStopWord(text) || countRealWords(text) !== 1) return false;
+  const word = wordsOf(text).find(each => countRealWords(each) === 1);
+  return word !== undefined && said.includes(word);
 }
 
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
@@ -207,5 +249,7 @@ function createHeardReplies() {
     of: (turn: number): readonly string[] => replyOf(turn)?.words ?? [],
     /** The same words as the text matcher reads them (numbers as one value, names with their capital). */
     readOf: (turn: number): readonly string[] => replyOf(turn)?.read ?? [],
+    /** The microphone unit in which `turn`'s speech began, when the machine placed it. */
+    onset: (turn: number): number | undefined => onsets.get(turn),
   };
 }

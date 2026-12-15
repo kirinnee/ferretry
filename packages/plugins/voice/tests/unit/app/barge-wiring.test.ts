@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { createEchoCanceller, ECHO_RATE } from '../../../app/lib/stream/echo-canceller.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 /**
@@ -573,85 +572,69 @@ describe('one real word interrupts', () => {
     expect(r.effects).toContain('interruptWork');
   });
 
-  // ECHO INJECTION, ported from the live harness (every reply buffer copied into the fake microphone at play time + 30 ms, gain 0.6
-  // on a wide screen and 0.3 on a narrow one, with the browser's own echo cancellation bypassed: the worst case). The reply plays
-  // and nobody speaks: the page's canceller takes it out of the microphone, and the recogniser may still write words down.
-  const REPLY =
-    'The flood of rubber ducks reached the harbour before noon. Not blood rubber, the sign said. And the crowd on the pier cheered every one of them.';
-  const echoRun = (gain: number, heard: readonly string[], person?: string) => {
-    let state = 12_345;
-    const random = (): number => {
-      state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
-      return (state / 2 ** 31) * 2 - 1;
-    };
-    const ref = new Float32Array(25 * ECHO_RATE);
-    let high = 0;
-    let low = 0;
-    for (let index = 0; index < ref.length; index += 1) {
-      high = 0.7 * high + 0.3 * random();
-      low = 0.95 * low + 0.05 * random();
-      const time = index / ECHO_RATE;
-      const envelope = 0.55 + 0.45 * Math.sin(2 * Math.PI * 3.7 * time) * Math.sin(2 * Math.PI * 0.9 * time + 1);
-      ref[index] = 0.3 * envelope * (high + 2 * low);
-    }
-    const delay = Math.round(0.03 * ECHO_RATE);
-    const mic = new Float32Array(ref.length);
-    for (let index = delay; index < mic.length; index += 1) mic[index] = gain * (ref[index - delay] as number);
-
-    const canceller = createEchoCanceller();
+  // COLD ONSET (review 3423 r1): the reply's own first word, heard back before the canceller found the delay. The audio-driven
+  // gate for it (real Kokoro reply, real canceller, real Silero + Parakeet) is tests/realworld/barge-echo.realworld.test.ts.
+  test('the reply’s own word alone (“Welcome.”) neither stops the reply nor Escs the work; a second real word does', () => {
     const r = rig();
-    r.wiring.spoken(REPLY);
-    const size = 640;
-    const held: number[] = [];
-    let pending = 0;
-    let units = 0;
-    let turn = 0;
-    for (let from = 0; from + size <= mic.length; from += size) {
-      const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size));
-      for (const sample of result.out) held.push(sample);
-      pending = Math.max(pending, result.echo);
-      while (held.length >= UNIT_SAMPLES) {
-        const unit = new Int16Array(UNIT_SAMPLES);
-        for (let index = 0; index < UNIT_SAMPLES; index += 1)
-          unit[index] = Math.max(-32768, Math.min(32767, Math.round((held[index] as number) * 32768)));
-        held.splice(0, UNIT_SAMPLES);
-        r.wiring.unit(unit, true, true, true, pending);
-        pending = 0;
-        units += 1;
-        // Every 4 s the recogniser writes something down for a turn that opens over the reply.
-        if (units % 100 === 0) {
-          turn += 1;
-          r.wiring.snapshot({ state: 'hearing', turn, began: r.unit() });
-          for (const text of person !== undefined && units === 400 ? [person] : heard) r.wiring.words({ turn, text });
-        }
-      }
-    }
-    const selfInterrupts = r.effects.filter(effect => effect === 'stop' || effect === 'interruptWork').length;
-    const selfPauses = r.effects.filter(effect => effect === 'pause').length;
-    console.info(
-      `echo +30 ms gain ${gain} heard ${JSON.stringify(heard)}: self-interrupts ${selfInterrupts}, pauses ${selfPauses}`,
-    );
-    return { selfInterrupts, selfPauses, effects: r.effects };
-  };
-
-  test.each([0.3, 0.6])('the reply played back alone (+30 ms, gain %p), no words written: 0 self-interrupts', gain => {
-    expect(echoRun(gain, []).selfInterrupts).toBe(0);
+    r.wiring.spoken('Welcome! I looked at the login page.');
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'Welcome.' });
+    r.wiring.words({ turn: 3, text: 'uh, welcome' });
+    expect(r.effects).not.toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+    r.wiring.words({ turn: 3, text: 'Welcome, Mario' });
+    expect(r.effects).toContain('stop');
+    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
   });
 
-  test.each([0.3, 0.6])('the reply heard back word for word (+30 ms, gain %p): 0 self-interrupts', gain => {
-    expect(echoRun(gain, ['of rubber ducks', 'ducks reached the harbour before noon']).selfInterrupts).toBe(0);
+  test('a turn begun in the reply’s first 2 s of sound keeps the old bar: two real words stop it, three Esc the work', () => {
+    const r = rig();
+    r.wiring.spoken('Welcome! I looked at the login page.');
+    // 1 s of the reply's sound, then speech: the canceller cannot have learned the echo yet.
+    r.feedAll(repeat(ROOM, 25), { working: true });
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(ROOM, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'Mario' });
+    expect(r.effects).not.toContain('stop');
+    r.wiring.words({ turn: 3, text: 'I look' });
+    expect(r.effects).toContain('stop');
+    expect(r.effects).not.toContain('interruptWork');
+    // The reply is cut; the turn's final words come after it and are still of the cold start.
+    r.feedAll(repeat(ROOM, 5), { working: true, armed: false });
+    r.wiring.words({ turn: 3, text: 'I look' });
+    expect(r.effects).not.toContain('interruptWork');
+    r.wiring.words({ turn: 3, text: 'I look at the' });
+    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+    // After 2 s of sound, one word acts again.
+    const warm = rig();
+    warm.wiring.spoken('Welcome! I looked at the login page.');
+    warm.feedAll(repeat(ROOM, 50), { working: true });
+    warm.wiring.snapshot({ state: 'hearing', turn: 3, began: warm.unit() });
+    warm.feedAll(repeat(ROOM, 10), { working: true });
+    warm.wiring.words({ turn: 3, text: 'Mario' });
+    expect(warm.effects).toContain('stop');
+    expect(warm.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
   });
 
-  test.each([0.3, 0.6])(
-    'a misheard two-word echo the reply itself carries (“blood rubber”, +30 ms, gain %p): 0 self-interrupts',
-    gain => {
-      expect(echoRun(gain, ['blood rubber']).selfInterrupts).toBe(0);
-    },
-  );
+  test('one word the reply did not say still acts on one, and so does a stop word the reply did say', () => {
+    const own = rig();
+    own.wiring.spoken('Welcome! I looked at the login page.');
+    quietRoom(own);
+    own.wiring.snapshot({ state: 'hearing', turn: 3, began: own.unit() });
+    own.feedAll(repeat(SPEECH, 10), { working: true });
+    own.wiring.words({ turn: 3, text: 'Mario.' });
+    expect(own.effects).toContain('stop');
+    expect(own.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
 
-  test.each([0.3, 0.6])('one real word over the same echo (gain %p) still interrupts the work and the reply', gain => {
-    const run = echoRun(gain, ['of rubber ducks'], 'Mario');
-    expect(run.effects).toContain('interruptWork');
-    expect(run.effects).toContain('stop');
+    const stop = rig();
+    stop.wiring.spoken('Wait for the build, then look at the login page.');
+    quietRoom(stop);
+    stop.wiring.snapshot({ state: 'hearing', turn: 3, began: stop.unit() });
+    stop.feedAll(repeat(SPEECH, 10), { working: true });
+    stop.wiring.words({ turn: 3, text: 'Wait.' });
+    expect(stop.effects).toContain('stop');
+    expect(stop.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
   });
 });
