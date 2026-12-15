@@ -1,11 +1,12 @@
 /**
- * One connected account: a letter avatar, the login, which keys Ferretry registered on it, and Remove (asked twice,
+ * One connected account: a letter avatar, the login, which keys Ferretry made for projects on it, and Remove (asked twice,
  * because it deletes those keys on GitHub). The avatar is the login's first letter: the app's Content-Security-Policy
  * lets no image in from GitHub's avatar host, and this screen does not widen it.
  */
 import { useState } from 'react';
-import type { GitAccount } from '../../../contract/index.ts';
+import type { GitAccount, GitProjectKeysAnswer } from '../../../contract/index.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
+import { ProjectKeyNotes } from './project-key-notes.tsx';
 import { SigningControls } from './signing-controls.tsx';
 
 export interface AccountRowProps {
@@ -14,6 +15,8 @@ export interface AccountRowProps {
   readonly onRemove: (account: GitAccount) => void;
   readonly client: GitAccountsClient;
   readonly onChanged: () => void;
+  /** What the daemon holds for projects (all accounts; the row picks its own). */
+  readonly projectKeys: GitProjectKeysAnswer;
 }
 
 function Chip({ on, label }: { readonly on: boolean; readonly label: string }) {
@@ -28,8 +31,11 @@ function Chip({ on, label }: { readonly on: boolean; readonly label: string }) {
   );
 }
 
-export function AccountRow({ account, busy, onRemove, client, onChanged }: AccountRowProps) {
+export function AccountRow({ account, busy, onRemove, client, onChanged, projectKeys }: AccountRowProps) {
   const [asking, setAsking] = useState(false);
+  const made = projectKeys.keys.filter(key => key.accountId === account.id);
+  const waiting = projectKeys.pending.filter(entry => entry.accountId === account.id);
+  const problems = projectKeys.problems.filter(problem => problem.accountId === account.id);
   return (
     <li className="flex flex-col gap-2 py-3" data-account={account.id}>
       <div className="flex min-w-0 items-center gap-3">
@@ -63,9 +69,15 @@ export function AccountRow({ account, busy, onRemove, client, onChanged }: Accou
         </button>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Chip on={account.keys.ssh !== undefined} label="SSH key" />
-        <Chip on={account.keys.signing !== undefined} label="Signing key" />
+        <span
+          className={`rounded-control px-2 py-0.5 text-meta font-medium ${made.length > 0 ? 'bg-ok-bg text-ok' : 'bg-surface-3 text-muted'}`}
+          data-project-keys={String(made.length)}
+        >
+          {made.length > 0 ? '✓' : '–'} Project keys: {made.length === 0 ? 'none yet' : String(made.length)}
+        </span>
+        <Chip on={account.keys.signing !== undefined} label="GPG signing key" />
       </div>
+      <ProjectKeyNotes made={made} waiting={waiting} problems={problems} login={account.login} />
       <SigningControls account={account} client={client} onChanged={onChanged} />
       {asking ? (
         <section className="flex flex-col gap-2 rounded-panel bg-warn-bg p-4" aria-label={`Remove @${account.login}?`}>

@@ -1,7 +1,13 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { PROJECT_SETTINGS_CONFIG, type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
+import {
+  PROJECT_SETTINGS_CONFIG,
+  ProjectAccountsChanged,
+  type ProjectId,
+  ProjectRegistered,
+  ProjectRemoved,
+} from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
@@ -35,6 +41,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         clock: kernel.clock,
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
+        accountsChanged: id => kernel.events.publish(ProjectAccountsChanged, { id }),
         removed: async id => {
           kernel.events.publish(ProjectRemoved, { id });
           // The project's settings file goes with it. An absent file is already removed, and a file that cannot be removed now

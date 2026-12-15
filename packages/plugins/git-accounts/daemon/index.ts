@@ -27,8 +27,8 @@ import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { ownerMapRoutes } from './features/owner-map/routes.ts';
 import { OwnerProposals } from './features/owner-map/proposals.ts';
-import { sshKeyRoutes } from './features/ssh-keys/routes.ts';
-import { SshKeyService } from './features/ssh-keys/service.ts';
+import { keyRoutes } from './features/project-keys/routes.ts';
+import { ProjectKeyService, type RemoteKey } from './features/project-keys/service.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder } from './lib/account-for-folder.ts';
 import { AccountLocks } from './lib/account-locks.ts';
@@ -128,9 +128,9 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         return shim;
       };
       void shimFolders();
-      // Late-bound: the key service asks the account service (for the API on an account's behalf), which in turn tells
-      // the key service when an account goes. Neither holds a token.
-      const keys: { service?: SshKeyService; gpg?: GpgKeyService } = {};
+      // Late-bound: the key services ask the account service (for the API on an account's behalf), which in turn tells
+      // them when an account goes. Neither holds a token.
+      const keys: { service?: ProjectKeyService; gpg?: GpgKeyService } = {};
       const service = new GitAccountsService(
         book,
         http,
@@ -138,9 +138,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         kernel.scratch,
         id => kernel.events.publish(GitAccountDisconnected, { id }),
         async id => {
-          const results = await Promise.allSettled([keys.service?.forgetLocked(id), keys.gpg?.forgetLocked(id)]);
+          const results = await Promise.allSettled([keys.service?.detachAccount(id), keys.gpg?.forgetLocked(id)]);
           const failure = results.find(result => result.status === 'rejected');
           if (failure?.status === 'rejected') throw failure.reason;
+          const detached = results[0];
+          return detached?.status === 'fulfilled' ? ((detached.value as readonly RemoteKey[] | undefined) ?? []) : [];
         },
         // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
         ghLocator(locatorPorts),
@@ -148,14 +150,32 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       // One sealed document and one handle for both kinds of key: two handles over one file would race each other's writes.
       const sealedKeys = needs.sealed.open(kernel.state, GIT_ACCOUNT_KEYS);
-      const keyService = new SshKeyService(service, sealedKeys, agents, () => kernel.identity.daemonName, locks);
+      const keyService = new ProjectKeyService({
+        state: kernel.state,
+        sealed: sealedKeys,
+        agents,
+        locks,
+        accounts: service,
+        // Projects off or not bound yet: undefined, and nothing is made or removed on a list that was never read.
+        projects: async () => {
+          try {
+            return await projects.current()?.list();
+          } catch {
+            return undefined;
+          }
+        },
+        machineName: () => kernel.identity.daemonName,
+        now: () => kernel.clock.now(),
+        log: kernel.log,
+        audit: async draft => await needs.gate.audit(draft),
+      });
       keys.service = keyService;
       const gpgService = new GpgKeyService(
         service,
         sealedKeys,
         gnupg,
         () => kernel.identity.daemonName,
-        (id, work) => keyService.exclusive(id, work),
+        (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
       const gh = new GhRunner({
@@ -170,32 +190,27 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         accounts: () => service.list(),
         nowMs: () => kernel.clock.nowMs(),
       });
-      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it.
-      void service
-        .list()
-        .then(async accounts => {
-          const own = accounts.filter(
-            account =>
-              account.keys.ssh?.source === 'generated' ||
-              (account.keys.signing?.source === 'generated' && !isGpgKey(account.keys.signing)),
-          );
-          const gpgOwn = accounts.filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing));
-          // Leftover agents first, so a warmed agent never meets (or is mistaken for) one an earlier run left behind.
-          if (own.length > 0) await agents.sweepLeftovers();
-          await keyService.warm(
-            own.map(account => account.id),
-            account => kernel.log.warn('git-accounts: an account agent was not brought back at boot', { account }),
-          );
-          await gpgService.warm(
-            gpgOwn.map(account => account.id),
-            account => kernel.log.warn('git-accounts: an account GPG key was not brought back at boot', { account }),
-          );
-        })
-        .catch(() => undefined);
+      // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
+      // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
+      const boot = async (): Promise<void> => {
+        const accounts = await service.list();
+        const gpgOwn = accounts.filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing));
+        // Leftover agents first, so a warmed agent never meets (or is mistaken for) one an earlier run left behind.
+        await agents.sweepLeftovers();
+        await keyService.warm();
+        await gpgService.warm(
+          gpgOwn.map(account => account.id),
+          account => kernel.log.warn('git-accounts: an account GPG key was not brought back at boot', { account }),
+        );
+      };
+      // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
+      const reconcile = () => {
+        void keyService.reconcile();
+      };
       return {
         routes: {
-          ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft)),
-          ...sshKeyRoutes(keyService, gpgService),
+          ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft), reconcile),
+          ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
           ...ownerMapRoutes(ownerProposals, async draft => await needs.gate.audit(draft)),
         },
@@ -207,7 +222,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
               item: accountLaunchParts({
                 projects: async () => (await projects.current()?.list()) ?? [],
                 accounts: () => service.list(),
-                kit: account => keyService.launchKit(account),
+                kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
               }),
             },
@@ -224,13 +239,22 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             },
           ],
         },
+        // The keys follow the projects: a project made, removed or given another account, and an account (re)connected.
+        subscribers: {
+          'projects.registered': reconcile,
+          'projects.removed': reconcile,
+          'projects.accounts-changed': reconcile,
+        },
+        beforeListen: async () => {
+          void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
+        },
         provides: {
           gitAccounts: {
             list: () => service.list(),
             api: (account, call) => service.api(account, call),
             run: (account, spec) => service.run(account, spec),
             recordKeys: (account, keys) => service.recordKeys(account, keys),
-            agentSocket: account => keyService.agentSocket(account),
+            agentSocket: (account, project) => keyService.agentSocket(account, project),
             knownHostsFile: () => agents.knownHostsFile(),
           },
         },
