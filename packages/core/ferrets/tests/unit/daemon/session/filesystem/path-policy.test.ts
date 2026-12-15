@@ -4,6 +4,7 @@ import {
   BINARY_SNIFF_BYTES,
   type FsError,
   gateCandidates,
+  deniedSegment,
   isDeniedPath,
   looksBinary,
   normalizeRelativePath,
@@ -147,8 +148,66 @@ describe('isDeniedPath', () => {
 
   it('should leave the folders a project keeps for itself', () => {
     // Arrange / Act / Assert
-    should(isDeniedPath('.claude/skills/x/SKILL.md')).be.false();
     should(isDeniedPath('.docker/compose.yaml')).be.false();
+    should(isDeniedPath('.env.example')).be.false();
+    should(isDeniedPath('src/credentials.ts')).be.false();
+  });
+
+  // The ONE shared predicate (`isSecretPath` in `@ferretry/std`): a ferret that works in a home folder must not list
+  // or serve what a home holds. Each of these was readable through the ferret routes before.
+  const HOME_SECRETS = [
+    '.bash_history',
+    '.zsh_history',
+    'sub/node_history',
+    '.aws/credentials',
+    '.aws/config',
+    '.kube/config',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.config/gcloud/credentials.db',
+    '.okta_aws_login_config',
+    '.okta/session',
+    '.secrets',
+    '.secrets/token',
+    '.git-credentials',
+    'credentials',
+    '.credentials.bak',
+    '.ferretry/config/machine.yaml',
+    '.claude.json',
+    '.claude/.credentials.json',
+    '.codex/auth.json',
+    'work/.AWS/credentials',
+  ];
+  for (const path of HOME_SECRETS) {
+    it(`should deny ${path}, by the shared secret predicate`, () => {
+      // Arrange / Act / Assert
+      should(isDeniedPath(path)).be.true();
+      should(deniedSegment(path)).not.be.undefined();
+    });
+  }
+
+  it('should deny the harness homes only directly in the home folder, and a repository keeps its own', () => {
+    // Arrange
+    const home = '/home/kirin';
+    const inHome = { root: home, home };
+    const inRepo = { root: `${home}/repo`, home };
+
+    // Act / Assert
+    should(isDeniedPath('.claude/skills/x.md', inHome)).be.true();
+    should(isDeniedPath('.codex/config.toml', inHome)).be.true();
+    should(isDeniedPath('.claude/skills/x.md', inRepo)).be.false();
+    should(isDeniedPath('.claude/settings.json', inRepo)).be.false();
+    should(isDeniedPath('.claude/.credentials.json', inRepo)).be.true();
+    should(isDeniedPath('.codex/auth.json', inRepo)).be.true();
+    should(isDeniedPath('.claude.json', inRepo)).be.true();
+    should(isDeniedPath('.ferretry/x', inRepo)).be.true();
+  });
+
+  it('should name the segment that completes a pair', () => {
+    // Arrange / Act / Assert
+    should(deniedSegment('.docker/config.json')).eql('config.json');
+    should(deniedSegment('a/.aws/credentials')).eql('.aws');
+    should(deniedSegment('src/app.ts')).be.undefined();
   });
 
   it('should deny a DIRECTORY that matches a secret pattern, not just a leaf file', () => {

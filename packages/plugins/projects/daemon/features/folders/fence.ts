@@ -1,4 +1,12 @@
-import { foldName, isPrivateFolder, isSecretFileName, isSecretFolderName, PRIVATE_FOLDERS } from '@ferretry/std';
+import {
+  foldName,
+  isPrivateFolder,
+  isSecretFileName,
+  isSecretFolderName,
+  isSecretPath,
+  PRIVATE_FOLDERS,
+  type SecretPathBase,
+} from '@ferretry/std';
 import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
 
 /**
@@ -6,7 +14,8 @@ import { MAX_FOLDER_PATH_LENGTH } from '../../../contract/index.ts';
  * this fence and the ferret file reader (`core/ferrets` `path-policy.ts`) both read. Re-exported so the explorer reads
  * its fence from one place; a name is never decided here.
  */
-export { foldName, holdsSignIn, isPrivateFolder } from '@ferretry/std';
+export { foldName, holdsSignIn, isPrivateFolder, isSecretPath } from '@ferretry/std';
+export type { SecretPathBase } from '@ferretry/std';
 
 /**
  * What a PROJECT reader keeps out under the home beyond that list: the macOS `~/Library` (Mail, Messages, Keychains, browser
@@ -26,6 +35,42 @@ export const isPrivateBelowHome = (relative: readonly string[]): boolean =>
  * place outside the home is no softer than one inside it.
  */
 export const isDeniedName = (name: string): boolean => isSecretFolderName(name) || isSecretFileName(name);
+
+/**
+ * What the Files list may show of one path below a project folder (segments joined by `/`). ONE predicate, read by the
+ * index build (so a private name is never held, and so never searched) AND by the Files route (so an index that somehow held
+ * one still never answers it).
+ *
+ * - `secret`: never listed to anyone, toggle or not (keys, sign-ins, shell history, Ferretry's and the harnesses' own homes).
+ * - `hidden`: an ordinary dot-entry. Listed only when the person turns on "Show hidden".
+ * - `plain`: listed.
+ */
+export type FileVisibility = 'secret' | 'hidden' | 'plain';
+
+/** Dot-entries a project keeps in the open: shown without the toggle. Small and explicit; `.envrc` is NOT here (it holds secrets). */
+const OPEN_DOT_NAMES: ReadonlySet<string> = new Set([
+  '.github',
+  '.gitignore',
+  '.gitattributes',
+  '.editorconfig',
+  '.nvmrc',
+  '.tool-versions',
+]);
+const OPEN_DOT_PREFIXES: readonly string[] = ['.prettierrc', '.eslintrc'];
+
+/** Whether the path has a dot-entry that is not one a project keeps in the open. */
+export const isHiddenPath = (rel: string): boolean =>
+  rel
+    .split('/')
+    .filter(segment => segment !== '')
+    .map(foldName)
+    .some(
+      name =>
+        name.startsWith('.') && !OPEN_DOT_NAMES.has(name) && !OPEN_DOT_PREFIXES.some(prefix => name.startsWith(prefix)),
+    );
+
+export const visibilityOf = (rel: string, base?: SecretPathBase): FileVisibility =>
+  isSecretPath(rel, base) ? 'secret' : isHiddenPath(rel) ? 'hidden' : 'plain';
 
 /** Every private folder as an absolute spelling under `home`: the paths whose REAL location is then looked up per request. */
 export const privateSpellings = (home: string): readonly string[] => {

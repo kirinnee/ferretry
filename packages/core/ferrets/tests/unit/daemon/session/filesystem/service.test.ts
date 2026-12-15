@@ -185,13 +185,14 @@ describe('SessionFilesystem.list', () => {
     should(listing.truncated).be.true();
   });
 
-  it('should badge a denied entry by its own name and by what a symlink points at', async () => {
-    // Arrange: `alias` is lexically innocent and canonically the object store.
+  it('should badge a denied entry by what a symlink points at and not list a secret name at all', async () => {
+    // Arrange: `alias` is lexically innocent and canonically the object store; `.env` and a link to it are secret.
     const { filesystem } = viewer({
       tree: treeOf([
         '',
         directory([
           { name: '.env', type: 'file' },
+          { name: 'envlink', type: 'symlink', target: '.env' },
           { name: 'alias', type: 'symlink', target: '.git' },
           { name: 'notes.md', type: 'file' },
         ]),
@@ -203,7 +204,8 @@ describe('SessionFilesystem.list', () => {
     const byName = new Map(listing.entries.map(entry => [entry.name, entry]));
 
     // Assert
-    should(byName.get('.env')?.denied).be.true();
+    should(byName.has('.env')).be.false();
+    should(byName.has('envlink')).be.false();
     should(byName.get('alias')?.denied).be.true();
     should(byName.get('notes.md')?.denied).be.undefined();
   });
@@ -1077,6 +1079,139 @@ describe('SessionFilesystem.diff behind the agent fence', () => {
     // Assert
     should(view.diff).eql('DIFF');
   });
+});
+
+describe('a session rooted at a home folder', () => {
+  // A person confirms their home as a project: the ferret routes (list, index, file, media's read) must not serve what a
+  // home holds. Direct paths are refused with the denial badge, listings badge the name, the index never holds it.
+  const HOME_SECRETS = [
+    '.bash_history',
+    '.zsh_history',
+    '.okta_aws_login_config',
+    '.secrets',
+    '.git-credentials',
+    '.aws/credentials',
+    '.kube/config',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.claude.json',
+    '.codex/auth.json',
+    'credentials',
+  ];
+
+  for (const path of HOME_SECRETS) {
+    it(`should refuse to read ${path} by its direct path`, async () => {
+      // Arrange
+      const { filesystem } = viewer({ tree: treeOf([path, textFile('SECRET=1')]) });
+
+      // Act
+      const view = await filesystem.readFile(CWD, path);
+
+      // Assert
+      should(view.denied).be.true();
+      should((view as { text?: string }).text).be.undefined();
+    });
+  }
+
+  it('should leave every top-level secret name out of a listing and keep ordinary names', async () => {
+    // Arrange
+    const names = [
+      '.bash_history',
+      '.okta_aws_login_config',
+      '.secrets',
+      '.git-credentials',
+      '.aws',
+      '.kube',
+      '.claude.json',
+    ];
+    const { filesystem } = viewer({
+      tree: treeOf([
+        '',
+        directory([
+          ...names.map(name => ({
+            name,
+            type: (name === '.aws' || name === '.kube' ? 'dir' : 'file') as 'dir' | 'file',
+          })),
+          { name: '.env.example', type: 'file' },
+          { name: 'credentials.ts', type: 'file' },
+        ]),
+      ]),
+    });
+
+    // Act
+    const listing = await filesystem.list(CWD);
+    const byName = new Map(listing.entries.map(entry => [entry.name, entry]));
+
+    // Assert
+    for (const name of names) should(byName.has(name)).be.false();
+    should(listing.entries.map(entry => entry.name).toSorted()).eql(['.env.example', 'credentials.ts']);
+    should(byName.get('.env.example')?.denied).be.undefined();
+    should(byName.get('credentials.ts')?.denied).be.undefined();
+  });
+
+  it('should refuse to enumerate .aws and .kube', async () => {
+    // Arrange
+    const { filesystem } = viewer({ tree: treeOf(['.aws', directory([])], ['.kube', directory([])]) });
+
+    // Act
+    const aws = await refusalFrom(async () => await filesystem.list(CWD, '.aws'));
+    const kube = await refusalFrom(async () => await filesystem.list(CWD, '.kube'));
+
+    // Assert
+    should(aws.code).eql('denied');
+    should(kube.code).eql('denied');
+  });
+});
+
+describe("a session's own .claude/ and .codex/ against the home folder", () => {
+  const HOME = '/home/kirin';
+  const at = (rootReal: string, tree: ReturnType<typeof treeOf>) => {
+    const pinner = new FakeRootPinner({ rootReal, tree });
+    return new SessionFilesystem(pinner, new FakeSessionGit({}), () => 0, HOME);
+  };
+  const skill = '.claude/skills/x.md';
+  const files = () =>
+    treeOf(
+      [skill, textFile('# skill')],
+      ['.claude/.credentials.json', textFile('TOKEN')],
+      ['.codex/auth.json', textFile('TOKEN')],
+    );
+
+  it("should serve a repository's .claude/skills file", async () => {
+    // Arrange
+    const filesystem = at(`${HOME}/repo`, files());
+
+    // Act
+    const view = await filesystem.readFile(CWD, skill);
+
+    // Assert
+    should(view.denied).be.undefined();
+    should((view as { content?: string }).content).eql('# skill');
+  });
+
+  it('should refuse the same file when the session root is the home folder', async () => {
+    // Arrange
+    const filesystem = at(HOME, files());
+
+    // Act
+    const view = await filesystem.readFile(CWD, skill);
+
+    // Assert
+    should(view.denied).be.true();
+  });
+
+  for (const secret of ['.claude/.credentials.json', '.codex/auth.json']) {
+    it(`should refuse ${secret} in a repository too`, async () => {
+      // Arrange
+      const filesystem = at(`${HOME}/repo`, files());
+
+      // Act
+      const view = await filesystem.readFile(CWD, secret);
+
+      // Assert
+      should(view.denied).be.true();
+    });
+  }
 });
 
 describe('a session rooted AT a key store', () => {

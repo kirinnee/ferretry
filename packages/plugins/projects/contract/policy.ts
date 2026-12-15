@@ -24,6 +24,9 @@ export const PROJECT_REPO_CLONED_AUDIT = policyRef('audit', 'project.repo-cloned
 export const PROJECT_EXTRA_REPO_ADDED_AUDIT = policyRef('audit', 'project.extra-repo-added');
 export const PROJECT_EXTRA_REPO_REMOVED_AUDIT = policyRef('audit', 'project.extra-repo-removed');
 
+/** Audit kind for a project made of the whole home folder (or above it) after a person confirmed it: the project id and the folder. */
+export const PROJECT_HOME_REGISTERED_AUDIT = policyRef('audit', 'project.home-registered');
+
 /** Audit kind for a project renamed (B5-19 S11): the id and the new name. The id, the board and the history stay. */
 export const PROJECT_RENAMED_AUDIT = policyRef('audit', 'project.renamed');
 
