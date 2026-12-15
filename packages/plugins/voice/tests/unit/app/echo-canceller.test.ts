@@ -127,6 +127,33 @@ function band(signal: Float32Array): Float32Array {
   return result;
 }
 
+/**
+ * How far `out` changed the person's speech from `onset` on (what the canceller took out of the echo before it is no damage), in
+ * the speech band: the worst 16 ms and the whole, in dB under the microphone, each capped at 30 (30 = within the bar, or untouched).
+ */
+function speechDamage(
+  mic: Float32Array,
+  out: Float32Array,
+  onset: number,
+  length: number,
+): { worst: number; whole: number } {
+  const end = Math.min(out.length, onset + length);
+  const heard = band(mic.subarray(onset, end));
+  const damage = band(
+    Float32Array.from(
+      { length: end - onset },
+      (_, index) => (out[onset + index] as number) - (mic[onset + index] as number),
+    ),
+  );
+  let worst = Number.POSITIVE_INFINITY;
+  for (let from = 0; from + 256 <= heard.length; from += 256) {
+    const changed = rms(damage, from, from + 256);
+    if (changed > 0) worst = Math.min(worst, db(rms(heard, from, from + 256) / changed));
+  }
+  const whole = rms(damage) > 0 ? db(rms(heard) / rms(damage)) : Number.POSITIVE_INFINITY;
+  return { worst: Math.min(30, Math.floor(worst * 10) / 10), whole: Math.min(30, Math.floor(whole * 10) / 10) };
+}
+
 const erle = (mic: Float32Array, out: Float32Array, from: number, to: number): number =>
   db(rms(mic, at(from), Math.min(at(to), out.length)) / rms(out, at(from), at(to)));
 
@@ -142,7 +169,7 @@ describe('echo canceller', () => {
   }
 
   /** The microphone's echo of `ref` when the delay starts at `delayMs` and grows by `driftMsPerSecond` (two clocks that disagree). */
-  const drifting = (ref: Float32Array, delayMs: number, driftMsPerSecond: number): Float32Array => {
+  const drifting = (ref: Float32Array, delayMs: number, driftMsPerSecond: number, gain = 0.5): Float32Array => {
     const mic = new Float32Array(ref.length);
     for (let index = 0; index < mic.length; index += 1) {
       const position = index - (delayMs + (driftMsPerSecond * index) / ECHO_RATE) * (ECHO_RATE / 1000);
@@ -154,7 +181,7 @@ describe('echo canceller', () => {
         const sinc = Math.abs(u) < 1e-9 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u);
         sum += (ref[whole + tap] ?? 0) * sinc * (0.5 + 0.5 * Math.cos((Math.PI * u) / 8.5));
       }
-      mic[index] = 0.5 * sum;
+      mic[index] = gain * sum;
     }
     return mic;
   };
@@ -349,23 +376,42 @@ describe('echo canceller', () => {
         const mic = Float32Array.from(echo, (sample, index) => (index < at(switchAt) ? sample : 0));
         mic.set(person.subarray(0, Math.min(person.length, mic.length - onset)), onset);
         const { out } = run(mic, ref);
-        const end = Math.min(out.length, onset + person.length);
-        // The damage is measured from the person's first sample (what the canceller took out of the echo before it is no damage).
-        const heard = band(mic.subarray(onset, end));
-        const damage = band(
-          Float32Array.from(
-            { length: end - onset },
-            (_, index) => (out[onset + index] as number) - (mic[onset + index] as number),
-          ),
-        );
-        let worst = Number.POSITIVE_INFINITY;
-        for (let from = 0; from + 256 <= heard.length; from += 256) {
-          const changed = rms(damage, from, from + 256);
-          if (changed > 0) worst = Math.min(worst, db(rms(heard, from, from + 256) / changed));
-        }
-        expect({ switchAt, later, worst: Math.min(worst, 30) }).toEqual({ switchAt, later, worst: 30 });
-        if (rms(damage) > 0) expect(db(rms(heard) / rms(damage))).toBeGreaterThanOrEqual(30);
+        const { worst, whole } = speechDamage(mic, out, onset, person.length);
+        expect({ switchAt, later, worst, whole }).toEqual({ switchAt, later, worst: 30, whole: 30 });
       }
+    }
+  });
+
+  test('a DRIFTING path that vanishes mid-block as the person starts: their speech is not changed by more than -30 dB from its first sample', () => {
+    // A block whose first part still carries the echo is found as a whole; the part after the echo vanished must not get the
+    // filter's estimate subtracted from the person's voice. Two phases of the 683/682/683-sample callbacks (a 48 kHz capture).
+    const ref = speechLike(7, 11);
+    const echo = drifting(ref, 80, 0.5, 0.6);
+    // A word starts softly (here over 60 ms): the block that straddles the onset is still mostly echo, so it is found as a whole.
+    const person = speechLike(1, 0, 0.5, independent(83)).map(
+      (sample, index) => sample * Math.min(1, index / at(0.06)),
+    );
+    // 5.5 and 5.4833 s are the two onsets the review reproduced through the 48 kHz microphone with recorded speech (with this
+    // synthetic voice 5.5 and 5.471 s are the ones that took the estimate out of it: 1.9 and 14.1 dB in the first 16 ms; 5.471 s
+    // starts 16 samples before its block ends).
+    for (const switchAt of [5.5, 5.4833, 5.471]) {
+      const onset = at(switchAt);
+      const mic = Float32Array.from(echo, (sample, index) => (index < onset ? sample : 0));
+      mic.set(person.subarray(0, Math.min(person.length, mic.length - onset)), onset);
+      const out = new Float32Array(mic.length);
+      const canceller = createEchoCanceller();
+      let made = 0;
+      for (let from = 0, call = 0; from < mic.length; call += 1) {
+        const size = Math.min([683, 682, 683][call % 3] as number, mic.length - from);
+        const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size)).out;
+        out.set(result, made);
+        made += result.length;
+        from += size;
+        // It is cancelling the drifting echo when the person starts (so the block that straddles the onset is a found one).
+        if (from <= onset && onset - from < 683) expect(canceller.stats().warm).toBe(true);
+      }
+      const { worst, whole } = speechDamage(mic, out.subarray(0, made), onset, person.length);
+      expect({ switchAt, worst, whole }).toEqual({ switchAt, worst: 30, whole: 30 });
     }
   });
 
@@ -407,11 +453,40 @@ describe('echo canceller', () => {
       const { out } = canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
       expect(rms(out)).toBeLessThanOrEqual(rms(mic, from - (2048 - out.length), from + 2048) * 1.0001 + 1e-9);
       if (canceller.stats().warm) warmed = true;
-      // A delay running away at 10 ms a second is beyond what is followed: the estimate soon misses (nothing is filtered) and the filter is let go.
-      if (warmed && !canceller.stats().warm) searchedAfresh = true;
+      // A delay running away at 10 ms a second is beyond what is followed: the estimate soon misses (nothing is filtered), and the
+      // filter and its delay are forgotten (searched afresh), not merely untrusted.
+      if (warmed && canceller.stats().delayMs === 0) searchedAfresh = true;
     }
     expect(warmed).toBe(true);
     expect(searchedAfresh).toBe(true);
+  });
+
+  test('a drift it follows, then the path moves 220 ms (past the tracker and the filter tail): the filter is let go, the delay searched afresh and found again, never louder than the mic', () => {
+    const ref = speechLike(18, 131);
+    // 80 ms drifting +0.5 ms a second, then from 8 s the same drift 220 ms later (a device switch): beyond the 128 ms the filter
+    // reaches from where it reads, so it cannot re-learn it in place and must let it go (a move inside the tail is re-learned).
+    const near = drifting(ref, 80, 0.5, 0.6);
+    const far = drifting(ref, 300, 0.5, 0.6);
+    const mic = Float32Array.from(near, (sample, index) => (index < at(8) ? sample : (far[index] as number)));
+    const canceller = createEchoCanceller();
+    let followed = false;
+    let searchedAfresh = false;
+    let foundAgain = false;
+    for (let from = 0; from + 2048 <= mic.length; from += 2048) {
+      const { out } = canceller.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
+      expect(rms(out)).toBeLessThanOrEqual(rms(mic, from - (2048 - out.length), from + 2048) * 1.0001 + 1e-9);
+      const { warm, delayMs } = canceller.stats();
+      const seconds = (from + 2048) / ECHO_RATE;
+      // Trusted on the drifting path before the move, with the delay carried along by the drift (80 ms plus 0.5 ms a second).
+      if (seconds < 8 && warm && Math.abs(delayMs - (80 + 0.5 * seconds)) < 1) followed = true;
+      if (followed && seconds > 8 && delayMs === 0) searchedAfresh = true;
+      if (searchedAfresh && warm && Math.abs(delayMs - (300 + 0.5 * seconds)) < 16) foundAgain = true;
+    }
+    expect({ followed, searchedAfresh, foundAgain }).toEqual({
+      followed: true,
+      searchedAfresh: true,
+      foundAgain: true,
+    });
   });
 
   test('drop forgets what a call held: nothing heard before a mute or a reopen comes out after it', () => {

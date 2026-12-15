@@ -32,7 +32,8 @@
  * FOUND, IN THIS BLOCK, BEFORE ANYTHING IS TAKEN OUT ({@link FOUND_WHOLE}). The estimate the filter made before it learned from
  * the block must take 6 dB out of the whole block and 3 dB out of every band that carries a share of it. Real echo does that;
  * the person's voice matched by chance against a stale estimate (the path just vanished) almost never does in every band at once,
- * and while they talk over a real echo the block is theirs, not the echo's, so it is not judged found either. A block is filtered
+ * and while they talk over a real echo the block is theirs, not the echo's, so it is not judged found either. Nor is a block whose
+ * every millisecond the estimate does not take 3 dB out of (the path vanished inside it, {@link SLICE}). A block is filtered
  * only when it is found AND the filter is TRUSTED: {@link TRUST_EARN} found blocks in a row earned it and none has missed since
  * (one miss revokes it). Everything else is the microphone, subtraction and suppression both bypassed. A learned path that is no
  * longer in the microphone over a third of a second is thrown away and searched afresh. No block of `out` is ever louder than
@@ -155,6 +156,16 @@ const BAND_EDGES = [1, 4, 8, 13, 19, 26, 35, 48, 64, 90, 128, BINS];
  * {@link FOUND_BANDS} bands (a tone, a hum) is not judged: one band can match by chance.
  */
 const FOUND_BANDS = 3;
+/**
+ * And found in every {@link SLICE}-sample slice (1 ms) of the block: the estimate takes at least 3 dB out of each. A path that
+ * vanishes in the middle of a block (the person starts as the echo stops) leaves a block whose first part is echo enough for the
+ * whole to be found, and its last part the person's voice, which the estimate must not be subtracted from: such a block is not
+ * judged ('none'), so it goes out as the microphone, and the next one, all theirs, is the miss that revokes trust. A 1 ms slice
+ * still catches a voice that starts 16 samples before the block ends; it costs a drifting path under 1 dB of ERLE while it is
+ * still learning, and nothing once it has.
+ */
+const SLICE = 16;
+const FOUND_SLICE = 0.5;
 const TRUST_EARN = 4;
 /** About a third of a second of evidence (`<mic, y>` against `<y, y>`) that throws a learned filter away when its path is gone. */
 const TRUST_SLOW = 0.05;
@@ -631,7 +642,17 @@ export function createEchoCanceller(): EchoCanceller {
       if (left > FOUND_BAND * heard) return 'missing';
       bands += 1;
     }
-    return bands >= FOUND_BANDS ? 'found' : 'none';
+    if (bands < FOUND_BANDS) return 'none';
+    for (let start = 0; start < BLOCK; start += SLICE) {
+      let heard = 0;
+      let left = 0;
+      for (let index = start; index < start + SLICE; index += 1) {
+        heard += (mic[index] as number) ** 2;
+        left += (eBlock[index] as number) ** 2;
+      }
+      if (left > FOUND_SLICE * heard + SLICE * SILENT_POWER) return 'none';
+    }
+    return 'found';
   };
 
   /** One block into `outBlock`. Returns the expected echo RMS left in it. */
