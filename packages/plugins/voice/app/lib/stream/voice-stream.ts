@@ -160,19 +160,11 @@ export interface VoiceStreamOptions {
   /** Milliseconds, monotonic. A suite supplies its own. */
   readonly now?: () => number;
   /**
-   * Told every unit of the microphone as it is SENT (silence while muted), so barge-in hears exactly what the machine hears
-   * and nothing a muted person said. `local` is the real sound under the phone's own voice, where `samples` is silence (it is
-   * never sent). It must not keep either: they are the same buffer the microphone made. `heard`: the unit's CAPTURE mark,
-   * as sent upstream (the player now, after the encode, says nothing of it); `undefined` from a mic that cannot stamp. `echo`: {@link MicUnit.echo}.
-   * `raw`: {@link MicUnit.raw}.
+   * Told every unit as it is SENT (silence while muted): barge-in hears what the machine hears, never a muted person. `local`:
+   * the real sound under the phone's own voice, where `pcm` is silence (never sent). Keep neither (the microphone's buffers).
+   * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`: {@link MicUnit}.
    */
-  readonly onMicUnit?: (
-    samples: Int16Array,
-    local?: Int16Array,
-    heard?: boolean,
-    echo?: number,
-    raw?: Int16Array,
-  ) => void;
+  readonly onMicUnit?: (pcm: Int16Array, local?: Int16Array, heard?: boolean, echo?: number, raw?: Int16Array) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
