@@ -46,6 +46,8 @@ export interface MicUnit {
   readonly heard?: boolean;
   /** Echo RMS expected left in `samples` (voice mode's canceller, never `Infinity`); 0 with no reply playing or no canceller. */
   readonly echo?: number;
+  /** The same unit BEFORE the canceller, only where the canceller changed it (never sent): barge-in's no-canceller baseline. */
+  readonly raw?: Int16Array;
 }
 
 /**
@@ -162,8 +164,15 @@ export interface VoiceStreamOptions {
    * and nothing a muted person said. `local` is the real sound under the phone's own voice, where `samples` is silence (it is
    * never sent). It must not keep either: they are the same buffer the microphone made. `heard`: the unit's CAPTURE mark,
    * as sent upstream (the player now, after the encode, says nothing of it); `undefined` from a mic that cannot stamp. `echo`: {@link MicUnit.echo}.
+   * `raw`: {@link MicUnit.raw}.
    */
-  readonly onMicUnit?: (samples: Int16Array, local?: Int16Array, heard?: boolean, echo?: number) => void;
+  readonly onMicUnit?: (
+    samples: Int16Array,
+    local?: Int16Array,
+    heard?: boolean,
+    echo?: number,
+    raw?: Int16Array,
+  ) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -371,7 +380,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo);
+              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },

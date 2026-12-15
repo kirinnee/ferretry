@@ -406,3 +406,97 @@ describe('whose words count is decided on the audio timeline (review 3358 fix2, 
     expect(r.effects).toEqual(['stop']);
   });
 });
+
+/**
+ * NEVER WORSE THAN NO CANCELLER (review 3398 r3). Units as the page's canceller hands them over: `samples` cleaned, `raw` (only where
+ * it changed them) the microphone before it, `echo` what it expects left. Each scene also goes, raw and with no echo claimed, through
+ * a wiring with no canceller: the reply may pause only where that one does, and never later for a person.
+ */
+describe('barge-in with the canceller: never a pause the plain microphone would not make, never later', () => {
+  interface CancelledUnit {
+    readonly samples: Int16Array;
+    readonly raw?: Int16Array;
+    readonly echo: number;
+  }
+  /** Filtered: the canceller took `raw` down to `cleaned`. */
+  const filtered = (cleaned: number, raw: number, echo: number): CancelledUnit => ({
+    samples: level(cleaned),
+    raw: level(raw),
+    echo,
+  });
+  /** Passed through: the canceller left the unit as the microphone heard it. */
+  const passed = (rms: number): CancelledUnit => ({ samples: level(rms), echo: 0 });
+  const pausesOf = (units: readonly CancelledUnit[], cancel: boolean): number[] => {
+    const pauses: number[] = [];
+    let index = 0;
+    const wiring = createBargeWiring({
+      pause: () => void pauses.push(index),
+      resume: () => undefined,
+      stop: () => undefined,
+      interruptWork: () => undefined,
+    });
+    for (; index < units.length; index += 1) {
+      const { samples, raw, echo } = units[index] as CancelledUnit;
+      if (cancel) wiring.unit(samples, true, false, true, echo, raw);
+      else wiring.unit(raw ?? samples, true, false, true);
+    }
+    return pauses;
+  };
+
+  test('the path moves and the canceller stands aside: the echo it no longer takes out does not pause the reply', () => {
+    // Three seconds the canceller took the echo (0.03) down to almost nothing; then the path moves and it passes the echo through.
+    const units = [
+      ...Array.from({ length: 75 }, () => filtered(0.001, 0.03, 0.001)),
+      ...Array.from({ length: 50 }, () => passed(0.03)),
+    ];
+    expect(pausesOf(units, false)).toEqual([]);
+    expect(pausesOf(units, true)).toEqual([]);
+  });
+
+  const history = Array.from({ length: 75 }, () => filtered(0.001, 0.01, 0.0005));
+  test('a person talking over a faded reply: paused on the same unit as with no canceller, though it cleaned their first units', () => {
+    // Their first 120 ms is cleaned below the bar (with the echo under it); their voice then sends the canceller out of the way.
+    const onset = history.length;
+    const units = [
+      ...history,
+      ...Array.from({ length: 3 }, () => filtered(0.005, 0.05, 0.001)),
+      ...Array.from({ length: 20 }, () => passed(0.05)),
+    ];
+    const plain = pausesOf(units, false);
+    expect(plain[0]).toBe(onset + 7);
+    expect(pausesOf(units, true)[0]).toBe(plain[0] as number);
+  });
+
+  test('the same reply with the echo alone, the canceller taking it out: no pause, where the plain microphone pauses', () => {
+    const units = [...history, ...Array.from({ length: 50 }, () => filtered(0.002, 0.05, 0.002))];
+    expect(pausesOf(units, false).length).toBeGreaterThan(0);
+    expect(pausesOf(units, true)).toEqual([]);
+  });
+
+  test('a unit or two where the canceller loses its footing mid-echo does not hand the plain microphone its pause', () => {
+    // Echo the canceller mostly takes out, with a passed-through unit every fourth: the plain microphone hears it all as sound.
+    const units = [
+      ...history,
+      ...Array.from({ length: 60 }, (_, index) => (index % 4 === 3 ? passed(0.05) : filtered(0.002, 0.05, 0.002))),
+    ];
+    expect(pausesOf(units, false).length).toBeGreaterThan(0);
+    expect(pausesOf(units, true)).toEqual([]);
+  });
+
+  test('every pause with the canceller is on a unit the plain microphone pauses on, in each of these scenes', () => {
+    const scenes = [
+      [
+        ...history,
+        ...Array.from({ length: 40 }, (_, index) => (index < 10 ? filtered(0.04, 0.06, 0.002) : passed(0.06))),
+      ],
+      [
+        ...history,
+        ...Array.from({ length: 40 }, (_, index) => (index % 2 === 0 ? filtered(0.04, 0.05, 0.002) : passed(0.05))),
+      ],
+    ];
+    for (const units of scenes) {
+      const plain = pausesOf(units, false);
+      for (const pause of pausesOf(units, true)) expect(plain).toContain(pause);
+    }
+  });
+});

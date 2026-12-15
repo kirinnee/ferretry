@@ -57,24 +57,19 @@ const levelOf = (samples: Int16Array): number => {
   return Number.isFinite(level) ? level : 0;
 };
 
-export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeInDetector {
-  const history: number[] = [];
-  let lastLoud = false;
+/** The speech heard so far, once each unit is judged loud or not: what makes barge-in fire. */
+export interface SpeechCount {
+  /** One unit, judged. True at the unit that completes the speech; then it starts over. An unarmed unit forgets the count. */
+  push(loud: boolean, armed: boolean): boolean;
+  reset(): void;
+}
+
+/** Counts loud units toward `fireAfterMs`, allowing quiet gaps shorter than {@link GAP_MS}. */
+export function createSpeechCount(fireAfterMs: number = BARGE_IN_MS): SpeechCount {
   let speechMs = 0;
   let quietMs = 0;
-  const floor = (): number => {
-    if (history.length === 0) return 0;
-    const sorted = [...history].sort((a, b) => a - b);
-    return sorted[Math.floor(sorted.length * 0.1)] ?? 0;
-  };
   return {
-    push(samples, armed, echo = 0) {
-      const level = levelOf(samples);
-      const expected = armed && !(echo <= 0) ? ECHO_MULTIPLIER * echo : 0;
-      const loud = level >= Math.max(MIN_SPEECH_RMS, floor() * FLOOR_MULTIPLIER, expected);
-      lastLoud = loud;
-      history.push(level);
-      if (history.length > HISTORY_UNITS) history.shift();
+    push(loud, armed) {
       if (!armed) {
         speechMs = 0;
         quietMs = 0;
@@ -92,11 +87,34 @@ export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeI
       quietMs = 0;
       return true;
     },
-    loud: () => lastLoud,
     reset() {
       speechMs = 0;
       quietMs = 0;
     },
+  };
+}
+
+export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeInDetector {
+  const history: number[] = [];
+  let lastLoud = false;
+  const count = createSpeechCount(fireAfterMs);
+  const floor = (): number => {
+    if (history.length === 0) return 0;
+    const sorted = [...history].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length * 0.1)] ?? 0;
+  };
+  return {
+    push(samples, armed, echo = 0) {
+      const level = levelOf(samples);
+      const expected = armed && !(echo <= 0) ? ECHO_MULTIPLIER * echo : 0;
+      const loud = level >= Math.max(MIN_SPEECH_RMS, floor() * FLOOR_MULTIPLIER, expected);
+      lastLoud = loud;
+      history.push(level);
+      if (history.length > HISTORY_UNITS) history.shift();
+      return count.push(loud, armed);
+    },
+    loud: () => lastLoud,
+    reset: () => count.reset(),
   };
 }
 

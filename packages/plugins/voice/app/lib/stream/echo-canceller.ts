@@ -34,7 +34,8 @@
  * has shown it takes out; on every other block 0 (no claim, the bar with no canceller), so a person's own voice never raises it.
  *
  * NOTHING CROSSES A GAP. `out` holds only whole processed blocks (a call that is not a whole number of blocks hands the rest out with
- * the next one, never zeros in their place), and once nothing has played for the tail the held samples go out at once and the
+ * the next one, never zeros in their place) — except a block that cannot be filtered (untrusted and not about to earn trust): its
+ * samples are the microphone's and go out as they arrive, so a clean microphone reaches barge-in when it would with no canceller — and once nothing has played for the tail the held samples go out at once and the
  * microphone passes straight through again. {@link EchoCanceller.drop} forgets the held samples and every overlap (a mute, a
  * reopen, a new stream); {@link EchoCanceller.reset} forgets everything (the voice-mode session ended).
  *
@@ -175,7 +176,8 @@ export interface EchoCanceller {
   /**
    * `mic` and `ref` are the same length: what the microphone heard and what was played, on the microphone's clock. `out` holds
    * whole processed blocks of {@link BLOCK} samples, so it may be up to a block shorter or longer than `mic` (what is held goes out
-   * with a later call, and all of it the moment the microphone passes straight through again); with nothing played it is `mic`.
+   * with a later call, and all of it the moment the microphone passes straight through again), except that samples of a block known
+   * to pass through go out at once; with nothing played it is `mic`.
    * `echo` is the expected RMS of the echo left in it (the largest over the blocks of the call), `0` when nothing was played.
    */
   process(mic: Float32Array, ref: Float32Array): { readonly out: Float32Array; readonly echo: number };
@@ -244,6 +246,8 @@ export function createEchoCanceller(): EchoCanceller {
   const pendingMic = new Float32Array(BLOCK);
   const pendingRef = new Float32Array(BLOCK);
   let pending = 0;
+  /** How many of the held samples already went out: they were known to pass through (see `process`), so they never go out twice. */
+  let ahead = 0;
 
   let shift = 0;
   let lag = 0;
@@ -293,6 +297,7 @@ export function createEchoCanceller(): EchoCanceller {
   };
   const drop = (): void => {
     pending = 0;
+    ahead = 0;
     previousE.fill(0);
     previousY.fill(0);
   };
@@ -753,12 +758,13 @@ export function createEchoCanceller(): EchoCanceller {
         (pending === 0 || power(pendingRef, pending) < SILENT_POWER);
       if (idle) {
         // Nothing is playing and nothing can still be echoing: what was held goes out first, then the microphone, untouched.
-        const out = new Float32Array(pending + length);
-        out.set(pendingMic.subarray(0, pending), 0);
-        out.set(mic.subarray(0, length), pending);
+        const out = new Float32Array(pending - ahead + length);
+        out.set(pendingMic.subarray(ahead, pending), 0);
+        out.set(mic.subarray(0, length), pending - ahead);
         for (let index = 0; index < pending + length; index += 1) ring[(written + index) & (RING - 1)] = 0;
         written += pending + length;
         pending = 0;
+        ahead = 0;
         decimated = 0;
         searchFrom = 0;
         searching = false;
@@ -767,8 +773,10 @@ export function createEchoCanceller(): EchoCanceller {
         lastEcho = 0;
         return { out, echo: 0 };
       }
-      const out = new Float32Array(Math.floor((pending + length) / BLOCK) * BLOCK);
+      // At most everything not yet out: the held samples that have not gone ahead, and the call's own.
+      const out = new Float32Array(pending - ahead + length);
       let made = 0;
+      let blocks = 0;
       let echo = 0;
       for (let index = 0; index < length; index += 1) {
         const m = mic[index] as number;
@@ -779,11 +787,23 @@ export function createEchoCanceller(): EchoCanceller {
         if (pending < BLOCK) continue;
         pending = 0;
         echo = Math.max(echo, block(pendingMic, pendingRef));
-        out.set(outBlock, made);
-        made += BLOCK;
+        blocks += 1;
+        // What went ahead was this same microphone (the block was known to pass through), so only the rest goes out now.
+        out.set(outBlock.subarray(ahead), made);
+        made += BLOCK - ahead;
+        ahead = 0;
       }
-      if (made > 0) lastEcho = echo;
-      return { out, echo: lastEcho };
+      // PASSED THROUGH AT ONCE. The next block can be filtered only if the filter is trusted, or earns it in that very block (from
+      // one found block short of it). Otherwise that block is the microphone bit for bit, so its samples held so far go out now,
+      // not a block later: the encoder and barge-in get them in the same callback they would with no canceller. They stay held
+      // for the filter to learn from, and are never sent twice.
+      if (!trusted && foundRun < TRUST_EARN - 1 && pending > ahead) {
+        out.set(pendingMic.subarray(ahead, pending), made);
+        made += pending - ahead;
+        ahead = pending;
+      }
+      if (blocks > 0) lastEcho = echo;
+      return { out: made === out.length ? out : out.slice(0, made), echo: lastEcho };
     },
     stats: () => ({
       erleDb: 10 * Math.log10(erle),

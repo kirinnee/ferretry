@@ -17,7 +17,7 @@
  */
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, isEchoOf, wordsOf } from '../../../contract/index.ts';
-import { createBargeInDetector } from './barge-in.ts';
+import { createBargeInDetector, createSpeechCount } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
 
@@ -34,8 +34,24 @@ export interface BargeWiring {
    * the machine's (a snapshot's `began` is a unit number on it). `armed`: the machine's voice is reading (from before its first sound).
    * `working`: the ferret is. `sounding`: the reply's sound is actually in the player (left out, the same as `armed`).
    * `echo`: the echo the page's canceller expects is left in this unit (`MicUnit.echo`): while armed, sound under twice it never counts.
+   * `raw`: the unit before the canceller, given only where the canceller changed it (`MicUnit.raw`).
+   *
+   * NEVER WORSE THAN NO CANCELLER. A baseline detector hears every unit exactly as it would with no canceller (`raw`, or the unit
+   * itself; no echo claimed) and is never reset from outside. Barge-in fires only on a unit where it fires, so a path that makes no
+   * pause without the canceller (a lost or changed path included) makes none with it. The canceller can only take a pause AWAY: a
+   * unit counts toward it only when the baseline finds it loud AND, where the canceller changed it, the cleaned sound is loud too
+   * (against its room and twice the echo expected), so that count never runs ahead of the baseline's. Where the canceller has
+   * stood aside for {@link STOOD_ASIDE_UNITS} units in a row (a person talking over the reply sends it out of the way), the
+   * baseline's own fire stands, so the person is heard on the same unit as with no canceller.
    */
-  unit(samples: Int16Array, armed: boolean, working: boolean, sounding?: boolean, echo?: number): void;
+  unit(
+    samples: Int16Array,
+    armed: boolean,
+    working: boolean,
+    sounding?: boolean,
+    echo?: number,
+    raw?: Int16Array,
+  ): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
    * words count as talking over the reply, `barge-confirm.ts`).
@@ -54,8 +70,18 @@ export interface BargeWiring {
   release(): void;
 }
 
+/** Units in a row the canceller passed through before the baseline's fire stands by itself (120 ms; one lost block is ~2). */
+const STOOD_ASIDE_UNITS = 3;
+
 export function createBargeWiring(effects: BargeEffects): BargeWiring {
+  /** The cleaned sound: only its judgement of each unit (loud or not) is used. */
   const detector = createBargeInDetector();
+  /** The detector with no canceller: the raw microphone, no echo claimed, never reset from outside. */
+  const baseline = createBargeInDetector();
+  /** Speech counted on units both judge loud; reset whenever the baseline fires, so it never runs ahead of it. */
+  const count = createSpeechCount();
+  /** Units in a row the canceller passed through. */
+  let stoodAside = 0;
   const confirm = createBargeConfirm();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
   const replies = createHeardReplies();
@@ -74,15 +100,22 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking, sounding = armed, echo = 0) {
+    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw) {
       const unit = units;
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
       replies.unit(armed);
       wins.observe({ working, openTurn });
-      const fired = detector.push(samples, armed, echo);
-      act(confirm.unit({ now, unit, armed, sounding, fired, loud: detector.loud() }));
+      const baseFired = baseline.push(raw ?? samples, armed);
+      detector.push(samples, armed, echo);
+      const passed = raw === undefined;
+      stoodAside = passed ? stoodAside + 1 : 0;
+      const loud = baseline.loud() && (passed || detector.loud());
+      const counted = count.push(loud, armed);
+      if (baseFired) count.reset();
+      const fired = baseFired && (counted || stoodAside >= STOOD_ASIDE_UNITS);
+      act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
     snapshot({ state, turn, began }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
