@@ -10,6 +10,7 @@ export * from './gh.ts';
 export * from './known-hosts.ts';
 export * from './owner-map.ts';
 export * from './policy.ts';
+export * from './project-keys.ts';
 export * from './port.ts';
 export * from './wire.ts';
 

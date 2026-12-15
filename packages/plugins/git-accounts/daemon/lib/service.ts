@@ -18,7 +18,6 @@ import {
   type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
-  isGpgKey,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
@@ -45,8 +44,11 @@ export class GitAccountsService {
     private readonly scratch: ScratchPort,
     /** Tells the rest of the daemon an account is gone, once its token and record are. */
     private readonly removed: (id: GitAccountId) => unknown,
-    /** Runs once an account is on its way out, after its keys are off GitHub and before its token goes (B3: stops its agent, drops its private key). */
-    private readonly beforeForget: (id: GitAccountId) => Promise<void>,
+    /**
+     * Runs once an account is on its way out, before its token goes: stops its agents and signers, drops every private key, and
+     * deletes project registrations with the token, and answers titles still waiting for deletion in their durable records.
+     */
+    private readonly beforeForget: (id: GitAccountId) => Promise<readonly string[]>,
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
@@ -286,7 +288,7 @@ export class GitAccountsService {
 
   async #removeLocked(id: GitAccountId): Promise<GitAccountRemoved> {
     // Storage reads can fail too: first close every local capability, independently of metadata/token availability.
-    await this.beforeForget(id);
+    const projectKeys = await this.beforeForget(id);
     const account = await this.book.find(id);
     if (account === undefined) {
       // A token with no record (a connect whose record never landed) must still be removable, or it is stranded.
@@ -297,23 +299,19 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [],
+        keysLeftOnProvider: [...projectKeys],
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
     }
-    const left: string[] = [];
+    const left: string[] = [...projectKeys];
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
-    const registered = [
-      { key: account.keys.ssh, base: forge.keyPaths.auth },
-      { key: account.keys.signing, base: isGpgKey(account.keys.signing) ? forge.keyPaths.gpg : forge.keyPaths.signing },
-    ];
+    const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
     // Stop local signing before remote I/O. The lock keeps the snapshot and the capability consistent with creates.
     const token = await this.book.token(id);
     for (const { key, base } of registered) {
-      // A key the person already had (`source: own`) was never ours to delete.
-      if (key === undefined || key.source === 'own') continue;
+      if (key === undefined) continue;
       if (key.hostKeyId === undefined) {
         if (key.registrationPending === true && key.openpgpFingerprint !== undefined)
           gpgUploadsToCheck.push(key.openpgpFingerprint);

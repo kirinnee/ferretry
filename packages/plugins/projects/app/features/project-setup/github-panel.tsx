@@ -27,6 +27,7 @@ export function GithubPanel({ client, project, connectAccount, onLinked }: Githu
   const repoKey = JSON.stringify(project.repos ?? []);
   const repos = useMemo<readonly ProjectRepo[]>(() => JSON.parse(repoKey) as ProjectRepo[], [repoKey]);
   const setup = useGithubSetup({
+    keyStatus: connectAccount?.projectKeyStatus,
     client,
     project,
     repos,
