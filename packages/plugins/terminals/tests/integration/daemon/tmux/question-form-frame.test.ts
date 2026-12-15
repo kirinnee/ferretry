@@ -49,6 +49,46 @@ function footerDrawnAs(shown: Shown, ...rows: string[]): Shown {
   return { visible: [...lines.slice(0, footer), ...rows, ...lines.slice(footer + 1)].join('\n'), cursor: shown.cursor };
 }
 
+/** The recorded 2.1.327 footer row, as Claude drew it at 120 columns. */
+const FOOTER = 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel';
+
+/** A row wrapped at `width` columns: `words` breaks between words (as Claude lays out), `hard` mid-word (as a terminal does). */
+function wrapped(row: string, width: number, mode: 'words' | 'hard'): string[] {
+  if (mode === 'hard')
+    return Array.from({ length: Math.ceil(row.length / width) }, (_, at) => row.slice(at * width, (at + 1) * width));
+  const rows: string[] = [];
+  for (const word of row.split(' ')) {
+    const last = rows.at(-1);
+    if (last !== undefined && last.length + 1 + word.length <= width) rows[rows.length - 1] = `${last} ${word}`;
+    else rows.push(word);
+  }
+  return rows;
+}
+
+/**
+ * An idle Claude composer (nothing typed) under a transcript that quotes the theme picker's heading, as a row of its own
+ * and followed by an earlier message of the person's that starts with a numbered item (drawn `❯ 1. …` in the transcript).
+ */
+function idleUnderQuotedThemeHeading(): Shown {
+  const rule = '─'.repeat(120);
+  const visible = [
+    '● The first-run screen said:',
+    '',
+    '  Choose the text style that looks best with your terminal',
+    '',
+    '❯ 1. pick dark mode for me',
+    '',
+    '● Done.',
+    '',
+    rule,
+    '❯ ',
+    rule,
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    '',
+  ].join('\n');
+  return { visible, cursor: '2|9' };
+}
+
 /** The recorded form asking a question whose words are a startup dialog's. */
 function askingInStartupWords(shown: Shown): Shown {
   return { ...shown, visible: shown.visible.replace('Which colour?', 'Choose the text style for the banner?') };
@@ -196,6 +236,51 @@ describe('an open structured-question form holding a queued message', () => {
       should(cleared).equal('stuck');
       should(pane.writes()).be.empty();
     }
+  });
+
+  it('3449 r2: should read the form, and press nothing, with its footer wrapped anywhere by a pane 30 to 60 columns wide', async () => {
+    for (const width of [30, 40, 50, 60]) {
+      for (const mode of ['words', 'hard'] as const) {
+        // Arrange — at 40 columns the navigation hint itself spans two rows; the 60-column footer fits on one.
+        const rows = wrapped(FOOTER, width, mode);
+        should(rows.length > 1).equal(width < FOOTER.length);
+        const pane = new FramePane(footerDrawnAs(recorded(FORM), ...rows));
+        const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+        const delivery = new TmuxPaneDelivery(new TmuxController(pane), sleeper(pane), { readinessAttempts: 3 });
+
+        // Act
+        const seen = await acts.observe();
+        const held = await acts.heldAt(QUEUED);
+        const submitted = await acts.submitComposer(QUEUED);
+        const cleared = await acts.clearComposer(QUEUED);
+        const sent = await delivery.deliver(SESSION, 'a fresh message').then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+        // Assert
+        const label = `${width} columns, ${mode}: ${rows.join(' / ')}`;
+        should(seen.blockingPrompt).equal(QUESTION_FORM_SAYS, label);
+        should(held).equal('queue', label);
+        should(submitted).equal('absent', label);
+        should(cleared).equal('stuck', label);
+        should(sent).be.instanceOf(PaneNotReadyError);
+        should(pane.writes()).be.empty();
+      }
+    }
+  });
+
+  it('3449 r2: should read an idle composer under a quoted theme heading as ready, with no dialog to wait on', async () => {
+    // Arrange
+    const pane = new FramePane(idleUnderQuotedThemeHeading());
+    const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+
+    // Act
+    const seen = await acts.observe();
+
+    // Assert — nothing holds the send: Mailbox would otherwise wait on a "dialog" for as long as the quote stays in view.
+    should(seen.promptReady).be.true();
+    should(seen.blockingPrompt).be.undefined();
   });
 
   it('3449 r1: should answer no startup dialog read off a question: no startup key at an open form', async () => {

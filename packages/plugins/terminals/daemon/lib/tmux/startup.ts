@@ -233,15 +233,24 @@ function dialogKind(lower: string): StartupDialogAction['kind'] | undefined {
 /** The theme picker's heading, as a row of its own: `Choose the text style that looks best…` or `Select theme`. */
 const THEME_HEADING = /^\s*[│|]?\s*(?:choose the text style\b|select theme\b)/iu;
 
+/** Claude's composer drawn below a heading: a flush rule with its flush `❯` / `>` prompt row directly under it. */
+const COMPOSER_RULE = /^[─━]{3,}/u;
+const COMPOSER_PROMPT = /^[❯>](?:\s.*)?$/u;
+
 /**
- * Whether the frame is the first-run theme picker: its heading starts a row, and a numbered row the cursor sits on is
- * drawn below it. The words alone are not enough: a transcript line or a question that quotes them is not the picker,
- * and an Enter there would submit or answer something else.
+ * Whether the frame is the first-run theme picker: its heading starts a row, a numbered row the cursor sits on is drawn
+ * below it, and no composer is drawn below it (the picker replaces the composer). The words alone are not enough: a
+ * transcript line or a question that quotes them is not the picker, and an Enter there would submit or answer something
+ * else. The ONE reading of the picker: the startup action presses Enter on it and the blocking-prompt reader
+ * (`paneBlockingPrompt`) names it, so a quote above an idle prompt is neither answered nor waited on.
  */
-function themePickerShown(pane: string): boolean {
-  const rows = pane.split('\n');
-  const heading = rows.findIndex(row => THEME_HEADING.test(row));
-  return heading >= 0 && menuOptions(rows.slice(heading + 1).join('\n')).some(option => option.selected);
+export function themePickerShown(pane: string): boolean {
+  const rows = pane.replaceAll('\r\n', '\n').split('\n');
+  const heading = rows.findLastIndex(row => THEME_HEADING.test(row));
+  if (heading < 0) return false;
+  const below = rows.slice(heading + 1);
+  if (below.some((row, at) => COMPOSER_RULE.test(row) && COMPOSER_PROMPT.test(below[at + 1] ?? ''))) return false;
+  return menuOptions(below.join('\n')).some(option => option.selected);
 }
 
 /** `❯ No, exit` / `  Yes, I trust this folder` — a yes/no row drawn with no number, the cursor mark optional. */

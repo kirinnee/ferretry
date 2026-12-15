@@ -199,7 +199,7 @@ describe('paneBlockingPrompt', () => {
       'Do you trust the contents of this directory?\n› 1. Yes, continue',
       'Trust this folder? Codex can read, edit, and run files here\n› 1. Trust and continue',
       'Opening will not change saved trust.\n› 1. Open restricted',
-      'Choose the text style that looks best with your terminal',
+      'Choose the text style that looks best with your terminal\n\n ❯ 1. Dark mode ✔\n   2. Light mode',
       'Detected a custom API key\nDo you want to use this API key?',
       '❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is',
     ].map(paneBlockingPrompt);
@@ -216,6 +216,33 @@ describe('paneBlockingPrompt', () => {
       'Use the custom API key it detected?',
       'Resume from a summary, or the full session?',
     ]);
+  });
+
+  it('3449 r2: should name the theme picker by its structure, never its heading quoted above an idle composer', () => {
+    const rule = '─'.repeat(40);
+    const quoted = [
+      '  Choose the text style that looks best with your terminal',
+      '',
+      '❯ 1. pick dark mode for me',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    ].join('\n');
+    const picker = [
+      " Let's get started.",
+      '',
+      ' Choose the text style that looks best with your terminal',
+      ' To change this later, run /theme',
+      '',
+      ' ❯ 1. Dark mode ✔',
+      '   2. Light mode',
+    ].join('\n');
+
+    should(paneBlockingPrompt(quoted)).be.undefined();
+    should(paneBlockingPrompt('Choose the text style that looks best')).be.undefined();
+    should(paneBlockingPrompt(picker)).equal('Choose a text style (first-run setup)');
   });
 
   it('should name nothing for an idle prompt, a working turn or a permission prompt', () => {
@@ -719,6 +746,31 @@ describe('an open structured-question form', () => {
     for (const footer of shapes) should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer[0]);
     should(
       paneShowsQuestionForm(rows('The footer says Enter to select · Tab/Arrow keys to navigate here')),
+    ).be.undefined();
+  });
+
+  it('3449 r2: should be read on the footer wrapped early, the navigation hint split across rows as at 40 columns', () => {
+    const rows = (...footer: string[]) => ['❯ 1. Red', '  3. Type something.', '', ...footer].join('\n');
+    const shapes = [
+      ['Enter to select · Tab/Arrow keys to', 'navigate · Esc to cancel'],
+      ['Enter to select · Tab/Arrow keys to navi', 'gate · Esc to cancel'],
+      ['Enter to select · Tab/Arrow', 'keys to navigate · Esc to', 'cancel'],
+      ['Enter to select ·', 'Tab/Arrow keys to navigate ·', 'Esc to cancel'],
+      ['-- INSERT -- Enter to select · ↑/↓ to', 'navigate · ctrl+g to edit in Vim'],
+    ];
+
+    for (const footer of shapes)
+      should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer.join(' / '));
+    // Rows a blank row sets apart are not one footer, and the composer's rule below a wrapped footer still rules it out.
+    should(
+      paneShowsQuestionForm(rows('Enter to select · Tab/Arrow keys to', '', 'navigate · Esc to cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(
+        ['● Done.', '────────', '❯ Enter to select · Tab/Arrow keys to', '  navigate · Esc to cancel', '────────'].join(
+          '\n',
+        ),
+      ),
     ).be.undefined();
   });
 

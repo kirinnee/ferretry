@@ -284,6 +284,22 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     expect(keys(world)).toEqual([]);
   });
 
+  it('3449 r2: no stop presses Escape at the REAL form whose footer a 40-column pane wrapped mid-hint', async () => {
+    // Claude 2.1.327 at 40 columns: the navigation hint spans two rows, so no single row is a whole footer.
+    const world = subject();
+    world.server.modal = fixtureText('composer', 'claude-2.1.327-question-form-queued').replace(
+      'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+      'Enter to select · Tab/Arrow keys to\nnavigate · Esc to cancel',
+    );
+    expect(world.server.modal).toContain('keys to\nnavigate');
+    world.server.modalReplacesComposer = true;
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    expect(keys(world)).toEqual([]);
+  });
+
   it('a hold refuses the stop and presses nothing', async () => {
     const world = subject();
     world.server.working = true;

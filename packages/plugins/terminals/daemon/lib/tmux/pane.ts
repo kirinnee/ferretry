@@ -2,6 +2,7 @@ import { COMPACTING_LINE } from '@ferretry/std/compaction-line';
 import type { PaneActivity, PaneMetadata, PaneState } from './contracts.ts';
 import { parseHarnessDialog } from './harness-dialog.ts';
 import { parsePermissionPrompt } from './permission-prompt.ts';
+import { themePickerShown } from './startup.ts';
 
 /**
  * Screens a harness shows BEFORE it will accept any input.
@@ -54,7 +55,6 @@ const BLOCKING_PROMPTS: readonly { readonly marker: string; readonly says: strin
   { marker: 'do you trust the contents of this directory', says: 'Do you trust this folder?' },
   { marker: 'trust this folder? codex can', says: 'Do you trust this folder?' },
   { marker: 'opening will not change saved trust', says: 'Open this untrusted folder restricted?' },
-  { marker: 'choose the text style', says: 'Choose a text style (first-run setup)' },
   { marker: 'do you want to use this api key', says: 'Use the custom API key it detected?' },
   { marker: 'resume full session as-is', says: 'Resume from a summary, or the full session?' },
 ];
@@ -287,6 +287,9 @@ export function paneShowsPermissionPrompt(pane: string): boolean {
   return PERMISSION_QUESTIONS.some(question => lower.includes(question));
 }
 
+/** What a person is shown for the first-run theme picker. */
+const THEME_PICKER_SAYS = 'Choose a text style (first-run setup)';
+
 /**
  * The harness dialog the VISIBLE pane is parked on, as the words a person is shown for it, or
  * `undefined` when it shows none this module knows.
@@ -295,26 +298,39 @@ export function paneShowsPermissionPrompt(pane: string): boolean {
  * scrolled up was answered.
  */
 export function paneBlockingPrompt(pane: string): string | undefined {
-  const lower = pane
-    .replaceAll('\r\n', '\n')
-    .trimEnd()
-    .split('\n')
-    .slice(-PERMISSION_WINDOW_LINES)
-    .join('\n')
-    .toLowerCase();
-  return BLOCKING_PROMPTS.find(({ marker }) => lower.includes(marker))?.says;
+  const bottom = pane.replaceAll('\r\n', '\n').trimEnd().split('\n').slice(-PERMISSION_WINDOW_LINES).join('\n');
+  const lower = bottom.toLowerCase();
+  const marked = BLOCKING_PROMPTS.find(({ marker }) => lower.includes(marker))?.says;
+  // The theme picker by its structure, the same reading the startup action presses Enter on: its heading quoted in the
+  // transcript above an idle composer is not a dialog to wait on.
+  return marked ?? (themePickerShown(bottom) ? THEME_PICKER_SAYS : undefined);
 }
 
 /**
  * Claude's question page footer (`Enter to select · Tab/Arrow keys to navigate · Esc to cancel`), and the other ways
- * Claude 2.1.327 draws it (4.x PR 3446): wrapped by a narrow pane (its first row keeps the opening words), led by
- * vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>` with no `Esc to cancel` left. Each matches a
- * WHOLE row from its start, so prose quoting one mid-sentence never does.
+ * Claude 2.1.327 draws it (4.x PR 3446): led by vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>`
+ * with no `Esc to cancel` left. Matched with every space taken out, against the footer READ ACROSS ITS PHYSICAL ROWS
+ * ({@link claudeFooterFrom}), so a narrow pane that wraps it anywhere — between words, or mid-word as a terminal does —
+ * still reads as one footer. Each must start a row, so prose quoting one mid-sentence never does.
  */
 const CLAUDE_FORM_FOOTERS = [
-  /^enter to select\s+·\s+.+\s+·\s+esc to cancel$/u,
-  /^(?:--\s*insert\s*--\s*)?enter to select\s*·\s*(?:(?:↑\/↓|tab\/arrow keys)\s+to navigate\b.*)?$/u,
+  /^entertoselect·.+·esctocancel$/u,
+  /^(?:--insert--)?entertoselect·(?:(?:↑\/↓|tab\/arrowkeys)tonavigate.*)?$/u,
 ];
+
+/**
+ * Whether a Claude form footer starts at row `start`: that row alone, or joined to the rows drawn directly under it (no
+ * blank row between) — a footer a narrow pane wrapped onto two or more rows (2.1.327 at 40 columns splits the navigation
+ * hint) is one footer. Conversation's form reader reads the footer the same way, as the text below the form's rows.
+ */
+function claudeFooterFrom(lines: readonly string[], start: number): boolean {
+  let joined = '';
+  for (let index = start; index < lines.length && lines[index] !== ''; index++) {
+    joined += (lines[index] as string).replace(/\s+/gu, '');
+    if (CLAUDE_FORM_FOOTERS.some(footer => footer.test(joined))) return true;
+  }
+  return false;
+}
 
 /** Claude's review page: this row, then its choices, `❯ 1. Submit answers` first. */
 const CLAUDE_REVIEW_LINE = /^ready to submit your answers\?$/u;
@@ -352,17 +368,18 @@ export const QUESTION_FORM_SAYS = 'A structured question is open';
  * composer stays an ordinary draft.
  */
 export function paneShowsQuestionForm(pane: string): string | undefined {
-  const rows = pane
+  const lines = pane
     .replaceAll('\r\n', '\n')
     .split('\n')
-    .map(line => line.trim().toLowerCase())
-    .filter(line => line !== '');
+    .map(line => line.trim().toLowerCase());
+  const drawn = lines.flatMap((line, at) => (line === '' ? [] : [at]));
+  const rows = drawn.map(at => lines[at] as string);
   const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
   for (let index = first; index < rows.length; index++) {
     const row = rows[index] as string;
     if (rows.slice(index + 1).some(below => RULE_ROW.test(below))) continue;
     const form =
-      CLAUDE_FORM_FOOTERS.some(footer => footer.test(row)) ||
+      claudeFooterFrom(lines, drawn[index] as number) ||
       (CLAUDE_REVIEW_LINE.test(row) && FIRST_CHOICE.test(rows[index + 1] ?? '')) ||
       (CODEX_FORM_FOOTER.test(row) && rows.slice(index + 1).every(below => CODEX_FOOTER_TAIL.test(below)));
     if (form) return QUESTION_FORM_SAYS;
