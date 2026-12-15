@@ -308,8 +308,9 @@ describe('POST …/review', () => {
 
     let calls = 0;
     const lost = await boot({
-      api: async () => {
-        calls += 1;
+      api: async (_account, call) => {
+        // Only the post counts: the look a post brings forward (the edge) reads the repository through the same door.
+        if (call.method === 'POST') calls += 1;
         throw new ApiError(502, 'GitHub could not be reached (timeout)', 'provider_unreachable');
       },
     });
@@ -560,7 +561,6 @@ describe('a review and a resolved thread bring the next look forward', () => {
   test('a refused review pokes nothing', async () => {
     const w = await boot();
     expect((await w.post('review', review({ account: { id: 'gha_9', login: 'someone-else' } }))).status).toBe(409);
-    await w.host.runJob('pulls-watch');
     expect(looked(w)).toBe(0);
   });
 });
