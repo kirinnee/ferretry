@@ -8,6 +8,8 @@ import { cap } from '@ferretry/core-gate/contract';
 export const GIT_ACCOUNT_CAPS = {
   list: cap('secrets', 'use'),
   configure: cap('secrets', 'configure'),
+  /** Turning the project-settings backup on or off, and restoring from it: a person's act on the machine's fleet. */
+  backup: cap('fleet', 'configure'),
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
 /** Ids only: the account id, never a login's token or a code. */
@@ -23,6 +25,11 @@ export const GIT_ACCOUNT_AUDIT = {
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
   mergeIntent: 'git-account.merge.intent',
+  /** The project-settings backup was turned on or off for an owner (the account id and the owner). */
+  backupOn: 'git-account.backup-on',
+  backupOff: 'git-account.backup-off',
+  /** Projects were brought back from a backup (the account id, the owner, how many). */
+  backupRestored: 'git-account.backup-restored',
 } as const;
 
 export const GIT_ACCOUNT_AUDIT_SKIP = {
@@ -31,6 +38,7 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
     skip: 'a poll; the service records git-account.added once, with the account id, when the flow connects it',
   },
   list: { skip: 'a read of logins and key titles; no token' },
+  backupRead: { skip: 'a read of owner names, switches and project names; no token, no file content' },
   ghRun: {
     skip: 'the service records git-account.gh.run itself, once per run, with the exit code the route cannot know first',
   },

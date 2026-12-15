@@ -299,6 +299,10 @@ const projectsWith = (list: readonly ProjectInfo[]): ProjectsApi => ({
     throw new Error('a launch removes no project');
   },
   mergeConsent: async () => 'ask',
+  settings: async () => undefined,
+  setAccounts: async () => {
+    throw new Error('a launch links no account');
+  },
 });
 const managedRow = (path: string, repositoryRoot: string, commonDirectory: string): ManagedWorktreeSummary => ({
   path,

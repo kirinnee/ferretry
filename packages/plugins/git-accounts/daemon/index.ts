@@ -25,6 +25,8 @@ import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
+import { backupRoutes } from './features/backup/routes.ts';
+import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
 import { MergeConsent } from './features/merge-consent/resolver.ts';
@@ -243,6 +245,17 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ssh: async () => (await sshPrograms.ssh()).program,
         poke: async request => await pulls.current()?.poke(request),
       });
+      // The optional backup of project settings (owner Q6): a person's switch, then one commit a minute after the last change.
+      const backup = new BackupService({
+        accounts: service,
+        projects: () => projects.current(),
+        state: kernel.state,
+        after: (delay, fn) => kernel.clock.after(milliseconds(delay), fn),
+        now: () => kernel.clock.now(),
+        home: () => kernel.paths.home(),
+        folderExists: async path => (await kernel.paths.checkDirectory(path)).ok,
+        log: kernel.log,
+      });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       const boot = async (): Promise<void> => {
@@ -264,6 +277,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         routes: {
           ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft), reconcile),
           ...keyRoutes(keyService, gpgService),
+          ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
           ...mergeConsentRoutes({
@@ -309,11 +323,24 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         },
         // The keys follow the projects: a project made, removed or given another account, and an account (re)connected.
         subscribers: {
-          'projects.registered': reconcile,
-          'projects.removed': reconcile,
-          'projects.accounts-changed': reconcile,
+          'projects.registered': () => {
+            reconcile();
+            backup.changed();
+          },
+          'projects.removed': payload => {
+            reconcile();
+            void backup.projectRemoved((payload as { id: string }).id);
+          },
+          'projects.accounts-changed': () => {
+            reconcile();
+            backup.changed();
+          },
+          'projects.changed': () => backup.changed(),
+          'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {
+          // A change made while the daemon was off is caught up a minute after it starts.
+          backup.changed();
           void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
         },
         provides: {

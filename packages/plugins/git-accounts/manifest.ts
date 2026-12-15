@@ -5,6 +5,7 @@ import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
+  ProjectChanged,
   ProjectAccountsChanged,
   ProjectRegistered,
   ProjectRemoved,
@@ -19,6 +20,7 @@ import {
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
+  GitBackupState,
   GitProjectKeysState,
   MergeClaimsState,
   MergeRequestsState,
@@ -117,6 +119,7 @@ export default definePlugin({
   data: {
     state: [
       GitAccountsState,
+      GitBackupState,
       GitProjectKeysState,
       GIT_ACCOUNT_TOKENS.state,
       GIT_ACCOUNT_KEYS.state,
@@ -127,7 +130,7 @@ export default definePlugin({
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
     // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
-    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged],
+    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged, ProjectChanged, GitAccountDisconnected],
   },
 
   permissions: {
