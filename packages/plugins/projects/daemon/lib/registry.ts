@@ -1,4 +1,4 @@
-import { basename, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
@@ -47,6 +47,25 @@ const projectsInside = (projects: readonly ProjectInfo[], root: string): Project
     .filter(project => project.path !== root && isAtOrUnder(project.path, root))
     .slice(0, MAX_CONTAINED_PROJECTS)
     .map(({ id, name }) => ({ id, name }));
+
+const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrUnder(b, a);
+
+/**
+ * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
+ * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
+ * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
+ */
+const commonDirectoriesOf = (project: ProjectInfo): string[] => [
+  ...(project.git === undefined ? [] : [project.git.commonDirectory]),
+  ...(project.repos ?? []).map(repo => join(project.path, repo.path, '.git')),
+  ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
+];
+
+const clashRefusal = (message: string, owner: ProjectInfo): ProjectRefusal => ({
+  code: REPO_CLASH_CODE,
+  message,
+  project: { id: owner.id, name: owner.name },
+});
 
 const insideRefusal = (root: string, holder: ProjectInfo): ProjectRefusal => ({
   code: INSIDE_PROJECT_CODE,
@@ -132,6 +151,21 @@ export class ProjectRegistry {
       );
       if (duplicate !== undefined) {
         answer = duplicate;
+        return current;
+      }
+      // A folder that is, holds, or shares a repository with another project's repository from elsewhere would give two projects
+      // one owner, so it is refused here, in the same serial step that would write it, naming the project that holds it.
+      const holdsExtra = current.projects.find(project =>
+        (project.extraRepos ?? []).some(
+          extra => overlaps(extra.path, root) || (git !== undefined && extra.commonDirectory === git.commonDirectory),
+        ),
+      );
+      if (holdsExtra !== undefined) {
+        const name = basename(root) || root;
+        refused = clashRefusal(
+          `${name} holds a repository that already belongs to the project ${holdsExtra.name}. Remove it there first.`,
+          holdsExtra,
+        );
         return current;
       }
       const holder = projectHolding(current.projects, root, home);
@@ -246,7 +280,8 @@ export class ProjectRegistry {
   /**
    * Adds a git repository from elsewhere to a project (owner Q1). The folder must be absolute, an existing checkout's top, and
    * OUTSIDE the project's folder (a repository inside is the scan's). A repository another project holds, as its folder, something
-   * in it, or one of its own repositories from elsewhere, is a clash: refused with a sentence naming that project. Adding one the
+   * in it, one of its own repositories from elsewhere, or another checkout of the same repository (a linked work tree: one
+   * Git common directory has one owner), is a clash: refused with a sentence naming that project. Adding one the
    * project already has answers the project unchanged.
    */
   async addExtraRepo(id: ProjectId, requested: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
@@ -257,13 +292,15 @@ export class ProjectRegistry {
     const home = await folders.home();
     if (isHomeOrAbove(named, home)) return err(homeRefusal(named));
     let root: string;
+    let common: string;
     try {
       if (!(await folders.isDirectory(named))) return err(failure('That folder does not exist.'));
       if (!(await folders.mayName(named))) return err(failure('That folder is one Ferretry keeps for itself.'));
       root = await folders.canonical(named);
-      const common = await folders.gitCommonDirectory(root);
-      if (common === undefined || !(await folders.isCheckout(root, common)))
+      const found = await folders.gitCommonDirectory(root);
+      if (found === undefined || !(await folders.isCheckout(root, found)))
         return err(failure(`${basename(root) || root} is not the top of a git repository.`));
+      common = found;
     } catch (error) {
       return err(refusal(error));
     }
@@ -295,20 +332,18 @@ export class ProjectRegistry {
       for (const other of current.projects) {
         if (refused !== undefined) break;
         if (other.id === project.id) continue;
+        // The same repository through another checkout (a linked work tree) is the other project's too: the common directory says so.
         const holds =
-          (!isHomeOrAbove(other.path, home) && (isAtOrUnder(root, other.path) || isAtOrUnder(other.path, root))) ||
-          (other.extraRepos ?? []).some(extra => isAtOrUnder(root, extra.path) || isAtOrUnder(extra.path, root));
+          (!isHomeOrAbove(other.path, home) && overlaps(root, other.path)) ||
+          (other.extraRepos ?? []).some(extra => overlaps(root, extra.path)) ||
+          commonDirectoriesOf(other).includes(common);
         if (holds)
-          refused = {
-            code: REPO_CLASH_CODE,
-            message: `${name} already belongs to the project ${other.name}. Remove it there first.`,
-            project: { id: other.id, name: other.name },
-          };
+          refused = clashRefusal(`${name} already belongs to the project ${other.name}. Remove it there first.`, other);
       }
       if (refused !== undefined) return current;
       const next: ProjectInfo = {
         ...project,
-        extraRepos: [...own, { path: root, addedAt: this.deps.clock.now() }].sort((a, b) =>
+        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now() }].sort((a, b) =>
           a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
         ),
       };

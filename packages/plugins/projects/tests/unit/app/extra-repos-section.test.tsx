@@ -17,7 +17,9 @@ const project = (paths: readonly string[]): ProjectInfo =>
     path: '/home/k/app',
     source: 'existing-folder',
     createdAt: AT,
-    ...(paths.length === 0 ? {} : { extraRepos: paths.map(path => ({ path, addedAt: AT })) }),
+    ...(paths.length === 0
+      ? {}
+      : { extraRepos: paths.map(path => ({ path, commonDirectory: `${path}/.git`, addedAt: AT })) }),
   });
 
 const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));

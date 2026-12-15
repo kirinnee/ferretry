@@ -4,7 +4,8 @@ import type { Instant } from '@ferretry/std';
 import { ProjectInfoSchema, ProjectReposAnswerSchema, type ProjectId } from '../../../contract/index.ts';
 import { addExtraRoute, extraEntries, removeExtraRoute } from '../../../daemon/features/repos/routes.ts';
 import { discoverProject } from '../../../daemon/lib/discover.ts';
-import { fakeMachine, registryOver } from './support.ts';
+import { registerRoute } from '../../../daemon/lib/routes.ts';
+import { fakeMachine, registryOver, testJobs } from './support.ts';
 
 /** `/work/app` and `/work/other` are projects; `/srv/lib` and `/srv/tools` are repositories from elsewhere; `/srv/plain` is no repository. */
 const machine = () =>
@@ -19,6 +20,10 @@ const machine = () =>
       '/srv/lib/sub',
       '/srv/tools',
       '/srv/plain',
+      '/srv/free',
+      '/srv/wt-app',
+      '/srv/wt-lib',
+      '/srv/wt-inner',
     ],
     {
       '/work/app': '/work/app/.git',
@@ -26,6 +31,11 @@ const machine = () =>
       '/work/other': '/work/other/.git',
       '/srv/lib': '/srv/lib/.git',
       '/srv/tools': '/srv/tools/.git',
+      '/srv/free': '/srv/free/.git',
+      // Linked work trees: their own top, the common directory of the repository they belong to.
+      '/srv/wt-app': '/work/app/.git',
+      '/srv/wt-lib': '/srv/lib/.git',
+      '/srv/wt-inner': '/work/app/inner/.git',
     },
   );
 
@@ -42,7 +52,7 @@ describe('adding a repository from elsewhere', () => {
     const { registry, app, store } = await setup();
     const added = await registry.addExtraRepo(app, '/srv/lib/');
     expect(added.ok && added.value.extraRepos).toEqual([
-      { path: '/srv/lib', addedAt: '2026-11-07T09:00:00.000Z' as Instant },
+      { path: '/srv/lib', commonDirectory: '/srv/lib/.git', addedAt: '2026-11-07T09:00:00.000Z' as Instant },
     ]);
     expect(ProjectInfoSchema.safeParse(store.file.projects[0]).success).toBe(true);
   });
@@ -235,5 +245,121 @@ describe('a ferret started inside an extra repository belongs to the project', (
     await registry.addExtraRepo(app, '/srv/tools');
     await discoverProject({ folder: '/srv/tools' }, fake, registry);
     expect((await registry.list()).map(project => project.path)).not.toContain('/srv/tools');
+  });
+});
+
+const clashNaming = (name: string, id: string) => ({ code: 'repo_clash', project: { id, name } });
+
+describe('a repository has one owner: registering a project against repositories from elsewhere', () => {
+  test('a folder another project holds as its repository from elsewhere is refused, naming that project, and nothing is written', async () => {
+    const { registry, app, store } = await setup();
+    await registry.addExtraRepo(app, '/srv/lib');
+    const before = structuredClone(store.file);
+    const registered = await registry.register({ kind: 'existing-folder', path: '/srv/lib' });
+    expect(!registered.ok && registered.error).toMatchObject(clashNaming('App', app));
+    expect(!registered.ok && registered.error.message).toContain('belongs to the project App');
+    expect(store.file).toEqual(before);
+  });
+  test('a folder that holds one is refused too', async () => {
+    const { registry, app, store } = await setup();
+    await registry.addExtraRepo(app, '/srv/lib');
+    const before = structuredClone(store.file);
+    const registered = await registry.register({ kind: 'existing-folder', path: '/srv' });
+    expect(!registered.ok && registered.error).toMatchObject(clashNaming('App', app));
+    expect(store.file).toEqual(before);
+  });
+  test('the other order: a project already registered there refuses the add, naming it', async () => {
+    const { registry, app, store } = await setup();
+    const lib = await registry.register({ kind: 'existing-folder', path: '/srv/lib', name: 'Lib' });
+    if (!lib.ok) throw new Error('setup');
+    const added = await registry.addExtraRepo(app, '/srv/lib');
+    expect(!added.ok && added.error).toMatchObject(clashNaming('Lib', lib.value.id));
+    expect(store.file.projects.find(project => project.id === app)?.extraRepos).toBeUndefined();
+  });
+  test('two requests at once for one repository (add first, or register first) leave exactly one owner', async () => {
+    for (const order of ['add-first', 'register-first'] as const) {
+      const { registry, app, store } = await setup();
+      const add = () => registry.addExtraRepo(app, '/srv/free');
+      const register = () => registry.register({ kind: 'existing-folder', path: '/srv/free', name: 'Free' });
+      // Both are started in the same tick; the order they are started in is the order the serial store step sees.
+      const refusals =
+        order === 'add-first'
+          ? await Promise.all([add(), register()]).then(([added, registered]) => [added, registered])
+          : await Promise.all([register(), add()]).then(([registered, added]) => [added, registered]);
+      expect(refusals.filter(each => each.ok)).toHaveLength(1);
+      const asExtra = store.file.projects.find(project => project.id === app)?.extraRepos?.length ?? 0;
+      const asProject = store.file.projects.filter(project => project.path === '/srv/free').length;
+      expect(asExtra + asProject).toBe(1);
+      const refused = refusals.find(each => !each.ok);
+      expect(refused !== undefined && !refused.ok && refused.error.code).toBe('repo_clash');
+    }
+  });
+  test('the route answers the clash as a 422 repo_clash that carries the owning project', async () => {
+    const { registry, app } = await setup();
+    await registry.addExtraRepo(app, '/srv/lib');
+    let thrown: unknown;
+    try {
+      await registerRoute(
+        registry,
+        testJobs(),
+      )({
+        request: { text: async () => JSON.stringify({ kind: 'existing-folder', path: '/srv/lib' }) },
+        params: new Map(),
+      } as unknown as CallContext);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ status: 422, code: 'repo_clash' });
+    expect(JSON.stringify(thrown)).toContain(app);
+  });
+});
+
+describe('a repository has one owner across its linked checkouts', () => {
+  test('a linked work tree of another project’s folder is refused, naming that project', async () => {
+    const { registry, app, other, store } = await setup();
+    const clash = await registry.addExtraRepo(other, '/srv/wt-app');
+    expect(!clash.ok && clash.error).toMatchObject(clashNaming('App', app));
+    expect(store.file.projects.find(project => project.id === other)?.extraRepos).toBeUndefined();
+  });
+  test('a linked work tree of a repository the scan found inside another project is refused', async () => {
+    const { registry, app, other } = await setup();
+    await registry.recordRepos(app, [{ path: 'inner' }], true);
+    const clash = await registry.addExtraRepo(other, '/srv/wt-inner');
+    expect(!clash.ok && clash.error).toMatchObject(clashNaming('App', app));
+  });
+  test('a linked work tree of another project’s repository from elsewhere is refused, in both orders', async () => {
+    const forward = await setup();
+    await forward.registry.addExtraRepo(forward.app, '/srv/lib');
+    const wt = await forward.registry.addExtraRepo(forward.other, '/srv/wt-lib');
+    expect(!wt.ok && wt.error).toMatchObject(clashNaming('App', forward.app));
+    const backward = await setup();
+    await backward.registry.addExtraRepo(backward.app, '/srv/wt-lib');
+    const main = await backward.registry.addExtraRepo(backward.other, '/srv/lib');
+    expect(!main.ok && main.error).toMatchObject(clashNaming('App', backward.app));
+  });
+  test('registering either checkout as a project is refused while another project holds the repository', async () => {
+    const { registry, app, store } = await setup();
+    await registry.addExtraRepo(app, '/srv/wt-lib');
+    const before = structuredClone(store.file);
+    const main = await registry.register({ kind: 'existing-folder', path: '/srv/lib' });
+    const worktree = await registry.register({ kind: 'existing-folder', path: '/srv/wt-lib' });
+    expect(!main.ok && main.error).toMatchObject(clashNaming('App', app));
+    expect(!worktree.ok && worktree.error).toMatchObject(clashNaming('App', app));
+    expect(store.file).toEqual(before);
+  });
+  test('one project may hold two checkouts of its own repository: it is one owner', async () => {
+    const { registry, app } = await setup();
+    await registry.addExtraRepo(app, '/srv/lib');
+    const second = await registry.addExtraRepo(app, '/srv/wt-lib');
+    expect(second.ok && second.value.extraRepos?.map(extra => extra.commonDirectory)).toEqual([
+      '/srv/lib/.git',
+      '/srv/lib/.git',
+    ]);
+  });
+  test('a ferret started in a repository whose other checkout is held does not become a project', async () => {
+    const { registry, app, machine: fake } = await setup();
+    await registry.addExtraRepo(app, '/srv/wt-lib');
+    await discoverProject({ folder: '/srv/lib' }, fake, registry);
+    expect((await registry.list()).map(project => project.path)).not.toContain('/srv/lib');
   });
 });
