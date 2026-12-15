@@ -8,6 +8,7 @@ import { suggestBound } from './bound.ts';
 import { scanSuggestions, type SuggestScanDeps } from './scan.ts';
 import { type FerretFolder, ProjectSuggestions } from './service.ts';
 import { kernelSuggestionsStore } from './store.ts';
+import { heldRepositories } from './suggestible.ts';
 import { visiblePaths } from './visible.ts';
 
 /** The kernel job that scans the home for suggestions: once after the daemon is up, and again whenever it is kicked. */
@@ -52,10 +53,7 @@ export function suggestionsFeature(
     projects: () => registry.list(),
     scan: async (projects, bound) => {
       const deps = {
-        projects: projects.map(project => ({
-          path: project.path,
-          ...(project.git === undefined ? {} : { commonDirectory: project.git.commonDirectory }),
-        })),
+        projects: heldRepositories(projects),
         expired: bound.expired,
         within: bound.within,
       };

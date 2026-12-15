@@ -27,6 +27,31 @@ export function registeredCommons(projects: readonly ProjectInfo[]): ReadonlySet
   return commons;
 }
 
+/** A repository a project holds: where it is and the git directory it shares with its linked checkouts. */
+export interface HeldRepository {
+  readonly path: string;
+  readonly commonDirectory?: string;
+}
+
+/**
+ * Every repository the projects hold, for the scan: each project's own folder, each extra repository, and each repository
+ * found inside a project's folder. The scan then skips their folders, never folds one into a folder suggestion, and drops
+ * their linked checkouts.
+ */
+export function heldRepositories(projects: readonly ProjectInfo[]): readonly HeldRepository[] {
+  return projects.flatMap(project => [
+    {
+      path: project.path,
+      ...(project.git === undefined ? {} : { commonDirectory: project.git.commonDirectory }),
+    },
+    ...(project.extraRepos ?? []).map(extra => ({ path: extra.path, commonDirectory: extra.commonDirectory })),
+    ...(project.repos ?? []).map(repo => ({
+      path: path.join(project.path, repo.path),
+      commonDirectory: path.join(project.path, repo.path, '.git'),
+    })),
+  ]);
+}
+
 /** What the predicate needs from the machine: the folders port's own questions, nothing new. */
 export type SuggestibleMachine = Pick<ProjectFolders, 'isDirectory' | 'mayName' | 'gitCommonDirectory'>;
 

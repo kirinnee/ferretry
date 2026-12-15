@@ -660,6 +660,33 @@ describe('the one predicate: nothing temporary, scratch or linked is ever sugges
     expect(paths(await service.answer())).toEqual([`${HOME}/ws/other`]);
   });
 
+  test("a scan row that is, holds or is a checkout of a project's extra or inside repository is not shown (read time); a stranger is", async () => {
+    const { service, state } = over({
+      result: found(
+        `${HOME}/toolkit`,
+        `${HOME}/libs`,
+        `${HOME}/toolkit-wt`,
+        `${HOME}/ws/app/inner`,
+        `${HOME}/stranger`,
+      ),
+    });
+    await service.runScan();
+    expect(paths(await service.answer())).toHaveLength(5);
+    state.projects = [
+      {
+        ...project(`${HOME}/ws/app`),
+        repos: [{ path: 'inner' }],
+        extraRepos: [
+          { path: `${HOME}/toolkit`, commonDirectory: `${HOME}/toolkit/.git` },
+          { path: `${HOME}/libs/toolkit`, commonDirectory: `${HOME}/libs/toolkit/.git` },
+          // A checkout of the repository the scan row `toolkit-wt` stands for: it shares that row's git directory.
+          { path: '/srv/elsewhere', commonDirectory: `${HOME}/toolkit-wt/.git` },
+        ],
+      } as unknown as ProjectInfo,
+    ];
+    expect(paths(await service.answer())).toEqual([`${HOME}/stranger`]);
+  });
+
   test('a folder inside a repository is offered as that repository, once, with the newest use', async () => {
     const root = `${HOME}/ws/app`;
     const { service } = over({

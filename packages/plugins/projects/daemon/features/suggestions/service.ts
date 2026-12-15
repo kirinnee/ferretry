@@ -1,4 +1,4 @@
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { Instant } from '@ferretry/std';
 import {
   MAX_DISMISSED_SUGGESTIONS,
@@ -18,6 +18,7 @@ import { type SuggestBound, UNBOUNDED } from './bound.ts';
 import { remoteLabel } from './remote-label.ts';
 import type { SuggestScanResult } from './scan.ts';
 import {
+  heldRepositories,
   registeredCommons,
   suggestible,
   suggestibleByName,
@@ -190,6 +191,11 @@ export class ProjectSuggestions {
     const bound = this.deps.bound(new AbortController().signal, 'answer');
     const owned = projects.filter(project => !isHomeOrAbove(project.path, home)).map(project => project.path);
     const isProject = (path: string): boolean => owned.some(project => isAtOrUnder(path, project));
+    // The other repositories a project holds (extra and inside ones): a scan row's folder is theirs, or holds one, or is a repository
+    // whose git directory a project already has.
+    const held = heldRepositories(projects)
+      .map(repository => repository.path)
+      .filter(path => !isHomeOrAbove(path, home));
     // The folders ferrets ran in (the ferret list, and the ones remembered from a start) go through the ONE predicate, and
     // are named by the repository they belong to: a folder that fails it is simply not shown, whenever it was stored.
     const activity = new Map<string, Instant | undefined>();
@@ -225,6 +231,8 @@ export class ProjectSuggestions {
     const open = (suggestion: { readonly path: string }): boolean =>
       !isProject(suggestion.path) &&
       !owned.some(project => isAtOrUnder(project, suggestion.path)) &&
+      !held.some(repository => isAtOrUnder(suggestion.path, repository) || isAtOrUnder(repository, suggestion.path)) &&
+      !context.commons.has(join(suggestion.path, '.git')) &&
       !putOff(suggestion.path);
     // What a scan found is a listing of the disk as it was; the same name rules apply to it as to everything else.
     const scanned = (this.found?.suggestions ?? []).filter(
