@@ -212,3 +212,22 @@ describe('POST …/merge', () => {
     expect(w.merges).toEqual([]);
   });
 });
+
+describe('a merge brings the next look forward (P10)', () => {
+  const looks = (w: { github: FakeGithub }) =>
+    w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open')).length;
+
+  test('the repository is looked at right after a merge, with no wait for the timer', async () => {
+    const w = await boot();
+    expect(looks(w)).toBe(0);
+    expect((await w.send()).status).toBe(200);
+    await w.host.runJob('pulls-watch');
+    expect(looks(w)).toBe(1);
+  });
+
+  test('a refused merge pokes nothing', async () => {
+    const w = await boot();
+    expect((await w.send({ account: { id: 'github-9', login: 'someone-else' } })).status).toBe(409);
+    expect(looks(w)).toBe(0);
+  });
+});

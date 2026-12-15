@@ -16,6 +16,7 @@ import {
   MergedAnswerSchema,
   MergeUnknownAnswerSchema,
   POST_CODES,
+  type PokeRequest,
   PULLS_AUDIT,
 } from '../../../contract/index.ts';
 import { actorOf, addressOf } from '../post/index.ts';
@@ -31,6 +32,8 @@ export interface MergeServices {
   /** Gate's audit door, or nothing when Gate is not there: then no merge is made, because none could be recorded. */
   readonly record: () => ((draft: AuditDraft) => Promise<void>) | undefined;
   readonly log: Pick<Log, 'error'>;
+  /** The edge (P10): a merge went out (or may have), so look at the repository now. Fire and forget; it never throws. */
+  readonly poke: (request: PokeRequest) => void;
 }
 
 /**
@@ -126,6 +129,9 @@ export function mergeRoutes(services: MergeServices) {
           };
         return { kind: 'unknown' };
       });
+      // A merge that went out, or may have, changes what GitHub shows: bring the next look at the repository forward.
+      if (settled.kind !== 'refused')
+        services.poke({ project: target.project, owner: repo.owner, repo: repo.name, reason: 'pr_merged' });
       if (settled.kind === 'done') {
         await audit(
           'succeeded',

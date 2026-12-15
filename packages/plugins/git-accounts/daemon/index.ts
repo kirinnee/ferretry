@@ -228,6 +228,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         commonDirectory,
         accounts: service,
         consent,
+        poke: async request => await pulls.current()?.poke(request),
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
