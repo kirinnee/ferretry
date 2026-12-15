@@ -245,13 +245,16 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/:provider/token',
     ])
       expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);
-    // The backup (owner Q6): a person's switch and restore are fleet.configure; the reads are secrets.use and a person's.
-    for (const key of ['PUT /v1/git-accounts/:id/backup/:owner', 'POST /v1/git-accounts/:id/backup/restore'])
-      expect([
-        byKey.get(key)?.capability?.capability,
-        byKey.get(key)?.capability?.axis,
-        byKey.get(key)?.caller,
-      ]).toEqual([byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.capability?.capability, 'configure', 'person']);
+    // The backup (owner Q6): a person's switch is fleet.configure; a restore holds filesystem.configure (the demand of the
+    // projects routes that register a project and link its accounts) and the handler adds fleet.configure; the reads are secrets.use.
+    expect([
+      byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.capability,
+      byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.caller,
+    ]).toEqual([{ capability: 'fleet', axis: 'configure' } as never, 'person']);
+    expect([
+      byKey.get('POST /v1/git-accounts/:id/backup/restore')?.capability,
+      byKey.get('POST /v1/git-accounts/:id/backup/restore')?.caller,
+    ]).toEqual([{ capability: 'filesystem', axis: 'configure' } as never, 'person']);
     expect(byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.capability?.capability).not.toBe(
       byKey.get('GET /v1/git-accounts')?.capability?.capability,
     );

@@ -31,7 +31,7 @@ import {
 } from '../../../contract/index.ts';
 import { buildBackup, expandPath, readBackupDocument, type BackupDocument } from './files.ts';
 import { BackupFailure, BackupGithub, BackupWait, blobSha } from './github.ts';
-import { projectOwners } from './owners.ts';
+import { projectViews } from './owners.ts';
 
 export interface BackupDeps {
   readonly accounts: {
@@ -52,6 +52,12 @@ const shortId = (id: string): string => id.slice(0, 8);
 const fileId = (path: string): string | undefined => /-([0-9a-f]{8})\.yaml$/u.exec(path)?.[1];
 const same = (a: BackupTargetRecord, account: string, owner: string): boolean =>
   a.account === account && a.owner.toLowerCase() === owner.toLowerCase();
+
+/** What a restore tells its caller as it goes: each project registered, each account link set (the new id here). */
+export interface RestoreSaid {
+  readonly registered?: (id: string) => Promise<void>;
+  readonly accountsChanged?: (id: string) => Promise<void>;
+}
 
 export class BackupService {
   readonly #github = new Map<GitAccountId, BackupGithub>();
@@ -88,9 +94,9 @@ export class BackupService {
       [account.login.toLowerCase(), { owner: account.login, projects: [] }],
     ]);
     for (const project of (await this.deps.projects()?.list()) ?? []) {
-      for (const [key, owner] of projectOwners(project, account)) {
-        const target = owners.get(key) ?? { owner, projects: [] };
-        target.projects.push(project);
+      for (const [key, view] of projectViews(project, account)) {
+        const target = owners.get(key) ?? { owner: view.owner, projects: [] };
+        target.projects.push(view.project);
         owners.set(key, target);
       }
     }
@@ -138,7 +144,7 @@ export class BackupService {
       const { refused: _refused, problem: _problem, ...rest } = record;
       return { ...rest, enabled: true };
     });
-    this.#cancel();
+    // A write already waiting for another owner stays scheduled: only this owner runs now.
     const outcome = await this.#serial(() => this.#runOne(account, owner)).catch(() => 'retry' as const);
     if (outcome === 'retry') this.#schedule(BACKUP_RETRY_MS);
     const target = await this.#viewOf(account, owner, known.projects.length);
@@ -393,7 +399,13 @@ export class BackupService {
   }
 
   /** Brings the named projects back: registers each whose folder exists, and lists the rest with the remote to clone. */
-  async restore(id: GitAccountId, ownerAsked: string, ids: readonly string[]): Promise<BackupRestoreAnswer> {
+  async restore(
+    id: GitAccountId,
+    ownerAsked: string,
+    ids: readonly string[],
+    /** Told once per act that really happened, so the route records the SAME audit the projects routes do. */
+    said: RestoreSaid = {},
+  ): Promise<BackupRestoreAnswer> {
     const account = await this.#account(id);
     const api = this.deps.projects();
     if (api === undefined) throw new ApiError(503, 'projects are not available', GIT_ACCOUNT_CODES.invalidRequest);
@@ -411,6 +423,7 @@ export class BackupService {
     const restored: { id: string; name: string }[] = [];
     const skipped: BackupRestoreAnswer['skipped'][number][] = [];
     const registeredIds: string[] = [];
+    const here = await api.list();
     for (const { project } of found.documents.filter(each => wanted.has(each.project.id))) {
       const remotes = [
         ...new Set((project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote]))),
@@ -421,15 +434,24 @@ export class BackupService {
         skip('folder not on this machine — clone first');
         continue;
       }
+      // A project already on this machine is left exactly as it is: a restore never rewrites its accounts.
+      if (here.some(each => each.id === project.id || each.path === folder)) {
+        skip('already on this machine');
+        continue;
+      }
       const made = await api.register({ kind: 'existing-folder', path: folder, name: project.name });
       if (!made.ok) {
         skip(made.error.message.slice(0, 300));
         continue;
       }
-      // The account that found the backup is linked; the others it named are kept when this machine knows them.
-      const known = new Set((await this.deps.accounts.list()).map(each => each.id as string));
-      const linked = [id as string, ...(project.accounts ?? []).filter(each => known.has(each) && each !== id)];
-      await api.setAccounts(made.value.id as ProjectId, linked);
+      await said.registered?.(made.value.id);
+      // The account that found the backup is linked: a backup holds only its own owner's account.
+      const linkedTo = await api.setAccounts(made.value.id as ProjectId, [id as string]);
+      if (!linkedTo.ok) {
+        skip(`registered, but the account could not be linked: ${linkedTo.error.message.slice(0, 200)}`);
+        continue;
+      }
+      await said.accountsChanged?.(made.value.id);
       restored.push({ id: project.id, name: project.name });
       if (made.value.id !== project.id) registeredIds.push(project.id);
     }

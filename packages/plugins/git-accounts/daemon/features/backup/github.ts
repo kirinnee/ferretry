@@ -104,7 +104,10 @@ export class BackupGithub {
       },
     });
     this.#checkLimit(answer);
-    if (answer.status !== 201) return { kind: 'refused' };
+    // Only a policy refusal means "this account may not make one"; a server error or an expired token is tried again later.
+    if (answer.status === 403 || answer.status === 422) return { kind: 'refused' };
+    if (answer.status !== 201)
+      throw new BackupFailure('GitHub would not make the backup repository right now. Ferretry will try again.');
     const facts = this.#parse(RepoSchema, answer.body, 'the new backup repository');
     // Whatever GitHub did, a repository that is not private is never written to.
     return facts.private
