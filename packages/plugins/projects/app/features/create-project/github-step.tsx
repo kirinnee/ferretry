@@ -3,7 +3,7 @@ import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { TriangleAlert } from 'lucide-react';
 import type { ProjectRegistration, ProjectRepo, ProjectsConnectAccount } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { GithubSection, useGithubSetup } from '../project-setup/sections/github-section.tsx';
+import { GithubSection, type KeyFollow, useGithubSetup } from '../project-setup/sections/github-section.tsx';
 import type { ProposalFollow } from '../project-setup/owner-map-api.ts';
 import { nextLine } from './create-project-model.ts';
 import type { GitAccountsState } from './use-git-accounts.ts';
@@ -21,6 +21,8 @@ export interface GithubStepProps {
   readonly onNext: () => void;
   /** Tests' polling. */
   readonly follow?: ProposalFollow;
+  /** Tests' key-status polling. */
+  readonly keyFollow?: KeyFollow;
 }
 
 export function GithubStep({
@@ -33,6 +35,7 @@ export function GithubStep({
   onLinked,
   onNext,
   follow,
+  keyFollow,
 }: GithubStepProps) {
   const setup = useGithubSetup({
     keyStatus: connectAccount?.projectKeyStatus,
@@ -42,6 +45,7 @@ export function GithubStep({
     accounts,
     onLinked,
     ...(follow === undefined ? {} : { follow }),
+    ...(keyFollow === undefined ? {} : { keyFollow }),
   });
   const finished = setup.nothingToDo || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
