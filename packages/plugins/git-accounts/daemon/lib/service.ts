@@ -26,6 +26,7 @@ import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -299,7 +300,7 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [...projectKeys],
+        keysLeftOnProvider: fitLeftOnProvider(projectKeys),
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
@@ -334,7 +335,13 @@ export class GitAccountsService {
     }
     await this.book.forget(id);
     await this.removed(id);
-    return { id, removed: true, keysLeftOnProvider: left, gpgUploadsToCheck, revokeAt: forge.revokeUrl };
+    return {
+      id,
+      removed: true,
+      keysLeftOnProvider: fitLeftOnProvider(left),
+      gpgUploadsToCheck,
+      revokeAt: forge.revokeUrl,
+    };
   }
 
   async #accountOf(id: GitAccountId): Promise<GitAccount> {

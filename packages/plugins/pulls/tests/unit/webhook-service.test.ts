@@ -25,7 +25,9 @@ interface Call {
   body?: unknown;
 }
 
-function world(over: { scopes?: string[]; origin?: string | undefined; reply?: (call: Call) => WriteOutcome } = {}) {
+function world(
+  over: { scopes?: string[]; origin?: string | undefined; reply?: (call: Call) => WriteOutcome; remote?: string } = {},
+) {
   let file: WebhookFile | undefined;
   const state = {
     read: async () => ({ ok: true, value: file }),
@@ -60,7 +62,11 @@ function world(over: { scopes?: string[]; origin?: string | undefined; reply?: (
         );
       },
     } as never,
-    projects: async () => [project],
+    projects: async () => [
+      over.remote === undefined
+        ? project
+        : { ...project, repos: [{ path: '.', provider: 'github' as const, remote: over.remote }] },
+    ],
     accounts: async () => [account(over.scopes ?? ['repo', 'admin:repo_hook'])],
     tunnelOrigin: () => origin,
     randomHex: bytes => {
@@ -208,9 +214,25 @@ describe('webhook registration', () => {
     });
     await w.service.enable(P1, 'octo', 'widgets');
     const left = await w.service.retireAccount('github-1' as never);
-    expect(left).toEqual(['webhook octo/widgets (github.com/octo/widgets/settings/hooks)']);
+    expect(left).toEqual(['webhook github.com/octo/widgets/settings/hooks']);
     expect(w.file()?.retiring).toHaveLength(1);
     expect(w.secrets.size).toBe(0);
+  });
+
+  test('disconnect: a left-over hook with the longest GitHub owner and repo names still fits one 200-character entry', async () => {
+    const owner = 'o'.repeat(39);
+    const repo = 'r'.repeat(100);
+    const w = world({
+      remote: `https://github.com/${owner}/${repo}`,
+      reply: call =>
+        call.method === 'DELETE'
+          ? { kind: 'answered', status: 500, body: undefined, paused: undefined }
+          : { kind: 'answered', status: 201, body: { id: 777 }, paused: undefined },
+    });
+    await w.service.enable(P1, owner, repo);
+    const left = await w.service.retireAccount('github-1' as never);
+    expect(left).toHaveLength(1);
+    expect(left[0]?.length).toBeLessThanOrEqual(200);
   });
 
   test("disconnect: another account's hooks are left alone", async () => {

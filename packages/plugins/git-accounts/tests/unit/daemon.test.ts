@@ -356,7 +356,7 @@ describe('listing, removing and the port', () => {
             names: await ((sealedRef as SpySealed).handle as SealedDocumentHandle).names(),
             published: world.host.published.length,
           };
-          return ['webhook octo/widgets (github.com/octo/widgets/settings/hooks)'];
+          return ['webhook github.com/octo/widgets/settings/hooks'];
         }),
       ],
     });
@@ -369,8 +369,25 @@ describe('listing, removing and the port', () => {
     }>();
     expect(seen?.names.length).toBeGreaterThan(0); // the token was still sealed when the retirer ran
     expect(seen?.published).toBe(0); // and nothing had been announced yet
-    expect(removed.keysLeftOnProvider).toEqual(['webhook octo/widgets (github.com/octo/widgets/settings/hooks)']);
+    expect(removed.keysLeftOnProvider).toEqual(['webhook github.com/octo/widgets/settings/hooks']);
     expect(await (world.sealed.handle as SealedDocumentHandle).names()).toEqual([]);
+  });
+
+  test('a retirer that leaves 150 hooks with huge names still lets the disconnect answer, within the schema', async () => {
+    const github = new FakeGithub();
+    github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
+    const huge = Array.from({ length: 150 }, (_, i) => `webhook github.com/${'o'.repeat(300)}/${i}/settings/hooks`);
+    const world = await boot(github, { extra: [retirerPlugin(async () => huge)] });
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    await world.wait(5);
+    await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
+    const answer = await world.request('DELETE', '/v1/git-accounts/github-4242');
+    expect(answer.status).toBe(200);
+    const left = answer.json<{ keysLeftOnProvider: string[] }>().keysLeftOnProvider;
+    expect(left).toHaveLength(64);
+    expect(left.at(-1)).toBe('+87 more');
+    expect(left.every(entry => Array.from(entry).length <= 200)).toBe(true);
+    expect((await world.request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });
 
   test('a retirer that throws does not keep the account connected', async () => {
