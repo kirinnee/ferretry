@@ -10,11 +10,21 @@ import { MIN_LOOK_GAP_MS, POKE_FOLLOW_UPS_MS } from '../../../contract/index.ts'
  *   sooner waits for the gap, it is never dropped.
  * - A look (poked or timed) satisfies every wish up to that instant, so the burst falls back to the cadence by itself.
  */
+/** Branches kept per repository for one burst. */
+const MAX_BRANCHES = 8;
+
 export class PokeBook {
   readonly #wanted = new Map<string, number[]>();
+  /** The branches the pokes named, kept while the burst lasts so every look of it resolves their PRs. */
+  readonly #branches = new Map<string, Set<string>>();
 
   /** Wants a look at `key` now plus the follow-ups. `coalesced` when a look was already wanted and had not happened. */
-  poke(key: string, nowMs: number): 'scheduled' | 'coalesced' {
+  poke(key: string, nowMs: number, branch?: string): 'scheduled' | 'coalesced' {
+    if (branch !== undefined) {
+      const named = this.#branches.get(key) ?? new Set<string>();
+      if (named.size < MAX_BRANCHES) named.add(branch);
+      this.#branches.set(key, named);
+    }
     const kept = (this.#wanted.get(key) ?? []).filter(at => at <= nowMs);
     const coalesced = kept.length > 0;
     this.#wanted.set(key, [nowMs, ...POKE_FOLLOW_UPS_MS.map(delay => nowMs + delay)]);
@@ -31,8 +41,15 @@ export class PokeBook {
   /** A look at `key` was made at `nowMs`: every wish up to then is met. */
   looked(key: string, nowMs: number): void {
     const rest = (this.#wanted.get(key) ?? []).filter(at => at > nowMs);
-    if (rest.length === 0) this.#wanted.delete(key);
-    else this.#wanted.set(key, rest);
+    if (rest.length === 0) {
+      this.#wanted.delete(key);
+      this.#branches.delete(key);
+    } else this.#wanted.set(key, rest);
+  }
+
+  /** The branches poked for `key` whose burst has not ended. */
+  branchesOf(key: string): readonly string[] {
+    return [...(this.#branches.get(key) ?? [])];
   }
 
   /** Whether any look is still wanted for `key`, now or later (the burst has not ended). */
@@ -42,6 +59,10 @@ export class PokeBook {
 
   /** Forgets every wish whose key starts with `prefix` (a project or an account went). */
   forget(prefix: string): void {
-    for (const key of [...this.#wanted.keys()]) if (key.startsWith(prefix)) this.#wanted.delete(key);
+    for (const key of [...this.#wanted.keys()])
+      if (key.startsWith(prefix)) {
+        this.#wanted.delete(key);
+        this.#branches.delete(key);
+      }
   }
 }

@@ -7,6 +7,7 @@ import {
   parseBody,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { GitAccount } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
@@ -33,6 +34,8 @@ export interface WatchRouteDeps {
   readonly config: () => PullsConfig | undefined;
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   readonly accounts: () => Promise<readonly GitAccount[]>;
+  /** The projects a ferret works in (by the folder it was started in); none when it is unknown or Ferrets is not there. */
+  readonly ferretProjects: (ferret: string) => Promise<readonly string[]>;
 }
 
 /**
@@ -47,11 +50,19 @@ export function watchRoutes(deps: WatchRouteDeps) {
 
     // The edge: a ferret or the daemon says "I just pushed / opened / merged here", and the repository is looked at now.
     // Answered at once (202): the look itself is the watch's, and extra pokes coalesce into it.
-    'POST /v1/pulls/poke': async (call: CallContext) =>
-      jsonResponse(
-        PokeAnswerSchema.parse(await deps.service.poke(await parseBody(call.request, PokeRequestSchema, BODY_LIMIT))),
-        202,
-      ),
+    // A ferret's poke reaches only the repositories of its OWN project (resolved from its credential, never from the body);
+    // a poke that names no project and fans out to every project is for the daemon and a person, not for a ferret.
+    'POST /v1/pulls/poke': async (call: CallContext) => {
+      const body = await parseBody(call.request, PokeRequestSchema, BODY_LIMIT);
+      let scope: readonly string[] | undefined;
+      if (isFerretCall(call)) {
+        const ferret = ferretOf(call);
+        scope = ferret === undefined ? [] : await deps.ferretProjects(ferret);
+        if (scope.length === 0 || (body.project !== undefined && !scope.includes(body.project)))
+          throw new ApiError(403, 'a ferret can only poke the repositories of its own project', PULLS_CODES.refused);
+      }
+      return jsonResponse(PokeAnswerSchema.parse(await deps.service.poke(body, scope)), 202);
+    },
 
     'PATCH /v1/pulls/watch/:project': async (call: CallContext) => {
       const id = WatchProjectIdSchema.safeParse(decodeParameter(call.params.get('project') ?? ''));
