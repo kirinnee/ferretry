@@ -448,10 +448,9 @@ export class VoiceStream implements SocketHandler {
     const last = spans[spans.length - 1];
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
-    const length = at - this.turnStart;
     this.pause.watch(this.doneSamples - silence, muted || isDictation(this.start));
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
-    const capped = length >= TURN_MAX_SAMPLES;
+    const capped = at - this.turnStart >= TURN_MAX_SAMPLES;
     if (muted || (!isDictation(this.start) && silence >= this.doneSamples) || capped) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN), { muted, capped });
       return;
@@ -537,7 +536,7 @@ export class VoiceStream implements SocketHandler {
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
-    this.emit(false);
+    this.emit(() => undefined);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
@@ -629,8 +628,8 @@ export class VoiceStream implements SocketHandler {
     this.words = newWords(this.words, this.turn, applyGlossary(text), final);
   }
 
-  /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`false`: no reply sound, a unit between ticks). */
-  private emit(sound = true): void {
+  /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
+  private emit(nextSound = () => this.replyOut.nextSound()): void {
     if (this.ended) return;
     if (this.parts.downstream.bufferedBytes() > MAX_BUFFERED) {
       this.endWith(STREAM_CLOSES.overloaded);
@@ -649,7 +648,7 @@ export class VoiceStream implements SocketHandler {
       scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
-    const reply = this.start?.reply === 'machine' ? this.replyOut.unit(sound) : undefined;
+    const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;
     const kept =
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined
