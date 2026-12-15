@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
-import { ProjectInfoSchema, ProjectReposAnswerSchema, type ProjectId } from '../../../contract/index.ts';
+import {
+  MAX_EXTRA_REPOS,
+  ProjectInfoSchema,
+  ProjectReposAnswerSchema,
+  type ProjectId,
+} from '../../../contract/index.ts';
 import { addExtraRoute, extraEntries, removeExtraRoute } from '../../../daemon/features/repos/routes.ts';
 import { discoverProject } from '../../../daemon/lib/discover.ts';
 import { registerRoute } from '../../../daemon/lib/routes.ts';
@@ -135,6 +140,59 @@ describe('adding a repository from elsewhere', () => {
     await registry.addExtraRepo(app, '/srv/lib');
     const nested = await registry.addExtraRepo(app, '/srv/lib/sub');
     expect(nested.ok).toBe(false);
+  });
+  test('a repository nested in one the project already holds is refused as an overlap', async () => {
+    const nested = registryOver(
+      fakeMachine(['/work/app', '/srv/lib', '/srv/lib/sub'], {
+        '/work/app': '/work/app/.git',
+        '/srv/lib': '/srv/lib/.git',
+        '/srv/lib/sub': '/srv/lib/sub/.git',
+      }),
+    );
+    const made = await nested.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    await nested.registry.addExtraRepo(made.value.id, '/srv/lib');
+    const inner = await nested.registry.addExtraRepo(made.value.id, '/srv/lib/sub');
+    expect(!inner.ok && inner.error.message).toContain('overlaps a repository this project already holds');
+    expect(nested.store.file.projects[0]?.extraRepos?.map(extra => extra.path)).toEqual(['/srv/lib']);
+  });
+  test('a repository that holds the project’s own folder cannot be added from elsewhere', async () => {
+    const outer = registryOver(
+      fakeMachine(['/work', '/work/app'], { '/work': '/work/.git', '/work/app': '/work/app/.git' }),
+    );
+    const made = await outer.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    const added = await outer.registry.addExtraRepo(made.value.id, '/work');
+    expect(!added.ok && added.error.message).toContain('folder is inside work');
+    expect(outer.store.file.projects[0]?.extraRepos).toBeUndefined();
+  });
+  test('a project holds at most MAX_EXTRA_REPOS repositories from elsewhere', async () => {
+    const names = Array.from({ length: MAX_EXTRA_REPOS + 1 }, (_, index) => `/srv/r${index}`);
+    const full = registryOver(
+      fakeMachine(
+        ['/work/app', ...names],
+        Object.fromEntries([['/work/app', '/work/app/.git'], ...names.map(name => [name, `${name}/.git`])]),
+      ),
+    );
+    const made = await full.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    for (const name of names.slice(0, MAX_EXTRA_REPOS))
+      expect((await full.registry.addExtraRepo(made.value.id, name)).ok).toBe(true);
+    const over = await full.registry.addExtraRepo(made.value.id, names[MAX_EXTRA_REPOS] ?? '');
+    expect(!over.ok && over.error.message).toContain(`at most ${MAX_EXTRA_REPOS}`);
+    expect(full.store.file.projects[0]?.extraRepos).toHaveLength(MAX_EXTRA_REPOS);
+  });
+  test('a folder probe that throws is refused as a failure, and nothing is written', async () => {
+    const { registry, app, store, machine: folders } = await setup();
+    const before = structuredClone(store.file);
+    Object.assign(folders, {
+      isDirectory: async () => {
+        throw new Error('folder could not be read');
+      },
+    });
+    const added = await registry.addExtraRepo(app, '/srv/lib');
+    expect(added.ok).toBe(false);
+    expect(store.file).toEqual(before);
   });
 });
 
