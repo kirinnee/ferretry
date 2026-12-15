@@ -84,6 +84,26 @@ describe('a nickname host reads as GitHub', () => {
     expect(parseGitRemote('ssh://git@github-durian:2222/ProtoDurian/app')?.host).toBe('github-durian');
     expect(parseGitRemote('https://github.com/o/r')?.ssh).toBe(false);
   });
+  test('the nickname keeps its spelling and explicit port, so a git rewrite can match the remote as written', async () => {
+    const github = async (alias: string) => (alias === 'github-work' ? 'github.com' : null);
+    expect(await describeRemoteVia('GitHub-Work:acme/app.git', github)).toEqual({
+      remote: 'https://github.com/acme/app',
+      provider: 'github',
+      via: 'GitHub-Work',
+    });
+    expect(await describeRemoteVia('ssh://github-work:22/acme/app.git', github)).toEqual({
+      remote: 'https://github.com/acme/app',
+      provider: 'github',
+      via: 'github-work',
+      viaPort: 22,
+    });
+    expect(await describeRemoteVia('ssh://git@GitHub-Work:2222/acme/app', github)).toEqual({
+      remote: 'https://github.com/acme/app',
+      provider: 'github',
+      via: 'GitHub-Work',
+      viaPort: 2222,
+    });
+  });
   test('a nickname that ssh resolves to github.com is GitHub; one it cannot resolve, or that is elsewhere, is left as written', async () => {
     expect(await describeRemoteVia('git@github-atomi:AtomiCloud/nitroso.git', hostOf)).toEqual({
       remote: 'https://github.com/AtomiCloud/nitroso',

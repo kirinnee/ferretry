@@ -18,6 +18,7 @@ import {
   GitKeyRequestSchema,
 } from '../../contract/index.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { fingerprintOfBlob, generateEd25519, parsePublicKey } from '../../daemon/features/ssh-keys/openssh.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
@@ -213,7 +214,7 @@ async function boot(
     fetch: github.keyFetch,
     // The supervisor runs the ssh programs by the absolute path the kernel found (`/usr/bin/ssh-add`); the tools here
     // answer by program NAME, so the folder is dropped on the way in.
-    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
+    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
     spawn: (program, args, options) => tools.spawn(baseName(program), args, options),
     start: (program, args, options) => tools.start(baseName(program), args, options),
     config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
@@ -772,9 +773,29 @@ describe.skipIf(!HAVE_TOOLS || spawnSync('git', ['--version']).status !== 0)(
     test('core.sshCommand ignores the person’s ssh config and offers exactly this account’s key, checked against the pinned host keys', async () => {
       const ctx = await setup('auth', 'sshconfig');
       try {
-        const command = (ctx.git(['config', 'core.sshCommand']).stdout || '').trim();
+        // A launch with a push key hands git Ferretry's checked helper, which runs the ssh command the daemon answers.
+        expect((ctx.git(['config', 'core.sshCommand']).stdout || '').trim()).toBe(
+          `${ctx.world.runFolder.path}/shims/git-ssh`,
+        );
+        const socket = String(ctx.env.SSH_AUTH_SOCK);
+        const answer = await new GitSshCheck({
+          accounts: { list: async () => [{ id: ACCOUNT, provider: 'github', host: 'github.com' } as never] },
+          projects: async () => [{ ...ctx.project, repos: [{ path: '.', remote: 'https://github.com/o/r' }] } as never],
+          workFolder: async () => ctx.project.path,
+          kit: async () => ({
+            socket,
+            publicKeyFile: socket.replace(/\.sock$/u, '.pub'),
+            knownHosts: `${socket.replace(/[^/]+$/u, '')}known_hosts`,
+            auth: true,
+            signing: false,
+          }),
+          ssh: async () => 'ssh',
+        }).check('ferret', { argv: ['git@github.com', "git-upload-pack 'o/r'"] });
+        if (!('argv' in answer)) throw new Error('the check refused');
+        // The same ssh command, with the remote command swapped for `-G`: print what ssh would really use.
+        const command = ['ssh', ...answer.argv.slice(0, -2), '-G', 'git@github.com'].join(' ');
         expect(command).toMatch(
-          /^ssh -F none -o IdentitiesOnly=yes -o IdentityFile=\S+\.pub -o IdentityAgent=\S+\.sock -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\S+\/known_hosts -o GlobalKnownHostsFile=none$/u,
+          /^ssh -F none -o IdentitiesOnly=yes -o IdentityFile=\S+\.pub -o IdentityAgent=\S+\.sock -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\S+\/known_hosts -o GlobalKnownHostsFile=none -G git@github.com$/u,
         );
         // A hostile or merely busy ~/.ssh/config: a proxy, a key, agent forwarding and an alias for github.com.
         const home = `${root}/sshconfig-home`;
@@ -783,7 +804,7 @@ describe.skipIf(!HAVE_TOOLS || spawnSync('git', ['--version']).status !== 0)(
           `${home}/.ssh/config`,
           'Host github.com\n  ProxyCommand /bin/false\n  IdentityFile ~/.ssh/id_host\n  ForwardAgent yes\n  HostName evil.example\n  StrictHostKeyChecking no\n',
         );
-        const shown = spawnSync('sh', ['-c', `${command} -G git@github.com`], {
+        const shown = spawnSync('sh', ['-c', command], {
           encoding: 'utf8',
           env: { PATH: process.env.PATH ?? '', HOME: home },
         });
