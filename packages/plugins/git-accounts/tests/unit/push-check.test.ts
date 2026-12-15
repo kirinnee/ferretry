@@ -12,6 +12,7 @@ import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { gitSshVerb } from '../../cli/git-ssh.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
 
 const account: GitAccount = {
   id: 'github-1' as GitAccount['id'],
@@ -44,6 +45,7 @@ const refused =
   'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.';
 const check = (projects: readonly ProjectInfo[] = [project]) =>
   new GitSshCheck({
+    commonDirectory: fakeCheckouts(projects),
     accounts: { list: async () => [account, other] },
     projects: async () => projects,
     workFolder: async id => (id === 'mine' ? '/work' : undefined),
@@ -144,6 +146,39 @@ test('the caller’s project fences pushes; fetches and LFS downloads stay open'
   );
 });
 
+test('the check takes the project’s key from the one launchKit(account, project) function, also from a work tree', async () => {
+  const asked: string[] = [];
+  const ssh = new GitSshCheck({
+    commonDirectory: fakeCheckouts([project], { '/trees/feature': '/work' }),
+    accounts: { list: async () => [account, other] },
+    projects: async () => [project],
+    workFolder: async id => (id === 'tree' ? '/trees/feature' : undefined),
+    kit: async (accountId, projectId) => {
+      asked.push(`${accountId}@${projectId}`);
+      return kit;
+    },
+    ssh: async () => '/usr/bin/ssh',
+  });
+  const answer = await ssh.check('tree', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] });
+  expect(answer).toHaveProperty('argv');
+  expect(asked).toEqual([`${account.id}@${project.id}`]);
+  expect(JSON.stringify(answer)).toContain('IdentityAgent=/run/project.sock');
+  // A key that cannot be served is refused in one sentence, never replaced by another key.
+  const down = new GitSshCheck({
+    commonDirectory: fakeCheckouts([project]),
+    accounts: { list: async () => [account] },
+    projects: async () => [project],
+    workFolder: async () => '/work',
+    kit: async () => {
+      throw new Error('no agent');
+    },
+    ssh: async () => '/usr/bin/ssh',
+  });
+  expect(await down.check('mine', { argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).toEqual({
+    refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.',
+  });
+});
+
 test('repo account pins refuse the wrong identity, and a missing pin never chooses a default', () => {
   const pinned = { ...project, repos: [{ ...project.repos?.[0], path: '.', account: other.id }] };
   expect(projectWriteRefusal('acme/app', pinned, account, [account, other])).toBe(
@@ -181,8 +216,10 @@ test('dot-prefixed project repos allow both SSH pushes and gh writes', async () 
 });
 
 test('unconfigured projects and plain folders get no SSH helper', async () => {
+  const unset = [{ ...project, accounts: [] }];
   const source = accountLaunchParts({
-    projects: async () => [{ ...project, accounts: [] }],
+    commonDirectory: fakeCheckouts(unset),
+    projects: async () => unset,
     accounts: async () => [account],
     kit: async () => {
       throw new Error('must not ask');
