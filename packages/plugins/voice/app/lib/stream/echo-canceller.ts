@@ -81,15 +81,6 @@ const RETRY_BLOCKS = Math.floor(Math.ceil((0.75 * ECHO_RATE) / BLOCK) / 2);
 /** The correlation a delay must reach (two unrelated voices reach about 0.2 by chance over the 1,001 lags; an echo, 0.5 and more). */
 const FOUND_SCORE = 0.25;
 const SHORT_FOUND_SCORE = 0.5;
-/**
- * COLD START (barge-in's side of priming). Until the filter is trusted, and only while a stretch of the reply has sounded under
- * 0.75 s, each call says whether the microphone in it is SHAPED LIKE what was played: its normalised correlation with the
- * reference over 0–500 ms of lag reaches {@link COLD_SCORE}. A person talking over the echo pulls it under that.
- */
-const COLD_BLOCKS = Math.ceil((0.75 * ECHO_RATE) / BLOCK);
-const COLD_SCORE = 0.5;
-/** The microphone a cold call is judged on: its last 128 ms, decimated. */
-const COLD_SPAN = Math.round((0.128 * ECHO_RATE) / DECIMATION);
 /** A delay whose estimate is not found in the microphone within 3 s of reference sound was chance: it is dropped like a failed search. */
 const UNPROVEN_BLOCKS = Math.ceil((3 * ECHO_RATE) / BLOCK);
 const WARM_BLOCKS = Math.ceil((2 * ECHO_RATE) / BLOCK);
@@ -213,14 +204,13 @@ export interface EchoCanceller {
    * with a later call, and all of it the moment the microphone passes straight through again), except that samples of a block known
    * to pass through go out at once; with nothing played it is `mic`.
    * `echo` is the expected RMS of the echo left in it (the largest over the blocks of the call), `0` when nothing was played.
-   * `cold`: not yet trusted, early in a stretch of the reply, and the microphone is shaped like what was played ({@link COLD_BLOCKS}).
    * `suspended`: the output is paused, so `ref` is silence that is not idleness: `mic` goes out untouched and nothing learned moves.
    */
   process(
     mic: Float32Array,
     ref: Float32Array,
     suspended?: boolean,
-  ): { readonly out: Float32Array; readonly echo: number; readonly cold?: boolean };
+  ): { readonly out: Float32Array; readonly echo: number };
   stats(): EchoStats;
   /** The microphone's sound is not continuous here (a mute, a reopen, a new stream): forgets the held samples and every overlap. */
   drop(): void;
@@ -310,10 +300,6 @@ export function createEchoCanceller(): EchoCanceller {
   /** Blocks since the reference (as read, at the shift) last sounded, and since the reference as given did. */
   let silentRun = PARTITIONS + 1;
   let quiet = Number.MAX_SAFE_INTEGER;
-  /** Blocks of reference sound (as given) since the microphone last passed straight through: how long this stretch has sounded. */
-  let stretch = 0;
-  /** The last call's cold judgement ({@link COLD_BLOCKS}), kept for a call too short to finish a block. */
-  let lastCold = false;
   let erle = 1;
   let warm = false;
   let lowErleBlocks = 0;
@@ -375,8 +361,6 @@ export function createEchoCanceller(): EchoCanceller {
     soundBlocks = 0;
     silentRun = PARTITIONS + 1;
     quiet = Number.MAX_SAFE_INTEGER;
-    stretch = 0;
-    lastCold = false;
     lastEcho = 0;
   };
   reset();
@@ -588,7 +572,6 @@ export function createEchoCanceller(): EchoCanceller {
     const micPower = power(mic, BLOCK);
     const givenPower = power(ref, BLOCK);
     quiet = givenPower >= SILENT_POWER ? 0 : quiet + 1;
-    if (givenPower >= SOUND_POWER) stretch += 1;
     const refPower = power(xBlock, BLOCK);
     const sounds = refPower >= SOUND_POWER;
     silentRun = refPower >= SILENT_POWER ? 0 : silentRun + 1;
@@ -900,39 +883,6 @@ export function createEchoCanceller(): EchoCanceller {
     // Filtered: the echo it found, less what the filter has shown it takes out (the suppressor takes more, unclaimed).
     return filtered ? Math.sqrt(echoPower / erle) : 0;
   };
-  /**
-   * COLD AND SHAPED LIKE THE REPLY ({@link COLD_BLOCKS}): the filter is not trusted, this stretch has sounded under 0.75 s, and the
-   * microphone's last 128 ms (as heard, decimated) correlates with the reference at some lag of 0–500 ms by {@link COLD_SCORE} or
-   * more. Only lags inside this stretch's own evidence are scored, and the first that reaches it ends the look.
-   */
-  const coldShaped = (): boolean => {
-    if (trusted || stretch === 0 || stretch >= COLD_BLOCKS) return false;
-    const span = Math.min(COLD_SPAN, decimated);
-    const lags = Math.min(Math.floor(MAX_LAG / DECIMATION), decimated - span);
-    const end = decimated;
-    let micEnergy = 0;
-    let refEnergy = 0;
-    for (let index = end - span; index < end; index += 1) {
-      micEnergy += (decimatedMic[index & (D_RING - 1)] as number) ** 2;
-      refEnergy += (decimatedRef[index & (D_RING - 1)] as number) ** 2;
-    }
-    if (micEnergy < span * SILENT_POWER) return false;
-    for (let candidate = 0; candidate <= lags; candidate += 1) {
-      if (candidate > 0) {
-        // The reference window slides one sample earlier: its newest sample leaves, one older comes in.
-        refEnergy -= (decimatedRef[(end - candidate) & (D_RING - 1)] as number) ** 2;
-        refEnergy = Math.max(0, refEnergy + (decimatedRef[(end - span - candidate) & (D_RING - 1)] as number) ** 2);
-      }
-      if (refEnergy < span * SILENT_POWER) continue;
-      let dot = 0;
-      for (let index = end - span; index < end; index += 1)
-        dot +=
-          (decimatedMic[index & (D_RING - 1)] as number) * (decimatedRef[(index - candidate) & (D_RING - 1)] as number);
-      if (Math.abs(dot) >= COLD_SCORE * Math.sqrt(micEnergy * refEnergy)) return true;
-    }
-    return false;
-  };
-
   return {
     process(mic, ref, suspended = false) {
       const length = Math.min(mic.length, ref.length);
@@ -948,8 +898,7 @@ export function createEchoCanceller(): EchoCanceller {
         previousE.fill(0);
         previousY.fill(0);
         lastEcho = 0;
-        lastCold = false;
-        return { out, echo: 0, cold: false };
+        return { out, echo: 0 };
       }
       const idle =
         quiet > TAIL + Math.ceil(shift / BLOCK) &&
@@ -970,10 +919,8 @@ export function createEchoCanceller(): EchoCanceller {
         shortFailed = false;
         previousE.fill(0);
         previousY.fill(0);
-        stretch = 0;
-        lastCold = false;
         lastEcho = 0;
-        return { out, echo: 0, cold: false };
+        return { out, echo: 0 };
       }
       // At most everything not yet out: the held samples that have not gone ahead, and the call's own.
       const out = new Float32Array(pending - ahead + length);
@@ -1004,11 +951,8 @@ export function createEchoCanceller(): EchoCanceller {
         made += pending - ahead;
         ahead = pending;
       }
-      if (blocks > 0) {
-        lastEcho = echo;
-        lastCold = coldShaped();
-      }
-      return { out: made === out.length ? out : out.slice(0, made), echo: lastEcho, cold: lastCold };
+      if (blocks > 0) lastEcho = echo;
+      return { out: made === out.length ? out : out.slice(0, made), echo: lastEcho };
     },
     stats: () => ({
       erleDb: 10 * Math.log10(erle),
