@@ -46,8 +46,7 @@ const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and 
  * THE GPG KEY (G8). A signing key may be an OpenPGP one instead: sealed in the same `keys.json` under `<id>:gpg`, used only in daemon memory,
  * and reached by a ferret through a signature-only socket and public-only keyring (docs/secrets.md, "A Git account's GPG signing key").
  *
- * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up from a paired device); the
- * list is `secrets.use`.
+ * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up); the list is `secrets.use`.
  */
 export default definePlugin({
   id: 'git-accounts',
@@ -68,8 +67,7 @@ export default definePlugin({
       // After a push the helper let through exits 0 it says so; the PR strip then looks at the repository now (P10 poke).
       route('POST /v1/git-accounts/ssh/pushed', {
         minimum: 'operator',
-        naturallyIdempotent:
-          'a repeated call only brings a PR look forward again; pokes are rate limited per repository',
+        naturallyIdempotent: 'a repeat only brings a PR look forward again; pokes are rate limited per repo',
         caller: 'any',
         capability: GIT_ACCOUNT_CAPS.list,
         noStore: true,
