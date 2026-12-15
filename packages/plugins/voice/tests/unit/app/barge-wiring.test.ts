@@ -510,3 +510,71 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
     }
   });
 });
+
+describe('cold start: the reply’s own echo does not pause it before the canceller locks on (c60)', () => {
+  /** The wiring fed armed, sounding units, each flagged cold and echo-shaped (`MicUnit.coldEcho`) or not. */
+  const wired = () => {
+    const effects: { effect: Effect; unit: number }[] = [];
+    let units = 0;
+    const wiring = createBargeWiring({
+      pause: () => void effects.push({ effect: 'pause', unit: units }),
+      resume: () => void effects.push({ effect: 'resume', unit: units }),
+      stop: () => void effects.push({ effect: 'stop', unit: units }),
+      interruptWork: () => void effects.push({ effect: 'interruptWork', unit: units }),
+    });
+    const feed = (samples: Int16Array, coldEcho = false, count = 1): void => {
+      for (let index = 0; index < count; index += 1) {
+        units += 1;
+        wiring.unit(samples, true, false, true, 0, undefined, coldEcho);
+      }
+    };
+    return { effects, wiring, feed, unit: () => units };
+  };
+
+  test('loud echo-shaped units in the cold window make no pause; the fire is owed, and goes off on the first unit that is not', () => {
+    const r = wired();
+    r.feed(ROOM, false, 75);
+    const start = r.unit();
+    // 0.72 s of the reply's echo, cold: the baseline would have paused it at 300 ms.
+    r.feed(SPEECH, true, 18);
+    expect(r.effects).toEqual([]);
+    // The cold window is over and the sound goes on: paused at once, at most 450 ms after the plain microphone would have
+    // (0.75 - 0.3 s). The plain microphone pauses on the eighth loud unit.
+    r.feed(SPEECH, false, 1);
+    expect(r.effects.map(each => each.effect)).toEqual(['pause']);
+    const late = ((r.effects[0]?.unit ?? 0) - (start + 8)) * UNIT_MS;
+    expect(late).toBeLessThanOrEqual(450);
+  });
+
+  test('a held fire is owed only while its sound goes on: 120 ms of quiet ends it, and later sound counts afresh', () => {
+    const r = wired();
+    r.feed(ROOM, false, 75);
+    r.feed(SPEECH, true, 9);
+    r.feed(ROOM, true, 3);
+    r.feed(ROOM, false, 10);
+    expect(r.effects).toEqual([]);
+    const start = r.unit();
+    r.feed(SPEECH, false, 10);
+    // The plain 300 ms: the eighth loud unit.
+    expect(r.effects.map(each => each.effect)).toEqual(['pause']);
+    expect(r.effects[0]?.unit).toBe(start + 8);
+  });
+
+  test('a voice that is not shaped like the reply is paused on the same unit as before, cold window or not', () => {
+    const plain = wired();
+    plain.feed(ROOM, false, 75);
+    plain.feed(SPEECH, false, 10);
+    expect(plain.effects.map(each => each.effect)).toEqual(['pause']);
+    expect(plain.effects[0]?.unit).toBe(75 + 8);
+  });
+
+  test('a stop word in the cold window stops the reply at once: words never wait for the canceller', () => {
+    const r = wired();
+    r.feed(ROOM, false, 75);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feed(SPEECH, true, 5);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects.map(each => each.effect)).toEqual(['stop']);
+    expect(r.effects[0]?.unit).toBe(75 + 5);
+  });
+});

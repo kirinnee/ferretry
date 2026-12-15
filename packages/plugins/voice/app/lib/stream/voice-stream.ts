@@ -48,6 +48,11 @@ export interface MicUnit {
   readonly echo?: number;
   /** The same unit BEFORE the canceller, only where the canceller changed it (never sent): barge-in's no-canceller baseline. */
   readonly raw?: Int16Array;
+  /**
+   * Cold start only (`echo-canceller.ts` COLD): the canceller has not locked on yet, the reply has sounded under 0.75 s, and this
+   * sound is shaped like the reply. Barge-in holds a fire on it back until the cold start is over (never sent; changes nothing sent).
+   */
+  readonly coldEcho?: true;
 }
 
 /**
@@ -164,7 +169,14 @@ export interface VoiceStreamOptions {
    * the real sound under the phone's own voice, where `pcm` is silence (never sent). Keep neither (the microphone's buffers).
    * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`: {@link MicUnit}.
    */
-  readonly onMicUnit?: (pcm: Int16Array, local?: Int16Array, heard?: boolean, echo?: number, raw?: Int16Array) => void;
+  readonly onMicUnit?: (
+    pcm: Int16Array,
+    local?: Int16Array,
+    heard?: boolean,
+    echo?: number,
+    raw?: Int16Array,
+    coldEcho?: boolean,
+  ) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -372,7 +384,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw);
+              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.coldEcho === true);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },

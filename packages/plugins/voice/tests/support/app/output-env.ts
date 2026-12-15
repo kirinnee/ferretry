@@ -1,7 +1,15 @@
 import type { OutputElement, OutputEnvironment } from '../../../app/lib/stream/media-output.ts';
 
 /** A fake browser output (context, stream node, one audio element) with a log of what was done to it. */
-export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; noDestination?: boolean } = {}) => {
+export const outputRig = (
+  over: {
+    contextFails?: boolean;
+    playFails?: boolean;
+    noDestination?: boolean;
+    /** The browser's `getOutputTimestamp` answer; left out, the context has none (an old browser). */
+    timestamp?: { contextTime: number; performanceTime: number };
+  } = {},
+) => {
   const log = {
     contexts: 0,
     elements: 0,
@@ -45,6 +53,7 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
         destination: hardware,
         outputLatency: 0.02,
         state: 'suspended',
+        ...(over.timestamp === undefined ? {} : { getOutputTimestamp: () => over.timestamp ?? {} }),
         resume: async () => {
           log.resumes += 1;
         },

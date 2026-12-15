@@ -99,8 +99,9 @@ export function browserMic(
   let rate = STREAM_SAMPLE_RATE;
   let resample = resampler(rate, STREAM_SAMPLE_RATE);
   let queue = new Float32Array(0);
-  /** The echo expected in what `queue` holds of the block it came from. */
+  /** The echo expected in what `queue` holds of the block it came from, and whether that block was cold and echo-shaped. */
   let queueEcho = 0;
+  let queueCold = false;
   /** The microphone BEFORE the canceller, from the same sample `queue` starts at (it runs ahead by what the canceller holds). */
   let rawQueue = new Float32Array(0);
   /** Muted time is zero samples, made HERE where the audio is captured, before any of it is buffered or resampled. */
@@ -128,6 +129,7 @@ export function browserMic(
   const reset = (): void => {
     queue = new Float32Array(0);
     queueEcho = 0;
+    queueCold = false;
     rawQueue = new Float32Array(0);
     resample = resampler(rate, STREAM_SAMPLE_RATE);
     echo?.drop();
@@ -268,7 +270,9 @@ export function browserMic(
         heard: boolean,
         echo: number,
         raw: Int16Array | undefined,
+        cold: boolean,
       ): void => {
+        const marks = { ...(raw === undefined ? {} : { raw }), ...(cold ? { coldEcho: true as const } : {}) };
         encoding = encoding
           .then(async () => {
             if (wanted !== generation) return;
@@ -279,11 +283,18 @@ export function browserMic(
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
+                kept.push({ samples, packet, heard, echo, ...marks });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo });
-            } else onUnit({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
+              onUnit({
+                samples: new Int16Array(UNIT_SAMPLES),
+                packet: silence,
+                local: samples,
+                heard,
+                echo,
+                ...(cold ? { coldEcho: true as const } : {}),
+              });
+            } else onUnit({ samples, packet, heard, echo, ...marks });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -318,6 +329,7 @@ export function browserMic(
         const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
         const fresh = cancelled?.out ?? resampled;
         const blockEcho = cancelled?.echo ?? 0;
+        const blockCold = cancelled?.cold ?? false;
         straddles = false;
         const joined = new Float32Array(queue.length + fresh.length);
         joined.set(queue, 0);
@@ -331,6 +343,7 @@ export function browserMic(
         }
         let at = 0;
         let carried = queueEcho;
+        let carriedCold = queueCold;
         for (; at + UNIT_SAMPLES <= joined.length; at += UNIT_SAMPLES) {
           const unitSamples = toUnit(joined, at);
           const rawUnit =
@@ -343,10 +356,13 @@ export function browserMic(
             heardAtCapture,
             Math.max(carried, blockEcho),
             changed ? rawUnit : undefined,
+            carriedCold || blockCold,
           );
           carried = 0;
+          carriedCold = false;
         }
         queueEcho = at < joined.length ? Math.max(carried, blockEcho) : 0;
+        queueCold = at < joined.length && (carriedCold || blockCold);
         queue = joined.slice(at);
         // Uncancelled (muted, or no canceller), the raw sound IS the queue.
         rawQueue = rawJoined === undefined ? queue : rawJoined.slice(at);

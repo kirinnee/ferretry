@@ -479,3 +479,71 @@ describe('echo canceller: what cannot be filtered goes out at once', () => {
     expect(rms(joined, at(5), joined.length)).toBeLessThan(0.5 * rms(mic, at(5), joined.length));
   });
 });
+
+describe('echo canceller: locks on at a reply’s start and keeps it across a pause (c60)', () => {
+  /** Feeds `size`-sample calls and says, per call, when it ended (seconds), the delay known then, and the cold judgement. */
+  const trace = (mic: Float32Array, ref: Float32Array, canceller = createEchoCanceller(), size = 2048) => {
+    const calls: { end: number; delayMs: number; cold: boolean; out: Float32Array }[] = [];
+    for (let from = 0; from + size <= mic.length; from += size) {
+      const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size));
+      calls.push({
+        end: (from + size) / ECHO_RATE,
+        delayMs: canceller.stats().delayMs,
+        cold: result.cold ?? false,
+        out: result.out,
+      });
+    }
+    return calls;
+  };
+
+  test('primed from the first played sample: a clean speaker echo’s delay is known within 0.45 s of the reply’s sound', () => {
+    const ref = speechLike(3, 21);
+    const mic = echoOf(ref, 60, 0.6);
+    const calls = trace(mic, ref);
+    const known = calls.find(call => call.delayMs > 0);
+    expect(known?.end).toBeLessThanOrEqual(0.45);
+    expect(Math.abs((known?.delayMs ?? 0) - 60)).toBeLessThan(16);
+  });
+
+  test('cold and echo-shaped: the echo alone is, early in the reply only; a silent room and a clean microphone never are, a louder person over it at most by chance in one call', () => {
+    const ref = speechLike(3, 23);
+    const echo = trace(echoOf(ref, 60, 0.6), ref);
+    expect(echo.some(call => call.cold)).toBe(true);
+    // Never once 0.75 s of the reply has sounded (a call ends at most 128 ms after that).
+    expect(echo.filter(call => call.end > 0.75 + 0.128).some(call => call.cold)).toBe(false);
+    const person = speechLike(3, 29, 0.3, independent(29));
+    const over = trace(
+      Float32Array.from(echoOf(ref, 60, 0.3), (sample, index) => sample + (person[index] as number)),
+      ref,
+    );
+    // A short window can match by chance once; a fire it holds back then goes off one call (128 ms) later.
+    expect(over.filter(call => call.cold).length).toBeLessThanOrEqual(1);
+    expect(trace(new Float32Array(ref.length), ref).some(call => call.cold)).toBe(false);
+    expect(trace(person, ref).some(call => call.cold)).toBe(false);
+  });
+
+  test('a pause is not idle: the microphone goes through bit for bit, and the search goes on from what it had heard', () => {
+    const ref = speechLike(2, 31);
+    const mic = echoOf(ref, 60, 0.6);
+    const canceller = createEchoCanceller();
+    const BLOCK = 256;
+    // 192 ms of the reply (short of the first search), then a 1.5 s pause, then the reply goes on from where it stopped.
+    for (let from = 0; from < 12 * BLOCK; from += BLOCK)
+      canceller.process(mic.subarray(from, from + BLOCK), ref.subarray(from, from + BLOCK));
+    const room = speechLike(1.5, 37, 0.01, independent(37));
+    for (let from = 0; from + BLOCK <= room.length; from += BLOCK) {
+      const heard = room.subarray(from, from + BLOCK);
+      const result = canceller.process(heard, new Float32Array(BLOCK), true);
+      expect(Array.from(result.out)).toEqual(Array.from(heard));
+      expect(result.echo).toBe(0);
+    }
+    let after = 0;
+    for (let from = 12 * BLOCK; canceller.stats().delayMs === 0 && from < mic.length; from += BLOCK) {
+      canceller.process(mic.subarray(from, from + BLOCK), ref.subarray(from, from + BLOCK));
+      after += BLOCK / ECHO_RATE;
+    }
+    // What was heard before the pause still counts: found 64 ms of sound later plus the search, not after 256 ms more.
+    expect(after).toBeLessThanOrEqual(0.15);
+    expect(Math.abs(canceller.stats().delayMs - 60)).toBeLessThan(16);
+  });
+});

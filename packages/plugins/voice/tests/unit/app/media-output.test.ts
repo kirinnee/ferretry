@@ -45,6 +45,14 @@ describe('the one sound output of voice mode', () => {
     expect(r.log).toMatchObject({ resumes: 1, closes: 0 });
   });
 
+  test("the shared context reads the browser's own output clock through, and has none where the browser has none", () => {
+    // The echo canceller maps the microphone onto this clock: a main-thread read of currentTime steps 6–9 ms a block (c60).
+    const stamped = createVoiceOutput(rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } }).environment);
+    expect(stamped?.context.getOutputTimestamp?.()).toEqual({ contextTime: 3.98, performanceTime: 1234.5 });
+    const old = createVoiceOutput(rig().environment);
+    expect(old?.context.getOutputTimestamp).toBeUndefined();
+  });
+
   test('start resumes the context and plays the element', async () => {
     const r = rig();
     const output = createVoiceOutput(r.environment);
