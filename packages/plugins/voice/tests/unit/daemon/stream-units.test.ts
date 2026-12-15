@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { decodeDownlinkUnit, type StreamSnapshot } from '../../../contract/index.ts';
-import { packUnit } from '../../../daemon/lib/stream/units.ts';
+import { NonceLedger, packUnit } from '../../../daemon/lib/stream/units.ts';
 
 /** A class A unit's snapshot slot is 510 bytes: a refusal that does not fit with everything else says itself first. */
 describe('a snapshot that is larger than its slot', () => {
@@ -31,5 +31,34 @@ describe('a snapshot that is larger than its slot', () => {
       packUnit({ linkClass: 'clean', base: crowded, words: undefined, reply: undefined }),
     );
     expect(decoded.snapshot.last).toEqual(crowded.last);
+  });
+});
+
+describe('NonceLedger: the proof wants a nonce issued after the pause', () => {
+  const clock = { after: () => () => undefined };
+  test('the very next nonce after the pause proves the phone, and one issued before it does not', async () => {
+    const ledger = new NonceLedger();
+    ledger.issue('aaaaaaaaaaaaaaaa');
+    const pausedAfter = ledger.last;
+    ledger.echo('aaaaaaaaaaaaaaaa'); // issued before the pause
+    ledger.issue('bbbbbbbbbbbbbbbb');
+    const waiting = ledger.proof(pausedAfter, clock);
+    ledger.echo('bbbbbbbbbbbbbbbb'); // the next one: issued after the pause
+    expect(await waiting).toBe(true);
+  });
+  test('an echo of a nonce issued before the pause is no proof', async () => {
+    const ledger = new NonceLedger();
+    ledger.issue('aaaaaaaaaaaaaaaa');
+    const pausedAfter = ledger.last;
+    ledger.echo('aaaaaaaaaaaaaaaa');
+    const expiries: (() => void)[] = [];
+    const waiting = ledger.proof(pausedAfter, {
+      after: (_ms, fn) => {
+        expiries.push(fn);
+        return () => undefined;
+      },
+    });
+    for (const expire of expiries) expire();
+    expect(await waiting).toBe(false);
   });
 });
