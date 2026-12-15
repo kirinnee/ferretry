@@ -177,6 +177,20 @@ describe('the account seam refuses every merge-shaped write but the one merge', 
     expect(sent.map(each => each.method)).toEqual(['POST', 'PATCH', 'GET']);
   });
 
+  test('api() sends a path with a broken percent escape as it is, and still refuses a merge-shaped one', async () => {
+    const { http, sent } = adapter();
+    const s = serviceOver(http);
+    await s.api('github-1' as never, { method: 'GET', path: '/repos/acme/app/issues/%E0%A4%A' } as GitApiCall);
+    expect(sent.map(each => each.method)).toEqual(['GET']);
+    await expect(
+      s.api(
+        'github-1' as never,
+        { method: 'POST', path: '/repos/acme/app/pulls/12/merge-async%E0%A4%A' } as GitApiCall,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(sent).toHaveLength(1);
+  });
+
   test.each([
     ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge-async'],
     ['api', '-X', 'POST', 'repos/acme/app/pulls/12/merge-async'],
