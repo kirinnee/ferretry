@@ -24,7 +24,7 @@ import type { ChildHandle, Clock, Log, SpawnPort } from '@ferretry/kernel/contra
 import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { GIT_ACCOUNT_CODES, GIT_PROVIDERS } from '../../../contract/index.ts';
-import { type AgentKey } from './agent-key.ts';
+import type { AgentKey } from './agent-key.ts';
 import { forgeFor } from '../../forges/index.ts';
 import { type LeftoverAgents, sweepLeftoverAgents } from './sweep.ts';
 
@@ -132,8 +132,31 @@ export class AgentSupervisor {
 
   /** The key is gone for good: its agent ends and its public key file goes (a stale `.sock` is removed by the next start or the boot sweep). */
   async release(id: AgentKey): Promise<void> {
+    const live = this.#running.get(id);
     this.stop(id);
-    await this.folder.remove(`${id}.pub`).catch(() => undefined);
+    if (live !== undefined) {
+      const gone = live.child.exited.then(
+        () => true,
+        () => true,
+      );
+      const stopped = await Promise.race([gone, this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false)]);
+      if (!stopped) {
+        live.child.kill('SIGKILL');
+        if (!(await Promise.race([gone, this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false)])))
+          throw unavailable();
+      }
+    } else {
+      const leaving = this.#stopping.get(id);
+      if (
+        leaving !== undefined &&
+        !(await Promise.race([
+          leaving.then(() => true),
+          this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false),
+        ]))
+      )
+        throw unavailable();
+    }
+    await this.folder.remove(`${id}.pub`);
   }
 
   /** The daemon is stopping: every agent ends. The folder stays: a running ferret's paths must mean the same next run. */

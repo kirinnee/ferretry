@@ -219,7 +219,7 @@ export default definePlugin({
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
     // `ssh` asks a GitHub host who it signs in as (`-T`, batch mode) after `ssh -G` says it is GitHub (the owner map proposal).
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
+    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,

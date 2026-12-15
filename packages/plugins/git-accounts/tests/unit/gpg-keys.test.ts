@@ -324,7 +324,15 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
   const runFolder = tmpRunFolder();
   const home = mkdtempSync(`${scratch}/home-`);
   const held: { source?: Source; state?: StatePort } = {};
-  const impl = gitAccountsDaemon({ runFolder });
+  const impl = gitAccountsDaemon({
+    runFolder,
+    commonDirectory: async folder => {
+      const root = (projects as { path: string }[]).find(
+        project => folder === project.path || folder.startsWith(`${project.path}/`),
+      );
+      return root === undefined ? undefined : `${root.path}/.git`;
+    },
+  });
   const wrapped = {
     ...impl,
     build: (ctx: never) => {

@@ -28,9 +28,10 @@ import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { ownerMapRoutes } from './features/owner-map/routes.ts';
 import { OwnerProposals } from './features/owner-map/proposals.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
-import { ProjectKeyService, type RemoteKey } from './features/project-keys/service.ts';
+import { ProjectKeyService } from './features/project-keys/service.ts';
 import { AccountBook } from './lib/accounts.ts';
-import { accountForFolder } from './lib/account-for-folder.ts';
+import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
+import { checkoutCommonDirectory } from './adapters/checkout.ts';
 import { AccountLocks } from './lib/account-locks.ts';
 import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
@@ -42,6 +43,7 @@ import { GitAccountsService } from './lib/service.ts';
  * their own sealed document, opened here and given to the key service alone.
  */
 export interface GitAccountsOverrides {
+  readonly commonDirectory?: CommonDirectory;
   /** A test's own folder for the agents (the kernel's test roots are an in-memory map, which a real ssh-agent cannot bind in). */
   readonly runFolder?: RunFolder;
   /** A test's own process table for the boot sweep: it must never see (or signal) a real process of the machine it runs on. */
@@ -83,6 +85,16 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         'ssh-agent': programLocator({ name: 'ssh-agent', trustedWith: 'an account key' }, locatorPorts),
         'ssh-add': programLocator({ name: 'ssh-add', trustedWith: 'an account key' }, locatorPorts),
       };
+      const commonDirectory =
+        overrides.commonDirectory ??
+        checkoutCommonDirectory(
+          kernel.spawn,
+          programLocator({ name: 'git', trustedWith: 'checkout identity' }, locatorPorts),
+          async path => {
+            const result = await kernel.paths.checkDirectory(path);
+            return result.ok ? result.value.realPath : undefined;
+          },
+        );
       // GnuPG receives public packets only. Private packets stay in the daemon's memory signer.
       const gnupg = new GpgSigners(kernel.spawn, runFolder, kernel.log, kernel.clock, {
         gpg: programLocator({ name: 'gpg', trustedWith: 'an account key' }, locatorPorts),
@@ -142,7 +154,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           const failure = results.find(result => result.status === 'rejected');
           if (failure?.status === 'rejected') throw failure.reason;
           const detached = results[0];
-          return detached?.status === 'fulfilled' ? ((detached.value as readonly RemoteKey[] | undefined) ?? []) : [];
+          return detached?.status === 'fulfilled' ? ((detached.value as readonly string[] | undefined) ?? []) : [];
         },
         // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
         ghLocator(locatorPorts),
@@ -179,6 +191,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       keys.gpg = gpgService;
       const gh = new GhRunner({
+        commonDirectory,
         accounts: service,
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
@@ -220,6 +233,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             {
               id: 'git-accounts',
               item: accountLaunchParts({
+                commonDirectory,
                 projects: async () => (await projects.current()?.list()) ?? [],
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
@@ -231,7 +245,12 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
               item: ghShimLaunchParts(
                 shimFolders,
                 async folder => {
-                  const linked = accountForFolder(folder, (await projects.current()?.list()) ?? [], () => true);
+                  const linked = await accountForFolder(
+                    folder,
+                    (await projects.current()?.list()) ?? [],
+                    () => true,
+                    commonDirectory,
+                  );
                   return linked !== undefined;
                 },
                 () => closeGhConfig(shimFolder),

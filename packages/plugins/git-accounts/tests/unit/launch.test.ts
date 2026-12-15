@@ -1,3 +1,4 @@
+import { fakeCheckouts } from './fake-checkouts.ts';
 import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { forgeFor } from '../../daemon/forges/index.ts';
-import { accountForFolder } from '../../daemon/lib/account-for-folder.ts';
+import { accountForFolder as resolveAccount } from '../../daemon/lib/account-for-folder.ts';
 import {
   type AccountKit,
   gitEnvironment,
@@ -45,48 +46,51 @@ const KIT: AccountKit = {
   signing: true,
 };
 const everyone = () => true;
+const trees = { '/work-worktrees/app-3f2b8c1e/feature-x': '/work/app' };
+const accountForFolder = (folder: string, projects: readonly ProjectInfo[], exists: (id: string) => boolean) =>
+  resolveAccount(folder, projects, exists, fakeCheckouts(projects, trees));
 
 describe('which account a folder pushes as (one resolver)', () => {
   const a = account(1, 'alice');
-  test('the folder is inside a project: the project’s FIRST linked account', () => {
+  test('the folder is inside a project: the project’s FIRST linked account', async () => {
     const projects = [project('/work/app', { accounts: [a.id, 'github-2'] })];
-    expect(accountForFolder('/work/app', projects, everyone)?.account).toBe(a.id);
-    expect(accountForFolder('/work/app/packages/x', projects, everyone)?.account).toBe(a.id);
-    expect(accountForFolder('/work/app/', projects, everyone)?.account).toBe(a.id);
+    expect((await accountForFolder('/work/app', projects, everyone))?.account).toBe(a.id);
+    expect((await accountForFolder('/work/app/packages/x', projects, everyone))?.account).toBe(a.id);
+    expect((await accountForFolder('/work/app/', projects, everyone))?.account).toBe(a.id);
   });
-  test('outside every project, or a sibling that only shares a prefix: nothing', () => {
+  test('outside every project, or a sibling that only shares a prefix: nothing', async () => {
     const projects = [project('/work/app', { accounts: [a.id] })];
-    expect(accountForFolder('/work/app-two', projects, everyone)).toBeUndefined();
-    expect(accountForFolder('/work', projects, everyone)).toBeUndefined();
-    expect(accountForFolder('/elsewhere', projects, everyone)).toBeUndefined();
+    expect(await accountForFolder('/work/app-two', projects, everyone)).toBeUndefined();
+    expect(await accountForFolder('/work', projects, everyone)).toBeUndefined();
+    expect(await accountForFolder('/elsewhere', projects, everyone)).toBeUndefined();
   });
-  test('a project with no linked account gives nothing', () => {
-    expect(accountForFolder('/work/app', [project('/work/app')], everyone)).toBeUndefined();
+  test('a project with no linked account gives nothing', async () => {
+    expect(await accountForFolder('/work/app', [project('/work/app')], everyone)).toBeUndefined();
   });
-  test('the repository the folder is in names its own account over the project’s', () => {
+  test('the repository the folder is in names its own account over the project’s', async () => {
     const projects = [
       project('/work/app', {
         accounts: ['github-1'],
         repos: [{ path: 'api', account: 'github-2' }, { path: 'web' }, { path: 'api/vendor/lib', account: 'github-3' }],
       }),
     ];
-    expect(accountForFolder('/work/app/api/src', projects, everyone)?.account).toBe('github-2');
-    expect(accountForFolder('/work/app/api/vendor/lib/x', projects, everyone)?.account).toBe('github-3');
-    expect(accountForFolder('/work/app/web', projects, everyone)?.account).toBe('github-1');
-    expect(accountForFolder('/work/app', projects, everyone)?.account).toBe('github-1');
+    expect((await accountForFolder('/work/app/api/src', projects, everyone))?.account).toBe('github-2');
+    expect((await accountForFolder('/work/app/api/vendor/lib/x', projects, everyone))?.account).toBe('github-3');
+    expect((await accountForFolder('/work/app/web', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/app', projects, everyone))?.account).toBe('github-1');
   });
-  test('the longest project wins when projects nest', () => {
+  test('the longest project wins when projects nest', async () => {
     const projects = [project('/work', { accounts: ['github-1'] }), project('/work/inner', { accounts: ['github-2'] })];
-    expect(accountForFolder('/work/inner/x', projects, everyone)?.account).toBe('github-2');
-    expect(accountForFolder('/work/other', projects, everyone)?.account).toBe('github-1');
+    expect((await accountForFolder('/work/inner/x', projects, everyone))?.account).toBe('github-2');
+    expect((await accountForFolder('/work/other', projects, everyone))?.account).toBe('github-1');
   });
-  test('an account that no longer exists is never swapped for another', () => {
+  test('an account that no longer exists is never swapped for another', async () => {
     const projects = [
       project('/work/app', { accounts: ['github-1', 'github-2'], repos: [{ path: 'api', account: 'github-9' }] }),
     ];
     const exists = (id: string) => id !== 'github-1' && id !== 'github-9';
-    expect(accountForFolder('/work/app', projects, exists)).toBeUndefined();
-    expect(accountForFolder('/work/app/api', projects, exists)).toBeUndefined();
+    expect((await accountForFolder('/work/app', projects, exists))?.available).toBe(false);
+    expect((await accountForFolder('/work/app/api', projects, exists))?.available).toBe(false);
   });
 });
 
@@ -167,6 +171,7 @@ describe('the launch source', () => {
     return {
       asked,
       source: accountLaunchParts({
+        commonDirectory: fakeCheckouts(projects, trees),
         projects: async () => projects,
         accounts: async () => [a, b],
         // `launchKit(account, project)`: the one function a launch and the push check both call.
@@ -219,40 +224,15 @@ describe('the launch source', () => {
 
   test('a project the registry does not know, or an account that is not connected, gives nothing', async () => {
     expect(await source([]).source.parts(spec('/work/app'))).toEqual([]);
-    expect(await source([project('/work/app', { accounts: ['github-77'] })]).source.parts(spec('/work/app'))).toEqual(
-      [],
-    );
-  });
-});
-
-describe('the work tree rule of the one resolver', () => {
-  const app = project('/work/app', {
-    id: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc' as ProjectInfo['id'],
-    name: 'App',
-    accounts: ['github-1'],
-  });
-  test('<name>-<id8> directly inside a `*-worktrees` folder is the project’s, however deep the tree', () => {
-    for (const folder of [
-      '/work-worktrees/app-3f2b8c1e',
-      '/work-worktrees/app-3f2b8c1e/feature',
-      '/work-worktrees/renamed-3f2b8c1e/feature/src',
-      '/work-worktrees/3f2b8c1e/feature',
-    ])
-      expect(accountForFolder(folder, [app], everyone)).toMatchObject({ account: 'github-1', project: app.id });
-  });
-  test('anything else is not', () => {
-    for (const folder of [
-      '/work-worktrees/app-3f2b8c1f/feature',
-      '/elsewhere/app-3f2b8c1e/feature',
-      '/work-worktrees/xapp3f2b8c1e/feature',
-    ])
-      expect(accountForFolder(folder, [app], everyone)).toBeUndefined();
+    const parts = await source([project('/work/app', { accounts: ['github-77'] })]).source.parts(spec('/work/app'));
+    expect(envOf(parts)[0]?.GIT_SSH_COMMAND).toContain('IdentityAgent=none');
   });
 });
 
 describe('a key that cannot be served says so in the pane, and runs with no identity', () => {
   const launch = (who: GitAccount, kit: () => Promise<AccountKit>, gpg?: () => Promise<GpgKit | undefined>) =>
     accountLaunchParts({
+      commonDirectory: fakeCheckouts([project('/work/app')]),
       projects: async () => [project('/work/app', { accounts: ['github-1'] })],
       accounts: async () => [who],
       kit,
