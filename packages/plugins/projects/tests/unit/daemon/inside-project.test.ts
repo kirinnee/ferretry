@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectRefusalSchema, ProjectRegistrationSchema } from '../../../contract/index.ts';
-import { discoverProject } from '../../../daemon/lib/discover.ts';
+import { noteStartedFolder } from '../../../daemon/lib/discover.ts';
 import { fakeMachine, registryOver } from './support.ts';
 
 /** `/work/nitroso` is a project; `zinc` and `helium` are repositories inside it; `/work/nitroso-old` only SHARES its name prefix. */
@@ -133,18 +133,21 @@ describe('a folder that contains registered projects lists them', () => {
   });
 });
 
-describe('a ferret started inside a project registers no second one', () => {
-  test('a repository inside a registered project registers nothing; one outside every project still does', async () => {
+describe('a ferret started inside a project suggests no second one', () => {
+  test('a repository inside a registered project is not marked; one outside every project is, and still not registered', async () => {
     const over = registryOver(machine());
     await over.registry.register({ kind: 'existing-folder', path: '/work/nitroso' });
     const before = structuredClone(over.store.file);
+    const marked: string[] = [];
+    const seen = { markSeen: async (root: string) => void marked.push(root) };
 
-    await discoverProject({ folder: '/work/nitroso/zinc' }, over.machine, over.registry);
-    await discoverProject({ folder: '/work/nitroso/helium' }, over.machine, over.registry);
+    await noteStartedFolder({ folder: '/work/nitroso/zinc' }, over.machine, over.registry, seen);
+    await noteStartedFolder({ folder: '/work/nitroso/helium' }, over.machine, over.registry, seen);
+    expect(marked).toEqual([]);
+
+    await noteStartedFolder({ folder: '/work/nitroso-old' }, over.machine, over.registry, seen);
+    expect(marked).toEqual(['/work/nitroso-old']);
     expect(over.store.file).toEqual(before);
-
-    await discoverProject({ folder: '/work/nitroso-old' }, over.machine, over.registry);
-    expect(over.store.file.projects.map(project => project.path)).toEqual(['/work/nitroso', '/work/nitroso-old']);
   });
 });
 

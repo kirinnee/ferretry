@@ -12,9 +12,10 @@ import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
+import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
-import { discoverProject } from './lib/discover.ts';
+import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { listRoute, registerRoute, removeRoute, renameRoute } from './lib/routes.ts';
 
@@ -25,7 +26,12 @@ import { listRoute, registerRoute, removeRoute, renameRoute } from './lib/routes
  *
  * `folders`, `repoScan` and `fileIndex` are what a test replaces (a map of folders instead of a machine).
  */
-export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps, fileIndex?: FileIndexDeps) =>
+export const implementProjects = (
+  folders?: ProjectFolders,
+  repoScan?: ScanDeps,
+  fileIndex?: FileIndexDeps,
+  suggestionWalk?: SuggestionsWalk,
+) =>
   implementDaemon(manifest, {
     build: ({ kernel, uses }) => {
       const machine = folders ?? kernelFolders(kernel);
@@ -44,6 +50,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
+      const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser);
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
@@ -61,13 +68,20 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
           'DELETE /v1/projects/:id': removeRoute(registry),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          ...suggested.routes,
           ...files.routes,
         },
         // No watcher (D5): a ferret that stops working in a project, a project registered again or removed refreshes its index.
         subscribers: {
           'ferrets.changed': async change => await files.refresh.ferretChanged(change as FerretChange),
-          'projects.registered': payload => files.refresh.registered((payload as { id: string }).id),
-          'projects.removed': payload => files.refresh.removed((payload as { id: string }).id),
+          'projects.registered': payload => {
+            kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
+            files.refresh.registered((payload as { id: string }).id);
+          },
+          'projects.removed': payload => {
+            kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
+            files.refresh.removed((payload as { id: string }).id);
+          },
         },
         // The folders a governed device may start a ferret in as an ordinary act (Ferrets reads this, never the registry).
         hooks: {
@@ -92,8 +106,8 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
                   };
             },
           },
-          // A ferret started in a repository nobody registered: it becomes a project (a known one is left as it is).
-          'ferret.started': async started => await discoverProject(started, machine, registry),
+          // A ferret started in a repository nobody registered: the folder is suggested, never registered.
+          'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
         provides: {
           projects: {

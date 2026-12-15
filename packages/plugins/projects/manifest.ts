@@ -20,6 +20,7 @@ import {
   ProjectsFileSchema,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
+  SUGGESTIONS_STATE,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -49,7 +50,7 @@ export default definePlugin({
   provides: { projects: ProjectsPort },
 
   // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
-  // terminal access. `ferret.started`: a ferret started in an unregistered repository registers it. Neither grants anything.
+  // terminal access. `ferret.started`: a ferret started in an unregistered repository gets that folder suggested (never registered). Neither grants anything.
   hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
 
   /**
@@ -75,6 +76,40 @@ export default definePlugin({
         noStore: true,
         audit: { record: PROJECT_REGISTERED_AUDIT },
         guard: { none: 'answers the registered record; no pane, page or vault text' },
+      }),
+      // NEW in P3: folders worth making projects of (a repository, or a folder holding some), found by a bounded scan of the home
+      // and by where ferrets were started. A suggestion is never registered by itself. A person's read (names only).
+      route('GET /v1/projects/suggestions', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of folder names under the home that could be projects' },
+        guard: {
+          none: 'folder names, repository folder names and counts only; no file content, no pane, page or vault text',
+        },
+      }),
+      route('POST /v1/projects/suggestions/scan', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'a scan only reads the home folder and replaces the held result with what it finds again, so a repeat is the same scan',
+        audit: {
+          skip: 'starts the same read of folder names the suggestions route answers from; changes nothing on the host',
+        },
+        guard: { none: 'answers the held suggestions and that a scan is running; folder names only' },
+      }),
+      route('POST /v1/projects/suggestions/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'putting a folder off adds it to a set, so a repeat after a lost answer leaves the same set',
+        audit: { skip: 'remembers that a folder name is not wanted as a suggestion; registers and changes nothing' },
+        guard: { none: 'answers the held suggestions; folder names only' },
       }),
       // NEW in B5-19 S3, S4: where a clone or a repo scan stands (phase, git's own percent or the scan's own counts, and the
       // project or the repositories when done).
@@ -255,7 +290,7 @@ export default definePlugin({
   ],
 
   data: {
-    state: [PROJECTS_STATE],
+    state: [PROJECTS_STATE, SUGGESTIONS_STATE],
     // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
     config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
