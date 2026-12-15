@@ -60,6 +60,14 @@ const viewport = (width: number): void => {
   );
 };
 
+/** Sets the width on the DOM that is mounted NOW and tells the view (it listens for `resize`), so the order of files in one process never matters. */
+const resizeTo = async (width: number): Promise<void> => {
+  await interact(() => {
+    viewport(width);
+    window.dispatchEvent(new Event('resize'));
+  });
+};
+
 const view = (client: PullsClient) => <PullFilesView client={client} number={7} project={P} repo={REPO} />;
 const ready = async (container: HTMLElement): Promise<void> =>
   await settleUntil(() => container.querySelector('[data-pulls-files="ready"]') !== null, 'the files', interact);
@@ -111,10 +119,10 @@ describe('Markdown in the Files tab', () => {
   });
 
   it('Rendered draws the old and the new file side by side on a wide screen, old first; Raw diff brings the diff back', async () => {
-    viewport(1280);
     const asked: Asked[] = [];
     const { container, unmount } = await mount(view(fakeClient(TEXTS, asked)));
     await ready(container);
+    await resizeTo(1280);
     await choose(container, 'docs/guide.md', 'rendered');
     const guide = card(container, 'docs/guide.md');
     await settleUntil(() => guide.querySelector('[data-rendered-diff]') !== null, 'the rendered diff', interact);
@@ -134,9 +142,9 @@ describe('Markdown in the Files tab', () => {
   });
 
   it('below 768 px the two versions stack, the new one first', async () => {
-    viewport(390);
     const { container, unmount } = await mount(view(fakeClient(TEXTS)));
     await ready(container);
+    await resizeTo(390);
     await choose(container, 'docs/guide.md', 'rendered');
     const guide = card(container, 'docs/guide.md');
     await settleUntil(() => guide.querySelector('[data-rendered-diff]') !== null, 'the rendered diff', interact);
