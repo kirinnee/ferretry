@@ -37,8 +37,14 @@ export type LeafMade =
 export interface HeldFolder {
   /** The real path of the object held (links resolved), as the machine says it NOW. */
   readonly real: string;
-  /** The names in the held folder, files and folders only (a link is never listed); `more` when it held more than `limit`. */
-  entries(limit: number): Promise<{ readonly entries: readonly RawFolderEntry[]; readonly more: boolean } | undefined>;
+  /**
+   * The names in the held folder, files and folders only (a link is never listed); `more` when it held more than `limit`, or
+   * when the caller's `budget` ran out part-way (the listing stops where it stands and says so).
+   */
+  entries(
+    limit: number,
+    budget?: WorkBudget,
+  ): Promise<{ readonly entries: readonly RawFolderEntry[]; readonly more: boolean } | undefined>;
   /**
    * What is AT `<held>/<name>`, the leaf never followed: nothing, a link (or a name the machine refuses to look at), or
    * something else that is there.
