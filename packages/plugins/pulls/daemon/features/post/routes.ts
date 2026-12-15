@@ -21,6 +21,7 @@ import {
   PostReplyRequestSchema,
   PosterAnswerSchema,
   PostUnknownAnswerSchema,
+  type PokeRequest,
   PULLS_AUDIT,
   PULLS_CODES,
   OWN_PULL_SENTENCE,
@@ -58,6 +59,8 @@ export interface PostServices {
   readonly record: () => ((draft: AuditDraft) => Promise<void>) | undefined;
   /** Where a failed audit write is said, after the post it belongs to has gone out. */
   readonly log: Pick<Log, 'error'>;
+  /** The edge (P10): the repository was just acted on, so look at it now. Fire and forget; it never throws. */
+  readonly poke: (request: PokeRequest) => void;
 }
 
 /** The three comment kinds: one `body`, and nothing else to check. */
@@ -198,6 +201,15 @@ export function postRoutes(services: PostServices) {
         { account: target.account, repo, number },
         job,
       ).catch(() => ({ kind: 'unknown' }) as const);
+      // A post that went out, or may have, changes what GitHub shows: bring the next look at the repository forward.
+      // A review and a thread resolved are the same edge as a comment, so they poke here too (one place, every kind).
+      if (settled.kind !== 'refused')
+        services.poke({
+          project: target.project,
+          owner: repo.owner,
+          repo: repo.name,
+          reason: kind === 'review' || kind === 'resolve' ? 'review' : 'comment',
+        });
       if (settled.kind === 'done') {
         await audit('succeeded', { commentId: settled.value.id });
         // `replayed` is the kernel's to say: a repeat is answered from its receipt, with `x-fy-replayed`.

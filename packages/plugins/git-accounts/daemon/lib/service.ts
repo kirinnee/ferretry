@@ -3,6 +3,8 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   GIT_ACCOUNT_CODES,
+  GIT_JOB_LOG_DEFAULT_BYTES,
+  GIT_JOB_LOG_MAX_BYTES,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
   type GitAccountId,
@@ -12,9 +14,10 @@ import {
   type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
+  type GitJobLog,
+  type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
-  isGpgKey,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
@@ -41,8 +44,11 @@ export class GitAccountsService {
     private readonly scratch: ScratchPort,
     /** Tells the rest of the daemon an account is gone, once its token and record are. */
     private readonly removed: (id: GitAccountId) => unknown,
-    /** Runs once an account is on its way out, after its keys are off GitHub and before its token goes (B3: stops its agent, drops its private key). */
-    private readonly beforeForget: (id: GitAccountId) => Promise<void>,
+    /**
+     * Runs once an account is on its way out, before its token goes: stops its agents and signers, drops every private key, and
+     * deletes project registrations with the token, and answers titles still waiting for deletion in their durable records.
+     */
+    private readonly beforeForget: (id: GitAccountId) => Promise<readonly string[]>,
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
@@ -80,6 +86,41 @@ export class GitAccountsService {
       ...(call.body === undefined ? {} : { json: call.body }),
     });
     return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** A job's log (see `GitAccountsApi.jobLog`): the token reaches `api.github.com` only, never the blob host. */
+  async jobLog(id: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog> {
+    const plain = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !plain.test(job.owner) ||
+      !plain.test(job.repo) ||
+      job.owner === '..' ||
+      job.repo === '..' ||
+      !Number.isSafeInteger(job.jobId) ||
+      job.jobId < 1
+    )
+      throw new ApiError(403, 'that is not a job log Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
+    const asked = options?.maxBytes ?? GIT_JOB_LOG_DEFAULT_BYTES;
+    const maxBytes = Math.min(
+      Math.max(Math.floor(Number.isFinite(asked) ? asked : GIT_JOB_LOG_DEFAULT_BYTES), 1024),
+      GIT_JOB_LOG_MAX_BYTES,
+    );
+    const token = await this.#tokenOf(id);
+    const answer = await this.http.logText({
+      url: `https://api.github.com/repos/${job.owner}/${job.repo}/actions/jobs/${job.jobId}/logs`,
+      bearer: token,
+      maxBytes,
+    });
+    if (answer.status === 200 && answer.log !== undefined) return answer.log;
+    if (answer.status === 404 || answer.status === 410)
+      throw new ApiError(
+        404,
+        'GitHub has no log for that job (it may have expired)',
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
+    if (answer.status === 401 || answer.status === 403)
+      throw new ApiError(403, 'GitHub would not show that log to this account', GIT_ACCOUNT_CODES.providerRefused);
+    throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
   }
 
   /**
@@ -247,7 +288,7 @@ export class GitAccountsService {
 
   async #removeLocked(id: GitAccountId): Promise<GitAccountRemoved> {
     // Storage reads can fail too: first close every local capability, independently of metadata/token availability.
-    await this.beforeForget(id);
+    const projectKeys = await this.beforeForget(id);
     const account = await this.book.find(id);
     if (account === undefined) {
       // A token with no record (a connect whose record never landed) must still be removable, or it is stranded.
@@ -258,23 +299,19 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [],
+        keysLeftOnProvider: [...projectKeys],
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
     }
-    const left: string[] = [];
+    const left: string[] = [...projectKeys];
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
-    const registered = [
-      { key: account.keys.ssh, base: forge.keyPaths.auth },
-      { key: account.keys.signing, base: isGpgKey(account.keys.signing) ? forge.keyPaths.gpg : forge.keyPaths.signing },
-    ];
+    const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
     // Stop local signing before remote I/O. The lock keeps the snapshot and the capability consistent with creates.
     const token = await this.book.token(id);
     for (const { key, base } of registered) {
-      // A key the person already had (`source: own`) was never ours to delete.
-      if (key === undefined || key.source === 'own') continue;
+      if (key === undefined) continue;
       if (key.hostKeyId === undefined) {
         if (key.registrationPending === true && key.openpgpFingerprint !== undefined)
           gpgUploadsToCheck.push(key.openpgpFingerprint);

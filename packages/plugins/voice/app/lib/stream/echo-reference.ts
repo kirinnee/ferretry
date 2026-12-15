@@ -74,9 +74,15 @@ export interface EchoReferenceOptions {
 const KEEP_S = 3;
 /** A reply has ended when this long has passed with nothing playing. */
 const ENDED_S = 0.5;
-/** Two clock readings this close (samples) are the same moment, up to the clocks' own jitter: the timeline stays continuous. */
-const JITTER = Math.round(0.004 * STREAM_SAMPLE_RATE);
-const DRIFT = 0.05;
+/**
+ * Two clock readings this close (samples) are the same moment, up to the clocks' own jitter: the timeline stays continuous and
+ * the read point does not move at all. Main-thread reads of two contexts' clocks step by 6–9 ms from block to block (measured,
+ * c60), and a filter whose read point moves that much every 128 ms never converges. Following them even slowly does not help: a
+ * read point that glides moves by a whole sample every few hundred milliseconds, and each such step undoes a filter that had taken
+ * 40 dB out (measured in Chrome, c60 seed). Where the read point sits within the jitter is the canceller's delay search's to find;
+ * a real jump (a resumed output, a new device, clocks drifted 30 ms apart) re-anchors at once.
+ */
+const JITTER = Math.round(0.03 * STREAM_SAMPLE_RATE);
 
 interface Piece {
   readonly from: number;
@@ -91,6 +97,11 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
   let output: ClockContext | undefined;
   /** Where the next block should start if the clocks agree: the end of the last block. */
   let expected: number | undefined;
+  /**
+   * Where (samples, on the output's timeline) the output stood while it was suspended: its clock stops there, so a microphone block
+   * that maps before it was heard (in part) while nothing played, and is not compared with what played before the pause.
+   */
+  let frozen: number | undefined;
   /** Sound was noted since the last report. */
   let unreported = false;
   let lastEnd = 0;
@@ -167,15 +178,28 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
     bind(next) {
       output = next;
       expected = undefined;
+      frozen = undefined;
     },
     cancel(block, micContext, playbackTime) {
       const length = block.length;
       const reference = new Float32Array(length);
+      // A PAUSE IS NOT IDLE. A suspended output (the player paused the reply) plays nothing, but the reply goes on from the same
+      // point: the canceller passes the microphone through and keeps everything it learned, and the timeline keeps its place.
+      if (output?.state === 'suspended' || output?.state === 'interrupted') {
+        frozen = stamp(output).contextTime * STREAM_SAMPLE_RATE;
+        return canceller.process(block, reference, true);
+      }
       const mapped = output?.state === 'running' ? place(output, micContext, length, playbackTime) : undefined;
+      if (output !== undefined && mapped !== undefined && frozen !== undefined) {
+        // Captured (in part) before the output ran again: still the pause. Bounded: a block a second past it is not.
+        if (mapped.measured < frozen && frozen - mapped.measured < STREAM_SAMPLE_RATE)
+          return canceller.process(block, reference, true);
+        frozen = undefined;
+      }
       if (output !== undefined && mapped !== undefined) {
         const { measured, out } = mapped;
         const gap = expected === undefined ? Number.POSITIVE_INFINITY : measured - expected;
-        const start = Math.abs(gap) < JITTER && expected !== undefined ? expected + DRIFT * gap : measured;
+        const start = Math.abs(gap) < JITTER && expected !== undefined ? expected : measured;
         expected = start + length;
         const first = Math.round(start);
         for (const piece of pieces) {
@@ -191,6 +215,7 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
     },
     drop() {
       expected = undefined;
+      frozen = undefined;
       canceller.drop();
     },
     reset() {
@@ -198,6 +223,7 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
       lastEnd = 0;
       unreported = false;
       expected = undefined;
+      frozen = undefined;
       canceller.reset();
     },
   };

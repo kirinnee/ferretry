@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
-import { listRoute, registerRoute, removeRoute, renameRoute } from '../../../daemon/lib/routes.ts';
+import { listRoute, registerRoute, renameRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
 const callWith = (body: unknown, params: Record<string, string> = {}): CallContext =>
@@ -159,39 +159,6 @@ describe('POST /v1/projects with kind clone, into a folder inside a project (B5-
       refusal: { code: 'inside_project', project: { name: 'Nitroso' } },
     });
     expect(store.file.projects.map(project => project.path)).toEqual(['/work/nitroso']);
-  });
-});
-
-describe('DELETE /v1/projects/:id', () => {
-  test('forgets the project and answers the record it removed', async () => {
-    const { registry, store, said } = over();
-    const added = await registry.register({ kind: 'existing-folder', path: '/work/alpha' });
-    if (!added.ok) throw new Error('setup');
-    const removed = answer(
-      await removeRoute(registry)(callWith(undefined, { id: encodeURIComponent(added.value.id) })),
-    );
-    expect(removed.status).toBe(200);
-    expect(removed.json).toEqual(added.value);
-    expect(store.file.projects).toEqual([]);
-    expect(said.at(-1)).toBe(`removed ${added.value.id}`);
-  });
-
-  test('an id that is not a project id is 400, before the registry is asked', async () => {
-    const { registry, machine } = over();
-    const route = removeRoute(registry);
-    expect(await failure(() => route(callWith(undefined, { id: 'not-an-id' })))).toMatchObject({
-      status: 400,
-      code: 'invalid_project_id',
-    });
-    expect(await failure(() => route(callWith(undefined)))).toMatchObject({ status: 400, code: 'invalid_project_id' });
-    expect(machine.calls).toEqual([]);
-  });
-
-  test('a well-formed id nobody holds is 404 not-found', async () => {
-    const { registry } = over();
-    expect(
-      await failure(() => removeRoute(registry)(callWith(undefined, { id: '00000000-0000-4000-8000-0000000000ff' }))),
-    ).toMatchObject({ status: 404, code: 'not-found', message: 'no project 00000000-0000-4000-8000-0000000000ff' });
   });
 });
 

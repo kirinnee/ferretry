@@ -65,6 +65,7 @@ function servePull(github: FakeGithub, seed: Seed = {}, sha = SHA): void {
   ]);
   github.set(`${BASE}/commits/${sha}/check-runs?per_page=100`, { check_runs: seed.ci ?? [] });
   github.set(`${BASE}/actions/runs?head_sha=${sha}&per_page=50`, { workflow_runs: [] });
+  github.set(`${BASE}/actions/runs?per_page=20`, { workflow_runs: [] });
   github.set(`${BASE}/pulls/${number}/reviews?per_page=100`, seed.reviews ?? []);
   github.set(`${BASE}/issues/${number}/comments?per_page=100`, seed.comments ?? []);
 }
@@ -131,31 +132,63 @@ describe('watch: what is asked, and when', () => {
     expect(view.projects[0]?.needsAccount).toEqual([{ provider: 'github', owner: 'octo', name: 'widgets' }]);
   });
 
-  test('cadence: not due again before 5 minutes idle; 60 s once a screen has read; 30 s while CI runs', async () => {
+  test('cadence is per repository: 20 s while a PR is open; with none, 5 minutes, or 60 s once a screen has read', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: passed });
     const host = await boot(github);
     await host.runJob('pulls-watch');
     expect(looks(github)).toBe(1);
-    await host.clock.advance(60_000);
+    await host.clock.advance(10_000);
     await host.runJob('pulls-watch');
     expect(looks(github)).toBe(1);
-    await host.clock.advance(STEP);
+    // A PR is open there: the level check looks again after 20 s, CI running or not.
+    await host.clock.advance(11_000);
     await host.runJob('pulls-watch');
     expect(looks(github)).toBe(2);
-    // A screen reads the status: now every minute.
+    servePull(github, { ci: running });
+    await host.clock.advance(21_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(3);
+
+    // The PR closes: nothing is open in the repository any more, so it is quiet.
+    github.set(LIST, []);
+    github.set(`${BASE}/pulls/7`, closedPull);
+    await host.clock.advance(21_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(4);
+    await host.clock.advance(60_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(4);
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(5);
+    // A screen reads the status: a quiet repository is looked at every minute.
     await host.request('GET', '/v1/pulls/watch');
     await host.clock.advance(61_000);
     await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(3);
-    // CI running: every 30 s, screen or not.
+    expect(looks(github)).toBe(6);
+  });
+
+  test("one project's hot repository is looked at on its own cadence while its quiet one is left alone", async () => {
+    const github = new FakeGithub();
     servePull(github, { ci: running });
-    await host.clock.advance(61_000);
+    github.set('/repos/octo/quiet/pulls?state=open&sort=updated&direction=desc&per_page=30', []);
+    const host = await boot(github, {
+      projects: [
+        project({
+          repos: [
+            { path: 'widgets', provider: 'github', remote: 'https://github.com/octo/widgets' },
+            { path: 'quiet', provider: 'github', remote: 'https://github.com/octo/quiet' },
+          ],
+        }),
+      ],
+    });
+    const quiet = () => github.seen.filter(seen => seen.path.startsWith('/repos/octo/quiet/pulls?')).length;
     await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(4);
-    await host.clock.advance(31_000);
+    expect([looks(github), quiet()]).toEqual([1, 1]);
+    await host.clock.advance(21_000);
     await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(5);
+    expect([looks(github), quiet()]).toEqual([2, 1]);
   });
 
   test('a second look sends If-None-Match and costs nothing against the limit when nothing changed', async () => {
@@ -171,6 +204,19 @@ describe('watch: what is asked, and when', () => {
     expect(github.remaining).toBe(spent);
   });
 });
+
+const closedPull = {
+  number: 7,
+  title: 't',
+  state: 'closed',
+  merged_at: null,
+  html_url: 'https://github.com/o/r/pull/7',
+  user: null,
+  created_at: '2026-11-01T00:00:00Z',
+  updated_at: '2026-11-02T00:00:00Z',
+  head: { sha: SHA, ref: 'f' },
+  base: { ref: 'main' },
+};
 
 describe('watch: notifications', () => {
   test('the first look is a silent baseline; CI failing after it is ONE buzz, and the next tick says nothing', async () => {
@@ -264,7 +310,7 @@ describe('watch: notifications', () => {
       title: 't',
       state: 'open',
       html_url: 'https://github.com/o/r/pull/7',
-      user: null,
+      user: { login: 'octo-fake' },
       created_at: '2026-11-01T00:00:00Z',
       updated_at: '2026-11-02T00:00:00Z',
       head: { sha: SHA, ref: 'f' },
@@ -279,7 +325,7 @@ describe('watch: notifications', () => {
       state: 'closed',
       merged_at: '2026-11-03T00:00:00Z',
       html_url: 'https://github.com/o/r/pull/7',
-      user: null,
+      user: { login: 'octo-fake' },
       created_at: '2026-11-01T00:00:00Z',
       updated_at: '2026-11-02T00:00:00Z',
       head: { sha: SHA, ref: 'f' },
@@ -371,7 +417,8 @@ describe('watch: live, settings and removal', () => {
     await host.clock.advance(31_000);
     await host.runJob('pulls-watch');
     expect(count()).toBe(2);
-    expect(host.published.at(-1)?.payload).toEqual({ project: P1 });
+    // The repository and the PR that moved are named, so a PR page reads again only for its own PR.
+    expect(host.published.at(-1)?.payload).toEqual({ project: P1, repo: 'octo/widgets', numbers: [7] });
   });
 
   test('the status route answers per project with the effective choices, even for a project not watched (no account linked, so it is off)', async () => {
@@ -416,8 +463,6 @@ describe('watch: live, settings and removal', () => {
 });
 
 const P2 = '22222222-2222-4222-8222-222222222222';
-const P3 = '33333333-3333-4333-8333-333333333333';
-const P4 = '44444444-4444-4444-8444-444444444444';
 const everyone = (...ids: string[]) => ({ projects: Object.fromEntries(ids.map(id => [id, { watch: true }])) });
 
 describe('watch: one budget per account, shared by every project', () => {
@@ -494,19 +539,41 @@ describe('watch: one budget per account, shared by every project', () => {
     }
   });
 
-  test('a long list of projects is looked at three a pass, the longest-waiting first, so GitHub is not hit all at once', async () => {
+  test('a long list of repositories is looked at eight a pass, the longest-waiting first, so GitHub is not hit all at once', async () => {
+    const github = new FakeGithub();
+    const names = Array.from({ length: 10 }, (_, index) => `r${index}`);
+    for (const name of names)
+      github.set(`/repos/octo/${name}/pulls?state=open&sort=updated&direction=desc&per_page=30`, []);
+    const host = await boot(github, {
+      projects: [
+        project({
+          repos: names.map(name => ({ path: name, provider: 'github', remote: `https://github.com/octo/${name}` })),
+        }),
+      ],
+    });
+    const lists = () => github.seen.filter(seen => seen.path.includes('/pulls?state=open')).length;
+    await host.runJob('pulls-watch');
+    expect(lists()).toBe(8);
+    await host.clock.advance(1_000);
+    await host.runJob('pulls-watch');
+    expect(lists()).toBe(10);
+  });
+
+  test('ten projects that link the same account and repository cost ONE read, not ten', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const ids = [P1, P2, P3, P4];
+    const ids = Array.from(
+      { length: 10 },
+      (_, index) => `${String(index).padStart(8, '0')}-1111-4111-8111-111111111111`,
+    );
     const host = await boot(github, {
-      projects: ids.map(id => project({ id, name: `w${id.slice(0, 2)}` })),
+      projects: ids.map(id => project({ id, name: `w${id.slice(0, 8)}` })),
       config: everyone(...ids),
     });
     await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(3);
-    await host.clock.advance(1_000);
-    await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(4);
+    expect(looks(github)).toBe(1);
+    const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
+    expect(view.projects.map(each => each.repos[0]?.pulls.length)).toEqual(ids.map(() => 1));
   });
 });
 
@@ -725,7 +792,8 @@ describe('watch: many alerts at once, and a write that fails', () => {
     await host.clock.advance(STEP);
     await host.runJob('pulls-watch');
     const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
-    expect(github.seen.filter(seen => seen.path === LIST).length).toBe(3);
+    // Both projects read the one repository as one account: one shared read each time, and the refusal pauses both.
+    expect(github.seen.filter(seen => seen.path === LIST).length).toBe(2);
     expect(view.projects.map(each => each.repos[0]?.pulls.length)).toEqual([1, 1]);
     expect(view.projects.map(each => each.pausedUntil)).toEqual([expect.any(String), expect.any(String)]);
   });

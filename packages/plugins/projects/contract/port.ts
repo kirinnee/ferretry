@@ -25,6 +25,8 @@ export const ProjectsPort = definePort<ProjectsApi>('projects');
 /** Wake-ups, published after the write landed (§7.4). The truth is `ProjectsApi.list()`. */
 export const ProjectRegistered = defineEvent('projects.registered', z.strictObject({ id: ProjectIdSchema }));
 export const ProjectRemoved = defineEvent('projects.removed', z.strictObject({ id: ProjectIdSchema }));
+/** A project's linked accounts changed (set, replaced or cleared), published after the write landed. Git accounts keys a project's SSH key to them. */
+export const ProjectAccountsChanged = defineEvent('projects.accounts-changed', z.strictObject({ id: ProjectIdSchema }));
 
 /**
  * Insights seam, DECLARED with no implementation (r9 B5; "a later phase"): what a project could tell about its pull

@@ -8,7 +8,7 @@
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ProjectInfoSchema } from '../../../../contract/index.ts';
-import type { RecentProjectOption } from '../../../../app/lib/discoveries.ts';
+import { suggestedRows } from '../../../../app/lib/suggestions-model.ts';
 import type { FerretRow } from '../../../../app/lib/ferrets.ts';
 import type { ProjectsSlice } from '../../../../app/lib/projects-store.ts';
 import { ProjectsHub } from '../../../../app/views/projects-hub.tsx';
@@ -54,12 +54,15 @@ const ferrets: FerretRow[] = [
     stateAt: '2026-08-06T10:00:00.000Z',
   },
 ];
-const discoveries: RecentProjectOption[] = Array.from({ length: found }, (_, index) => ({
-  kind: 'recent',
-  key: `/fake/d${index + 1}`,
+const discoveries = Array.from({ length: found }, (_, index) => ({
+  kind: 'recent' as const,
+  tier: 'plain' as const,
   name: `scratch-${index + 1}`,
   path: `/fake/d${index + 1}`,
-  lastActivity: '2026-08-06T10:00:00.000Z',
+  repoCount: 0,
+  repoNames: [],
+  ferretsRan: true,
+  lastActivity: '2026-08-06T10:00:00.000Z' as never,
 }));
 
 (window as unknown as { __navigated: string[] }).__navigated = [];
@@ -70,10 +73,10 @@ if (root !== null)
       <RouterProvider>
         <ProjectsHub
           slice={slice}
-          discoveries={discoveries}
+          suggestions={suggestedRows({ suggestions: discoveries, dismissed: [], folded: [], scanning: false })}
+          suggestionsError={null}
           ferrets={ferrets}
           daemon="fake"
-          ferretsError={null}
           status={null}
           onRegister={async () => true}
           onDismiss={() => undefined}

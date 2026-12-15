@@ -29,12 +29,12 @@ const project = (): ProjectInfo =>
     id: P1,
     path: '/work/demo',
     name: 'demo',
-    accounts: ['gha_4242'],
+    accounts: ['github-4242'],
     repos: [{ path: '.', remote: 'https://github.com/octo/demo', provider: 'github' }],
   }) as ProjectInfo;
 
 const ID = 'req-aaaaaaaaaaaaaaaa';
-const SHOWN = { id: 'gha_4242', login: 'octo-fake' };
+const SHOWN = { id: 'github-4242', login: 'octo-fake' };
 const BASE = `/v1/pulls/${P1}/octo~demo/7`;
 
 /** A row of the repository's worktree list: who stands in a checkout of which branch. */
@@ -153,7 +153,7 @@ describe('POST …/review', () => {
       replayed: false,
     });
     expect(sent(w).map(call => [call.path, call.body, call.account])).toEqual([
-      ['/repos/octo/demo/pulls/7/reviews', { commit_id: 'abc1234def5678', event: 'APPROVE' }, 'gha_4242'],
+      ['/repos/octo/demo/pulls/7/reviews', { commit_id: 'abc1234def5678', event: 'APPROVE' }, 'github-4242'],
     ]);
   });
 
@@ -290,7 +290,7 @@ describe('POST …/review', () => {
 
   test('the account the person was shown is the one that reviews, or nothing is sent', async () => {
     const w = await boot();
-    const refused = await w.post('review', review({ account: { id: 'gha_4242', login: 'someone-else' } }));
+    const refused = await w.post('review', review({ account: { id: 'github-4242', login: 'someone-else' } }));
     expect(refused.status).toBe(409);
     expect(refused.json()).toMatchObject({ code: POST_CODES.accountChanged });
     expect(w.github.seen).toHaveLength(0);
@@ -308,8 +308,9 @@ describe('POST …/review', () => {
 
     let calls = 0;
     const lost = await boot({
-      api: async () => {
-        calls += 1;
+      api: async (_account, call) => {
+        // Only the post counts: the look a post brings forward (the edge) reads the repository through the same door.
+        if (call.method === 'POST') calls += 1;
         throw new ApiError(502, 'GitHub could not be reached (timeout)', 'provider_unreachable');
       },
     });
@@ -530,5 +531,36 @@ describe('the wire shapes', () => {
       const shape = (schema as unknown as { def: { shape?: Record<string, unknown> } }).def.shape ?? {};
       for (const key of Object.keys(shape)) expect(NO_SECRET_FIELDS.test(key)).toBe(false);
     }
+  });
+});
+
+describe('a review and a resolved thread bring the next look forward', () => {
+  const looked = (w: { github: FakeGithub }) =>
+    w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open')).length;
+
+  test('a review posted looks at the repository right after (the edge), with no wait for the timer', async () => {
+    const w = await boot();
+    expect(looked(w)).toBe(0);
+    expect((await w.post('review', review({ event: 'COMMENT', body: 'a note' }))).status).toBe(201);
+    await w.host.runJob('pulls-watch');
+    expect(looked(w)).toBe(1);
+  });
+
+  test('a thread resolved looks at the repository right after', async () => {
+    const w = await boot();
+    const answer = await w.post('resolve', {
+      account: SHOWN,
+      threadId: 'PRRT_abc123',
+      resolved: true,
+    });
+    expect(answer.status).toBe(201);
+    await w.host.runJob('pulls-watch');
+    expect(looked(w)).toBe(1);
+  });
+
+  test('a refused review pokes nothing', async () => {
+    const w = await boot();
+    expect((await w.post('review', review({ account: { id: 'github-9', login: 'someone-else' } }))).status).toBe(409);
+    expect(looked(w)).toBe(0);
   });
 });

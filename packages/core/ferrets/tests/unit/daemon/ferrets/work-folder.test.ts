@@ -52,3 +52,39 @@ describe('a ferret’s work folder (Accounts’ sign-in ordering)', () => {
     expect(await service().workFolder(record.id)).toBeUndefined();
   });
 });
+
+describe('a ferret’s work branch (the live strip on its screen)', () => {
+  const folder = '/home/owner/work/project';
+  const withSeams = (readWorkText?: (ferret: FerretId, path: string, limit: number) => Promise<string | undefined>) =>
+    new FerretsService(new FerretRegistry([record]), new FerretTokenDirectory(), {
+      ready: async () => undefined,
+      realPath: async (_ferret: FerretId, real: string) => real,
+      ...(readWorkText === undefined ? {} : { readWorkText }),
+    } as unknown as FerretsPorts);
+
+  test('the branch is read as text from its own folder, asking for at most 4 KiB, for that ferret', async () => {
+    const asked: string[] = [];
+    const answer = await withSeams(async (ferret, path, limit) => {
+      asked.push(`${ferret} ${path} ${String(limit)}`);
+      return path === `${folder}/.git/HEAD` ? 'ref: refs/heads/feat/x\n' : undefined;
+    }).workBranch(record.id);
+    expect(answer).toEqual({ state: 'branch', branch: 'feat/x' });
+    expect(asked).toEqual([`f1 ${folder}/.git/HEAD 4096`]);
+  });
+
+  test('a folder that is not a checkout reads as not-git', async () => {
+    expect(await withSeams(async () => undefined).workBranch(record.id)).toEqual({ state: 'not-git' });
+  });
+
+  test('no placeable folder, an unknown ferret or no text reader bound answers nothing', async () => {
+    const read = async () => 'ref: refs/heads/x';
+    expect(await withSeams(read).workBranch('nobody' as FerretId)).toBeUndefined();
+    expect(await withSeams().workBranch(record.id)).toBeUndefined();
+    const swapped = new FerretsService(new FerretRegistry([record]), new FerretTokenDirectory(), {
+      ready: async () => undefined,
+      realPath: async () => '/home/owner/other',
+      readWorkText: read,
+    } as unknown as FerretsPorts);
+    expect(await swapped.workBranch(record.id)).toBeUndefined();
+  });
+});

@@ -1,8 +1,8 @@
 /**
  * THE GITHUB SECTION OF THE SETTINGS SCREEN (B5-19 S11): the wizard's own body (`GithubSection`, with its one state hook
- * `useGithubSetup`) in a panel with its own button. "Use these" writes the owner map and links the accounts to this project in
- * one press, so it is this section's Save: busy "Linking accounts…", a refusal in the daemon's sentence. A project with no
- * GitHub repos has nothing to write, and the body says so.
+ * `useGithubSetup`) in a panel with its own button. "Use this account" links the picked account to this project, so it is
+ * this section's Save: busy "Linking account…", a refusal in the daemon's sentence. A project with no GitHub repos has
+ * nothing to write, and the body says so.
  */
 import { useMemo } from 'react';
 import type { ProjectInfo, ProjectRepo, ProjectsConnectAccount } from '../../../contract/index.ts';
@@ -16,17 +16,18 @@ export interface GithubPanelProps {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
   readonly connectAccount: ProjectsConnectAccount | undefined;
-  /** The accounts were linked: the registry is read again. */
+  /** The account was linked: the registry is read again. */
   readonly onLinked: () => void;
 }
 
 export function GithubPanel({ client, project, connectAccount, onLinked }: GithubPanelProps) {
   const accounts = useGitAccounts(client);
-  // The repos as a value: the proposal restarts when it is asked about a new array, and the registry hands a new one at every read
-  // (after a rename, after a link), so the list is rebuilt only when what it says changes.
+  // The repos as a value: the registry hands a new array at every read (after a rename, after a link), so the list is rebuilt
+  // only when what it says changes.
   const repoKey = JSON.stringify(project.repos ?? []);
   const repos = useMemo<readonly ProjectRepo[]>(() => JSON.parse(repoKey) as ProjectRepo[], [repoKey]);
   const setup = useGithubSetup({
+    keyStatus: connectAccount?.projectKeyStatus,
     client,
     project,
     repos,
@@ -47,10 +48,10 @@ export function GithubPanel({ client, project, connectAccount, onLinked }: Githu
       {setup.nothingToDo ? null : (
         <SaveBar
           section="github"
-          label="Use these"
-          busyLabel="Linking accounts…"
+          label="Use this account"
+          busyLabel="Linking account…"
           state={state}
-          changed={setup.canUse && setup.link.phase !== 'done'}
+          changed={setup.canUse && setup.changed}
           onSave={setup.use}
         />
       )}

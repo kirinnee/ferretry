@@ -8,15 +8,18 @@ export function FilesTab({
   daemon,
   address,
   pull,
+  refresh,
 }: {
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
   readonly pull: PullDetail;
+  /** How many changes of this PR the page has seen: each one reads the diff and its threads again. */
+  readonly refresh: number;
 }) {
   return (
     <section aria-label="Files" data-pull-files="">
-      <ReviewableFiles address={address} client={client} daemon={daemon} pull={pull} />
+      <ReviewableFiles address={address} client={client} daemon={daemon} pull={pull} refresh={refresh} />
     </section>
   );
 }

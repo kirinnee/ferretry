@@ -18,6 +18,23 @@ export interface GithubResponse {
   readonly body: unknown;
   readonly headers: GitApiHeaders;
 }
+/** A job log: the logs endpoint (with the token) and the one redirect it answers (without). */
+export interface GithubLogRequest {
+  readonly url: string;
+  readonly bearer: string;
+  readonly maxBytes: number;
+}
+/** `log` is set only on a 200 (the tail of the text, cut when it was longer than `maxBytes`); another status is GitHub's own answer. */
+export interface GithubLogResponse {
+  readonly status: number;
+  readonly log?: {
+    readonly text: string;
+    readonly truncated: boolean;
+    readonly totalBytes: number;
+    readonly endMissing: boolean;
+  };
+}
 export interface GithubHttp {
   request(request: GithubRequest): Promise<GithubResponse>;
+  logText(request: GithubLogRequest): Promise<GithubLogResponse>;
 }

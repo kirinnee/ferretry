@@ -20,6 +20,10 @@ export function fakeMachine(
   {
     home = '/home/owner',
     notCheckouts = [] as readonly string[],
+    /** The daemon's own temp folders. */
+    temp = [] as readonly string[],
+    /** root -> the remote address as written. */
+    remotes = {} as Record<string, string>,
     /** A clone that fails with this sentence, as git's own would. */
     cloneFails = undefined as string | undefined,
   } = {},
@@ -68,6 +72,8 @@ export function fakeMachine(
     },
     gitCommonDirectory: async root => repos.get(root),
     home: async () => home,
+    tempRoots: async () => temp,
+    gitRemote: async root => remotes[root],
     isCheckout: async (root, common) => {
       calls.push(`isCheckout ${root}`);
       return repos.get(root) === common && !notCheckouts.includes(root);
@@ -105,6 +111,7 @@ export function registryOver(machine: FakeMachine = fakeMachine(), store = memor
     newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
     registered: id => said.push(`registered ${id}`),
     removed: id => void said.push(`removed ${id}`),
+    accountsChanged: id => void said.push(`accounts ${id}`),
   });
   return { registry, store, said, machine };
 }

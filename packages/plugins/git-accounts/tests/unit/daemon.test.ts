@@ -241,14 +241,14 @@ describe('GitHub device flow', () => {
     };
     await connect();
     const port = host.provided(GitAccountsPort);
-    await port.recordKeys('github-4242' as never, { ssh: { hostKeyId: '77', title: 'Ferretry box' } });
+    await port.recordKeys('github-4242' as never, { signing: { hostKeyId: '77', title: 'Ferretry box' } });
     const before = (await request('GET', '/v1/git-accounts')).json<{ createdAt: string }[]>();
     await wait(60);
     await connect();
     const after = (await request('GET', '/v1/git-accounts')).json<{ createdAt: string; keys: unknown }[]>();
     expect(after).toHaveLength(1);
     expect(after[0]?.createdAt).toBe(before[0]?.createdAt as string);
-    expect(after[0]?.keys).toEqual({ ssh: { hostKeyId: '77', title: 'Ferretry box' } });
+    expect(after[0]?.keys).toEqual({ signing: { hostKeyId: '77', title: 'Ferretry box' } });
   });
 });
 
@@ -265,8 +265,13 @@ describe('listing, removing and the port', () => {
   test('remove deletes the registered keys at GitHub FIRST, then the sealed token, then the record', async () => {
     const { host, sealed, github, request, responses } = await connected();
     await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
-      ssh: { hostKeyId: '11', title: 'Ferretry box (auth)' },
-      signing: { hostKeyId: '22', title: 'Ferretry box (signing)' },
+      signing: {
+        hostKeyId: '22',
+        title: 'Ferretry box (signing)',
+        format: 'gpg',
+        openpgpFingerprint: 'A'.repeat(40),
+        source: 'generated',
+      },
     });
     const handle = sealed.handle as SealedDocumentHandle;
     const removed = await request('DELETE', '/v1/git-accounts/github-4242');
@@ -279,7 +284,7 @@ describe('listing, removing and the port', () => {
       revokeAt: 'https://github.com/settings/applications',
     });
     const deletes = github.seen.filter(call => call.method === 'DELETE').map(call => new URL(call.url).pathname);
-    expect(deletes).toEqual(['/user/keys/11', '/user/ssh_signing_keys/22']);
+    expect(deletes).toEqual(['/user/gpg_keys/22']);
     expect(
       github.seen.filter(call => call.method === 'DELETE').every(call => call.authorization === `Bearer ${FAKE_TOKEN}`),
     ).toBe(true);
@@ -293,12 +298,16 @@ describe('listing, removing and the port', () => {
 
   test('a key GitHub will not delete is named for the person; the account is still disconnected', async () => {
     const github = new FakeGithub();
-    github.deleteStatus.set('/user/keys/11', 403);
-    github.deleteStatus.set('/user/ssh_signing_keys/22', 404);
+    github.deleteStatus.set('/user/gpg_keys/22', 403);
     const { host, request } = await connected(github);
     await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
-      ssh: { hostKeyId: '11', title: 'stuck key' },
-      signing: { hostKeyId: '22', title: 'already gone' },
+      signing: {
+        hostKeyId: '22',
+        title: 'stuck key',
+        format: 'gpg',
+        openpgpFingerprint: 'A'.repeat(40),
+        source: 'generated',
+      },
     });
     const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['stuck key']);
@@ -333,8 +342,61 @@ describe('listing, removing and the port', () => {
       status: 404,
     });
     // The listing has no method that returns a token.
-    expect(Object.keys(port).sort()).toEqual(['agentSocket', 'api', 'knownHostsFile', 'list', 'recordKeys', 'run']);
+    expect(Object.keys(port).sort()).toEqual([
+      'agentSocket',
+      'api',
+      'jobLog',
+      'knownHostsFile',
+      'list',
+      'recordKeys',
+      'run',
+    ]);
     expect(JSON.stringify(await port.list())).not.toContain(FAKE_TOKEN);
+  });
+
+  test('jobLog reads a log through the port: the token to api.github.com only, the redirect without it, and nothing else', async () => {
+    const { host, github } = await connected();
+    const port = host.provided(GitAccountsPort);
+    github.logText = 'one\ntwo\n';
+    const log = await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 });
+    expect(log).toEqual({ text: 'one\ntwo\n', truncated: false, totalBytes: 8, endMissing: false });
+    const sent = github.seen.slice(-2);
+    expect(sent.map(call => new URL(call.url).host)).toEqual([
+      'api.github.com',
+      'productionresultssa1.blob.core.windows.net',
+    ]);
+    expect(sent[0]?.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
+    expect(sent[1]?.authorization).toBeUndefined();
+    expect(JSON.stringify(log)).not.toContain(FAKE_TOKEN);
+    // The cap is applied: a tiny ask is raised to the 1 KiB floor, so a short log is whole.
+    expect(
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: 1 })).truncated,
+    ).toBe(false);
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 404 })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 403 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 500 })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: Number.NaN }))
+        .truncated,
+    ).toBe(false);
+    await expect(port.jobLog('github-4242' as never, { owner: '..', repo: 'r', jobId: 7 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r/x', jobId: 7 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 0 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('gha_9' as never, { owner: 'o', repo: 'r', jobId: 7 })).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   test('the api seam: conditional GETs, 304, pagination and rate-limit headers, PATCH and GraphQL, a plain query', async () => {
@@ -837,6 +899,9 @@ describe('a provider that reflects the bearer (review MED 2)', () => {
 describe('device codes are dropped as soon as a flow ends (review MED 3)', () => {
   class ScriptedHttp implements GithubHttp {
     answers: Array<Record<string, unknown>> = [{ error: 'authorization_pending' }];
+    async logText(): Promise<never> {
+      throw new Error('not used');
+    }
     async request(request: GithubRequest): Promise<GithubResponse> {
       if (request.url.endsWith('/login/device/code'))
         return {
@@ -1074,8 +1139,13 @@ describe('the failure branches of the flow and the service', () => {
     const { host, sealed, request } = await connected();
     const port = host.provided(GitAccountsPort);
     await port.recordKeys('github-4242' as never, {
-      ssh: { hostKeyId: '11', title: 'auth key' },
-      signing: { hostKeyId: '22', title: 'signing key' },
+      signing: {
+        hostKeyId: '22',
+        title: 'signing key',
+        format: 'gpg',
+        openpgpFingerprint: 'A'.repeat(40),
+        source: 'generated',
+      },
     });
     await (sealed.handle as SealedDocumentHandle).delete('github-4242' as never);
     await expect(port.api('github-4242' as never, { method: 'GET', path: '/user' })).rejects.toMatchObject({
@@ -1085,16 +1155,22 @@ describe('the failure branches of the flow and the service', () => {
       status: 409,
     });
     const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
-    expect(removed.keysLeftOnProvider).toEqual(['auth key', 'signing key']);
+    expect(removed.keysLeftOnProvider).toEqual(['signing key']);
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });
 
   test('a key delete that never gets an answer is named for the person, and the account is still disconnected', async () => {
     const github = new FakeGithub();
-    github.deleteThrows.add('/user/keys/11');
+    github.deleteThrows.add('/user/gpg_keys/22');
     const { host, request } = await connected(github);
     await host.provided(GitAccountsPort).recordKeys('github-4242' as never, {
-      ssh: { hostKeyId: '11', title: 'unreachable key' },
+      signing: {
+        hostKeyId: '22',
+        title: 'unreachable key',
+        format: 'gpg',
+        openpgpFingerprint: 'A'.repeat(40),
+        source: 'generated',
+      },
     });
     const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['unreachable key']);

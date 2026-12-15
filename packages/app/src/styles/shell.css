@@ -368,7 +368,7 @@
    panels no longer stack and crowd each other (a terminal deck and a browser, both cut off, in a 360px strip). The reader drags its
    left edge (`ui/resize-handle.tsx`, `--fy-w-ferret-side`, saved per device); the chat always keeps `--fy-chat-min` of the row. */
 .fy-ferret-side {
-  --fy-chat-min: 320px;
+  --fy-chat-min: 420px;
   box-sizing: border-box;
   display: flex;
   flex: 0 0 auto;
@@ -380,9 +380,9 @@
   border-left: var(--border-width) solid var(--border);
 }
 /* THE CHAT FLOOR: the frame around the row that holds the chat and the column is a size container. Where it cannot hold the column's minimum (300)
-   AND the chat's (320) the column does not squeeze the chat and does NOT lie over it either (it hid the composer and its Send
+   AND the chat's (420) the column does not squeeze the chat and does NOT lie over it either (it hid the composer and its Send
    button): the row turns into a stack, the chat above and the column BELOW it, the chat keeping its composer whole and the column
-   taking the lower share of the height. Its divider goes (there is no side edge to drag). 620 = 300 + 320. */
+   taking the lower share of the height. Its divider goes (there is no side edge to drag). 720 = 300 + 420. */
 .fy-ferret-frame {
   container-type: inline-size;
   container-name: ferret-row;
@@ -390,7 +390,7 @@
 .fy-ferret-row {
   position: relative;
 }
-@container ferret-row (max-width: 619.98px) {
+@container ferret-row (max-width: 719.98px) {
   .fy-ferret-row {
     flex-direction: column;
   }

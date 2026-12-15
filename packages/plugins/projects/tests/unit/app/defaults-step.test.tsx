@@ -131,7 +131,7 @@ describe('Defaults step', () => {
     const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
     await ready(mounted.container);
     expect(mounted.container.querySelector('[data-defaults-root]')?.textContent).toContain(
-      '/home/k/.ferretry-worktrees/scratch-22222222/',
+      '/home/k/.ferretry-worktrees/22222222-2222-4222-8222-222222222222/',
     );
     await settleUntil(
       () => mounted.container.querySelector('[data-defaults-permission]') !== null,

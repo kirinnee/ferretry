@@ -8,25 +8,26 @@ const BETA = { id: '9f8e7d6c-0000-4000-8000-000000000002', name: 'beta' };
 const projects = async () => [ALPHA, BETA];
 
 describe('projectGroup', () => {
-  it('should name the group <name-slug>-<first 8 of the id>', () => {
-    should(projectGroup(ALPHA)).equal('alpha-repo-1a2b3c4d');
+  it('should name the group by the project id alone, so a rename strands nothing', () => {
+    should(projectGroup(ALPHA)).equal(ALPHA.id);
+    should(projectGroup({ id: ALPHA.id })).equal(ALPHA.id);
   });
 
   it.each(['../../etc', '日本語', '   ', 'a/b\\c', `${'long '.repeat(30)}`])(
     'should always make a path-safe group, whatever the name %j',
     name => {
-      should(isPathSafeWorktreeGroup(projectGroup({ id: ALPHA.id, name }))).be.true();
+      should(isPathSafeWorktreeGroup(projectGroup({ id: `${name}${ALPHA.id}` }))).be.true();
     },
   );
 });
 
 describe('resolveProjectGroup', () => {
   it('should resolve a name, ignoring case', async () => {
-    should(await resolveProjectGroup('ALPHA repo', projects)).equal('alpha-repo-1a2b3c4d');
+    should(await resolveProjectGroup('ALPHA repo', projects)).equal(ALPHA.id);
   });
 
   it('should resolve an id', async () => {
-    should(await resolveProjectGroup(BETA.id, projects)).equal('beta-9f8e7d6c');
+    should(await resolveProjectGroup(BETA.id, projects)).equal(BETA.id);
   });
 
   it('should refuse an empty project name', async () => {

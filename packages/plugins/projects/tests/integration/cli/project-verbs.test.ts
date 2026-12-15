@@ -26,7 +26,17 @@ const harness = (registry: unknown[] = []) => {
     client: {
       call: async (route: string, init?: unknown) => {
         calls.push({ route, init });
-        return route === 'GET /v1/projects' ? registry : PROJECT;
+        if (route === 'GET /v1/projects') return registry;
+        if (route === 'GET /v1/projects/:id/removal')
+          return {
+            project: { id: PROJECT.id, name: PROJECT.name },
+            folder: PROJECT.path,
+            worktrees: [],
+            unreadable: [],
+            truncated: false,
+          };
+        if (route === 'DELETE /v1/projects/:id') return { project: PROJECT, removed: [], left: [] };
+        return PROJECT;
       },
       subscribe: () => () => {},
     },
@@ -75,7 +85,10 @@ describe('the project verbs', () => {
     const { calls, run, text } = harness([PROJECT]);
     const code = await run('project remove', ['ferretry']);
     should(code).equal(0);
-    should(calls.at(-1)).eql({ route: 'DELETE /v1/projects/:id', init: { params: { id: PROJECT.id } } });
+    should(calls.at(-1)).eql({
+      route: 'DELETE /v1/projects/:id',
+      init: { params: { id: PROJECT.id }, body: { worktrees: 'keep' } },
+    });
     should(text().out).startWith('removed: ferretry');
   });
 

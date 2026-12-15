@@ -15,9 +15,9 @@ const READ_LIMIT = 2000;
 /** How many child folders have their disk reads in flight at once: a wide folder is read in rounds of this many. */
 const CHILD_BATCH = 16;
 /** The most of a `.git/config` that is read. */
-const CONFIG_READ_LIMIT = 64 * 1024;
+export const CONFIG_READ_LIMIT = 64 * 1024;
 /** The most of a work tree's `.git` file (one `gitdir: <path>` line) that is read. */
-const GITFILE_READ_LIMIT = 4 * 1024;
+export const GITFILE_READ_LIMIT = 4 * 1024;
 
 /** Folders never entered: a dependency tree holds repositories that are not the owner's. */
 const SKIPPED = new Set(['node_modules']);
@@ -85,7 +85,7 @@ interface GitReads {
 }
 
 /** The text of a work tree's `.git` file, `gitdir: <path>`: the repository's common folder, whatever work tree it is. */
-const commonDirOfGitFile = (text: string, checkout: string): string | undefined => {
+export const commonDirOfGitFile = (text: string, checkout: string): string | undefined => {
   const gitdir = /^gitdir:\s*(.+)$/mu.exec(text)?.[1]?.trim();
   if (gitdir === undefined || gitdir === '') return undefined;
   const absolute = resolve(checkout, gitdir);

@@ -58,9 +58,9 @@ export class NonceLedger {
   private echoSeq = -1;
   private wake: (() => void) | undefined;
 
-  /** The sequence the NEXT unit gets: what a turn records when its pause is heard. */
-  get seq(): number {
-    return this.emitSeq;
+  /** The sequence of the newest nonce issued: what a turn records when its pause is heard (the very next nonce is after it). */
+  get last(): number {
+    return this.emitSeq - 1;
   }
 
   issue(nonce: string): void {

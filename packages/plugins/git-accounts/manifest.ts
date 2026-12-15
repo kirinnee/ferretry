@@ -2,7 +2,12 @@ import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import {
+  ProjectAccountsChanged,
+  ProjectRegistered,
+  ProjectRemoved,
+  ProjectsPort,
+} from '@ferretry/plugin-projects/contract';
 import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_AUDIT_SKIP,
@@ -12,12 +17,14 @@ import {
   GIT_ACCOUNT_KEY_GUARD,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
+  GIT_JOB_LOG_HOSTS,
   GIT_ACCOUNTS_WORDS,
   GitAccountsConfigDef,
   GitOwnersConfigDef,
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
+  GitProjectKeysState,
 } from './contract/index.ts';
 
 /** The repeat rule of a delete of a named thing. */
@@ -31,9 +38,10 @@ const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and 
  * daemon half opens it, to place it on a request to `api.github.com`. No route, command, port method, `use` or
  * `${secret:}` returns or reaches it. The plugin is called `git-accounts` because `connections` is the network carrier.
  *
- * THE SSH KEY (B3). One ed25519 key per account, made in the daemon, its private half sealed in `keys.json` (also private)
- * and fed to a per-account `ssh-agent` on stdin; only the public half is registered at GitHub and returned. A ferret
- * can use the agent's socket and can never read the key (docs/secrets.md, "A Git account's SSH key").
+ * THE SSH KEY (B3, per project since P7). Each project has its OWN ed25519 key on each account it uses, made in the daemon when
+ * the project gets the account and removed with the project. Its private half is sealed in `keys.json` (also private) and fed to
+ * an `ssh-agent` of its own on stdin; only the public half is registered at GitHub and returned. A ferret can use the agent's
+ * socket and can never read the key (docs/secrets.md, "A project's SSH key").
  *
  * THE GPG KEY (G8). A signing key may be an OpenPGP one instead: sealed in the same `keys.json` under `<id>:gpg`, used only in daemon memory,
  * and reached by a ferret through a signature-only socket and public-only keyring (docs/secrets.md, "A Git account's GPG signing key").
@@ -90,6 +98,15 @@ export default definePlugin({
         audit: audit(GIT_ACCOUNT_AUDIT.removed),
         guard: GIT_ACCOUNT_GUARD,
         naturallyIdempotent: GONE,
+      }),
+      // The keys Ferretry made for projects, what waits to be deleted at the host, and what could not be made (public facts).
+      route('GET /v1/git-accounts/project-keys', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+        guard: GIT_ACCOUNT_KEY_GUARD,
       }),
       route('POST /v1/git-accounts/:id/keys', {
         minimum: 'operator',
@@ -177,12 +194,23 @@ export default definePlugin({
   hooks: { takes: [{ hook: LaunchParts }] },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
-  privacy: { private: ['tokens.json', 'keys.json'] },
+  privacy: {
+    private: ['tokens.json', 'keys.json'],
+    public: [
+      {
+        path: 'project-keys.json',
+        reason:
+          "Public facts about each project key: ids, names, the public key line, its fingerprint and the host's registration ids; the private halves are sealed in keys.json.",
+      },
+    ],
+  },
   data: {
-    state: [GitAccountsState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [GitAccountsState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
     config: [GitAccountsConfigDef, GitOwnersConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
+    // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
+    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged],
   },
 
   permissions: {
@@ -192,7 +220,7 @@ export default definePlugin({
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
     // `ssh` asks a GitHub host who it signs in as (`-T`, batch mode) after `ssh -G` says it is GitHub (the owner map proposal).
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
+    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,
@@ -201,6 +229,7 @@ export default definePlugin({
     // `fy gh-doctor`: where this pane's `gh` is and whether a GitHub token sits in it. Names only are read; no value is ever printed.
     cliEnvReads: ['PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
-    network: ['github.com', 'api.github.com'],
+    // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
+    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],
   },
 });

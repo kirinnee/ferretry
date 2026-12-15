@@ -1,5 +1,5 @@
 /**
- * One `ssh-agent` per account, so a ferret that may push as an account can USE its key through a socket and can never
+ * One `ssh-agent` per project key (a project and an account), so a ferret that may push as that account in that project can USE its key through a socket and can never
  * read it. The supervisor owns three facts:
  *
  * - The sockets, the pinned `known_hosts` and the public key files live in ONE private folder at a STABLE path: this
@@ -12,18 +12,19 @@
  *   found outside the state home, and with none found nothing starts.
  * - Agents start lazily, on the first ask for an account's socket (and at boot for the accounts that have a key, so a
  *   ferret that outlived a restart finds its socket again), and stop when the account is removed or the daemon stops.
- * - A socket name is the account's, never reused for another account. A stale file left by an agent that died unclean is
+ * - A socket name is the project key's (`agent-key.ts`), never reused for another. A stale file left by an agent that died unclean is
  *   removed before the new one binds; an agent that is still stopping is waited for first, because it removes its own
  *   socket path when it exits and would otherwise remove the new agent's.
  *
  * - An agent is a child of the daemon, so a clean stop kills every one. After an UNCLEAN daemon death (SIGKILL) nobody
- *   stopped them: the next boot finds this daemon's own leftovers (an `ssh-agent -D -a <this folder>/<provider>-<id>.sock` of its
+ *   stopped them: the next boot finds this daemon's own leftovers (an `ssh-agent -D -a <this folder>/pk-<digest>.sock` of its
  *   own uid, `sweep.ts`) and ends them BEFORE the first new agent starts. A power loss takes them with the machine.
  */
 import type { ChildHandle, Clock, Log, SpawnPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { GIT_ACCOUNT_CODES, GIT_PROVIDERS, type GitAccountId } from '../../../contract/index.ts';
+import { GIT_ACCOUNT_CODES, GIT_PROVIDERS } from '../../../contract/index.ts';
+import type { AgentKey } from './agent-key.ts';
 import { forgeFor } from '../../forges/index.ts';
 import { type LeftoverAgents, sweepLeftoverAgents } from './sweep.ts';
 
@@ -57,10 +58,10 @@ interface Running {
 }
 
 export class AgentSupervisor {
-  readonly #running = new Map<GitAccountId, Running>();
+  readonly #running = new Map<AgentKey, Running>();
   /** An agent that was told to stop: its exit, so a replacement waits for it to have removed its socket. */
-  readonly #stopping = new Map<GitAccountId, Promise<unknown>>();
-  readonly #starting = new Map<GitAccountId, Promise<string | undefined>>();
+  readonly #stopping = new Map<AgentKey, Promise<unknown>>();
+  readonly #starting = new Map<AgentKey, Promise<string | undefined>>();
   #knownHosts: Promise<string> | undefined;
   #swept: Promise<unknown> | undefined;
   #stopped = false;
@@ -99,7 +100,7 @@ export class AgentSupervisor {
   }
 
   /** The socket of the account's agent, starting it and loading `privateKey` into it when it is not running. */
-  socketFor(id: GitAccountId, privateKey: () => Promise<string | undefined>): Promise<string | undefined> {
+  socketFor(id: AgentKey, privateKey: () => Promise<string | undefined>): Promise<string | undefined> {
     const live = this.#running.get(id);
     if (live !== undefined) return Promise.resolve(live.socket);
     const pending = this.#starting.get(id);
@@ -114,7 +115,7 @@ export class AgentSupervisor {
   }
 
   /** Stops one account's agent (its key leaves memory with it). */
-  stop(id: GitAccountId): void {
+  stop(id: AgentKey): void {
     const live = this.#running.get(id);
     this.#running.delete(id);
     if (live === undefined) return;
@@ -129,6 +130,35 @@ export class AgentSupervisor {
     live.child.kill('SIGTERM');
   }
 
+  /** The key is gone for good: its agent ends and its public key file goes (a stale `.sock` is removed by the next start or the boot sweep). */
+  async release(id: AgentKey): Promise<void> {
+    const live = this.#running.get(id);
+    this.stop(id);
+    if (live !== undefined) {
+      const gone = live.child.exited.then(
+        () => true,
+        () => true,
+      );
+      const stopped = await Promise.race([gone, this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false)]);
+      if (!stopped) {
+        live.child.kill('SIGKILL');
+        if (!(await Promise.race([gone, this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false)])))
+          throw unavailable();
+      }
+    } else {
+      const leaving = this.#stopping.get(id);
+      if (
+        leaving !== undefined &&
+        !(await Promise.race([
+          leaving.then(() => true),
+          this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false),
+        ]))
+      )
+        throw unavailable();
+    }
+    await this.folder.remove(`${id}.pub`);
+  }
+
   /** The daemon is stopping: every agent ends. The folder stays: a running ferret's paths must mean the same next run. */
   async stopAll(): Promise<void> {
     this.#stopped = true;
@@ -141,12 +171,12 @@ export class AgentSupervisor {
   }
 
   /** The path an account's agent listens on: the same on every run. */
-  socketPath(id: GitAccountId): string {
+  socketPath(id: AgentKey): string {
     return `${this.folder.path}/${id}.sock`;
   }
 
   /** A file holding the account's PUBLIC key (ssh's `IdentityFile` and git's `user.signingkey`); a public key is not a secret. */
-  async publicKeyFile(id: GitAccountId, publicKey: string): Promise<string> {
+  async publicKeyFile(id: AgentKey, publicKey: string): Promise<string> {
     await this.#ready();
     await this.folder.publish(`${id}.pub`, `${publicKey.trim()}\n`, 0o644);
     return `${this.folder.path}/${id}.pub`;
@@ -171,7 +201,7 @@ export class AgentSupervisor {
     return known;
   }
 
-  async #start(id: GitAccountId, privateKey: string): Promise<string> {
+  async #start(id: AgentKey, privateKey: string): Promise<string> {
     await this.#ready();
     // The ACTUAL path this account's agent will bind, in bytes (a socket path is bytes, not characters).
     if (Buffer.byteLength(this.socketPath(id)) > MAX_SOCKET_PATH) {

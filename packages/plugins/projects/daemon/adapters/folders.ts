@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { gitEnvironment, HARDENED_GIT_ARGUMENTS } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
@@ -81,6 +82,22 @@ export function kernelFolders(
       return plain === '' ? undefined : resolve(root, plain);
     },
     home: async () => await realPathOf(kernel.paths.home()),
+    tempRoots: async () => [...new Set([tmpdir(), await realPathOf(tmpdir())])],
+    gitRemote: async root => {
+      // Hardened like every Git child that runs in a folder somebody else chose.
+      const done = await git(
+        [...HARDENED_GIT_ARGUMENTS, '-C', root, 'config', '--get-regexp', String.raw`^remote\..+\.url$`],
+        gitEnvironment({}, false),
+      );
+      if (done?.exitCode !== 0) return undefined;
+      const urls = done.stdout
+        .split('\n')
+        .map(line => /^remote\.(.+)\.url (.+)$/u.exec(line.trim()))
+        .flatMap(match =>
+          match?.[1] === undefined || match[2] === undefined ? [] : [{ name: match[1], url: match[2] }],
+        );
+      return (urls.find(entry => entry.name === 'origin') ?? urls[0])?.url;
+    },
     isCheckout: async (root, common) => {
       // The hardened arguments and scrubbed environment every other Git child of the product gets: this runs in a folder a
       // ferret chose, so the repository's own configuration must run nothing.

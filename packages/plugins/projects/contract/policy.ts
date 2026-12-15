@@ -20,5 +20,12 @@ export const PROJECT_ACCOUNTS_AUDIT = policyRef('audit', 'project.accounts-chang
 /** Audit kind for a repository cloned into an existing project (the project id and the folder name, never the address's credentials). */
 export const PROJECT_REPO_CLONED_AUDIT = policyRef('audit', 'project.repo-cloned');
 
+/** Audit kinds for a repository from elsewhere added to or taken off a project (the project id and the folder). */
+export const PROJECT_EXTRA_REPO_ADDED_AUDIT = policyRef('audit', 'project.extra-repo-added');
+export const PROJECT_EXTRA_REPO_REMOVED_AUDIT = policyRef('audit', 'project.extra-repo-removed');
+
 /** Audit kind for a project renamed (B5-19 S11): the id and the new name. The id, the board and the history stay. */
 export const PROJECT_RENAMED_AUDIT = policyRef('audit', 'project.renamed');
+
+/** Audit kind for one worktree removed with its project (the project id and the worktree's folder path, never its content). */
+export const PROJECT_WORKTREE_REMOVED_AUDIT = policyRef('audit', 'project.worktree-removed');
