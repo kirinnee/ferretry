@@ -14,8 +14,8 @@ const EDIT =
 const CREATE = '--title --body -b --assignee -a --label -l --milestone -m --project -p --recover';
 const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'pr create': flags(
-    '--draft -d --maintainer-can-modify --no-maintainer-edit',
-    `${CREATE} --head -H --base -B --reviewer -r`,
+    '--draft -d --maintainer-can-modify --no-maintainer-edit --fill -f --fill-first --fill-verbose --dry-run',
+    `${CREATE} --head -H --base -B --reviewer -r --template -T`,
   ),
   'pr edit': flags('--remove-milestone', `${EDIT} --base -B --add-reviewer --remove-reviewer`),
   'pr close': flags('--delete-branch -d', '--comment -c'),
@@ -40,7 +40,7 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'issue unlock': flags(''),
   'issue pin': flags(''),
   'issue unpin': flags(''),
-  'run rerun': flags('--failed --debug', '--job -j'),
+  'run rerun': flags('--failed --debug -d', '--job -j'),
   'run cancel': flags('--force'),
 };
 

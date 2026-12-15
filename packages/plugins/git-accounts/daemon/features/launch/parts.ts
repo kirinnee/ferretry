@@ -64,7 +64,11 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       if (kit.auth && deps.sshHelper !== undefined && helper === undefined)
         throw new LaunchRefusal('Git SSH helper unavailable');
       const project = projects.find(each => each.id === found.project);
-      const aliases = (project?.repos ?? []).flatMap(repo => (repo.via === undefined ? [] : [repo.via]));
+      const aliases = (project?.repos ?? []).flatMap(repo =>
+        repo.via === undefined
+          ? []
+          : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
+      );
       return [
         { kind: 'pane-env', plugin: GIT_ACCOUNTS_PLUGIN, env: gitEnvironment(account, kit, gpg, helper, aliases) },
       ];
