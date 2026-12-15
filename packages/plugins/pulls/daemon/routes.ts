@@ -2,6 +2,7 @@ import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import type { GithubClient } from './adapters/github/client.ts';
 import { branchesRoutes } from './features/branches/index.ts';
+import { type FerretPullDeps, ferretPullRoutes } from './features/ferret/index.ts';
 import { ciRoutes } from './features/ci/index.ts';
 import { threadsRoute } from './features/threads/routes.ts';
 import { detailRoutes } from './features/detail/index.ts';
@@ -13,6 +14,8 @@ import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
 export interface PullsServices {
+  /** P12: a ferret's folder, to find its own branch's PR. */
+  readonly ferret: Pick<FerretPullDeps, 'ferrets' | 'projects'>;
   readonly github: GithubClient;
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
@@ -29,6 +32,7 @@ export interface PullsServices {
 export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof watchFeature>) => ({
   ...ciRoutes(services), // E8: CI runs, jobs, steps and timing
   ...branchesRoutes(services), // G3 U5: the latest PR of each branch
+  ...ferretPullRoutes({ ...services, ...services.ferret }), // P12: a ferret's own PR and CI
   // E6 · review threads
   'GET /v1/pulls/:project/:repo/:number/threads': threadsRoute({
     github: services.github,

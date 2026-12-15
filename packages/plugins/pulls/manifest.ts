@@ -1,4 +1,5 @@
-import { definePlugin, route, screen } from '@ferretry/kernel/manifest';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
@@ -6,6 +7,10 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 import {
+  FERRET_PR_SLOT,
+  FERRET_PR_VERBS,
+  FERRET_PULL_ROUTE,
+  FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
   PULLS_AUDIT_SKIP,
   PULLS_CACHE,
@@ -170,8 +175,13 @@ export default definePlugin({
         audit: PULLS_AUDIT_SKIP.read,
         guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
       }),
+      route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
     ],
+    cli: [verb('pr status', FERRET_PR_VERBS.status), verb('pr logs', FERRET_PR_VERBS.logs)], // P12: fy pr status | logs
   },
+
+  // P12: the one instruction that teaches push, PR and CI to a ferret in a linked project.
+  hooks: { takes: [{ hook: LaunchParts }] },
 
   ui: {
     screens: [
@@ -182,6 +192,8 @@ export default definePlugin({
       // E9 (CI run page): one workflow run's jobs, steps and timing. No nav entry: a run is reached from a PR's CI tab.
       screen('ci-run', { path: 'pulls/:project/:repo/runs/:runId' }),
     ],
+    // P12: the PR & CI strip above the composer, for the ferret's own branch.
+    panels: [panel(FERRET_PR_SLOT, { id: 'ferret-pr', order: 35 })],
   },
 
   data: {

@@ -8,6 +8,7 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
+import { prFlowLaunchParts } from './features/ferret/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
 import { pullsRoutes } from './routes.ts';
@@ -86,6 +87,7 @@ export default implementDaemon(manifest, {
           cache,
           projects: needs.projects,
           accounts: needs.gitAccounts,
+          ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
           nowMs: () => kernel.clock.nowMs(),
           ferrets: () => uses.ferrets.current(),
           // E7: a post is recorded through Gate, or it is not made.
@@ -101,6 +103,15 @@ export default implementDaemon(manifest, {
         },
         watch,
       ),
+      hooks: {
+        // P12: ONE instruction, the push → PR → CI loop, for a ferret in a project with a linked GitHub account.
+        'launch.parts': () => [
+          {
+            id: 'pulls-pr-flow',
+            item: prFlowLaunchParts({ projects: needs.projects, accounts: needs.gitAccounts }),
+          },
+        ],
+      },
       subscribers: {
         'projects.removed': async payload => {
           const id = (payload as { id: string }).id;
