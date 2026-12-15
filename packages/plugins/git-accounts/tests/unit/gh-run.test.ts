@@ -138,6 +138,8 @@ describe('project write checks on the mounted routes', () => {
         ['pr', 'comment', '1', '-R', 'acme/other', '--body', 'hello'],
         ['pr', 'close', 'https://github.com/acme/other/pull/1', '-R', 'acme/app'],
         ['api', 'repos/acme/other/issues', '-f', 'title=hello'],
+        ['pr', 'edit', '5', '--remove-milestone', '-R', 'acme/other', '--title', 'x'],
+        ['issue', 'edit', '5', '--remove-milestone', '--repo=acme/other', '--title', 'x'],
       ])
         expect((await world.gh(argv, '/w')).json()).toEqual({
           refused:
@@ -146,6 +148,37 @@ describe('project write checks on the mounted routes', () => {
       expect(world.calls).toHaveLength(0);
       expect((await world.gh(['pr', 'comment', '1', '--body', 'hello'], '/w')).json()).toMatchObject({ exitCode: 0 });
       expect((await world.gh(['pr', 'view', '1', '-R', 'acme/other'], '/w')).json()).toMatchObject({ exitCode: 0 });
+      expect((await world.gh(['pr', 'comment', '1', '--edit-last', '--body', 'hello'], '/w')).json()).toMatchObject({
+        exitCode: 0,
+      });
+      expect((await world.gh(['api', 'graphql', '-f', 'query={viewer{login}}'], '/w')).json()).toMatchObject({
+        exitCode: 0,
+      });
+      const callsBeforeMutation = world.calls.length;
+      expect((await world.gh(['api', 'graphql', '-f', 'query=mutation{addComment}'], '/w')).json()).toHaveProperty(
+        'refused',
+      );
+      expect((await world.gh(['api', 'repos/acme/app/forks', '-X', 'POST'], '/w')).json()).toHaveProperty('refused');
+      expect(world.calls).toHaveLength(callsBeforeMutation);
+    } finally {
+      await world.host.stop();
+    }
+  });
+
+  test('the owner may write outside the project and from a plain folder with an explicit account', async () => {
+    const world = await boot({ projects: [linked('/w')] });
+    try {
+      for (const cwd of ['/w', '/plain']) {
+        expect(
+          (
+            await world.gh(['pr', 'comment', '1', '-R', 'acme/other', '--body', 'hello'], cwd, { account: ACCOUNT })
+          ).json(),
+        ).toMatchObject({ exitCode: 0 });
+        expect(
+          (await world.gh(['api', 'repos/acme/other/forks', '-X', 'POST'], cwd, { account: ACCOUNT })).json(),
+        ).toMatchObject({ exitCode: 0 });
+      }
+      expect(world.calls).toHaveLength(4);
     } finally {
       await world.host.stop();
     }
