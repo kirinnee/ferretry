@@ -1,5 +1,5 @@
 import type { PinnedFileKind, PinnedRoot, PinnedTarget, SpawnBudget, WorkBudget } from '@ferretry/kernel/contract';
-import { isSecretFileName, isSecretFolderName } from '@ferretry/std';
+import { isSecretFileName, isSecretFolderName, isSecretPath, type SecretPathBase } from '@ferretry/std';
 import type { TreeGit } from './tree-git.ts';
 import {
   type SessionFileIndex,
@@ -108,8 +108,19 @@ export interface TreeIndexBounds {
  * root's own real path, whatever a caller's {@link TreePolicy} says. A caller cannot lower it by handing in a lax
  * policy, which is the point of owning it here rather than asking each caller for it.
  */
-export function isSharedSecretPath(rel: string): boolean {
-  return rel.split('/').some(segment => segment !== '' && (isSecretFileName(segment) || isSecretFolderName(segment)));
+export function isSharedSecretPath(rel: string, base?: SecretPathBase): boolean {
+  return isSecretPath(rel, base);
+}
+
+/**
+ * Is this ROOT's own real path (absolute, so every segment of it is a folder above the walk) a key store or a secret
+ * name? The narrow rule: a folder ABOVE a project — `~/.claude/worktrees/app`, a home that holds a `credentials` folder —
+ * is the project's place, not a secret; only a key store or a secret file name in the root's own path refuses the root.
+ */
+export function isSharedSecretRoot(rootRel: string): boolean {
+  return rootRel
+    .split('/')
+    .some(segment => segment !== '' && (isSecretFileName(segment) || isSecretFolderName(segment)));
 }
 
 /**
@@ -141,8 +152,13 @@ export interface TreePolicy {
 }
 
 /** Is this name withheld: by the shared secret rule, or by anything the caller adds. */
-function isWithheld(policy: TreePolicy, rel: string): boolean {
-  return isSharedSecretPath(rel) || policy.isDenied(rel);
+function isWithheld(policy: TreePolicy, rel: string, base: SecretPathBase | undefined): boolean {
+  return isSharedSecretPath(rel, base) || policy.isDenied(rel);
+}
+
+/** Where this root's names start against the person's home, or `undefined` when the caller named no home. */
+function secretBaseOf(pinned: TreeRoot, deps: TreeIndexDeps): SecretPathBase | undefined {
+  return deps.home === undefined ? undefined : { root: pinned.rootReal, home: deps.home };
 }
 
 /** The held root an index reads: the kernel's pin, plus its optional state-home verdict. */
@@ -154,6 +170,11 @@ export type TreeRoot = PinnedRoot & {
 export interface TreeIndexDeps {
   readonly git: Pick<TreeGit, 'isInsideWorkTree' | 'listFiles'>;
   readonly policy: TreePolicy;
+  /**
+   * The person's home folder. `.claude*` and `.codex*` are secret only directly in it, so a repository's own `.claude/`
+   * is indexed; a caller that omits it has no home-anchored name (the sign-in files are secret either way).
+   */
+  readonly home?: string;
   /** The clock, injected so a deadline can be proven without waiting for one. */
   readonly nowMs: () => number;
 }
@@ -379,7 +400,7 @@ export async function indexPinnedTree(
   const { maxFiles, maxCandidates, maxDirectories, budgetMs, order } = resolveBounds(bounds);
   // First, before any budget answer: a root that is a key store is refused whatever the caller's policy or fence says.
   // The pinned REAL path is judged, so a symlink to a key store cannot launder it.
-  if (isSharedSecretPath(pinned.rootReal.split('/').filter(Boolean).join('/'))) throw new TreeRootDeniedError();
+  if (isSharedSecretRoot(pinned.rootReal.split('/').filter(Boolean).join('/'))) throw new TreeRootDeniedError();
   const budget = new IndexBudget(deps.nowMs, budgetMs, bounds.signal);
   const skips: SkipTally = new Map();
   // A caller who has already gone away gets the shape of an answer and none of the work. The pin is still taken,
@@ -422,6 +443,7 @@ async function indexTracked(
   order: (left: string, right: string) => number,
 ): Promise<SessionFileIndexEntry[]> {
   const { policy } = deps;
+  const base = secretBaseOf(pinned, deps);
   let listed: Awaited<ReturnType<TreeIndexDeps['git']['listFiles']>>;
   try {
     // Git gets what is left of the whole call, not a timeout of its own: a child allowed to run for longer than the
@@ -465,14 +487,15 @@ async function indexTracked(
           excluded += 1;
           continue;
         }
-        if (isWithheld(policy, path)) {
+        if (isWithheld(policy, path, base)) {
           denied += 1;
           continue;
         }
         const entry = indexEntry(policy, path);
         // The gates are asked again of the name the walk will prove, because normalising is what could turn an
         // innocent spelling into a gated one.
-        if (entry === undefined || isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path)) unsupported += 1;
+        if (entry === undefined || isIndexExcludedPath(entry.path) || isWithheld(policy, entry.path, base))
+          unsupported += 1;
         else batch.push(entry);
       }
       if (batch.length === 0) continue;
@@ -531,6 +554,7 @@ async function indexWalk(
   order: (left: string, right: string) => number,
 ): Promise<SessionFileIndexEntry[]> {
   const { policy } = deps;
+  const base = secretBaseOf(pinned, deps);
   const files: SessionFileIndexEntry[] = [];
   const queue: string[] = [''];
   let inspected = 0;
@@ -582,7 +606,7 @@ async function indexWalk(
           excluded += 1;
           continue;
         }
-        if (isWithheld(policy, childRel) || fencedChildren.has(childRel)) {
+        if (isWithheld(policy, childRel, base) || fencedChildren.has(childRel)) {
           denied += 1;
           continue;
         }

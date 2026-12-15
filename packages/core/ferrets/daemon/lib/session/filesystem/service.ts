@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { isAbsolute, relative, sep } from 'node:path';
+import { isSecretPath, type SecretPathBase } from '@ferretry/std';
 import { checkTreeIndexBounds, indexPinnedTree, type TreeIndexBounds } from '../../../../contract/tree-index.ts';
 import type { SessionFileIndex } from '../../protocol/session-search.ts';
 import {
@@ -160,7 +161,17 @@ export class SessionFilesystem {
      * construction site name a clock to get the same answer would be ceremony that hides which one it is.
      */
     private readonly nowMs: () => number = () => Date.now(),
+    /**
+     * The person's home folder (`kernel.paths.home()`). The harness homes `.claude*` and `.codex*` are secret only
+     * directly in it, so a repository's own `.claude/` is served; without one no name is home-anchored.
+     */
+    private readonly home?: string,
   ) {}
+
+  /** Where this pinned root's relative names start, so the shared secret rule can tell the home folder from a project. */
+  private baseOf(pinned: PinnedRoot): SecretPathBase | undefined {
+    return this.home === undefined ? undefined : { root: pinned.rootReal, home: this.home };
+  }
 
   /**
    * Pins `cwd`, behind the fence when there is one: a root inside the state home is refused here, before
@@ -258,8 +269,9 @@ export class SessionFilesystem {
             isInsideWorkTree: async (directory, budget) => (await this.git.repoInfo(directory, budget)).repo,
             listFiles: (directory, maxBytes, budget) => this.git.listFiles(directory, maxBytes, budget),
           },
-          policy: { normalize: normalizeRelativePath, isDenied: isDeniedPath },
+          policy: { normalize: normalizeRelativePath, isDenied: rel => isDeniedPath(rel, this.baseOf(pinned)) },
           nowMs: this.nowMs,
+          ...(this.home === undefined ? {} : { home: this.home }),
         },
         { ...limits, fenced: fence !== undefined },
       );
@@ -587,7 +599,8 @@ export class SessionFilesystem {
     const target = await pinned.open(rel, { wantDirectory: true });
     try {
       const canonicalDir = target.canonical;
-      if (isDeniedPath(rel) || isDeniedPath(canonicalDir)) throw new FsError('denied', `path is not served: ${rel}`);
+      if (isDeniedPath(rel, this.baseOf(pinned)) || isDeniedPath(canonicalDir, this.baseOf(pinned)))
+        throw new FsError('denied', `path is not served: ${rel}`);
       if (target.metadata.type !== 'dir') throw new FsError('not_a_directory', `not a directory: ${rel || '.'}`);
 
       // Validated and pinned, not yet enumerated — the listing's equivalent of the file barrier.
@@ -631,13 +644,19 @@ export class SessionFilesystem {
     for (const child of listing.entries) {
       const childRel = childRelOf(child.name);
       const candidates = gateCandidates(childRel, child.target);
+      // A secret name (a key, a sign-in, a shell history, the harness homes) is not LISTED at all: no row, no badge, no
+      // name. Same on the `@` menu that reads this listing and on the projects Files list. A link is judged on what it
+      // points at too. Other denials (`.git`, the state-home fence) keep their badge.
+      if (candidates.some(candidate => isSecretPath(candidate, this.baseOf(pinned)))) continue;
       const entry: FsEntry = {
         name: child.name,
         type: child.type,
         ...(child.size === undefined ? {} : { size: child.size }),
         ...(child.mtime === undefined ? {} : { mtime: child.mtime }),
         ...(child.escapes ? { escapes: true } : {}),
-        ...(candidates.some(candidate => isDeniedPath(candidate)) || fenced.has(childRel) ? { denied: true } : {}),
+        ...(candidates.some(candidate => isDeniedPath(candidate, this.baseOf(pinned))) || fenced.has(childRel)
+          ? { denied: true }
+          : {}),
       };
       // A denied entry is still classified: the badges are about serving bytes, not about what may be
       // said of a path. An escaping symlink is excluded because its in-root name tells Git nothing.
@@ -682,7 +701,9 @@ export class SessionFilesystem {
    */
   private async refusalFor(pinned: PinnedRoot, rel: string, canonical?: string): Promise<FsFileView | undefined> {
     const candidates = gateCandidates(rel, canonical);
-    const denied = candidates.map(candidate => deniedSegment(candidate)).find(segment => segment !== undefined);
+    const denied = candidates
+      .map(candidate => deniedSegment(candidate, this.baseOf(pinned)))
+      .find(segment => segment !== undefined);
     if (denied !== undefined) {
       return {
         path: rel,

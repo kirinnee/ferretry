@@ -761,3 +761,31 @@ describe('ranking: git repos with a remote, then without, then plain folders', (
     ]);
   });
 });
+
+describe('the home folder, and every folder above it, is never offered (P17)', () => {
+  const T = '2026-12-14T08:00:00.000Z' as Instant;
+  const WHOLE = [HOME, '/home', '/'];
+
+  test('not from a scan', async () => {
+    const { service } = over({ result: found(...WHOLE, `${HOME}/ws/ok`) });
+    await service.runScan();
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/ok`]);
+  });
+
+  test('not from the folders ferrets ran in', async () => {
+    const { service } = over({ ferretFolders: WHOLE.map(folder => ({ folder, lastActivity: T })) });
+    expect(paths(await service.answer())).toEqual([]);
+  });
+
+  test('not from what was remembered, even a record written before the rule', async () => {
+    const { service, put } = over();
+    put({ seen: WHOLE });
+    expect(paths(await service.answer())).toEqual([]);
+  });
+
+  test('a folder a ferret starts in is not remembered when it is the home folder or above it', async () => {
+    const { service, file } = over();
+    for (const folder of WHOLE) await service.markSeen(folder);
+    expect(file().seen).toEqual([]);
+  });
+});

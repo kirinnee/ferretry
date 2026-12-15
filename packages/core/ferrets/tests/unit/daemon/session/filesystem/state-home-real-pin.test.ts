@@ -81,7 +81,7 @@ async function codeOf(work: Promise<unknown>): Promise<string> {
 const agent = { fence: AGENT_READ_FENCE };
 
 describe('S47 an agent behind the real kernel pin', () => {
-  test('S47 an agent rev=head read of a tracked file under the home is refused before Git is asked; a person reads the Git snapshot', async () => {
+  test('S47 an agent rev=head read of a tracked file under the home is refused before Git is asked; a person is refused by name too', async () => {
     const { parent, home } = await layout();
     const asked: string[] = [];
     const filesystem = viewer(home, parent, {
@@ -95,10 +95,12 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(await codeOf(filesystem.readFile(parent, '.ferretry/gone.json', { rev: 'head', ...agent }))).toBe('denied');
     expect(asked).toEqual([]);
 
-    // A Git blob is a stored copy, not an open of the live private file. The person pin still fences that open.
+    // A person is refused too: `.ferretry*` is in the shared secret set (`isSecretPath`, `@ferretry/std`), so the name
+    // is never served to anyone, and Git is not asked either.
     const person = await filesystem.readFile(parent, '.ferretry/api-token', { rev: 'head' });
-    expect(person.content).toBe(TOKEN);
-    expect(asked).toEqual(['.ferretry/api-token']);
+    expect(person.content).toBeUndefined();
+    expect(person.denied).toBe(true);
+    expect(asked).toEqual([]);
   });
 
   test('S47 an agent change list omits every name under the home, untracked or renamed from it; a person sees them all', async () => {
@@ -122,13 +124,14 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(forPerson.changes.map(change => change.path)).toEqual(view.changes.map(change => change.path));
   });
 
-  test('S47 an agent listing badges the home denied and the index walk counts it denied; a person cannot list into it either', async () => {
+  test('S47 an agent listing leaves the home out and the index walk counts it denied; a person cannot list into it either', async () => {
     const { parent, home } = await layout();
     const filesystem = viewer(home, parent, { repoInfo: () => ({ repo: false, prefix: '', hasHead: false }) });
 
     const listing = await filesystem.list(parent, undefined, agent);
     const badge = (name: string) => listing.entries.find(entry => entry.name === name)?.denied;
-    expect(badge('.ferretry')).toBe(true);
+    // A secret name is not listed at all: no row, no badge.
+    expect(listing.entries.some(entry => entry.name === '.ferretry')).toBe(false);
     expect(badge('notes.md')).toBeUndefined();
     expect(badge('src')).toBeUndefined();
     expect(await codeOf(filesystem.list(parent, '.ferretry', agent))).toBe('denied');
@@ -139,7 +142,7 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(index.skipped.find(skip => skip.reason === 'unreadable')).toBeUndefined();
 
     const person = await filesystem.list(parent);
-    expect(person.entries.find(entry => entry.name === '.ferretry')?.denied).toBeUndefined();
+    expect(person.entries.some(entry => entry.name === '.ferretry')).toBe(false);
     expect(await codeOf(filesystem.list(parent, '.ferretry'))).toBe('denied');
     expect((await filesystem.list(parent, 'src')).entries.map(entry => entry.name)).toEqual(['a.ts']);
   });

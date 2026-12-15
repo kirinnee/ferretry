@@ -14,6 +14,7 @@ import {
 } from '../../../contract/index.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { TokenForm } from '../connect/token-form.tsx';
+import { BackupControls } from './backup-controls.tsx';
 import { ProjectKeyNotes } from './project-key-notes.tsx';
 import { SigningControls } from './signing-controls.tsx';
 
@@ -118,6 +119,7 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
       ) : null}
       <ProjectKeyNotes made={made} waiting={waiting} problems={problems} login={account.login} />
       <SigningControls account={account} client={client} onChanged={onChanged} />
+      <BackupControls account={account} client={client} onChanged={onChanged} />
       {asking ? (
         <section className="flex flex-col gap-2 rounded-panel bg-warn-bg p-4" aria-label={`Remove @${account.login}?`}>
           <p className="m-0 text-cell leading-base text-muted">
@@ -133,7 +135,8 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
               </>
             ) : (
               'To fully revoke the app, open github.com/settings/applications afterwards.'
-            )}
+            )}{' '}
+            A backup repository on GitHub is left as it is.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
