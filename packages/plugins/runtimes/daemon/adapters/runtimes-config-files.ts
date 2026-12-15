@@ -51,7 +51,7 @@ const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSet
 const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 
 /** What the pin state holds: its pins (empty on the first run, when no file exists), or that it exists and cannot be read. */
-type PinsReading =
+export type PinsReading =
   | { readonly state: 'read'; readonly pins: ReadonlyMap<string, string> }
   | { readonly state: 'unreadable'; readonly file: string };
 
