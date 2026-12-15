@@ -27,22 +27,22 @@ export function isAmbientRoot(root: string, home: string): boolean {
 }
 
 /**
- * A ferret started somewhere: when that is inside a git repository nobody registered, the repository becomes a project
- * (`existing-folder`, the owner's own words for a folder already on disk). The repository is the main checkout, named by
- * git's common directory, so a ferret in a subfolder or a linked worktree registers the repository, not the place it stands.
+ * A ferret started somewhere: when that is inside a git repository nobody registered, the repository is REMEMBERED as a
+ * folder ferrets ran in, so it is suggested (`daemon/features/suggestions`) and a person can make it a project in one tap.
+ * Nothing is ever registered here: a project is made only by a person's confirmation. The repository is the main checkout,
+ * named by git's common directory, so a ferret in a subfolder or a linked worktree marks the repository, not the place it stands.
  *
- * A repository that sits inside a registered project's folder is not registered either: the ferret is working in that project.
- *
- * Nothing already registered is touched: a repository that is known (by its folder or by its git directory) is left exactly
- * as it is, so a renamed project or one with accounts is never rewritten by a start. A repository whose common directory is
- * not the `.git` of a main checkout (bare, a submodule's) is not guessed at, and neither is one whose named root git does
+ * A repository that sits inside a registered project's folder is not marked: the ferret is working in that project. A
+ * repository that is known (by its folder or by its git directory) is not marked either. A repository whose common directory
+ * is not the `.git` of a main checkout (bare, a submodule's) is not guessed at, and neither is one whose named root git does
  * not itself call a checkout of that repository (a bare repository that happens to be named `.git`). Ambient places
- * ({@link isAmbientRoot}) and Ferretry's own home are never registered.
+ * ({@link isAmbientRoot}) and Ferretry's own home are never marked.
  */
-export async function discoverProject(
+export async function noteStartedFolder(
   started: Pick<FerretStartedPayload, 'folder'>,
   folders: ProjectFolders,
   registry: ProjectRegistry,
+  seen: { markSeen(root: string): Promise<void> },
 ): Promise<void> {
   const common = await folders.gitCommonDirectory(started.folder);
   if (common === undefined || basename(common) !== '.git') return;
@@ -52,15 +52,15 @@ export async function discoverProject(
   if (!(await folders.mayName(root))) return;
   if (!(await folders.isCheckout(root, common))) return;
   const known = await registry.list();
-  // A repository INSIDE a registered project stays in it (the project's repos step lists it); only one outside every project becomes its own.
-  // A project at the home folder or above it holds nothing (see the registry), so it does not hide the repositories under it.
+  // A project at the home folder or above holds nothing (see the registry), so it does not hide the repositories under it.
   if (
     known.some(
       project =>
         (isAtOrUnder(root, project.path) && !isHomeOrAbove(project.path, home)) ||
+        (project.extraRepos ?? []).some(extra => isAtOrUnder(root, extra.path) || extra.commonDirectory === common) ||
         project.git?.commonDirectory === common,
     )
   )
     return;
-  await registry.register({ kind: 'existing-folder', path: root });
+  await seen.markSeen(root);
 }

@@ -84,7 +84,7 @@ async function rig(
     resolveFerret?: StreamParts['resolveFerret'];
     registry?: StreamRegistry;
     streamId?: string;
-    buffered?: number;
+    buffered?: number | (() => number);
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
@@ -107,7 +107,7 @@ async function rig(
     close(code, reason) {
       closes.push({ code, reason });
     },
-    bufferedBytes: () => overrides.buffered ?? 0,
+    bufferedBytes: () => (typeof overrides.buffered === 'function' ? overrides.buffered() : (overrides.buffered ?? 0)),
   };
   const registry = overrides.registry ?? new StreamRegistry();
   let ended = 0;
@@ -2476,7 +2476,7 @@ describe('the voice stream: a finished sentence sends soon after the last word',
   });
 });
 
-describe('the voice stream: a finished turn is checked and sent on time, not on the next tick', () => {
+describe('the voice stream: the final words of a finished turn go out at once', () => {
   type Afterable = { after: (ms: never, fn: () => void) => unknown };
   /** An engine that counts its flushes and says when each ran (on the stream clock). */
   const counting = (finishMs: number, text: string, holder: { clock?: Afterable; now?: () => number }) => {
@@ -2516,15 +2516,6 @@ describe('the voice stream: a finished turn is checked and sent on time, not on 
     }
     return { r, flushAt: probe.finishedAt.map(at => at - lastWord), sentAt, flushes: probe.finishedAt.length };
   };
-
-  test('the pause is checked when it has passed: the turn finishes within the detector margin and one unit, whatever the tick', async () => {
-    for (const phase of PHASES) {
-      const { flushAt, flushes } = await oneTurn(phase);
-      expect(flushes).toBe(1);
-      // 0.6 s of quiet and this harness's detector lag (about 0.16 s), then at most one 40 ms unit; a tick-bound check reached 840.
-      expect(flushAt[0] as number).toBeLessThanOrEqual(800);
-    }
-  });
 
   test('with no flush wait the mean last word to send is under 800 ms', async () => {
     const times: number[] = [];
@@ -2624,5 +2615,79 @@ describe('the voice stream: a finished turn is checked and sent on time, not on 
       const value = sentLine?.fields?.[key];
       expect(Number.isInteger(value)).toBe(true);
     }
+  });
+});
+
+describe('the voice stream: speech that resumes after a pause is never split sooner than the tick would have split it', () => {
+  /** The number of messages one phrase, a pause of `pause` ms, and resumed speech send (the lead-in sets where in a 200 ms tick the phrase falls). */
+  const messages = async (leadIn: number, pause: number): Promise<number> => {
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+    });
+    r.start(chat);
+    await r.talk(leadIn);
+    await r.talk(2_500, { loud: true });
+    await r.talk(pause);
+    await r.talk(2_000, { loud: true });
+    await r.talk(3_000);
+    return r.sent.length;
+  };
+
+  /**
+   * Where the resumed voice is seen by the tick that ends the pause, so ONE message goes: the detector reports a new voice only
+   * after 256 ms of it, so whether a pause is over at a tick is decided by that tick alone. Measured before turn-end timing existed
+   * (pause ms -> the phases of the 200 ms tick, in the lead-in's 0 / 40 / 80 / 120 / 160 ms, that send one message).
+   */
+  const ONE: Record<number, readonly number[]> = {
+    450: [80, 120],
+    460: [80, 120],
+    470: [80, 120],
+    480: [80, 120],
+    490: [80],
+    500: [80],
+    510: [80],
+    520: [80],
+  };
+
+  test('pauses of 450 to 590 ms at every tick phase: one message wherever the tick-bound rule sent one, and never more where it sent two', async () => {
+    for (let pause = 450; pause <= 590; pause += 10) {
+      for (const phase of [0, 40, 80, 120, 160]) {
+        const one = ONE[pause]?.includes(phase) === true;
+        expect([pause, phase, await messages(1_500 + phase, pause)]).toEqual([pause, phase, one ? 1 : 2]);
+      }
+    }
+  }, 120_000);
+
+  test('a 1,580 ms lead-in, a 2,500 ms phrase, a 520 ms pause and then more speech is ONE message', async () => {
+    expect(await messages(1_580, 520)).toBe(1);
+  });
+});
+
+describe('the voice stream: a finished turn whose final words overload the connection keeps them', () => {
+  test('a backlog past 64 KiB inside the final flush closes the stream and keeps the words for a retry', async () => {
+    let backlog = 0;
+    const r = await rig({
+      buffered: () => backlog,
+      engine: {
+        openTurn: async () => ({
+          push: async () => 'please check the build',
+          finish: async () => {
+            backlog = 70_000; // the phone stopped draining while the last words were being decoded
+            return { text: 'please check the build', decodeMs: 1, realTimeFactor: 0 };
+          },
+          cancel: () => undefined,
+        }),
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.overloaded);
+    expect(r.sent).toHaveLength(0);
+    expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())).toMatchObject({
+      streamId: 'abc123',
+      state: 'kept',
+    });
   });
 });

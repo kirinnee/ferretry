@@ -1,10 +1,13 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
-  ProjectInfoSchema,
   ProjectListSchema,
   ProjectRegistrationSchema,
+  ProjectRemovalPreviewSchema,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
+  RemoveProjectAnswerSchema,
+  type RemoveProjectRequest,
+  RemoveProjectRequestSchema,
 } from '../../contract/index.ts';
 import type { ProjectGateway } from './project-controller.ts';
 
@@ -25,7 +28,18 @@ export class ClientProjectGateway implements ProjectGateway {
     );
   }
 
-  async remove(id: string) {
-    return ProjectInfoSchema.parse(await this.client.call<unknown>('DELETE /v1/projects/:id', { params: { id } }));
+  async removalPreview(id: string) {
+    return ProjectRemovalPreviewSchema.parse(
+      await this.client.call<unknown>('GET /v1/projects/:id/removal', { params: { id } }),
+    );
+  }
+
+  async remove(id: string, request: RemoveProjectRequest) {
+    return RemoveProjectAnswerSchema.parse(
+      await this.client.call<unknown>('DELETE /v1/projects/:id', {
+        params: { id },
+        body: RemoveProjectRequestSchema.parse(request),
+      }),
+    );
   }
 }

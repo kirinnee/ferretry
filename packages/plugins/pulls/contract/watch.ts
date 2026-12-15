@@ -131,6 +131,8 @@ export const WatchedPullSchema = PullSummarySchema.extend({
   requestedMe: z.boolean(),
   /** Comments in the main conversation (kept for the account's own PRs only; 0 otherwise). */
   comments: z.number().int().nonnegative(),
+  /** A short fingerprint of the per-check data a PR page shows (each check's name, state and result): it moves when one check does. */
+  checks: z.string().max(40).optional(),
 });
 export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
@@ -143,6 +145,8 @@ export const WatchedRepoSchema = z.strictObject({
   checkedAt: z.iso.datetime(),
   /** Why the last read of this repo did not answer, when it did not. A code of ours, never GitHub's text. */
   problem: z.string().max(60).optional(),
+  /** Workflow runs queued or running in this repository right now, with or without an open PR (a branch push starts CI first). */
+  activeRuns: z.number().int().nonnegative().max(1000).optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
@@ -166,8 +170,19 @@ export const WATCH_STATE = defineState({
 
 // ─── wake-up and what the status route answers ────────────────────────────────────────────────────────────────────
 
-/** A project's PRs or CI changed. A wake-up: read `GET /v1/pulls/watch` for the truth. */
-export const PullsChanged = defineEvent('pulls.changed', z.strictObject({ project: WatchProjectIdSchema }));
+/**
+ * A project's PRs or CI changed. A wake-up: read `GET /v1/pulls/watch` for the truth. When ONE repository changed it is
+ * named (`repo`, as `owner/name`) with the PR numbers that moved (`numbers`, which may be empty: only a problem moved), so
+ * a PR page re-reads only for its own PR. Without `repo` everything of the project may have moved.
+ */
+export const PullsChanged = defineEvent(
+  'pulls.changed',
+  z.strictObject({
+    project: WatchProjectIdSchema,
+    repo: z.string().max(200).optional(),
+    numbers: z.array(z.number().int().positive()).max(100).optional(),
+  }),
+);
 
 export const WatchProjectViewSchema = z.strictObject({
   project: WatchProjectIdSchema,
@@ -197,10 +212,14 @@ export const WatchPatchSchema = z.strictObject({
 });
 export type WatchPatch = z.infer<typeof WatchPatchSchema>;
 
-/** How often a watch looks, by what is going on. Seconds are what the cadence test reads. */
+/**
+ * How often a watch looks at ONE repository, by what is going on in it. Seconds are what the cadence test reads.
+ * `hot` is the level check (owner, 15 to 30 s): it runs only where a PR is open or CI is running, and every read is
+ * conditional, so a repository where nothing moved costs GitHub `304`s, which are free.
+ */
 export const WATCH_CADENCE_MS = {
-  /** A PR whose CI is running. */
-  running: 30_000,
+  /** A repository with an open PR or CI queued or running. */
+  hot: 20_000,
   /** Some device has the PRs screen open (it read the status within `viewedWithinMs`). */
   viewed: 60_000,
   idle: 300_000,

@@ -1,3 +1,4 @@
+import type { WorkBudget } from '@ferretry/kernel/contract';
 import {
   belowHome,
   isAtOrUnder,
@@ -65,6 +66,11 @@ export interface FolderPolicyOptions {
    * What a remembered look can miss is a sign-in file made in a folder AFTER it was looked at in the same request.
    */
   readonly remember?: boolean;
+  /**
+   * A reader on a deadline passes its budget: every sign-in look is asked with it, so no listing starts once it is spent and one
+   * running stops where it stands. A look cut short is `complete: false` (not proved free of a marker), never accepted.
+   */
+  readonly budget?: WorkBudget;
 }
 
 /**
@@ -120,10 +126,10 @@ export async function folderPolicy(
   // in a folder AFTER that folder was looked at in this same request (the same path-snapshot GAP `adapter.ts` states).
   const lookedAt = new Map<string, Promise<boolean | 'partial'>>();
   const signInAt = (path: string): Promise<boolean | 'partial'> => {
-    if (options.remember !== true) return browser.holdsSignIn(path);
+    if (options.remember !== true) return browser.holdsSignIn(path, options.budget);
     const known = lookedAt.get(path);
     if (known !== undefined) return known;
-    const fresh = browser.holdsSignIn(path);
+    const fresh = browser.holdsSignIn(path, options.budget);
     lookedAt.set(path, fresh);
     return fresh;
   };

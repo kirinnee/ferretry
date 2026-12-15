@@ -9,6 +9,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { createRoot } from 'react-dom/client';
 import { ProjectInfoSchema } from '../../../../contract/index.ts';
 import type { RecentProjectOption } from '../../../../app/lib/discoveries.ts';
+import { suggestedRows } from '../../../../app/lib/suggestions-model.ts';
 import type { FerretRow } from '../../../../app/lib/ferrets.ts';
 import type { ProjectsSlice } from '../../../../app/lib/projects-store.ts';
 import { ProjectsHub } from '../../../../app/views/projects-hub.tsx';
@@ -70,10 +71,10 @@ if (root !== null)
       <RouterProvider>
         <ProjectsHub
           slice={slice}
-          discoveries={discoveries}
+          suggestions={suggestedRows(null, discoveries)}
+          suggestionsError={null}
           ferrets={ferrets}
           daemon="fake"
-          ferretsError={null}
           status={null}
           onRegister={async () => true}
           onDismiss={() => undefined}

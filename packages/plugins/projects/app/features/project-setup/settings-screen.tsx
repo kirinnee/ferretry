@@ -16,12 +16,14 @@ import {
   type ProjectInfo,
   type ProjectReposAnswer,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
+  type RemoveProjectRequest,
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
-import { removeProject, renameProject } from '../../lib/projects-api.ts';
+import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime } from '../../lib/settings-api.ts';
+import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
@@ -121,9 +123,9 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
 
   // REMOVE.
   const removal = useSave();
-  const remove = (): void =>
+  const remove = (request: RemoveProjectRequest): void =>
     removal.run(async () => {
-      await removeProject(client, project.id);
+      await removeProject(client, project.id, request);
       await refresh();
       onNavigate(projectsPath(daemon));
     });
@@ -188,6 +190,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               >
                 Scan again
               </Button>
+              <ExtraReposSection client={client} project={project} onChanged={() => void refresh()} />
               <p className="m-0 text-meta text-muted">
                 To clone another repo into this project, use Repositories on the project page.
               </p>
@@ -234,7 +237,12 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
             'remove',
             SECTION_TITLES.remove,
             'Forget this project',
-            <RemoveSection name={project.name} state={removal.state} onRemove={remove} />,
+            <RemoveSection
+              name={project.name}
+              state={removal.state}
+              loadPreview={() => readRemovalPreview(client, project.id)}
+              onRemove={remove}
+            />,
           )}
         </div>
       </div>

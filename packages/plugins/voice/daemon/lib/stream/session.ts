@@ -29,7 +29,6 @@ import {
 import { Announcer, type AnnouncedPart } from './announce.ts';
 import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
-import { PauseWatch } from './pause-watch.ts';
 import { applyGlossary } from './glossary.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { logStreamEnd } from './end-log.ts';
@@ -123,7 +122,6 @@ export class VoiceStream implements SocketHandler {
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
   private readonly deliverer: Deliverer;
-  private readonly pause: PauseWatch;
   private readonly keptOffer = new KeptOffer();
   private readonly replyOut: ReplyOut;
   private readonly announcer: Announcer;
@@ -185,7 +183,6 @@ export class VoiceStream implements SocketHandler {
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
     this.announcer = new Announcer(parts.announced);
-    this.pause = new PauseWatch(parts.clock, () => void (this.ended || this.step()), this.cancels);
     this.deliverer = new Deliverer({
       parts,
       announcer: this.announcer,
@@ -448,9 +445,9 @@ export class VoiceStream implements SocketHandler {
     const last = spans[spans.length - 1];
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
-    this.pause.watch(this.doneSamples - silence, muted || isDictation(this.start));
+    const length = at - this.turnStart;
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
-    const capped = at - this.turnStart >= TURN_MAX_SAMPLES;
+    const capped = length >= TURN_MAX_SAMPLES;
     if (muted || (!isDictation(this.start) && silence >= this.doneSamples) || capped) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN), { muted, capped });
       return;
@@ -536,9 +533,11 @@ export class VoiceStream implements SocketHandler {
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
-    this.emit(() => undefined);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
+    // The final words go down at once, with no reply sound: if that closes the stream (a backlog), the kept words above are what is left.
+    this.emit(() => undefined);
+    if (this.ended) return;
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
     if (this.ended) return;
     const unsent = this.held.take();

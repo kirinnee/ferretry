@@ -6,6 +6,8 @@ export * from './jobs.ts';
 export * from './policy.ts';
 export * from './port.ts';
 export * from './repos.ts';
+export * from './removal.ts';
 export * from './settings.ts';
 export * from './state-def.ts';
+export * from './suggestions.ts';
 export * from './wire.ts';

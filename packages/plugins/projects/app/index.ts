@@ -80,7 +80,7 @@ const githubStepPanel = (client: ProjectsClient): AppComponent<PanelProps> =>
   );
 
 /**
- * Projects' app half: the `projects` screen (the registry, the add form, the discoveries) and the `project` screen (one
+ * Projects' app half: the `projects` screen (the registry, the add form, the suggested folders) and the `project` screen (one
  * project's provenance, board switch, ferrets and files). The lane editor draws Board's data and is Board's.
  */
 export default provideToShell(

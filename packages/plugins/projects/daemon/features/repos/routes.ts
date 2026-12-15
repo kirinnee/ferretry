@@ -4,7 +4,10 @@ import {
   cloneFolderName,
   type ProjectId,
   ProjectIdSchema,
+  ExtraRepoRequestSchema,
   type ProjectInfo,
+  type ProjectRefusal,
+  REPO_CLASH_CODE,
   type ProjectReposAnswer,
   SetProjectAccountsRequestSchema,
 } from '../../../contract/index.ts';
@@ -118,7 +121,11 @@ const keepScan = async (
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
   const savedOnly = (refusal: unknown) => {
     if (!(refusal instanceof ApiError) || refusal.status !== 403) throw refusal;
-    return { repos: project.repos ?? [], truncated: true, truncatedBy: 'refused' as const };
+    return {
+      repos: [...(project.repos ?? []), ...extraEntries(project)],
+      truncated: true,
+      truncatedBy: 'refused' as const,
+    };
   };
   if (belowHome(project.path, await scan.browser.home()) === undefined) {
     try {
@@ -143,7 +150,7 @@ const keepScan = async (
   const kept = await registry.recordRepos(id, result.repos, !result.truncated, () => listChanged(id));
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
-    repos: kept.value.repos ?? [],
+    repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],
     truncated: result.truncated,
     ...(result.truncatedBy === undefined ? {} : { truncatedBy: result.truncatedBy }),
   };
@@ -228,4 +235,43 @@ export const cloneRoute =
       throw cloneRefused('git clone failed');
     }
     return jsonResponse(await keepScan(registry, scan, listChanged, project, gate, leaf));
+  };
+
+/** The repositories from elsewhere as the repository list shows them: absolute, marked `extra`. */
+export const extraEntries = (project: ProjectInfo): ProjectReposAnswer['repos'] =>
+  (project.extraRepos ?? []).map(extra => ({ path: extra.path, extra: true as const }));
+
+const extraRefusal = (refusal: ProjectRefusal): ApiError =>
+  refusal.code === 'not_found'
+    ? new ApiError(404, refusal.message, 'not-found')
+    : new ApiError(
+        422,
+        refusal.message,
+        refusal.code === REPO_CLASH_CODE ? REPO_CLASH_CODE : 'project_extra_repo_refused',
+        undefined,
+        refusal.project === undefined ? undefined : { project: refusal.project },
+      );
+
+/** `POST /v1/projects/:id/repos/extra` `{path}`: adds a repository from elsewhere. Answers the project. */
+export const addExtraRoute =
+  (registry: ProjectRegistry, listChanged: (id: ProjectId) => void = () => undefined): RouteHandler =>
+  async call => {
+    const id = projectId(call.params.get('id'));
+    const body = await parseBody(call.request, ExtraRepoRequestSchema);
+    const added = await registry.addExtraRepo(id, body.path);
+    if (!added.ok) throw extraRefusal(added.error);
+    listChanged(id);
+    return jsonResponse(added.value);
+  };
+
+/** `DELETE /v1/projects/:id/repos/extra` `{path}`: takes a repository from elsewhere off the project. Answers the project. */
+export const removeExtraRoute =
+  (registry: ProjectRegistry, listChanged: (id: ProjectId) => void = () => undefined): RouteHandler =>
+  async call => {
+    const id = projectId(call.params.get('id'));
+    const body = await parseBody(call.request, ExtraRepoRequestSchema);
+    const removed = await registry.removeExtraRepo(id, body.path);
+    if (!removed.ok) throw extraRefusal(removed.error);
+    listChanged(id);
+    return jsonResponse(removed.value);
   };

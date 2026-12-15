@@ -6,7 +6,8 @@
  *   - a snapshot in state `hearing` opens an empty draft for its turn (drawn as "…");
  *   - each whole revision of the turn's words REPLACES the draft's text (a revision is the whole sentence so far, never a piece);
  *     the `final` one is the text that will be sent;
- *   - the turn ending `sent` pins the draft to its send id (`<streamId>:<turn>`), and the chat row with that id replaces it;
+ *   - the turn ending `sent` pins the draft to its send id (`<streamId>:<turn>`), and the chat row with that id replaces it; an earlier
+ *     turn whose words were held at a pause and joined into that send ends no turn of its own, so its draft goes when the send does;
  *   - the turn ending any other way (`dropped`, `failed`, `cancelled`, `heard`) removes it: the outcome sentence says what happened.
  * A turn that has ended never comes back from a late snapshot or revision, with one exception: a SENT turn still takes its final
  * words, because the `sent` ack can share a frame with the last final fragment and the final text must win over the interim one.
@@ -53,6 +54,10 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
         // Sent before any words reached this screen: hold an empty draft so the final text, still on its way, has a bubble to land in.
         drafts = withDraft(drafts, { turn: last.turn, text: '', final: false, sendId: last.sendId });
       }
+      // Words the machine held at a pause ("I want to check the" ...) are the start of this message, not a message of their own:
+      // the turn that sent has them in its text, so an earlier turn that never got its own outcome is joined in and its bubble goes.
+      const joined = drafts.filter(draft => draft.turn < last.turn && draft.sendId === undefined);
+      if (joined.length > 0) drafts = drafts.filter(draft => !joined.includes(draft));
     } else {
       drafts = drafts.filter(draft => draft.turn !== last.turn);
     }

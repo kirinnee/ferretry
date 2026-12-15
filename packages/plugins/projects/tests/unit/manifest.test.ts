@@ -7,13 +7,19 @@ describe('projects manifest', () => {
     expect(routes.map(route => route.key)).toEqual([
       'GET /v1/projects',
       'POST /v1/projects',
+      'GET /v1/projects/suggestions',
+      'POST /v1/projects/suggestions/scan',
+      'POST /v1/projects/suggestions/dismiss',
       'GET /v1/projects/jobs/:id',
       'PATCH /v1/projects/:id',
       'DELETE /v1/projects/:id',
+      'GET /v1/projects/:id/removal',
       'GET /v1/projects/folders',
       'POST /v1/projects/folders',
       'PUT /v1/projects/:id/accounts',
       'GET /v1/projects/:id/repos',
+      'POST /v1/projects/:id/repos/extra',
+      'DELETE /v1/projects/:id/repos/extra',
       'POST /v1/projects/:id/repos/scan',
       'POST /v1/projects/:id/repos',
       'GET /v1/projects/:id/files',
@@ -21,11 +27,22 @@ describe('projects manifest', () => {
       'POST /v1/projects/:id/files/rescan',
     ]);
     for (const route of routes) expect(route.minimum).toBe('operator');
-    expect(routes[3]?.caller).toBe('person');
-    expect(routes[4]?.caller).toBe('person');
+    const caller = (key: string) => routes.find(route => route.key === key)?.caller;
+    expect(caller('PATCH /v1/projects/:id')).toBe('person');
+    expect(caller('DELETE /v1/projects/:id')).toBe('person');
+    // A suggestion is offered to a person, and only a person puts one off or asks for a scan.
+    for (const key of [
+      'GET /v1/projects/suggestions',
+      'POST /v1/projects/suggestions/scan',
+      'POST /v1/projects/suggestions/dismiss',
+    ])
+      expect(caller(key)).toBe('person');
   });
-  test('owns exactly one state file, format 1, and needs nothing', () => {
-    expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([['projects.json', 1]]);
+  test('owns exactly two state files, format 1, and needs nothing', () => {
+    expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
+      ['projects.json', 1],
+      ['suggestions.json', 1],
+    ]);
     expect('needs' in manifest).toBe(false);
   });
   test('every verb is a `project` verb and every halve is skeleton', async () => {
