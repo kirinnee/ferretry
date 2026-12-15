@@ -612,7 +612,10 @@ describe('the daemon half', () => {
     clientName = 'fy',
   ) {
     const held: { items: readonly Item[] } = { items: [] };
-    const impl = gitAccountsDaemon({ runFolder: folder });
+    const impl = gitAccountsDaemon({
+      runFolder: folder,
+      commonDirectory: async path => (path === '/linked' ? '/linked/.git' : undefined),
+    });
     const wrapped = {
       ...impl,
       build: (ctx: never) => {

@@ -31,6 +31,7 @@ export function GithubStep({
   onNext,
 }: GithubStepProps) {
   const setup = useGithubSetup({
+    keyStatus: connectAccount?.projectKeyStatus,
     client,
     project,
     repos,
