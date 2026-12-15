@@ -32,7 +32,14 @@ export interface ProjectsConnectAccountProps {
 /** `projects.connect-account`: the card as a component (`props` in, a React node out; the flow renders it as one). */
 export interface ProjectsConnectAccount {
   readonly panel: (props: ProjectsConnectAccountProps) => unknown;
+  /** The provider confirms its public key record through its own client; Projects has no reverse dependency. */
+  readonly projectKeyStatus?: (project: string, accounts: readonly string[]) => Promise<ProjectKeyStatus>;
 }
+
+export type ProjectKeyStatus =
+  | { readonly phase: 'ready' }
+  | { readonly phase: 'waiting' }
+  | { readonly phase: 'failed'; readonly message: string };
 
 /** A provided value is read only when it has the shape: anything else is no provider. */
 export const isProjectsConnectAccount = (value: unknown): value is ProjectsConnectAccount =>

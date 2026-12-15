@@ -180,8 +180,20 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
-  it('asks for no key (the project gets its own when it is linked) and says so, with the one SAML step, once the link is made', async () => {
-    const { mounted, calls } = await open({ [ACCOUNTS]: [account('acc_1', 'octocat')] });
+  it('asks for no key (the project gets its own when it is linked) and says so, with the one SAML step, once the key record confirms it', async () => {
+    const checked: unknown[] = [];
+    const { mounted, calls } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async (project, accounts) => {
+            checked.push({ project, accounts });
+            return { phase: 'ready' };
+          },
+        },
+      },
+    );
     await listed(mounted);
     await pick(mounted, 'acc_1');
     expect(mounted.container.textContent).not.toContain('push key');
@@ -194,7 +206,44 @@ describe('the GitHub step body', () => {
     expect(sentence).toContain('On SAML-SSO orgs, authorise it once');
     expect(mounted.container.querySelector('a[href="https://github.com/settings/keys"]')).not.toBeNull();
     // The key itself is the daemon's: nothing here asks any route to make one.
-    expect(calls.some(call => call.route.includes('/keys'))).toBe(false);
+    expect(calls.some(call => call.route.startsWith('POST') && call.route.includes('/keys'))).toBe(false);
+    expect(checked).toContainEqual({ project: ANSWERED.id, accounts: ['acc_1'] });
+    await mounted.unmount();
+  });
+
+  it('keeps success words hidden until the key record confirms it, and says why provisioning failed', async () => {
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => ({ phase: 'failed', message: 'GitHub refused the key' }),
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
+      'the key refusal',
+    );
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a successful link with no finished key says it is still being made', async () => {
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      { provided: { panel: () => null, projectKeyStatus: async () => ({ phase: 'waiting' }) } },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-key-status]') !== null, 'the pending key');
+    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain('still being made');
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
     await mounted.unmount();
   });
 

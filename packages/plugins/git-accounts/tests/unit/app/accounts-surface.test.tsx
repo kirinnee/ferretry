@@ -527,6 +527,10 @@ describe('the keys made for projects, on the account screen', () => {
         keys: [],
         pending: [
           {
+            projectId: '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc',
+            publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC',
+            fingerprint: `SHA256:${'A'.repeat(43)}`,
+            localClosed: true,
             accountId: octo.id,
             kind: 'auth',
             hostKeyId: '9',

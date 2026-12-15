@@ -11,8 +11,8 @@
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { ConfirmToSee, ExternalLink } from '@ferretry/app/ui';
 import { Check, TriangleAlert } from 'lucide-react';
-import { useCallback, useState } from 'react';
-import type { ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
+import { useCallback, useEffect, useState } from 'react';
+import type { ProjectKeyStatus, ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { type GitAccountRow, setProjectAccounts } from '../../create-project/accounts-api.ts';
 import { ConnectCard } from '../../create-project/connect-card.tsx';
@@ -34,11 +34,13 @@ import { StepWait, type StepWaitProps } from '../step-wait.tsx';
 type Link =
   | { readonly phase: 'idle' }
   | { readonly phase: 'busy' }
-  /** `accountId`: the account the daemon SAVED (the answer's first), whatever the draft shows by now. */
-  | { readonly phase: 'done'; readonly accountId: string }
+  /** `accountId`: the account the daemon SAVED (the answer's first), whatever the draft shows by now; `accountIds`: every account it was linked to. */
+  | { readonly phase: 'done'; readonly accountId: string; readonly accountIds: readonly string[] }
   | { readonly phase: 'failed'; readonly message: string };
 
 export interface GithubSetupInputs {
+  /** Git accounts' own read of whether the project's key record is complete (Projects does not depend on it). */
+  readonly keyStatus?: ProjectsConnectAccount['projectKeyStatus'];
   readonly client: ProjectsClient;
   readonly project: { readonly id: string; readonly accounts?: readonly string[] };
   /** What the Repos step found. */
@@ -47,9 +49,10 @@ export interface GithubSetupInputs {
   readonly onLinked?: (accountIds: readonly string[]) => void;
 }
 
-export function useGithubSetup({ client, project, repos, accounts, onLinked }: GithubSetupInputs) {
+export function useGithubSetup({ client, project, repos, accounts, onLinked, keyStatus }: GithubSetupInputs) {
   const [picked, setPicked] = useState<string | null>(null);
   const [link, setLink] = useState<Link>({ phase: 'idle' });
+  const [projectKey, setProjectKey] = useState<ProjectKeyStatus>({ phase: 'waiting' });
 
   const chosen = chosenAccount(picked, project.accounts, accounts.accounts ?? []);
   // A save in flight is not the draft's to cancel: a pick made meanwhile (a connection finishing) leaves it running.
@@ -64,12 +67,39 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
     const ids = accountsAfter(chosen.id, repos);
     void setProjectAccounts(client, project.id, ids).then(
       saved => {
-        setLink({ phase: 'done', accountId: saved.accounts?.[0] ?? ids[0] ?? chosen.id });
+        setLink({ phase: 'done', accountId: saved.accounts?.[0] ?? ids[0] ?? chosen.id, accountIds: ids });
         onLinked?.(ids);
       },
       (cause: unknown) => setLink({ phase: 'failed', message: reasonOf(cause) }),
     );
   }, [chosen, client, link.phase, onLinked, project.id, repos]);
+
+  // The link says the account was saved, not that GitHub took the key: the key words wait for the key record.
+  const linkedIds = link.phase === 'done' ? link.accountIds : undefined;
+  useEffect(() => {
+    if (linkedIds === undefined) return undefined;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let remaining = 20;
+    const check = async () => {
+      try {
+        const status: ProjectKeyStatus =
+          keyStatus === undefined
+            ? { phase: 'failed', message: 'Could not check the project key. Open Git accounts to check its status.' }
+            : await keyStatus(project.id, linkedIds);
+        if (!current) return;
+        setProjectKey(status);
+        if (status.phase === 'waiting' && --remaining > 0) timer = setTimeout(() => void check(), 250);
+      } catch (cause) {
+        if (current) setProjectKey({ phase: 'failed', message: `Could not check the project key: ${reasonOf(cause)}` });
+      }
+    };
+    void check();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [keyStatus, project.id, linkedIds]);
 
   // What the project holds now: what the last save wrote, else what the registry says. The draft never changes it.
   const saved = savedAccount(link.phase === 'done' ? link.accountId : project.accounts?.[0], accounts.accounts ?? []);
@@ -77,6 +107,7 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked }: G
     chosen,
     saved,
     link,
+    projectKey,
     choose,
     use,
     /** An account is picked, the connected accounts were read, and no link is in flight. */
@@ -113,7 +144,7 @@ const optionOf = (account: GitAccountRow): ChoiceListOption => ({
 });
 
 export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
-  const { chosen, link, saved } = setup;
+  const { chosen, link, saved, projectKey } = setup;
   const [more, setMore] = useState(false);
   const list = accounts.accounts;
 
@@ -192,13 +223,20 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
           Account linked to this project.
         </p>
       )}
-      {link.phase === 'done' && saved !== undefined && (
+      {link.phase === 'done' && saved !== undefined && projectKey.phase === 'ready' && (
         <p className="m-0 text-meta text-muted" data-github-key-sentence="">
           Ferretry made a key for this project on @{saved.login}. On SAML-SSO orgs, authorise it once:{' '}
           <ExternalLink href="https://github.com/settings/keys" className="text-accent underline">
             github.com/settings/keys
           </ExternalLink>
           .
+        </p>
+      )}
+      {link.phase === 'done' && projectKey.phase !== 'ready' && (
+        <p className="m-0 text-meta text-warn" role="status" data-github-key-status="">
+          {projectKey.phase === 'failed'
+            ? projectKey.message
+            : 'The project key is still being made. Open Git accounts to check its status.'}
         </p>
       )}
       {saved !== undefined ? (

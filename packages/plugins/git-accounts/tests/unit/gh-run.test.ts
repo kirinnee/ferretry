@@ -14,7 +14,8 @@ import { milliseconds } from '@ferretry/std';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS } from '../../contract/index.ts';
-import daemon from '../../daemon/index.ts';
+import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
@@ -68,7 +69,7 @@ async function boot(
   const gate = new FakeGate();
   const calls: Call[] = [];
   const host = await testHost({
-    plugins: [daemon],
+    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never) })],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
@@ -816,6 +817,7 @@ describe('bounds', () => {
   test('at most 4 runs at once for one caller; the 5th is refused until one finishes', async () => {
     const release: (() => void)[] = [];
     const runner = new GhRunner({
+      commonDirectory: fakeCheckouts([{ path: '/w' }]),
       help: async () => OK,
       accounts: {
         list: async () =>

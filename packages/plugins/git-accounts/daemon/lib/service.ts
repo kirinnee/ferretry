@@ -26,7 +26,6 @@ import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
-import type { RemoteKey } from '../features/project-keys/service.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -47,9 +46,9 @@ export class GitAccountsService {
     private readonly removed: (id: GitAccountId) => unknown,
     /**
      * Runs once an account is on its way out, before its token goes: stops its agents and signers, drops every private key, and
-     * answers the host registrations of its project keys (and any waiting to be deleted) so they are deleted with the token.
+     * deletes project registrations with the token, and answers titles still waiting for deletion in their durable records.
      */
-    private readonly beforeForget: (id: GitAccountId) => Promise<readonly RemoteKey[]>,
+    private readonly beforeForget: (id: GitAccountId) => Promise<readonly string[]>,
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
@@ -300,12 +299,12 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [],
+        keysLeftOnProvider: [...projectKeys],
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
     }
-    const left: string[] = [];
+    const left: string[] = [...projectKeys];
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
     const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
@@ -331,23 +330,6 @@ export class GitAccountsService {
         if (answer.status !== 204 && answer.status !== 404) left.push(key.title);
       } catch {
         left.push(key.title);
-      }
-    }
-    // The keys made for projects on this account go too: each is deleted at the host with the token still in hand.
-    for (const remote of projectKeys) {
-      if (token === undefined) {
-        left.push(remote.title);
-        continue;
-      }
-      try {
-        const answer = await this.http.request({
-          method: 'DELETE',
-          url: `${forge.apiBase}${forge.keyPaths[remote.kind]}/${remote.hostKeyId}`,
-          bearer: token,
-        });
-        if (answer.status !== 204 && answer.status !== 404) left.push(remote.title);
-      } catch {
-        left.push(remote.title);
       }
     }
     await this.book.forget(id);
