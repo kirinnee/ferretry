@@ -10,9 +10,10 @@
  *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A STOP WORD THE REPLY ITSELF IS SAYING (review 3423 fix 4:
- * "no" heard while the reply says "no") never counts either: it is taken out of the words first, and what is left is judged as
- * any words are (`isEchoOf`, then two real words stop the reply and three interrupt the work), so the reply's own "Hold on" or
- * "No, that is fine" coming back acts on nothing a person's words would not. A pause they started is given back by the confirm
+ * "no" heard while the reply says "no") never counts either, but only while reply sound can still be heard (some played within
+ * {@link ECHO_TAIL_MS}; review 3423 r3): it is taken out of the words first, and what is left is judged as any words are
+ * (`isEchoOf`, then two real words stop the reply and three interrupt the work), so the reply's own "Hold on" or "No, that is
+ * fine" coming back acts on nothing a person's words would not. A pause they started is given back by the confirm
  * machine's own timer, so an echo costs a moment of the reply, never the reply.
  *
  * TIME is counted in the 40 ms microphone units it is fed (they arrive in real time), so a paused or muted microphone never
@@ -91,6 +92,8 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   });
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
+  /** The last unit that carried the reply's sound: its stop words count only while it can still be heard. */
+  let heardAt = Number.NEGATIVE_INFINITY;
   let openTurn = 0;
   let working = false;
   const act = (action: BargeAction | undefined): void => {
@@ -103,6 +106,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
+      if (sounding) heardAt = units;
       replies.unit(armed);
       wins.observe({ working, openTurn });
       const baseFired = baseline.push(raw ?? samples, armed);
@@ -126,7 +130,10 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     words({ turn, text }) {
       wins.observe({ working, openTurn });
       const said = replies.of(turn);
-      const judged = withoutSaidStops(text, said);
+      // Only a reply the person can be hearing now (its sound, or the tail after it) can be saying a stop word: a reader that
+      // is active but silent (a queued live line with no sound yet) keeps the old line's words, and they must not hide a stop.
+      const hearing = (units - heardAt) * UNIT_MS <= ECHO_TAIL_MS;
+      const judged = hearing ? withoutSaidStops(text, said) : text;
       // A stop word never reaches this filter as an echo (`isEchoOf`): one the reply is not saying always goes on to stop it.
       if (isEchoOf(judged, said)) return;
       act(confirm.words(turn, judged));

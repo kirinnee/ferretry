@@ -615,3 +615,28 @@ describe('one word acts only as a stop word the reply is not saying', () => {
     expect(r.effects).toEqual([]);
   });
 });
+
+describe('the reply’s stop words count only while its sound is heard (review 3423 r3)', () => {
+  test('a finished live line’s "Wait" does not hide a real "Wait" 3 s later while the next line is queued and silent', () => {
+    const r = rig();
+    // A live line says "Wait. I am checking." and finishes; one unit with no reader.
+    r.wiring.spoken('Wait. I am checking.');
+    r.feedAll(repeat(ROOM, 5), { working: true });
+    r.feed(ROOM, { working: true, armed: false });
+    // The next live line is queued: the reader is active, but no sound or caption of it has arrived for 3 s.
+    r.feedAll(repeat(ROOM, 75), { working: true, sounding: false });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.wiring.words({ turn: 1, text: 'Wait.' });
+    expect(r.effects).toEqual(['interruptWork', 'stop']);
+  });
+
+  test('the reply saying "wait" right now still hides the person’s "Wait"', () => {
+    const r = rig();
+    r.wiring.spoken('Wait. I am checking.');
+    r.feedAll(repeat(ROOM, 5), { working: true });
+    r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
+    r.feedAll(repeat(ROOM, 10), { working: true });
+    r.wiring.words({ turn: 1, text: 'Wait.' });
+    expect(r.effects).toEqual([]);
+  });
+});
