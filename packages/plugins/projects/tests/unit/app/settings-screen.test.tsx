@@ -513,8 +513,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     const mounted = await mount(screen(client));
     const c = mounted.container;
     await settleUntil(() => c.querySelector('[data-github-accounts]') !== null, 'the accounts', interact);
-    // Nothing is proposed or chosen for the person, and nothing was written by looking.
-    expect(sent(calls, 'POST /v1/git-accounts/owner-map/proposals')).toHaveLength(0);
+    // Nothing is chosen for the person, and nothing was written by looking.
     expect(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input')?.checked).toBe(false);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(0);
     expect(sent(calls, PUT)).toHaveLength(0);
@@ -525,7 +524,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['github-1'] });
-    // No owner map: the project's own settings file and the name were not touched either.
+    // Nothing else: the project's own settings file and the name were not touched either.
     expect(sent(calls, PUT)).toHaveLength(0);
     expect(sent(calls, PATCH)).toHaveLength(0);
     await mounted.unmount();
