@@ -4,6 +4,7 @@ import {
   readProjectSettings,
   renderSettingsText,
   SETTINGS_FILE_NOT_UNDERSTOOD,
+  saveMergeSetting,
   saveProjectSettings,
 } from '../../../app/lib/settings-api.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
@@ -161,6 +162,24 @@ describe('the settings file through the config routes', () => {
     expect(state.text).toBe(
       '# kept\ndefaults:\n  runtime: claude-opus\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
     );
+  });
+  test('the merge setting is written under consent, beside the runtime, and read back', async () => {
+    const { client, state } = fileClient({ exists: true, text: 'defaults:\n  runtime: claude-opus\n' });
+    expect(await saveMergeSetting(client, ID, 'never')).toBe('applied');
+    expect(state.text).toContain('runtime: claude-opus');
+    expect((await readProjectSettings(client, ID)).settings.consent).toEqual({ merge: 'never' });
+    expect(await saveMergeSetting(client, ID, 'ask')).toBe('applied');
+    expect((await readProjectSettings(client, ID)).settings.consent).toEqual({ merge: 'ask' });
+  });
+  test('a merge setting the daemon holds for the owner says held', async () => {
+    const { client } = fileClient();
+    const holding = {
+      call: async (route: string, init?: unknown) => {
+        const answer = (await (client.call as (r: string, i?: unknown) => Promise<unknown>)(route, init)) as object;
+        return route === 'GET /v1/config/file' ? answer : { ...answer, outcome: 'pending' };
+      },
+    } as unknown as ProjectsClient;
+    expect(await saveMergeSetting(holding, ID, 'always')).toBe('held');
   });
   test('saving twice keeps every comment in place and touches only the changed key', async () => {
     const text =

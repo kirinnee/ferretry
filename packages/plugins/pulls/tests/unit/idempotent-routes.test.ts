@@ -5,7 +5,7 @@ test('every post route (a comment, a reply, a line comment, a review, a resolve)
   const routes = manifest.actions?.routes ?? [];
   // The poke is a POST that is idempotent by nature (a repeat joins the look already wanted), so it keeps no receipt.
   const posts = routes.filter(route => route.method === 'POST' && route.path !== '/v1/pulls/poke');
-  expect(posts.length).toBe(5);
+  expect(posts.length).toBe(6);
   for (const post of posts) {
     const reconcile = post.idempotent?.reconcile;
     expect(reconcile).toBeDefined();

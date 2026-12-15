@@ -2,7 +2,7 @@
 import type { GitApiHeaders } from '../../contract/index.ts';
 
 export interface GithubRequest {
-  readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   readonly url: string;
   /** `Authorization` is set from `bearer`; nothing else secret goes in a header. */
   readonly bearer?: string;

@@ -348,6 +348,7 @@ describe('listing, removing and the port', () => {
       'jobLog',
       'knownHostsFile',
       'list',
+      'mergePull',
       'recordKeys',
       'run',
     ]);

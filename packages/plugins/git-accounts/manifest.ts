@@ -1,7 +1,8 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { audit, GatePort } from '@ferretry/core-gate/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectAccountsChanged,
@@ -10,12 +11,6 @@ import {
   ProjectsPort,
 } from '@ferretry/plugin-projects/contract';
 import {
-  GIT_ACCOUNT_AUDIT,
-  GIT_ACCOUNT_AUDIT_SKIP,
-  GIT_ACCOUNT_CAPS,
-  GIT_ACCOUNT_GH_GUARD,
-  GIT_ACCOUNT_GUARD,
-  GIT_ACCOUNT_KEY_GUARD,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GIT_JOB_LOG_HOSTS,
@@ -25,10 +20,10 @@ import {
   GitAccountsPort,
   GitAccountsState,
   GitProjectKeysState,
+  MergeClaimsState,
+  MergeRequestsState,
 } from './contract/index.ts';
-
-/** The repeat rule of a delete of a named thing. */
-const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and changes nothing';
+import { GIT_ACCOUNT_ROUTES } from './manifest/routes.ts';
 
 /**
  * Git accounts (r9 B1): GitHub accounts connected to this machine by the OAuth device flow. No client secret exists.
@@ -59,103 +54,12 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort },
+  // Asks: the owner's yes to one ferret merge. Without it only standing consent lets a ferret merge.
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
-    routes: [
-      // After a push the helper let through exits 0 it says so; the PR strip then looks at the repository now (P10 poke).
-      route('POST /v1/git-accounts/ssh/pushed', {
-        minimum: 'operator',
-        naturallyIdempotent: 'a repeat only brings a PR look forward again; pokes are rate limited per repo',
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: { skip: 'a best-effort nudge to the PR look; nothing is changed or recorded' },
-        guard: { none: 'a boolean: whether a look was brought forward; no key, token or path' },
-      }),
-      route('POST /v1/git-accounts/ssh/check', {
-        minimum: 'operator',
-        naturallyIdempotent: 'a repeated check reads the current project and returns SSH options; it never runs Git',
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: { skip: 'an SSH authorization check; no remote operation runs on the daemon' },
-        guard: { none: 'public SSH paths and pinned options, or a refusal sentence; no key or token' },
-      }),
-      route('POST /v1/git-accounts/:provider/device', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.startFlow,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('GET /v1/git-accounts/:provider/device/:flowId', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        // A poll is not an act. The connect is recorded once, by the service, with the account id (not the flow id).
-        audit: GIT_ACCOUNT_AUDIT_SKIP.pollFlow,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('GET /v1/git-accounts', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('DELETE /v1/git-accounts/:id', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.removed),
-        guard: GIT_ACCOUNT_GUARD,
-        naturallyIdempotent: GONE,
-      }),
-      // The keys Ferretry made for projects, what waits to be deleted at the host, and what could not be made (public facts).
-      route('GET /v1/git-accounts/project-keys', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
-        guard: GIT_ACCOUNT_KEY_GUARD,
-      }),
-      route('POST /v1/git-accounts/:id/keys', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.keyAdded),
-        guard: GIT_ACCOUNT_KEY_GUARD,
-        naturallyIdempotent:
-          'an account holds one key per purpose; asking again finds it registered and changes nothing, and a different key is refused',
-      }),
-      route('DELETE /v1/git-accounts/:id/keys/:purpose', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.keyRemoved),
-        guard: GIT_ACCOUNT_KEY_GUARD,
-        naturallyIdempotent: GONE,
-      }),
-      route('POST /v1/git-accounts/gh/run', {
-        minimum: 'operator',
-        // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
-        // refuses a ferret that names an account, and a folder that is not the ferret's own.
-        caller: 'any',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
-        guard: GIT_ACCOUNT_GH_GUARD,
-      }),
-    ],
+    routes: GIT_ACCOUNT_ROUTES,
     cli: [
       verb('git-ssh', {
         summary: 'check a Git remote command against this ferret’s project, then run pinned SSH',
@@ -201,7 +105,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {
-    private: ['tokens.json', 'keys.json'],
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests'],
     public: [
       {
         path: 'project-keys.json',
@@ -211,7 +115,14 @@ export default definePlugin({
     ],
   },
   data: {
-    state: [GitAccountsState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [
+      GitAccountsState,
+      GitProjectKeysState,
+      GIT_ACCOUNT_TOKENS.state,
+      GIT_ACCOUNT_KEYS.state,
+      MergeClaimsState,
+      MergeRequestsState,
+    ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
