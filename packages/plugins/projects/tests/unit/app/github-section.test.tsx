@@ -142,12 +142,12 @@ describe('the GitHub step body', () => {
     expect(linked).toEqual([['acc_2']]);
     expect(calls.some(call => call.route === WRITE)).toBe(false);
     expect(calls.some(call => call.route.includes('owner-map'))).toBe(false);
-    // Once linked, the words say who ferrets push as, and that the check is still to come.
+    // Once linked, the words say who ferrets push as, and that the check is on.
     expect(must(mounted.container.querySelector('[data-github-saved]'), 'the line').textContent).toContain(
       'Ferrets here push as @hubot.',
     );
     expect(must(mounted.container.querySelector('[data-github-check-line]'), 'the line').textContent).toContain(
-      'push check is coming',
+      "checks this project's pushes and GitHub writes against its repos",
     );
     expect(mounted.container.querySelector('[data-github-skip-line]')).toBeNull();
     await mounted.unmount();
