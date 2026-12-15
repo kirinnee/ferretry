@@ -1,6 +1,6 @@
 /**
  * "CREATE A PROJECT" in a real browser, on a phone and a desktop, in light and dark, over fake data: the explorer as
- * cards and as a list, a deep path, a new folder, the accounts step with two accounts, the key offer, the done step, a
+ * cards and as a list, a deep path, a new folder, the accounts step with two accounts, the project-key sentence, the done step, a
  * link to a removed account, and the old typed-path form it replaces. Set `FY_CREATE_PROJECT_SHOTS_DIR` to keep
  * `<viewport>-<scheme>-<shot>.png`.
  */
@@ -223,15 +223,14 @@ describe('create a project', () => {
           expect(await tab.innerText('[data-create-clone]')).toContain('Receiving objects 45%');
           await shot('clone-progress');
 
-          // An account without a push key, then the key added; no account connected; and a project with no GitHub repos.
+          // An account picked, then linked (the project gets its own key, and the SAML line says so); no account connected; and a project with no GitHub repos.
           await open('stage=github-pick');
           await tab.waitForSelector('[data-github-accounts]');
           await tab.locator('[data-choice="github-101"]').click();
-          await tab.waitForSelector('[data-github-key="missing"]');
-          await shot('github-no-key');
-          await tab.getByRole('button', { name: 'Set up push and signing' }).click();
-          await tab.waitForSelector('[data-github-key="done"]');
-          await shot('github-key-added');
+          await shot('github-picked');
+          await tab.getByRole('button', { name: 'Use this account' }).click();
+          await tab.waitForSelector('[data-github-key-sentence]');
+          await shot('github-key-sentence');
           await open('stage=github-empty');
           await tab.waitForSelector('[data-github-connect]');
           expect(await tab.locator('[data-fake-connect-card]').count()).toBe(1);

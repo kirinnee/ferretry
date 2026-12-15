@@ -105,6 +105,7 @@ export function registryOver(machine: FakeMachine = fakeMachine(), store = memor
     newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
     registered: id => said.push(`registered ${id}`),
     removed: id => void said.push(`removed ${id}`),
+    accountsChanged: id => void said.push(`accounts ${id}`),
   });
   return { registry, store, said, machine };
 }

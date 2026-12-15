@@ -40,6 +40,7 @@ function world() {
   let disabled = 0;
   const accounts = {
     find: async () => structuredClone(account),
+    list: async () => [structuredClone(account)],
     recordKeys: async (_id: string, keys: GitAccount['keys']) => {
       if (++records === failRecord) throw new Error('synthetic account write failure');
       account = { ...account, keys };

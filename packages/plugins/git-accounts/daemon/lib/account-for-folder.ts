@@ -6,10 +6,15 @@
  *    names one;
  * 2. else the project's FIRST linked account.
  *
+ * A folder OUTSIDE the project folder that is one of the project's work trees (`<home>-worktrees/<name>-<id8>/<tree>`, the
+ * group Ferrets makes) is that project's too (P7): it is judged by the group's name (a string, no disk), and its account is
+ * the project's first (a path there does not say which repository the tree came from).
+ *
  * Never a substitution: a named account that no longer exists (a link outlives its account, B5) answers nothing, so a
  * push is not silently made as somebody else. Strings only: no disk is read, and a folder reached through a link is
  * judged by the spelling it was given.
  */
+import { projectGroup } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccountId } from '../../contract/index.ts';
 
@@ -17,12 +22,31 @@ const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u,
 const holds = (root: string, folder: string): boolean =>
   root === '/' || folder === root || folder.startsWith(`${root}/`);
 
+/** Whether `folder` is in the project's work-tree group: a folder named `<anything>-<id8>` (or `<id8>`) directly inside a `*-worktrees` folder. */
+function inWorktreeGroup(folder: string, project: ProjectInfo): boolean {
+  const group = projectGroup(project);
+  const tag = group.slice(group.lastIndexOf('-') + 1);
+  const parts = folder.split('/');
+  return parts.some(
+    (part, at) => at > 0 && (parts[at - 1] ?? '').endsWith('-worktrees') && (part === tag || part.endsWith(`-${tag}`)),
+  );
+}
+
 export interface FolderAccount {
   readonly account: GitAccountId;
   /** The project the folder is in. */
   readonly project: string;
   /** The repository the folder is inside, when the project records one (B9: where `gh` is pointed). */
   readonly repo?: NonNullable<ProjectInfo['repos']>[number];
+}
+
+function named(
+  account: string | undefined,
+  project: string,
+  exists: (account: string) => boolean,
+): FolderAccount | undefined {
+  if (account === undefined || !exists(account)) return undefined;
+  return { account: account as GitAccountId, project };
 }
 
 export function accountForFolder(
@@ -43,7 +67,10 @@ export function accountForFolder(
       }
     }
   }
-  if (project === undefined) return undefined;
+  if (project === undefined) {
+    const grouped = projects.find(candidate => inWorktreeGroup(folder, candidate));
+    return grouped === undefined ? undefined : named(grouped.accounts?.[0], grouped.id, exists);
+  }
   const root = plain(project.path);
   let repo: NonNullable<ProjectInfo['repos']>[number] | undefined;
   for (const candidate of project.repos ?? []) {
@@ -51,7 +78,6 @@ export function accountForFolder(
     if (!holds(at, folder)) continue;
     if (repo === undefined || candidate.path.length > repo.path.length) repo = candidate;
   }
-  const named = repo?.account ?? project.accounts?.[0];
-  if (named === undefined || !exists(named)) return undefined;
-  return { account: named as GitAccountId, project: project.id, ...(repo === undefined ? {} : { repo }) };
+  const found = named(repo?.account ?? project.accounts?.[0], project.id, exists);
+  return found === undefined ? undefined : { ...found, ...(repo === undefined ? {} : { repo }) };
 }

@@ -18,7 +18,6 @@ import {
   type GitJobRef,
   type GitRunResult,
   type GitRunSpec,
-  isGpgKey,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
@@ -27,6 +26,7 @@ import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import type { RemoteKey } from '../features/project-keys/service.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -45,8 +45,11 @@ export class GitAccountsService {
     private readonly scratch: ScratchPort,
     /** Tells the rest of the daemon an account is gone, once its token and record are. */
     private readonly removed: (id: GitAccountId) => unknown,
-    /** Runs once an account is on its way out, after its keys are off GitHub and before its token goes (B3: stops its agent, drops its private key). */
-    private readonly beforeForget: (id: GitAccountId) => Promise<void>,
+    /**
+     * Runs once an account is on its way out, before its token goes: stops its agents and signers, drops every private key, and
+     * answers the host registrations of its project keys (and any waiting to be deleted) so they are deleted with the token.
+     */
+    private readonly beforeForget: (id: GitAccountId) => Promise<readonly RemoteKey[]>,
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
@@ -286,7 +289,7 @@ export class GitAccountsService {
 
   async #removeLocked(id: GitAccountId): Promise<GitAccountRemoved> {
     // Storage reads can fail too: first close every local capability, independently of metadata/token availability.
-    await this.beforeForget(id);
+    const projectKeys = await this.beforeForget(id);
     const account = await this.book.find(id);
     if (account === undefined) {
       // A token with no record (a connect whose record never landed) must still be removable, or it is stranded.
@@ -305,15 +308,11 @@ export class GitAccountsService {
     const left: string[] = [];
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
-    const registered = [
-      { key: account.keys.ssh, base: forge.keyPaths.auth },
-      { key: account.keys.signing, base: isGpgKey(account.keys.signing) ? forge.keyPaths.gpg : forge.keyPaths.signing },
-    ];
+    const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
     // Stop local signing before remote I/O. The lock keeps the snapshot and the capability consistent with creates.
     const token = await this.book.token(id);
     for (const { key, base } of registered) {
-      // A key the person already had (`source: own`) was never ours to delete.
-      if (key === undefined || key.source === 'own') continue;
+      if (key === undefined) continue;
       if (key.hostKeyId === undefined) {
         if (key.registrationPending === true && key.openpgpFingerprint !== undefined)
           gpgUploadsToCheck.push(key.openpgpFingerprint);
@@ -332,6 +331,23 @@ export class GitAccountsService {
         if (answer.status !== 204 && answer.status !== 404) left.push(key.title);
       } catch {
         left.push(key.title);
+      }
+    }
+    // The keys made for projects on this account go too: each is deleted at the host with the token still in hand.
+    for (const remote of projectKeys) {
+      if (token === undefined) {
+        left.push(remote.title);
+        continue;
+      }
+      try {
+        const answer = await this.http.request({
+          method: 'DELETE',
+          url: `${forge.apiBase}${forge.keyPaths[remote.kind]}/${remote.hostKeyId}`,
+          bearer: token,
+        });
+        if (answer.status !== 204 && answer.status !== 404) left.push(remote.title);
+      } catch {
+        left.push(remote.title);
       }
     }
     await this.book.forget(id);

@@ -16,6 +16,10 @@ export const GIT_ACCOUNT_AUDIT = {
   removed: 'git-account.removed',
   keyAdded: 'git-account.key-added',
   keyRemoved: 'git-account.key-removed',
+  /** Ferretry made a key for a project on an account (P7): the account id and the project id. Never the key. */
+  projectKeyMade: 'git-account.project-key-made',
+  /** A project's key was taken off the account, or could not be and is waiting to be (P7). */
+  projectKeyRemoved: 'git-account.project-key-removed',
   /** A proposal read who each SSH host signs in as (B5-19): the proposal id, how many hosts. No login, no key. */
   ownerProposal: 'git-account.owner-proposal',
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */

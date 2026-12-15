@@ -165,6 +165,7 @@ const githubRoutes = (fake: FakeDaemon): Record<string, Handler> => {
   github.set(fake, state);
   return {
     'GET /v1/git-accounts': () => state.accounts,
+    'GET /v1/git-accounts/project-keys': () => ({ keys: [], pending: [], problems: [] }),
     'POST /v1/git-accounts/:provider/device': () => {
       state.polls = 0;
       return {
