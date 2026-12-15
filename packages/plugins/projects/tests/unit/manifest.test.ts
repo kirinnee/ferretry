@@ -13,6 +13,7 @@ describe('projects manifest', () => {
       'GET /v1/projects/jobs/:id',
       'PATCH /v1/projects/:id',
       'DELETE /v1/projects/:id',
+      'GET /v1/projects/:id/removal',
       'GET /v1/projects/folders',
       'POST /v1/projects/folders',
       'PUT /v1/projects/:id/accounts',

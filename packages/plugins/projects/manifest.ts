@@ -23,6 +23,7 @@ import {
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
@@ -140,7 +141,20 @@ export default definePlugin({
         capability: filesystemConfigure,
         noStore: true,
         audit: { record: PROJECT_REMOVED_AUDIT },
-        guard: { none: 'answers the removed record; no pane, page or vault text' },
+        guard: {
+          none: 'answers the removed record, the worktree folders removed and the ones left; no pane, page or vault text',
+        },
+      }),
+      // NEW in P9: what deleting a project would do to its worktrees (unpushed commits, uncommitted files, live ferrets), read before it is asked.
+      route('GET /v1/projects/:id/removal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of worktree folder names, branch names and counts for a project' },
+        guard: {
+          none: 'worktree folder and branch names, commit and file kinds, ferret names; no file content, no pane, page or vault text',
+        },
       }),
       // NEW in r9 (B6): the folder explorer behind the project picker. Names anywhere the skip list allows, never a private
       // folder (`daemon/features/folders/fence.ts`); a person's act, never a ferret's. The home is `filesystem.use`; a place
@@ -248,9 +262,24 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the registry as JSON' }],
       }),
       verb('project remove', {
-        summary: 'forget a registered project; the folder itself is left alone',
+        summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',
         args: [{ name: 'project', help: 'the project’s name, id or folder' }],
-        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+        options: [
+          {
+            flag: '--remove-worktrees',
+            help: 'delete the project’s worktrees with it (needs the accept flags for any that would lose work)',
+          },
+          { flag: '--keep-worktrees', help: 'forget the project and leave its worktrees where they are' },
+          {
+            flag: '--accept-unpushed <folder>',
+            help: 'agree to lose the unpushed commits of this worktree (repeatable) (default: [])',
+          },
+          {
+            flag: '--accept-dirty <folder>',
+            help: 'agree to lose the uncommitted files of this worktree (repeatable) (default: [])',
+          },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
       }),
     ],
     app: [appAction('project.remove', { on: 'project', label: 'Remove', calls: 'DELETE /v1/projects/:id' })],
@@ -302,7 +331,7 @@ export default definePlugin({
   // Which folder a ferret works in, to tell which project a turn end touched. Soft: with no Ferrets, nothing refreshes early.
   // The first ferret's step (onboarding O7) reads the runtimes catalog and the setup scan to say which tools are ready and
   // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
-  uses: { ferrets: FerretsPort, runtimes: RuntimesPort },
+  uses: { ferrets: FerretsPort, runtimes: RuntimesPort, gate: GatePort },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

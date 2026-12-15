@@ -21,7 +21,17 @@ function run(verb: string, args: string[] = [], registry: unknown[] = [PROJECT])
     client: {
       call: async (route: string, init?: unknown) => {
         calls.push({ route, init });
-        return route === 'GET /v1/projects' ? registry : PROJECT;
+        if (route === 'GET /v1/projects') return registry;
+        if (route === 'GET /v1/projects/:id/removal')
+          return {
+            project: { id: PROJECT.id, name: PROJECT.name },
+            folder: PROJECT.path,
+            worktrees: [],
+            unreadable: [],
+            truncated: false,
+          };
+        if (route === 'DELETE /v1/projects/:id') return { project: PROJECT, removed: [], left: [] };
+        return PROJECT;
       },
       subscribe: () => () => {},
     },
@@ -65,6 +75,9 @@ describe('project command parity', () => {
   test('V-0361 fy project remove is new: it deletes the registered project and leaves the folder', async () => {
     const result = await run('project remove', ['ferretry']);
     expect(result.code).toBe(0);
-    expect(result.calls.at(-1)).toEqual({ route: 'DELETE /v1/projects/:id', init: { params: { id: PROJECT.id } } });
+    expect(result.calls.at(-1)).toEqual({
+      route: 'DELETE /v1/projects/:id',
+      init: { params: { id: PROJECT.id }, body: { worktrees: 'keep' } },
+    });
   });
 });

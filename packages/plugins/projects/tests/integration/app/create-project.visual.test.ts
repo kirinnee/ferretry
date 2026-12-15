@@ -176,7 +176,9 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-create-step="defaults"]');
           await tab.waitForSelector('[data-defaults-adopt]');
           await tab.waitForSelector('[data-defaults-permission]');
-          expect(await tab.innerText('[data-defaults-root]')).toContain('/home/sam/.ferretry-worktrees/acme-11111111/');
+          expect(await tab.innerText('[data-defaults-root]')).toContain(
+            '/home/sam/.ferretry-worktrees/11111111-1111-4111-8111-111111111111/',
+          );
           expect(await tab.locator('[data-stray]').count()).toBe(3);
           await tab.waitForTimeout(300);
           await shot('flow-defaults');
