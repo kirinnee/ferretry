@@ -33,7 +33,10 @@ const start = async (registered: readonly string[] = []) => {
       },
     },
   );
-  const host = await testHost({ plugins: [ferrets, implementProjects(machine)] });
+  // A fake machine has no disk: the walk is replaced (it finds nothing), so only ferret-started folders are suggested.
+  const host = await testHost({
+    plugins: [ferrets, implementProjects(machine, undefined, undefined, async () => ({ suggestions: [] }))],
+  });
   const projects = async () => (await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>();
   /** The folders suggested now: only ferret-started ones (no scan has run in this host). */
   const list = async () =>

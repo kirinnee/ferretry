@@ -2,6 +2,7 @@ import type { KernelPorts, RouteHandler } from '@ferretry/kernel/contract';
 import type { ProjectFolders } from '../../lib/ports.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
+import type { FolderBrowser } from '../folders/port.ts';
 import { dismissSuggestionRoute, scanSuggestionsRoute, suggestionsRoute } from './routes.ts';
 import { suggestBound } from './bound.ts';
 import { scanSuggestions, type SuggestScanDeps } from './scan.ts';
@@ -21,7 +22,10 @@ const SUGGESTIONS_ANSWER_GRACE_MS = 250;
 
 type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'state' | 'clock' | 'jobs' | 'log'>;
 
-/** What a test replaces: the folder walk (a map of folders instead of a machine). */
+/**
+ * What a test replaces: the folder walk (a map of folders instead of a machine). A `heldBrowser` (the one the repository scan
+ * was given) is the machine the walk and the privacy pass look at instead of the kernel's own.
+ */
 export type SuggestionsWalk = (
   deps: Pick<SuggestScanDeps, 'projects' | 'expired' | 'within'>,
 ) => ReturnType<typeof scanSuggestions>;
@@ -36,8 +40,9 @@ export function suggestionsFeature(
   registry: ProjectRegistry,
   folders: ProjectFolders,
   walk?: SuggestionsWalk,
+  heldBrowser?: FolderBrowser,
 ) {
-  const browser = walk === undefined ? kernelBrowser(kernel) : undefined;
+  const browser = walk === undefined ? (heldBrowser ?? kernelBrowser(kernel)) : undefined;
   const suggestions = new ProjectSuggestions({
     store: kernelSuggestionsStore(kernel.state),
     projects: () => registry.list(),

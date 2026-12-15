@@ -50,7 +50,7 @@ export const implementProjects = (
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
-      const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk);
+      const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser);
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {

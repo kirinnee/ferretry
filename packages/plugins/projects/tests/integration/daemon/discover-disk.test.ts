@@ -17,6 +17,7 @@ import { PinRegistry } from '../../../../../core/kernel/host/pins.ts';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
 import type { ProjectInfo, SuggestionsAnswer } from '../../../contract/index.ts';
 import { kernelFolders } from '../../../daemon/adapters/folders.ts';
+import { kernelBrowser } from '../../../daemon/features/folders/adapter.ts';
 import { implementProjects } from '../../../daemon/index.ts';
 
 const parents: string[] = [];
@@ -102,7 +103,9 @@ async function world() {
       },
     },
   );
-  const host = await testHost({ plugins: [ferrets, implementProjects(kernelFolders(kernel))] });
+  const host = await testHost({
+    plugins: [ferrets, implementProjects(kernelFolders(kernel), { browser: kernelBrowser(kernel) })],
+  });
   const start = async (folder: string) => {
     held.observe?.({ ferret: 'f1' as FerretId, name: 'worker', role: 'helper', folder, by: 'owner' });
     await host.settle();
