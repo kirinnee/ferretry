@@ -19,6 +19,8 @@ import {
   type GitProvider,
   GitGpgKeyResultSchema,
   GitKeyRemovedSchema,
+  type GitTokenConnected,
+  GitTokenConnectedSchema,
 } from '../../contract/index.ts';
 import type { GitAccountsClient } from '../shell.tsx';
 
@@ -85,4 +87,26 @@ export async function pollFlow(
 
 export async function removeAccount(client: GitAccountsClient, id: GitAccountId): Promise<GitAccountRemoved> {
   return GitAccountRemovedSchema.parse(await client.call(REMOVE_ROUTE, { params: { id } }));
+}
+
+/**
+ * Connects an account with a classic token typed on this device. The token goes in this one request body and nowhere else:
+ * the answer names the account and its scopes, never the token, and a refusal's sentence never repeats it.
+ */
+export async function connectWithToken(
+  client: GitAccountsClient,
+  token: string,
+  options: { readonly replace?: boolean; readonly expectedLogin?: string } = {},
+  provider: GitProvider = 'github',
+): Promise<GitTokenConnected> {
+  return GitTokenConnectedSchema.parse(
+    await client.call('POST /v1/git-accounts/:provider/token', {
+      params: { provider },
+      body: {
+        token,
+        replace: options.replace === true,
+        ...(options.expectedLogin === undefined ? {} : { expectedLogin: options.expectedLogin }),
+      },
+    }),
+  );
 }

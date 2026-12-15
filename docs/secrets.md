@@ -2318,6 +2318,55 @@ creating or editing issues, re-running workflows) and, through `api`, any REST o
 only where it is printed back exactly or in a GitHub token's usual shape, not an encoded or split copy. Use an account only
 with agents and projects you would trust with those scopes.
 
+### Connecting with a classic token instead (P14: "my org blocks apps")
+
+An organisation's **OAuth app access restrictions** block Ferretry's OAuth app from the org's private repositories until an org
+owner approves it, and a person at a company often cannot ask. A **classic personal access token** is not subject to that
+restriction (only to SAML single sign-on and an org's own "restrict classic tokens" policy), so the same account entity has a
+second way in: **Use a token instead**, under the sign-in button (`fy git account add --token` at a terminal). The sign-in
+stays the default; the token is the "my org blocks apps" path. **Ferretry never reads the GitHub CLI's stored token and never
+borrows its client id**: a secret it did not issue and another app's identity are both refused.
+
+- **The token is typed into a password field on the person's own device and sent once**, in one request body, to
+  `POST /v1/git-accounts/:provider/token` (`{token, replace?, expectedLogin?}`; `secrets.configure`, passkey step-up from a
+  paired device, a **person only**: a ferret is refused). `fy git account add --token` reads it at a hidden prompt on the host
+  (`promptHidden`): never an argument, never the environment, never echoed, and with no terminal it refuses instead of reading a
+  pipe. The page keeps what was typed in a field only until the answer and clears it on success and on Cancel.
+- **The daemon checks it before it keeps it.** A typed value must look like a classic token (`ghp_…`, or the 40 hex characters
+  older ones had); a **fine-grained** token (`github_pat_…`), an app or sign-in token (`gho_`, `ghu_`, `ghs_`, `ghr_`) and anything else is
+  refused with a sentence before it leaves the machine. Then `GET /user` runs with it as the bearer (the only request that carries
+  it, to `api.github.com`), and `X-OAuth-Scopes` is read: no header (what a fine-grained token answers) is refused as not classic;
+  a token without every scope the sign-in asks (`GITHUB_SCOPES`, larger scopes covering the smaller ones GitHub folds into them:
+  `admin:public_key` covers `write:public_key`, `user` covers `read:user` and `user:email`, and so on) is refused **naming the
+  missing scopes**; GitHub's 401 is "does not accept that token". Nothing is stored on any refusal. The account is whoever the
+  token is for; `expectedLogin` (a project step that needs one account) refuses a token for anyone else.
+- **An account already connected is not replaced unless the person chooses it** (409 `already_connected`, then **Replace**), and the
+  check is made inside the account's lock so two connects cannot both pass it. A replace keeps the account's keys and creation date.
+- **It is sealed in the same document as a sign-in's token** (`state/git-accounts/tokens.json`) and used the same way (use, never
+  read); nothing after connect differs: keys, the push check and pulls are identical. The record carries `connectedBy: 'token'`
+  (`'device'` for a sign-in) so the screen and CLI can say how. `scopes` are what GitHub reports the token carries.
+- **No response, log, audit line or readable state file holds the token** (the answer is `{accountId, login, scopes, replaced}`;
+  the audit line is `git-account.added` with the account id; tests assert each against the typed value). The request schema is the
+  one place in the plugin that names a `token` field, and it is a request.
+- **The token's reach is the account's.** A classic token carries whatever its scopes allow across **every repository the account
+  can reach**, the same as the sign-in's `repo` scope (and the consent text says so); Ferretry narrows what a ferret may do with it
+  through the push check, not through GitHub. The link the screen offers pre-fills `repo, read:org, admin:public_key,
+admin:ssh_signing_key, read:user, user:email` (`GITHUB_TOKEN_SCOPES`): `admin:` for the two key scopes because GitHub only lets a
+  token delete a key under the `admin` scope, and a project's key is deleted when the project goes. **SAML single sign-on:** for an
+  organisation that enforces it, the token must also be authorised for that organisation on GitHub (open the token, **Configure SSO**,
+  **Authorize** beside the org), or its repositories answer 404; the screen says so next to the field.
+- **Disconnecting revokes nothing on GitHub.** A token has no revoke call Ferretry may make (and the OAuth app's revoke is not it), so
+  disconnect deletes the keys Ferretry registered, forgets the sealed token, and says "delete the token on GitHub too" with the
+  link to `github.com/settings/tokens` (`revokeAt`, plus `connectedBy: 'token'` in the answer).
+- **Expiry.** A classic token can expire or be deleted. When GitHub answers an API call or a job-log read with **401** the account is
+  listed with `needsReconnect: true` (read live, never stored; cleared when a token or sign-in is stored again) and the screen says
+  "Token expired or revoked. Add a new one." with **Add a new token**, which replaces it for that login. A sign-in account in the
+  same state says to connect the account again.
+
+**GAP.** Ferretry stores a token it did not issue and the person manages its expiry. A token can carry scopes beyond the ones
+asked (the check requires at least these, never at most), and GitHub gives no way to narrow a classic token to some repositories.
+The 401 note lives in the daemon's memory: after a restart it returns on the first call GitHub refuses.
+
 ## A project's SSH key (B3, per project since P7: `git-accounts`)
 
 **Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret

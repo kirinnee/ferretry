@@ -9,6 +9,8 @@ import { ConfirmToSee, ExternalLink, isStepUpRefusal, Loading } from '@ferretry/
 import { useCallback, useEffect, useState } from 'react';
 import {
   GITHUB_REVOKE_URL,
+  GITHUB_TOKENS_URL,
+  TOKEN_DISCONNECT_WORDS,
   type GitAccount,
   type GitAccountRemoved,
   type GitProjectKeysAnswer,
@@ -162,13 +164,23 @@ export function AccountsSurface({ client, pollDelay, now }: AccountsSurfaceProps
               <span className="mono break-all">{removed.result.gpgUploadsToCheck.join(', ')}</span>.
             </p>
           )}
-          <p className="m-0">
-            To fully revoke Ferretry, open{' '}
-            <ExternalLink href={GITHUB_REVOKE_URL} className="text-accent underline">
-              github.com/settings/applications
-            </ExternalLink>
-            .
-          </p>
+          {removed.result.connectedBy === 'token' ? (
+            <p className="m-0" data-testid="git-removed-token">
+              {TOKEN_DISCONNECT_WORDS}{' '}
+              <ExternalLink href={GITHUB_TOKENS_URL} className="text-accent underline">
+                github.com/settings/tokens
+              </ExternalLink>
+              .
+            </p>
+          ) : (
+            <p className="m-0">
+              To fully revoke Ferretry, open{' '}
+              <ExternalLink href={GITHUB_REVOKE_URL} className="text-accent underline">
+                github.com/settings/applications
+              </ExternalLink>
+              .
+            </p>
+          )}
         </div>
       )}
       {removeFailure === null ? null : (

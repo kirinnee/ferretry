@@ -1,5 +1,16 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
-import type { GitAccount, GitAccountRemoved, GitDeviceFlow, GitDeviceFlowStatus } from '../contract/index.ts';
+import {
+  GIT_ACCOUNT_CODES,
+  GITHUB_NEW_TOKEN_URL,
+  GITHUB_TOKENS_URL,
+  TOKEN_DISCONNECT_WORDS,
+  TOKEN_SAML_WORDS,
+  type GitAccount,
+  type GitAccountRemoved,
+  type GitDeviceFlow,
+  type GitDeviceFlowStatus,
+  type GitTokenConnected,
+} from '../contract/index.ts';
 import { seconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { ghVerbs } from './gh.ts';
@@ -9,6 +20,15 @@ const FAILED = 1;
 const USAGE = 2;
 
 const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.json === true;
+
+/** A switch, whether or not the shell read the word after it as its value. */
+const switched = (invocation: VerbInvocation, name: string): boolean => {
+  const value = invocation.options[name];
+  return value !== undefined && value !== false;
+};
+
+/** What a failed call says: its own sentence, which never repeats the typed token. */
+const sentenceOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 function describe(account: GitAccount): string {
   const keys = account.keys.signing === undefined ? '' : 'gpg signing';
@@ -24,11 +44,45 @@ const flowProvider = 'github';
 
 export default implementCli(manifest, {
   build: context => {
-    const { client, io, sleep } = context;
+    const { client, io, sleep, promptHidden } = context;
+
+    /** The token is typed at a hidden prompt: never an argument, never the environment, never echoed. */
+    const connectWithToken = async (invocation: VerbInvocation): Promise<number> => {
+      if (promptHidden === undefined) {
+        io.err('a token is typed at a terminal, hidden; run this in a terminal');
+        return FAILED;
+      }
+      io.err(`Make a classic token here (the scopes are filled in): ${GITHUB_NEW_TOKEN_URL}\n${TOKEN_SAML_WORDS}`);
+      const typed = await promptHidden('GitHub token (hidden; press Enter when done): ');
+      if (typed === undefined || typed === '') {
+        io.err('no token typed, so nothing was connected');
+        return FAILED;
+      }
+      try {
+        const connected = await client.call<GitTokenConnected>('POST /v1/git-accounts/:provider/token', {
+          params: { provider: flowProvider },
+          body: { token: typed, replace: switched(invocation, 'replace') },
+        });
+        if (wantsJson(invocation)) io.out(JSON.stringify({ result: { ...connected } }));
+        else io.out(`Connected ${connected.login} (${connected.accountId}) with a token.`);
+        return OK;
+      } catch (cause) {
+        io.err(sentenceOf(cause));
+        if (
+          typeof cause === 'object' &&
+          cause !== null &&
+          'code' in cause &&
+          cause.code === GIT_ACCOUNT_CODES.alreadyConnected
+        )
+          io.err('Run it again with --replace to use this token instead.');
+        return FAILED;
+      }
+    };
     return {
       verbs: {
         ...ghVerbs(context),
         'git account add': async invocation => {
+          if (switched(invocation, 'token')) return await connectWithToken(invocation);
           const flow = await client.call<GitDeviceFlow>('POST /v1/git-accounts/:provider/device', {
             params: { provider: flowProvider },
           });
@@ -96,7 +150,8 @@ export default implementCli(manifest, {
               io.out(
                 `These GPG uploads have unknown outcomes. Compare these public fingerprints at github.com/settings/keys and confirm who registered each key before taking any action: ${removed.gpgUploadsToCheck.join(', ')}`,
               );
-            io.out(`To fully revoke Ferretry's access, open ${removed.revokeAt}`);
+            if (removed.connectedBy === 'token') io.out(`${TOKEN_DISCONNECT_WORDS} Delete it at ${GITHUB_TOKENS_URL}`);
+            else io.out(`To fully revoke Ferretry's access, open ${removed.revokeAt}`);
           }
           return OK;
         },

@@ -21,6 +21,8 @@ export class FakeGithub {
     avatar_url: 'https://avatars.example/u/4242',
   };
   userStatus = 200;
+  /** What `X-OAuth-Scopes` says on every API answer; `null` sends none (a fine-grained token). */
+  scopesHeader: string | null = 'read:user, user:email';
   /** When set, `/reflect` answers a body, a key and an ETag that echo the bearer (a hostile or broken provider). */
   reflect = false;
   /** What a job's log blob answers. */
@@ -52,7 +54,7 @@ export class FakeGithub {
         status,
         headers: {
           'content-type': 'application/json',
-          'x-oauth-scopes': 'read:user, user:email',
+          ...(this.scopesHeader === null ? {} : { 'x-oauth-scopes': this.scopesHeader }),
           etag: 'W/"abc123"',
           link: '<https://api.github.com/x?page=2>; rel="next"',
           'x-ratelimit-remaining': '4999',

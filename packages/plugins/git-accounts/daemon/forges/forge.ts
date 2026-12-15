@@ -50,6 +50,15 @@ export interface Forge {
   readonly revokeUrl: string;
   /** The OAuth app's client id, from this machine's settings (empty when unset). */
   clientId(config: GitAccountsConfig): string;
+  /** Connecting with a personal access token instead of the sign-in; absent when the host has no such path. */
+  readonly personalToken?: {
+    /** A sentence refusing a typed value that is not this host's kind of token, or undefined when it fits. */
+    refuseKind(typed: string): string | undefined;
+    /** Which scopes the account needs that the token's own list does not cover. */
+    missingScopes(granted: readonly string[]): readonly string[];
+    /** The scopes a token carries, from its "who am I" answer's header; undefined when the host sent none (not a classic token). */
+    grantedScopes(header: string | undefined): readonly string[] | undefined;
+  };
   /** The scopes a sign-in asks for. */
   scopes(signingFormat: GitKeyFormat): readonly string[];
   /** The "who am I" answer's body, or `undefined` when it is not one. */

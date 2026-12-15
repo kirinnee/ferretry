@@ -35,6 +35,9 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
   proposalRead: {
     skip: 'a read of a proposal\u2019s progress: logins and host names; the proposal was recorded when it started',
   },
+  token: {
+    skip: 'the route records git-account.added itself, once, with the account id after the token is stored; a refusal files nothing',
+  },
   ghRun: {
     skip: 'the service records git-account.gh.run itself, once per run, with the exit code the route cannot know first',
   },

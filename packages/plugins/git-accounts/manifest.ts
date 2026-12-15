@@ -82,6 +82,15 @@ export default definePlugin({
         audit: GIT_ACCOUNT_AUDIT_SKIP.pollFlow,
         guard: GIT_ACCOUNT_GUARD,
       }),
+      // Connect with a classic personal access token (P14): typed once on the person's own device, checked, then sealed like a sign-in's.
+      route('POST /v1/git-accounts/:provider/token', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: GIT_ACCOUNT_CAPS.configure,
+        noStore: true,
+        audit: GIT_ACCOUNT_AUDIT_SKIP.token,
+        guard: GIT_ACCOUNT_GUARD,
+      }),
       route('GET /v1/git-accounts', {
         minimum: 'operator',
         caller: 'any',
@@ -172,7 +181,14 @@ export default definePlugin({
       verb('git account add', {
         summary: 'connect a GitHub account: shows a code to type on GitHub, then waits',
         args: [],
-        options: [{ flag: '--json', help: 'print the code and the result as JSON' }],
+        options: [
+          { flag: '--json', help: 'print the code and the result as JSON' },
+          {
+            flag: '--token',
+            help: 'connect with a classic token typed here (hidden) instead of a code, for orgs that block apps',
+          },
+          { flag: '--replace', help: 'with --token: replace the account if it is already connected' },
+        ],
       }),
       verb('git account ls', {
         summary: 'list the Git accounts connected to this machine (never a token)',
