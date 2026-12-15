@@ -1,9 +1,10 @@
 import type { GitAccount, GitAccountsApi } from '../../../contract/index.ts';
-import type { GitSshAnswer, GitSshRequest } from '../../../contract/ssh.ts';
+import type { GitSshAnswer, GitSshPushedAnswer, GitSshRequest } from '../../../contract/ssh.ts';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { gitSshInvocation, projectWriteRefusal } from './policy.ts';
+import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
@@ -13,13 +14,26 @@ export interface GitSshCheckDeps {
   /** `ProjectKeyService.launchKit`: the one function a launch and this check both ask for the project's key; throws when it cannot be served. */
   readonly kit: (account: GitAccount['id'], project: ProjectInfo['id']) => Promise<AccountKit>;
   readonly ssh: () => Promise<string>;
+  /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
+  readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
+
+interface Resolved {
+  readonly account: GitAccount;
+  readonly project: ProjectInfo;
+  readonly accounts: readonly GitAccount[];
+}
+
+/** A push is `git-receive-pack` (an LFS upload is only the token step; its transfer is not SSH). */
+const isPush = (invocation: GitSshInvocation): boolean =>
+  invocation.argv.at(-1)?.startsWith('git-receive-pack ') === true;
 
 /** The daemon chooses the project from the caller's credential, never a path/account claimed by the client. */
 export class GitSshCheck {
   constructor(private readonly deps: GitSshCheckDeps) {}
 
-  async check(ferret: string | undefined, request: GitSshRequest): Promise<GitSshAnswer> {
+  /** The ferret's own project and account, or the sentence that says why there is none. */
+  private async resolve(ferret: string | undefined): Promise<Resolved | { readonly refused: string }> {
     const folder = ferret === undefined ? undefined : await this.deps.workFolder(ferret);
     if (folder === undefined) return { refused: 'Refused: the SSH check needs this ferret’s own project.' };
     const accounts = await this.deps.accounts.list();
@@ -36,6 +50,13 @@ export class GitSshCheck {
       return {
         refused: 'Refused: this ferret’s project has no connected Git account. Restart it after project setup.',
       };
+    return { account, project, accounts };
+  }
+
+  async check(ferret: string | undefined, request: GitSshRequest): Promise<GitSshAnswer> {
+    const resolved = await this.resolve(ferret);
+    if ('refused' in resolved) return resolved;
+    const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
     if (invocation === undefined)
       return { refused: 'Refused: only a Git remote command on the connected account’s host is allowed.' };
@@ -47,6 +68,7 @@ export class GitSshCheck {
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
     return {
+      ...(isPush(invocation) ? { pushed: true as const } : {}),
       program: await this.deps.ssh(),
       argv: [
         '-F',
@@ -66,5 +88,29 @@ export class GitSshCheck {
         ...invocation.argv,
       ],
     };
+  }
+
+  /**
+   * The helper's ssh exited 0 for a push: bring the repository's PR look forward. The same rule as `check` decides, so a
+   * caller can only poke a repo of its own project. Best effort and quick: it never throws and never waits on the look.
+   */
+  async pushed(ferret: string | undefined, request: GitSshRequest): Promise<GitSshPushedAnswer> {
+    try {
+      const poke = this.deps.poke;
+      const resolved = await this.resolve(ferret);
+      if (poke === undefined || 'refused' in resolved) return { poked: false };
+      const invocation = gitSshInvocation(request.argv, resolved.account.host);
+      if (invocation === undefined || !isPush(invocation)) return { poked: false };
+      const { repository } = invocation.command;
+      if (projectWriteRefusal(repository, resolved.project, resolved.account, resolved.accounts) !== undefined)
+        return { poked: false };
+      const [owner, repo] = repository.split('/');
+      if (owner === undefined || repo === undefined) return { poked: false };
+      // The branch is not in an SSH command (git sends refs inside the pack), so the look reads every open PR of the repo.
+      await poke({ owner, repo, reason: 'push' });
+      return { poked: true };
+    } catch {
+      return { poked: false };
+    }
   }
 }
