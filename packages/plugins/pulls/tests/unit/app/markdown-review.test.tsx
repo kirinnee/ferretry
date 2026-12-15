@@ -60,10 +60,21 @@ const viewport = (width: number): void => {
   );
 };
 
-/** Sets the width on the DOM that is mounted NOW and tells the view (it listens for `resize`), so the order of files in one process never matters. */
+/**
+ * Says how wide the rendered box measures, and tells the view (it listens for `resize`). The box's own width is what the view
+ * reads, so it is set on exactly that element and not on the window: another file in the same process can never change it.
+ */
+let original: (() => DOMRect) | undefined;
 const resizeTo = async (width: number): Promise<void> => {
+  ensureDom();
+  original ??= HTMLElement.prototype.getBoundingClientRect;
+  const keep = original;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    return this.hasAttribute('data-rendered-file')
+      ? ({ width, height: 400, top: 0, left: 0, right: width, bottom: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect)
+      : keep.call(this);
+  };
   await interact(() => {
-    viewport(width);
     window.dispatchEvent(new Event('resize'));
   });
 };
@@ -84,6 +95,8 @@ const sidesOf = (root: Element): string[] =>
   [...root.querySelectorAll('[data-rendered-side]')].map(side => side.getAttribute('data-rendered-side') ?? '');
 
 afterEach(() => {
+  if (original !== undefined) HTMLElement.prototype.getBoundingClientRect = original;
+  original = undefined;
   try {
     window.localStorage.clear();
   } catch {
