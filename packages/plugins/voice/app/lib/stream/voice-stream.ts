@@ -109,6 +109,11 @@ export interface ReplyPlayer {
    * loopback the same window moved to when the sound is audible (what barge-in arming and the mic's `heard` mark read).
    */
   heardMs?(): number;
+  /**
+   * Non-null while the output is still choosing its route (voice mode is not ready yet): lines waiting for the stream are sent when
+   * it settles, so no reply can exist while the route changes. `null`/absent: ready now (the direct route, always).
+   */
+  ready?(): Promise<void> | null;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
   /** How many pieces of sound were actually scheduled to play since this player was made; 0 means nothing was ever heard, whatever else was said. */
@@ -352,10 +357,18 @@ export function openVoiceStream(
       onOpen: () => {
         // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
         transmit(JSON.stringify({ ...start, timeline: 1 }));
-        opened = true;
-        const waiting = held;
-        held = [];
-        for (const line of waiting) sendLine(line.id, line.text);
+        const flush = (): void => {
+          opened = true;
+          const waiting = held;
+          held = [];
+          for (const line of waiting) sendLine(line.id, line.text);
+        };
+        const routing = options.player?.ready?.() ?? null;
+        if (routing === null) flush();
+        else
+          void routing.then(() => {
+            if (!ended) flush();
+          });
         const micFailed = (cause: unknown): void => {
           events.onMicFailed(cause);
           handle.stop();

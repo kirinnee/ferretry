@@ -14,8 +14,8 @@ export interface PlayerContext {
   readonly outputLatency?: number;
   /** Seconds a reply's sound is heard later than `outputLatency` alone says, because it plays through the local loopback; absent or 0: the direct route. */
   readonly replyLagS?: number;
-  /** Non-null while the output is changing route and nothing is audible yet: a reply waits for it, so it plays on the route that settles. */
-  handoff?(): Promise<void> | null;
+  /** Non-null from the tap that starts voice mode until the output's route has settled (only where the loopback was chosen). */
+  settling?(): Promise<void> | null;
   readonly state: string;
   /** The output clock paired with a `performance.now()` reading (`AudioContext.getOutputTimestamp`), where the browser has it. */
   getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
@@ -133,9 +133,6 @@ export function createReplyPlayer(
           const open = await decoder;
           const frames: Float32Array[] = [];
           for (const packet of packets) frames.push(await open.decode(packet));
-          // The route is changing and nothing plays yet: keep the decoded sound until it settles (Direct never waits here).
-          const settling = context.handoff?.() ?? null;
-          if (settling !== null) await settling;
           if (wanted !== generation) return;
           const samples = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
           let at = 0;
@@ -195,6 +192,7 @@ export function createReplyPlayer(
       return runStart === undefined || now < runStart ? 0 : Math.max(0, nextAt - now) * 1000;
     },
     failed: () => broken,
+    ready: () => context.settling?.() ?? null,
     scheduled: () => scheduledPieces,
     close() {
       this.stop();

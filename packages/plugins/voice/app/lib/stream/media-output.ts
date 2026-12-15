@@ -8,6 +8,9 @@ import {
   CONNECT_DEADLINE_MS,
   type PeerFactory,
 } from './reply-loopback.ts';
+
+/** How long a start waits for Direct's `play()` after the loopback fell back: a stalled Direct start goes on as it always has. */
+const RESTORE_DEADLINE_MS = 1000;
 import { LIVE_VOICE_SETTINGS_KEY, parseLiveVoiceSettings } from '../voice-chat/live-settings.ts';
 
 /**
@@ -58,8 +61,10 @@ export interface OutputEnvironment {
   route?(): ReplyRoute;
   /** Makes one in-page peer connection with no ICE servers, for the loopback route; absent, the loopback is not offered. */
   createPeer?: PeerFactory;
-  /** How long the loopback may take to connect before the start stays on the direct path. */
+  /** How long the loopback may take to connect AND play before the start goes back to the direct path. */
   readonly connectDeadlineMs?: number;
+  /** How long a start waits for Direct's own `play()` after a fallback before it goes on as a Direct start does. */
+  readonly restoreDeadlineMs?: number;
 }
 
 /** Where the reply sound goes: straight to the element's stream, or through a local peer-connection pair first. */
@@ -80,8 +85,10 @@ export interface VoiceOutput {
    * Opens the element's output stream AGAIN, now. Chrome on Android tags an output's usage when the stream is CREATED: a voice call
    * only if the microphone was already open, media otherwise. The tap made this output before the microphone existed, so once the
    * microphone is live the same stream is handed to the same element again (a new load, so a new sink) and played.
+   * Where this device chose the loopback it returns a promise that resolves once the route has settled (the loopback playing, or
+   * Direct again), bounded by the deadline; the caller waits for it before voice mode is ready. Direct returns nothing to wait for.
    */
-  reopen(): void;
+  reopen(): Promise<void> | undefined;
 }
 
 const ignore = (): void => undefined;
@@ -105,7 +112,7 @@ export function createVoiceOutput(
     element.setAttribute('playsinline', '');
     /** Where sound goes now: the stream the element plays, or (while the element cannot play) the real destination, so sound is never lost. */
     let routed: unknown = node;
-    const play = (): void => {
+    const play = (): Promise<void> =>
       element.play().then(
         () => {
           routed = node;
@@ -115,29 +122,46 @@ export function createVoiceOutput(
           report(codeOf(cause));
         },
       );
-    };
-    /** The loopback in use now (connected, maybe not yet playing). `null`: none. */
+    /** The loopback in use now (connected and playing). `null`: none. */
     let loop: LoopbackConnection | null = null;
     /** True once the element plays the loopback's stream: only then is the sound heard `delayS()` later than the context's clock says. */
     let onRemote = false;
     /** Bumped by every connect and every teardown: a connection that comes up after either is closed, never used. */
     let generation = 0;
-    /** Gives up the attempt in progress at once: closes a pair still negotiating, and stops its deadline and its wait for a quiet moment. */
+    /** Gives up the attempt in progress at once: closes a pair still negotiating, and stops its deadline. */
     let abandon: (() => void) | null = null;
-    /** The context time up to which sound is scheduled: the loopback is never switched in while any is queued. */
-    let busyUntil = 0;
     const lag = (): number => (onRemote ? (loop?.delayS() ?? 0) : 0);
     /**
-     * Set while the element is being handed to the remote stream and its `play()` has not answered: nothing is audible then, so the
-     * player holds a reply that arrives (its samples kept, not rendered) until this settles, and plays it on the route that won.
+     * Set from the tap that starts voice mode, only when this device chose the loopback, until the route has SETTLED (the loopback
+     * is playing, or Direct is again). Voice mode is not ready before then: the microphone does not start capturing and the lines
+     * waiting for the stream are not sent, so no reply can exist while the element changes route and nothing is ever held.
      */
-    let handoff: { readonly promise: Promise<void>; readonly end: () => void } | null = null;
-    const endHandoff = (): void => {
-      const held = handoff;
-      handoff = null;
+    let starting: { readonly promise: Promise<void>; readonly end: () => void } | null = null;
+    const beginStarting = (): void => {
+      if (starting !== null) return;
+      let end = (): void => undefined;
+      starting = { promise: new Promise<void>(resolve => (end = resolve)), end };
+    };
+    const endStarting = (): void => {
+      const held = starting;
+      starting = null;
       held?.end();
     };
-    /** The direct path again: the element plays the node's own stream. Says why when `code` is given (the voice log). */
+    /** Resolves when `promise` does, or after `ms`, whichever is first. */
+    const within = (promise: Promise<void>, ms: number): Promise<void> =>
+      new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, ms);
+        void promise.then(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    const wantsLoopback = (): boolean => environment.route?.() === 'loopback' && environment.createPeer !== undefined;
+    /**
+     * The direct path again: the element plays the node's own stream. Says why when `code` is given (the voice log). The node was
+     * the destination of every source all along, so sound already scheduled keeps sounding: only what rendered while the element
+     * re-opens is missed. A start that was waiting for the route is let go once Direct plays (or after a short bound).
+     */
     const goDirect = (code?: string): void => {
       generation += 1;
       abandon?.();
@@ -145,82 +169,87 @@ export function createVoiceOutput(
       loop?.close();
       loop = null;
       onRemote = false;
-      if (code !== undefined) {
-        report(code);
-        element.srcObject = node.stream;
-        play();
-      }
-      endHandoff();
+      if (code === undefined) return;
+      report(code);
+      element.srcObject = node.stream;
+      const waiting = starting;
+      void within(play(), environment.restoreDeadlineMs ?? RESTORE_DEADLINE_MS).then(() => {
+        if (starting === waiting) endStarting();
+      });
     };
     /**
-     * Tries the loopback for this start. Until it is up AND playing the element keeps playing the direct stream, so no reply is ever
-     * lost waiting for it. The ONE deadline covers negotiation and playback: the element is moved to the remote stream only once the
-     * pair is connected and nothing is queued (never in the middle of a reply), and if its `play()` is refused, or not answered by the
-     * deadline, the element goes back to the direct stream (the node it was fed all along) and the log says so.
+     * Tries the loopback for this start, BEFORE voice mode is ready. One deadline covers negotiation AND playback: the element is
+     * moved to the remote stream once the pair is connected, and `play()` on it is awaited. If the pair is refused, `play()` is
+     * refused, or the deadline passes, the element goes back to the direct stream (the node it was fed all along), Direct's own
+     * `play()` is awaited (bounded) and the log says so. Only then does {@link starting} end.
      */
     const connectLoopback = (): void => {
       const makePeer = environment.createPeer;
-      goDirect();
-      if (environment.route?.() !== 'loopback' || makePeer === undefined) return;
+      if (!wantsLoopback() || makePeer === undefined) {
+        endStarting();
+        return;
+      }
+      beginStarting();
       const mine = generation;
       const deadlineMs = environment.connectDeadlineMs ?? CONNECT_DEADLINE_MS;
-      let quiet: ReturnType<typeof setTimeout> | undefined;
       const attempt = openLoopback(node.stream as LoopbackStream, makePeer, deadlineMs);
-      const deadline = setTimeout(() => {
-        if (mine === generation) goDirect('loopback-fallback');
-      }, deadlineMs);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const expired = new Promise<'expired'>(resolve => {
+        timer = setTimeout(() => resolve('expired'), deadlineMs);
+      });
       abandon = () => {
-        clearTimeout(deadline);
-        clearTimeout(quiet);
+        clearTimeout(timer);
         attempt.cancel();
       };
-      const settle = (): void => {
-        clearTimeout(deadline);
-        clearTimeout(quiet);
-      };
-      /** Switches the element to the remote stream at the first moment nothing is queued, and plays it. */
-      const switchIn = (connection: LoopbackConnection): void => {
-        if (mine !== generation) return;
-        if (busyUntil > real.currentTime) {
-          quiet = setTimeout(() => switchIn(connection), 50);
-          return;
-        }
-        let end = (): void => undefined;
-        handoff = { promise: new Promise<void>(resolve => (end = resolve)), end };
-        element.srcObject = connection.remote;
-        element.play().then(
-          () => {
-            if (mine !== generation) return;
-            settle();
-            // Only now is the sound heard `delayS()` later than the context's clock says, and a held reply is let go onto the remote.
-            onRemote = true;
-            routed = node;
-            endHandoff();
-          },
-          () => {
-            if (mine === generation) goDirect('loopback-fallback');
-          },
-        );
-      };
-      attempt.then(
-        connection => {
-          if (mine !== generation) {
-            connection.close();
-            return;
-          }
-          loop = connection;
-          connection.onLost(() => {
-            if (mine === generation) goDirect('loopback-lost');
-          });
-          switchIn(connection);
-        },
-        (code: unknown) => {
+      const run = async (): Promise<void> => {
+        let connection: LoopbackConnection | 'expired';
+        try {
+          connection = await Promise.race([attempt, expired]);
+        } catch (code: unknown) {
           if (mine !== generation) return;
-          settle();
+          // Refused or timed out before the element was moved: it still plays Direct.
+          clearTimeout(timer);
           abandon = null;
           report(typeof code === 'string' ? code : 'loopback-refused');
-        },
-      );
+          endStarting();
+          return;
+        }
+        if (connection === 'expired') {
+          // A pair that comes up after the deadline is never used.
+          void attempt.then(late => late.close(), ignore);
+          if (mine === generation) goDirect('loopback-fallback');
+          return;
+        }
+        if (mine !== generation) {
+          connection.close();
+          return;
+        }
+        loop = connection;
+        // Either end going is the route going: Direct again at once, the scheduled sound keeps playing on the node.
+        connection.onLost(() => {
+          if (mine === generation) goDirect('loopback-lost');
+        });
+        element.srcObject = connection.remote;
+        const played = await Promise.race([
+          element.play().then(
+            () => true,
+            () => false,
+          ),
+          expired,
+        ]);
+        if (mine !== generation) return;
+        if (played !== true) {
+          goDirect('loopback-fallback');
+          return;
+        }
+        clearTimeout(timer);
+        abandon = null;
+        // Only now is the sound heard `delayS()` later than the context's clock says.
+        onRemote = true;
+        routed = node;
+        endStarting();
+      };
+      void run();
     };
     const context: SharedOutputContext = {
       get currentTime() {
@@ -240,8 +269,8 @@ export function createVoiceOutput(
       get replyLagS() {
         return lag();
       },
-      // A reply that arrives while the element is being handed to the remote stream waits for it (see `handoff`).
-      handoff: () => handoff?.promise ?? null,
+      // Non-null from the tap until the route has settled (loopback chosen only): voice mode is not ready before it.
+      settling: () => starting?.promise ?? null,
       // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
       ...(real.getOutputTimestamp === undefined
         ? {}
@@ -259,16 +288,7 @@ export function createVoiceOutput(
       // The page's one output outlives any one player or panel: nothing that is handed it can close it.
       close: async () => undefined,
       createBuffer: (channels, length, sampleRate) => real.createBuffer(channels, length, sampleRate),
-      createBufferSource: () => {
-        const source = real.createBufferSource();
-        const begin = source.start.bind(source);
-        // Where the queue ends, so a loopback is switched in only when nothing is waiting to be heard.
-        source.start = (when: number) => {
-          busyUntil = Math.max(busyUntil, when + ((source.buffer as { duration?: number } | null)?.duration ?? 0));
-          begin(when);
-        };
-        return source;
-      },
+      createBufferSource: () => real.createBufferSource(),
       createOscillator: () => real.createOscillator(),
       createGain: () => real.createGain(),
     };
@@ -276,12 +296,14 @@ export function createVoiceOutput(
       context,
       start: () => {
         void real.resume().catch(ignore);
-        play();
+        void play();
+        // The route is settled before voice mode is ready, so from the tap until then the reply stream waits (Direct: never).
+        if (wantsLoopback()) beginStarting();
       },
       ensurePlaying: () => {
         if (!element.paused) return;
         if (real.state === 'suspended') void real.resume().catch(ignore);
-        play();
+        void play();
       },
       release: () => {
         element.pause();
@@ -290,6 +312,7 @@ export function createVoiceOutput(
         const wasLooped = loop !== null;
         goDirect();
         if (wasLooped) element.srcObject = node.stream;
+        endStarting();
       },
       reopen: () => {
         // Same element (iOS lets only the one the tap played keep playing, and its Media Session wiring stays), same stream node:
@@ -297,9 +320,11 @@ export function createVoiceOutput(
         // the element, so it is played again at once.
         goDirect();
         element.srcObject = node.stream;
-        play();
-        // The loopback (when this device chose it) comes up behind that, opened after the microphone like the sink above.
+        void play();
+        // The loopback (when this device chose it) is made now, opened after the microphone like the sink above, and the caller
+        // WAITS for it: the route has settled (loopback playing, or Direct again) before the first turn can be sent.
         connectLoopback();
+        return starting?.promise;
       },
     };
   } catch {
@@ -353,8 +378,8 @@ export const sharedOutputContext = (): SharedOutputContext | null => shared?.con
  * Re-opens the page's output sink; call it once the microphone is LIVE, on every voice-mode start (see {@link VoiceOutput.reopen}).
  * Nothing shared (no audio, or no tap yet): nothing happens.
  */
-export function reopenVoiceOutput(): void {
-  shared?.reopen();
+export function reopenVoiceOutput(): Promise<void> | undefined {
+  return shared?.reopen();
 }
 
 /** Plays the element again if it is paused (a refused or OS-paused play): the next reply, the page back, the lock screen's Play. */
