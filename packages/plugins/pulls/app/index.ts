@@ -1,4 +1,4 @@
-import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
+import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '@ferretry/app';
 import { createElement } from 'react';
@@ -16,6 +16,7 @@ import { lazyComponent } from './lazy.ts';
 const loadScreens = (): Promise<Record<string, unknown>> => import(`./features/pr-page/${'screen'}.tsx`);
 const loadCiRun = (): Promise<Record<string, unknown>> => import(`./features/ci-run/${'screen'}.tsx`);
 const loadList = (): Promise<Record<string, unknown>> => import(`./features/list/${'screen'}.tsx`);
+const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/ferret-pr/${'screen'}.tsx`);
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
@@ -62,6 +63,11 @@ export default provideToShell(
         pulls: listScreen(client),
         pull: screen('createPullScreen', client),
         'ci-run': ciRunScreen(client),
+      },
+      panels: {
+        'ferret-pr': lazyComponent<PanelProps>(async () =>
+          ((await loadFerretPr()).createPanel as (client: PullsClient) => AppComponent<PanelProps>)(client),
+        ),
       },
     }),
   }),
