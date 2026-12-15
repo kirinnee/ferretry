@@ -218,7 +218,10 @@ Backchannel and stop lists are English; another language has no entry, so every 
   found blocks in a row, no miss since); every other block is the microphone bit for bit with `echo` 0, the bar with no
   canceller. So a clean microphone, the first moments of a reply, the person talking over it and a path that just vanished all
   behave exactly as without the canceller, and only a found echo raises the bar. With no echo found the filter does not run and
-  the delay search backs off (up to 5 s apart). A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
+  the delay search backs off (up to 5 s apart), and samples it cannot filter go out at once, never a block late. **Barge-in can
+  only lose a pause to the canceller, never gain or delay one**: a second detector hears the raw microphone as with no canceller,
+  the reply pauses only on a unit where that one fires, a unit the canceller changed counts only if its cleaned sound is loud too,
+  and on a unit the canceller passed through (the person talking sends it aside) that detector's own fire stands. A quiet stretch of under **120 ms** inside speech does not restart the count. It fires once,
   at the unit that completes 300 ms (the eighth, 320 ms of audio), then starts over; it only fires while a reply is playing. Firing means **sound only**: it pauses (above).
 - **The hush.** `VoiceStreamHandle.hush()` stops the player, sends a **`hush` text frame** (the same fixed 1,024 bytes as a
   `speak` frame, `encodeHushFrame`; `decodeLineFrame` reads either) and ignores the sound of every line sent before it that

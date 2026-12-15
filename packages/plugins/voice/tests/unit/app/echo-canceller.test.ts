@@ -471,3 +471,46 @@ describe('echo canceller', () => {
     expect(out.every(Number.isFinite)).toBe(true);
   });
 });
+
+describe('echo canceller: what cannot be filtered goes out at once', () => {
+  /** Calls of 683, 682 and 683 samples: a 2,048-sample callback at 48 kHz, resampled to 16 kHz. */
+  const feed = (mic: Float32Array, ref: Float32Array, canceller = createEchoCanceller()) => {
+    const sizes = [683, 682, 683];
+    const outs: Float32Array[] = [];
+    const lengths: number[] = [];
+    for (let from = 0, call = 0; from < mic.length; call += 1) {
+      const size = Math.min(sizes[call % 3] as number, mic.length - from);
+      outs.push(canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size)).out);
+      lengths.push(size);
+      from += size;
+    }
+    const joined = new Float32Array(outs.reduce((sum, out) => sum + out.length, 0));
+    let at = 0;
+    for (const out of outs) {
+      joined.set(out, at);
+      at += out.length;
+    }
+    return { outs, lengths, joined };
+  };
+
+  test('a reply playing, no echo of it in the microphone: every call hands back all it was given, bit for bit, none twice', () => {
+    const played = speechLike(4, 5);
+    const mic = speechLike(4, 6, 0.2, independent(6));
+    const { outs, lengths, joined } = feed(mic, played);
+    // Not a 256-sample block behind: the encoder and barge-in get each sample in the callback it was captured in.
+    expect(outs.map(out => out.length)).toEqual(lengths);
+    expect(Array.from(joined)).toEqual(Array.from(mic));
+  });
+
+  test('with a real echo it filters, and what went out early is never sent again: one sample out per sample in, in order', () => {
+    const played = speechLike(6, 7);
+    const mic = echoOf(played, 30, 0.5);
+    const canceller = createEchoCanceller();
+    const { joined } = feed(mic, played, canceller);
+    // Everything but the part of a block still held came out, exactly once.
+    expect(joined.length).toBeGreaterThan(mic.length - 256);
+    expect(joined.length).toBeLessThanOrEqual(mic.length);
+    // And it did filter: the end is well under the microphone.
+    expect(rms(joined, at(5), joined.length)).toBeLessThan(0.5 * rms(mic, at(5), joined.length));
+  });
+});

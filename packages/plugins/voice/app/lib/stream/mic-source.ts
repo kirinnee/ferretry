@@ -101,6 +101,8 @@ export function browserMic(
   let queue = new Float32Array(0);
   /** The echo expected in what `queue` holds of the block it came from. */
   let queueEcho = 0;
+  /** The microphone BEFORE the canceller, from the same sample `queue` starts at (it runs ahead by what the canceller holds). */
+  let rawQueue = new Float32Array(0);
   /** Muted time is zero samples, made HERE where the audio is captured, before any of it is buffered or resampled. */
   let muted = false;
   /** The first block after Unmute may hold audio captured while muted (a block is up to 128 ms old), so it is sent as zeros. */
@@ -126,6 +128,7 @@ export function browserMic(
   const reset = (): void => {
     queue = new Float32Array(0);
     queueEcho = 0;
+    rawQueue = new Float32Array(0);
     resample = resampler(rate, STREAM_SAMPLE_RATE);
     echo?.drop();
   };
@@ -259,7 +262,13 @@ export function browserMic(
       }
       /** Units go out in the order they were captured, each after its own encode. */
       let encoding: Promise<void> = Promise.resolve();
-      const emit = (samples: Int16Array, mutedAtCapture: boolean, heard: boolean, echo: number): void => {
+      const emit = (
+        samples: Int16Array,
+        mutedAtCapture: boolean,
+        heard: boolean,
+        echo: number,
+        raw: Int16Array | undefined,
+      ): void => {
         encoding = encoding
           .then(async () => {
             if (wanted !== generation) return;
@@ -270,11 +279,11 @@ export function browserMic(
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet, heard, echo });
+                kept.push({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
               onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo });
-            } else onUnit({ samples, packet, heard, echo });
+            } else onUnit({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -313,17 +322,34 @@ export function browserMic(
         const joined = new Float32Array(queue.length + fresh.length);
         joined.set(queue, 0);
         joined.set(fresh, queue.length);
+        // The same units of the microphone before the canceller, so barge-in can judge them as it would with no canceller.
+        let rawJoined: Float32Array | undefined;
+        if (cancelled !== undefined) {
+          rawJoined = new Float32Array(rawQueue.length + resampled.length);
+          rawJoined.set(rawQueue, 0);
+          rawJoined.set(resampled, rawQueue.length);
+        }
         let at = 0;
         let carried = queueEcho;
         for (; at + UNIT_SAMPLES <= joined.length; at += UNIT_SAMPLES) {
-          const unitSamples = new Int16Array(UNIT_SAMPLES);
-          for (let index = 0; index < UNIT_SAMPLES; index += 1)
-            unitSamples[index] = Math.max(-32768, Math.min(32767, Math.round((joined[at + index] ?? 0) * 32768)));
-          emit(unitSamples, mutedAtCapture, heardAtCapture, Math.max(carried, blockEcho));
+          const unitSamples = toUnit(joined, at);
+          const rawUnit =
+            rawJoined !== undefined && at + UNIT_SAMPLES <= rawJoined.length ? toUnit(rawJoined, at) : undefined;
+          // `raw` only where the canceller changed the unit: an unchanged unit is the microphone already.
+          const changed = rawUnit !== undefined && rawUnit.some((sample, index) => sample !== unitSamples[index]);
+          emit(
+            unitSamples,
+            mutedAtCapture,
+            heardAtCapture,
+            Math.max(carried, blockEcho),
+            changed ? rawUnit : undefined,
+          );
           carried = 0;
         }
         queueEcho = at < joined.length ? Math.max(carried, blockEcho) : 0;
         queue = joined.slice(at);
+        // Uncancelled (muted, or no canceller), the raw sound IS the queue.
+        rawQueue = rawJoined === undefined ? queue : rawJoined.slice(at);
       };
       // The node only runs while it is connected to an output; a gain of zero keeps the person from hearing themselves.
       const silent = context.createGain();
@@ -367,6 +393,14 @@ export function browserMic(
       encoder = undefined;
     },
   };
+}
+
+/** One 640-sample unit of `joined` from `at`, as 16-bit samples. */
+function toUnit(joined: Float32Array, at: number): Int16Array {
+  const unit = new Int16Array(UNIT_SAMPLES);
+  for (let index = 0; index < UNIT_SAMPLES; index += 1)
+    unit[index] = Math.max(-32768, Math.min(32767, Math.round((joined[at + index] ?? 0) * 32768)));
+  return unit;
 }
 
 /** Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. */
