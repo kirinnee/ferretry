@@ -10,6 +10,9 @@ describe('looksUnfinished: the words stopped mid-sentence', () => {
     'so um',
     'wait...',
     'and then —',
+    'Our budget for dinner is.',
+    'Who should I send it to...',
+    'What room did you leave the charger in…',
   ])('%s is unfinished', text => {
     expect(looksUnfinished(text)).toBe(true);
   });
@@ -23,6 +26,18 @@ describe('looksUnfinished: the words stopped mid-sentence', () => {
     'do this.',
     '',
   ])('%s is finished', text => {
+    expect(looksUnfinished(text)).toBe(false);
+  });
+
+  test.each([
+    'What room did you leave the charger in?',
+    'Who should I send it to?',
+    'Is that what you wanted to talk about?!',
+    'Stop right there and!',
+    'Which room is the charger in?"',
+    'Who should I send it to?)',
+    "What did she say to 'wait for the'?'",
+  ])('%s ends on a question or exclamation mark: finished whatever its last word is', text => {
     expect(looksUnfinished(text)).toBe(false);
   });
 });
