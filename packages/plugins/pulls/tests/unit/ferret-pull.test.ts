@@ -139,6 +139,10 @@ async function boot(
   project: ProjectInfo | null = info(),
   folder: string | undefined = '/work/demo/src',
   asOwner = true,
+  live?:
+    | { readonly state: 'branch'; readonly branch: string }
+    | { readonly state: 'detached' }
+    | { readonly state: 'not-git' },
 ) {
   return await testHost({
     plugins: [daemon],
@@ -158,6 +162,7 @@ async function boot(
     uses: {
       ferrets: {
         workFolder: async (id: string) => (folder === undefined || id === 'nobody' ? undefined : { folder }),
+        ...(live === undefined ? {} : { workBranch: async () => live }),
         managedWorktrees: async () => [
           {
             path: '/work/demo/wt',
@@ -214,6 +219,51 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
     const host = await boot(github, info(), '/work/demo/wt');
     const answer = await host.request('GET', path('f1'), { as: owner() });
     expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'pull', branch: 'feat/x', ci: 'none' });
+  });
+
+  test('a ferret in a checkout Ferretry did not make is answered for the branch its folder is on now', async () => {
+    const github = new FakeGithub();
+    github.rate(5000, NOW_SEC + 3000);
+    seed(github, []);
+    // `/work/demo/f1` is in no managed worktree: only the live branch can name the PR.
+    const host = await boot(github, info(), '/work/demo/f1', true, { state: 'branch', branch: 'feat/x' });
+    const answer = await host.request('GET', path('f1'), { as: owner() });
+    expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'pull', branch: 'feat/x', number: 9 });
+  });
+
+  test('after a switch inside a managed worktree the live branch wins over the one it was made on', async () => {
+    const github = new FakeGithub();
+    github.rate(5000, NOW_SEC + 3000);
+    github.set(listPath('feat/after'), []);
+    const host = await boot(github, info(), '/work/demo/wt', true, { state: 'branch', branch: 'feat/after' });
+    const answer = await host.request('GET', path('f1'), { as: owner() });
+    expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'none', branch: 'feat/after' });
+  });
+
+  test('says the right reason when there is truly no branch: a detached head, or no checkout at all', async () => {
+    const reason = async (live: Parameters<typeof boot>[4]) =>
+      FerretPullSchema.parse(
+        (
+          await (
+            await boot(new FakeGithub(), info(), '/work/demo/f1', true, live)
+          ).request('GET', path('f1'), { as: owner() })
+        ).json(),
+      );
+    expect(await reason({ state: 'detached' })).toMatchObject({ outcome: 'unavailable', why: 'no-branch' });
+    const none = await reason({ state: 'not-git' });
+    expect(none).toMatchObject({ outcome: 'unavailable', why: 'not-git' });
+    expect(none.outcome === 'unavailable' && none.message).not.toContain('detached');
+    // A detached head inside a managed worktree is still detached: the registry's old branch does not stand in for it.
+    expect(
+      await (async () =>
+        FerretPullSchema.parse(
+          (
+            await (
+              await boot(new FakeGithub(), info(), '/work/demo/wt', true, { state: 'detached' })
+            ).request('GET', path('f1'), { as: owner() })
+          ).json(),
+        ))(),
+    ).toMatchObject({ why: 'no-branch' });
   });
 
   test('a branch with no PR is `none`', async () => {

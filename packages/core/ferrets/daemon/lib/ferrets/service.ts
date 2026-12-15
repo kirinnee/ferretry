@@ -26,6 +26,7 @@ import { endOfExit } from './exit-cause.ts';
 import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
+import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
 import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
@@ -79,6 +80,7 @@ import type {
   ConversationStageSource,
   LaunchSpec,
   LoginCredentialAnswer,
+  FerretWorkBranch,
   ManagedWorktreeSummary,
   PackId,
   Runner,
@@ -309,6 +311,8 @@ export interface FerretsPorts {
   pinnedAt?(): Promise<ReadonlyMap<string, string>>;
   /** A ferret's `summary.md` (what its `signal done` wrote), or `undefined` when it has none. */
   summaryText?(ferret: FerretId): Promise<string | undefined>;
+  /** A bounded text read of one file under the ferret's own fenced `work` root, or `undefined` (a refusal, a missing or non-regular file). */
+  readWorkText?(ferret: FerretId, path: string, limitBytes: number): Promise<string | undefined>;
   /** The managed worktree registry's durable facts (`ManagedWorktreeService.records()`). Unbound: none. */
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
   /**
@@ -865,6 +869,14 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (record === undefined || this.ports.realPath === undefined) return undefined;
     const folder = await this.ports.realPath(ferret, record.folder).catch(() => undefined);
     return folder === undefined || folder !== record.folder ? undefined : { folder };
+  }
+
+  /** The branch the ferret's work folder is on now (`.git/HEAD` as text inside its own `work` root); `undefined` when it has no placeable folder. */
+  async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
+    const work = await this.workFolder(ferret);
+    const read = this.ports.readWorkText;
+    if (work === undefined || read === undefined) return undefined;
+    return await workBranchOf(work.folder, path => read(ferret, path, MAX_GIT_TEXT));
   }
 
   /**

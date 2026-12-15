@@ -21,7 +21,7 @@ export interface FerretPullDeps {
   readonly projects: Pick<ProjectsApi, 'list'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   /** Ferrets, when it is there: a ferret's own work folder and the managed worktrees. */
-  readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'managedWorktrees'> | undefined;
+  readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'workBranch' | 'managedWorktrees'> | undefined;
   readonly nowMs: () => number;
 }
 
@@ -55,7 +55,11 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
     );
     if (!verdict.ok) return unavailable(verdict.why);
     const tree = trees.find(each => folder === each.path || folder.startsWith(`${each.path}/`));
-    const branch = asked[0] ?? tree?.branch;
+    // The branch the folder is on NOW (its own `.git/HEAD`), so a ferret in a hand-made checkout, or one that switched
+    // branch, gets the right PR. Only when Ferrets cannot read it do we fall back to the branch a managed worktree was made on.
+    const live = asked[0] === undefined ? await ferrets?.workBranch?.(ferret as FerretId) : undefined;
+    if (asked[0] === undefined && live?.state === 'not-git') return unavailable('not-git');
+    const branch = asked[0] ?? (live === undefined ? tree?.branch : live.state === 'branch' ? live.branch : undefined);
     if (branch === undefined) return unavailable('no-branch');
     return jsonResponse(
       FerretPullSchema.parse(

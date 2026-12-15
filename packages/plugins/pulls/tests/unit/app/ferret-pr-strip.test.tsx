@@ -73,8 +73,54 @@ describe('the PR & CI strip', () => {
     const text = mounted.container.textContent ?? '';
     expect(mounted.container.querySelector('[data-ferret-pr-ci="failing"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-ferret-pr-review="changes_requested"]')).not.toBeNull();
-    expect(text).toContain('Red: lint, unit tests +1 more');
+    expect(text).toContain('Red:lintunit tests+1 more');
     expect(text).toContain('1 passed · 3 failed · 1 waiting');
+    await mounted.unmount();
+  });
+
+  it('names at most two red jobs, cuts each with an ellipsis, and links "+N more" to the PR’s CI tab', async () => {
+    const names = Array.from({ length: 10 }, (_, index) => `job ${index} ${'x'.repeat(190)}`);
+    const mounted = await mount(
+      strip(
+        pull({
+          ci: 'failing',
+          checks: { total: 12, passed: 2, failed: 10, running: 0, queued: 0 },
+          failedJobs: names.map((name, index) => ({ id: String(index + 1), name })),
+        }),
+      ),
+    );
+    const root = mounted.container.querySelector('[data-ferret-pr]');
+    const jobs = [...(root?.querySelectorAll('[data-ferret-pr-job]') ?? [])];
+    expect(jobs.map(job => job.textContent)).toEqual(names.slice(0, 2));
+    for (const job of jobs) {
+      expect(job.className).toContain('truncate');
+      expect(job.className).toContain('max-w-');
+      expect(job.getAttribute('title')).toBe(job.textContent);
+    }
+    const more = root?.querySelector('[data-ferret-pr-more]');
+    expect(more?.textContent).toBe('+8 more');
+    expect(more?.getAttribute('href')).toBe(`/d/pulls/pull-ci/${PROJECT}/octo~demo/9`);
+    // A height cap with its own scroll, so the strip can never push the composer off a phone.
+    expect(root?.className).toContain('max-h-[30vh]');
+    expect(root?.className).toContain('overflow-y-auto');
+    await mounted.unmount();
+  });
+
+  it('two or fewer red jobs are all named, with no "+N more"', async () => {
+    const mounted = await mount(
+      strip(
+        pull({
+          ci: 'failing',
+          checks: { total: 3, passed: 1, failed: 2, running: 0, queued: 0 },
+          failedJobs: [
+            { id: '1', name: 'lint' },
+            { id: '2', name: 'build' },
+          ],
+        }),
+      ),
+    );
+    expect(mounted.container.querySelectorAll('[data-ferret-pr-job]')).toHaveLength(2);
+    expect(mounted.container.querySelector('[data-ferret-pr-more]')).toBeNull();
     await mounted.unmount();
   });
 
@@ -151,7 +197,7 @@ describe('the panel above the composer', () => {
     expect(d.reads.length).toBe(before);
     await d.fire(PROJECT);
     await settleUntil(() => mounted.container.querySelector('[data-ferret-pr-ci="failing"]') !== null, 'red', interact);
-    expect(mounted.container.textContent).toContain('Red: lint');
+    expect(mounted.container.textContent).toContain('Red:lint');
     await mounted.unmount();
   });
 
