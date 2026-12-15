@@ -23,7 +23,7 @@ const Instant = z.iso.datetime();
 export const MAX_FERRET_FAILED_JOBS = 10;
 
 /** Why a ferret's PR cannot be looked up at all. A closed list; each has a sentence for the person. */
-export const FERRET_PULL_WHYS = ['no-folder', 'no-project', 'no-account', 'no-repo', 'no-branch'] as const;
+export const FERRET_PULL_WHYS = ['no-folder', 'no-project', 'no-account', 'no-repo', 'not-git', 'no-branch'] as const;
 export type FerretPullWhy = (typeof FERRET_PULL_WHYS)[number];
 
 /** How many checks of the PR's head commit are in each state. `total` is the sum of the others plus `other`. */
@@ -84,6 +84,7 @@ export const FERRET_PULL_WORDS: Readonly<Record<FerretPullWhy, string>> = {
   'no-project': 'This ferret works outside every project, so Ferretry has no PRs to show for it.',
   'no-account': 'This ferret’s project is not linked to a GitHub account. Link one on the project page.',
   'no-repo': 'Ferretry does not know which repository this folder is. Open the project page so it scans them.',
+  'not-git': 'This folder is not a git checkout, so there is no branch and no PR to look for.',
   'no-branch': 'This folder is not on a branch (a detached head), so there is no PR to look for.',
 };
 
@@ -112,16 +113,19 @@ export const FERRET_PULL_ROUTE_OPTIONS = {
   },
 } as const;
 
+/** An empty ARRAY: under `as const` a bare `[]` is an empty tuple, which the TypeScript 7 checker panics on in the fleet-link guard. */
+const NO_ARGS: readonly never[] = [];
+
 /** The two verbs (`fy pr status`, `fy pr logs`), as the manifest files them. */
 export const FERRET_PR_VERBS = {
   status: {
     summary: 'this ferret’s PR and CI: the PR, its review, its checks and any failed jobs',
-    args: [],
+    args: NO_ARGS,
     options: [{ flag: '--json', help: 'print the answer as JSON' }],
   },
   logs: {
     summary: 'the failed CI job of this ferret’s PR and the command that prints its log (the first red job, or --job)',
-    args: [],
+    args: NO_ARGS,
     options: [
       { flag: '--job <id>', help: 'the job id from `fy pr status`' },
       { flag: '--json', help: 'print the answer as JSON' },

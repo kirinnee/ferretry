@@ -31,6 +31,7 @@ import type {
   FerretRuntimeRename,
   FerretsApi,
   FerretTurns,
+  FerretWorkBranch,
   ManagedWorktreeSummary,
   MoveFailure,
   MoveOptions,
@@ -87,6 +88,7 @@ interface FerretsApiAtBase {
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   summary(ferret: FerretId): Promise<string | undefined>;
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
+  workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
