@@ -1,5 +1,6 @@
 import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { echoReference, type MicEcho } from './echo-reference.ts';
+import { reopenVoiceOutput } from './media-output.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
 import type { MicSource, MicState, MicUnit } from './voice-stream.ts';
 
@@ -78,6 +79,8 @@ export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
   echo?: MicEcho,
+  /** Told the moment the capture is granted (the microphone is open), before the encoder is made. */
+  live: () => void = ignore,
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
@@ -237,6 +240,7 @@ export function browserMic(
         for (const track of granted.getTracks()) track.stop();
         return;
       }
+      live();
       const opened = await openEncoder(linkClass);
       if (wanted !== generation) {
         opened.close();
@@ -403,9 +407,13 @@ function toUnit(joined: Float32Array, at: number): Int16Array {
   return unit;
 }
 
-/** Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. */
+/**
+ * Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. The moment it is open the page's
+ * reply output is opened again (`reopenVoiceOutput`): the tap made it before the microphone, so Chrome on Android would play the
+ * reply as media instead of as a voice call, which the phone's own echo canceller may not hear.
+ */
 export const voiceModeMic = (): MicSource & { resume(): Promise<void> } =>
-  browserMic(undefined, undefined, echoReference);
+  browserMic(undefined, undefined, echoReference, reopenVoiceOutput);
 
 function browserEnvironment(): MicEnvironment {
   return {

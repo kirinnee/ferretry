@@ -11,6 +11,7 @@ import {
 import { TmuxPaneQueue } from '../../../../daemon/adapters/tmux/pane-queue.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/tmux/contracts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
+import { FakeTmuxServer } from '../support/fake-tmux-server.ts';
 
 const SESSION = 'fy-session-1';
 
@@ -413,5 +414,28 @@ describe('tmux pane queue', () => {
 
     await should(subject.queue(SESSION, ONE_LINE)).be.rejectedWith(ComposerUnconfirmedError);
     should(pane.keysSent()).be.empty();
+  });
+});
+
+describe('tmux pane queue — an early look decides nothing it cannot prove', () => {
+  it('should queue the message once when a status blip at 15–60 ms comes long before a busy pane reads its input', async () => {
+    // Arrange — a working pane that reads nothing until 8 s, with its status drawn differently from 15 to 60 ms:
+    // the old looks never saw the blip and found the message at 8.5 s, inside the 12 s window of a pane that drew nothing.
+    const server = new (class extends FakeTmuxServer {
+      override advance(milliseconds: number): void {
+        super.advance(milliseconds);
+        this.transcript =
+          this.nowMs >= 15 && this.nowMs < 60 ? 'the last frame\n  ⎿ status: syncing' : 'the last frame';
+      }
+    })();
+    server.working = true;
+    server.stalledUntilMs = 8_000;
+    const subject = new TmuxPaneQueue(new TmuxController(server), async milliseconds => server.advance(milliseconds));
+
+    // Act
+    await subject.queue(SESSION, 'continue');
+
+    // Assert — the blip was no response that shortens the window: the message landed and went, once.
+    should(server.submitted).deepEqual(['continue']);
   });
 });
