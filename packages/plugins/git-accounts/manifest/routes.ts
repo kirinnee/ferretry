@@ -1,0 +1,122 @@
+import { audit } from '@ferretry/core-gate/contract';
+import { route } from '@ferretry/kernel/manifest';
+import {
+  GIT_ACCOUNT_AUDIT,
+  GIT_ACCOUNT_AUDIT_SKIP,
+  GIT_ACCOUNT_CAPS,
+  GIT_ACCOUNT_GH_GUARD,
+  GIT_ACCOUNT_GUARD,
+  GIT_ACCOUNT_KEY_GUARD,
+  GIT_ACCOUNT_MERGE_GUARD,
+} from '../contract/index.ts';
+
+/** The repeat rule of a delete of a named thing. */
+const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and changes nothing';
+
+/**
+ * Every route of Git accounts, in the order the manifest first declared them (a list's order is part of the contract hash).
+ * Moved out of `manifest.ts` so that file stays under its size cap; no route's policy lives anywhere but here.
+ */
+export const GIT_ACCOUNT_ROUTES = [
+  // After a push the helper let through exits 0 it says so; the PR strip then looks at the repository now (P10 poke).
+  route('POST /v1/git-accounts/ssh/pushed', {
+    minimum: 'operator',
+    naturallyIdempotent: 'a repeat only brings a PR look forward again; pokes are rate limited per repo',
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: { skip: 'a best-effort nudge to the PR look; nothing is changed or recorded' },
+    guard: { none: 'a boolean: whether a look was brought forward; no key, token or path' },
+  }),
+  route('POST /v1/git-accounts/ssh/check', {
+    minimum: 'operator',
+    naturallyIdempotent: 'a repeated check reads the current project and returns SSH options; it never runs Git',
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: { skip: 'an SSH authorization check; no remote operation runs on the daemon' },
+    guard: { none: 'public SSH paths and pinned options, or a refusal sentence; no key or token' },
+  }),
+  route('POST /v1/git-accounts/:provider/device', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.startFlow,
+    guard: GIT_ACCOUNT_GUARD,
+  }),
+  route('GET /v1/git-accounts/:provider/device/:flowId', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    // A poll is not an act. The connect is recorded once, by the service, with the account id (not the flow id).
+    audit: GIT_ACCOUNT_AUDIT_SKIP.pollFlow,
+    guard: GIT_ACCOUNT_GUARD,
+  }),
+  route('GET /v1/git-accounts', {
+    minimum: 'operator',
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+    guard: GIT_ACCOUNT_GUARD,
+  }),
+  route('DELETE /v1/git-accounts/:id', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.removed),
+    guard: GIT_ACCOUNT_GUARD,
+    naturallyIdempotent: GONE,
+  }),
+  // The keys Ferretry made for projects, what waits to be deleted at the host, and what could not be made (public facts).
+  route('GET /v1/git-accounts/project-keys', {
+    minimum: 'operator',
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+    guard: GIT_ACCOUNT_KEY_GUARD,
+  }),
+  route('POST /v1/git-accounts/:id/keys', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.keyAdded),
+    guard: GIT_ACCOUNT_KEY_GUARD,
+    naturallyIdempotent:
+      'an account holds one key per purpose; asking again finds it registered and changes nothing, and a different key is refused',
+  }),
+  route('DELETE /v1/git-accounts/:id/keys/:purpose', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.keyRemoved),
+    guard: GIT_ACCOUNT_KEY_GUARD,
+    naturallyIdempotent: GONE,
+  }),
+  // Whether ferrets may merge a project's pull requests, and where that was written (owner, Q4). A read; raises nothing.
+  route('GET /v1/git-accounts/merge-consent/:project', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+    guard: GIT_ACCOUNT_MERGE_GUARD,
+  }),
+  route('POST /v1/git-accounts/gh/run', {
+    minimum: 'operator',
+    // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
+    // refuses a ferret that names an account, and a folder that is not the ferret's own.
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    consultsGrants: true,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
+    guard: GIT_ACCOUNT_GH_GUARD,
+  }),
+];
