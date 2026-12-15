@@ -43,13 +43,6 @@ export interface BargeWiring {
    * (against its room and twice the echo expected), so that count never runs ahead of the baseline's. On a unit the canceller
    * passed through (a person talking over the reply sends it out of the way) the baseline's own fire stands, so the person is
    * heard on the same unit as with no canceller.
-   *
-   * COLD START, THE ONE BOUNDED EXCEPTION (`coldEcho`, `MicUnit.coldEcho`). Before the canceller has locked on, in the first 0.75 s
-   * a stretch of the reply sounds, a baseline fire on a unit shaped like the reply is held back: it is the reply's own echo, and the
-   * pause it would make suspends the output and starves the canceller of the very sound it locks on with. The fire is OWED, not
-   * lost: it goes off on the first unit that is not cold while the sound that made it goes on, so speech the echo drowns is paused
-   * at most 450 ms late (0.75 s less the 300 ms a fire takes), and only when it starts in a reply's first 0.45 s. A voice louder
-   * than the echo is not echo-shaped and fires on time. Words never wait for this: a stop word stops the reply on its own (`words`).
    */
   unit(
     samples: Int16Array,
@@ -58,7 +51,6 @@ export interface BargeWiring {
     sounding?: boolean,
     echo?: number,
     raw?: Int16Array,
-    coldEcho?: boolean,
   ): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
@@ -98,16 +90,12 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   let units = 0;
   let openTurn = 0;
   let working = false;
-  /** A baseline fire was held back on a cold, echo-shaped unit and the sound that made it has not ended since. */
-  let owed = false;
-  /** Units in a row the baseline did not find loud: {@link OWED_GAP_UNITS} of them end the sound an owed fire was for. */
-  let quietUnits = 0;
   const act = (action: BargeAction | undefined): void => {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, coldEcho = false) {
+    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw) {
       const unit = units;
       units += 1;
       const now = units * UNIT_MS;
@@ -120,12 +108,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const loud = baseline.loud() && (passed || detector.loud());
       const counted = count.push(loud, armed);
       if (baseFired) count.reset();
-      quietUnits = baseline.loud() ? 0 : quietUnits + 1;
-      if (!armed || quietUnits >= OWED_GAP_UNITS) owed = false;
-      const due = baseFired || (owed && baseline.loud());
-      const held = due && coldEcho;
-      const fired = !held && due && (passed || counted);
-      owed = held || (owed && !fired);
+      const fired = baseFired && (passed || counted);
       act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
     snapshot({ state, turn, began }) {
@@ -147,9 +130,6 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     release: () => act(confirm.release()),
   };
 }
-
-/** Units (120 ms, the speech count's own gap) without sound that end the sound an owed fire was for. */
-const OWED_GAP_UNITS = 3;
 
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
 const TURNS_KEPT = 8;

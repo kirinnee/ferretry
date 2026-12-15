@@ -669,7 +669,7 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture, unit) => {
+        onMicUnit: (samples, local, heardAtCapture, echo, raw) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
@@ -677,8 +677,7 @@ function VoiceModeSession({
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
-          const { echo, raw, coldEcho } = unit ?? {};
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, coldEcho);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

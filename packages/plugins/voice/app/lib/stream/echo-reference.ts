@@ -47,7 +47,7 @@ export interface EchoReference {
     block: Float32Array,
     micContext: ClockContext,
     playbackTime?: number,
-  ): { readonly out: Float32Array; readonly echo: number; readonly cold?: boolean };
+  ): { readonly out: Float32Array; readonly echo: number };
   /** The microphone's sound is not continuous here (a mute, a reopen, a stream's start or end): nothing held crosses it. */
   drop(): void;
   /** The voice-mode session ended: the played sound and everything the canceller learned are forgotten. */
