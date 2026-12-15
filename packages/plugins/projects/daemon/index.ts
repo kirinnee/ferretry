@@ -4,6 +4,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
   PROJECT_SETTINGS_CONFIG,
   ProjectAccountsChanged,
+  ProjectChanged,
   type ProjectId,
   ProjectRegistered,
   ProjectRemoved,
@@ -50,6 +51,7 @@ export const implementProjects = (
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
         accountsChanged: id => kernel.events.publish(ProjectAccountsChanged, { id }),
+        changed: id => kernel.events.publish(ProjectChanged, { id }),
         removed: async id => {
           kernel.events.publish(ProjectRemoved, { id });
           // The project's settings file goes with it. An absent file is already removed, and a file that cannot be removed now
@@ -59,6 +61,11 @@ export const implementProjects = (
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
+      // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
+      kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
+        for (const name of kernel.config.collection(PROJECT_SETTINGS_CONFIG).keys())
+          kernel.events.publish(ProjectChanged, { id: name as ProjectId });
+>>>>>>> 981d977e3f (feat(projects): optional private backup repo per account or org)
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
       // The folders ferrets ran in come from the ferret list HERE, so the one suggestion predicate judges them like every other source.
       const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser, async () =>
@@ -145,6 +152,8 @@ export const implementProjects = (
             find: id => registry.find(id),
             register: request => registry.register(request),
             remove: id => registry.remove(id),
+            settings: async id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+            setAccounts: (id, accounts) => registry.setAccounts(id, accounts),
           },
         },
       };

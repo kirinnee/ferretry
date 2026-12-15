@@ -2,6 +2,7 @@ import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import type { ProjectId, ProjectInfo, ProjectRefusal, ProjectRegistration, RegisterProjectRequest } from './wire.ts';
+import type { ProjectSettings } from './settings.ts';
 import { ProjectIdSchema } from './wire.ts';
 
 /**
@@ -18,6 +19,10 @@ export interface ProjectsApi {
    */
   register(request: RegisterProjectRequest): Promise<Result<ProjectRegistration, ProjectRefusal>>;
   remove(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>>;
+  /** A project's own settings file (`config/projects/<id>.yaml`), parsed; `undefined` when it has none. Read-only: for the optional backup. */
+  settings(id: ProjectId): Promise<ProjectSettings | undefined>;
+  /** Replaces the git accounts a project links (ids, in order). A link only; nothing asks whether the account exists. */
+  setAccounts(id: ProjectId, accounts: readonly string[]): Promise<Result<ProjectInfo, ProjectRefusal>>;
 }
 
 export const ProjectsPort = definePort<ProjectsApi>('projects');
@@ -25,6 +30,8 @@ export const ProjectsPort = definePort<ProjectsApi>('projects');
 /** Wake-ups, published after the write landed (§7.4). The truth is `ProjectsApi.list()`. */
 export const ProjectRegistered = defineEvent('projects.registered', z.strictObject({ id: ProjectIdSchema }));
 export const ProjectRemoved = defineEvent('projects.removed', z.strictObject({ id: ProjectIdSchema }));
+/** A project's record or settings file changed in a way a copy of it should follow (a rename, repositories, accounts, defaults), published after the write landed. */
+export const ProjectChanged = defineEvent('projects.changed', z.strictObject({ id: ProjectIdSchema }));
 /** A project's linked accounts changed (set, replaced or cleared), published after the write landed. Git accounts keys a project's SSH key to them. */
 export const ProjectAccountsChanged = defineEvent('projects.accounts-changed', z.strictObject({ id: ProjectIdSchema }));
 

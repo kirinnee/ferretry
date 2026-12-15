@@ -1,8 +1,10 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
+import { BACKUP_ROUTES } from './manifest/backup-routes.ts';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
+  ProjectChanged,
   ProjectAccountsChanged,
   ProjectRegistered,
   ProjectRemoved,
@@ -24,6 +26,7 @@ import {
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
+  GitBackupState,
   GitProjectKeysState,
 } from './contract/index.ts';
 
@@ -144,6 +147,7 @@ export default definePlugin({
         audit: GIT_ACCOUNT_AUDIT_SKIP.proposalRead,
         guard: GIT_ACCOUNT_GUARD,
       }),
+      ...BACKUP_ROUTES,
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',
         // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
@@ -205,12 +209,12 @@ export default definePlugin({
     ],
   },
   data: {
-    state: [GitAccountsState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [GitAccountsState, GitBackupState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
     config: [GitAccountsConfigDef, GitOwnersConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
     // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
-    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged],
+    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged, ProjectChanged, GitAccountDisconnected],
   },
 
   permissions: {

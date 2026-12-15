@@ -210,18 +210,22 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the ten routes, each governed by an existing capability (no new one)', () => {
+  test('declares the fourteen routes, each governed by a capability', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
+      'GET /v1/git-accounts/:id/backup',
+      'GET /v1/git-accounts/:id/backup/restore',
       'GET /v1/git-accounts/:provider/device/:flowId',
       'GET /v1/git-accounts/owner-map/proposals/:id',
       'GET /v1/git-accounts/project-keys',
+      'POST /v1/git-accounts/:id/backup/restore',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/gh/run',
       'POST /v1/git-accounts/owner-map/proposals',
+      'PUT /v1/git-accounts/:id/backup/:owner',
     ]);
     for (const route of byKey.values()) expect(route.capability?.axis).toBeDefined();
     // Ferretry's gh (B9): a ferret calls it on its own credential; a paired device needs secrets.use.
@@ -239,6 +243,18 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/owner-map/proposals',
     ])
       expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);
+    // The backup (owner Q6): a person's switch and restore are fleet.configure; the reads are secrets.use and a person's.
+    for (const key of ['PUT /v1/git-accounts/:id/backup/:owner', 'POST /v1/git-accounts/:id/backup/restore'])
+      expect([
+        byKey.get(key)?.capability?.capability,
+        byKey.get(key)?.capability?.axis,
+        byKey.get(key)?.caller,
+      ]).toEqual([byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.capability?.capability, 'configure', 'person']);
+    expect(byKey.get('PUT /v1/git-accounts/:id/backup/:owner')?.capability?.capability).not.toBe(
+      byKey.get('GET /v1/git-accounts')?.capability?.capability,
+    );
+    for (const key of ['GET /v1/git-accounts/:id/backup', 'GET /v1/git-accounts/:id/backup/restore'])
+      expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['use', 'person']);
     // Reading a proposal is a read of logins: `use`, and only a person.
     expect([
       byKey.get('GET /v1/git-accounts/owner-map/proposals/:id')?.capability?.axis,
