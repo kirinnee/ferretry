@@ -116,6 +116,68 @@ describe('Show log on a failed job', () => {
     expect(mounted.container.querySelectorAll('*').length).toBeLessThan(1000);
     expect(rows[0]?.getAttribute('data-ci-log-line')).toBe('1');
     expect(mounted.container.textContent).toContain('Go to the end (100000 lines)');
+    expect(mounted.container.querySelector('[data-ci-log-range]')?.textContent).toBe('Lines 1–20000 of 100000');
+  });
+
+  const press = async (mounted: Awaited<ReturnType<typeof open>>, text: string): Promise<void> =>
+    click(
+      must(
+        [...mounted.container.querySelectorAll('button')].find(each => (each.textContent ?? '').includes(text)),
+        text,
+      ),
+    );
+  const range = (mounted: Awaited<ReturnType<typeof open>>) =>
+    mounted.container.querySelector('[data-ci-log-range]')?.textContent;
+
+  test('a huge step is paged: Next, Previous and Go to the end reach every page and its last row', async () => {
+    const count = 1_800_000;
+    const text = [...Array.from({ length: count - 1 }, () => ''), '##[error]the final failure'].join('\n');
+    const mounted = await open({
+      ...LOG,
+      truncated: false,
+      steps: [{ number: 2, name: 'Run tests', failed: true, text }],
+    });
+    expect(range(mounted)).toBe('Lines 1–20000 of 1800000');
+    expect(mounted.container.querySelectorAll('[data-ci-log-line]').length).toBeLessThan(200);
+    const previous = [...mounted.container.querySelectorAll('button')].find(each =>
+      (each.textContent ?? '').includes('Previous page'),
+    );
+    expect((previous as HTMLButtonElement).disabled).toBe(true);
+    await press(mounted, 'Next page');
+    expect(range(mounted)).toBe('Lines 20001–40000 of 1800000');
+    expect(mounted.container.querySelector('[data-ci-log-line="20001"]')).not.toBeNull();
+    await press(mounted, 'Previous page');
+    expect(range(mounted)).toBe('Lines 1–20000 of 1800000');
+    await press(mounted, 'Go to the end');
+    expect(range(mounted)).toBe('Lines 1780001–1800000 of 1800000');
+    const last = must(mounted.container.querySelector(`[data-ci-log-line="${count}"]`), 'the last row');
+    expect(last.textContent).toContain('the final failure');
+    expect(mounted.container.querySelectorAll('[data-ci-log-line]').length).toBeLessThan(200);
+    const next = [...mounted.container.querySelectorAll('button')].find(each =>
+      (each.textContent ?? '').includes('Next page'),
+    );
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test('a step of exactly one page, and one line over, page as they should', async () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, at) => `l${at + 1}`).join('\n');
+    const one = await open({
+      ...LOG,
+      truncated: false,
+      steps: [{ number: 2, name: 'Run tests', failed: true, text: lines(20_000) }],
+    });
+    expect(one.container.querySelector('[data-ci-log-range]')).toBeNull();
+    await press(one, 'Go to the end');
+    expect(one.container.querySelector('[data-ci-log-line="20000"]')).not.toBeNull();
+    const over = await open({
+      ...LOG,
+      truncated: false,
+      steps: [{ number: 2, name: 'Run tests', failed: true, text: lines(20_001) }],
+    });
+    expect(range(over)).toBe('Lines 1–20000 of 20001');
+    await press(over, 'Next page');
+    expect(range(over)).toBe('Lines 20001–20001 of 20001');
+    expect(over.container.querySelector('[data-ci-log-line="20001"]')?.textContent).toContain('l20001');
   });
 
   test('says when the END of a huge log was never read, apart from a cut front', async () => {

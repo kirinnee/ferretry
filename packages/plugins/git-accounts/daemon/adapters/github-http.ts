@@ -14,6 +14,7 @@ import type {
   GithubRequest,
   GithubResponse,
 } from '../lib/github-http.ts';
+import { maskLog } from './log-mask.ts';
 
 const TIMEOUT_MS = 15_000;
 /** A page of pull requests or check runs can be a few hundred kilobytes; the device flow's answers are tiny. */
@@ -141,29 +142,6 @@ async function tailOf(
   return { bytes, read, cut: true, endMissing };
 }
 
-/** One line is checked in windows this long (overlapping, so a credential on a seam is whole in one). */
-const MASK_WINDOW = 16 * 1024;
-const MASK_OVERLAP = 1024;
-
-/**
- * The log with the bearer taken out, LINE by LINE: the Vault check has a work budget per string and replaces a whole
- * string that goes over it, so one string for a whole log would blank an ordinary long log. Per line, a line that holds
- * the credential in any form (or that the check cannot finish) is replaced alone and every other line stays.
- */
-function maskLog(text: string, around: EchoMask): string {
-  return text
-    .split('\n')
-    .map(line => {
-      if (line.length <= MASK_WINDOW) return maskText(line, around);
-      for (let at = 0; at < line.length; at += MASK_WINDOW - MASK_OVERLAP) {
-        const window = line.slice(at, at + MASK_WINDOW);
-        if (maskText(window, around) !== window) return REDACTED;
-      }
-      return line;
-    })
-    .join('\n');
-}
-
 export class FetchGithubHttp implements GithubHttp {
   constructor(private readonly network: FetchPort) {}
 
@@ -238,11 +216,12 @@ export class FetchGithubHttp implements GithubHttp {
       throw unreachable(error);
     }
     let text = new TextDecoder().decode(tail.bytes);
-    // A cut front starts mid-line (and maybe mid-character): begin at the next whole line. A tail with no line break
-    // is one long line: it is kept (without the broken first character), never erased.
+    // A cut front starts mid-line (and maybe mid-character): begin at the next whole line. When that would leave nothing
+    // (no line break, or the only one ends the tail) the tail is one long line: it is kept (without the broken first
+    // character), never erased.
     if (tail.cut) {
       const newline = text.indexOf('\n');
-      text = newline < 0 ? text.replace(/^\uFFFD+/u, '') : text.slice(newline + 1);
+      text = newline < 0 || newline === text.length - 1 ? text.replace(/^\uFFFD+/u, '') : text.slice(newline + 1);
     }
     const around = echoMask([request.bearer, `Bearer ${request.bearer}`], REDACTED);
     return {
