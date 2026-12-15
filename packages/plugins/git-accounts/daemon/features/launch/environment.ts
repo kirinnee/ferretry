@@ -66,11 +66,11 @@ const SIGNING_SWITCHES: readonly string[] = ['commit.gpgsign', 'tag.gpgsign', 't
  * separate capability that is served or refused on its own.
  */
 
-export function noIdentityEnvironment(account: GitAccount, gpg?: GpgKit): Readonly<Record<string, string>> {
-  const forge = forgeFor(account.provider);
+export function noIdentityEnvironment(account?: GitAccount, gpg?: GpgKit): Readonly<Record<string, string>> {
+  const forge = forgeFor(account?.provider ?? 'github');
   // The identity words (and the GPG signer, when it is served) are still given: only the ssh identity and a signing key that is not
   // the project's are taken away.
-  const base = gitEnvironment(account, undefined, gpg);
+  const base = account === undefined ? {} : gitEnvironment(account, undefined, gpg);
   const settings: [string, string][] = [
     ['core.sshCommand', NO_IDENTITY_SSH],
     [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],

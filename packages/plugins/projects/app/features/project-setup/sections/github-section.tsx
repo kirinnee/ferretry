@@ -11,7 +11,7 @@
 import { ConfirmToSee, ExternalLink, SelectBox } from '@ferretry/app/ui';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
+import type { ProjectKeyStatus, ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { setProjectAccounts } from '../../create-project/accounts-api.ts';
 import { ConnectCard } from '../../create-project/connect-card.tsx';
@@ -53,6 +53,7 @@ type Link =
   | { readonly phase: 'failed'; readonly message: string };
 
 export interface GithubSetupInputs {
+  readonly keyStatus?: ProjectsConnectAccount['projectKeyStatus'];
   readonly client: ProjectsClient;
   readonly project: { readonly id: string; readonly accounts?: readonly string[] };
   /** What the Repos step found. */
@@ -63,7 +64,7 @@ export interface GithubSetupInputs {
   readonly follow?: ProposalFollow;
 }
 
-export function useGithubSetup({ client, project, repos, accounts, onLinked, follow }: GithubSetupInputs) {
+export function useGithubSetup({ client, project, repos, accounts, onLinked, follow, keyStatus }: GithubSetupInputs) {
   // Polling is read when a check starts, never a reason to start another.
   const polling = useRef(follow);
   polling.current = follow;
@@ -74,6 +75,7 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
   const [map, setMap] = useState<Readonly<Record<string, string>>>({});
   const [picks, setPicks] = useState<Readonly<Record<string, string>>>({});
   const [link, setLink] = useState<Link>({ phase: 'idle' });
+  const [projectKey, setProjectKey] = useState<ProjectKeyStatus>({ phase: 'waiting' });
 
   useEffect(() => {
     if (asked.length === 0) {
@@ -111,6 +113,34 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
     () => ownerLines({ rows, accounts: accounts.accounts ?? [], picks, map }),
     [rows, accounts.accounts, picks, map],
   );
+  useEffect(() => {
+    if (link.phase !== 'done') return undefined;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let remaining = 20;
+    const check = async () => {
+      try {
+        const status =
+          keyStatus === undefined
+            ? {
+                phase: 'failed' as const,
+                message: 'Could not check the project key. Open Git accounts to check its status.',
+              }
+            : await keyStatus(project.id, choices(lines).accounts);
+        if (!current) return;
+        setProjectKey(status);
+        if (status.phase === 'waiting' && --remaining > 0) timer = setTimeout(() => void check(), 250);
+      } catch (cause) {
+        if (current) setProjectKey({ phase: 'failed', message: `Could not check the project key: ${reasonOf(cause)}` });
+      }
+    };
+    void check();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [keyStatus, project.id, link.phase, lines]);
+
   const pick = useCallback(
     (owner: string, accountId: string) => setPicks(current => ({ ...current, [ownerKey(owner)]: accountId })),
     [],
@@ -138,6 +168,7 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
     lines,
     total: asked.length,
     link,
+    projectKey,
     pick,
     use,
     /** Every owner has an account, the connected accounts were read, and no check is still running. */
@@ -157,7 +188,7 @@ export interface GithubSectionProps {
 }
 
 export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
-  const { proposal, lines, link } = setup;
+  const { proposal, lines, link, projectKey } = setup;
   const connected = accounts.accounts?.length ?? 0;
   const picking = lines.filter(line => line.state.kind === 'pick');
   const connectedTo = (line: OwnerLine) => (accountId: string) => {
@@ -272,13 +303,20 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
             : 'Accounts linked to this project.'}
         </p>
       )}
-      {link.phase === 'done' && (
+      {link.phase === 'done' && projectKey.phase === 'ready' && (
         <p className="m-0 text-meta text-muted" data-github-key-sentence="">
           Ferretry made a key for this project on {linkedLogins(lines)}. On SAML-SSO orgs, authorise it once:{' '}
           <ExternalLink href="https://github.com/settings/keys" className="text-accent underline">
             github.com/settings/keys
           </ExternalLink>
           .
+        </p>
+      )}
+      {link.phase === 'done' && projectKey.phase !== 'ready' && (
+        <p className="m-0 text-meta text-warn" role="status" data-github-key-status="">
+          {projectKey.phase === 'failed'
+            ? projectKey.message
+            : 'The project key is still being made. Open Git accounts to check its status.'}
         </p>
       )}
       {link.phase !== 'done' && (

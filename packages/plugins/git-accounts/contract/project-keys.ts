@@ -37,13 +37,19 @@ export type GitProjectKey = z.infer<typeof GitProjectKeySchema>;
 
 /**
  * A registration that could not be deleted at the host when its project (or account link) went: offline, signed out, a
- * refusal. It keeps what a retry needs (the account, the host's id) and nothing of the key, and is tried again at boot
- * and on every later change; the account screen says it is waiting.
+ * refusal. Written before local destruction, it keeps the project, account, public fingerprint and optional host id.
+ * An unknown id is found by the public key after an uncertain POST. It survives disconnect and is retried on reconnect;
+ * no private material is retained. The account screen says it is waiting.
  */
 export const GitPendingKeyDeleteSchema = z.strictObject({
+  projectId: GitProjectIdSchema,
   accountId: GitAccountIdSchema,
   kind: GitKeyKindSchema,
-  hostKeyId: HostKeyIdSchema,
+  hostKeyId: HostKeyIdSchema.optional(),
+  publicKey: SshPublicKeySchema,
+  fingerprint: SshFingerprintSchema,
+  /** Durable barrier: no replacement until the agent, sealed half and public file are gone. */
+  localClosed: z.boolean(),
   title: z.string().min(1).max(200),
   projectName: z.string().min(1).max(200),
   since: z.iso.datetime(),
