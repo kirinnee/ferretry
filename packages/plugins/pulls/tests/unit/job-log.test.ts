@@ -64,29 +64,47 @@ describe('splitJobLog', () => {
     expect(steps.map(step => step.failed)).toEqual([false, true]);
   });
 
-  test('steps that started in the same second: one section each when the groups say so, else ONE part named for all, failed if any failed', () => {
-    const same = (name: string, number: number, conclusion: string) => ({
+  test('steps that started at the same instant are ONE part named for all, failed if any failed, whatever the groups say', () => {
+    const same = (name: string, number: number, conclusion: string, start = 3) => ({
       name,
       number,
       status: 'completed',
       conclusion,
-      startedAt: at(3),
+      startedAt: at(start),
       completedAt: at(5),
     });
     const both = [same('Lint', 1, 'failure'), same('Cleanup', 2, 'success')];
+    // As many groups as steps, but Lint writes two and fails inside the second: the error is never filed under Cleanup.
     const grouped = [
       stamp(3, '##[group]Run lint'),
       stamp(3, '##[endgroup]'),
+      stamp(3, '##[group]Run lint again'),
       stamp(3, '##[error]lint broke'),
-      stamp(3, '##[group]Run cleanup'),
+      stamp(3, '##[endgroup]'),
       stamp(3, 'cleaned'),
     ].join('\n');
     const split = splitJobLog(grouped, both, true);
-    expect(split.map(step => [step.number, step.name, step.failed])).toEqual([
-      [1, 'Lint', true],
-      [2, 'Cleanup', false],
-    ]);
+    expect(split).toHaveLength(1);
+    expect(split[0]).toMatchObject({ number: 1, name: 'Lint + Cleanup', failed: true });
     expect(split[0]?.text).toContain('lint broke');
+    expect(split[0]?.text).toContain('cleaned');
+    // One group per step in order gives no more evidence: still one part.
+    const oneEach = [stamp(3, '##[group]Run lint'), stamp(3, '##[error]lint broke'), stamp(3, '##[group]Run cleanup')];
+    expect(splitJobLog(oneEach.join('\n'), both, true)).toHaveLength(1);
+    // Fractional starts are kept: the same second, different instants, are two parts, split at the fraction.
+    const halves = [same('Lint', 1, 'failure', 3), same('Cleanup', 2, 'success', 3.5)];
+    const fractional = [
+      `${at(3).replace('Z', '.1000000Z')} lint output`,
+      `${at(3).replace('Z', '.4000000Z')} ##[error]lint broke`,
+      `${at(3).replace('Z', '.6000000Z')} cleaned`,
+    ].join('\n');
+    const apart = splitJobLog(fractional, halves, true);
+    expect(apart.map(step => [step.name, step.failed])).toEqual([
+      ['Lint', true],
+      ['Cleanup', false],
+    ]);
+    expect(apart[0]?.text).toBe('lint output\n##[error]lint broke');
+    expect(apart[1]?.text).toBe('cleaned');
     // No groups to tell them apart: the failure is never filed under the passing step.
     const plain = splitJobLog([stamp(3, '##[error]lint broke'), stamp(3, 'cleaned')].join('\n'), both, true);
     expect(plain).toHaveLength(1);
@@ -114,6 +132,22 @@ describe('splitJobLog', () => {
     expect(last?.text).toContain('boom');
     expect(last?.text).toContain('ran 1000');
     expect(steps.map(step => step.text).join('\n')).toContain('ran 5');
+  });
+
+  test('a dense group near the 2 MiB cap folds without overflowing the stack', () => {
+    const small = Array.from({ length: 1000 }, (_, index) => `##[group]g ${index}\nx\n##[endgroup]`).join('\n');
+    const line = 'ab';
+    const count = Math.floor((2 * 1024 * 1024 - small.length - 40) / (line.length + 1));
+    const dense = `##[group]dense\n${Array.from({ length: count }, () => line).join('\n')}\n##[error]boom`;
+    const raw = `${small}\n${dense}`;
+    expect(raw.length).toBeGreaterThan(1_900_000);
+    expect(raw.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+    const steps = splitJobLog(raw, [], true);
+    expect(steps).toHaveLength(1001);
+    const last = steps.at(-1);
+    expect(last?.failed).toBe(true);
+    expect(last?.text.split('\n').length).toBeGreaterThan(count);
+    expect(last?.text.endsWith('##[error]boom')).toBe(true);
   });
 
   test('a passing job marks nothing failed, and an empty log has no steps', () => {
