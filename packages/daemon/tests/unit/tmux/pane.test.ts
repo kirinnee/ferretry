@@ -9,6 +9,8 @@ import {
   paneShowsActiveWork,
   paneShowsCompacting,
   paneShowsPermissionPrompt,
+  paneShowsQuestionForm,
+  QUESTION_FORM_SAYS,
   promptIsReady,
 } from '../../../src/lib/index.ts';
 
@@ -423,5 +425,54 @@ describe('B188 a Compacting line on any spinner tick', () => {
     should(idlePromptShown(frame('✻ Pondering… (3s · ↓ 1k tokens)'))).be.false();
     should(idlePromptShown(' Do you want to proceed?\n ❯ 1. Yes\n   2. No')).be.false();
     should(idlePromptShown('no composer here')).be.false();
+  });
+});
+
+describe('Gasper 2026-12-15: an open structured-question form', () => {
+  const FORMS = join(import.meta.dir, '../../fixtures/question-forms');
+  const COMPOSER = join(import.meta.dir, '../../fixtures/composer');
+
+  it('is read on every recorded Claude and Codex form page, the review page included', () => {
+    // Arrange — every single frame recorded of a form, plus the one with a queued message drawn above it.
+    const frames = [
+      ...readdirSync(FORMS)
+        .filter(name => name.endsWith('.txt') && !name.endsWith('.history.txt'))
+        .map(name => join(FORMS, name)),
+      join(FORMS, 'claude-2.1.281-tabs4/review-missing.txt'),
+      join(COMPOSER, 'claude-2.1.327-question-form-queued.txt'),
+    ];
+    should(frames.length).be.above(8);
+
+    // Act & Assert
+    for (const frame of frames)
+      should(paneShowsQuestionForm(readFileSync(frame, 'utf8'))).equal(QUESTION_FORM_SAYS, frame);
+  });
+
+  it('is not read on an idle or busy composer, nor on prose that quotes a footer mid-line', () => {
+    const idle = [
+      '────────────────',
+      '❯ tha tios fine*',
+      '────────────────',
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    ].join('\n');
+    const prose = [
+      '● The form footer reads "Enter to select · ↑/↓ to navigate · Esc to cancel" at the bottom.',
+      '────────────────',
+      '❯ ',
+      '────────────────',
+    ].join('\n');
+    const scrolledAway = ['Enter to select · ↑/↓ to navigate · Esc to cancel', '● Answered.', 'a', 'b', '❯ '].join(
+      '\n',
+    );
+
+    should(paneShowsQuestionForm(idle)).be.undefined();
+    should(paneShowsQuestionForm(prose)).be.undefined();
+    should(paneShowsQuestionForm(scrolledAway)).be.undefined();
+  });
+
+  it('is not a harness dialog: the turn look keeps it the question service’s', () => {
+    const form = readFileSync(join(COMPOSER, 'claude-2.1.327-question-form-queued.txt'), 'utf8');
+
+    should(paneBlockingPrompt(form)).be.undefined();
   });
 });

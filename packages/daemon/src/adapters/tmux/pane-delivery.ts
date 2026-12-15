@@ -26,6 +26,7 @@ import {
   paneBlockingPermission,
   paneBlockingPrompt,
   paneResponded,
+  paneShowsQuestionForm,
   readComposer,
   retryDelays,
   startupSettleStep,
@@ -148,7 +149,8 @@ export function blockedByDialog(visible: string): boolean {
   return (
     paneBlockingPrompt(visible) !== undefined ||
     paneBlockingPermission(visible) !== undefined ||
-    paneBlockingDialog(visible) !== undefined
+    paneBlockingDialog(visible) !== undefined ||
+    paneShowsQuestionForm(visible) !== undefined
   );
 }
 

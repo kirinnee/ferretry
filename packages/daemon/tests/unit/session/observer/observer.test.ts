@@ -303,7 +303,9 @@ describe('questionDocumentPatch', () => {
 
     // Assert
     should(actual?.removals).deepEqual(['pendingQuestion', 'needsHumanKind']);
-    should(Object.keys(actual?.fields ?? {})).deepEqual(['pendingQuestion', 'needsHumanKind']);
+    should(Object.keys(actual?.fields ?? {})).deepEqual(['pendingQuestion', 'status', 'needsHumanKind']);
+    // Answered at the terminal: the tool result releases the status too, or the turn would read needs-input.
+    should(actual?.fields.status).equal('running');
   });
 
   it('should answer nothing when the locked document already holds the patch', () => {

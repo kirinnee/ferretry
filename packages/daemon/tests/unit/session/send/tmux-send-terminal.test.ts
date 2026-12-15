@@ -6,18 +6,19 @@ import { holdsExactly, TmuxSendTerminal } from '../../../../src/adapters/session
 import { PaneStrandedError } from '../../../../src/adapters/tmux/pane-delivery.ts';
 import { SendLandingUnconfirmed } from '../../../../src/lib/session/send/index.ts';
 import { parseSessionId, type TmuxController } from '../../../../src/lib/index.ts';
-import { type DeliveryFrame, promptIsReady } from '../../../../src/lib/tmux/index.ts';
+import { type DeliveryFrame, promptIsReady, QUESTION_FORM_SAYS } from '../../../../src/lib/tmux/index.ts';
 
 const ID = parseSessionId('session-1');
 const FIXTURES = join(import.meta.dir, '../../../fixtures/composer');
 
-/** A real codex-cli 0.166.0 pane at 80x24, with its cursor, as the daemon reads it. */
+/** A real pane (codex-cli 0.166.0 at 80x24 unless named `claude-…`), with its cursor, as the daemon reads it. */
 function capture(state: string): { readonly visible: string; readonly cursorX: number; readonly cursorY: number } {
-  const [x, y] = readFileSync(join(FIXTURES, `codex-0.166.0-${state}.cursor`), 'utf8')
+  const name = state.startsWith('claude-') ? state : `codex-0.166.0-${state}`;
+  const [x, y] = readFileSync(join(FIXTURES, `${name}.cursor`), 'utf8')
     .trim()
     .split('|');
   return {
-    visible: readFileSync(join(FIXTURES, `codex-0.166.0-${state}.txt`), 'utf8'),
+    visible: readFileSync(join(FIXTURES, `${name}.txt`), 'utf8'),
     cursorX: Number(x),
     cursorY: Number(y),
   };
@@ -96,6 +97,39 @@ describe('a composer parked under Codex 0.166’s `Waiting for startup` line', (
     should(await clear.terminal.clearComposer(ID, 'say hello')).equal('stuck');
     should(submit.keys).be.empty();
     should(clear.keys).be.empty();
+  });
+});
+
+describe('Gasper 2026-12-15: a message queued above an open structured-question form', () => {
+  // Claude Code 2.1.327, 120x40: a message sent mid-turn waits in Claude's own queue, and once the turn opens an
+  // AskUserQuestion form Claude draws it as `❯ tha tios fine*` right above the form's rule — composer-shaped.
+  const FORM = 'claude-2.1.327-question-form-queued';
+  const QUEUED = 'tha tios fine*';
+
+  it('is observed as a blocking question, so no send path takes the pane as finishable', async () => {
+    const observed = await terminalOver(FORM).terminal.observe(ID);
+
+    should(observed.blockingPrompt).equal(QUESTION_FORM_SAYS);
+    should(observed.activeWork).be.false();
+  });
+
+  it('is never a composer holding exactly the payload', () => {
+    should(holdsExactly(frameOf(FORM), QUEUED)).be.false();
+    should(holdsExactly(frameOf(FORM), QUEUED, true)).be.false();
+  });
+
+  it('is held in the harness queue, never typed-and-unsent, so no nudge is ever due', async () => {
+    should(await terminalOver(FORM).terminal.heldAt(ID, QUEUED)).equal('queue');
+  });
+
+  it('presses no key at the form: no Enter to pick an option, no C-u', async () => {
+    const submit = terminalOver(FORM);
+    const strict = terminalOver(FORM);
+
+    should(await submit.terminal.submitComposer(ID, QUEUED)).equal('absent');
+    should(await strict.terminal.submitComposer(ID, QUEUED, true)).equal('absent');
+    should(submit.keys).be.empty();
+    should(strict.keys).be.empty();
   });
 });
 

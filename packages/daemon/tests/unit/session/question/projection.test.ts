@@ -189,6 +189,38 @@ describe('structured question projection', () => {
     });
   });
 
+  it('returns a form answered at the terminal to running, so no stale question or needs-input is left', () => {
+    // Arrange — the hook bound the question, then the pane answered it: a tool result and no receipt of ours.
+    const asked = projectStructuredQuestion([question]);
+    should(asked.kind).equal('pending');
+    const bound = { id: 's1', status: 'awaiting_question' as const, turn: 1 };
+    const pending = { ...bound, ...structuredQuestionStatePatch(bound, asked) };
+    should(pending.pendingQuestion?.toolUseId).equal('tool-1');
+
+    // Act
+    const resolved = { kind: 'resolved', toolUseId: 'tool-1' } as const;
+    const patch = structuredQuestionStatePatch(pending, resolved);
+    // A later look, after another writer had already dropped the question but not the status (Gasper's state).
+    const later = structuredQuestionStatePatch({ ...bound, pendingQuestion: undefined }, resolved);
+
+    // Assert
+    should(patch).match({ status: 'running', pendingQuestion: undefined });
+    should(later).match({ status: 'running', pendingQuestion: undefined });
+  });
+
+  it('leaves a newer bound question awaiting when an older form is the one that resolved', () => {
+    const current = {
+      id: 's1',
+      status: 'awaiting_question' as const,
+      turn: 1,
+      pendingQuestion: { toolUseId: 'tool-2', questions: [{ question: 'Deploy?', header: '', options: [] }] },
+    };
+
+    const patch = structuredQuestionStatePatch(current as never, { kind: 'resolved', toolUseId: 'tool-1' });
+
+    should(patch).not.have.property('status');
+  });
+
   it('does not raise attention for a proved non-answer after its form already advanced', () => {
     const patch = structuredQuestionStatePatch(
       { id: 's1', status: 'running', turn: 1 },
