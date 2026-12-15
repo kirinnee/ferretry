@@ -47,7 +47,7 @@ export const pushLine = (login: string): string => `Ferrets here push as @${logi
 
 /** Honest about what skipping means: a project with no account is not checked (the push check only runs for a project with an account). */
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';
-/** Said beside a pick: it is a note for now, and the check is coming. */
-export const CHECK_LINE = 'The push check is coming. Until then this is a note, not a fence.';
+/** Said beside a saved pick: the push check is on. */
+export const CHECK_LINE = "Ferretry checks this project's pushes and GitHub writes against its repos.";
 export const NO_GITHUB_LINE = "No GitHub repos here. You can set this later in the project's settings.";
 export const NO_ACCOUNT_LINE = 'No GitHub account is connected yet. Connect one to pick it.';
