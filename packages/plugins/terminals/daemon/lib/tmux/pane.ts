@@ -306,15 +306,29 @@ export function paneBlockingPrompt(pane: string): string | undefined {
 }
 
 /**
- * The last drawn rows of a structured-question form: Claude's question page footer (`Enter to select · Tab/Arrow keys
- * to navigate · Esc to cancel`), its review page (`Ready to submit your answers?`), and Codex's footer
- * (`tab to add notes | enter to submit answer`). Each is a WHOLE line, so prose quoting one mid-sentence never matches.
+ * Claude's question page footer (`Enter to select · Tab/Arrow keys to navigate · Esc to cancel`), and the other ways
+ * Claude 2.1.327 draws it (4.x PR 3446): wrapped by a narrow pane (its first row keeps the opening words), led by
+ * vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>` with no `Esc to cancel` left. Each matches a
+ * WHOLE row from its start, so prose quoting one mid-sentence never does.
  */
-const QUESTION_FORM_LINES = [
+const CLAUDE_FORM_FOOTERS = [
   /^enter to select\s+·\s+.+\s+·\s+esc to cancel$/u,
-  /^ready to submit your answers\?$/u,
-  /^(?:.+\|\s*)?enter to submit (?:answer|all)(?:\s*\|.+)?$/u,
+  /^(?:--\s*insert\s*--\s*)?enter to select\s*·\s*(?:(?:↑\/↓|tab\/arrow keys)\s+to navigate\b.*)?$/u,
 ];
+
+/** Claude's review page: this row, then its choices, `❯ 1. Submit answers` first. */
+const CLAUDE_REVIEW_LINE = /^ready to submit your answers\?$/u;
+const FIRST_CHOICE = /^(?:❯\s*)?1\.\s/u;
+
+/**
+ * Codex's form footer (`tab to add notes | enter to submit answer | esc to interrupt`): the bottom row, or followed only
+ * by its own wrapped tail (`esc to interrupt` on 0.156.1's multi-question pages).
+ */
+const CODEX_FORM_FOOTER = /^(?:.+\|\s*)?enter to submit (?:answer|all)(?:\s*\|.+)?$/u;
+const CODEX_FOOTER_TAIL = /^(?:.+\|\s*)?(?:esc to interrupt|←\/→ to navigate questions)$/u;
+
+/** A composer's horizontal rule. Claude draws one under its composer, so text inside a composer always has one below. */
+const RULE_ROW = /^[─━]{3,}/u;
 
 /** How many drawn rows from the bottom a question form's footer may sit in (the review page's choices follow it). */
 const QUESTION_FORM_WINDOW_LINES = 4;
@@ -331,15 +345,29 @@ export const QUESTION_FORM_SAYS = 'A structured question is open';
  * form open Claude draws a message waiting in its queue as `❯ text` directly above the form's rule — the shape of a
  * composer holding a draft — and a nudge that read it as its own unsent message pressed Enter into the form and
  * answered it for the owner (4.x, 2026-12-15).
+ *
+ * It reads the form's STRUCTURE, never its words alone: a footer row counts only with no composer rule below it (text a
+ * person typed into Claude's composer always has the composer's own rule under it), the review line only with its first
+ * choice on the next row, and Codex's footer only at the bottom. So `Ready to submit your answers?` typed into a
+ * composer stays an ordinary draft.
  */
 export function paneShowsQuestionForm(pane: string): string | undefined {
   const rows = pane
     .replaceAll('\r\n', '\n')
     .split('\n')
     .map(line => line.trim().toLowerCase())
-    .filter(line => line !== '')
-    .slice(-QUESTION_FORM_WINDOW_LINES);
-  return rows.some(row => QUESTION_FORM_LINES.some(line => line.test(row))) ? QUESTION_FORM_SAYS : undefined;
+    .filter(line => line !== '');
+  const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
+  for (let index = first; index < rows.length; index++) {
+    const row = rows[index] as string;
+    if (rows.slice(index + 1).some(below => RULE_ROW.test(below))) continue;
+    const form =
+      CLAUDE_FORM_FOOTERS.some(footer => footer.test(row)) ||
+      (CLAUDE_REVIEW_LINE.test(row) && FIRST_CHOICE.test(rows[index + 1] ?? '')) ||
+      (CODEX_FORM_FOOTER.test(row) && rows.slice(index + 1).every(below => CODEX_FOOTER_TAIL.test(below)));
+    if (form) return QUESTION_FORM_SAYS;
+  }
+  return undefined;
 }
 
 /**

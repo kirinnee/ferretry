@@ -1614,6 +1614,20 @@ describe('pressing Enter for a message typed and not sent', () => {
     should(tracked).eql([ID]);
   });
 
+  it('3449 r1 (B2): presses nothing for a ferret holding an unanswered structured question ("Send it")', async () => {
+    const built = await typed();
+    // The question opened after the message was typed: the record now holds it.
+    (built.repository as unknown as { current: SendTarget }).current = target({
+      status: 'awaiting_question',
+      pendingQuestion: { toolUseId: 'tool-1' },
+    });
+
+    const refused = await built.service.submit(ID, 'send-1').catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(SendRefused);
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
   it('keeps the flag when the message stayed, and refuses when it is not in the composer', async () => {
     const holding = await typed();
     holding.terminal.submitOutcome = 'holding';

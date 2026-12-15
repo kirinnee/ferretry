@@ -266,6 +266,24 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     expect(keys(world)).toEqual(['Escape']);
   });
 
+  it('3449 r1: no stop (voice barge-in included) presses Escape at an open question form, and says why', async () => {
+    // The REAL form frame (Claude 2.1.327): idle, so an interactive Claude's harmless-when-idle Escape would be pressed
+    // — and Escape there cancels the question before the watch has stored it.
+    const world = subject();
+    world.server.modal = fixtureText('composer', 'claude-2.1.327-question-form-queued');
+    world.server.modalReplacesComposer = true;
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    world.server.working = true;
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    expect(keys(world)).toEqual([]);
+  });
+
   it('a hold refuses the stop and presses nothing', async () => {
     const world = subject();
     world.server.working = true;

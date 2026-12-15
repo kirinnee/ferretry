@@ -686,6 +686,56 @@ describe('an open structured-question form', () => {
     should(paneShowsQuestionForm(scrolled)).be.undefined();
   });
 
+  it('3449 r1: should be read on every recorded Claude and Codex form page, and on none of the closed ones', () => {
+    const FORMS = join(import.meta.dir, '../../../../../conversation/tests/fixtures/question-forms');
+    const pages = [
+      ...readdirSync(FORMS).filter(name => name.endsWith('.txt') && !name.endsWith('.history.txt')),
+      ...['fresh', 'mismatch', 'partial'].flatMap(dir =>
+        readdirSync(join(FORMS, 'claude-2.1.281-tabs4', dir)).map(name => join('claude-2.1.281-tabs4', dir, name)),
+      ),
+    ];
+    // The three frames recorded after the form closed (the composer is back).
+    const closed = new Set(
+      ['fresh/010.txt', 'mismatch/014.txt', 'partial/006.txt'].map(name => `claude-2.1.281-tabs4/${name}`),
+    );
+    should(pages.length).be.above(30);
+    for (const page of pages)
+      should(paneShowsQuestionForm(readFileSync(join(FORMS, page), 'utf8'))).equal(
+        closed.has(page) ? undefined : QUESTION_FORM_SAYS,
+        page,
+      );
+  });
+
+  it('3449 r1: should be read on the footer as a narrow pane wraps it and as vim mode and an editor hint reshape it', () => {
+    const rows = (...footer: string[]) => ['❯ 1. Red', '  3. Type something.', '', ...footer].join('\n');
+    const shapes = [
+      ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Nano · Esc to cancel'],
+      ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in', 'Nano · Esc to cancel'],
+      ['-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- Enter to select · Tab/Arrow keys to navigate'],
+      ['Enter to select · Tab/Arrow keys to navigate · Esc to', 'cancel'],
+    ];
+
+    for (const footer of shapes) should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer[0]);
+    should(
+      paneShowsQuestionForm(rows('The footer says Enter to select · Tab/Arrow keys to navigate here')),
+    ).be.undefined();
+  });
+
+  it('3449 r1: should not be read on form words typed into a composer: the composer’s own rule sits below them', () => {
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(paneShowsQuestionForm(composer('❯ one thing', '  Ready to submit your answers?'))).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ Ready to submit your answers?', '  ❯ 1. Submit answers', '  2. Cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ x', '  Enter to select · ↑/↓ to navigate · Esc to cancel')),
+    ).be.undefined();
+    should(paneShowsQuestionForm('› note\n  enter to submit answer\n\n  ? for shortcuts')).be.undefined();
+  });
+
   it('should stay the question service’s, never a harness dialog the turn look reads as stuck', () => {
     should(paneBlockingPrompt(FORM)).be.undefined();
   });

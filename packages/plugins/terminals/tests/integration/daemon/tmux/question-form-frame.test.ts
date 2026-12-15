@@ -41,6 +41,36 @@ function closed(shown: Shown): Shown {
   return { visible: lines.slice(0, cut + 1).join('\n'), cursor: shown.cursor };
 }
 
+/** The recorded form with its footer row drawn another way (4.x PR 3446's variants): `rows` replace the one footer row. */
+function footerDrawnAs(shown: Shown, ...rows: string[]): Shown {
+  const lines = shown.visible.split('\n');
+  const footer = lines.findIndex(line => line.startsWith('Enter to select'));
+  should(footer).be.above(0);
+  return { visible: [...lines.slice(0, footer), ...rows, ...lines.slice(footer + 1)].join('\n'), cursor: shown.cursor };
+}
+
+/** The recorded form asking a question whose words are a startup dialog's. */
+function askingInStartupWords(shown: Shown): Shown {
+  return { ...shown, visible: shown.visible.replace('Which colour?', 'Choose the text style for the banner?') };
+}
+
+/**
+ * An ORDINARY composer (no form) whose draft's second line is `Ready to submit your answers?`: the queued line of the
+ * recorded frame, now the person's draft, with that line under it, the composer's rule and its status row.
+ */
+function draftQuotingTheReviewLine(shown: Shown): Shown {
+  const lines = shown.visible.split('\n');
+  const queued = lines.findIndex(line => line.includes(QUEUED));
+  const rule = lines.find((line, index) => index > queued && line.startsWith('──')) ?? '';
+  const second = '  Ready to submit your answers?';
+  return {
+    visible: [...lines.slice(0, queued + 1), second, rule, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', ''].join(
+      '\n',
+    ),
+    cursor: `${second.length}|${queued + 1}`,
+  };
+}
+
 /** A pane that shows one frame and records every command: a read is `display-message`/`capture-pane`, all else writes. */
 class FramePane implements TmuxCommandPort {
   readonly calls: Array<readonly string[]> = [];
@@ -140,6 +170,70 @@ describe('an open structured-question form holding a queued message', () => {
     should(strict).equal('absent');
     should(cleared).equal('stuck');
     should(pane.writes()).be.empty();
+  });
+
+  it('3449 r1: should read the form, and press nothing, with its footer wrapped by a narrow pane or reshaped by vim mode', async () => {
+    const shapes = [
+      ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in', 'Nano · Esc to cancel'],
+      ['-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- Enter to select · Tab/Arrow keys to navigate'],
+    ];
+    for (const rows of shapes) {
+      // Arrange
+      const pane = new FramePane(footerDrawnAs(recorded(FORM), ...rows));
+      const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+
+      // Act
+      const seen = await acts.observe();
+      const held = await acts.heldAt(QUEUED);
+      const submitted = await acts.submitComposer(QUEUED);
+      const cleared = await acts.clearComposer(QUEUED);
+
+      // Assert
+      should(seen.blockingPrompt).equal(QUESTION_FORM_SAYS, rows.join(' / '));
+      should(held).equal('queue');
+      should(submitted).equal('absent');
+      should(cleared).equal('stuck');
+      should(pane.writes()).be.empty();
+    }
+  });
+
+  it('3449 r1: should answer no startup dialog read off a question: no startup key at an open form', async () => {
+    // Arrange — the form's question quotes the theme picker's heading.
+    const pane = new FramePane(askingInStartupWords(recorded(FORM)));
+    const delivery = new TmuxPaneDelivery(new TmuxController(pane), sleeper(pane), { readinessAttempts: 3 });
+
+    // Act
+    const failure = await delivery.deliver(SESSION, 'a fresh message').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert
+    should(failure).be.instanceOf(PaneNotReadyError);
+    should(pane.writes()).be.empty();
+  });
+
+  it('3449 r1: should keep "Ready to submit your answers?" typed into a composer an ordinary draft that submits', async () => {
+    // Arrange
+    const shown = draftQuotingTheReviewLine(recorded(FORM));
+    const pane = new FramePane(shown);
+    const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane), {
+      clearMargin: 2,
+      submitPolls: 1,
+      pollMs: 1,
+    });
+    const draft = `${QUEUED}\nReady to submit your answers?`;
+
+    // Act
+    const seen = await acts.observe();
+    const held = await acts.heldAt(draft);
+    await acts.submitComposer(draft);
+
+    // Assert
+    should(seen.blockingPrompt).be.undefined();
+    should(held).equal('composer');
+    should(pane.enters()).equal(1);
   });
 
   it('should resume once the form is gone: the same text is then a draft an Enter may submit', async () => {

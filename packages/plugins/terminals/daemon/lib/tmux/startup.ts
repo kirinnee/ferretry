@@ -230,6 +230,20 @@ function dialogKind(lower: string): StartupDialogAction['kind'] | undefined {
   return undefined;
 }
 
+/** The theme picker's heading, as a row of its own: `Choose the text style that looks best…` or `Select theme`. */
+const THEME_HEADING = /^\s*[│|]?\s*(?:choose the text style\b|select theme\b)/iu;
+
+/**
+ * Whether the frame is the first-run theme picker: its heading starts a row, and a numbered row the cursor sits on is
+ * drawn below it. The words alone are not enough: a transcript line or a question that quotes them is not the picker,
+ * and an Enter there would submit or answer something else.
+ */
+function themePickerShown(pane: string): boolean {
+  const rows = pane.split('\n');
+  const heading = rows.findIndex(row => THEME_HEADING.test(row));
+  return heading >= 0 && menuOptions(rows.slice(heading + 1).join('\n')).some(option => option.selected);
+}
+
 /** `❯ No, exit` / `  Yes, I trust this folder` — a yes/no row drawn with no number, the cursor mark optional. */
 const YES_NO_ROW = /^\s*[│|]?\s*([>›❯»])?\s*((?:yes|no)\b.{0,79})$/iu;
 
@@ -278,8 +292,7 @@ export function startupDialogAction(pane: string, options: StartupDialogOptions 
   const lower = pane.toLowerCase();
   // The theme picker has no wrong answer: every row is a text style, and the harness proceeds on any
   // of them. It is the one dialog that needs no row search.
-  if (lower.includes('choose the text style') || lower.includes('select theme'))
-    return { kind: 'onboarding', keys: ['Enter'] };
+  if (themePickerShown(pane)) return { kind: 'onboarding', keys: ['Enter'] };
   const kind = dialogKind(lower);
   if (kind === undefined) return undefined;
   const numbered = menuOptions(pane);

@@ -67,6 +67,7 @@ import {
   type CapturedFrame,
   capturedFrameIsCurrent,
   paneShowsActiveWork,
+  paneShowsQuestionForm,
   paneShowsStartupWait,
   paneStateFrom,
   parsePaneActivity,
@@ -693,6 +694,9 @@ export class TmuxRunner implements Runner {
       if (before === undefined || !before.alive || before.dead)
         throw new PaneNotReadyError('the ferret pane is no longer live', 'exited');
       const working = paneShowsActiveWork(before.visible);
+      // EVERY stop, the person's own and voice's included: an open structured-question form takes the stop key as its
+      // cancel, so it is withheld whatever the idle rule says, and the caller is told the form is why.
+      if (paneShowsQuestionForm(before.visible) !== undefined) return { pressed: false, working, questionOpen: true };
       if (overPrompt && (blockedByDialog(before.visible) || paneShowsStartupWait(before.visible)))
         return { pressed: false, working };
       if (!shouldPressStopKey(working, stop)) return { pressed: false, working };

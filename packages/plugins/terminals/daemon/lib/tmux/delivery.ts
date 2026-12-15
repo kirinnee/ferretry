@@ -129,6 +129,9 @@ export function nextReadinessStep(
   if (!frame.alive || frame.dead) {
     return { kind: 'exited', reason: harnessExitReason(frame) };
   }
+  // An open structured-question form comes before every automatic answer: its keys are answers, and a startup
+  // dialog's words read off a question would press one. Nothing is pressed; wait for it to close.
+  if (paneShowsQuestionForm(frame.visible) !== undefined) return { kind: 'wait' };
   const action = frame.screen === undefined ? startupDialogAction(frame.visible, options) : undefined;
   if (action !== undefined) {
     const attempt = (attemptsByKind.get(action.kind) ?? 0) + 1;
@@ -136,8 +139,6 @@ export function nextReadinessStep(
       ? { kind: 'stuck', reason: `the ${action.kind} dialog did not close after ${maxAttempts} attempts` }
       : { kind: 'answer_dialog', action, attempt };
   }
-  // An open structured-question form is never a prompt to type at: its keys are answers. Wait for it to close.
-  if (paneShowsQuestionForm(frame.visible) !== undefined) return { kind: 'wait' };
   return frame.promptReady ? { kind: 'ready' } : { kind: 'wait' };
 }
 

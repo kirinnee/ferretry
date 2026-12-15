@@ -6,7 +6,7 @@ import type { SendTracker } from '../lib/delivery/tracker.ts';
 import type { LedgerFate as SendFate } from '../../contract/index.ts';
 import type { SendLaunchGate, SendLedger, SendRepository, SendTerminal } from '../../contract/index.ts';
 import { type SessionId, tryParseSessionId } from '../../contract/index.ts';
-import { NOT_READY_SENTENCES, UnreadableComposer } from '../../contract/lib/send/harness-seam.ts';
+import { NOT_READY_SENTENCES, QuestionPending, UnreadableComposer } from '../../contract/lib/send/harness-seam.ts';
 import type { PaneNotReadyReason } from '@ferretry/core-ferrets/contract';
 import { SessionSendError } from '../lib/delivery/mounts/session-send.ts';
 
@@ -106,6 +106,8 @@ function refusalOf(error: unknown): HandOver {
     case 'refused': {
       if (error.draft !== undefined) return { kind: 'refused', reason: 'draft' };
       if (error instanceof UnreadableComposer) return { kind: 'refused', reason: 'unreadable' };
+      // A question that opened after the queue's look: the message waits for its answer, as one seen in the look does.
+      if (error instanceof QuestionPending) return { kind: 'refused', reason: 'question' };
       const why = NOT_READY_REASONS.get(error.message);
       if (why !== undefined) return { kind: 'refused', reason: why === 'exited' ? 'stopped' : why, untilPrompt: true };
       return { kind: 'failed', failure: error.message };

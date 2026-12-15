@@ -986,6 +986,8 @@ export class SessionSendService {
       // THE ONE GUARD for every caller (the route, the Warden's port, a composer act): an Enter is a key, and only a
       // person's Retry may press one for a send the update left unconfirmed. Refused before the pane is even read.
       if (isUpdateUnconfirmed(current)) throw updateUnconfirmedRefusal(sendId);
+      // The same refusal a normal send gets (`authorizeSend`): with a structured question open, an Enter answers it.
+      authorizeSend(await this.require(id), []);
       // Codex parks a submission made during its startup and has already accepted it: the composer shows the
       // text, but Enter is not ours to press (the terminal refuses too; this says why).
       this.refuseWhileParked(id, await this.ports.terminal.observe(id));

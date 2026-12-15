@@ -200,10 +200,14 @@ export interface RunnerStop {
   readonly whenIdle: boolean;
 }
 
-/** What a stop did: whether the key was pressed, and whether the pane still showed active work after (unread: absent). */
+/**
+ * What a stop did: whether the key was pressed, and whether the pane still showed active work after (unread: absent).
+ * `questionOpen` says the key was withheld because the pane showed an open structured-question form, whose cancel it is.
+ */
 export interface RunnerStopOutcome {
   readonly pressed: boolean;
   readonly working?: boolean;
+  readonly questionOpen?: true;
 }
 
 /**

@@ -99,13 +99,60 @@ describe('startup dialogs', () => {
 
   it('should press Enter on the theme picker, where every row is an acceptable answer', () => {
     // Act
-    const actual = [startupDialogAction('Choose the text style that looks best'), startupDialogAction('Select theme')];
+    const actual = [
+      startupDialogAction(
+        [
+          " Let's get started.",
+          '',
+          ' Choose the text style that looks best with your terminal',
+          ' To change this later, run /theme',
+          '',
+          ' ❯ 1. Dark mode ✔',
+          '   2. Light mode',
+        ].join('\n'),
+      ),
+      startupDialogAction(['Select theme', '❯ 1. Dark mode', '  2. Light mode'].join('\n')),
+    ];
 
     // Assert
     should(actual).deepEqual([
       { kind: 'onboarding', keys: ['Enter'] },
       { kind: 'onboarding', keys: ['Enter'] },
     ]);
+  });
+
+  it('3449 r1: should press nothing for the theme picker’s words read off a transcript, or with no choice drawn', () => {
+    // Act
+    const actual = [
+      // The agent quoting the heading, over an idle composer.
+      startupDialogAction(
+        ['● Choose the text style that looks best with your terminal, it said.', '────', '❯ ', '────'].join('\n'),
+      ),
+      // The heading with no choice the cursor sits on.
+      startupDialogAction('Choose the text style that looks best'),
+    ];
+
+    // Assert — a question asking in those words is held before this is read (the readiness test below).
+    should(actual).deepEqual([undefined, undefined]);
+  });
+
+  it('3449 r1: should wait, pressing no startup key, at an open question form whatever startup words it shows', () => {
+    // Arrange
+    const visible = [
+      'Choose the text style for the banner?',
+      '❯ 1. Bold',
+      '  2. Italic',
+      'Enter to select · ↑/↓ to navigate · Esc to cancel',
+    ].join('\n');
+
+    // Act
+    const step = nextReadinessStep(
+      { alive: true, dead: false, visible, promptReady: true } as unknown as DeliveryFrame,
+      new Map(),
+    );
+
+    // Assert
+    should(step).deepEqual({ kind: 'wait' });
   });
 
   it('should choose the configured resume row and never the one that changes the account', () => {
