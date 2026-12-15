@@ -45,7 +45,7 @@ export const savedAccount = (
 /** The one line that says what a saved account means. True once the project is linked: Ferretry makes it its own key then. */
 export const pushLine = (login: string): string => `Ferrets here push as @${login}.`;
 
-/** Honest about what skipping means today (the push check itself is not built yet). */
+/** Honest about what skipping means: a project with no account is not checked (the push check only runs for a project with an account). */
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';
 /** Said beside a pick: it is a note for now, and the check is coming. */
 export const CHECK_LINE = 'The push check is coming. Until then this is a note, not a fence.';
