@@ -23,12 +23,24 @@ async function world() {
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const file = join(folder, 'starter-pins.json');
   const said: string[] = [];
-  const pins = () =>
-    statePins(
-      state.createStatePort({ home, pluginId: 'runtimes', files: [RUNTIMES_PINS], fs: state.createNodeHostFs() }),
-      sentence => said.push(sentence),
-    );
-  return { file, said, pins };
+  const port = () =>
+    state.createStatePort({ home, pluginId: 'runtimes', files: [RUNTIMES_PINS], fs: state.createNodeHostFs() });
+  const pins = () => statePins(port(), sentence => said.push(sentence));
+  /** One adapter over a port that counts the reads of the file, as the daemon holds it for its whole life. */
+  const counted = () => {
+    const inner = port();
+    const count = { reads: 0 };
+    const counting = {
+      version: inner.version.bind(inner),
+      update: inner.update.bind(inner),
+      read: (async (...args: Parameters<typeof inner.read>) => {
+        count.reads += 1;
+        return await inner.read(...args);
+      }) as typeof inner.read,
+    };
+    return { count, pins: statePins(counting, sentence => said.push(sentence)) };
+  };
+  return { file, said, pins, counted };
 }
 
 describe('the model pins on a real disk', () => {
@@ -78,5 +90,53 @@ describe('the model pins on a real disk', () => {
     should(said.join(' ')).containEql('could not be read');
     should(said.join(' ')).containEql('could not be recorded');
     should(await readFile(file, 'utf8')).equal('{ this is not json');
+  });
+
+  it('should read the file once for many reads, and again once it is edited on disk or recorded to', async () => {
+    // Arrange
+    const { file, pins: seed, counted } = await world();
+    await seed().record(new Map([['claude:a', 'm1']]), new Set(['a', 'b']));
+    // A stamp inside the racy window is never trusted (a second write could share it): let this one age.
+    await Bun.sleep(60);
+    const { count, pins } = counted();
+
+    // Act
+    for (let n = 0; n < 20; n += 1) await pins.read();
+    const before = count.reads;
+    // An edit by hand: the same document with another model, written over the file.
+    await writeFile(file, (await readFile(file, 'utf8')).replace('m1', 'm9'));
+    await Bun.sleep(60);
+    const edited = await pins.read();
+    await pins.record(new Map([['claude:b', 'm2']]), new Set(['a', 'b']));
+    await Bun.sleep(60);
+    const recorded = await pins.read();
+
+    // Assert
+    should(before).equal(1);
+    should(edited).eql({ state: 'read', pins: new Map([['claude:a', 'm9']]) });
+    should(recorded).eql({
+      state: 'read',
+      pins: new Map([
+        ['claude:a', 'm9'],
+        ['claude:b', 'm2'],
+      ]),
+    });
+  });
+
+  it('should say the same sentence every time a file that cannot be read is asked for', async () => {
+    // Arrange
+    const { file, said, counted } = await world();
+    await writeFile(file, '{ this is not json');
+    const { count, pins } = counted();
+
+    // Act
+    const first = await pins.read();
+    const second = await pins.read();
+
+    // Assert
+    should(first.state).equal('unreadable');
+    should(second).eql(first);
+    should(count.reads).equal(2);
+    should(said).have.length(2);
   });
 });

@@ -50,4 +50,66 @@ describe('the model pins of the derived runtimes', () => {
     expect(read).toEqual({ state: 'unreadable', file: 'starter-pins.json' });
     expect(said.join(' ')).toContain('unparsable');
   });
+
+  describe('read once, read again only when the file moved', () => {
+    it('reads the file once however many times it is asked', async () => {
+      const held = fakePinState({ models: { 'claude:a': 'm1' } });
+      const pins = statePins(held.state, () => {});
+
+      const answers = await Promise.all(Array.from({ length: 50 }, async () => await pins.read()));
+
+      expect(held.disk.reads).toBe(1);
+      for (const answer of answers) expect(answer).toEqual({ state: 'read', pins: new Map([['claude:a', 'm1']]) });
+    });
+
+    it('sees an edit made on disk', async () => {
+      const held = fakePinState({ models: { 'claude:a': 'm1' } });
+      const pins = statePins(held.state, () => {});
+      await pins.read();
+
+      held.edit({ models: { 'claude:a': 'm7' } });
+
+      expect(await pins.read()).toEqual({ state: 'read', pins: new Map([['claude:a', 'm7']]) });
+      expect(held.disk.reads).toBe(2);
+    });
+
+    it('sees what the daemon itself recorded', async () => {
+      const held = fakePinState({ models: { 'claude:a': 'm1' } });
+      const pins = statePins(held.state, () => {});
+      await pins.read();
+
+      await pins.record(new Map([['claude:b', 'm2']]), new Set(['a', 'b']));
+
+      expect(await pins.read()).toEqual({
+        state: 'read',
+        pins: new Map([
+          ['claude:a', 'm1'],
+          ['claude:b', 'm2'],
+        ]),
+      });
+    });
+
+    it('does not trust a stamp that is too fresh to tell two writes apart', async () => {
+      const held = fakePinState({ models: { 'claude:a': 'm1' } });
+      held.disk.settled = false;
+      const pins = statePins(held.state, () => {});
+
+      await pins.read();
+      await pins.read();
+
+      expect(held.disk.reads).toBe(2);
+    });
+
+    it('never keeps a file that cannot be read: it is read and reported every time', async () => {
+      const said: string[] = [];
+      const held = fakePinState(undefined, true);
+      const pins = statePins(held.state, sentence => said.push(sentence));
+
+      await pins.read();
+      await pins.read();
+
+      expect(held.disk.reads).toBe(2);
+      expect(said).toHaveLength(2);
+    });
+  });
 });
