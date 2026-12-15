@@ -32,6 +32,8 @@ export interface WebhookDeps {
   readonly log: Log;
 }
 
+/** Retries (2 minutes apart) of a delete the account could not carry before the record is dropped: about a day. */
+const REFUSED_TRIES = 720;
 const sealedName = (hookId: string) => SealedNameSchema.parse(`hook:${hookId}`);
 const same = (a: { owner: string; repo: string }, b: { owner: string; repo: string }): boolean =>
   a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase();
@@ -201,6 +203,18 @@ export class WebhookService {
     await this.drain();
   }
 
+  /**
+   * An account is being disconnected and its token still exists: its hooks come down NOW. Returns the hooks GitHub would not
+   * delete (named with where to delete them), which the disconnect tells the person. Their records stay and are retried.
+   */
+  async retireAccount(id: GitAccountId): Promise<readonly string[]> {
+    await this.retireWhere(hook => hook.account === id);
+    const file = await this.#read();
+    return file.retiring
+      .filter(hook => hook.account === id)
+      .map(hook => `webhook ${hook.owner}/${hook.repo} (github.com/${hook.owner}/${hook.repo}/settings/hooks)`);
+  }
+
   async #retire(file: WebhookFile, gone: readonly HookRecord[]): Promise<void> {
     if (gone.length === 0) return;
     const ids = new Set(gone.map(hook => hook.hookId));
@@ -238,10 +252,12 @@ export class WebhookService {
           method: 'DELETE',
           path: `/repos/${hook.owner}/${hook.repo}/hooks/${String(hook.githubHookId)}`,
         });
-        // `unsent` + refused: the account or its token is gone, so no retry can ever succeed; the hook is inert (its secret is deleted).
+        // `unsent` + refused: the account or its token is not there right now (a locked vault, a disconnected account that
+        // may be connected again: the same GitHub user reuses its id). It is kept and retried for about a day, then dropped;
+        // the hook is inert meanwhile (its secret is deleted) and a disconnect named it for the person.
         const done =
           (outcome.kind === 'answered' && (outcome.status === 204 || outcome.status === 404)) ||
-          (outcome.kind === 'unsent' && outcome.failure.code === PULLS_CODES.refused);
+          (outcome.kind === 'unsent' && outcome.failure.code === PULLS_CODES.refused && hook.attempts >= REFUSED_TRIES);
         if (!done) kept.push({ ...hook, attempts: Math.min(1000, hook.attempts + 1) });
       }
       const now = await this.#read();

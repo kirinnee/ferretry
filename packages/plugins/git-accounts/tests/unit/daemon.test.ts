@@ -5,11 +5,17 @@ import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vau
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import type { SpawnOptions, SpawnResult, StatePort } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
+import { implementDaemon, definePlugin } from '@ferretry/kernel/manifest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { GitAccountId, GitAccountsApi } from '../../contract/index.ts';
-import { GIT_ACCOUNT_TOKENS, GitAccountsPort, GitDeviceFlowStatusSchema } from '../../contract/index.ts';
+import {
+  GIT_ACCOUNT_TOKENS,
+  GitAccountRetirers,
+  GitAccountsPort,
+  GitDeviceFlowStatusSchema,
+} from '../../contract/index.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';
 import { DeviceFlows } from '../../daemon/lib/device-flow.ts';
 import type { GithubHttp, GithubRequest, GithubResponse } from '../../daemon/lib/github-http.ts';
@@ -35,12 +41,17 @@ type SpawnCall = { program: string; args: readonly string[]; options?: SpawnOpti
 
 async function boot(
   github: FakeGithub,
-  options: { clientId?: string; standing?: () => CallStanding; spawn?: (call: SpawnCall) => SpawnResult } = {},
+  options: {
+    clientId?: string;
+    standing?: () => CallStanding;
+    spawn?: (call: SpawnCall) => SpawnResult;
+    extra?: readonly never[];
+  } = {},
 ) {
   const sealed = new SpySealed();
   const gate = new FakeGate();
   const host = await testHost({
-    plugins: [daemon],
+    plugins: [daemon, ...(options.extra ?? [])],
     ...ghHost(),
     gate: new StandInAdmission(() => (options.standing ?? (() => ownerStanding()))()),
     fakes: { sealed, gate },
@@ -313,6 +324,72 @@ describe('listing, removing and the port', () => {
     const removed = (await request('DELETE', '/v1/git-accounts/github-4242')).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual(['stuck key']);
     expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
+  });
+
+  /** A plugin that takes the retirers hook, as Pulls does for its webhooks. */
+  const retirerPlugin = (retire: (id: string) => Promise<readonly string[]>) =>
+    implementDaemon(
+      definePlugin({
+        id: 'retirer-test',
+        title: 'Retirer',
+        version: '5.0.0',
+        api: 5,
+        core: false,
+        kinds: [],
+        hooks: { takes: [{ hook: GitAccountRetirers }] },
+      }),
+      {
+        build: () => ({
+          hooks: { 'git-accounts.retirers': () => [{ id: 'r', item: { retire: async id => await retire(id) } }] },
+        }),
+      },
+    ) as never;
+
+  test('a retirer is asked BEFORE the token is forgotten and the removed event; what it could not delete is named', async () => {
+    const github = new FakeGithub();
+    github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
+    let seen: { names: readonly string[]; published: number } | undefined;
+    let sealedRef: SpySealed | undefined;
+    const world = await boot(github, {
+      extra: [
+        retirerPlugin(async () => {
+          seen = {
+            names: await ((sealedRef as SpySealed).handle as SealedDocumentHandle).names(),
+            published: world.host.published.length,
+          };
+          return ['webhook octo/widgets (github.com/octo/widgets/settings/hooks)'];
+        }),
+      ],
+    });
+    sealedRef = world.sealed;
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    await world.wait(5);
+    await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
+    const removed = (await world.request('DELETE', '/v1/git-accounts/github-4242')).json<{
+      keysLeftOnProvider: string[];
+    }>();
+    expect(seen?.names.length).toBeGreaterThan(0); // the token was still sealed when the retirer ran
+    expect(seen?.published).toBe(0); // and nothing had been announced yet
+    expect(removed.keysLeftOnProvider).toEqual(['webhook octo/widgets (github.com/octo/widgets/settings/hooks)']);
+    expect(await (world.sealed.handle as SealedDocumentHandle).names()).toEqual([]);
+  });
+
+  test('a retirer that throws does not keep the account connected', async () => {
+    const github = new FakeGithub();
+    github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
+    const world = await boot(github, {
+      extra: [
+        retirerPlugin(async () => {
+          throw new Error('boom');
+        }),
+      ],
+    });
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    await world.wait(5);
+    await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
+    const removed = await world.request('DELETE', '/v1/git-accounts/github-4242');
+    expect(removed.status).toBe(200);
+    expect((await world.request('GET', '/v1/git-accounts')).json()).toEqual([]);
   });
 
   test('removing what is not there, or with a malformed id, is a 404', async () => {

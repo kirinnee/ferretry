@@ -1,6 +1,6 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, screen, verb } from '@ferretry/kernel/manifest';
-import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
+import { GitAccountDisconnected, GitAccountRetirers, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
@@ -60,7 +60,7 @@ export default definePlugin({
   },
 
   // P12: the one instruction that teaches push, PR and CI to a ferret in a linked project.
-  hooks: { takes: [{ hook: LaunchParts }] },
+  hooks: { takes: [{ hook: LaunchParts }, { hook: GitAccountRetirers }] },
 
   ui: {
     screens: [
