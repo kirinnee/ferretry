@@ -24,7 +24,7 @@ export const PANEL_RANGES: Readonly<Record<PanelId, { readonly min: number; read
 };
 
 /** The ferret page's chat keeps at least this much of its row (`shell.css` `--fy-chat-min`, the same number): the column's real room. */
-const FERRET_CHAT_MIN = 320;
+const FERRET_CHAT_MIN = 420;
 
 /** The panel's element, measured when a drag starts on a panel that has not been resized yet (its stylesheet width is the start). */
 const PANEL_SELECTORS: Readonly<Record<PanelId, string>> = {
