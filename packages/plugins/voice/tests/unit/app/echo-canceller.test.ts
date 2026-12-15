@@ -238,7 +238,16 @@ describe('echo canceller', () => {
     const { out, echoes, canceller } = run(mic, ref);
     expect(echoes.every(Number.isFinite)).toBe(true);
     // Before the delay is found and the estimate has been found in the microphone, no echo is claimed: barge-in as without it.
-    expect(echoes.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
+    // (Seeded from the found delay, it is found and trusted in the same call: so, every call up to that one.)
+    const probe = createEchoCanceller();
+    const unknown: number[] = [];
+    for (let from = 0; from + 2048 <= mic.length; from += 2048) {
+      const result = probe.process(mic.subarray(from, from + 2048), ref.subarray(from, from + 2048));
+      if (probe.stats().delayMs > 0) break;
+      unknown.push(result.echo);
+    }
+    expect(unknown.length).toBeGreaterThan(0);
+    expect(unknown.every(echo => echo === 0)).toBe(true);
     // Once found, the echo alone never pauses the reply.
     const settled = Math.ceil(at(3) / 2048);
     expect(fires(out.subarray(settled * 2048), echoes.slice(settled))).toEqual([]);
@@ -541,7 +550,7 @@ describe('echo canceller', () => {
     const { canceller } = run(echoOf(ref, 50, 0.5), ref);
     expect(canceller.stats().warm).toBe(true);
     canceller.reset();
-    expect(canceller.stats()).toEqual({ erleDb: 0, delayMs: 0, warm: false });
+    expect(canceller.stats()).toEqual({ erleDb: 0, delayMs: 0, warm: false, seeds: 0 });
   });
 
   test('non-finite samples are treated as silence, never spread', () => {
@@ -645,5 +654,131 @@ describe('echo canceller: locks on at a reply’s start and keeps it across a pa
     // What was heard before the pause still counts: found 64 ms of sound later plus the search, not after 256 ms more.
     expect(after).toBeLessThanOrEqual(0.15);
     expect(Math.abs(canceller.stats().delayMs - 60)).toBeLessThan(16);
+  });
+});
+
+describe('echo canceller: starts from the found delay, not an empty filter (c60 seed)', () => {
+  /** 16 ms calls: when the delay was first known, when the first block was filtered (echo claimed), and what came out. */
+  const blocks = (mic: Float32Array, ref: Float32Array) => {
+    const canceller = createEchoCanceller();
+    const out = new Float32Array(mic.length);
+    let made = 0;
+    let known: number | undefined;
+    let trusted: number | undefined;
+    for (let from = 0; from + 256 <= mic.length; from += 256) {
+      const result = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256));
+      out.set(result.out, made);
+      made += result.out.length;
+      const end = (from + 256) / ECHO_RATE;
+      if (known === undefined && canceller.stats().delayMs > 0) known = end;
+      if (trusted === undefined && result.echo > 0) trusted = end;
+    }
+    return { out: out.subarray(0, made), known: known ?? Number.NaN, trusted: trusted ?? Number.NaN };
+  };
+
+  for (const delayMs of [20, 60, 260]) {
+    test(`a clean echo ${delayMs} ms late is trusted within 0.2 s of its delay being found, and cancelled 20 dB from then on`, () => {
+      const ref = speechLike(3, 41);
+      const mic = echoOf(ref, delayMs, 0.6);
+      const { out, known, trusted } = blocks(mic, ref);
+      expect(trusted - known).toBeLessThanOrEqual(0.2);
+      expect(erle(mic, out, trusted, 3)).toBeGreaterThanOrEqual(20);
+    });
+  }
+
+  test('the next reply, its delay moved a few ms (the clocks re-anchored), is searched and seeded afresh: trusted within 0.7 s of its start', () => {
+    const first = speechLike(3, 51);
+    const second = speechLike(3, 53);
+    // A reply, a second of nothing (the canceller goes idle), then the next reply 5 ms later than the first.
+    const ref = new Float32Array(at(7));
+    ref.set(first, 0);
+    ref.set(second, at(4));
+    const mic = new Float32Array(ref.length);
+    mic.set(echoOf(first, 60, 0.6), 0);
+    mic.set(echoOf(second, 65, 0.6), at(4));
+    const { out } = blocks(mic, ref);
+    const canceller = createEchoCanceller();
+    let trusted: number | undefined;
+    for (let from = 0; from + 256 <= mic.length; from += 256) {
+      const result = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256));
+      if (from >= at(4) && trusted === undefined && result.echo > 0) trusted = (from + 256) / ECHO_RATE - 4;
+    }
+    expect(trusted ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(0.7);
+    expect(erle(mic, out, 4 + (trusted ?? 0), 7)).toBeGreaterThanOrEqual(20);
+  });
+
+  test('a person 12 dB under the echo from the first sample: a filtered block claims only the echo left in it, never the part taken out', () => {
+    // Review 3427 r1: the claim was the whole echo found (its ERLE starts at 1), so barge-in's bar (twice it) hid the person.
+    const ref = speechLike(3, 61, 0.9);
+    const echo = echoOf(ref, 30, 0.65);
+    const voice = speechLike(3, 0, 0.3, independent(67));
+    // Quiet enough that blocks with them in it are still found and filtered.
+    const scale = rms(echo) / rms(voice) / 4;
+    const person = Float32Array.from(voice, sample => sample * scale);
+    const { echoes } = run(
+      Float32Array.from(echo, (sample, index) => sample + (person[index] as number)),
+      ref,
+    );
+    const claimed = echoes.filter(echo => echo > 0);
+    expect(claimed.length).toBeGreaterThan(0);
+    // The person clears twice the claim with room to spare.
+    expect(Math.max(...claimed)).toBeLessThanOrEqual(rms(person) / 4);
+  });
+
+  test('a re-seed earns trust afresh: no block is filtered until the new taps are found in 4 blocks of their own', () => {
+    // Review 3427 r1: the found streak of the old taps carried over, so new taps filtered after 2 blocks of their own evidence.
+    // A person in 240 ms bursts every 960 ms keeps revoking trust, so the delay is searched again and the filter re-seeded.
+    for (const seed of [1, 2, 3]) {
+      const ref = speechLike(6, seed);
+      const person = speechLike(6, 0, 0.3, independent(seed * 7 + 1));
+      const mic = Float32Array.from(
+        ref,
+        (_, index) =>
+          0.65 * (ref[index - 480] ?? 0) +
+          (index >= 1920 && (index - 1920) % 15_360 < 3840 ? (person[index] as number) : 0),
+      );
+      const canceller = createEchoCanceller();
+      let seeds = 0;
+      let sinceSeed = Number.POSITIVE_INFINITY;
+      let early = 0;
+      for (let from = 0; from + 256 <= mic.length; from += 256) {
+        const result = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256));
+        const now = canceller.stats().seeds;
+        sinceSeed = now === seeds ? sinceSeed + 1 : 0;
+        seeds = now;
+        // The seed's own block is judged with the new taps: the 4th found block in a row is 3 blocks after it.
+        if (result.echo > 0 && sinceSeed < 3) early += 1;
+      }
+      expect(seeds).toBeGreaterThan(1);
+      expect(early).toBe(0);
+    }
+  });
+
+  test('a person talking through the search: what the seed learned of them never takes them out', () => {
+    // The echo and a louder person from the start; the person goes on alone after the echo path vanishes at 1 s.
+    const ref = speechLike(3, 43);
+    const person = speechLike(3, 0, 0.3, independent(47));
+    const echo = echoOf(ref, 60, 0.3);
+    const mic = Float32Array.from(person, (sample, index) => sample + (index < at(1) ? (echo[index] as number) : 0));
+    const { out } = blocks(mic, ref);
+    // Speech band of the damage against what the microphone heard of the person, after the path vanished.
+    const heard = band(mic.subarray(at(1), out.length));
+    const damage = band(
+      Float32Array.from(
+        { length: out.length - at(1) },
+        (_, index) => (out[at(1) + index] as number) - (mic[at(1) + index] as number),
+      ),
+    );
+    if (rms(damage) > 0) expect(db(rms(heard) / rms(damage))).toBeGreaterThanOrEqual(30);
+    // And over the double talk, the person is handed on no worse than the microphone heard them.
+    let signal = 0;
+    let damaged = 0;
+    let noise = 0;
+    for (let index = 0; index < at(1); index += 1) {
+      signal += (person[index] as number) ** 2;
+      damaged += ((out[index] as number) - (person[index] as number)) ** 2;
+      noise += ((mic[index] as number) - (person[index] as number)) ** 2;
+    }
+    expect(10 * Math.log10(signal / damaged)).toBeGreaterThanOrEqual(10 * Math.log10(signal / noise) - 0.01);
   });
 });

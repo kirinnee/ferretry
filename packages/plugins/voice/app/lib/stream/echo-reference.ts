@@ -76,12 +76,13 @@ const KEEP_S = 3;
 const ENDED_S = 0.5;
 /**
  * Two clock readings this close (samples) are the same moment, up to the clocks' own jitter: the timeline stays continuous and
- * only follows a reading by {@link DRIFT} of the difference a block (a low-passed offset). Main-thread reads of two contexts' clocks
- * step by 6–9 ms from block to block (measured, c60), and a filter whose read point moves that much every 128 ms never converges;
- * a real jump (a resumed output, a new device) is far more than 30 ms and re-anchors at once.
+ * the read point does not move at all. Main-thread reads of two contexts' clocks step by 6–9 ms from block to block (measured,
+ * c60), and a filter whose read point moves that much every 128 ms never converges. Following them even slowly does not help: a
+ * read point that glides moves by a whole sample every few hundred milliseconds, and each such step undoes a filter that had taken
+ * 40 dB out (measured in Chrome, c60 seed). Where the read point sits within the jitter is the canceller's delay search's to find;
+ * a real jump (a resumed output, a new device, clocks drifted 30 ms apart) re-anchors at once.
  */
 const JITTER = Math.round(0.03 * STREAM_SAMPLE_RATE);
-const DRIFT = 0.05;
 
 interface Piece {
   readonly from: number;
@@ -198,7 +199,7 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
       if (output !== undefined && mapped !== undefined) {
         const { measured, out } = mapped;
         const gap = expected === undefined ? Number.POSITIVE_INFINITY : measured - expected;
-        const start = Math.abs(gap) < JITTER && expected !== undefined ? expected + DRIFT * gap : measured;
+        const start = Math.abs(gap) < JITTER && expected !== undefined ? expected : measured;
         expected = start + length;
         const first = Math.round(start);
         for (const piece of pieces) {

@@ -39,8 +39,9 @@
  * longer in the microphone over a third of a second is thrown away and searched afresh. No block of `out` is ever louder than
  * the same block of the microphone either.
  *
- * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`. On a filtered block, the echo it found less what the filter
- * has shown it takes out; on every other block 0 (no claim, the bar with no canceller), so a person's own voice never raises it.
+ * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`. On a filtered block, only the echo still in it: the output's
+ * share along the filter's estimate, never the part it took out. On every other block 0 (no claim, the bar with no canceller), so a
+ * person's own voice never raises it.
  *
  * NOTHING CROSSES A GAP. `out` holds only whole processed blocks (a call that is not a whole number of blocks hands the rest out with
  * the next one, never zeros in their place) — except a block that cannot be filtered (untrusted and not about to earn trust): its
@@ -74,7 +75,12 @@ const WINDOW = 3_000;
  * window costs less per lag, so it scores more of them a block (at most {@link SHORT_LAGS_PER_BLOCK}), and its search ends sooner.
  */
 const LAGS_PER_BLOCK = 32;
-/** The most lags a block scores on a short window: twice a whole window's, and the work a block stays below a whole search's. */
+/**
+ * The most lags a block scores on a short window once a delay is known: twice a whole window's (unbounded, a re-search moved the
+ * trust flicker of a drifting path). The FIRST search of a stretch (no delay known) is not capped: it scores a whole window's work
+ * a block, so a reply's echo is found in one block and cancelled from the first words (capped, it took 3 blocks, 48 ms, and its
+ * first echo paused the reply again: 28 of 70 echo-only replays against 2).
+ */
 const SHORT_LAGS_PER_BLOCK = 2 * LAGS_PER_BLOCK;
 /**
  * PRIMED FROM THE FIRST PLAYED SAMPLE. The first search waits for only 256 ms of reference sound, so a reply's echo is found while
@@ -186,6 +192,18 @@ const TRUST_EARN = 4;
 const TRUST_SLOW = 0.05;
 const TRUST_OFF = 0.5;
 const LOSE_LEVEL = 0.001;
+/**
+ * SEEDED FROM THE FOUND DELAY. A filter that starts empty learns at a step that starts near 0 (`echo / residual`), so it took 1–2 s
+ * of a reply to be trusted after its delay was known. When a search finds a delay and the filter is not trusted, it is
+ * instead set to the least-squares path over the last {@link SEED_SPAN} of what was heard and played: {@link SEED_TAPS} taps
+ * from {@link SEED_BEFORE} before the found delay (the search's 8-sample grain, a speaker's first reflections), and the
+ * reference history it filters is rebuilt at the new read point. NLMS refines it from there. It claims nothing by itself: a
+ * block is still filtered only when the seed's estimate is FOUND in it and trust was earned the usual way, so a seed that learned
+ * a person who talked through the search is refused block by block like any other stale estimate.
+ */
+const SEED_SPAN = 4096;
+const SEED_TAPS = 32;
+const SEED_BEFORE = 12;
 /** Blocks (320 ms) after the last reference sound for which its echo may still arrive. */
 const TAIL = 20;
 
@@ -248,6 +266,8 @@ interface EchoStats {
   readonly delayMs: number;
   /** Whether the filter is trusted (its estimate found in the microphone) and has shown 10 dB of cancellation. */
   readonly warm: boolean;
+  /** How many times the filter was seeded from a found delay (each seed must earn trust afresh). */
+  readonly seeds: number;
 }
 
 export interface EchoCanceller {
@@ -307,6 +327,12 @@ export function createEchoCanceller(): EchoCanceller {
   const RING = 32_768;
   const ring = new Float32Array(RING);
   const micRing = new Float32Array(RING);
+  // The seed's least-squares fit over the two rings.
+  const seedAuto = new Float64Array(SEED_TAPS);
+  const seedCross = new Float64Array(SEED_TAPS);
+  const seedMatrix = new Float64Array(SEED_TAPS * SEED_TAPS);
+  /** The reference the seed fits against, read at the (fractional) read point: the newest sample last. */
+  const seedRef = new Float64Array(SEED_SPAN + SEED_TAPS);
   let written = 0;
   // Decimated mic and reference for the delay estimate, and the window one search scores.
   const D_RING = 16_384;
@@ -376,6 +402,7 @@ export function createEchoCanceller(): EchoCanceller {
   /** Filtered output is allowed: the last {@link TRUST_EARN} judged blocks found the estimate, none missed it since. */
   let trusted = false;
   let foundRun = 0;
+  let seeds = 0;
   /** This filter has been trusted since it was last cleared: only a learned path can be lost. */
   let learned = false;
   // The slow evidence: <mic, y>, <y, y> and <mic, mic> per sample.
@@ -437,6 +464,7 @@ export function createEchoCanceller(): EchoCanceller {
     silentRun = PARTITIONS + 1;
     quiet = Number.MAX_SAFE_INTEGER;
     lastEcho = 0;
+    seeds = 0;
   };
   reset();
 
@@ -452,6 +480,21 @@ export function createEchoCanceller(): EchoCanceller {
     const corrected = Math.min(samples, slewLeft);
     slewLeft -= corrected;
     if (driftRate !== 0 || corrected > 0) setLag(lag + driftRate * samples + slew * corrected);
+  };
+
+  /** The reference at a ring position that may fall between samples, through the same sinc as {@link readReference}. */
+  const playedAt = (position: number): number => {
+    let whole = Math.floor(position);
+    let phase = Math.round((position - whole) * PHASES);
+    if (phase === PHASES) {
+      phase = 0;
+      whole += 1;
+    }
+    if (phase === 0) return ring[whole & (RING - 1)] as number;
+    let sum = 0;
+    for (let tap = 0; tap < TAPS; tap += 1)
+      sum += (SINC[phase * TAPS + tap] as number) * (ring[(whole - (TAPS / 2 - 1) + tap) & (RING - 1)] as number);
+    return sum;
   };
 
   /** `xBlock` from the reference as played `shift` samples ago, the first sample being the one at `start` of the ring. */
@@ -590,10 +633,8 @@ export function createEchoCanceller(): EchoCanceller {
     searchFilled = filled;
     searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - MIN_OVERLAP);
     searchShort = filled < WINDOW / 2;
-    searchPerBlock = Math.min(
-      SHORT_LAGS_PER_BLOCK,
-      Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled)),
-    );
+    const perBlock = Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled));
+    searchPerBlock = lagKnown ? Math.min(SHORT_LAGS_PER_BLOCK, perBlock) : perBlock;
     searchNext = 0;
     searchBest = 0;
     searchScore = 0;
@@ -619,6 +660,97 @@ export function createEchoCanceller(): EchoCanceller {
     if (searchNext <= searchLags) return 'busy';
     searching = false;
     return searchScore >= (searchShort ? SHORT_FOUND_SCORE : FOUND_SCORE) ? searchBest * DECIMATION : undefined;
+  };
+
+  /**
+   * SEEDED ({@link SEED_SPAN}): the filter becomes the least-squares path of {@link SEED_TAPS} taps around the found delay, over the
+   * last span of microphone and reference, and the reference history it filters is rebuilt at the read point `shift`. Called in
+   * `block` once the block in hand is counted in `written`; its reference at the read point is `xBlock`.
+   */
+  const seed = (found: number): void => {
+    const span = Math.min(SEED_SPAN, (decimated - searchFrom) * DECIMATION);
+    const first = Math.max(0, Math.min(PARTITIONS * BLOCK - SEED_TAPS, found - shift - SEED_BEFORE));
+    const mask = RING - 1;
+    // Read at the read point as the filter will read it: a followed drift makes `shift` fractional, and taps fitted a fraction of
+    // a sample off never cancel the upper bands, so they would never be trusted.
+    const moving = rate();
+    const oldest = written - span - (SEED_TAPS - 1);
+    for (let index = 0; index < span + SEED_TAPS - 1; index += 1)
+      seedRef[index] = playedAt(oldest + index - first - shift + moving * (span + SEED_TAPS - 1 - index));
+    seedAuto.fill(0);
+    seedCross.fill(0);
+    for (let position = 0; position < span; position += 1) {
+      const heard = micRing[(written - span + position) & mask] as number;
+      const at = position + SEED_TAPS - 1;
+      const newest = seedRef[at] as number;
+      for (let tap = 0; tap < SEED_TAPS; tap += 1) {
+        const played = seedRef[at - tap] as number;
+        seedCross[tap] = (seedCross[tap] as number) + heard * played;
+        seedAuto[tap] = (seedAuto[tap] as number) + newest * played;
+      }
+    }
+    const energy = seedAuto[0] as number;
+    if (energy < span * SOUND_POWER) return;
+    // (R + δI) h = p with R the reference's autocorrelation (Toeplitz), by Cholesky; δ keeps a narrow-band reply well posed.
+    for (let row = 0; row < SEED_TAPS; row += 1)
+      for (let column = 0; column < SEED_TAPS; column += 1)
+        seedMatrix[row * SEED_TAPS + column] =
+          (seedAuto[Math.abs(row - column)] as number) + (row === column ? 1e-3 * energy : 0);
+    for (let column = 0; column < SEED_TAPS; column += 1) {
+      for (let row = column; row < SEED_TAPS; row += 1) {
+        let sum = seedMatrix[row * SEED_TAPS + column] as number;
+        for (let k = 0; k < column; k += 1)
+          sum -= (seedMatrix[row * SEED_TAPS + k] as number) * (seedMatrix[column * SEED_TAPS + k] as number);
+        if (row === column) {
+          if (!(sum > 0)) return;
+          seedMatrix[row * SEED_TAPS + column] = Math.sqrt(sum);
+        } else seedMatrix[row * SEED_TAPS + column] = sum / (seedMatrix[column * SEED_TAPS + column] as number);
+      }
+    }
+    for (let row = 0; row < SEED_TAPS; row += 1) {
+      let sum = seedCross[row] as number;
+      for (let k = 0; k < row; k += 1) sum -= (seedMatrix[row * SEED_TAPS + k] as number) * (seedCross[k] as number);
+      seedCross[row] = sum / (seedMatrix[row * SEED_TAPS + row] as number);
+    }
+    for (let row = SEED_TAPS - 1; row >= 0; row -= 1) {
+      let sum = seedCross[row] as number;
+      for (let k = row + 1; k < SEED_TAPS; k += 1)
+        sum -= (seedMatrix[k * SEED_TAPS + row] as number) * (seedCross[k] as number);
+      seedCross[row] = sum / (seedMatrix[row * SEED_TAPS + row] as number);
+    }
+    // New taps owe nothing to the old ones' evidence: trust is earned again from TRUST_EARN found blocks of their own.
+    trusted = false;
+    foundRun = 0;
+    seeds += 1;
+    // The taps into the partitions they fall in (a partition is BLOCK taps, the first half of its frame).
+    wRe.fill(0);
+    wIm.fill(0);
+    for (let partition = first >> 8; partition <= (first + SEED_TAPS - 1) >> 8; partition += 1) {
+      aRe.fill(0);
+      aIm.fill(0);
+      for (let tap = 0; tap < SEED_TAPS; tap += 1)
+        if ((first + tap) >> 8 === partition) aRe[(first + tap) & (BLOCK - 1)] = seedCross[tap] as number;
+      fft(aRe, aIm, false);
+      wRe.set(aRe.subarray(0, BINS), partition * BINS);
+      wIm.set(aIm.subarray(0, BINS), partition * BINS);
+    }
+    // The history at the read point: the frame of the block `ago` blocks back is [its previous block | it].
+    smoothedPower.fill(0);
+    for (let ago = 1; ago <= PARTITIONS; ago += 1) {
+      const start = written - BLOCK - ago * BLOCK - shift;
+      for (let index = 0; index < FRAME; index += 1)
+        aRe[index] = playedAt(start - BLOCK + index + moving * (ago * BLOCK + 2 * BLOCK - index));
+      aIm.fill(0);
+      fft(aRe, aIm, false);
+      const base = ((head + ago - 1) % PARTITIONS) * BINS;
+      xRe.set(aRe.subarray(0, BINS), base);
+      xIm.set(aIm.subarray(0, BINS), base);
+      for (let bin = 0; bin < BINS; bin += 1)
+        smoothedPower[bin] =
+          (smoothedPower[bin] as number) + ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2) / PARTITIONS;
+    }
+    for (let index = 0; index < BLOCK; index += 1)
+      previousX[index] = playedAt(written - 2 * BLOCK + index - shift + moving * (2 * BLOCK - index));
   };
 
   /**
@@ -740,8 +872,10 @@ export function createEchoCanceller(): EchoCanceller {
         searchWait = Math.min(RECHECK_BLOCKS, 2 * searchWait);
         unproven = 0;
       }
-      // Too little window yet (a stretch just began): it asks again on the next block, which costs nothing until it is enough.
-      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : searchWait)) startSearch();
+      // Too little window yet (a stretch just began): it asks again on the next block, which costs nothing until it is enough. A
+      // known delay is rechecked every 5 s while trusted, and searched for as a new one while not (the next reply's clocks may have
+      // moved it by a few ms, which a learned filter does not survive).
+      if (!searching && soundSinceEstimate >= (lagKnown && trusted ? RECHECK_BLOCKS : searchWait)) startSearch();
     }
     if (searching) {
       const result = searchStep();
@@ -773,6 +907,8 @@ export function createEchoCanceller(): EchoCanceller {
           // The block in hand is read at the new shift.
           readReference(written - BLOCK);
         }
+        // Not trusted (a fresh filter, one that never earned it, or a reply whose delay moved): it starts from the path found now.
+        if (!trusted) seed(result);
       }
     }
     if (lagKnown && sounds) {
@@ -1018,10 +1154,12 @@ export function createEchoCanceller(): EchoCanceller {
     }
     fft(bRe, bIm, true);
     let finalPower = 0;
+    let leftOnEstimate = 0;
     for (let index = 0; index < BLOCK; index += 1) {
       const value = bRe[BLOCK + index] as number;
       outBlock[index] = value;
       finalPower += value * value;
+      leftOnEstimate += value * (yBlock[index] as number);
     }
     // Untrusted, not found in this block, or louder than what the microphone heard: the block is the microphone, bit for bit, and
     // no echo is claimed in it (barge-in keeps the bar it has with no canceller).
@@ -1030,8 +1168,10 @@ export function createEchoCanceller(): EchoCanceller {
 
     // Warm: two seconds of reference sound, and the filter takes out 10 dB.
     if (!warm && soundBlocks >= WARM_BLOCKS && erleDb >= WARM_ERLE) warm = true;
-    // Filtered: the echo it found, less what the filter has shown it takes out (the suppressor takes more, unclaimed).
-    return filtered ? Math.sqrt(echoPower / erle) : 0;
+    // Filtered: only the echo still IN the output, never the part taken out. That is the output's share along the estimate
+    // (|<out, y>| / |y|): echo the filter left is that estimate scaled, while a person's voice is not the reply and projects onto it
+    // only by chance (about 1/16 of their level on a block), so their own voice never raises the bar they must clear.
+    return filtered ? Math.abs(leftOnEstimate / BLOCK) / Math.sqrt(echoPower) : 0;
   };
   return {
     process(mic, ref, suspended = false) {
@@ -1115,6 +1255,7 @@ export function createEchoCanceller(): EchoCanceller {
       erleDb: 10 * Math.log10(erle),
       delayMs: (lag / ECHO_RATE) * 1000,
       warm: trusted && warm,
+      seeds,
     }),
     drop,
     reset,

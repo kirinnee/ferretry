@@ -17,7 +17,7 @@ function spy() {
       refs.push(Float32Array.from(ref));
       return { out: Float32Array.from(mic), echo: 7 };
     },
-    stats: () => ({ erleDb: 12.34, delayMs: 41.6, warm: true }),
+    stats: () => ({ erleDb: 12.34, delayMs: 41.6, warm: true, seeds: 2 }),
     drop: () => {
       calls.drops += 1;
     },
@@ -283,12 +283,12 @@ describe('the timeline through a pause and through main-thread clock reads (c60)
       const mic = clock(2, 1000 + (jitter / RATE) * 1000);
       reference.cancel(new Float32Array(2048), mic, 2.3 + (index * 2048) / RATE);
     }
-    // Each block reads on from where the last one ended, moved by at most the low-passed share (5%) of a step of up to 283
-    // samples: never the step itself, which is what a 4 ms window did.
+    // Each block reads on exactly from where the last one ended: not the step (what a 4 ms window did), and not a glide toward it
+    // either (a read point that moves by one sample undoes a filter that had taken 40 dB out).
     for (let index = 1; index < refs.length; index += 1) {
       const before = refs[index - 1] as Float32Array;
       const block = refs[index] as Float32Array;
-      expect(Math.abs((block[0] as number) - ((before[2047] as number) + 1))).toBeLessThanOrEqual(15);
+      expect(block[0] as number).toBe((before[2047] as number) + 1);
     }
   });
 
