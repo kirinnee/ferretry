@@ -22,7 +22,7 @@ export type RemovalFerrets = Pick<
 >;
 
 export interface RemovalDeps {
-  readonly registry: Pick<ProjectRegistry, 'find' | 'remove'>;
+  readonly registry: Pick<ProjectRegistry, 'find' | 'list' | 'remove'>;
   /** Ferrets, or nothing while it is not bound. */
   readonly ferrets: () => RemovalFerrets | undefined;
 }
@@ -43,16 +43,19 @@ const refuse = (status: number, code: RemovalRefusalCode, message: string, body?
 const resolved = (value: string): string => path.resolve(value);
 
 /** The repositories a project holds, by git common directory: the saved scan plus the folder's own repository. */
-function repositories(project: ProjectInfo): readonly { readonly repo: string; readonly commonDirectory: string }[] {
+function repositories(
+  project: ProjectInfo,
+): readonly { readonly repo: string; readonly folder: string; readonly commonDirectory: string }[] {
   const found = (project.repos ?? []).map(repo => ({
     repo: repo.path,
+    folder: path.join(project.path, repo.path),
     commonDirectory:
       repo.path === '.' && project.git !== undefined
         ? project.git.commonDirectory
         : path.join(project.path, repo.path, '.git'),
   }));
   if (project.git !== undefined && !found.some(repo => repo.repo === '.'))
-    found.unshift({ repo: '.', commonDirectory: project.git.commonDirectory });
+    found.unshift({ repo: '.', folder: project.path, commonDirectory: project.git.commonDirectory });
   return found;
 }
 
@@ -205,7 +208,28 @@ export class ProjectRemoval {
       throw refuse(503, 'worktrees_unavailable', 'Ferretry cannot read worktrees right now. Try again in a moment.');
 
     const group = projectGroup(project);
-    const own = new Map(repositories(project).map(repo => [resolved(repo.commonDirectory), repo.repo] as const));
+    // Another registered project's ground is never this project's to clear: a repository it shares or holds inside its own
+    // folder gives up only the checkouts Ferretry filed under THIS project's group folder, and a checkout filed under
+    // another project's group, or at or around another project's folder, is never listed.
+    const others = (await this.deps.registry.list()).filter(other => other.id !== project.id);
+    const othersGroups = others.map(other => projectGroup(other));
+    const claimed = (row: RepoWorktreeRow): boolean =>
+      othersGroups.some(other => filedUnderGroup(row.path, other)) ||
+      // What Ferretry filed under this project's own group is this project's wherever it sits (a parent's folder may hold it).
+      (!filedUnderGroup(row.path, group) &&
+        others.some(other => isInside(row.path, other.path) || isInside(other.path, row.path)));
+    const sharedWithAnother = (repo: { folder: string; commonDirectory: string }): boolean =>
+      others.some(
+        other =>
+          isInside(repo.folder, other.path) ||
+          (other.git !== undefined && resolved(other.git.commonDirectory) === resolved(repo.commonDirectory)) ||
+          (other.repos ?? []).some(
+            theirs => resolved(path.join(other.path, theirs.path, '.git')) === resolved(repo.commonDirectory),
+          ),
+      );
+    const ownRepos = repositories(project);
+    const own = new Map(ownRepos.map(repo => [resolved(repo.commonDirectory), repo.repo] as const));
+    const onlyOurs = new Set(ownRepos.filter(sharedWithAnother).map(repo => resolved(repo.commonDirectory)));
     // Checkouts Ferretry filed under the project's own folder whose repository the project no longer lists.
     const strays = new Map<string, Set<string>>();
     for (const record of (await ferrets.managedWorktrees?.().catch(() => undefined)) ?? []) {
@@ -233,6 +257,8 @@ export class ProjectRemoval {
         for (const row of listing.worktrees) {
           if (row.main || row.bare) continue;
           if (only !== undefined && !only.has(resolved(row.path))) continue;
+          if (claimed(row)) continue;
+          if (onlyOurs.has(common) && !filedUnderGroup(row.path, group)) continue;
           rows.set(resolved(row.path), { row, repo });
         }
       } catch {

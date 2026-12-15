@@ -239,10 +239,33 @@ describe('fy project remove with worktrees', () => {
     should(lines.at(-1)).containEql('2 worktrees deleted');
   });
 
-  it('should forget the project and leave the worktrees with --keep-worktrees', async () => {
+  it('should forget the project and leave the worktrees with --keep-worktrees, without reading them', async () => {
     const { controller, gateway } = withWorktrees(WORKTREE('/w/one', { unpushed: { state: 'some' } }));
+    gateway.removalPreview = () => Promise.reject(new Error('Ferrets is away'));
     await controller.remove('ferretry', { keepWorktrees: true });
     should(gateway.requests).eql([{ worktrees: 'keep' }]);
+  });
+
+  it('should say when there is nothing to delete', async () => {
+    const { controller, gateway, lines } = withWorktrees();
+    await controller.remove('ferretry', { removeWorktrees: true });
+    should(lines[0]).startWith('ferretry has no worktrees to delete.');
+    should(gateway.requests).eql([{ worktrees: 'remove', accept: { unpushed: [], dirty: [] } }]);
+  });
+
+  it('should refuse unpushed commits nobody counted until they are accepted, with the flag to add', async () => {
+    const { controller, gateway, lines } = withWorktrees(WORKTREE('/w/one', { unpushed: { state: 'some' } }));
+    await should(controller.remove('ferretry', { removeWorktrees: true })).be.rejectedWith(
+      /--accept-unpushed \/w\/one/u,
+    );
+    should(lines[0]).containEql('/w/one  (., branch feat) — unpushed commits');
+    should(gateway.removed).be.empty();
+  });
+
+  it('should read an accepted folder against where the person stands', async () => {
+    const { controller, gateway } = withWorktrees(WORKTREE('/work/dotfiles/one', { dirty: ['untracked'] }));
+    await controller.remove('ferretry', { removeWorktrees: true, acceptDirty: ['./one/'] });
+    should(gateway.requests).eql([{ worktrees: 'remove', accept: { unpushed: [], dirty: ['/work/dotfiles/one'] } }]);
   });
 
   it('should not take both choices at once', async () => {
