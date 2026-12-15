@@ -54,3 +54,35 @@ test('a feed that cannot be saved stays in effect and is said once in the log', 
   expect((await service.status()).state).toBe('fresh');
   expect(warned).toEqual(['the model feed could not be saved; it stays in effect until restart']);
 });
+
+test('a status read while the feed is being saved never shows a held feed without the read that brought it', async () => {
+  const key = await testKey();
+  const envelope = await signed(key);
+  let release = () => {};
+  const gate = new Promise<void>(resolve => (release = resolve));
+  let writing = () => {};
+  const started = new Promise<void>(resolve => (writing = resolve));
+  const service = new FeedService({
+    source: { read: async () => ({ kind: 'ok', text: JSON.stringify(envelope) }) },
+    documents: {
+      read: async () => undefined,
+      write: async () => {
+        writing();
+        await gate; // a slow disk
+      },
+    },
+    crypto: new WebCryptoCloneCrypto(),
+    keys: [key.spki],
+    nowMs: () => NOW,
+    log: quiet,
+    onChanged: () => {},
+  });
+  const read = service.refresh();
+  await started;
+  const during = await service.status();
+  // Either the old picture (nothing held, no read) or the new one (held AND its read): never a feed with no last read.
+  expect(during.state === 'fresh').toBe(during.last !== undefined);
+  release();
+  await read;
+  expect(await service.status()).toMatchObject({ state: 'fresh', last: { outcome: 'updated' } });
+});
