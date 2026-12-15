@@ -38,8 +38,9 @@ name: Integration (5.0-after)
 #
 # NOT ci.yaml: a `rebuild/5.0-after` entry in its `push` trigger would also start compile, the smokes, the darwin smoke
 # and the strict report on every merge, and its `main`-only steps (the Nix store prune) are guarded on the ref, not the
-# workflow. This file has no deploy, no release and no secret: `contents: read`, and `issues: write` (and `actions: read`, to see a newer run) on `verdict` alone, and
-# Release listens to the CI workflow on `main` only. ci.yaml's triggers are unchanged: pull requests stay as they were.
+# workflow. This file has no deploy, no release of a version and no secret: `contents: read`, and `issues: write` (and `actions: read`, to see a newer run) on `verdict` alone, and
+# Release listens to the CI workflow on `main` only. The one thing it can publish is the rolling `v5-preview` pre-release: the last job,
+# `preview`, runs only after a green EXECUTED run on `rebuild/5.0-after` and holds `contents: write` (rolling-preview.yaml). ci.yaml's triggers are unchanged: pull requests stay as they were.
 on:
   push:
     branches: [rebuild/5.0-after]
@@ -230,3 +231,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+
+  # THE ROLLING PREVIEW. A GREEN, EXECUTED run (the set ran, the judge, the verdict and the Guard all succeeded; a skipped push never
+  # qualifies) on `rebuild/5.0-after` builds and publishes the `v5-preview` pre-release (.github/workflows/rolling-preview.yaml,
+  # docs/standards/ci-cd "Rolling preview"). A reusable workflow called from here, because `workflow_run` and `schedule` fire only for
+  # a file on the default branch, and this file is not on `main`. `contents: write` is granted to THIS job alone (the called
+  # workflow's own `publish` job is the only one that uses it); the integration jobs above stay read-only.
+  preview:
+    name: Rolling preview
+    needs: [gate, int, verdict, guard]
+    if: ${{ needs.gate.outputs.run == 'true' && needs.int.result == 'success' && needs.verdict.result == 'success' && needs.guard.result == 'success' && github.ref == 'refs/heads/rebuild/5.0-after' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rolling-preview.yaml
+    with:
+      sha: ${{ github.sha }}
+      publish: true

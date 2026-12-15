@@ -252,6 +252,18 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
       expect(defines.join('\n')).not.toContain('FY_TRY_INSTANCE');
     });
 
+    test('the rolling preview tag v5-preview is the same REAL build, and only that exact spelling', () => {
+      const directory = tree({ previewKey: pem });
+      const rolling = { FY_RELEASE_TAG: 'v5-preview' };
+      expect(run(directory, [], undefined, rolling).out).toBe(`${preview}\n`);
+      expect(run(directory, ['--try-instance'], undefined, rolling).out).toBe('false\n');
+      expect(run(directory, ['--defines'], undefined, rolling).out).not.toContain('FY_TRY_INSTANCE');
+      expect(run(directory, [], undefined, { ...rolling, FY_TRY_INSTANCE: '1' }).status).toBe(1);
+      for (const tag of ['v5-preview2', 'v5-previews', 'xv5-preview', 'v5-preview\n', 'V5-preview', 'v4-preview']) {
+        expect(run(directory, [], undefined, { FY_RELEASE_TAG: tag }).out).toBe('https://ferretry.pages.dev\n');
+      }
+    });
+
     test('naming the preview origin as well is the same real build', () => {
       const directory = tree({ previewKey: pem });
       expect(run(directory, ['--try-instance'], preview, rc).out).toBe('false\n');
