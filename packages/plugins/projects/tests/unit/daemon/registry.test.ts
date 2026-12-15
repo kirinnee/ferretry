@@ -238,3 +238,29 @@ describe('ProjectRegistry account links tell the rest of the daemon', () => {
     expect(said).toHaveLength(3);
   });
 });
+
+describe('ProjectRegistry changed (the optional backup follows a record)', () => {
+  test('says so once per real rewrite: a rename, an account link, repositories — never for a write of the same value', async () => {
+    const { registry: projects, changes } = registry(
+      fakeMachine(['/work/alpha'], { '/work/alpha': '/work/alpha/.git' }),
+    );
+    const added = await projects.register({ kind: 'existing-folder', path: '/work/alpha' });
+    if (!added.ok) throw new Error('setup');
+    const changed = () => changes.length;
+    expect(changed()).toBe(0);
+    await projects.rename(added.value.id, 'Beta');
+    expect(changed()).toBe(1);
+    await projects.rename(added.value.id, 'Beta');
+    expect(changed()).toBe(1);
+    await projects.setAccounts(added.value.id, ['acct-1']);
+    expect(changed()).toBe(2);
+    await projects.setAccounts(added.value.id, ['acct-1']);
+    expect(changed()).toBe(2);
+    await projects.recordRepos(
+      added.value.id,
+      [{ path: '.', remote: 'https://github.com/o/r', provider: 'github' }],
+      true,
+    );
+    expect(changed()).toBe(3);
+  });
+});

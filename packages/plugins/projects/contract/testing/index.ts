@@ -50,6 +50,15 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       projects.push(record);
       return ok(record);
     },
+    settings: async () => undefined,
+    setAccounts: async (id, accounts) => {
+      const at = projects.findIndex(project => project.id === id);
+      const found = projects[at];
+      if (found === undefined) return err({ code: 'not_found', message: `no project ${id}` });
+      const next = { ...found, ...(accounts.length === 0 ? {} : { accounts: [...new Set(accounts)] }) };
+      projects[at] = next;
+      return ok(next);
+    },
     remove: async id => {
       const at = projects.findIndex(project => project.id === id);
       const [removed] = at === -1 ? [] : projects.splice(at, 1);

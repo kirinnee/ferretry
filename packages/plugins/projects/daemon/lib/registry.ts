@@ -104,6 +104,8 @@ export interface RegistryDeps {
   readonly reregistered?: (id: ProjectId) => void;
   /** Said after a project's linked accounts really changed (not for a write of the same list). */
   readonly accountsChanged?: (id: ProjectId) => void;
+  /** Said after a project record was really rewritten (a rename, repositories, accounts). */
+  readonly changed?: (id: ProjectId) => void;
 }
 
 /**
@@ -393,6 +395,7 @@ export class ProjectRegistry {
     edit: (project: ProjectInfo) => ProjectInfo,
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let answer: ProjectInfo | undefined;
+    let wrote = false;
     await this.deps.store.update(current => {
       const at = current.projects.findIndex(project => project.id === id);
       const project = current.projects[at];
@@ -400,8 +403,10 @@ export class ProjectRegistry {
       const next = edit(project);
       answer = next;
       if (JSON.stringify(next) === JSON.stringify(project)) return current;
+      wrote = true;
       return { ...current, projects: current.projects.map((each, index) => (index === at ? next : each)) };
     });
+    if (wrote) this.deps.changed?.(id);
     return answer === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(answer);
   }
 
