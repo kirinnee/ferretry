@@ -180,8 +180,6 @@ export const GIT_ACCOUNT_CODES = {
   tokenRejected: 'token_rejected',
   /** The account is already connected; the person must choose to replace it. */
   alreadyConnected: 'already_connected',
-  /** That provider has no token path. */
-  tokenUnsupported: 'token_unsupported',
   /** The token is for another login than the step needs. */
   wrongLogin: 'wrong_login',
 } as const;

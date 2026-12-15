@@ -50,8 +50,8 @@ export interface Forge {
   readonly revokeUrl: string;
   /** The OAuth app's client id, from this machine's settings (empty when unset). */
   clientId(config: GitAccountsConfig): string;
-  /** Connecting with a personal access token instead of the sign-in; absent when the host has no such path. */
-  readonly personalToken?: {
+  /** Connecting with a personal access token instead of the sign-in (every forge has one today; make this optional only with a second forge that has none, with its refusal and test). */
+  readonly personalToken: {
     /** A sentence refusing a typed value that is not this host's kind of token, or undefined when it fits. */
     refuseKind(typed: string): string | undefined;
     /** Which scopes the account needs that the token's own list does not cover. */

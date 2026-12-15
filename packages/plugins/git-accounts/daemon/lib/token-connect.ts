@@ -37,12 +37,6 @@ export class TokenConnect {
   ): Promise<GitTokenConnected> {
     const forge = forgeFor(provider);
     const rules = forge.personalToken;
-    if (rules === undefined)
-      throw new ApiError(
-        404,
-        `${forge.label} has no token sign-in; use the code sign-in`,
-        GIT_ACCOUNT_CODES.tokenUnsupported,
-      );
     // Shape first: a fine-grained or app token never leaves this machine.
     const wrong = rules.refuseKind(typed);
     if (wrong !== undefined) throw new ApiError(400, wrong, GIT_ACCOUNT_CODES.tokenWrongKind);
