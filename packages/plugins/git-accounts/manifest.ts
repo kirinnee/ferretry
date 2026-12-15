@@ -1,5 +1,6 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
@@ -16,6 +17,7 @@ import {
   GIT_ACCOUNT_GH_GUARD,
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
+  GIT_ACCOUNT_MERGE_GUARD,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GIT_JOB_LOG_HOSTS,
@@ -25,6 +27,8 @@ import {
   GitAccountsPort,
   GitAccountsState,
   GitProjectKeysState,
+  MergeClaimsState,
+  MergeRequestsState,
 } from './contract/index.ts';
 
 /** The repeat rule of a delete of a named thing. */
@@ -59,7 +63,8 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort },
+  // Asks: the owner's yes to one ferret merge. Without it only standing consent lets a ferret merge.
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
@@ -145,12 +150,22 @@ export default definePlugin({
         guard: GIT_ACCOUNT_KEY_GUARD,
         naturallyIdempotent: GONE,
       }),
+      // Whether ferrets may merge a project's pull requests, and where that was written (owner, Q4). A read; raises nothing.
+      route('GET /v1/git-accounts/merge-consent/:project', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+        guard: GIT_ACCOUNT_MERGE_GUARD,
+      }),
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',
         // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
         // refuses a ferret that names an account, and a folder that is not the ferret's own.
         caller: 'any',
         capability: GIT_ACCOUNT_CAPS.list,
+        consultsGrants: true,
         noStore: true,
         audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
         guard: GIT_ACCOUNT_GH_GUARD,
@@ -201,7 +216,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {
-    private: ['tokens.json', 'keys.json'],
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests'],
     public: [
       {
         path: 'project-keys.json',
@@ -211,7 +226,14 @@ export default definePlugin({
     ],
   },
   data: {
-    state: [GitAccountsState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
+    state: [
+      GitAccountsState,
+      GitProjectKeysState,
+      GIT_ACCOUNT_TOKENS.state,
+      GIT_ACCOUNT_KEYS.state,
+      MergeClaimsState,
+      MergeRequestsState,
+    ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],

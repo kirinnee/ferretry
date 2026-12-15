@@ -27,6 +27,9 @@ import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
+import { MergeConsent } from './features/merge-consent/resolver.ts';
+import { MergeClaims } from './features/merge-consent/claims.ts';
+import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -36,6 +39,10 @@ import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
+import type { ProjectId } from '@ferretry/plugin-projects/contract';
+
+/** How long one `gh pr merge` waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
+const MERGE_WAIT_MS = 20_000;
 
 /**
  * Git accounts (daemon half): connects GitHub accounts by device flow and holds each token in its own sealed document.
@@ -53,7 +60,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel }) => {
-      const { projects, ferrets, pulls } = uses;
+      const { projects, ferrets, pulls, asks } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -191,9 +198,36 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
+      // Whether a ferret may merge (owner, Q4): the project's setting, a CLAUDE.md line on the default branch, or the owner's yes.
+      const consent = new MergeConsent({
+        state: kernel.state,
+        claim: (target, ask) => new MergeClaims(kernel.state).claim(target, ask),
+        setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
+        api: (account, call) => service.api(account, call),
+        asks: () => asks.current(),
+        nowMs: () => kernel.clock.nowMs(),
+        waitMs: MERGE_WAIT_MS,
+        sleep: ms => new Promise<void>(done => kernel.clock.after(milliseconds(ms), done)),
+        after: (ms, fn) => void kernel.clock.after(milliseconds(ms), fn),
+      });
+      // The agenda is bound after this build: join it as soon as it is there, so a merge question closes at its deadline
+      // and a late yes is refused even when nobody has run a merge since this daemon started.
+      const attachConsent = (left: number): void => {
+        const later = (): void => {
+          if (left > 0 && !kernel.lifecycle.stopping())
+            kernel.clock.after(milliseconds(1_000), () => attachConsent(left - 1));
+        };
+        // Not there yet (or still building): look again in a second.
+        void Promise.resolve()
+          .then(() => consent.attach())
+          .then(joined => (joined ? undefined : later()))
+          .catch(later);
+      };
+      attachConsent(120);
       const gh = new GhRunner({
         commonDirectory,
         accounts: service,
+        consent,
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
@@ -231,6 +265,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
+          ...mergeConsentRoutes({
+            consent,
+            find: async id => await projects.current()?.find(id as ProjectId),
+            accountExists: async id => (await service.list()).some(account => account.id === id),
+          }),
         },
         hooks: {
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
@@ -282,6 +321,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             api: (account, call) => service.api(account, call),
             jobLog: (account, job, options) => service.jobLog(account, job, options),
             run: (account, spec) => service.run(account, spec),
+            mergePull: (account, merge) => service.mergePull(account, merge),
             recordKeys: (account, keys) => service.recordKeys(account, keys),
             agentSocket: (account, project) => keyService.agentSocket(account, project),
             knownHostsFile: () => agents.knownHostsFile(),

@@ -917,7 +917,13 @@ describe('bounds', () => {
               createdAt: '2026-11-19T00:00:00.000Z',
             },
           ] as never,
+        api: async () => ({ status: 200, body: null, headers: {} }),
         run: () => new Promise(resolve => release.push(() => resolve({ exitCode: 0, stdout: '', stderr: '' }))),
+      },
+      consent: {
+        decide: async () => ({ allowed: false, sentence: 'unused' }),
+        dispatch: async () => ({ allowed: false, sentence: 'unused' }),
+        verify: async () => ({ allowed: false, sentence: 'unused' }),
       },
       projects: async () => [linked('/w')] as never,
       workFolder: async () => undefined,

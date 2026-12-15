@@ -1,4 +1,4 @@
-import { defineConfig, neverLoosens } from '@ferretry/kernel/contract';
+import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -20,25 +20,55 @@ const RuntimeNameSetting = z
     message: 'a runtime name has no padding space or control character',
   });
 
+/**
+ * Whether a ferret may merge a pull request of this project (owner, Q4): `ask` (the default: the owner says yes each
+ * time, unless the repository's own CLAUDE.md on its default branch says ferrets may), `always` (a standing yes), or
+ * `never` (no ferret merges, whatever else says). Raising authority from never to ask also needs the owner.
+ */
+export const MERGE_CONSENT_SETTINGS = ['ask', 'always', 'never'] as const;
+export const MergeConsentSettingSchema = z.enum(MERGE_CONSENT_SETTINGS);
+export type MergeConsentSetting = z.infer<typeof MergeConsentSettingSchema>;
+
 export const ProjectSettingsSchema = z.strictObject({
   /** What a ferret started from this project begins with. */
   defaults: z.strictObject({ runtime: RuntimeNameSetting.optional() }).optional(),
   /** Where the setup stands. */
   setup: z.strictObject({ completedAt: InstantSchema.optional() }).optional(),
+  /** What ferrets may do on their own in this project. */
+  consent: z.strictObject({ merge: MergeConsentSettingSchema.optional() }).optional(),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
+/** The merge setting a settings file states; an absent one is `ask`. */
+export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeConsentSetting =>
+  settings?.consent?.merge ?? 'ask';
+
 /**
- * `config/projects/<project-id>.yaml`. `configure`-axis (a remote editor needs `fleet.configure`). Nothing in it widens
- * authority or spend (a default runtime names a runtime that already exists, and a ferret still launches under that
- * runtime's own limits), so no edit is ever a loosening and none waits for the owner.
+ * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
+ * nothing; a standing merge consent (`consent.merge: always`) lets every ferret of the project merge without asking, so
+ * any rise in authority (never < ask < always), including removing never, waits for the owner.
+ */
+export function projectSettingsLoosens(
+  before: ProjectSettings | undefined,
+  after: ProjectSettings | undefined,
+): readonly string[] {
+  const rank = { never: 0, ask: 1, always: 2 } as const;
+  return rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
+    ? ['ferrets gain permission to merge pull requests of this project']
+    : [];
+}
+
+/**
+ * `config/projects/<project-id>.yaml`. `configure`-axis (a remote editor needs `fleet.configure`). A default runtime
+ * widens nothing (the runtime already exists, and a ferret still launches under its own limits); a standing merge consent
+ * does, so {@link projectSettingsLoosens} holds it for the owner's confirm.
  */
 export const PROJECT_SETTINGS_CONFIG = defineConfig({
   collection: 'projects',
   name: PROJECT_SETTINGS_NAME,
   schema: ProjectSettingsSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  loosens: projectSettingsLoosens,
 });
 
 /** The path of a project's settings file under `config/`, as the config routes name it. */

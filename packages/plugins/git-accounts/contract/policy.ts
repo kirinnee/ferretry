@@ -22,6 +22,7 @@ export const GIT_ACCOUNT_AUDIT = {
   projectKeyRemoved: 'git-account.project-key-removed',
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
+  mergeIntent: 'git-account.merge.intent',
 } as const;
 
 export const GIT_ACCOUNT_AUDIT_SKIP = {
@@ -47,4 +48,9 @@ export const GIT_ACCOUNT_GUARD = {
 /** Ferretry's `gh` answers a child's masked output and a sentence; never a token, an environment or a config file. */
 export const GIT_ACCOUNT_GH_GUARD = {
   none: "a gh child's own output with the account's token replaced; a refusal sentence; never a token or an environment",
+} as const satisfies GuardDeclaration;
+
+/** The merge-consent read answers the setting, a repository name, and a line of the repository's own CLAUDE.md with its commit. */
+export const GIT_ACCOUNT_MERGE_GUARD = {
+  none: 'a merge setting, repository names and the one CLAUDE.md or AGENTS.md line that gives ferrets leave, with its commit; never a token',
 } as const satisfies GuardDeclaration;

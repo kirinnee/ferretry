@@ -21,6 +21,7 @@
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
+import { mergeMutation, mergeShaped, SYNC_MERGE } from './merge-shape.ts';
 
 /** Subcommands per command. `api` has none (its own grammar below); `search` takes any one of its kinds. */
 const GH_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
@@ -131,6 +132,8 @@ function checkAddress(arg: string): void {
 
 function checkApi(args: readonly string[]): void {
   let endpoint: string | undefined;
+  let method: string | undefined;
+  let fields = false;
   for (let at = 1; at < args.length; at += 1) {
     const arg = args[at] as string;
     if (arg.startsWith('@') || arg.includes('=@')) refuse('an argument that reads a file');
@@ -150,6 +153,8 @@ function checkApi(args: readonly string[]): void {
       if (text.startsWith('@') || text.includes('=@')) refuse('an argument that reads a file');
       if (!TEXT_VALUED.has(name) && looksLocal(text)) refuse('a local path');
       if ((name === '-X' || name === '--method') && !METHODS.has(text)) refuse('an unknown method');
+      if (name === '-X' || name === '--method') method = text;
+      if (name === '-f' || name === '--raw-field') fields = true;
       if ((name === '-f' || name === '--raw-field') && !text.includes('=')) refuse('a field must be key=value');
       if ((name === '-H' || name === '--header') && /^host\s*:/iu.test(text)) refuse('the Host header is not set');
       continue;
@@ -171,6 +176,15 @@ function checkApi(args: readonly string[]): void {
   if (resource.includes('%') || resource.includes(';')) refuse('an encoded API resource');
   if (/^user\/(?:gpg_keys|keys|ssh_signing_keys)(?:\/|$)/u.test(resource))
     refuse('account keys are managed by the person on the Git accounts page');
+  // A write that can merge or queue a merge is refused wherever it comes from, save the one resource a merge is written
+  // to. Who may send that one is the caller's gate (a ferret's consent; a person's grant and passkey), never this seam's.
+  if (
+    (method ?? (fields ? 'POST' : 'GET')) !== 'GET' &&
+    mergeShaped(resource) &&
+    !(method === 'PUT' && SYNC_MERGE.test(resource))
+  )
+    refuse('a write that merges or queues a merge, other than the one pull request merge');
+  if (resource === 'graphql' && args.some(mergeMutation)) refuse('a GraphQL merge');
   if (resource === 'graphql' && (selected.includes('?') || args.some(arg => /\bmutation\b/u.test(arg))))
     refuse('raw GraphQL mutations are not run as an account; use a repository command');
 }

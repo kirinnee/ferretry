@@ -216,6 +216,7 @@ describe('git-accounts manifest', () => {
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:provider/device/:flowId',
+      'GET /v1/git-accounts/merge-consent/:project',
       'GET /v1/git-accounts/project-keys',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/:provider/device',
@@ -238,6 +239,11 @@ describe('git-accounts manifest', () => {
       'GET /v1/git-accounts/:provider/device/:flowId',
     ])
       expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);
+    // The merge consent a project page shows (owner, Q4): a read, a person's, and the same `use` axis as the account list.
+    expect([
+      byKey.get('GET /v1/git-accounts/merge-consent/:project')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/merge-consent/:project')?.caller,
+    ]).toEqual(['use', 'person']);
   });
   test('the CLI verbs are `fy git account add|ls|rm`, and Ferretry’s `fy gh` with its pane check (B10)', () => {
     expect(manifest.actions.cli.map(verb => verb.verb)).toEqual([
@@ -256,7 +262,7 @@ describe('git-accounts manifest', () => {
       '*.actions.githubusercontent.com',
       '*.blob.core.windows.net',
     ]);
-    expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json']);
+    expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json', 'merge-claims', 'merge-requests']);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
       'cliEnvReads',
