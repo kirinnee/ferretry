@@ -350,3 +350,38 @@ describe('one candidate allowance covers the nested folders Git names and the fi
     expect(skip(index, 'truncated')).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('the Files list never holds a private name (the ONE predicate in fence.ts)', () => {
+  const NAMES = {
+    '.bash_history': file(),
+    '.secrets': file(),
+    '.secrets.old': file(),
+    '.okta_aws_login_config': file(),
+    '.git-credentials': file(),
+    'credentials.txt': file(),
+    '.profile': file(),
+    '.envrc': file(),
+    'README.md': file(),
+  } as const;
+  const KEPT = ['.envrc', '.profile', 'README.md'];
+
+  test('the plain walk (a home folder is not a repository) leaves private names out and counts them denied', async () => {
+    const index = await build(disk({ ...NAMES }));
+
+    expect(paths(index).sort()).toEqual(KEPT);
+    expect(skip(index, 'denied')).toBe(6);
+  });
+
+  test('a Git list drops the same names, and a private name below a folder too', async () => {
+    const world = disk({ ...NAMES, deep: dir(), 'deep/.zsh_history': file(), 'deep/ok.ts': file() });
+    const git: ProjectIndexDeps['git'] = {
+      isInsideWorkTree: async () => true,
+      listFiles: async () => ({ paths: [...Object.keys(NAMES), 'deep/.zsh_history', 'deep/ok.ts'], truncated: false }),
+    };
+
+    const index = await build(world, { git });
+
+    expect(paths(index).sort()).toEqual([...KEPT, 'deep/ok.ts'].sort());
+    expect(skip(index, 'denied')).toBe(7);
+  });
+});

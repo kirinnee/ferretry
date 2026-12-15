@@ -234,6 +234,8 @@ export type ProjectRegistrationStatus =
       readonly message: string;
       /** The project this folder is inside, when that was the refusal: the screen offers to open it instead. */
       readonly inside?: ProjectRef;
+      /** The folder is the home folder or one above it, and no person has confirmed it: the screen offers two choices. */
+      readonly home?: true;
     }
   | {
       readonly phase: 'registered';

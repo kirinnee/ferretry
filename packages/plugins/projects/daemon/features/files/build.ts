@@ -26,6 +26,7 @@ import {
   type ProjectFolderCount,
   type ProjectIndexSummary,
 } from '../../../contract/index.ts';
+import { isSecretPath } from '../folders/fence.ts';
 import { GitTimedOut, type FolderPins, type PinRefusal } from './pins.ts';
 
 /**
@@ -405,6 +406,11 @@ async function admitted(
 ): Promise<SessionFileIndexEntry[]> {
   const kept: SessionFileIndexEntry[] = [];
   for (const file of files) {
+    // The ONE name predicate of the Files list (`fence.ts`): a key, a sign-in or a history is never held, so never searched.
+    if (isSecretPath(join(prefix, file.path))) {
+      tally(run.state.skips, 'denied', 1);
+      continue;
+    }
     const verdict = await run.judge.dir(pinned, parentOf(file.path));
     if (verdict === 'ok') kept.push(prefix === '' ? file : { path: join(prefix, file.path), name: file.name });
     else refuse(run.state, verdict);
@@ -415,7 +421,7 @@ async function admitted(
 /** One folder Git would not enter: a repository (indexed on its own), a linked worktree or submodule (named), or neither. */
 async function indexNested(parent: HeldRoot, folder: string, rel: string, run: Run): Promise<void> {
   const { state, limits } = run;
-  if (isSharedSecretPath(rel)) return void tally(state.skips, 'denied', 1);
+  if (isSharedSecretPath(rel) || isSecretPath(rel)) return void tally(state.skips, 'denied', 1);
   if (isIndexExcludedPath(rel) || depthOf(rel) > limits.maxDepth) return void tally(state.skips, 'excluded', 1);
   // Every folder from the parent down to the one Git named is judged like any other descendant (a repository under a
   // sign-in folder is under it), by the policy and the disk, before a marker is asked about or anything is held.
@@ -526,7 +532,7 @@ async function walk(root: HeldRoot, run: Run): Promise<void> {
           tally(state.skips, 'excluded', 1);
           continue;
         }
-        if (isSharedSecretPath(rel)) {
+        if (isSharedSecretPath(rel) || isSecretPath(rel)) {
           tally(state.skips, 'denied', 1);
           continue;
         }

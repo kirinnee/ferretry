@@ -4,6 +4,8 @@ import { err, ok, type Result } from '@ferretry/std';
 import {
   ExtraRepoMustBeAbsoluteMessage,
   ExtraRepoRequestSchema,
+  HOME_FOLDER_CODE,
+  HOME_FOLDER_WARNING,
   INSIDE_PROJECT_CODE,
   MAX_EXTRA_REPOS,
   REPO_CLASH_CODE,
@@ -78,6 +80,14 @@ const homeRefusal = (root: string): ProjectRefusal => ({
   message: `${basename(root) || root} is your home folder or a folder above it, so it cannot be a project. Pick a folder inside your home.`,
 });
 
+/** The home folder (or one above it) asked for as a project WITHOUT a person's confirmation: the app shows two choices. */
+const homeConfirmRefusal = (): ProjectRefusal => ({ code: HOME_FOLDER_CODE, message: HOME_FOLDER_WARNING });
+
+/** What a caller of `register` may add: only a person's route sets `confirmedHome`; the port other plugins use never does. */
+export interface RegisterOptions {
+  readonly confirmedHome?: boolean;
+}
+
 export interface RegistryDeps {
   readonly store: RegistryStore;
   readonly folders: ProjectFolders;
@@ -124,20 +134,23 @@ export class ProjectRegistry {
   async register(
     request: RegisterProjectRequest,
     progress?: ReportProgress,
+    options: RegisterOptions = {},
   ): Promise<Result<ProjectRegistration, ProjectRefusal>> {
+    // Only an existing folder can be the home folder (a new folder or a clone is made, so it cannot already be there).
+    const confirmedHome = options.confirmedHome === true && request.kind === 'existing-folder';
     const insideAlready = await this.refuseInside(request);
     if (insideAlready !== undefined) return err(insideAlready);
     const home = await this.deps.folders.home();
     // The named folder is judged before anything is made, and the resolved one after (a link into the home is the home).
     const named = ProjectPathSchema.safeParse(request.path);
-    if (named.success && isHomeOrAbove(resolve(named.data), home)) return err(homeRefusal(resolve(named.data)));
+    if (named.success && !confirmedHome && isHomeOrAbove(resolve(named.data), home)) return err(homeConfirmRefusal());
     let root: string;
     let git: ProjectInfo['git'] | undefined;
     try {
       root = await this.materialize(request, progress);
       const commonDirectory = await this.deps.folders.gitCommonDirectory(root);
       git = commonDirectory === undefined ? undefined : { commonDirectory };
-      if (isHomeOrAbove(root, home)) return err(homeRefusal(root));
+      if (!confirmedHome && isHomeOrAbove(root, home)) return err(homeConfirmRefusal());
     } catch (error) {
       return err(refusal(error));
     }

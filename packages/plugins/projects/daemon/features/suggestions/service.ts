@@ -143,6 +143,9 @@ export class ProjectSuggestions {
    * nothing. A folder the privacy policy does not accept is not remembered at all.
    */
   async markSeen(root: string): Promise<void> {
+    // The home folder (or one above it) is never remembered as a place to offer, whenever a ferret was started in it.
+    const [home, tempRoots] = await Promise.all([this.deps.home(), this.deps.tempRoots()]);
+    if (!suggestibleByName(root, { home, tempRoots })) return;
     const bound = this.deps.bound(new AbortController().signal, 'answer');
     if (!(await this.deps.visible([root], undefined, bound)).has(root)) return;
     await this.deps.store.update(file =>

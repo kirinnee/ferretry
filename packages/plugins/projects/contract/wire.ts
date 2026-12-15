@@ -139,6 +139,11 @@ export const RegisterProjectRequestSchema = z.discriminatedUnion('kind', [
     kind: z.literal('existing-folder'),
     path: ProjectPathSchema,
     name: z.string().trim().min(1).optional(),
+    /**
+     * A PERSON's explicit "use my home folder anyway". Without it a folder that is the home folder, or above it, is refused
+     * with `home_folder` (a sentence the app shows with two choices). A ferret that sends it is refused outright.
+     */
+    confirmHome: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal('confirmed-discovery'),
@@ -169,7 +174,13 @@ export const ProjectsFileSchema = z.strictObject({
 export type ProjectsFile = z.infer<typeof ProjectsFileSchema>;
 
 /** Why a registration or removal was refused. `registration_failed` is today's `project_registration_failed` (422). */
-export const PROJECT_REFUSAL_CODES = ['registration_failed', 'not_found', 'inside_project', 'repo_clash'] as const;
+export const PROJECT_REFUSAL_CODES = [
+  'registration_failed',
+  'not_found',
+  'inside_project',
+  'repo_clash',
+  'home_folder',
+] as const;
 
 /**
  * The code (and 422 body) of a repository from elsewhere that another project already holds, as its folder, something in it
@@ -182,6 +193,15 @@ export const REPO_CLASH_CODE = 'repo_clash';
  * the body names that project as `project: { id, name }` so a screen can offer to open it instead.
  */
 export const INSIDE_PROJECT_CODE = 'inside_project';
+/**
+ * The code (and 422 body) of a registration of the home folder, or a folder above it, without `confirmHome`. Its sentence is
+ * {@link HOME_FOLDER_WARNING}, which the app shows beside two choices: pick a folder inside, or use the home folder anyway.
+ */
+export const HOME_FOLDER_CODE = 'home_folder';
+
+/** What the daemon and the app both say when a project would be the whole home folder (owner words, one sentence per idea). */
+export const HOME_FOLDER_WARNING =
+  'This is your whole home folder. Ferrets and paired devices could see every file in it. Pick a project folder inside it instead.';
 export type ProjectRefusalCode = (typeof PROJECT_REFUSAL_CODES)[number];
 export const ProjectRefusalSchema = z.strictObject({
   code: z.enum(PROJECT_REFUSAL_CODES),

@@ -27,6 +27,77 @@ export const isPrivateBelowHome = (relative: readonly string[]): boolean =>
  */
 export const isDeniedName = (name: string): boolean => isSecretFolderName(name) || isSecretFileName(name);
 
+/**
+ * What the Files list may show of one path below a project folder (segments joined by `/`). ONE predicate, read by the
+ * index build (so a private name is never held, and so never searched) AND by the Files route (so an index that somehow held
+ * one still never answers it).
+ *
+ * - `secret`: never listed to anyone, toggle or not (keys, sign-ins, shell history, Ferretry's and the harnesses' own homes).
+ * - `hidden`: an ordinary dot-entry. Listed only when the person turns on "Show hidden".
+ * - `plain`: listed.
+ */
+export type FileVisibility = 'secret' | 'hidden' | 'plain';
+
+/** Dot-entries a project keeps in the open: shown without the toggle. Small and explicit; `.envrc` is NOT here (it holds secrets). */
+const OPEN_DOT_NAMES: ReadonlySet<string> = new Set([
+  '.github',
+  '.gitignore',
+  '.gitattributes',
+  '.editorconfig',
+  '.nvmrc',
+  '.tool-versions',
+]);
+const OPEN_DOT_PREFIXES: readonly string[] = ['.prettierrc', '.eslintrc'];
+
+/** Secret names beyond the shared list in `@ferretry/std`, judged on the folded name of ONE segment. */
+const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
+  /^\.secrets/,
+  /^\.okta/,
+  /^\.ferretry/,
+  /^\.claude/,
+  /^\.codex/,
+  /^\.aws$/,
+  /^\.kube$/,
+  /^\.git-credentials/,
+  /^credentials/,
+  /_history$/,
+];
+
+/** Pairs that are secret only together (`.docker/config.json` holds a registry sign-in; the rest of `.docker` is ordinary). */
+const SECRET_SEGMENT_PAIRS: readonly (readonly [string, string])[] = [
+  ['.config', 'gh'],
+  ['.docker', 'config.json'],
+];
+
+/** Whether the path names a key, a sign-in or a history the Files list never shows. Judged on every segment. */
+export const isSecretPath = (rel: string): boolean => {
+  const segments = rel.split('/').filter(segment => segment !== '');
+  const folded = segments.map(foldName);
+  return (
+    segments.some(
+      (segment, index) => isDeniedName(segment) || SECRET_SEGMENT_PATTERNS.some(p => p.test(folded[index] as string)),
+    ) ||
+    folded.some((name, index) =>
+      SECRET_SEGMENT_PAIRS.some(([first, second]) => name === first && folded[index + 1] === second),
+    ) ||
+    isPrivateFolder(segments)
+  );
+};
+
+/** Whether the path has a dot-entry that is not one a project keeps in the open. */
+export const isHiddenPath = (rel: string): boolean =>
+  rel
+    .split('/')
+    .filter(segment => segment !== '')
+    .map(foldName)
+    .some(
+      name =>
+        name.startsWith('.') && !OPEN_DOT_NAMES.has(name) && !OPEN_DOT_PREFIXES.some(prefix => name.startsWith(prefix)),
+    );
+
+export const visibilityOf = (rel: string): FileVisibility =>
+  isSecretPath(rel) ? 'secret' : isHiddenPath(rel) ? 'hidden' : 'plain';
+
 /** Every private folder as an absolute spelling under `home`: the paths whose REAL location is then looked up per request. */
 export const privateSpellings = (home: string): readonly string[] => {
   const base = home.replace(/\/+$/, '');

@@ -1,4 +1,5 @@
 import { FerretSearchQuerySchema } from '@ferretry/core-ferrets/contract';
+import { isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type CallContext,
@@ -20,6 +21,7 @@ import { belowHome } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { ProjectFolderRefused } from './build.ts';
 import { type CachedStatus, IndexCacheBusy, type ProjectIndexCache } from './cache.ts';
+import { listable } from './listing.ts';
 import { searchFiles } from './search.ts';
 
 /** The project a request names, or the 400/404 that says why not. */
@@ -46,6 +48,16 @@ function limitOf(raw: string | undefined): number {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PROJECT_FILE_MATCHES)
     throw new ApiError(400, `limit is a whole number from 1 to ${String(MAX_PROJECT_FILE_MATCHES)}`, 'invalid_limit');
   return limit;
+}
+
+/**
+ * `?showHidden=true`: the person turned on "Show hidden". Only `true` or `false` is a value. A ferret never gets hidden
+ * entries, whatever it sends (the route is a person's, so this is the second lock). The secret set is never shown either way.
+ */
+function showHiddenOf(call: CallContext, raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  if (raw !== 'true' && raw !== 'false') throw new ApiError(400, 'showHidden is true or false', 'invalid_show_hidden');
+  return raw === 'true' && !isFerretCall(call);
 }
 
 /** A folder that cannot be indexed is told apart: private (403) from not there (404). Nothing else is said about it. */
@@ -109,16 +121,17 @@ export const filesRoute =
   (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
   async call => {
     for (const [name] of call.request.query) {
-      if (name !== 'q' && name !== 'limit')
+      if (name !== 'q' && name !== 'limit' && name !== 'showHidden')
         throw new ApiError(400, `unknown files parameter ${name}`, 'unknown_parameter');
     }
     const project = await projectOf(registry, call.params.get('id'));
     const query = queryOf(queryValue(call.request, 'q'));
     const limit = limitOf(queryValue(call.request, 'limit'));
+    const showHidden = showHiddenOf(call, queryValue(call.request, 'showHidden'));
     const held = await admit(call, cache, project, place)
       .then(() => cache.read(project.id, project.path))
       .catch(refusal);
-    const matches = searchFiles(held.index.files, query, limit);
+    const matches = searchFiles(listable(held.index.files, showHidden), query, limit);
     const answer: ProjectFilesAnswer = {
       files: [...matches.files],
       total: matches.total,
