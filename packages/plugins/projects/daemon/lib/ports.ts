@@ -35,6 +35,13 @@ export interface ProjectFolders {
   gitCommonDirectory(root: string): Promise<string | undefined>;
   /** The owner's home folder, resolved (no link on the way). */
   home(): Promise<string>;
+  /** The daemon's own temp folder (`os.tmpdir()`), as given and resolved: a folder inside it is scratch, never a suggestion. */
+  tempRoots(): Promise<readonly string[]>;
+  /**
+   * The address of the repository's remote (`origin`, else the first), AS WRITTEN: it may carry a token, so a caller reduces it
+   * to `host/owner/name` before anything is kept or said. `undefined` when there is no remote or git cannot say.
+   */
+  gitRemote(root: string): Promise<string | undefined>;
   /**
    * Whether `root` is a real checkout of the repository whose common directory is `common`: git itself, asked at `root`,
    * names `root` as the work tree's top, the same common directory, and not a bare repository. A folder that merely

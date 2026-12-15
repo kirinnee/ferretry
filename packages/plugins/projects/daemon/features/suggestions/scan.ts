@@ -8,7 +8,8 @@ import {
 import { isAtOrUnder, isHomeOrAbove } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import type { FolderBrowser, FolderVerdict } from '../folders/port.ts';
-import { commonDirOfGitFile, GITFILE_READ_LIMIT } from '../repos/scan.ts';
+import { commonDirOfGitFile, CONFIG_READ_LIMIT, GITFILE_READ_LIMIT } from '../repos/scan.ts';
+import { remoteLabelOfConfig } from './remote-label.ts';
 
 /** How far below the home a repository is looked for: a repository at most this many names down (`~/a/b/c/repo` is 4). */
 const MAX_SUGGEST_DEPTH = 4;
@@ -56,7 +57,7 @@ export interface SuggestScanDeps {
 }
 
 /** A suggestion as the scan makes it: without `ferretsRan` (the scan knows nothing about ferrets), with the checkouts it folded. */
-type ScannedSuggestion = Omit<ProjectSuggestion, 'ferretsRan'> & {
+type ScannedSuggestion = Omit<ProjectSuggestion, 'ferretsRan' | 'lastActivity'> & {
   /** Every checkout folded into it (a repository's main folder and linked worktrees, or all of a group's): what "Not now" hides with it. */
   readonly checkouts: readonly string[];
 };
@@ -71,6 +72,8 @@ export interface SuggestScanResult {
 interface Unit {
   readonly common: string;
   readonly checkouts: string[];
+  /** Where its remote points (`host/owner/name`), when a checkout's own `.git/config` said. */
+  remote?: string;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -194,7 +197,7 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
           .filter(entry => entry.kind === 'directory' && isSuggestibleName(entry.name))
           .map(entry => ({ name: entry.name, abs: `${folder.real === '/' ? '' : folder.real}/${entry.name}` }))
           .filter(child => !covered(child.abs));
-        const looked = new Map<string, { git: string | undefined; repo: boolean } | 'skip'>();
+        const looked = new Map<string, { git: string | undefined; config?: string; repo: boolean } | 'skip'>();
         for (let at = 0; at < children.length && !halted; ) {
           // Each child probed is charged first: a wide folder cannot cost more than the one cap says.
           const batch: typeof children = [];
@@ -213,10 +216,11 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
                 looked.set(child.name, { git: undefined, repo: false });
                 return;
               }
-              looked.set(child.name, {
-                git: await folder.readText(`${child.name}/.git`, GITFILE_READ_LIMIT),
-                repo: true,
-              });
+              const [git, config] = await Promise.all([
+                folder.readText(`${child.name}/.git`, GITFILE_READ_LIMIT),
+                folder.readText(`${child.name}/.git/config`, CONFIG_READ_LIMIT),
+              ]);
+              looked.set(child.name, { git, ...(config === undefined ? {} : { config }), repo: true });
             }),
           );
           if ((await within(probes)) === undefined) {
@@ -239,6 +243,7 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
           if (ownedCommons.has(common)) continue;
           const unit = units.get(common) ?? { common, checkouts: [] };
           unit.checkouts.push(child.abs);
+          unit.remote ??= remoteLabelOfConfig(found.config);
           units.set(common, unit);
         }
       } finally {
@@ -259,6 +264,8 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
     path: item.path,
     name: basename(item.path),
     kind: 'repo',
+    tier: item.unit.remote === undefined ? 'git' : 'remote',
+    ...(item.unit.remote === undefined ? {} : { remote: item.unit.remote }),
     repoCount: 1,
     repoNames: [named(item.unit)],
     checkouts: [...item.unit.checkouts].sort(byText),
@@ -283,6 +290,7 @@ export async function scanSuggestions(deps: SuggestScanDeps): Promise<SuggestSca
       path: parent,
       name: basename(parent),
       kind: 'folder',
+      tier: items.some(item => item.unit.remote !== undefined) ? 'remote' : 'git',
       repoCount: items.length,
       repoNames: names.slice(0, MAX_SUGGESTION_REPO_NAMES),
       checkouts: items.flatMap(item => item.unit.checkouts).sort(byText),

@@ -110,14 +110,13 @@ async function world() {
     held.observe?.({ ferret: 'f1' as FerretId, name: 'worker', role: 'helper', folder, by: 'owner' });
     await host.settle();
   };
+  const answer = async () =>
+    (await host.request('GET', '/v1/projects/suggestions', { as: owner() })).json<SuggestionsAnswer>();
   /** The folders suggested now (a ferret started there; no scan has run). */
-  const paths = async () =>
-    (await host.request('GET', '/v1/projects/suggestions', { as: owner() }))
-      .json<SuggestionsAnswer>()
-      .suggestions.map(suggestion => suggestion.path);
+  const paths = async () => (await answer()).suggestions.map(suggestion => suggestion.path);
   const registered = async () =>
     (await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>().map(project => project.path);
-  return { parent, home, fyHome, start, paths, registered };
+  return { parent, home, fyHome, start, paths, answer, registered };
 }
 
 describe('a ferret starting in a repository suggests it and registers nothing, through the real start event (W-42)', () => {
@@ -131,6 +130,22 @@ describe('a ferret starting in a repository suggests it and registers nothing, t
     await w.start(join(w.home, 'work', 'alpha-wt'));
     expect(await w.paths()).toEqual([alpha]);
     expect(await w.registered()).toEqual([]);
+  });
+
+  test('a repository with a remote is offered first and named by host/owner/name, through the real folders adapter (P3b)', async () => {
+    const w = await world();
+    const plain = await repository(join(w.home, 'work', 'plain'));
+    const alpha = await repository(join(w.home, 'work', 'alpha'));
+    // A local remote add: no network is touched, and the URL carries a token that must never be said.
+    await git(alpha, 'remote', 'add', 'origin', 'https://me:ghp_SECRET@github.com/o/alpha.git');
+    await w.start(plain);
+    await w.start(alpha);
+    const answer = await w.answer();
+    expect(answer.suggestions.map(suggestion => [suggestion.path, suggestion.tier, suggestion.remote])).toEqual([
+      [alpha, 'remote', 'github.com/o/alpha'],
+      [plain, 'git', undefined],
+    ]);
+    expect(JSON.stringify(answer)).not.toContain('SECRET');
   });
 
   test('the owner’s home, tracked by git, is not a project (MUST 1)', async () => {

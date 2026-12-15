@@ -38,18 +38,30 @@ export const MAX_SUGGESTION_CANDIDATES = MAX_SUGGESTIONS + MAX_DISMISSED_SUGGEST
 export const SUGGESTION_STOP_REASONS = ['folders', 'time', 'names', 'suggestions'] as const;
 export type SuggestionStopReason = (typeof SUGGESTION_STOP_REASONS)[number];
 
+/**
+ * How firmly a folder looks like a project, best first: a git repository with a remote, a git repository without one, a plain
+ * folder. The list is ranked by it (then by use), so a scratch repository never sits above the owner's real ones.
+ */
+export const SUGGESTION_TIERS = ['remote', 'git', 'plain'] as const;
+export type SuggestionTier = (typeof SUGGESTION_TIERS)[number];
+
 export const ProjectSuggestionSchema = z.strictObject({
   /** Absolute and resolved: the folder `confirmed-discovery` would register. */
   path: ProjectPathSchema,
   name: z.string().min(1),
-  /** A repository itself, or a plain folder holding repositories. */
-  kind: z.enum(['repo', 'folder']),
-  /** How many repositories it holds (a repository and its linked worktrees count once); 1 for a `repo`. */
-  repoCount: z.number().int().min(1),
+  /** A repository itself, a plain folder holding repositories, or a folder ferrets ran in that nothing else said anything about. */
+  kind: z.enum(['repo', 'folder', 'recent']),
+  tier: z.enum(SUGGESTION_TIERS),
+  /** Where the repository's remote points, as `host/owner/name`: never the remote as written, which may carry a token. */
+  remote: z.string().min(1).max(512).optional(),
+  /** How many repositories it holds (a repository and its linked worktrees count once); 1 for a `repo`, 0 for a `recent` folder (nobody looked inside). */
+  repoCount: z.number().int().min(0),
   /** A few of their folder names, by name. */
   repoNames: z.array(z.string().min(1)).max(MAX_SUGGESTION_REPO_NAMES),
   /** A ferret has been started here (or inside it). */
   ferretsRan: z.boolean(),
+  /** When a ferret last used it, when the ferret list said. */
+  lastActivity: InstantSchema.optional(),
 });
 export type ProjectSuggestion = z.infer<typeof ProjectSuggestionSchema>;
 

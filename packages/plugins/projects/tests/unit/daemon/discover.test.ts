@@ -93,6 +93,36 @@ describe('isAmbientRoot (V-B1 MUST 1)', () => {
   });
 });
 
+describe("isAmbientRoot: the daemon's temp folder, scratchpads and worktrees (P3b)", () => {
+  const home = '/home/owner';
+  test.each([
+    ["the daemon's own temp folder", '/run/user/1000/tmp123', ['/run/user/1000']],
+    ['its resolved spelling too', '/data/tmp/job', ['/run/user/1000', '/data/tmp']],
+    ['a scratchpad segment', '/home/owner/work/scratchpad/repo', []],
+    ['a scratchpad segment, any case', '/srv/Scratchpad/repo', []],
+    ['an agent scratchpad outside the home', '/tmp/claude-1000/-home-o-ws/abc/scratchpad', []],
+    ['a .worktrees folder', '/srv/code/.worktrees/feature', []],
+  ])('%s is not a project', (_name, root, temp) => {
+    expect(isAmbientRoot(root, home, temp)).toBe(true);
+  });
+  test.each([
+    ["a folder beside the daemon's temp folder", '/run/user/1000-other/repo', ['/run/user/1000']],
+    ['a name that only contains the word', '/home/owner/work/scratchpads/repo', []],
+    ['a worktrees-named folder that is not .worktrees', '/home/owner/worktrees/repo', []],
+    ['a repository when the temp folder is the home or above it', '/home/owner/work/alpha', ['/home']],
+  ])('%s is one', (_name, root, temp) => {
+    expect(isAmbientRoot(root, home, temp)).toBe(false);
+  });
+  test("a ferret started in the daemon's temp folder marks nothing", async () => {
+    const over = registryOver(
+      fakeMachine(['/run/user/1000/job'], { '/run/user/1000/job': '/run/user/1000/job/.git' }, [], {
+        temp: ['/run/user/1000'],
+      }),
+    );
+    expect(await note(over, '/run/user/1000/job')).toEqual([]);
+  });
+});
+
 describe('noteStartedFolder refuses what git does not call a checkout, and Ferretry’s own home (V-B1)', () => {
   test('a root git does not name as the checkout of that repository marks nothing (MUST 2)', async () => {
     const over = registryOver(

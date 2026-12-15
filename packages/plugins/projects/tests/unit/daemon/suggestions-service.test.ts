@@ -33,6 +33,7 @@ const found = (...paths: string[]): SuggestScanResult => ({
     path,
     name: path.slice(path.lastIndexOf('/') + 1),
     kind: 'folder' as const,
+    tier: 'git' as const,
     repoCount: 2,
     repoNames: ['a', 'b'],
     checkouts: [`${path}/a`, `${path}/b`],
@@ -53,6 +54,16 @@ function over(
     isDirectory?: (path: string) => Promise<boolean>;
     bound?: (signal: AbortSignal, work: 'scan' | 'cleanup' | 'answer') => SuggestBound;
     scan?: (projects: readonly ProjectInfo[], bound: SuggestBound) => Promise<SuggestScanResult>;
+    /** Whether a folder is there when the answer is made (default: every one is). */
+    exists?: (path: string) => Promise<boolean>;
+    /** The daemon's temp folders. */
+    temp?: string[];
+    /** The folders ferrets ran in (the ferret list), newest first. */
+    ferretFolders?: { folder: string; lastActivity: Instant }[];
+    /** folder -> its git common directory, for the folders that are work trees. */
+    repositories?: Record<string, string>;
+    /** repository root -> the remote as written. */
+    remotes?: Record<string, string>;
   } = {},
 ) {
   let file: SuggestionsFile = { format: 1, dismissed: [], groups: [], seen: [] };
@@ -70,6 +81,14 @@ function over(
     bound: options.bound ?? (() => UNBOUNDED),
     visible: options.visible ?? (async paths => new Set(paths)),
     isDirectory: options.isDirectory ?? (async path => folders.has(path)),
+    machine: {
+      isDirectory: options.exists ?? (async () => true),
+      mayName: async () => true,
+      gitCommonDirectory: async path => options.repositories?.[path],
+      gitRemote: async root => options.remotes?.[root],
+    },
+    tempRoots: async () => options.temp ?? [],
+    ferretFolders: async () => options.ferretFolders ?? [],
     home: async () => HOME,
     now: () => '2026-12-14T09:00:00.000Z' as Instant,
     requestRun: () => {
@@ -122,7 +141,10 @@ describe('ProjectSuggestions', () => {
   });
 
   test('a folder a ferret ran in marks the suggestion that holds it, and is offered itself when no scan reached it', async () => {
-    const { service } = over({ result: found(`${HOME}/ws/nitroso`) });
+    const { service } = over({
+      result: found(`${HOME}/ws/nitroso`),
+      repositories: { [`${HOME}/deep/er/than/the/scan/repo`]: `${HOME}/deep/er/than/the/scan/repo/.git` },
+    });
     await service.runScan();
     await service.markSeen(`${HOME}/ws/nitroso/zinc`);
     await service.markSeen(`${HOME}/deep/er/than/the/scan/repo`);
@@ -313,6 +335,7 @@ describe('the answer limit comes after "Not now" (finding 6)', () => {
       path: `${HOME}/r${String(n).padStart(4, '0')}`,
       name: `r${n}`,
       kind: 'repo' as const,
+      tier: 'git' as const,
       repoCount: 1,
       repoNames: [`r${n}`],
       checkouts: [`${HOME}/r${String(n).padStart(4, '0')}`],
@@ -417,7 +440,9 @@ describe('the clean-up after a scan (findings 3 and 7)', () => {
 
 describe('"Not now" is exact unless the row folded checkouts (round 2, finding 4)', () => {
   const group = (path: string, ...checkouts: string[]): SuggestScanResult => ({
-    suggestions: [{ path, name: 'g', kind: 'folder', repoCount: checkouts.length, repoNames: ['x'], checkouts }],
+    suggestions: [
+      { path, name: 'g', kind: 'folder', tier: 'git', repoCount: checkouts.length, repoNames: ['x'], checkouts },
+    ],
   });
 
   test('a plain folder put off before a scan hides nothing the scan later finds below it', async () => {
@@ -430,6 +455,7 @@ describe('"Not now" is exact unless the row folded checkouts (round 2, finding 4
           path: `${HOME}/Workspace/repo`,
           name: 'repo',
           kind: 'repo',
+          tier: 'git',
           repoCount: 1,
           repoNames: ['repo'],
           checkouts: [`${HOME}/Workspace/repo`],
@@ -459,6 +485,7 @@ describe('"Not now" is exact unless the row folded checkouts (round 2, finding 4
       path,
       name: path,
       kind: 'repo' as const,
+      tier: 'git' as const,
       repoCount: 1,
       repoNames: ['r'],
       checkouts: [path],
@@ -529,5 +556,208 @@ describe('an answer never waits on a slow privacy pass (round 2, finding 2)', ()
     });
     await service.markSeen(`${HOME}/a`);
     expect(works).toEqual(['answer']);
+  });
+});
+
+const T = '2026-12-14T09:00:00.000Z' as Instant;
+const ago = (hours: number): Instant => new Date(Date.parse(T) - hours * 3_600_000).toISOString() as Instant;
+const tiers = (answer: SuggestionsAnswer) => answer.suggestions.map(suggestion => [suggestion.path, suggestion.tier]);
+
+describe('the one predicate: nothing temporary, scratch or linked is ever suggested (every source, both sides)', () => {
+  const NEVER = [
+    ['/tmp/x', 'under /tmp'],
+    ['/var/tmp/x', 'under /var/tmp'],
+    ['/private/tmp/x', 'under /private/tmp'],
+    ['/var/folders/ab/cd/T/x', 'under /var/folders'],
+    ['/private/var/folders/ab/cd/T/x', 'under /private/var/folders'],
+    ['/run/user/1000/tmpx', "under the daemon's own temp folder"],
+    ['/tmp/claude-1000/-home-me-ws/f9f1/scratchpad', 'a scratchpad segment'],
+    [`${HOME}/ws/scratchpad/repo`, 'a scratchpad segment inside the home'],
+    [`${HOME}/ws/.worktrees/feature`, 'under a .worktrees folder'],
+  ] as const;
+
+  test.each(NEVER)('a ferret folder %s (%s) is not offered', async (folder: string) => {
+    const { service } = over({
+      temp: ['/run/user/1000'],
+      ferretFolders: [{ folder, lastActivity: T }],
+      repositories: { [folder]: `${folder}/.git` },
+    });
+    expect(paths(await service.answer())).toEqual([]);
+  });
+
+  test.each(NEVER)('a stored folder %s (%s) is not shown and the next scan drops it', async (folder: string) => {
+    const { service, put, file } = over({ temp: ['/run/user/1000'], exists: async () => true, folders: [folder] });
+    put({ seen: [folder, `${HOME}/real`] });
+    expect(paths(await service.answer())).toEqual([`${HOME}/real`]);
+    await service.runScan();
+    expect(file().seen).not.toContain(folder);
+  });
+
+  test('a scan result under such a place is not shown either', async () => {
+    const { service } = over({ result: found('/tmp/x/ws', `${HOME}/ws/scratchpad/ws`, `${HOME}/ws/ok`) });
+    await service.runScan();
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/ok`]);
+  });
+
+  test('the other side: a place that only looks similar is offered', async () => {
+    const folders = [
+      `${HOME}/tmp-notes`,
+      `${HOME}/scratchpads`,
+      `${HOME}/worktrees/x`,
+      '/srv/tmpish/repo',
+      `${HOME}/ws/repo`,
+    ];
+    const { service } = over({
+      temp: ['/run/user/1000'],
+      ferretFolders: folders.map(folder => ({ folder, lastActivity: T })),
+    });
+    expect(paths(await service.answer()).sort()).toEqual([...folders].sort());
+  });
+
+  test("the daemon's temp folder never hides the owner's whole home (a home that sits inside a temp folder is still theirs)", async () => {
+    const { service } = over({
+      temp: [HOME.slice(0, HOME.lastIndexOf('/'))],
+      ferretFolders: [{ folder: `${HOME}/ws/repo`, lastActivity: T }],
+    });
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/repo`]);
+  });
+
+  test('a folder that is gone is not offered, from the ferret list or from what is stored', async () => {
+    const { service, put } = over({
+      exists: async path => path !== `${HOME}/gone` && path !== `${HOME}/gone-seen`,
+      ferretFolders: [
+        { folder: `${HOME}/gone`, lastActivity: T },
+        { folder: `${HOME}/here`, lastActivity: T },
+      ],
+    });
+    put({ seen: [`${HOME}/gone-seen`] });
+    expect(paths(await service.answer())).toEqual([`${HOME}/here`]);
+  });
+
+  test("a linked checkout of a registered project's repository, or of its extra repository, is not offered; its own main folder is a project already", async () => {
+    const main = `${HOME}/ws/app`;
+    const extra = '/srv/extra';
+    const { service, state } = over({
+      ferretFolders: [
+        { folder: `${HOME}/ws/app-worktrees/feature`, lastActivity: T },
+        { folder: '/srv/extra-worktrees/feature', lastActivity: T },
+        { folder: `${HOME}/ws/other-worktrees/feature`, lastActivity: T },
+      ],
+      repositories: {
+        [`${HOME}/ws/app-worktrees/feature`]: `${main}/.git`,
+        '/srv/extra-worktrees/feature': `${extra}/.git`,
+        [`${HOME}/ws/other-worktrees/feature`]: `${HOME}/ws/other/.git`,
+      },
+    });
+    state.projects = [
+      {
+        ...project(main),
+        git: { commonDirectory: `${main}/.git` },
+        extraRepos: [{ path: extra, commonDirectory: `${extra}/.git` }],
+      } as unknown as ProjectInfo,
+    ];
+    // The third is a checkout of a repository nobody registered: it is offered, named by the repository's main folder.
+    expect(paths(await service.answer())).toEqual([`${HOME}/ws/other`]);
+  });
+
+  test("a scan row that is, holds or is a checkout of a project's extra or inside repository is not shown (read time); a stranger is", async () => {
+    const { service, state } = over({
+      result: found(
+        `${HOME}/toolkit`,
+        `${HOME}/libs`,
+        `${HOME}/toolkit-wt`,
+        `${HOME}/ws/app/inner`,
+        `${HOME}/stranger`,
+      ),
+    });
+    await service.runScan();
+    expect(paths(await service.answer())).toHaveLength(5);
+    state.projects = [
+      {
+        ...project(`${HOME}/ws/app`),
+        repos: [{ path: 'inner' }],
+        extraRepos: [
+          { path: `${HOME}/toolkit`, commonDirectory: `${HOME}/toolkit/.git` },
+          { path: `${HOME}/libs/toolkit`, commonDirectory: `${HOME}/libs/toolkit/.git` },
+          // A checkout of the repository the scan row `toolkit-wt` stands for: it shares that row's git directory.
+          { path: '/srv/elsewhere', commonDirectory: `${HOME}/toolkit-wt/.git` },
+        ],
+      } as unknown as ProjectInfo,
+    ];
+    expect(paths(await service.answer())).toEqual([`${HOME}/stranger`]);
+  });
+
+  test('a folder inside a repository is offered as that repository, once, with the newest use', async () => {
+    const root = `${HOME}/ws/app`;
+    const { service } = over({
+      ferretFolders: [
+        { folder: `${root}/packages/a`, lastActivity: ago(1) },
+        { folder: root, lastActivity: ago(5) },
+      ],
+      repositories: { [`${root}/packages/a`]: `${root}/.git`, [root]: `${root}/.git` },
+    });
+    const answer = await service.answer();
+    expect(paths(answer)).toEqual([root]);
+    expect(answer.suggestions[0]).toMatchObject({ kind: 'repo', ferretsRan: true, lastActivity: ago(1) });
+  });
+});
+
+describe('ranking: git repos with a remote, then without, then plain folders', () => {
+  test('the tier decides before use; inside a tier the newest use comes first, then the path', async () => {
+    const a = (name: string) => `${HOME}/ws/${name}`;
+    const { service } = over({
+      ferretFolders: [
+        { folder: a('plain-new'), lastActivity: ago(1) },
+        { folder: a('local-new'), lastActivity: ago(2) },
+        { folder: a('hosted-old'), lastActivity: ago(30) },
+        { folder: a('hosted-new'), lastActivity: ago(3) },
+        { folder: a('local-old'), lastActivity: ago(40) },
+      ],
+      repositories: {
+        [a('local-new')]: `${a('local-new')}/.git`,
+        [a('local-old')]: `${a('local-old')}/.git`,
+        [a('hosted-old')]: `${a('hosted-old')}/.git`,
+        [a('hosted-new')]: `${a('hosted-new')}/.git`,
+      },
+      remotes: { [a('hosted-old')]: 'git@github.com:o/old.git', [a('hosted-new')]: 'https://github.com/o/new.git' },
+    });
+    const answer = await service.answer();
+    expect(tiers(answer)).toEqual([
+      [a('hosted-new'), 'remote'],
+      [a('hosted-old'), 'remote'],
+      [a('local-new'), 'git'],
+      [a('local-old'), 'git'],
+      [a('plain-new'), 'plain'],
+    ]);
+    expect(answer.suggestions[0]).toMatchObject({ remote: 'github.com/o/new', kind: 'repo' });
+    expect(answer.suggestions[4]).toMatchObject({ kind: 'recent', repoCount: 0 });
+  });
+
+  test('a remote carrying a token is said as host/owner/name only', async () => {
+    const root = `${HOME}/ws/app`;
+    const { service } = over({
+      ferretFolders: [{ folder: root, lastActivity: T }],
+      repositories: { [root]: `${root}/.git` },
+      remotes: { [root]: 'https://me:ghp_SECRET@github.com/o/app.git' },
+    });
+    const answer = await service.answer();
+    expect(answer.suggestions[0]?.remote).toBe('github.com/o/app');
+    expect(JSON.stringify(answer)).not.toContain('SECRET');
+  });
+
+  test('a scanned folder holding a repository with a remote outranks a scanned one without', async () => {
+    const { service } = over({
+      result: {
+        suggestions: [
+          { ...found(`${HOME}/a`).suggestions[0]!, tier: 'git' as const },
+          { ...found(`${HOME}/b`).suggestions[0]!, tier: 'remote' as const },
+        ],
+      },
+    });
+    await service.runScan();
+    expect(tiers(await service.answer())).toEqual([
+      [`${HOME}/b`, 'remote'],
+      [`${HOME}/a`, 'git'],
+    ]);
   });
 });

@@ -12,6 +12,7 @@ const repo = (path: string, extra: Partial<SuggestedRow> = {}): SuggestedRow => 
   path,
   name: path.slice(path.lastIndexOf('/') + 1),
   kind: 'repo',
+  tier: 'git',
   repoCount: 1,
   repoNames: [path.slice(path.lastIndexOf('/') + 1)],
   ferretsRan: false,
@@ -21,6 +22,7 @@ const folder = (path: string, repoNames: string[], repoCount = repoNames.length)
   path,
   name: path.slice(path.lastIndexOf('/') + 1),
   kind: 'folder',
+  tier: 'git',
   repoCount,
   repoNames,
   ferretsRan: false,
@@ -74,7 +76,7 @@ describe('ProjectSuggestions', () => {
       '/home/k/scratch',
       '/home/k/Workspace/nitroso',
     ]);
-    expect(must(rows[0], 'the first row').textContent).toContain('Git repository · ferrets ran here, last 2h ago');
+    expect(must(rows[0], 'the first row').textContent).toContain('Git repo · ferrets ran here, last 2h ago');
     expect(must(rows[1], 'the second row').textContent).toContain('4 repos: a, b, c, d');
     expect(must(mounted.container.querySelector('h2'), 'the heading').textContent).toBe('Suggested (2)');
     expect([...mounted.container.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual([

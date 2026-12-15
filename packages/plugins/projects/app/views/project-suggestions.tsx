@@ -6,7 +6,7 @@
  * "Not now" (remembered by the daemon). There is deliberately no "make all": a bulk action is an automatic scan with a
  * human-shaped delay in front of it. Plain folders keep working; nothing here is needed to start a ferret.
  *
- * IT DOES NOT DECIDE WHAT IS SUGGESTED. `suggestedRows` merges the daemon's list with the ferret list and this renders that
+ * IT DOES NOT DECIDE WHAT IS SUGGESTED. `suggestedRows` ranks the daemon's list and this renders that
  * list; the daemon alone decides what a repository, a folder of repositories or a project is.
  *
  * NULL IS NOT EMPTY. `rows === null` means nothing was read, which is said as such, never drawn as "nothing to suggest".

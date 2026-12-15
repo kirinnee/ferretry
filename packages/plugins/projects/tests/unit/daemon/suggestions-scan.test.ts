@@ -3,7 +3,9 @@ import type { WorkBudget } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { MAX_DISMISSED_SUGGESTIONS, MAX_SUGGESTION_CANDIDATES, MAX_SUGGESTIONS } from '../../../contract/index.ts';
+import type { ProjectInfo } from '../../../contract/index.ts';
 import { scanSuggestions } from '../../../daemon/features/suggestions/scan.ts';
+import { heldRepositories } from '../../../daemon/features/suggestions/suggestible.ts';
 
 const HOME = '/home/me';
 
@@ -25,6 +27,8 @@ function treeBrowser(tree: {
   readonly wide?: readonly string[];
   /** Folders whose listing never answers. */
   readonly hang?: readonly string[];
+  /** A repository's `.git/config` text, by the repository's path. */
+  readonly configs?: Readonly<Record<string, string>>;
 }): FolderBrowser & {
   readonly opened: string[];
   readonly probed: string[];
@@ -95,6 +99,8 @@ function treeBrowser(tree: {
           },
           lookup: async () => 'missing',
           readText: async rel => {
+            const config = /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
+            if (config !== undefined) return tree.configs?.[`${real}/${config}`];
             const name = /^(.+)\/\.git$/u.exec(rel)?.[1];
             return name === undefined ? undefined : gitFiles.get(`${real}/${name}`);
           },
@@ -185,6 +191,69 @@ describe('scanSuggestions: what is suggested', () => {
   });
 });
 
+describe('scanSuggestions: every repository a project holds is left out (the extra and inside ones too)', () => {
+  /** The project `~/ws/app` with one extra repository and one repository found inside it, handed over as the daemon does. */
+  const held = (extraPath: string): ReturnType<typeof heldRepositories> =>
+    heldRepositories([
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        name: 'app',
+        path: `${HOME}/ws/app`,
+        source: 'existing-folder',
+        createdAt: '2026-12-14T00:00:00.000Z',
+        git: { commonDirectory: `${HOME}/ws/app/.git` },
+        repos: [{ path: 'inner' }],
+        extraRepos: [{ path: extraPath, commonDirectory: `${extraPath}/.git`, addedAt: '2026-12-14T00:00:00.000Z' }],
+      } as unknown as ProjectInfo,
+    ]);
+
+  test("an extra repository's own folder is not suggested", async () => {
+    expect(view(await found({ repos: [`${HOME}/toolkit`] }, held(`${HOME}/toolkit`)))).toEqual([]);
+  });
+
+  test('a folder that holds only an extra repository is not suggested as a folder', async () => {
+    expect(view(await found({ repos: [`${HOME}/libs/toolkit`] }, held(`${HOME}/libs/toolkit`)))).toEqual([]);
+  });
+
+  test('a linked checkout of an extra repository is not suggested', async () => {
+    const result = await found(
+      { repos: [`${HOME}/toolkit`], worktrees: { [`${HOME}/toolkit-wt`]: `${HOME}/toolkit` } },
+      held(`${HOME}/toolkit`),
+    );
+    expect(view(result)).toEqual([]);
+  });
+
+  test('a linked checkout of a repository found inside a project is not suggested', async () => {
+    const inner = `${HOME}/ws/app/inner`;
+    expect(view(await found({ worktrees: { [`${HOME}/inner-wt`]: inner } }, held(`${HOME}/toolkit`)))).toEqual([]);
+  });
+
+  test('the other side: a repository beside an extra repository, and one nobody holds, are still offered', async () => {
+    const result = await found({ repos: [`${HOME}/toolkit`, `${HOME}/other`] }, held(`${HOME}/toolkit`));
+    expect(view(result)).toEqual([`repo ${HOME}/other 1`]);
+  });
+});
+
+describe('heldRepositories', () => {
+  test('lists each project folder, extra repository and inside repository with its git directory', () => {
+    const list = heldRepositories([
+      {
+        path: '/w/app',
+        git: { commonDirectory: '/w/app/.git' },
+        repos: [{ path: 'inner' }],
+        extraRepos: [{ path: '/x/t', commonDirectory: '/x/t/.git' }],
+      } as unknown as ProjectInfo,
+      { path: '/w/plain' } as unknown as ProjectInfo,
+    ]);
+    expect(list).toEqual([
+      { path: '/w/app', commonDirectory: '/w/app/.git' },
+      { path: '/x/t', commonDirectory: '/x/t/.git' },
+      { path: '/w/app/inner', commonDirectory: '/w/app/inner/.git' },
+      { path: '/w/plain' },
+    ]);
+  });
+});
+
 describe('scanSuggestions: what is left out', () => {
   test('dot-folders, dependency and build folders and *-worktrees folders are not entered', async () => {
     const result = await found({
@@ -212,6 +281,26 @@ describe('scanSuggestions: what is left out', () => {
       { path: `${HOME}/ws/mine` },
     ]);
     expect(view(result)).toEqual([`repo ${HOME}/ws/x 1`, `repo ${HOME}/ws/y 1`]);
+  });
+
+  test('a repository is ranked by its remote: a remote is said as host/owner/name, never as written', async () => {
+    const result = await found({
+      repos: [`${HOME}/hosted`, `${HOME}/local`],
+      configs: { [`${HOME}/hosted`]: '[remote "origin"]\n\turl = https://me:ghp_SECRET@github.com/o/hosted.git\n' },
+    });
+    expect(result.suggestions.map(s => [s.path, s.tier, s.remote])).toEqual([
+      [`${HOME}/hosted`, 'remote', 'github.com/o/hosted'],
+      [`${HOME}/local`, 'git', undefined],
+    ]);
+    expect(JSON.stringify(result)).not.toContain('SECRET');
+  });
+
+  test('a folder of repositories is a remote one when any of them has a remote', async () => {
+    const result = await found({
+      repos: [`${HOME}/ws/a`, `${HOME}/ws/b`],
+      configs: { [`${HOME}/ws/b`]: '[remote "origin"]\n\turl = git@github.com:o/b.git\n' },
+    });
+    expect(result.suggestions.map(s => [s.path, s.kind, s.tier])).toEqual([[`${HOME}/ws`, 'folder', 'remote']]);
   });
 
   test('a project at the home folder hides nothing below it', async () => {

@@ -1,119 +1,114 @@
 import { describe, expect, it } from 'bun:test';
-import type { SuggestionsAnswer } from '../../../contract/index.ts';
-import type { RecentProjectOption } from '../../../app/lib/discoveries.ts';
+import type { ProjectSuggestion, SuggestionsAnswer } from '../../../contract/index.ts';
 import { suggestedRows, suggestionLine } from '../../../app/lib/suggestions-model.ts';
 
-const answer = (over: Partial<SuggestionsAnswer> = {}): SuggestionsAnswer => ({
-  suggestions: [
-    {
-      path: '/h/ws/nitroso',
-      name: 'nitroso',
-      kind: 'folder',
-      repoCount: 4,
-      repoNames: ['a', 'b', 'c', 'd'],
-      ferretsRan: false,
-    },
-    { path: '/h/solo', name: 'solo', kind: 'repo', repoCount: 1, repoNames: ['solo'], ferretsRan: false },
-  ],
+const row = (over: Partial<ProjectSuggestion> & Pick<ProjectSuggestion, 'path'>): ProjectSuggestion => ({
+  name: over.path.slice(over.path.lastIndexOf('/') + 1),
+  kind: 'repo',
+  tier: 'git',
+  repoCount: 1,
+  repoNames: [over.path.slice(over.path.lastIndexOf('/') + 1)],
+  ferretsRan: false,
+  ...over,
+});
+
+const answer = (suggestions: ProjectSuggestion[], over: Partial<SuggestionsAnswer> = {}): SuggestionsAnswer => ({
+  suggestions,
   dismissed: [],
   folded: [],
   scanning: false,
   ...over,
 });
-const recent = (path: string, lastActivity = '2026-12-14T09:00:00.000Z'): RecentProjectOption => ({
-  kind: 'recent',
-  key: path,
-  name: path.slice(path.lastIndexOf('/') + 1),
-  path,
-  lastActivity,
-});
+
+const paths = (rows: ReturnType<typeof suggestedRows>) => rows?.map(item => item.path);
 
 describe('suggestedRows', () => {
-  it('is null when neither source was read: not known is not nothing', () => {
-    expect(suggestedRows(null, null)).toBeNull();
+  it('is null when the answer was not read: not known is not nothing', () => {
+    expect(suggestedRows(null)).toBeNull();
   });
 
-  it('is the daemon list alone when the ferret list was not read, and the ferret list alone when the daemon list was not', () => {
-    expect(suggestedRows(answer(), null)?.map(row => row.path)).toEqual(['/h/solo', '/h/ws/nitroso']);
-    expect(suggestedRows(null, [recent('/h/scratch')])?.map(row => [row.path, row.kind])).toEqual([
-      ['/h/scratch', 'recent'],
-    ]);
+  it('lists only what the daemon answered: the app adds no source of its own', () => {
+    expect(paths(suggestedRows(answer([row({ path: '/h/solo' })])))).toEqual(['/h/solo']);
+    expect(suggestedRows(answer([]))).toEqual([]);
   });
 
-  it('folds a ferret folder inside a suggestion into it instead of listing it twice, and floats it up', () => {
-    const rows = suggestedRows(answer(), [recent('/h/ws/nitroso/zinc')]);
-    expect(rows?.map(row => [row.path, row.ferretsRan])).toEqual([
-      ['/h/ws/nitroso', true],
-      ['/h/solo', false],
-    ]);
-    expect(rows?.[0]?.lastActivity).toBe('2026-12-14T09:00:00.000Z');
+  it('ranks git repos with a remote, then git repos without one, then plain folders', () => {
+    const rows = suggestedRows(
+      answer([
+        row({ path: '/h/plain', kind: 'recent', tier: 'plain', repoCount: 0, repoNames: [], ferretsRan: true }),
+        row({ path: '/h/local', tier: 'git', ferretsRan: true }),
+        row({ path: '/h/hosted', tier: 'remote', remote: 'github.com/o/r' }),
+      ]),
+    );
+    expect(paths(rows)).toEqual(['/h/hosted', '/h/local', '/h/plain']);
   });
 
-  it('keeps a ferret folder no suggestion holds as its own row', () => {
-    const rows = suggestedRows(answer(), [recent('/h/scratch')]);
-    expect(rows?.find(row => row.path === '/h/scratch')).toMatchObject({
-      kind: 'recent',
-      ferretsRan: true,
-      repoCount: 0,
-    });
+  it('inside a tier keeps ferret use first, then the newest use, then the path', () => {
+    const rows = suggestedRows(
+      answer([
+        row({ path: '/h/c', tier: 'remote' }),
+        row({ path: '/h/b', tier: 'remote', ferretsRan: true, lastActivity: '2026-12-01T00:00:00.000Z' as never }),
+        row({ path: '/h/a', tier: 'remote', ferretsRan: true, lastActivity: '2026-12-14T00:00:00.000Z' as never }),
+        row({ path: '/h/d', tier: 'remote' }),
+      ]),
+    );
+    expect(paths(rows)).toEqual(['/h/a', '/h/b', '/h/c', '/h/d']);
   });
 
-  it('leaves out a ferret folder that was put off', () => {
-    expect(suggestedRows(answer({ dismissed: ['/h/scratch'] }), [recent('/h/scratch')])?.map(row => row.path)).toEqual([
-      '/h/solo',
-      '/h/ws/nitroso',
-    ]);
+  it('leaves out a folder that was put off, a checkout the put-off group folded and what is inside it; a neighbour stays', () => {
+    const rows = suggestedRows(
+      answer(
+        [
+          row({ path: '/h/scratch' }),
+          row({ path: '/h/group/checkout' }),
+          row({ path: '/h/group/checkout/src' }),
+          row({ path: '/h/group-other' }),
+        ],
+        { dismissed: ['/h/scratch', '/h/group'], folded: ['/h/group/checkout'] },
+      ),
+    );
+    expect(paths(rows)).toEqual(['/h/group-other']);
   });
 
-  it('puts the most recently used ferret folders first, then the rest by path', () => {
-    const rows = suggestedRows(null, [
-      recent('/h/old', '2026-12-01T00:00:00.000Z'),
-      recent('/h/new', '2026-12-14T00:00:00.000Z'),
-    ]);
-    expect(rows?.map(row => row.path)).toEqual(['/h/new', '/h/old']);
+  it('put off is exact: a plain folder said no to does not hide a folder inside it that is not one of its checkouts', () => {
+    const rows = suggestedRows(
+      answer([row({ path: '/h/ws' }), row({ path: '/h/ws/real-repo' })], { dismissed: ['/h/ws'] }),
+    );
+    expect(paths(rows)).toEqual(['/h/ws/real-repo']);
+  });
+
+  it('a folder this page put off stays gone though the daemon no longer lists it', () => {
+    const rows = suggestedRows(answer([row({ path: '/h/removed' }), row({ path: '/h/kept' })]), ['/h/removed']);
+    expect(paths(rows)).toEqual(['/h/kept']);
+    expect(paths(suggestedRows(answer([row({ path: '/h/removed' })])))).toEqual(['/h/removed']);
   });
 });
 
 describe('suggestionLine', () => {
-  it('says what is in each kind of row', () => {
-    const rows = suggestedRows(answer(), null) ?? [];
-    const folder = rows.find(row => row.kind === 'folder');
-    const repo = rows.find(row => row.kind === 'repo');
-    if (folder === undefined || repo === undefined) throw new Error('the rows');
-    expect(suggestionLine(folder)).toBe('4 repos: a, b, c, d');
-    expect(suggestionLine(repo)).toBe('Git repository');
-    expect(suggestionLine({ ...folder, repoCount: 1, repoNames: ['a'] })).toBe('1 repo: a');
-    expect(suggestionLine({ ...folder, kind: 'recent' })).toBe('A folder ferrets used');
-  });
-});
+  const rows = suggestedRows(
+    answer([
+      row({ path: '/h/ws/nitroso', kind: 'folder', repoCount: 4, repoNames: ['a', 'b', 'c', 'd'] }),
+      row({ path: '/h/hosted', tier: 'remote', remote: 'github.com/o/r' }),
+      row({ path: '/h/local' }),
+      row({ path: '/h/plain', kind: 'recent', tier: 'plain', repoCount: 0, repoNames: [] }),
+    ]),
+  );
+  const at = (path: string) => {
+    const found = rows?.find(item => item.path === path);
+    if (found === undefined) throw new Error(`no row for ${path}`);
+    return found;
+  };
+  const line = (path: string) => suggestionLine(at(path));
 
-describe('suggestedRows: a put-off group (finding 5)', () => {
-  it('leaves out a ferret folder in a checkout the put-off group folded, and one beside it stays', () => {
-    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/group'], folded: ['/h/group/checkout'] }), [
-      recent('/h/group/checkout'),
-      recent('/h/group/checkout/src'),
-      recent('/h/group-other'),
-    ]);
-    expect(rows?.map(row => row.path)).toEqual(['/h/group-other']);
-  });
-
-  it('put off is exact: a plain folder said no to does not hide a folder inside it that is not one of its checkouts (finding 4)', () => {
-    const rows = suggestedRows(answer({ suggestions: [], dismissed: ['/h/ws'] }), [
-      recent('/h/ws'),
-      recent('/h/ws/real-repo'),
-    ]);
-    expect(rows?.map(row => row.path)).toEqual(['/h/ws/real-repo']);
+  it('says the tier in the row label: remote address, no remote, plain folder', () => {
+    expect(line('/h/hosted')).toBe('Git repo · github.com/o/r');
+    expect(line('/h/local')).toBe('Git repo');
+    expect(line('/h/plain')).toBe('Plain folder');
   });
 
-  it('a folder this page put off stays gone though the daemon no longer lists it (finding 3)', () => {
-    const rows = suggestedRows(
-      answer({ suggestions: [], dismissed: [] }),
-      [recent('/h/removed'), recent('/h/kept')],
-      ['/h/removed'],
-    );
-    expect(rows?.map(row => row.path)).toEqual(['/h/kept']);
-    expect(suggestedRows(answer({ suggestions: [] }), [recent('/h/removed')])?.map(row => row.path)).toEqual([
-      '/h/removed',
-    ]);
+  it('says what a folder of repositories holds', () => {
+    expect(line('/h/ws/nitroso')).toBe('4 repos: a, b, c, d');
+    const one = { ...at('/h/ws/nitroso'), repoCount: 1, repoNames: ['a'] };
+    expect(suggestionLine(one)).toBe('1 repo: a');
   });
 });

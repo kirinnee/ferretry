@@ -15,7 +15,7 @@ const READ_LIMIT = 2000;
 /** How many child folders have their disk reads in flight at once: a wide folder is read in rounds of this many. */
 const CHILD_BATCH = 16;
 /** The most of a `.git/config` that is read. */
-const CONFIG_READ_LIMIT = 64 * 1024;
+export const CONFIG_READ_LIMIT = 64 * 1024;
 /** The most of a work tree's `.git` file (one `gitdir: <path>` line) that is read. */
 export const GITFILE_READ_LIMIT = 4 * 1024;
 

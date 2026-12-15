@@ -20,6 +20,23 @@ import { clickEvent, ferret, PROJECT, SWITCH_OFF, scripted } from '../app/suppor
 const ROUTES = {
   'GET /v1/projects': [PROJECT],
   'GET /v1/ferrets': [ferret('f-1', '/work/ferretry', { name: 'hayden' }), ferret('f-2', '/home/k/scratch')],
+  // The daemon judges the folders ferrets used; this one it offers as a plain folder.
+  'GET /v1/projects/suggestions': {
+    suggestions: [
+      {
+        path: '/home/k/scratch',
+        name: 'scratch',
+        kind: 'recent',
+        tier: 'plain',
+        repoCount: 0,
+        repoNames: [],
+        ferretsRan: true,
+      },
+    ],
+    dismissed: [],
+    folded: [],
+    scanning: false,
+  },
   'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
 };
 
