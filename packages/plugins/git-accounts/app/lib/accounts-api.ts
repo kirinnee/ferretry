@@ -4,6 +4,14 @@
  * code) is refused rather than drawn. Nothing here is cached at module scope: an account belongs to a machine.
  */
 import {
+  type BackupRestoreAnswer,
+  BackupRestoreAnswerSchema,
+  type BackupRestoreOffer,
+  BackupRestoreOfferSchema,
+  type BackupStatus,
+  BackupStatusSchema,
+  type BackupSwitchAnswer,
+  BackupSwitchAnswerSchema,
   type GitAccount,
   type GitAccountId,
   GitAccountListSchema,
@@ -108,5 +116,40 @@ export async function connectWithToken(
         ...(options.expectedLogin === undefined ? {} : { expectedLogin: options.expectedLogin }),
       },
     }),
+  );
+}
+
+/** The owners an account's projects are kept under, with each switch (owner Q6: off until a person turns it on). */
+export async function getBackup(client: GitAccountsClient, id: GitAccountId): Promise<BackupStatus> {
+  return BackupStatusSchema.parse(await client.call('GET /v1/git-accounts/:id/backup', { params: { id } }));
+}
+
+/** Turns one owner's backup on or off. A person's act: the daemon asks for the passkey step-up first. */
+export async function setBackup(
+  client: GitAccountsClient,
+  id: GitAccountId,
+  owner: string,
+  enabled: boolean,
+): Promise<BackupSwitchAnswer> {
+  return BackupSwitchAnswerSchema.parse(
+    await client.call('PUT /v1/git-accounts/:id/backup/:owner', { params: { id, owner }, body: { enabled } }),
+  );
+}
+
+/** The backups found for this account, offered while none of their projects is on this machine. */
+export async function getRestoreOffer(client: GitAccountsClient, id: GitAccountId): Promise<BackupRestoreOffer> {
+  return BackupRestoreOfferSchema.parse(
+    await client.call('GET /v1/git-accounts/:id/backup/restore', { params: { id } }),
+  );
+}
+
+export async function restoreBackup(
+  client: GitAccountsClient,
+  id: GitAccountId,
+  owner: string,
+  ids: readonly string[],
+): Promise<BackupRestoreAnswer> {
+  return BackupRestoreAnswerSchema.parse(
+    await client.call('POST /v1/git-accounts/:id/backup/restore', { params: { id }, body: { owner, ids } }),
   );
 }
