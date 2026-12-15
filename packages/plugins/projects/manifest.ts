@@ -10,6 +10,8 @@ import {
   filesystemConfigure,
   filesystemUse,
   PROJECT_ACCOUNTS_AUDIT,
+  PROJECT_EXTRA_REPO_ADDED_AUDIT,
+  PROJECT_EXTRA_REPO_REMOVED_AUDIT,
   PROJECT_FOLDER_CREATED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
@@ -193,6 +195,25 @@ export default definePlugin({
         guard: {
           none: 'folder names and remote addresses (never with a password); no file content, no pane, page or vault text',
         },
+      }),
+      // NEW in P6 (owner Q1): a git repository from elsewhere added to a project, or taken off it. A person's act.
+      route('POST /v1/projects/:id/repos/extra', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'adding a repository the project already holds answers the same record',
+        audit: { record: PROJECT_EXTRA_REPO_ADDED_AUDIT },
+        guard: { none: 'answers the project record: folder names; no pane, page or vault text' },
+      }),
+      route('DELETE /v1/projects/:id/repos/extra', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'taking off a repository the project does not hold answers the same record',
+        audit: { record: PROJECT_EXTRA_REPO_REMOVED_AUDIT },
+        guard: { none: 'answers the project record: folder names; no pane, page or vault text' },
       }),
       // NEW in B5-19 S4: the same scan as the route above, run as a job so the wizard can show live counts; the answer is the job.
       route('POST /v1/projects/:id/repos/scan', {

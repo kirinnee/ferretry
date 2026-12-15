@@ -23,6 +23,7 @@ import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime } from '../../lib/settings-api.ts';
+import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
@@ -189,6 +190,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               >
                 Scan again
               </Button>
+              <ExtraReposSection client={client} project={project} onChanged={() => void refresh()} />
               <p className="m-0 text-meta text-muted">
                 To clone another repo into this project, use Repositories on the project page.
               </p>
