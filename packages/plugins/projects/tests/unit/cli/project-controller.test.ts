@@ -263,6 +263,21 @@ describe('fy project remove with worktrees', () => {
     should(lines[0]).containEql('stays: /w/hand — You made it by hand.');
   });
 
+  it('should say what stops a removal, what could not be read and that the list may be longer', async () => {
+    const { controller, gateway, lines } = withWorktrees(
+      WORKTREE('/w/one', { stoppedBy: ['1 live terminal still uses it'], unpushed: { state: 'unknown' } }),
+      WORKTREE('/w/two', { branch: undefined }),
+    );
+    const shown = await gateway.removalPreview(FERRETRY.id);
+    gateway.removalPreview = () => Promise.resolve({ ...shown, unreadable: ['api'], truncated: true });
+    await should(controller.remove('ferretry', {})).be.rejected();
+    should(lines[0]).containEql('cannot be removed: 1 live terminal still uses it');
+    should(lines[0]).containEql('unpushed work could not be checked');
+    should(lines[0]).containEql('could not read the worktrees of api');
+    should(lines[0]).containEql('there may be more worktrees than listed');
+    should(lines[0]).containEql('/w/two  (.) — nothing to lose');
+  });
+
   it('should print the answer as JSON on request', async () => {
     const { controller, lines } = withWorktrees(WORKTREE('/w/one'));
     await controller.remove('ferretry', { removeWorktrees: true, json: true });
