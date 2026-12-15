@@ -349,7 +349,7 @@ describe('listing, removing and the port', () => {
     const { host, github } = await connected();
     const port = host.provided(GitAccountsPort);
     github.logText = 'one\ntwo\n';
-    const log = await port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 7 });
+    const log = await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 });
     expect(log).toEqual({ text: 'one\ntwo\n', truncated: false, totalBytes: 8, endMissing: false });
     const sent = github.seen.slice(-2);
     expect(sent.map(call => new URL(call.url).host)).toEqual([
@@ -361,27 +361,28 @@ describe('listing, removing and the port', () => {
     expect(JSON.stringify(log)).not.toContain(FAKE_TOKEN);
     // The cap is applied: a tiny ask is raised to the 1 KiB floor, so a short log is whole.
     expect(
-      (await port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: 1 })).truncated,
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: 1 })).truncated,
     ).toBe(false);
-    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 404 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 404 })).rejects.toMatchObject({
       status: 404,
     });
-    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 403 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 403 })).rejects.toMatchObject({
       status: 403,
     });
-    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 500 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 500 })).rejects.toMatchObject({
       status: 502,
     });
     expect(
-      (await port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: Number.NaN })).truncated,
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: Number.NaN }))
+        .truncated,
     ).toBe(false);
-    await expect(port.jobLog('gha_4242' as never, { owner: '..', repo: 'r', jobId: 7 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: '..', repo: 'r', jobId: 7 })).rejects.toMatchObject({
       status: 403,
     });
-    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r/x', jobId: 7 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r/x', jobId: 7 })).rejects.toMatchObject({
       status: 403,
     });
-    await expect(port.jobLog('gha_4242' as never, { owner: 'o', repo: 'r', jobId: 0 })).rejects.toMatchObject({
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 0 })).rejects.toMatchObject({
       status: 403,
     });
     await expect(port.jobLog('gha_9' as never, { owner: 'o', repo: 'r', jobId: 7 })).rejects.toMatchObject({
