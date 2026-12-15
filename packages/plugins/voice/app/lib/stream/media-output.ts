@@ -58,6 +58,12 @@ export interface VoiceOutput {
   ensurePlaying(): void;
   /** Pauses the element (voice mode ended); the context stays for the next tap. */
   release(): void;
+  /**
+   * Opens the element's output stream AGAIN, now. Chrome on Android tags an output's usage when the stream is CREATED: a voice call
+   * only if the microphone was already open, media otherwise. The tap made this output before the microphone existed, so once the
+   * microphone is live the same stream is handed to the same element again (a new load, so a new sink) and played.
+   */
+  reopen(): void;
 }
 
 const ignore = (): void => undefined;
@@ -128,6 +134,13 @@ export function createVoiceOutput(
         play();
       },
       release: () => element.pause(),
+      reopen: () => {
+        // Same element (iOS lets only the one the tap played keep playing, and its Media Session wiring stays), same stream node:
+        // assigning `srcObject` runs the element's load again, which closes its output sink and opens a new one; the load pauses
+        // the element, so it is played again at once.
+        element.srcObject = node.stream;
+        play();
+      },
     };
   } catch {
     return null;
@@ -164,6 +177,14 @@ export function unlockVoiceOutput(
 
 /** The context the reply player and the earcons write to, or `null` before {@link unlockVoiceOutput} (or where there is no audio). */
 export const sharedOutputContext = (): SharedOutputContext | null => shared?.context ?? null;
+
+/**
+ * Re-opens the page's output sink; call it once the microphone is LIVE, on every voice-mode start (see {@link VoiceOutput.reopen}).
+ * Nothing shared (no audio, or no tap yet): nothing happens.
+ */
+export function reopenVoiceOutput(): void {
+  shared?.reopen();
+}
 
 /** Plays the element again if it is paused (a refused or OS-paused play): the next reply, the page back, the lock screen's Play. */
 export function wakeVoiceOutput(): void {
