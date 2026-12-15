@@ -178,6 +178,25 @@ describe('the live draft bubble', () => {
     expect(bubbles()).toEqual([]);
   });
 
+  test('words held at a pause and joined into the next turn: the held bubble goes when the joined message sends, and the row clears the rest', async () => {
+    const r = rig();
+    await begin(r);
+    // Turn 0 stops on an unfinished sentence: the machine holds it, so the turn ends with no outcome and its bubble stays.
+    await hear(r, { state: 'hearing', turn: 0, ...words('I want to check the', 0) });
+    await hear(r, { state: 'listening', turn: 0, ...words('I want to check the', 1, false, 0) });
+    expect(bubbles()).toEqual(['I want to check the']);
+    // The person carries on (turn 1); the machine sends ONE message, the held words joined to the new ones, as turn 1.
+    const JOINED = 'I want to check the logs please';
+    await hear(r, { state: 'hearing', turn: 1, ...words('logs please', 0, false, 1) });
+    expect(bubbles()).toEqual(['I want to check the', 'logs please']);
+    await hear(r, { state: 'working', turn: 1, ...words(JOINED, 1, true, 1) });
+    await hear(r, { state: 'listening', turn: 2, last: { turn: 1, outcome: 'sent', sendId: 'stream-1:1' } });
+    // No grey draft of the held words is left beside the joined message's own bubble.
+    expect(bubbles()).toEqual([JOINED]);
+    await interact(() => r.rows([{ send: { sendId: 'stream-1:1' } }]));
+    expect(bubbles()).toEqual([]);
+  });
+
   test('muted: no bubble, and talking again after Unmute draws one', async () => {
     const r = rig();
     await begin(r);
