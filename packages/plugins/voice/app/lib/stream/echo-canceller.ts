@@ -130,6 +130,18 @@ const TRUST_EARN = 4;
 const TRUST_SLOW = 0.05;
 const TRUST_OFF = 0.5;
 const LOSE_LEVEL = 0.001;
+/**
+ * SEEDED FROM THE FOUND DELAY. A filter that starts empty learns at a step that starts near 0 (`echo / residual`), so it took 1–2 s
+ * of a reply to be trusted after its delay was known. When a search finds a delay and the filter has not yet earned trust, it is
+ * instead set to the least-squares path over the last {@link SEED_SPAN} of what was heard and played: {@link SEED_TAPS} taps
+ * from {@link SEED_BEFORE} before the found delay (the search's 8-sample grain, a speaker's first reflections), and the
+ * reference history it filters is rebuilt at the new read point. NLMS refines it from there. It claims nothing by itself: a
+ * block is still filtered only when the seed's estimate is FOUND in it and trust was earned the usual way, so a seed that learned
+ * a person who talked through the search is refused block by block like any other stale estimate.
+ */
+const SEED_SPAN = 4096;
+const SEED_TAPS = 32;
+const SEED_BEFORE = 12;
 /** Blocks (320 ms) after the last reference sound for which its echo may still arrive. */
 const TAIL = 20;
 
@@ -251,6 +263,11 @@ export function createEchoCanceller(): EchoCanceller {
   // The reference as given, kept for the delay shift (1 s of it, a power of two).
   const RING = 16_384;
   const ring = new Float32Array(RING);
+  // The microphone at the same positions, for the seed's least-squares fit.
+  const micRing = new Float32Array(RING);
+  const seedAuto = new Float64Array(SEED_TAPS);
+  const seedCross = new Float64Array(SEED_TAPS);
+  const seedMatrix = new Float64Array(SEED_TAPS * SEED_TAPS);
   let written = 0;
   // Decimated mic and reference for the delay estimate, and the window one search scores.
   const D_RING = 16_384;
@@ -341,6 +358,7 @@ export function createEchoCanceller(): EchoCanceller {
     clearFilter();
     drop();
     ring.fill(0);
+    micRing.fill(0);
     decimatedMic.fill(0);
     decimatedRef.fill(0);
     written = 0;
@@ -412,6 +430,86 @@ export function createEchoCanceller(): EchoCanceller {
   };
 
   /**
+   * SEEDED ({@link SEED_SPAN}): the filter becomes the least-squares path of {@link SEED_TAPS} taps around the found delay, over the
+   * last span of microphone and reference, and the reference history it filters is rebuilt at the read point `shift`. Called in
+   * `block` once the block in hand is counted in `written`; its reference at the read point is `xBlock`.
+   */
+  const seed = (found: number): void => {
+    const span = Math.min(SEED_SPAN, (decimated - searchFrom) * DECIMATION);
+    const first = Math.max(0, Math.min(PARTITIONS * BLOCK - SEED_TAPS, found - shift - SEED_BEFORE));
+    const mask = RING - 1;
+    seedAuto.fill(0);
+    seedCross.fill(0);
+    for (let position = written - span; position < written; position += 1) {
+      const heard = micRing[position & mask] as number;
+      const at = position - shift - first;
+      const newest = ring[at & mask] as number;
+      for (let tap = 0; tap < SEED_TAPS; tap += 1) {
+        const played = ring[(at - tap) & mask] as number;
+        seedCross[tap] = (seedCross[tap] as number) + heard * played;
+        seedAuto[tap] = (seedAuto[tap] as number) + newest * played;
+      }
+    }
+    const energy = seedAuto[0] as number;
+    if (energy < span * SOUND_POWER) return;
+    // (R + δI) h = p with R the reference's autocorrelation (Toeplitz), by Cholesky; δ keeps a narrow-band reply well posed.
+    for (let row = 0; row < SEED_TAPS; row += 1)
+      for (let column = 0; column < SEED_TAPS; column += 1)
+        seedMatrix[row * SEED_TAPS + column] =
+          (seedAuto[Math.abs(row - column)] as number) + (row === column ? 1e-3 * energy : 0);
+    for (let column = 0; column < SEED_TAPS; column += 1) {
+      for (let row = column; row < SEED_TAPS; row += 1) {
+        let sum = seedMatrix[row * SEED_TAPS + column] as number;
+        for (let k = 0; k < column; k += 1)
+          sum -= (seedMatrix[row * SEED_TAPS + k] as number) * (seedMatrix[column * SEED_TAPS + k] as number);
+        if (row === column) {
+          if (!(sum > 0)) return;
+          seedMatrix[row * SEED_TAPS + column] = Math.sqrt(sum);
+        } else seedMatrix[row * SEED_TAPS + column] = sum / (seedMatrix[column * SEED_TAPS + column] as number);
+      }
+    }
+    for (let row = 0; row < SEED_TAPS; row += 1) {
+      let sum = seedCross[row] as number;
+      for (let k = 0; k < row; k += 1) sum -= (seedMatrix[row * SEED_TAPS + k] as number) * (seedCross[k] as number);
+      seedCross[row] = sum / (seedMatrix[row * SEED_TAPS + row] as number);
+    }
+    for (let row = SEED_TAPS - 1; row >= 0; row -= 1) {
+      let sum = seedCross[row] as number;
+      for (let k = row + 1; k < SEED_TAPS; k += 1)
+        sum -= (seedMatrix[k * SEED_TAPS + row] as number) * (seedCross[k] as number);
+      seedCross[row] = sum / (seedMatrix[row * SEED_TAPS + row] as number);
+    }
+    // The taps into the partitions they fall in (a partition is BLOCK taps, the first half of its frame).
+    wRe.fill(0);
+    wIm.fill(0);
+    for (let partition = first >> 8; partition <= (first + SEED_TAPS - 1) >> 8; partition += 1) {
+      aRe.fill(0);
+      aIm.fill(0);
+      for (let tap = 0; tap < SEED_TAPS; tap += 1)
+        if ((first + tap) >> 8 === partition) aRe[(first + tap) & (BLOCK - 1)] = seedCross[tap] as number;
+      fft(aRe, aIm, false);
+      wRe.set(aRe.subarray(0, BINS), partition * BINS);
+      wIm.set(aIm.subarray(0, BINS), partition * BINS);
+    }
+    // The history at the read point: the frame of the block `ago` blocks back is [its previous block | it].
+    smoothedPower.fill(0);
+    for (let ago = 1; ago <= PARTITIONS; ago += 1) {
+      const start = written - BLOCK - ago * BLOCK - shift;
+      for (let index = 0; index < FRAME; index += 1) aRe[index] = ring[(start - BLOCK + index) & mask] as number;
+      aIm.fill(0);
+      fft(aRe, aIm, false);
+      const base = ((head + ago - 1) % PARTITIONS) * BINS;
+      xRe.set(aRe.subarray(0, BINS), base);
+      xIm.set(aIm.subarray(0, BINS), base);
+      for (let bin = 0; bin < BINS; bin += 1)
+        smoothedPower[bin] =
+          (smoothedPower[bin] as number) + ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2) / PARTITIONS;
+    }
+    for (let index = 0; index < BLOCK; index += 1)
+      previousX[index] = ring[(written - 2 * BLOCK + index - shift) & mask] as number;
+  };
+
+  /**
    * Is the filter's estimate (`yBlock`, made before it learned from this block) in THIS block of the microphone? `'none'` when the
    * estimate is too small to say, `'missing'` when subtracting it would not take out what real echo would, `'found'` when it does,
    * in the whole block and in every band that carries a share of it ({@link FOUND_WHOLE}).
@@ -468,7 +566,10 @@ export function createEchoCanceller(): EchoCanceller {
   /** One block into `outBlock`. Returns the expected echo RMS left in it. */
   const block = (mic: Float32Array, ref: Float32Array): number => {
     // The reference as given, for the delay shift; the decimated pair for the estimator.
-    for (let index = 0; index < BLOCK; index += 1) ring[(written + index) & (RING - 1)] = ref[index] as number;
+    for (let index = 0; index < BLOCK; index += 1) {
+      ring[(written + index) & (RING - 1)] = ref[index] as number;
+      micRing[(written + index) & (RING - 1)] = mic[index] as number;
+    }
     for (let index = 0; index < BLOCK; index += DECIMATION) {
       let m = 0;
       let r = 0;
@@ -540,6 +641,8 @@ export function createEchoCanceller(): EchoCanceller {
           for (let index = 0; index < BLOCK; index += 1)
             xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
         }
+        // Not yet trusted (a fresh filter, or one that never earned it): it starts from the path at the found delay.
+        if (!learned) seed(result);
       }
     }
     if (!lagKnown) {
