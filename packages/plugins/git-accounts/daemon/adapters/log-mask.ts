@@ -34,7 +34,11 @@ export const MASK_LIMITS: MaskLimits = {
   now: () => performance.now(),
 };
 
-/** The overlap: at least this much, and this many times the longest credential (a form decoded from one is never longer). */
+/**
+ * The overlap: at least this much, and this many times the longest credential. KNOWN LIMIT: a form can be longer than that
+ * (a numeric entity or \u{...} escape takes any number of leading zeros), so a deliberately inflated encoding of the
+ * user's own token, longer than the overlap and straddling a window edge (about 8 KB of such padding), is not found.
+ */
 const MIN_OVERLAP = 4096;
 const OVERLAP_PER_CHAR = 16;
 
@@ -96,14 +100,19 @@ export function maskLog(text: string, around: EchoMask, limits: MaskLimits = MAS
       const part = scan.slice(from, to);
       return maskText(part, around) !== part;
     };
-    /** Replaces the lines of one stretch AND blanks their text in the stream, so a second credential nearby can be found. */
+    /**
+     * Replaces the lines of one stretch. While checks remain it also blanks the stretch's whole range in the stream with ONE
+     * slice (so a second credential nearby can be found); once the budget is spent nothing reads the stream again, so it
+     * only marks lines, and the whole fail-closed path stays linear in the log.
+     */
     const take = (from: number, to: number): void => {
-      for (let index = stream.lineAt[from] as number; index <= (stream.lineAt[to - 1] as number); index += 1) {
-        replaced[index] = 1;
-        const start = stream.starts[index] as number;
-        const end = stream.ends[index] as number;
-        if (end > start) scan = scan.slice(0, start) + ' '.repeat(end - start) + scan.slice(end);
-      }
+      const first = stream.lineAt[from] as number;
+      const last = stream.lineAt[to - 1] as number;
+      replaceSpan(from, to);
+      if (spent()) return;
+      const start = stream.starts[first] as number;
+      const end = stream.ends[last] as number;
+      if (end > start) scan = scan.slice(0, start) + ' '.repeat(end - start) + scan.slice(end);
     };
     /** The smallest stretch of `[from, to)` that holds a credential: the earliest end, then the latest start. */
     const narrow = (from: number, to: number): void => {
