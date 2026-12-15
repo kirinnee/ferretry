@@ -229,7 +229,9 @@ describe('create a project', () => {
           await tab.locator('[data-choice="github-101"]').click();
           await shot('github-picked');
           await tab.getByRole('button', { name: 'Use this account' }).click();
+          // The sentence shows only once the key status says ready (the world answers ready at once).
           await tab.waitForSelector('[data-github-key-sentence]');
+          expect(await tab.locator('[data-github-key-status]').count()).toBe(0);
           await shot('github-key-sentence');
           await open('stage=github-empty');
           await tab.waitForSelector('[data-github-connect]');
