@@ -1,4 +1,4 @@
-import { isSecretFileName, isSecretFolderName, isSecretPath } from '@ferretry/std';
+import { isSecretFileName, isSecretFolderName, isSecretPath, type SecretPathBase } from '@ferretry/std';
 import { BINARY_SNIFF_BYTES, FsError } from './types.ts';
 
 /**
@@ -77,22 +77,22 @@ export function normalizeRelativePath(input: string | undefined | null): string 
  * Every segment is checked, not just the leaf: `.git/config` and a directory named `foo.key` are both
  * refused, which is the safe direction to err in.
  */
-export function isDeniedPath(rel: string): boolean {
-  return deniedSegment(rel) !== undefined;
+export function isDeniedPath(rel: string, base?: SecretPathBase): boolean {
+  return deniedSegment(rel, base) !== undefined;
 }
 
 /**
  * The first segment of this path the denylist matches, or `undefined` — so a refusal can say WHICH
  * name it refused rather than only that it refused.
  */
-export function deniedSegment(rel: string): string | undefined {
+export function deniedSegment(rel: string, base?: SecretPathBase): string | undefined {
   if (rel === '') return undefined;
   const segments = rel.split('/');
   const own = segments.find(segment => DENY_DIRECTORIES.includes(segment.toLowerCase()));
   if (own !== undefined) return own;
   // The shared predicate (`@ferretry/std`): the first segment at which the path, read from its start, is a secret.
   // Prefixes, not the leaf, so a pair (`.docker/config.json`) or a private folder is named by the segment that completes it.
-  return segments.find((_segment, index) => isSecretPath(segments.slice(0, index + 1).join('/')));
+  return segments.find((_segment, index) => isSecretPath(segments.slice(0, index + 1).join('/'), base));
 }
 
 /**

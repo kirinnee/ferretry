@@ -26,6 +26,7 @@ import {
   type ProjectFolderCount,
   type ProjectIndexSummary,
 } from '../../../contract/index.ts';
+import type { SecretPathBase } from '@ferretry/std';
 import { isSecretPath } from '../folders/fence.ts';
 import { GitTimedOut, type FolderPins, type PinRefusal } from './pins.ts';
 
@@ -92,6 +93,8 @@ export interface ProjectIndexDeps {
 /** A finished build: the summary the app shows, and every name held for searching. */
 export interface ProjectIndex {
   readonly summary: ProjectIndexSummary;
+  /** Where the names start against the person's home: the Files route judges every name again with it. */
+  readonly base?: SecretPathBase;
   /** Shallow first, then byte order. */
   readonly files: readonly SessionFileIndexEntry[];
 }
@@ -147,6 +150,8 @@ interface Run {
   readonly judge: Judge;
   /** The device of the project folder, read from its held descriptor: a descendant on another device is not entered. */
   readonly device: string;
+  /** Where the project's names start against the home, or `undefined` when the pins named no home. */
+  readonly base: SecretPathBase | undefined;
 }
 
 const depthOf = (rel: string): number => (rel === '' ? 0 : rel.split('/').length);
@@ -306,6 +311,7 @@ async function indexProject(
   }
   if (!held.ok) throw new ProjectFolderRefused(held.reason as Exclude<PinRefusal, 'spent'>);
   const root = held.root;
+  let base: SecretPathBase | undefined;
   try {
     // The folder itself is a key store or a secret name (`~/.ssh`, a folder called `.env`): nothing beneath it is innocent.
     if (isSharedSecretRoot(root.rootReal.split('/').filter(Boolean).join('/')))
@@ -313,7 +319,8 @@ async function indexProject(
     // Nothing below can be proved on the project's own disk without knowing which disk that is.
     const device = await deviceOf(root, '');
     if (device === undefined) throw new ProjectFolderRefused('unavailable');
-    const run: Run = { deps, pins, state, limits, deadline, judge: new Judge(pins, device, deadline), device };
+    base = pins.home === undefined ? undefined : { root: root.rootReal, home: pins.home };
+    const run: Run = { deps, pins, state, limits, deadline, judge: new Judge(pins, device, deadline), device, base };
     let inside: boolean | undefined;
     try {
       inside = await deps.git.isInsideWorkTree(root.policyCwd, deadline);
@@ -328,7 +335,7 @@ async function indexProject(
   } finally {
     await root.close().catch(() => undefined);
   }
-  return finish(state, limits, deps.instant());
+  return finish(state, limits, deps.instant(), base);
 }
 
 /**
@@ -375,7 +382,11 @@ async function indexRepository(pinned: HeldRoot, prefix: string, run: Run): Prom
     budgetMs: Math.ceil(deadline.remainingMs()),
   };
   try {
-    const result = await indexPinnedTree(pinned, { git, policy: POLICY, nowMs: deps.nowMs }, bounds);
+    const result = await indexPinnedTree(
+      pinned,
+      { git, policy: POLICY, nowMs: deps.nowMs, ...(run.pins.home === undefined ? {} : { home: run.pins.home }) },
+      bounds,
+    );
     for (const skip of result.skipped) tally(state.skips, skip.reason, skip.count);
     accept(state, await admitted(pinned, prefix, result.files, run), limits);
   } catch (error) {
@@ -407,7 +418,7 @@ async function admitted(
   const kept: SessionFileIndexEntry[] = [];
   for (const file of files) {
     // The ONE name predicate of the Files list (`fence.ts`): a key, a sign-in or a history is never held, so never searched.
-    if (isSecretPath(join(prefix, file.path))) {
+    if (isSecretPath(join(prefix, file.path), run.base)) {
       tally(run.state.skips, 'denied', 1);
       continue;
     }
@@ -421,7 +432,7 @@ async function admitted(
 /** One folder Git would not enter: a repository (indexed on its own), a linked worktree or submodule (named), or neither. */
 async function indexNested(parent: HeldRoot, folder: string, rel: string, run: Run): Promise<void> {
   const { state, limits } = run;
-  if (isSecretPath(rel)) return void tally(state.skips, 'denied', 1);
+  if (isSecretPath(rel, run.base)) return void tally(state.skips, 'denied', 1);
   if (isIndexExcludedPath(rel) || depthOf(rel) > limits.maxDepth) return void tally(state.skips, 'excluded', 1);
   // Every folder from the parent down to the one Git named is judged like any other descendant (a repository under a
   // sign-in folder is under it), by the policy and the disk, before a marker is asked about or anything is held.
@@ -532,7 +543,7 @@ async function walk(root: HeldRoot, run: Run): Promise<void> {
           tally(state.skips, 'excluded', 1);
           continue;
         }
-        if (isSecretPath(rel)) {
+        if (isSecretPath(rel, run.base)) {
           tally(state.skips, 'denied', 1);
           continue;
         }
@@ -559,13 +570,14 @@ async function walk(root: HeldRoot, run: Run): Promise<void> {
 }
 
 /** Sorts shallow first, applies the one cap, and turns the tally into the summary the app shows. */
-function finish(state: State, limits: ProjectIndexLimits, builtAt: Instant): ProjectIndex {
+function finish(state: State, limits: ProjectIndexLimits, builtAt: Instant, base?: SecretPathBase): ProjectIndex {
   // At most twice the cap is held (`accept`), so this sort is bounded work however many repositories fed it.
   const sorted = [...state.files].sort((left, right) => compareShallowFirst(left.path, right.path));
   tally(state.skips, 'truncated', sorted.length - limits.maxFiles);
   const files = sorted.slice(0, limits.maxFiles);
   return {
     files,
+    ...(base === undefined ? {} : { base }),
     summary: {
       builtAt,
       indexed: files.length,

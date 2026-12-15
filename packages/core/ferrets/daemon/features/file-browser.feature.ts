@@ -16,8 +16,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     filesystem: sessionFilesystemOf,
     // `scope=media` (F-0327): the ferret's `media/` folder on the sessions root, held open the same way and no wider.
     media: ferret =>
-      new SessionFilesystem(new KernelSessionRootPinner(sessionFiles.mediaRoot(ferret)), sessionGit, () =>
-        kernel.clock.nowMs(),
+      new SessionFilesystem(
+        new KernelSessionRootPinner(sessionFiles.mediaRoot(ferret)),
+        sessionGit,
+        () => kernel.clock.nowMs(),
+        kernel.paths.home(),
       ),
     redaction: kernel.redaction,
     reach: async call => {

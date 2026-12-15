@@ -1,4 +1,5 @@
 import type { SessionFileIndexEntry } from '@ferretry/core-ferrets/contract';
+import type { SecretPathBase } from '@ferretry/std';
 import { visibilityOf } from '../folders/fence.ts';
 
 /** One index's names split by what the Files list may show: ordinary names, and the ordinary dot-entries behind "Show hidden". */
@@ -18,13 +19,14 @@ const judged = new WeakMap<readonly SessionFileIndexEntry[], Split>();
 export function listable(
   files: readonly SessionFileIndexEntry[],
   showHidden: boolean,
+  base?: SecretPathBase,
 ): readonly SessionFileIndexEntry[] {
   let split = judged.get(files);
   if (split === undefined) {
     const plain: SessionFileIndexEntry[] = [];
     const withHidden: SessionFileIndexEntry[] = [];
     for (const file of files) {
-      const visibility = visibilityOf(file.path);
+      const visibility = visibilityOf(file.path, base);
       if (visibility === 'secret') continue;
       withHidden.push(file);
       if (visibility === 'plain') plain.push(file);

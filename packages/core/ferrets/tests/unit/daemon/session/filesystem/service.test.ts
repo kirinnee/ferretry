@@ -1160,6 +1160,57 @@ describe('a session rooted at a home folder', () => {
   });
 });
 
+describe("a session's own .claude/ and .codex/ against the home folder", () => {
+  const HOME = '/home/kirin';
+  const at = (rootReal: string, tree: ReturnType<typeof treeOf>) => {
+    const pinner = new FakeRootPinner({ rootReal, tree });
+    return new SessionFilesystem(pinner, new FakeSessionGit({}), () => 0, HOME);
+  };
+  const skill = '.claude/skills/x.md';
+  const files = () =>
+    treeOf(
+      [skill, textFile('# skill')],
+      ['.claude/.credentials.json', textFile('TOKEN')],
+      ['.codex/auth.json', textFile('TOKEN')],
+    );
+
+  it("should serve a repository's .claude/skills file", async () => {
+    // Arrange
+    const filesystem = at(`${HOME}/repo`, files());
+
+    // Act
+    const view = await filesystem.readFile(CWD, skill);
+
+    // Assert
+    should(view.denied).be.undefined();
+    should((view as { content?: string }).content).eql('# skill');
+  });
+
+  it('should refuse the same file when the session root is the home folder', async () => {
+    // Arrange
+    const filesystem = at(HOME, files());
+
+    // Act
+    const view = await filesystem.readFile(CWD, skill);
+
+    // Assert
+    should(view.denied).be.true();
+  });
+
+  for (const secret of ['.claude/.credentials.json', '.codex/auth.json']) {
+    it(`should refuse ${secret} in a repository too`, async () => {
+      // Arrange
+      const filesystem = at(`${HOME}/repo`, files());
+
+      // Act
+      const view = await filesystem.readFile(CWD, secret);
+
+      // Assert
+      should(view.denied).be.true();
+    });
+  }
+});
+
 describe('a session rooted AT a key store', () => {
   // The per-request gates judge names relative to the root, so every name beneath a root that is itself `~/.ssh`
   // or `.git` is innocent. The shared secret-name rule is applied to the pinned root's own real path (&F6061 U2).

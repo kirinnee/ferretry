@@ -126,15 +126,17 @@ export const isSecretFolderName = (name: string): boolean => SECRET_FOLDER_NAMES
 /**
  * Secret names beyond {@link isSecretFileName} and {@link isSecretFolderName}, judged on the folded name of ONE segment
  * and at ANY depth. They are what a home folder holds that no project does: shell history, a cloud or cluster sign-in,
- * the owner's own scratch secrets, and the homes of Ferretry and its harnesses. Deliberately exact where a loose
+ * the owner's own scratch secrets, the home of Ferretry and the harness sign-in file `.claude.json`. The harness
+ * folders `.claude*` and `.codex*` are NOT here: a repository keeps its own `.claude/` (skills, settings, commands), so
+ * they are secret only directly in the person's home folder (see {@link HOME_ONLY_SEGMENT_PATTERNS}). The sign-in files
+ * inside them (`.credentials.json`, `auth.json`) are in {@link SIGN_IN_FILES} and stay secret wherever they sit. Deliberately exact where a loose
  * spelling would hide ordinary source: `credentials` is a known sign-in name, `src/credentials.ts` is not.
  */
 const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
   /^\.secrets/,
   /^\.okta/,
   /^\.ferretry/,
-  /^\.claude/,
-  /^\.codex/,
+  /^\.claude\.json$/,
   /^\.aws$/,
   /^\.kube$/,
   /^\.git-credentials/,
@@ -142,6 +144,28 @@ const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
   /^\.credentials/,
   /_history$/,
 ];
+
+/** Names that are secret ONLY when they sit directly in the person's home folder: the harnesses' own homes. */
+const HOME_ONLY_SEGMENT_PATTERNS: readonly RegExp[] = [/^\.claude/, /^\.codex/];
+
+/**
+ * Where a relative path starts, so a name can be judged against the person's home folder: `root` is the ABSOLUTE real
+ * path the relative paths are taken from, `home` the person's home folder (the same kind of path). A name is home-only
+ * when the folder it sits in IS the home, whichever side of it the root is on.
+ */
+export interface SecretPathBase {
+  readonly root: string;
+  readonly home: string;
+}
+
+const pathSegments = (path: string): readonly string[] => path.split('/').filter(segment => segment !== '');
+
+/** Whether the folder that holds `rel`'s segment number `index` is the home folder. */
+const sitsInHome = (base: SecretPathBase, segments: readonly string[], index: number): boolean => {
+  const home = pathSegments(base.home).map(foldName);
+  const holder = [...pathSegments(base.root), ...segments.slice(0, index)].map(foldName);
+  return home.length > 0 && holder.length === home.length && holder.every((part, at) => part === home[at]);
+};
 
 /**
  * Runs of segments that are secret only together, at any depth: `.docker/config.json` holds a registry sign-in while the
@@ -161,8 +185,12 @@ const SECRET_SEGMENT_RUNS: readonly (readonly string[])[] = [
  * secret wherever they sit, and a run such as `.config/gcloud` is secret at any depth. It
  * over-matches on purpose: a secret that slips through costs everything, a refused harmless name costs one click.
  * `.env.example` and `.env.sample` are NOT secret (see `SECRET_FILE_PATTERNS`).
+ *
+ * `.claude*` and `.codex*` are secret only DIRECTLY in the home folder, which is why `base` exists: a repository's own
+ * `.claude/skills/x.md` is ordinary project content. Without a `base` no name is home-anchored (a caller that knows the
+ * home MUST pass it); the sign-in files in them are secret either way.
  */
-export const isSecretPath = (rel: string): boolean => {
+export const isSecretPath = (rel: string, base?: SecretPathBase): boolean => {
   const segments = rel.split('/').filter(segment => segment !== '');
   const folded = segments.map(foldName);
   return (
@@ -170,7 +198,10 @@ export const isSecretPath = (rel: string): boolean => {
       (segment, index) =>
         isSecretFileName(segment) ||
         isSecretFolderName(segment) ||
-        SECRET_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)),
+        SECRET_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)) ||
+        (base !== undefined &&
+          HOME_ONLY_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)) &&
+          sitsInHome(base, segments, index)),
     ) ||
     folded.some((_name, index) =>
       SECRET_SEGMENT_RUNS.some(run => run.every((part, offset) => folded[index + offset] === part)),
