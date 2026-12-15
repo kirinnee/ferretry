@@ -53,11 +53,14 @@ describe('the played-sound timeline', () => {
     expect(result.echo).toBe(7);
     // Output second 5.468 is 0.032 s before the piece starts (5.5): the first 512 samples of the reference are zeros, so the whole block is.
     expect(refs[0]?.every(sample => sample === 0)).toBe(true);
-    // A block that began exactly at the piece's start reads its first samples.
+    // The next block (16 ms on, the microphone's sound is continuous) is still before the piece; the one after it began exactly
+    // at the piece's start and reads its first samples.
+    reference.cancel(block, micContext, playback + 0.016);
+    expect(refs[1]?.every(sample => sample === 0)).toBe(true);
     const later = reference.cancel(block, micContext, playback + 0.032);
     expect(later.echo).toBe(7);
-    expect(refs[1]?.[0]).toBe(1);
-    expect(refs[1]?.[255]).toBe(256);
+    expect(refs[2]?.[0]).toBe(1);
+    expect(refs[2]?.[255]).toBe(256);
   });
 
   test('the fallback clock is currentTime less the output latency, read now', () => {
@@ -264,5 +267,64 @@ describe('who notes into the timeline', () => {
     player.stop();
     expect(player.scheduled?.()).toBe(1);
     expect(log).toEqual({ bound: 0, noted: [], cuts: [] });
+  });
+});
+
+describe('the timeline through a pause and through main-thread clock reads (c60)', () => {
+  test('clock reads that step 6–9 ms from block to block keep the read point continuous, so the filter can converge', () => {
+    const { canceller, refs } = spy();
+    const reference = createEchoReference({ canceller, now: () => 0 });
+    reference.bind(clock(5, 1000));
+    reference.note(ramp(10 * RATE), 5);
+    // A main-thread read off by up to ±146 samples (9 ms) on each block, in the c60 probe's repeating six-block pattern.
+    const noise = [0, -90, -39, 13, 9, 137, -146];
+    for (let index = 0; index < 24; index += 1) {
+      const jitter = noise[index % noise.length] as number;
+      const mic = clock(2, 1000 + (jitter / RATE) * 1000);
+      reference.cancel(new Float32Array(2048), mic, 2.3 + (index * 2048) / RATE);
+    }
+    // Each block reads on from where the last one ended, moved by at most the low-passed share (5%) of a step of up to 283
+    // samples: never the step itself, which is what a 4 ms window did.
+    for (let index = 1; index < refs.length; index += 1) {
+      const before = refs[index - 1] as Float32Array;
+      const block = refs[index] as Float32Array;
+      expect(Math.abs((block[0] as number) - ((before[2047] as number) + 1))).toBeLessThanOrEqual(15);
+    }
+  });
+
+  test('a suspended output holds the canceller instead of idling it, also for a block heard (in part) before it ran again', () => {
+    const suspended: boolean[] = [];
+    const { canceller } = spy();
+    const holding: EchoCanceller = {
+      ...canceller,
+      process: (mic, ref, held) => {
+        suspended.push(held === true);
+        return canceller.process(mic, ref);
+      },
+    };
+    const reference = createEchoReference({ canceller: holding, now: () => 0 });
+    // ONE output, as the player has: `suspend` stops its clock, `resume` runs it on from the same point.
+    let stamp = { contextTime: 5, performanceTime: 1000 };
+    const output = {
+      currentTime: 5,
+      state: 'running',
+      getOutputTimestamp: () => stamp,
+    };
+    const mic = clock(2, 1000);
+    reference.note(ramp(10 * RATE), 4.9);
+    reference.bind(output);
+    // Running: output second 5 at wall 1000 ms. A block begun at wall 944 ms (output 4.944) is compared.
+    reference.cancel(new Float32Array(2048), mic, 2.2);
+    // Paused at output 5.1: nothing plays, so nothing is compared, and nothing learned is wiped.
+    output.state = 'suspended';
+    stamp = { contextTime: 5.1, performanceTime: 1100 };
+    reference.cancel(new Float32Array(2048), mic, 3.2);
+    // Running again from 5.1 at wall 3100 ms (a 2 s pause). A block begun at wall 3044 ms maps to 5.044, before the clock ran
+    // again: it was heard during the pause. One begun at wall 3244 ms (output 5.244) is compared.
+    output.state = 'running';
+    stamp = { contextTime: 5.1, performanceTime: 3100 };
+    reference.cancel(new Float32Array(2048), mic, 4.3);
+    reference.cancel(new Float32Array(2048), mic, 4.5);
+    expect(suspended).toEqual([false, true, true, false]);
   });
 });

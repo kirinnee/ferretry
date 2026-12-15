@@ -18,6 +18,8 @@ interface OutputAudioContext {
   readonly currentTime: number;
   readonly outputLatency?: number;
   readonly state: string;
+  /** The output clock paired with a `performance.now()` reading, without the main thread's jitter (where the browser has it). */
+  getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
   /** The hardware, where sound goes when the element cannot play. */
   readonly destination: unknown;
   resume(): Promise<void>;
@@ -103,6 +105,8 @@ export function createVoiceOutput(
       get destination() {
         return routed;
       },
+      // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
+      ...(real.getOutputTimestamp === undefined ? {} : { getOutputTimestamp: () => real.getOutputTimestamp?.() ?? {} }),
       resume: () => real.resume(),
       ...(real.suspend === undefined ? {} : { suspend: () => real.suspend?.() ?? Promise.resolve() }),
       // The page's one output outlives any one player or panel: nothing that is handed it can close it.
