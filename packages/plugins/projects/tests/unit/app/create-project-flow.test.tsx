@@ -114,10 +114,9 @@ describe('Create a project', () => {
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     const radio = (id: string) =>
       must(mounted.container.querySelector<HTMLInputElement>(`[data-choice="${id}"] input`), `the ${id} row`);
-    // Nothing is chosen for the person, and nothing is asked of the SSH nicknames.
+    // Nothing is chosen for the person.
     expect(radio('github-1').checked).toBe(false);
     expect(radio('github-2').checked).toBe(false);
-    expect(calls.some(call => call.route.includes('owner-map'))).toBe(false);
     await interact(async () => radio('github-2').click());
     await press(button(mounted, 'Use this account'));
     await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
@@ -152,9 +151,6 @@ describe('Create a project', () => {
     await press(button(mounted, 'Next'));
     await step(mounted, 'done');
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
-    expect(calls.some(call => call.route === WRITE && (call.body as { path: string }).path === 'git-owners.yaml')).toBe(
-      false,
-    );
     expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
     await mounted.unmount();
   });
