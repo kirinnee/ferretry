@@ -229,6 +229,29 @@ describe('a job log', () => {
     expect(log?.text).toBe('b'.repeat(1024));
   });
 
+  test('a long final line is kept whether or not a line break ends it', async () => {
+    const line = 'c'.repeat(3000);
+    for (const end of ['', '\n', '\r\n']) {
+      const { http } = world({
+        'api.github.com': () => redirect(BLOB),
+        'productionresultssa7.blob.core.windows.net': () => new Response(`${line}${end}`),
+      });
+      const log = (await ask(http, 1024)).log;
+      expect(log?.truncated).toBe(true);
+      expect(log?.text.startsWith('ccc')).toBe(true);
+      expect(log?.text.replace(/[\r\n]+$/u, '')).toBe('c'.repeat(1024 - end.length));
+    }
+  });
+
+  test('a token folded across lines in the tail is masked through the adapter too', async () => {
+    const body = `ok\nsplit ${TOKEN.slice(0, 10)}\n${TOKEN.slice(10)} end\nfine\n`;
+    const { http } = world({
+      'api.github.com': () => redirect(BLOB),
+      'productionresultssa7.blob.core.windows.net': () => new Response(body),
+    });
+    expect((await ask(http)).log?.text).toBe('ok\n[redacted]\n[redacted]\nfine\n');
+  });
+
   test('a log past the read ceiling says its end was NOT read, and a log of exactly that size does not', async () => {
     const chunk = new Uint8Array(1024 * 1024).fill(0x61);
     const stream = (megabytes: number) =>

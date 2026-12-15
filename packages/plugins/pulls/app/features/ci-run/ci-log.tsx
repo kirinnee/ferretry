@@ -27,81 +27,151 @@ const OVERSCAN = 20;
 /** Used until the box has a measured height (and where nothing is measured at all). */
 const FALLBACK_ROWS = 40;
 const BOX_MAX = '60vh';
+/**
+ * One page is this many lines. A browser clamps how tall one element may be (about 17 to 33 million pixels), so a single
+ * spacer for a log of millions of lines would put its last rows out of reach; a page's own spacer (20,000 rows is under
+ * half a million pixels at any text size) never gets near that, and the pages are stepped with buttons.
+ */
+const LOG_PAGE_LINES = 20_000;
 
 const readRem = (): number =>
   (typeof document === 'undefined' ? 16 : Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) || 16;
 
-/** A step's lines inside a scrolling box that mounts only the rows near the viewport, however many lines there are. */
-function LogLines({ lines, label }: { readonly lines: readonly string[]; readonly label: string }) {
+/**
+ * One page of a step's lines inside a scrolling box that mounts only the rows near the viewport. `first` is the number of
+ * the page's first line less one (line numbers run through the whole step); `endAsk` is set while the person asked for
+ * the end, which scrolls to the page's last row.
+ */
+function LogPage({
+  lines,
+  first: offset,
+  total,
+  label,
+  endAsk,
+}: {
+  readonly lines: readonly string[];
+  readonly first: number;
+  readonly total: number;
+  readonly label: string;
+  readonly endAsk: number | null;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [rows, setRows] = useState(FALLBACK_ROWS);
   const [rem] = useState(readRem);
-  const width = String(lines.length).length;
+  const rowPx = ROW_REM * rem;
+  const width = String(total).length;
   useEffect(() => {
     const element = box.current;
     if (element === null) return;
-    const measured = Math.ceil(element.clientHeight / (ROW_REM * rem));
+    const measured = Math.ceil(element.clientHeight / rowPx);
     if (measured > 0) setRows(measured);
-  }, [rem]);
-  const first = Math.max(0, Math.floor(top / (ROW_REM * rem)) - OVERSCAN);
-  const last = Math.min(lines.length, first + rows + OVERSCAN * 2);
-  const onScroll = (event: UIEvent<HTMLDivElement>): void => setTop(event.currentTarget.scrollTop);
-  const toEnd = (): void => {
+  }, [rowPx]);
+  useEffect(() => {
     const element = box.current;
-    if (element === null) return;
-    element.scrollTop = element.scrollHeight;
-    setTop(element.scrollTop);
+    if (endAsk === null || element === null) return;
+    // The last row by arithmetic, not by reading the browser back: the box may not be laid out (or may clamp).
+    const end = Math.max(0, (lines.length - rows) * rowPx);
+    element.scrollTop = end;
+    setTop(end);
+  }, [endAsk, lines.length, rows, rowPx]);
+  const start = Math.max(0, Math.floor(top / rowPx) - OVERSCAN);
+  const stop = Math.min(lines.length, start + rows + OVERSCAN * 2);
+  const onScroll = (event: UIEvent<HTMLDivElement>): void => setTop(event.currentTarget.scrollTop);
+  return (
+    <section
+      ref={box}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take the keyboard to be scrolled by it
+      tabIndex={0}
+      aria-label={label}
+      onScroll={onScroll}
+      style={{ maxHeight: BOX_MAX }}
+      className="mono overflow-auto rounded-control border border-border-soft bg-sunken p-1 text-meta"
+    >
+      <div style={{ height: `${lines.length * ROW_REM}rem`, position: 'relative' }}>
+        <div style={{ position: 'absolute', top: `${start * ROW_REM}rem`, left: 0, right: 0 }}>
+          {lines.slice(start, stop).map((line, at) => {
+            const index = offset + start + at;
+            return (
+              <div
+                key={index}
+                className="flex"
+                style={{ height: `${ROW_REM}rem`, lineHeight: `${ROW_REM}rem` }}
+                data-ci-log-line={index + 1}
+              >
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 select-none pr-2 text-right text-faint"
+                  style={{ minWidth: `${width + 1}ch` }}
+                >
+                  {index + 1}
+                </span>
+                <span
+                  className={`whitespace-pre ${line.startsWith('##[error]') ? 'text-err' : line.startsWith('##[warning]') ? 'text-warn' : ''}`}
+                >
+                  {line}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const linkButton = 'justify-self-start text-meta text-accent underline-offset-2 hover:underline disabled:text-faint';
+
+/** A step's lines, a page at a time (Previous, Next, Go to the end) when there are more than a page of them. */
+function LogLines({ lines, label }: { readonly lines: readonly string[]; readonly label: string }) {
+  const pages = Math.max(1, Math.ceil(lines.length / LOG_PAGE_LINES));
+  const [page, setPage] = useState(0);
+  const [endAsk, setEndAsk] = useState<number | null>(null);
+  const current = Math.min(page, pages - 1);
+  const first = current * LOG_PAGE_LINES;
+  const shown = lines.slice(first, first + LOG_PAGE_LINES);
+  const step = (to: number): void => {
+    setPage(to);
+    setEndAsk(null);
   };
   return (
     <div className="grid gap-0.5">
-      <section
-        ref={box}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take the keyboard to be scrolled by it
-        tabIndex={0}
-        aria-label={label}
-        onScroll={onScroll}
-        style={{ maxHeight: BOX_MAX }}
-        className="mono overflow-auto rounded-control border border-border-soft bg-sunken p-1 text-meta"
+      <LogPage key={current} lines={shown} first={first} total={lines.length} label={label} endAsk={endAsk} />
+      <div
+        className="flex flex-wrap items-center gap-x-sm gap-y-0.5 text-meta"
+        data-ci-log-pager={pages > 1 ? '' : undefined}
       >
-        <div style={{ height: `${lines.length * ROW_REM}rem`, position: 'relative' }}>
-          <div style={{ position: 'absolute', top: `${first * ROW_REM}rem`, left: 0, right: 0 }}>
-            {lines.slice(first, last).map((line, offset) => {
-              const index = first + offset;
-              return (
-                <div
-                  key={index}
-                  className="flex"
-                  style={{ height: `${ROW_REM}rem`, lineHeight: `${ROW_REM}rem` }}
-                  data-ci-log-line={index + 1}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="shrink-0 select-none pr-2 text-right text-faint"
-                    style={{ minWidth: `${width + 1}ch` }}
-                  >
-                    {index + 1}
-                  </span>
-                  <span
-                    className={`whitespace-pre ${line.startsWith('##[error]') ? 'text-err' : line.startsWith('##[warning]') ? 'text-warn' : ''}`}
-                  >
-                    {line}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-      {lines.length > rows && (
-        <button
-          type="button"
-          className="justify-self-start text-meta text-accent underline-offset-2 hover:underline"
-          onClick={toEnd}
-        >
-          Go to the end ({lines.length} lines)
-        </button>
-      )}
+        {pages > 1 && (
+          <>
+            <button type="button" className={linkButton} disabled={current === 0} onClick={() => step(current - 1)}>
+              Previous page
+            </button>
+            <span className="text-muted" data-ci-log-range="">
+              Lines {first + 1}–{first + shown.length} of {lines.length}
+            </span>
+            <button
+              type="button"
+              className={linkButton}
+              disabled={current === pages - 1}
+              onClick={() => step(current + 1)}
+            >
+              Next page
+            </button>
+          </>
+        )}
+        {lines.length > FALLBACK_ROWS && (
+          <button
+            type="button"
+            className={linkButton}
+            onClick={() => {
+              setPage(pages - 1);
+              setEndAsk(previous => (previous ?? 0) + 1);
+            }}
+          >
+            Go to the end ({lines.length} lines)
+          </button>
+        )}
+      </div>
     </div>
   );
 }
