@@ -395,24 +395,66 @@ describe('Conversation tab previews', () => {
       const frame = tab.locator('[data-scene="suggestions"] [data-setting-preview]');
       expect(await frame.getAttribute('data-sp-state')).toBe('still');
       expect(await tab.evaluate(() => document.getAnimations().length)).toBe(0);
+      // A frame plays only while its tab is visible and the frame is in view, and says `paused` otherwise (the
+      // setting-preview contract). A loaded runner on the one shared browser can report either for a moment (CI read
+      // "paused" straight after the choice), so the tab is brought to the front and the frame into view first, and the
+      // visible state is WAITED for instead of assumed.
+      const inView = async (): Promise<void> => {
+        await tab.bringToFront();
+        await frame.scrollIntoViewIfNeeded();
+        await tab.waitForFunction(() => document.visibilityState === 'visible');
+      };
+      await inView();
       await tab.locator('[data-scene="suggestions"] input[value="symbols"]').check({ force: true });
-      expect(await frame.getAttribute('data-sp-state')).toBe('playing');
-      // Visible content throughout: at every sample one layer is opaque, so the frame is never empty.
+      // The choice starts the one play: never `still` straight away, and it reaches `playing` once the frame is seen.
+      expect(await frame.getAttribute('data-sp-state')).not.toBe('still');
+      await tab.waitForFunction(
+        () =>
+          document.querySelector('[data-scene="suggestions"] [data-setting-preview]')?.getAttribute('data-sp-state') ===
+          'playing',
+      );
+      // Visible content throughout: at every sample one layer is opaque, so the frame is never empty. Sampled for two
+      // play lengths of real time AND until the play has ended: its end is the frame's own state, not the wall clock (a
+      // pause holds the play where it is, so a loaded runner's play can outlast two lengths). A play that never ends
+      // fails with what the frame last said: the deadline sits INSIDE the 60 s test timeout so it can fire.
+      // "Plays once" stays pause-proof: the wall time of samples whose state is `playing` (never `paused`) is summed,
+      // so a play that is held by a pause is not counted, while a play that runs twice (or loops) is. One play plus
+      // slack at most, and once the frame has been `still` it never plays again.
       const lowest: number[] = [];
       const started = Date.now();
-      while (Date.now() - started < LOOP_MS * 2 + 400) {
-        lowest.push(
-          await frame.evaluate(node => {
-            const opacity = (kind: string): number => {
-              const layer = node.querySelector(`.fy-sp__layer--${kind}`);
-              return layer === null ? 0 : Number(getComputedStyle(layer).opacity);
-            };
-            return 1 - (1 - opacity('before')) * (1 - opacity('after'));
-          }),
-        );
+      const deadline = started + 40_000;
+      let state = 'playing';
+      let playingMs = 0;
+      let restedAt: number | null = null;
+      let last = started;
+      while (Date.now() - started < LOOP_MS * 2 + 400 || state !== 'still') {
+        const sample = await frame.evaluate(node => {
+          const opacity = (kind: string): number => {
+            const layer = node.querySelector(`.fy-sp__layer--${kind}`);
+            return layer === null ? 0 : Number(getComputedStyle(layer).opacity);
+          };
+          return {
+            state: node.getAttribute('data-sp-state') ?? '',
+            shown: 1 - (1 - opacity('before')) * (1 - opacity('after')),
+          };
+        });
+        lowest.push(sample.shown);
+        state = sample.state;
+        const now = Date.now();
+        if (state === 'playing') playingMs += now - last;
+        last = now;
+        if (state === 'still') restedAt ??= now;
+        expect(restedAt !== null && state === 'playing', 'once at rest the frame never plays again').toBe(false);
+        if (now > deadline) throw new Error(`the suggestions play never ended: ${state}`);
+        if (state === 'paused') await inView();
       }
       expect(Math.min(...lowest)).toBe(1);
-      // Beyond two preview durations: at rest, on the chosen value, and nothing in it is animating.
+      expect(playingMs, 'one play, not two: time spent playing (pauses not counted)').toBeLessThanOrEqual(
+        LOOP_MS * 1.5,
+      );
+      // Beyond two preview durations: at rest, on the chosen value, and nothing in it is animating. It rests, it does
+      // not loop: a further play and a half later it is still at rest.
+      await tab.waitForTimeout(LOOP_MS * 1.5);
       expect(await frame.getAttribute('data-sp-state')).toBe('still');
       expect(await frame.getAttribute('data-sp-value')).toBe('symbols-skills');
       expect(await frame.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
@@ -437,6 +479,9 @@ describe('Conversation tab previews', () => {
     try {
       const strip = tab.locator('[data-cvp-motion]');
       const writes = tab.locator('.fy-cvp-write');
+      // Foreground before the play starts, not only after: a play begun in a background tab of the shared browser
+      // runs on a clock that does not advance, the cause the poll below used to wait out.
+      await tab.bringToFront();
       await strip.scrollIntoViewIfNeeded();
       expect(await strip.getAttribute('data-cvp-write')).toBe('rest');
       expect(await writes.evaluateAll(nodes => nodes.flatMap(node => node.getAnimations().length))).toEqual([0, 0, 0]);
