@@ -12,6 +12,7 @@ import {
   type GitAccount,
   type GitAccountId,
   type GitAccountKeys,
+  type GitConnectedBy,
   type GitProvider,
 } from '../../contract/index.ts';
 import { AccountLocks } from './account-locks.ts';
@@ -25,6 +26,8 @@ export interface AccountFacts {
   readonly name?: string;
   readonly avatarUrl?: string;
   readonly scopes: readonly string[];
+  /** How it was connected; recorded so the screen can say how. */
+  readonly connectedBy?: GitConnectedBy;
 }
 
 export class AccountBook {
@@ -46,12 +49,22 @@ export class AccountBook {
   }
 
   /** Adds an account, or, for one already connected, replaces its token and facts and keeps its keys and date. */
-  upsert(facts: AccountFacts, token: string): Promise<GitAccount> {
-    return this.locks.run(facts.id, () => this.#upsertLocked(facts, token));
+  /**
+   * `keepExisting`: an account already filed is refused (409 `already_connected`), decided INSIDE the lock so two connects
+   * of one user cannot both pass the check.
+   */
+  upsert(facts: AccountFacts, token: string, options: { readonly keepExisting?: boolean } = {}): Promise<GitAccount> {
+    return this.locks.run(facts.id, () => this.#upsertLocked(facts, token, options.keepExisting === true));
   }
 
-  async #upsertLocked(facts: AccountFacts, token: string): Promise<GitAccount> {
+  async #upsertLocked(facts: AccountFacts, token: string, keepExisting: boolean): Promise<GitAccount> {
     const account = await this.find(facts.id);
+    if (keepExisting && account !== undefined)
+      throw new ApiError(
+        409,
+        `@${account.login} is already connected${account.connectedBy === 'token' ? ' with a token' : ' by sign-in'}. Replace it to use this token instead.`,
+        GIT_ACCOUNT_CODES.alreadyConnected,
+      );
     if (account?.keys.signing?.format === 'gpg' && !facts.scopes.includes('admin:gpg_key'))
       throw new ApiError(
         409,
@@ -85,6 +98,7 @@ export class AccountBook {
         ...(facts.name === undefined ? {} : { name: facts.name }),
         ...(facts.avatarUrl === undefined ? {} : { avatarUrl: facts.avatarUrl }),
         scopes: [...facts.scopes],
+        ...(facts.connectedBy === undefined ? {} : { connectedBy: facts.connectedBy }),
         keys: before?.keys ?? {},
         createdAt: before?.createdAt ?? this.now(),
       };

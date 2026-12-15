@@ -282,6 +282,7 @@ describe('listing, removing and the port', () => {
       keysLeftOnProvider: [],
       gpgUploadsToCheck: [],
       revokeAt: 'https://github.com/settings/applications',
+      connectedBy: 'device',
     });
     const deletes = github.seen.filter(call => call.method === 'DELETE').map(call => new URL(call.url).pathname);
     expect(deletes).toEqual(['/user/gpg_keys/22']);

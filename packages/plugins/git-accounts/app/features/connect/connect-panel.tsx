@@ -2,11 +2,12 @@
  * Connect a GitHub account: the button, then the consent words, then the code card, then the answer. Many accounts are
  * allowed, so the button is always there when nothing is in flight.
  */
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { wrongLoginWords } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { CodeCard } from './code-card.tsx';
 import { ConsentCard } from './consent-card.tsx';
+import { TokenForm } from './token-form.tsx';
 import { useDeviceFlow } from './use-device-flow.ts';
 
 export interface ConnectPanelProps {
@@ -31,6 +32,7 @@ export function ConnectPanel({
   idleNote,
   expectedLogin,
 }: ConnectPanelProps) {
+  const [typingToken, setTypingToken] = useState(false);
   const { state, ask, cancel, proceed, confirmStepUp } = useDeviceFlow({
     client,
     onConnected,
@@ -106,6 +108,29 @@ export function ConnectPanel({
               : 'Connect another GitHub account'}
         </button>
       </div>
+      {typingToken ? (
+        <TokenForm
+          client={client}
+          onConnected={id => {
+            setTypingToken(false);
+            onConnected(id);
+          }}
+          onClose={() => setTypingToken(false)}
+          {...(expectedLogin === undefined ? {} : { expectedLogin })}
+        />
+      ) : (
+        <p className="m-0 text-meta text-faint">
+          <button
+            type="button"
+            className="m-0 inline-flex min-h-[44px] items-center border-0 bg-transparent p-0 text-accent underline"
+            data-testid="git-use-token"
+            onClick={() => setTypingToken(true)}
+          >
+            Use a token instead
+          </button>{' '}
+          for orgs that block apps.
+        </p>
+      )}
     </div>
   );
 }

@@ -54,6 +54,15 @@ export const GIT_ACCOUNT_ROUTES = [
     audit: GIT_ACCOUNT_AUDIT_SKIP.pollFlow,
     guard: GIT_ACCOUNT_GUARD,
   }),
+  // Connect with a classic personal access token (P14): typed once on the person's own device, checked, then sealed like a sign-in's.
+  route('POST /v1/git-accounts/:provider/token', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.token,
+    guard: GIT_ACCOUNT_GUARD,
+  }),
   route('GET /v1/git-accounts', {
     minimum: 'operator',
     caller: 'any',
