@@ -132,7 +132,7 @@ const TRUST_OFF = 0.5;
 const LOSE_LEVEL = 0.001;
 /**
  * SEEDED FROM THE FOUND DELAY. A filter that starts empty learns at a step that starts near 0 (`echo / residual`), so it took 1–2 s
- * of a reply to be trusted after its delay was known. When a search finds a delay and the filter has not yet earned trust, it is
+ * of a reply to be trusted after its delay was known. When a search finds a delay and the filter is not trusted, it is
  * instead set to the least-squares path over the last {@link SEED_SPAN} of what was heard and played: {@link SEED_TAPS} taps
  * from {@link SEED_BEFORE} before the found delay (the search's 8-sample grain, a speaker's first reflections), and the
  * reference history it filters is rebuilt at the new read point. NLMS refines it from there. It claims nothing by itself: a
@@ -615,8 +615,10 @@ export function createEchoCanceller(): EchoCanceller {
         searchWait = Math.min(RECHECK_BLOCKS, 2 * searchWait);
         unproven = 0;
       }
-      // Too little window yet (a stretch just began): it asks again on the next block, which costs nothing until it is enough.
-      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : searchWait)) startSearch();
+      // Too little window yet (a stretch just began): it asks again on the next block, which costs nothing until it is enough. A
+      // known delay is rechecked every 5 s while trusted, and searched for as a new one while not (the next reply's clocks may have
+      // moved it by a few ms, which a learned filter does not survive).
+      if (!searching && soundSinceEstimate >= (lagKnown && trusted ? RECHECK_BLOCKS : searchWait)) startSearch();
     }
     if (searching) {
       const result = searchStep();
@@ -641,8 +643,8 @@ export function createEchoCanceller(): EchoCanceller {
           for (let index = 0; index < BLOCK; index += 1)
             xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
         }
-        // Not yet trusted (a fresh filter, or one that never earned it): it starts from the path at the found delay.
-        if (!learned) seed(result);
+        // Not trusted (a fresh filter, one that never earned it, or a reply whose delay moved): it starts from the path found now.
+        if (!trusted) seed(result);
       }
     }
     if (!lagKnown) {

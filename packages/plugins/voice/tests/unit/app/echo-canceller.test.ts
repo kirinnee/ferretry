@@ -586,6 +586,27 @@ describe('echo canceller: starts from the found delay, not an empty filter (c60 
     });
   }
 
+  test('the next reply, its delay moved a few ms (the clocks re-anchored), is searched and seeded afresh: trusted within 0.7 s of its start', () => {
+    const first = speechLike(3, 51);
+    const second = speechLike(3, 53);
+    // A reply, a second of nothing (the canceller goes idle), then the next reply 5 ms later than the first.
+    const ref = new Float32Array(at(7));
+    ref.set(first, 0);
+    ref.set(second, at(4));
+    const mic = new Float32Array(ref.length);
+    mic.set(echoOf(first, 60, 0.6), 0);
+    mic.set(echoOf(second, 65, 0.6), at(4));
+    const { out } = blocks(mic, ref);
+    const canceller = createEchoCanceller();
+    let trusted: number | undefined;
+    for (let from = 0; from + 256 <= mic.length; from += 256) {
+      const result = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256));
+      if (from >= at(4) && trusted === undefined && result.echo > 0) trusted = (from + 256) / ECHO_RATE - 4;
+    }
+    expect(trusted ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(0.7);
+    expect(erle(mic, out, 4 + (trusted ?? 0), 7)).toBeGreaterThanOrEqual(20);
+  });
+
   test('a person talking through the search: what the seed learned of them never takes them out', () => {
     // The echo and a louder person from the start; the person goes on alone after the echo path vanishes at 1 s.
     const ref = speechLike(3, 43);
