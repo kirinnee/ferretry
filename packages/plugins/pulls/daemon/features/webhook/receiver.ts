@@ -46,8 +46,8 @@ function branchOf(event: WebhookEvent, payload: unknown): string | undefined {
 
 /**
  * THE PUBLIC ROUTE'S HANDLER. Order matters and is the whole design:
- * 1. the hook id (shape, then rate limit per hook), 2. the size cap, 3. the HMAC over the RAW bytes with a constant-time
- * compare, 4. only then the event allow-list, the replay guard and the JSON parse. The payload is a hint at most: the
+ * 1. the hook id (shape; an unknown id has one shared rate bucket), 2. the size cap, 3. the HMAC over the RAW bytes with a
+ * constant-time compare, 4. only then the hook's own rate limit (signed deliveries only), the event allow-list, the replay guard and the JSON parse. The payload is a hint at most: the
  * repository poked is the one the hook was REGISTERED for, never one the body names.
  */
 export class WebhookReceiver {
@@ -61,9 +61,8 @@ export class WebhookReceiver {
     const asked = request.query.get('h')?.[0] ?? '';
     const shaped = HookIdSchema.safeParse(asked);
     const hook = shaped.success ? await this.deps.hookOf(shaped.data) : undefined;
-    const bucket = hook === undefined ? UNKNOWN : hook.hookId;
-    if (this.#limited(bucket)) return answer(204);
-    if (hook === undefined) return answer(401);
+    // An id that names no hook shares ONE bucket, so a flood of guesses spends nothing a real hook owns.
+    if (hook === undefined) return this.#limited(UNKNOWN) ? answer(204) : answer(401);
 
     const declared = Number(request.headers.get('content-length') ?? '0');
     if (Number.isFinite(declared) && declared > WEBHOOK_BODY_BYTES) return answer(413);
@@ -81,7 +80,9 @@ export class WebhookReceiver {
     const given = Buffer.from(header[1] ?? '', 'hex');
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return answer(401);
 
-    // Signed by this hook's secret from here on. Nothing below can be reached by a stranger.
+    // Signed by this hook's secret from here on. Nothing below can be reached by a stranger. Only a SIGNED delivery spends
+    // the hook's budget, so unsigned posts at a known hook URL cannot starve the real ones.
+    if (this.#limited(hook.hookId)) return answer(204);
     const event = request.headers.get('x-github-event') ?? '';
     if (!ALLOWED.has(event) || event === 'ping') return answer(204);
     if (this.#replayed(request.headers.get('x-github-delivery'))) return answer(204);

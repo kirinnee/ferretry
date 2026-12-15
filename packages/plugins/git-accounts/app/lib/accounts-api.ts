@@ -39,11 +39,16 @@ export async function startFlow(
   signingFormat: GitKeyFormat = 'ssh',
   expectedLogin?: string,
   provider: GitProvider = 'github',
+  webhooks = false,
 ): Promise<GitDeviceFlow> {
   return GitDeviceFlowSchema.parse(
     await client.call(START_ROUTE, {
       params: { provider },
-      body: { signingFormat, ...(expectedLogin === undefined ? {} : { expectedLogin }) },
+      body: {
+        signingFormat,
+        ...(expectedLogin === undefined ? {} : { expectedLogin }),
+        ...(webhooks ? { webhooks: true } : {}),
+      },
     }),
   );
 }

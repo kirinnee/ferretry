@@ -29,5 +29,17 @@ It answers `204`, `401` or `413` and nothing more. It grants no authority: it re
 `PUT /v1/pulls/webhook/:project/:repo` `{ "enabled": true|false }` (`GET /v1/pulls/webhook` reads each repository's state). The secret
 is 32 random bytes in a sealed document (`state/pulls/webhook-secrets.json`) and is never returned. When the tunnel address changes the hook URL
 is updated; when a project is removed, an account is disconnected or the switch goes off, the hook is deleted on GitHub. A failed delete is kept
-in `retiring` and retried every 2 minutes. A hook whose account is already gone cannot be removed from here: its secret is deleted, so it
-answers `401` to everything, and the owner can delete it on GitHub.
+in `retiring` and retried every 2 minutes.
+
+**Disconnecting an account deletes its hooks BEFORE the token is forgotten.** Pulls takes git-accounts' `git-accounts.retirers` hook
+(the way a project's SSH key is removed): the disconnect asks while the token still exists, Pulls deletes each hook, and any hook GitHub would
+not delete is named in the disconnect answer (`keysLeftOnProvider`, as `webhook owner/repo (github.com/owner/repo/settings/hooks)`) so the
+person can remove it there. Its record stays and is retried (a reconnect of the same GitHub user reuses the id); a delete the account cannot
+carry (`refused`) is dropped only after about a day of tries. Meanwhile the hook's secret is gone, so it answers `401` to everything.
+
+**The screen.** Each project repository shows "Instant updates (webhook)" on the project's PRs section: off and disabled with the no-tunnel
+sentence, the missing-scope sentence with where to reconnect (Settings › GitHub accounts, "Also allow instant PR and CI updates", a wider
+consent), the not-an-admin sentence after a refused turn-on, and a plain on/off otherwise.
+
+**Rate limit.** Only a delivery whose signature verified spends a hook's budget (60 a minute); unsigned posts at a real hook URL spend nothing
+of it, and every unknown hook id shares one bucket.
