@@ -25,6 +25,10 @@
  * canceller has filtered this reply at all: one that never did (headphones, the browser took the echo out) is passing a microphone
  * with no echo in it, and the person keeps one word. The old bar is the rule before one real word, so this is never worse than it.
  *
+ * THE REPLY BOUNDARY (review 3423 r2). A turn is judged on the sound of the reply it began over, taken when the machine places its
+ * onset, so the next reply starting cannot clear a lost-trust or cold verdict before the turn's words arrive. And a replacement
+ * reply (`replyStarted`, even with the reader never stopping) starts its own sound history: cold, never its predecessor's warmth.
+ *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
  * machine's own timer, so an echo costs a moment of the reply, never the reply.
@@ -116,21 +120,25 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
   /**
-   * The newest reply heard: the unit of its first sound, its units of sound so far, and the unit its cold start ended on (after
-   * {@link COLD_UNITS} of sound, or when it ended sooner). Kept after the reply ends: a turn's last words often come after the cut.
+   * The replies heard, newest last (at most two): each one's unit of first sound, its units of sound so far, the unit its cold
+   * start ended on (after {@link COLD_UNITS} of sound, or when it ended sooner), and the units passed after it filtered. A
+   * replacement reply (`replyStarted`, the reader never stopping) starts a new one: it never inherits the last one's warm sound.
    */
-  let sound:
-    | {
-        readonly first: number;
-        heard: number;
-        warmAt?: number;
-        filtered: boolean /** Units passed after it filtered. */;
-        readonly passed: Set<number>;
-      }
-    | undefined;
+  let sounds: Sound[] = [];
+  /**
+   * Each turn's reply sound, taken when the machine places its onset (review 3423 r2): the turn is judged on the history of the
+   * reply it began over, which keeps growing while that reply plays, never on whichever reply is playing when its words come.
+   */
+  const turnSounds = new Map<number, Sound | undefined>();
   let hearing = false;
   let openTurn = 0;
   let working = false;
+  /** The reply's sound ends (the reader stopped, or switched to another reading): the next sound is a new reply's, cold. */
+  const endSound = (unit: number): void => {
+    const sound = sounds.at(-1);
+    if (hearing && sound !== undefined) sound.warmAt ??= unit;
+    hearing = false;
+  };
   const act = (action: BargeAction | undefined): void => {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
@@ -142,13 +150,12 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const now = units * UNIT_MS;
       working = isWorking;
       replies.unit(armed);
-      if (!armed) {
-        if (hearing && sound !== undefined) sound.warmAt ??= unit;
-        hearing = false;
-      } else if (sounding && !hearing) {
+      if (!armed) endSound(unit);
+      else if (sounding && !hearing) {
         hearing = true;
-        sound = { first: unit, heard: 0, filtered: false, passed: new Set() };
+        sounds = [...sounds.slice(-1), { first: unit, heard: 0, filtered: false, passed: new Set() }];
       }
+      const sound = sounds.at(-1);
       if (hearing && sound !== undefined && sounding && !confirm.paused) {
         sound.heard += 1;
         if (sound.heard === COLD_UNITS) sound.warmAt = unit;
@@ -170,9 +177,19 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       if (began !== undefined) {
         confirm.began(turn, began);
         replies.began(turn, began);
+        // The machine places a turn up to a unit early: the reply whose sound began by the unit after is the one it is over.
+        turnSounds.delete(turn);
+        turnSounds.set(
+          turn,
+          sounds.findLast(each => each.first <= began + 1),
+        );
+        if (turnSounds.size > TURNS_KEPT) turnSounds.delete(turnSounds.keys().next().value as number);
       }
     },
-    replyStarted: () => replies.startReply(units),
+    replyStarted() {
+      replies.startReply(units);
+      endSound(units);
+    },
     spoken: text => replies.spoken(text, units),
     words({ turn, text }) {
       wins.observe({ working, openTurn });
@@ -180,6 +197,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const said = replies.of(turn);
       if (isEchoOf(text, said) || isLoneReplyWord(text, said)) return;
       const onset = replies.onset(turn);
+      const sound = turnSounds.get(turn);
       const cold =
         onset !== undefined &&
         sound !== undefined &&
@@ -197,6 +215,15 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     },
     release: () => act(confirm.release()),
   };
+}
+
+interface Sound {
+  readonly first: number;
+  heard: number;
+  warmAt?: number;
+  filtered: boolean;
+  /** Units passed after it filtered. */
+  readonly passed: Set<number>;
 }
 
 /** The reply's first sound the canceller cannot yet have learned from (it searches after 0.75 s of it and trusts after more). */
