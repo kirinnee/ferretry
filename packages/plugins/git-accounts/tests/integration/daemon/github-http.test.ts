@@ -215,6 +215,35 @@ describe('a request outside the allow-list is refused before anything is sent', 
   }
 });
 
+describe('the one PUT is a pull request’s merge', () => {
+  for (const url of [
+    'https://api.github.com/user/keys',
+    'https://api.github.com/repos/acme/app/pulls/12/merge/extra',
+    'https://api.github.com/repos/acme/app/merges',
+  ]) {
+    test(`a PUT to ${url} is refused before anything is sent`, async () => {
+      reset();
+      await expect(http.request({ method: 'PUT', url, bearer: 'ghu_realbearer1234567890', json: {} })).rejects.toThrow(
+        'a PUT outside the pull request merge',
+      );
+      expect(seen).toEqual([]);
+      expect(reached).toEqual([]);
+    });
+  }
+  test('a PUT to the merge path crosses the socket as a PUT with its body', async () => {
+    reset();
+    await http.request({
+      method: 'PUT',
+      url: 'https://api.github.com/repos/acme/app/pulls/12/merge',
+      bearer: 'ghu_realbearer1234567890',
+      json: { merge_method: 'squash' },
+    });
+    expect(seen.map(each => [each.method, each.path, each.body])).toEqual([
+      ['PUT', '/repos/acme/app/pulls/12/merge', JSON.stringify({ merge_method: 'squash' })],
+    ]);
+  });
+});
+
 describe('a transport that fails says only its KIND', () => {
   const failing = (error: unknown) => new FetchGithubHttp({ request: async () => Promise.reject(error) });
   const failure = async (error: unknown) =>

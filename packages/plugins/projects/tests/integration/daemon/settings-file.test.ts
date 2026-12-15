@@ -3,7 +3,9 @@ import { owner, testHost } from '@ferretry/kernel/testing';
 import {
   PROJECT_SETTINGS_CONFIG,
   PROJECT_SETTINGS_NAME,
+  type ProjectId,
   type ProjectInfo,
+  ProjectsPort,
   ProjectSettingsSchema,
   projectSettingsPath,
 } from '../../../contract/index.ts';
@@ -90,5 +92,46 @@ describe('config/projects/<project-id>.yaml', () => {
       '11111111-1111-4111-8111-111111111111.yaml',
     ])
       expect(PROJECT_SETTINGS_NAME.test(bad)).toBe(false);
+  });
+});
+
+describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
+  test('every rise in merge permission is held for the owner, including removing never', () => {
+    const loosens = PROJECT_SETTINGS_CONFIG.loosens;
+    expect(loosens(undefined, { consent: { merge: 'always' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'ask' } }, { consent: { merge: 'always' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'always' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'ask' } })).toHaveLength(1);
+    expect(loosens({ consent: { merge: 'never' } }, undefined)).toHaveLength(1);
+    expect(
+      loosens({ defaults: { runtime: 'a' } }, { defaults: { runtime: 'a' }, consent: { merge: 'always' } }),
+    ).toHaveLength(1);
+    // Staying at `always`, or moving to a narrower value, or never saying, widens nothing.
+    expect(loosens({ consent: { merge: 'always' } }, { consent: { merge: 'always' }, setup: {} })).toEqual([]);
+    expect(loosens({ consent: { merge: 'always' } }, { consent: { merge: 'ask' } })).toEqual([]);
+    expect(loosens({ consent: { merge: 'always' } }, { consent: { merge: 'never' } })).toEqual([]);
+    expect(loosens({ consent: { merge: 'always' } }, undefined)).toEqual([]);
+    expect(loosens(undefined, { consent: { merge: 'never' } })).toEqual([]);
+    expect(loosens(undefined, { consent: {} })).toEqual([]);
+  });
+  test('the schema takes ask, always and never and nothing else', () => {
+    for (const merge of ['ask', 'always', 'never'])
+      expect(ProjectSettingsSchema.safeParse({ consent: { merge } }).success).toBe(true);
+    for (const bad of [
+      { consent: { merge: 'yes' } },
+      { consent: { merge: true } },
+      { consent: { merge: 'ask', x: 1 } },
+      { consent: 'always' },
+    ])
+      expect(ProjectSettingsSchema.safeParse(bad).success).toBe(false);
+  });
+  test('the port says what each project’s file says, and `ask` for a project with none or one nobody knows', async () => {
+    const host = await start({ [ALPHA]: { consent: { merge: 'never' } }, [BETA]: { consent: { merge: 'always' } } });
+    const projects = host.provided(ProjectsPort);
+    expect(await projects.mergeConsent(ALPHA as ProjectId)).toBe('never');
+    expect(await projects.mergeConsent(BETA as ProjectId)).toBe('always');
+    expect(await projects.mergeConsent('33333333-3333-4333-8333-333333333333' as ProjectId)).toBe('ask');
+    const bare = await start({ [ALPHA]: { defaults: { runtime: 'x' } } });
+    expect(await bare.provided(ProjectsPort).mergeConsent(ALPHA as ProjectId)).toBe('ask');
   });
 });

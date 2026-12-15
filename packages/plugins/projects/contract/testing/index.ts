@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, type Instant, ok } from '@ferretry/std';
 import {
+  type MergeConsentSetting,
   type ProjectId,
   type ProjectInfo,
   ProjectInfoSchema,
@@ -13,6 +14,8 @@ export interface FakeProjectsOptions {
   readonly now?: () => Instant;
   /** Mints the next id; the default is a counter that makes valid uuids. */
   readonly newId?: () => string;
+  /** What a project's settings say about a ferret merging, by project id; absent = `ask`. */
+  readonly mergeConsent?: Readonly<Record<string, MergeConsentSetting>>;
 }
 
 const uuidFor = (n: number): string => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -52,6 +55,7 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       const [removed] = at === -1 ? [] : projects.splice(at, 1);
       return removed === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(removed);
     },
+    mergeConsent: async id => options.mergeConsent?.[id] ?? 'ask',
   };
 }
 
