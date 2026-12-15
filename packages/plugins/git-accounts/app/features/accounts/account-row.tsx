@@ -135,8 +135,7 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
               </>
             ) : (
               'To fully revoke the app, open github.com/settings/applications afterwards.'
-            )}
-            {' '}
+            )}{' '}
             A backup repository on GitHub is left as it is.
           </p>
           <div className="flex flex-wrap gap-2">
