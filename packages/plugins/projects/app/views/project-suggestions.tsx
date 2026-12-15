@@ -154,7 +154,7 @@ export function ProjectSuggestions({
           const pending = registrationPendingFor(status, row.path);
           return (
             <li
-              className="flex min-w-0 flex-wrap items-center gap-sm rounded-panel border border-border-soft bg-surface px-panel py-2"
+              className="flex min-w-0 flex-wrap items-center gap-sm rounded-panel border border-border-soft bg-surface p-panel"
               data-project-suggestion={row.path}
               key={row.path}
             >
@@ -169,7 +169,7 @@ export function ProjectSuggestions({
                     : ''}
                 </p>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-xs">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center gap-xs">
                 <button
                   type="button"
                   className="kt-btn min-h-control"
