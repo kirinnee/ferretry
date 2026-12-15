@@ -16,6 +16,7 @@ import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
+import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
 import { actRefusal, type buildSendHalf, refusalCode, sendActRefusal, type UnwiredSend } from './send-half.ts';
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
@@ -37,9 +38,6 @@ const originOfCaller = (caller: MailboxCaller): LaunchOrigin =>
       ? { kind: 'agent', ferret: caller.ferret }
       : AGENT_ORIGIN;
 
-/** A send whose whole port call took this long (ms) leaves one `send.timing` line; a faster one leaves nothing. */
-export const SLOW_SEND_MS = 250;
-
 /** The send half of the Mailbox's port: every act on a message that is not the queue's own. */
 export function sendApi({
   kernel,
@@ -48,21 +46,15 @@ export function sendApi({
   ledger,
 }: MailboxParts): Omit<MailboxApi, 'queue' | 'editQueued' | 'cancelQueued'> {
   const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } = send;
-  const lapMs = (from: number): number => Math.max(0, Math.round(kernel.clock.nowMs() - from));
   const { deliverer } = send;
   return {
     send: async (ferret, caller, request) => {
       // LOG-ONLY: where a slow send's time went, in whole ms (see `send.timing` below). Nothing here changes what a send does.
       const startedMs = kernel.clock.nowMs();
-      const laps: Record<string, number | string> = {};
-      const timed = async <T>(step: string, run: () => Promise<T>): Promise<T> => {
-        const from = kernel.clock.nowMs();
-        try {
-          return await run();
-        } finally {
-          laps[step] = lapMs(from);
-        }
-      };
+      // This request's own record, handed down on the request and logged from here: no other send can touch it.
+      const laps: SendLaps = {};
+      const timed = async <T>(step: string, run: () => Promise<T>): Promise<T> =>
+        await timeInto(kernel.clock, laps, step, run);
       let counted: string | undefined;
       try {
         const kept = await timed('keptSendMs', async () => await keptSend(ferret, request.sendId));
@@ -75,10 +67,10 @@ export function sendApi({
         );
         const sendId = request.sendId ?? String(kernel.ids.mint('send'));
         counted = sendId;
-        send.beginLaps(sendId);
         return ok(
           await submit(ferret, {
             sendId,
+            timing: laps,
             message: messageWithAttachments(
               await timed('transformMs', async () => await prepared(ferret, request.message)),
               delivered,
@@ -107,17 +99,15 @@ export function sendApi({
           message: `${error instanceof Error ? error.message : String(error)}${unconfirmed}`,
         });
       } finally {
-        const totalMs = lapMs(startedMs);
-        const inner = counted === undefined ? {} : send.takeLaps(counted);
-        // Ids and whole milliseconds only, never a message's words. `laneBehind` names what held the ferret's lane when this send arrived.
-        if (totalMs >= SLOW_SEND_MS)
-          kernel.log.info('send.timing', {
-            ferret,
-            sendId: counted ?? request.sendId ?? '',
-            totalMs,
-            ...laps,
-            ...inner,
-          });
+        // A diagnostic never changes a send's answer: a log sink that throws is swallowed.
+        try {
+          const totalMs = lapSince(kernel.clock, startedMs);
+          // Ids and whole milliseconds only, never a message's words. `laneBehind` names what held the ferret's lane when this send arrived.
+          if (totalMs >= SLOW_SEND_MS)
+            kernel.log.info('send.timing', { ferret, sendId: counted ?? request.sendId ?? '', totalMs, ...laps });
+        } catch {
+          // Nothing to do: the send has already been answered.
+        }
       }
     },
     interrupt: async (ferret, request) => {

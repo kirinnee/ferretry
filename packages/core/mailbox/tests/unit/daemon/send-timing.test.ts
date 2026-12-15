@@ -3,7 +3,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { foldQueue, parseSessionId, type QueueEvent, type SessionQueueStore } from '../../../contract/index.ts';
 import { SessionQueueService } from '../../../daemon/lib/queue/service.ts';
-import { sendApi, SLOW_SEND_MS } from '../../../daemon/mailbox-api.ts';
+import { sendApi } from '../../../daemon/mailbox-api.ts';
+import { SLOW_SEND_MS } from '../../../daemon/send-timing.ts';
 import { buildSendHalf, type SendHalfDeps } from '../../../daemon/send-half.ts';
 
 const ID = parseSessionId('session-1');
@@ -13,7 +14,17 @@ const SECRET_WORDS = 'the words of this very private message';
 type Line = { event: string; fields: Record<string, string | number | boolean> | undefined };
 
 /** The REAL send half and port over a fake ledger/transform whose steps can be made slow, and a log that is kept. */
-function world(slow: { accept?: number; transform?: number; kept?: number } = {}) {
+function world(
+  slow: {
+    accept?: number;
+    transform?: number;
+    kept?: number;
+    /** Each transform call in turn: how long it takes and whether it fails (the overlap case). */
+    transforms?: { ms: number; fail?: boolean }[];
+    /** A log sink that throws for this event only. */
+    throwOn?: string;
+  } = {},
+) {
   const log: QueueEvent[] = [];
   const lines: Line[] = [];
   const wait = async (ms: number | undefined): Promise<void> => {
@@ -58,10 +69,14 @@ function world(slow: { accept?: number; transform?: number; kept?: number } = {}
     revise: async () => undefined,
   };
   let minted = 0;
+  let transformCalls = 0;
   const kernel = {
     clock: { now: clock.now, nowMs: () => Date.now(), after: () => () => undefined },
     log: {
-      info: (event: string, fields?: Line['fields']) => lines.push({ event, fields }),
+      info: (event: string, fields?: Line['fields']) => {
+        if (event === slow.throwOn) throw new Error('log sink is down');
+        lines.push({ event, fields });
+      },
       warn: () => undefined,
       error: () => undefined,
     },
@@ -73,7 +88,9 @@ function world(slow: { accept?: number; transform?: number; kept?: number } = {}
     ferrets,
     gate: { send: true, interrupt: true },
     transformMessage: async ({ text }: { text: string }) => {
-      await wait(slow.transform);
+      const call = slow.transforms?.[transformCalls++];
+      await wait(call?.ms ?? slow.transform);
+      if (call?.fail === true) throw new Error('transform refused');
       return { ok: true, value: { text } };
     },
     boundaries: { markInterrupted: () => undefined },
@@ -145,5 +162,33 @@ describe('a slow send says where its time went', () => {
     await go('slow-3');
 
     should(JSON.stringify(lines)).not.containEql('private message');
+  });
+
+  it("should keep a send's laps when a retry with the same id overlaps it and fails", async () => {
+    const { go, timing } = world({ transforms: [{ ms: SLOW_SEND_MS + 50 }, { ms: 0, fail: true }], accept: 20 });
+
+    const first = go('same-1');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const second = await go('same-1');
+    const firstResult = await first;
+
+    should(second.ok).equal(false);
+    should(firstResult.ok).equal(true);
+    // The retry that failed in transform logs nothing slow of its own; the first send's line keeps every lap.
+    const lines = timing();
+    should(lines).have.length(1);
+    const fields = lines[0]!.fields!;
+    for (const key of ['bindMs', 'queueMs', 'acceptMs', 'laneWaitMs'])
+      should(Number.isInteger(fields[key])).equal(true, key);
+    should(fields.acceptMs as number).be.aboveOrEqual(20);
+  });
+
+  it('should answer a send exactly as before when the log sink throws for the timing line', async () => {
+    const { go, timing } = world({ accept: SLOW_SEND_MS + 50, throwOn: 'send.timing' });
+
+    const result = await go('throw-1');
+
+    should(result.ok).equal(true);
+    should(timing()).have.length(0);
   });
 });
