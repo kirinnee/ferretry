@@ -2,6 +2,7 @@ import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectAccountsChanged,
   ProjectRegistered,
@@ -20,7 +21,6 @@ import {
   GIT_JOB_LOG_HOSTS,
   GIT_ACCOUNTS_WORDS,
   GitAccountsConfigDef,
-  GitOwnersConfigDef,
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
@@ -46,8 +46,7 @@ const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and 
  * THE GPG KEY (G8). A signing key may be an OpenPGP one instead: sealed in the same `keys.json` under `<id>:gpg`, used only in daemon memory,
  * and reached by a ferret through a signature-only socket and public-only keyring (docs/secrets.md, "A Git account's GPG signing key").
  *
- * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up from a paired device); the
- * list is `secrets.use`.
+ * Capabilities: no new one. Connect and remove are `secrets.configure` (passkey step-up); the list is `secrets.use`.
  */
 export default definePlugin({
   id: 'git-accounts',
@@ -60,11 +59,30 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort },
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
     routes: [
+      // After a push the helper let through exits 0 it says so; the PR strip then looks at the repository now (P10 poke).
+      route('POST /v1/git-accounts/ssh/pushed', {
+        minimum: 'operator',
+        naturallyIdempotent: 'a repeat only brings a PR look forward again; pokes are rate limited per repo',
+        caller: 'any',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: { skip: 'a best-effort nudge to the PR look; nothing is changed or recorded' },
+        guard: { none: 'a boolean: whether a look was brought forward; no key, token or path' },
+      }),
+      route('POST /v1/git-accounts/ssh/check', {
+        minimum: 'operator',
+        naturallyIdempotent: 'a repeated check reads the current project and returns SSH options; it never runs Git',
+        caller: 'any',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: { skip: 'an SSH authorization check; no remote operation runs on the daemon' },
+        guard: { none: 'public SSH paths and pinned options, or a refusal sentence; no key or token' },
+      }),
       route('POST /v1/git-accounts/:provider/device', {
         minimum: 'operator',
         caller: 'person',
@@ -127,23 +145,6 @@ export default definePlugin({
         guard: GIT_ACCOUNT_KEY_GUARD,
         naturallyIdempotent: GONE,
       }),
-      // The owner map (B5-19): who each SSH host signs in as, read with `ssh` in batch mode. Nothing is written.
-      route('POST /v1/git-accounts/owner-map/proposals', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.configure,
-        noStore: true,
-        audit: audit(GIT_ACCOUNT_AUDIT.ownerProposal),
-        guard: GIT_ACCOUNT_GUARD,
-      }),
-      route('GET /v1/git-accounts/owner-map/proposals/:id', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: GIT_ACCOUNT_CAPS.list,
-        noStore: true,
-        audit: GIT_ACCOUNT_AUDIT_SKIP.proposalRead,
-        guard: GIT_ACCOUNT_GUARD,
-      }),
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',
         // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
@@ -156,6 +157,11 @@ export default definePlugin({
       }),
     ],
     cli: [
+      verb('git-ssh', {
+        summary: 'check a Git remote command against this ferret’s project, then run pinned SSH',
+        args: [{ name: 'args', help: 'SSH arguments from git, after --', variadic: true }],
+        options: [],
+      }),
       verb('gh', {
         summary:
           "Ferretry's gh: runs gh as the GitHub account this folder's project is linked to (the `gh` on a ferret's PATH calls it)",
@@ -206,7 +212,7 @@ export default definePlugin({
   },
   data: {
     state: [GitAccountsState, GitProjectKeysState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
-    config: [GitAccountsConfigDef, GitOwnersConfigDef],
+    config: [GitAccountsConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
     // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
@@ -218,9 +224,8 @@ export default definePlugin({
     roots: ['downloads', 'agent-homes'],
     setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
-    // `ssh` asks a GitHub host who it signs in as (`-T`, batch mode) after `ssh -G` says it is GitHub (the owner map proposal).
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
+    spawn: ['gh', 'git', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,

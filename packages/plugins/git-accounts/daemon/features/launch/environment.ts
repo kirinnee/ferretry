@@ -21,6 +21,15 @@ export interface AccountKit {
   readonly signing: boolean;
 }
 
+/**
+ * A host nickname a project's remote is written with, spelled and numbered as written: git's `insteadOf` matches the
+ * text of a URL (letter case and port too), so `GitHub-Work:o/r` and `ssh://github-work:22/o/r` each need their own.
+ */
+export interface SshNickname {
+  readonly name: string;
+  readonly port?: number;
+}
+
 const SAFE = /^[A-Za-z0-9_./@:+,=-]+$/u;
 /** A path as one shell word: bare when it is plain, else single-quoted (git runs `core.sshCommand` through a shell). */
 const word = (text: string): string => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
@@ -97,6 +106,8 @@ export function gitEnvironment(
   account: GitAccount,
   kit: AccountKit | undefined,
   gpg?: GpgKit,
+  sshHelper?: string,
+  aliases: readonly SshNickname[] = [],
 ): Readonly<Record<string, string>> {
   const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
@@ -120,10 +131,26 @@ export function gitEnvironment(
     );
   if (kit?.auth)
     settings.push(
-      ['core.sshCommand', sshCommand(kit)],
+      ['core.sshCommand', sshHelper === undefined ? sshCommand(kit) : word(sshHelper)],
       [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
     );
+  if (kit?.auth && sshHelper !== undefined) {
+    settings.push(['ssh.variant', 'ssh'], ['lfs.ssh.automultiplex', 'false']);
+    const rewrites = new Map<string, [string, string]>();
+    for (const { name, port } of aliases) {
+      const host = port === undefined ? name : `${name}:${String(port)}`;
+      for (const [key, prefix] of [
+        [forge.insteadOf.ssh, `git@${name}:`],
+        [forge.insteadOf.ssh, `${name}:`],
+        [`ssh://git@${forge.host}/`, `ssh://git@${host}/`],
+        [`ssh://git@${forge.host}/`, `ssh://${host}/`],
+      ] as const)
+        rewrites.set(`${key}\0${prefix}`, [`url.${key}.insteadOf`, prefix]);
+    }
+    settings.push(...rewrites.values());
+  }
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
+  if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
   if (kit !== undefined) env['SSH_AUTH_SOCK'] = kit.socket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;
   settings.forEach(([key, value], index) => {

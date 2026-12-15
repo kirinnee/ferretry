@@ -35,6 +35,21 @@ export const parseGitRemote = (url: string): GitRemote | null => {
   return null;
 };
 
+const SSH_PORT = /^ssh:\/\/(?:[^@/]+@)?[^:/@]+:(\d+)\//u;
+
+/**
+ * The SSH nickname of a remote exactly as it is written (its spelling, and the port the URL names), not as the scan
+ * reads it. A git rewrite (`insteadOf`) matches the text of the URL, letter case and port included, so the rewrite
+ * for `GitHub-Work:o/r` and `ssh://github-work:22/o/r` has to be built from what was written.
+ */
+const spellingOf = (url: string): { name: string; port?: number } | undefined => {
+  const trimmed = url.trim();
+  const written = SSH_URL.exec(trimmed)?.[1] ?? SCP.exec(trimmed)?.[1];
+  if (written === undefined) return undefined;
+  const port = Number(SSH_PORT.exec(trimmed)?.[1]);
+  return { name: written, ...(Number.isInteger(port) && port > 0 && port <= 65_535 ? { port } : {}) };
+};
+
 const GITHUB_HOSTS: ReadonlySet<string> = new Set(['github.com', 'ssh.github.com']);
 
 /**
@@ -60,7 +75,7 @@ export const describeRemote = (
 export const describeRemoteVia = async (
   url: string,
   hostOf: HostOf,
-): Promise<{ remote: string; provider?: GitProvider; via?: string } | undefined> => {
+): Promise<{ remote: string; provider?: GitProvider; via?: string; viaPort?: number } | undefined> => {
   const parsed = parseGitRemote(url);
   if (parsed === null) return undefined;
   if (!parsed.ssh || GITHUB_HOSTS.has(parsed.host)) return describeRemote(url);
@@ -69,7 +84,14 @@ export const describeRemoteVia = async (
   const described = describeRemote(url, github ? resolved : undefined);
   // The nickname itself is a public name (a host in the ssh config, never a credential): kept so a wizard can ask
   // "who does this nickname sign in as?" (B5-19 S9).
-  return described === undefined ? undefined : { ...described, ...(github ? { via: parsed.host } : {}) };
+  if (described === undefined) return undefined;
+  if (!github) return described;
+  const written = spellingOf(url);
+  return {
+    ...described,
+    via: written?.name ?? parsed.host,
+    ...(written?.port === undefined ? {} : { viaPort: written.port }),
+  };
 };
 
 /**

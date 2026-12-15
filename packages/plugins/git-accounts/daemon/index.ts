@@ -25,8 +25,6 @@ import { programLocator } from './lib/program-locator.ts';
 import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
-import { ownerMapRoutes } from './features/owner-map/routes.ts';
-import { OwnerProposals } from './features/owner-map/proposals.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
 import { AccountBook } from './lib/accounts.ts';
@@ -36,6 +34,8 @@ import { AccountLocks } from './lib/account-locks.ts';
 import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
+import { GitSshCheck } from './features/push-check/check.ts';
+import { gitSshRoutes } from './features/push-check/routes.ts';
 
 /**
  * Git accounts (daemon half): connects GitHub accounts by device flow and holds each token in its own sealed document.
@@ -53,7 +53,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel }) => {
-      const { projects, ferrets } = uses;
+      const { projects, ferrets, pulls } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -82,6 +82,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         bindProgram: (path: string) => kernel.paths.bindProgram(path),
       };
       const sshPrograms = {
+        ssh: programLocator({ name: 'ssh', trustedWith: 'a project Git connection' }, locatorPorts),
         'ssh-agent': programLocator({ name: 'ssh-agent', trustedWith: 'an account key' }, locatorPorts),
         'ssh-add': programLocator({ name: 'ssh-add', trustedWith: 'an account key' }, locatorPorts),
       };
@@ -198,10 +199,14 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         audit: async draft => await needs.gate.audit(draft),
       });
-      const ownerProposals = new OwnerProposals({
-        ssh: args => kernel.spawn.run('ssh', args, { timeout: milliseconds(15_000) }),
-        accounts: () => service.list(),
-        nowMs: () => kernel.clock.nowMs(),
+      const ssh = new GitSshCheck({
+        commonDirectory,
+        accounts: service,
+        projects: async () => (await projects.current()?.list()) ?? [],
+        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+        kit: (account, project) => keyService.launchKit(account, project),
+        ssh: async () => (await sshPrograms.ssh()).program,
+        poke: async request => await pulls.current()?.poke(request),
       });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
@@ -225,7 +230,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft), reconcile),
           ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
-          ...ownerMapRoutes(ownerProposals, async draft => await needs.gate.audit(draft)),
+          ...gitSshRoutes(ssh),
         },
         hooks: {
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
@@ -238,6 +243,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
+                sshHelper: async () => {
+                  const folders = await shimFolders();
+                  return folders === undefined ? undefined : `${folders.shims}/git-ssh`;
+                },
               }),
             },
             {

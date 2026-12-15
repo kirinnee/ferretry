@@ -1,6 +1,6 @@
 /**
  * The GitHub step body: the person picks ONE connected account by hand, one press links it, and nothing is proposed from
- * SSH nicknames or written to the machine-wide owner map.
+ * SSH nicknames or written to a machine-wide file.
  */
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
@@ -122,12 +122,12 @@ describe('the GitHub step body', () => {
     expect(radio(mounted, 'acc_1').checked).toBe(false);
     expect(radio(mounted, 'acc_2').checked).toBe(false);
     expect(button(mounted, 'Use this account').disabled).toBe(true);
-    // No nickname proposal, no owner map, no config file read or written.
+    // No nickname proposal, no config file read or written.
     expect(calls.map(call => call.route)).toEqual([ACCOUNTS]);
     await mounted.unmount();
   });
 
-  it('links the picked account with one press: accounts is just that id, and no owner map is written', async () => {
+  it('links the picked account with one press: accounts is just that id, and no machine-wide file is written', async () => {
     const linked: string[][] = [];
     const { mounted, calls } = await open({ [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['acc_2'] } }, { linked });
     await listed(mounted);
@@ -141,13 +141,12 @@ describe('the GitHub step body', () => {
     expect(puts[0]?.body).toEqual({ accounts: ['acc_2'] });
     expect(linked).toEqual([['acc_2']]);
     expect(calls.some(call => call.route === WRITE)).toBe(false);
-    expect(calls.some(call => call.route.includes('owner-map'))).toBe(false);
-    // Once linked, the words say who ferrets push as, and that the check is still to come.
+    // Once linked, the words say who ferrets push as, and that the check is on.
     expect(must(mounted.container.querySelector('[data-github-saved]'), 'the line').textContent).toContain(
       'Ferrets here push as @hubot.',
     );
     expect(must(mounted.container.querySelector('[data-github-check-line]'), 'the line').textContent).toContain(
-      'push check is coming',
+      "checks this project's pushes and GitHub writes against its repos",
     );
     expect(mounted.container.querySelector('[data-github-skip-line]')).toBeNull();
     await mounted.unmount();
