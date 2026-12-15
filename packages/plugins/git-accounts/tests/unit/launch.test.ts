@@ -383,3 +383,34 @@ describe('a key that cannot be served says so in the pane, and runs with no iden
     expect(effective).not.toMatch(/identityfile .*id_(ed25519|rsa|ecdsa)/u);
   });
 });
+
+describe('a repository from elsewhere belongs to its project', () => {
+  const extra = (path: string) => ({
+    path,
+    commonDirectory: `${path}/.git`,
+    addedAt: '2026-12-14T00:00:00.000Z' as never,
+  });
+  const projects = [{ ...project('/work/app', { accounts: ['github-1'] }), extraRepos: [extra('/srv/lib')] }];
+  const resolve = (folder: string, trees: Record<string, string> = {}, list: readonly ProjectInfo[] = projects) =>
+    resolveAccount(folder, list, everyone, fakeCheckouts(list, trees));
+
+  test('an extra repository, a folder in it and a work tree of it anywhere take the project’s key account, and the project is named', async () => {
+    const trees = { '/anywhere/lib-feature': '/srv/lib' };
+    for (const folder of ['/srv/lib', '/srv/lib/src', '/anywhere/lib-feature', '/anywhere/lib-feature/src']) {
+      const found = await resolve(folder, trees);
+      expect(found?.account).toBe('github-1');
+      expect(found?.project).toBe(projects[0]?.id);
+      expect(found?.repo).toBeUndefined();
+    }
+  });
+  test('a folder that is not a verified checkout gets nothing: a sibling with the same prefix, a group-shaped name, a stranger', async () => {
+    expect(await resolve('/srv/library')).toBeUndefined();
+    expect(await resolve('/srv')).toBeUndefined();
+    expect(await resolve('/srv/lib-worktrees/lib-3f2b8c1e/feature')).toBeUndefined();
+    expect(await resolve('/anywhere/lib-feature')).toBeUndefined();
+  });
+  test('a project with no account gives its extra repository nothing', async () => {
+    const bare = [{ ...project('/work/app'), extraRepos: [extra('/srv/lib')] }];
+    expect(await resolve('/srv/lib/src', {}, bare)).toBeUndefined();
+  });
+});
