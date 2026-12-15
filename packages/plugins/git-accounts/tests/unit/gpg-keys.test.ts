@@ -311,7 +311,16 @@ function realGpg(home: string) {
   return {
     trace,
     children,
-    spawn: (program: string, args: readonly string[], options?: SpawnOptions) => run(baseName(program), args, options),
+    spawn: async (program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnResult> => {
+      // The test host's clock only moves when told, so the daemon's agent readiness wait (it sleeps on that clock) would
+      // never wake if the agent was not listening yet at the first probe: wait for it in real time here instead.
+      const probe = baseName(program) === 'ssh-add' && args[0] === '-l';
+      for (let attempt = 0; ; attempt += 1) {
+        const result = await run(baseName(program), args, options);
+        if (!probe || result.exitCode !== 2 || attempt >= 100) return result;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    },
     start,
   };
 }
