@@ -220,3 +220,21 @@ describe('ProjectRegistry rename (B5-19 S11)', () => {
     if (!renamed.ok) expect(renamed.error).toEqual({ code: 'not_found', message: `no project ${ID}` });
   });
 });
+
+describe('ProjectRegistry account links tell the rest of the daemon', () => {
+  test('a changed list is announced once; the same list again, and a list for no project, announce nothing', async () => {
+    const { registry: projects, said } = registry(fakeMachine(['/work/alpha']));
+    const added = await projects.register({ kind: 'existing-folder', path: '/work/alpha' });
+    if (!added.ok) throw new Error('setup');
+    said.length = 0;
+    await projects.setAccounts(added.value.id, ['github-1']);
+    expect(said).toEqual([`accounts ${added.value.id}`]);
+    await projects.setAccounts(added.value.id, ['github-1', 'github-1']);
+    expect(said).toHaveLength(1);
+    await projects.setAccounts(added.value.id, ['github-2']);
+    await projects.setAccounts(added.value.id, []);
+    expect(said).toHaveLength(3);
+    await projects.setAccounts('00000000-0000-4000-8000-0000000000ff' as never, ['github-1']);
+    expect(said).toHaveLength(3);
+  });
+});

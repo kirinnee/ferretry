@@ -69,6 +69,8 @@ export interface RegistryDeps {
    * record, so an idempotent repeat announces nothing new); it only lets what is held about the folder know it was named again.
    */
   readonly reregistered?: (id: ProjectId) => void;
+  /** Said after a project's linked accounts really changed (not for a write of the same list). */
+  readonly accountsChanged?: (id: ProjectId) => void;
 }
 
 /**
@@ -194,10 +196,14 @@ export class ProjectRegistry {
    */
   async setAccounts(id: ProjectId, accounts: readonly string[]): Promise<Result<ProjectInfo, ProjectRefusal>> {
     const unique = [...new Set(accounts)];
-    return await this.change(id, project => {
+    let moved = false;
+    const set = await this.change(id, project => {
       const { accounts: _before, ...rest } = project;
+      moved = JSON.stringify(project.accounts ?? []) !== JSON.stringify(unique);
       return unique.length === 0 ? rest : { ...rest, accounts: unique };
     });
+    if (set.ok && moved) this.deps.accountsChanged?.(id);
+    return set;
   }
 
   /**

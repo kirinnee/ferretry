@@ -4,7 +4,6 @@
  */
 import type { ProjectRepo } from '../../../contract/index.ts';
 import type { GitAccountRow } from '../create-project/accounts-api.ts';
-import { accountHasKeys } from '../create-project/accounts-api.ts';
 import { type OwnerCheck, type OwnerRow, ownerKey, type ProposalRepo } from './owner-map-api.ts';
 
 const GITHUB_ADDRESS = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/u;
@@ -27,7 +26,6 @@ export const proposalRepos = (repos: readonly ProjectRepo[]): readonly ProposalR
 /** Where one owner stands. */
 type LineState =
   | { readonly kind: 'ready'; readonly account: GitAccountRow }
-  | { readonly kind: 'needs-key'; readonly account: GitAccountRow }
   /** GitHub says who this key is, but that account is not connected here: connect it, as exactly that login. */
   | { readonly kind: 'connect'; readonly login: string }
   /** Nobody could be named for this owner: the person picks one of the connected accounts. */
@@ -80,7 +78,7 @@ export const ownerLines = ({ rows, accounts, picks, map }: LineInputs): readonly
     const account = (id === undefined ? undefined : byId.get(id)) ?? byLogin;
     const state: LineState =
       account !== undefined
-        ? { kind: accountHasKeys(account) ? 'ready' : 'needs-key', account }
+        ? { kind: 'ready', account }
         : row.login !== undefined
           ? { kind: 'connect', login: row.login }
           : { kind: 'pick' };
@@ -97,7 +95,7 @@ export const ownerLines = ({ rows, accounts, picks, map }: LineInputs): readonly
 
 /** The account a line names, if it has one. */
 const lineAccount = (line: OwnerLine): GitAccountRow | undefined =>
-  line.state.kind === 'ready' || line.state.kind === 'needs-key' ? line.state.account : undefined;
+  line.state.kind === 'ready' ? line.state.account : undefined;
 
 /** "Use these" is for when every owner has an account. */
 export const canUse = (lines: readonly OwnerLine[]): boolean =>

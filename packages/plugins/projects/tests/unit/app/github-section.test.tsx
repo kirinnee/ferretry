@@ -1,6 +1,6 @@
 /**
  * The GitHub step's body (B5-19 S9): the owner → account lines from Git accounts' proposal, the one press that writes the
- * map and links the accounts, and every state a line can be in (ready, push key, connect as that login, pick).
+ * map and links the accounts, and every state a line can be in (ready, connect as that login, pick).
  */
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
@@ -13,14 +13,13 @@ import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/cl
 import { choose } from './support/select-box.ts';
 
 const ACCOUNTS = 'GET /v1/git-accounts';
-const KEYS = 'POST /v1/git-accounts/:id/keys';
 const PROPOSE = 'POST /v1/git-accounts/owner-map/proposals';
 const FETCH = 'GET /v1/git-accounts/owner-map/proposals/:id';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
 const READ = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
 
-const account = (id: string, login: string, keyed = true) => ({ id, login, keys: keyed ? { ssh: { id: 1 } } : {} });
+const account = (id: string, login: string) => ({ id, login });
 const repo = (path: string, owner: string, name: string, via?: string): ProjectRepo => ({
   path,
   remote: `https://github.com/${owner}/${name}`,
@@ -213,33 +212,21 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
-  it('offers a push key to an account without one, shows the key made, and states a refusal as worded', async () => {
-    const { mounted, calls } = await open({
-      [PROPOSE]: done([atomi]),
-      [ACCOUNTS]: [account('github-1', 'octocat', false)],
-      [KEYS]: refusal(409, 'GitHub refused the key (it may already be used by another account)', 'key_refused'),
-    });
+  it('asks for no key (the project gets its own when it is linked) and says so, with the one SAML step, once the link is made', async () => {
+    const { mounted, calls } = await open({ [PROPOSE]: done([atomi]), [ACCOUNTS]: [account('github-1', 'octocat')] });
     await lines(mounted);
-    expect(owner(mounted, 'AtomiCloud').textContent).toContain('no push key');
-    // A missing key does not block the press: the project can be set up and the key added after.
+    expect(owner(mounted, 'AtomiCloud').textContent).not.toContain('push key');
     expect(button(mounted, 'Use these').disabled).toBe(false);
-    await press(button(mounted, 'Set up push and signing'));
-    await settled(mounted, c => (c.textContent ?? '').includes('GitHub refused the key'), 'the refusal');
-    expect(calls.find(call => call.route === KEYS)).toMatchObject({
-      params: { id: 'github-1' },
-      body: { purpose: 'both' },
-    });
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
+    await press(button(mounted, 'Use these'));
+    await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
+    const sentence = must(mounted.container.querySelector('[data-github-key-sentence]'), 'it').textContent ?? '';
+    expect(sentence).toContain('Ferretry made a key for this project on @octocat.');
+    expect(sentence).toContain('On SAML-SSO orgs, authorise it once');
+    expect(mounted.container.querySelector('a[href="https://github.com/settings/keys"]')).not.toBeNull();
+    // The key itself is the daemon's: nothing here asks any route to make one.
+    expect(calls.some(call => call.route.includes('/keys'))).toBe(false);
     await mounted.unmount();
-
-    const ok = await open({
-      [PROPOSE]: done([atomi]),
-      [ACCOUNTS]: [account('github-1', 'octocat', false)],
-      [KEYS]: { fingerprint: 'SHA256:abc', registered: ['auth', 'signing'] },
-    });
-    await lines(ok.mounted);
-    await press(button(ok.mounted, 'Set up push and signing'));
-    await settled(ok.mounted, c => (c.textContent ?? '').includes('SHA256:abc'), 'the key');
-    await ok.mounted.unmount();
   });
 
   it('shows the daemon’s refusal of the link beside Next and keeps the step', async () => {

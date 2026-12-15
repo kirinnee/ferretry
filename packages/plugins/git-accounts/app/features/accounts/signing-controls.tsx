@@ -1,10 +1,9 @@
 import { Button } from '@ferretry/app/ui';
 import { useRef, useState } from 'react';
-import { isGpgKey, type GitAccount, type GitKeyFormat } from '../../../contract/index.ts';
+import { type GitAccount } from '../../../contract/index.ts';
 import { createSigningKey, removeSigningKey } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
-import { SigningChoice } from '../connect/signing-choice.tsx';
 
 /** A small key, drawn here: it holds the icon slot so the button keeps its width when the spinner takes its place. */
 const KeyMark = () => (
@@ -33,11 +32,10 @@ export function SigningControls({
   readonly client: GitAccountsClient;
   readonly onChanged: () => void;
 }) {
-  const [format, setFormat] = useState<GitKeyFormat>('ssh');
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const needsGpg = format === 'gpg' && !account.scopes.includes('admin:gpg_key');
+  const needsGpg = !account.scopes.includes('admin:gpg_key');
   const held = account.keys.signing;
   /** Set the moment a press starts, so a second press in the same frame (before the screen redraws) sends nothing. */
   const running = useRef(false);
@@ -48,7 +46,7 @@ export function SigningControls({
     setFailure(null);
     try {
       if (remove) await removeSigningKey(client, account.id);
-      else await createSigningKey(client, account.id, format);
+      else await createSigningKey(client, account.id);
       setAsking(false);
       onChanged();
     } catch (cause) {
@@ -63,10 +61,13 @@ export function SigningControls({
     <section className="flex flex-col items-start gap-2" aria-label={`Signing for @${account.login}`}>
       {held === undefined ? (
         <>
-          <SigningChoice name={`signing-${account.id}`} value={format} onChange={setFormat} disabled={busy} />
+          <p className="m-0 text-cell leading-base text-muted">
+            Commits are signed with each project’s own key. To sign with one GPG key for every project on this account
+            instead, create it here.
+          </p>
           {needsGpg ? (
             <p className="m-0 text-cell leading-base text-muted">
-              Connect @{account.login} again below and choose GPG to allow adding and removing its signing key.
+              Connect @{account.login} again below and choose GPG to allow adding and removing a GPG signing key.
             </p>
           ) : null}
           <Button
@@ -77,15 +78,13 @@ export function SigningControls({
             disabled={needsGpg}
             onClick={() => void change(false)}
           >
-            Create {format === 'gpg' ? 'GPG' : 'SSH'} signing key
+            Create a GPG signing key
           </Button>
         </>
       ) : (
         <>
           <p className="m-0 text-cell text-muted">
-            {held.revoking === true
-              ? 'Signing stopped. Key cleanup is pending.'
-              : `Signing with ${isGpgKey(held) ? 'GPG' : 'SSH'}.`}
+            {held.revoking === true ? 'Signing stopped. Key cleanup is pending.' : 'Signing with GPG.'}
           </p>
           {asking ? (
             <>

@@ -11,9 +11,7 @@ const USAGE = 2;
 const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.json === true;
 
 function describe(account: GitAccount): string {
-  const keys = [account.keys.ssh === undefined ? '' : 'ssh', account.keys.signing === undefined ? '' : 'signing']
-    .filter(Boolean)
-    .join('+');
+  const keys = account.keys.signing === undefined ? '' : 'gpg signing';
   return `${account.id}  ${account.login}${account.name === undefined ? '' : ` (${account.name})`}  keys: ${keys || 'none'}`;
 }
 

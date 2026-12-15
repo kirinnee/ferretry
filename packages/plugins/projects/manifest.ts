@@ -17,6 +17,7 @@ import {
   PROJECT_RENAMED_AUDIT,
   ProjectRegistered,
   ProjectRemoved,
+  ProjectAccountsChanged,
   ProjectsFileSchema,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
@@ -259,7 +260,7 @@ export default definePlugin({
     // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
     config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
-    publishes: [ProjectRegistered, ProjectRemoved],
+    publishes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged],
     // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.
     subscribes: [FerretsChanged, ProjectRegistered, ProjectRemoved],
   },

@@ -210,7 +210,6 @@ const gitAccounts = [
     name: 'Workshop User',
     scopes: ['repo', 'read:org'],
     keys: {
-      ssh: { hostKeyId: '555001', title: 'workshop-host (ferretry)', source: 'generated' },
       signing: { title: 'workshop-host signing', source: 'generated' },
     },
     createdAt: AT,
@@ -268,6 +267,8 @@ export const answer = (request: TransportRequest): TransportAnswer | undefined =
       return json({ stages: [] });
     case '/v1/git-accounts':
       return json(gitAccounts);
+    case '/v1/git-accounts/project-keys':
+      return json({ keys: [], pending: [], problems: [] });
     case '/v1/carriers':
       return json(carriers);
     case '/v1/tunnel':

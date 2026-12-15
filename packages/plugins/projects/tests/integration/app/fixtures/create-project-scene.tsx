@@ -89,7 +89,7 @@ const project = ProjectInfoSchema.parse({
 });
 const ACCOUNTS = [
   { id: 'github-101', login: 'sam-dev', keys: {} },
-  { id: 'github-202', login: 'sam-at-work', keys: { ssh: { hostKeyId: '1', title: 'Ferretry' } } },
+  { id: 'github-202', login: 'sam-at-work', keys: {} },
 ];
 
 /**
@@ -148,7 +148,7 @@ const RUNNING = {
   ],
   rows: [],
 };
-/** One of each: ready, no push key, connect as exactly that login, and a host that could not say who it is. */
+/** One of each: ready, ready, connect as exactly that login, and a host that could not say who it is. */
 const MIXED_REPOS = [
   { path: 'a', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', via: 'github-atomi' },
   { path: 'b', remote: 'https://github.com/ProtoDurian/app', provider: 'github', via: 'github-durian' },
@@ -277,11 +277,6 @@ const client: ProjectsClient = {
     if (route === 'PUT /v1/config/file') return { outcome: 'applied' } as Answer;
     if (route === 'PUT /v1/projects/:id/accounts')
       return { ...project, accounts: (init?.body as { accounts: string[] } | undefined)?.accounts ?? [] } as Answer;
-    if (route === 'POST /v1/git-accounts/:id/keys')
-      return {
-        fingerprint: 'SHA256:Zq1kF0x2VdRk8n5mJc3oYwB7sLpA4tHeU9iGvNyXr6E',
-        registered: ['auth', 'signing'],
-      } as Answer;
     throw new Error(`no route ${route}`);
   },
 };

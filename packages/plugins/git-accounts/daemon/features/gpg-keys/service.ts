@@ -18,7 +18,7 @@ import {
   keptHere,
 } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
-import type { KeyAccounts } from '../ssh-keys/service.ts';
+import type { KeyAccounts } from '../project-keys/service.ts';
 import type { GpgSigners, GpgKit } from './signer.ts';
 import type { GpgMaterial } from './material.ts';
 
@@ -131,6 +131,11 @@ export class GpgKeyService {
       }
       return resultOf(sealOf(material), source);
     });
+  }
+
+  /** The same, serialised with every other change to this account. */
+  remove(id: GitAccountId): Promise<GitKeyRemoved> {
+    return this.exclusive(id, () => this.removeLocked(id));
   }
 
   /** Takes the signing key off the account at GitHub and out of the record, and forgets the secret half. */
