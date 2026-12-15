@@ -337,6 +337,48 @@ describe('a stable path (fake processes)', () => {
   });
 });
 
+describe('the socket length is checked on the ACTUAL path, in bytes', () => {
+  // `<path>/github-77.sock` is 15 bytes past the path: a path of 85 bytes makes exactly 100, the limit.
+  const fits = `/${'x'.repeat(84)}`;
+  test('a path that makes a socket of exactly the limit starts the agent (the old worst-case id would have refused it)', async () => {
+    const { tools, runs } = scripted(() => result(0));
+    const supervisor = new AgentSupervisor(tools, { ...folder, path: fits }, stubClock(false).clock, quiet, bareNames);
+    expect(await supervisor.socketFor(ID, key)).toBe(`${fits}/github-77.sock`);
+    expect(hasAdd(runs)).toBe(true);
+    await supervisor.stopAll();
+  });
+
+  test('one byte more is refused before anything starts; known_hosts and the public key are still written', async () => {
+    const { tools, runs } = scripted(() => result(0));
+    const path = `${fits}x`;
+    const supervisor = new AgentSupervisor(tools, { ...folder, path }, stubClock(false).clock, quiet, bareNames);
+    await expect(supervisor.socketFor(ID, key)).rejects.toMatchObject({ status: 503 });
+    expect(runs).toHaveLength(0);
+    expect(await supervisor.knownHostsFile()).toBe(`${path}/known_hosts`);
+    expect(existsSync(`${folder.path}/known_hosts`)).toBe(true);
+    expect(await supervisor.publicKeyFile(ID, 'ssh-ed25519 AAAA')).toBe(`${path}/github-77.pub`);
+  });
+
+  test('bytes count, not characters: 44 characters that are 87 bytes make a socket of 102 bytes, refused', async () => {
+    const { tools, runs } = scripted(() => result(0));
+    const path = `/${'é'.repeat(43)}`;
+    const supervisor = new AgentSupervisor(tools, { ...folder, path }, stubClock(false).clock, quiet, bareNames);
+    await expect(supervisor.socketFor(ID, key)).rejects.toMatchObject({ status: 503 });
+    expect(runs).toHaveLength(0);
+  });
+
+  test('a folder that is not private still blocks known_hosts', async () => {
+    const supervisor = new AgentSupervisor(
+      scripted(() => result(0)).tools,
+      { ...folder, isPrivate: async () => false },
+      stubClock(false).clock,
+      quiet,
+      bareNames,
+    );
+    await expect(supervisor.knownHostsFile()).rejects.toMatchObject({ status: 503 });
+  });
+});
+
 describe('ssh-agent and ssh-add are the trusted ones, never a planted file (the private key rides ssh-add -)', () => {
   const HOME = '/h/.fy';
   /** Tools that record every program started or run and what went in on stdin. */

@@ -31,6 +31,8 @@ export interface Forge {
   readonly label: string;
   /** The host name an account of this forge signs in to (`github.com`). */
   readonly host: string;
+  /** Every host user id this forge can produce (its "who am I" answer), so an id of any other shape is nobody's. */
+  readonly hostUserIdPattern: RegExp;
   /** The OAuth device sign-in. */
   readonly deviceCodeUrl: string;
   readonly accessTokenUrl: string;

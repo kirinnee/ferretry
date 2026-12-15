@@ -43,7 +43,7 @@ function machine(initial: readonly AgentProcess[], signalable: (pid: number) => 
 describe('which processes are this daemon’s own agents', () => {
   test.each([
     [OWN, 'github-77'],
-    [`/usr/bin/ssh-agent -D -a ${FOLDER}/github-12345678901234567890.sock`, 'github-12345678901234567890'],
+    [`/usr/bin/ssh-agent -D -a ${FOLDER}/github-9007199254740991.sock`, 'github-9007199254740991'],
   ])('%j is account %j', (args, account) => expect(ownAgentAccount(args, FOLDER)).toBe(account as GitAccountId));
 
   test.each([
@@ -55,6 +55,9 @@ describe('which processes are this daemon’s own agents', () => {
     ['an agent in a folder that only starts with ours', `ssh-agent -D -a ${FOLDER}-b/github-77.sock`],
     ['another prefix in our folder', `ssh-agent -D -a ${FOLDER}/other_77.sock`],
     ['a name that is not an account id', `ssh-agent -D -a ${FOLDER}/gha_x.sock`],
+    ['a provider no forge is registered for', `ssh-agent -D -a ${FOLDER}/personal-77.sock`],
+    ['a user id the registered forge cannot generate', `ssh-agent -D -a ${FOLDER}/github-abc.sock`],
+    ['a user id with a leading zero', `ssh-agent -D -a ${FOLDER}/github-077.sock`],
     ['a path that climbs out', `ssh-agent -D -a ${FOLDER}/../github-77.sock`],
     ['a path below a subfolder', `ssh-agent -D -a ${FOLDER}/sub/github-77.sock`],
     ['another flag set', `ssh-agent -a ${FOLDER}/github-77.sock`],
@@ -66,6 +69,24 @@ describe('which processes are this daemon’s own agents', () => {
 });
 
 describe('the boot sweep (fake processes)', () => {
+  test('an agent for an unregistered provider is left alone: no signal, its socket stays', async () => {
+    const stranger = agent(10, `ssh-agent -D -a ${FOLDER}/personal-77.sock`);
+    const world = machine([stranger]);
+    const removed: string[] = [];
+    expect(
+      await sweepLeftoverAgents({
+        leftovers: { table: world.table, uid: ME, self: SELF },
+        folder: FOLDER,
+        remove: async name => void removed.push(name),
+        clock: instant,
+        log: quiet,
+      }),
+    ).toBe(0);
+    expect(world.signalled).toEqual([]);
+    expect(world.alive()).toEqual([10]);
+    expect(removed).toEqual([]);
+  });
+
   const sweep = (table: AgentProcessTable, removed: string[] = [], uid = ME) =>
     sweepLeftoverAgents({
       leftovers: { table, uid, self: SELF },

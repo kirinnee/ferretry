@@ -20,6 +20,8 @@ export const GITHUB: Forge = {
   provider: 'github',
   label: 'GitHub',
   host: 'github.com',
+  /** GitHub's user ids are positive integers (`UserAnswer`). */
+  hostUserIdPattern: /^[1-9][0-9]{0,15}$/u,
   deviceCodeUrl: 'https://github.com/login/device/code',
   accessTokenUrl: 'https://github.com/login/oauth/access_token',
   verificationHost: 'github.com',

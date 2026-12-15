@@ -34,9 +34,6 @@ const READY_PROBE_MS = 1_000;
 const KNOWN_HOSTS_NAME = 'known_hosts';
 /** A unix socket path is limited (104 bytes on macOS, 108 on Linux): a longer one is refused up front, in words. */
 const MAX_SOCKET_PATH = 100;
-/** The longest account id there is: the longest provider name, a hyphen, and the longest host user id (`GitAccountIdSchema`). */
-const LONGEST_ACCOUNT_ID =
-  `${'p'.repeat(Math.max(...GIT_PROVIDERS.map(provider => provider.length)))}-${'9'.repeat(20)}` as GitAccountId;
 /** The longest an agent that is stopping is waited for before its replacement starts. */
 const STOP_WAIT_MS = 3_000;
 
@@ -176,6 +173,11 @@ export class AgentSupervisor {
 
   async #start(id: GitAccountId, privateKey: string): Promise<string> {
     await this.#ready();
+    // The ACTUAL path this account's agent will bind, in bytes (a socket path is bytes, not characters).
+    if (Buffer.byteLength(this.socketPath(id)) > MAX_SOCKET_PATH) {
+      this.log.warn('git-accounts: the agent folder path is too long for this socket', { account: id });
+      throw unavailable();
+    }
     // Which programs run is settled BEFORE anything starts: an `ssh-add` that cannot be trusted never sees the key.
     let agentProgram: string;
     let addProgram: string;
@@ -258,11 +260,11 @@ export class AgentSupervisor {
     }
   }
 
-  /** The folder is private and the longest socket path fits; otherwise nothing starts. */
+  /** The folder is private; otherwise nothing is written to it. (A socket's own length is checked where its path is known.) */
   async #ready(): Promise<void> {
     if (this.#stopped) throw unavailable();
-    if (this.socketPath(LONGEST_ACCOUNT_ID).length > MAX_SOCKET_PATH || !(await this.folder.isPrivate())) {
-      this.log.warn('git-accounts: the agent folder is not private or its path is too long for a socket');
+    if (!(await this.folder.isPrivate())) {
+      this.log.warn('git-accounts: the agent folder is not private');
       throw unavailable();
     }
   }

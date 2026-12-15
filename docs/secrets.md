@@ -2228,7 +2228,7 @@ after the hyphen, so it is safe in a file or socket name), and it records `provi
 What differs per host (sign-in endpoints, who-am-I, key endpoints, API rules, `known_hosts`, the commit address, the SSH rewrite)
 lives in one `Forge` per provider under the plugin's `daemon/forges/`; GitHub is the only one built. The sign-in routes are
 `/v1/git-accounts/:provider/device` (an unknown provider is a 404), the setting is `providers.<provider>.clientId`, and the one
-provider list is Projects' `GIT_PROVIDERS`. Nothing about use-never-read changes: a forge never sees a token.
+provider list is `GIT_PROVIDERS` in `@ferretry/std`. Nothing about use-never-read changes: a forge never sees a token.
 
 **This is a named holder, and it is deliberately NOT the shared secret list.** Every agent can `fy secret use` any shared
 secret ("Per-session scoping" above), and a GitHub token is too strong for that. So:
