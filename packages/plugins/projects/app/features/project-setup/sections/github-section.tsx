@@ -11,7 +11,7 @@
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { ConfirmToSee, ExternalLink } from '@ferretry/app/ui';
 import { Check, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectKeyStatus, ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { type GitAccountRow, setProjectAccounts } from '../../create-project/accounts-api.ts';
@@ -41,6 +41,8 @@ type Link =
 export interface GithubSetupInputs {
   /** Git accounts' own read of whether the project's key record is complete (Projects does not depend on it). */
   readonly keyStatus?: ProjectsConnectAccount['projectKeyStatus'];
+  /** Tests' key-status polling. */
+  readonly keyFollow?: KeyFollow;
   readonly client: ProjectsClient;
   readonly project: { readonly id: string; readonly accounts?: readonly string[] };
   /** What the Repos step found. */
@@ -49,10 +51,37 @@ export interface GithubSetupInputs {
   readonly onLinked?: (accountIds: readonly string[]) => void;
 }
 
-export function useGithubSetup({ client, project, repos, accounts, onLinked, keyStatus }: GithubSetupInputs) {
+/** How long the setup screen keeps reading the key status: delays grow from `firstMs` to `maxMs`, and it stops after `budgetMs` of waiting. */
+export interface KeyFollow {
+  readonly firstMs?: number;
+  readonly maxMs?: number;
+  readonly budgetMs?: number;
+  /** Tests' clock: resolves when a delay has passed. Absent, a real timer waits. */
+  readonly wait?: (ms: number) => Promise<void>;
+}
+const KEY_FOLLOW: Pick<Required<KeyFollow>, 'firstMs' | 'maxMs' | 'budgetMs'> = {
+  firstMs: 250,
+  maxMs: 5_000,
+  budgetMs: 120_000,
+};
+
+/** The record's own answer, or "the wait ran out": the key may still finish, and Git accounts says when. */
+type ProjectKeyView = ProjectKeyStatus | { readonly phase: 'slow' };
+
+export function useGithubSetup({
+  client,
+  project,
+  repos,
+  accounts,
+  onLinked,
+  keyStatus,
+  keyFollow,
+}: GithubSetupInputs) {
+  const keyPolling = useRef(keyFollow);
+  keyPolling.current = keyFollow;
   const [picked, setPicked] = useState<string | null>(null);
   const [link, setLink] = useState<Link>({ phase: 'idle' });
-  const [projectKey, setProjectKey] = useState<ProjectKeyStatus>({ phase: 'waiting' });
+  const [projectKey, setProjectKey] = useState<ProjectKeyView>({ phase: 'waiting' });
 
   const chosen = chosenAccount(picked, project.accounts, accounts.accounts ?? []);
   // A save in flight is not the draft's to cancel: a pick made meanwhile (a connection finishing) leaves it running.
@@ -80,7 +109,9 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, key
     if (linkedIds === undefined) return undefined;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let remaining = 20;
+    const { firstMs, maxMs, budgetMs, wait } = { ...KEY_FOLLOW, ...keyPolling.current };
+    let delay = firstMs;
+    let waited = 0;
     const check = async () => {
       try {
         const status: ProjectKeyStatus =
@@ -89,7 +120,18 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, key
             : await keyStatus(project.id, linkedIds);
         if (!current) return;
         setProjectKey(status);
-        if (status.phase === 'waiting' && --remaining > 0) timer = setTimeout(() => void check(), 250);
+        if (status.phase !== 'waiting') return;
+        // Backoff, bounded: a GitHub request can take 15 s and reconcile can queue behind others, so the screen keeps reading
+        // until the record is ready or failed, and only then (budget spent) says it is still working.
+        if (waited + delay > budgetMs) {
+          setProjectKey({ phase: 'slow' });
+          return;
+        }
+        const next = delay;
+        waited += next;
+        delay = Math.min(delay * 2, maxMs);
+        if (wait === undefined) timer = setTimeout(() => void check(), next);
+        else void wait(next).then(() => (current ? check() : undefined));
       } catch (cause) {
         if (current) setProjectKey({ phase: 'failed', message: `Could not check the project key: ${reasonOf(cause)}` });
       }
@@ -236,7 +278,9 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
         <p className="m-0 text-meta text-warn" role="status" data-github-key-status="">
           {projectKey.phase === 'failed'
             ? projectKey.message
-            : 'The project key is still being made. Open Git accounts to check its status.'}
+            : projectKey.phase === 'slow'
+              ? 'The project key is still working — check the account screen.'
+              : 'The project key is being made…'}
         </p>
       )}
       {saved !== undefined ? (

@@ -7,6 +7,7 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import type { ProjectRepo, ProjectsConnectAccount, ProjectsConnectAccountProps } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { CREATE_STEPS, createProgress } from '../../../app/features/create-project/create-project-model.ts';
+import type { KeyFollow } from '../../../app/features/project-setup/sections/github-section.tsx';
 import { GithubStep } from '../../../app/features/create-project/github-step.tsx';
 import { useGitAccounts } from '../../../app/features/create-project/use-git-accounts.ts';
 import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
@@ -55,6 +56,7 @@ function Harness(props: {
   linked?: string[][];
   nexts?: string[];
   project?: typeof ANSWERED & { accounts?: string[] };
+  keyFollow?: KeyFollow;
 }) {
   const accounts = useGitAccounts(props.client);
   return (
@@ -67,6 +69,7 @@ function Harness(props: {
       accounts={accounts}
       onLinked={ids => props.linked?.push([...ids])}
       onNext={() => props.nexts?.push('next')}
+      keyFollow={props.keyFollow ?? { firstMs: 1, maxMs: 2, budgetMs: 400, wait: async () => undefined }}
     />
   );
 }
@@ -80,6 +83,7 @@ const open = async (
     nexts?: string[];
     client?: ProjectsClient;
     project?: typeof ANSWERED & { accounts?: string[] };
+    keyFollow?: KeyFollow;
   } = {},
 ) => {
   const calls: Call[] = [];
@@ -101,6 +105,7 @@ const open = async (
       {...(options.linked === undefined ? {} : { linked: options.linked })}
       {...(options.nexts === undefined ? {} : { nexts: options.nexts })}
       {...(options.project === undefined ? {} : { project: options.project })}
+      {...(options.keyFollow === undefined ? {} : { keyFollow: options.keyFollow })}
     />,
   );
   return { mounted, calls };
@@ -233,16 +238,93 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
-  it('a successful link with no finished key says it is still being made', async () => {
+  it('says the key is being made while it waits, and "still working" only when the wait runs out', async () => {
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let held = true;
     const { mounted } = await open(
       { [ACCOUNTS]: [account('acc_1', 'octocat')] },
-      { provided: { panel: () => null, projectKeyStatus: async () => ({ phase: 'waiting' }) } },
+      {
+        // The first wait is held, so the screen can be read while the key is still pending.
+        keyFollow: { firstMs: 1, maxMs: 2, budgetMs: 400, wait: () => (held ? gate : Promise.resolve()) },
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return { phase: 'waiting' };
+          },
+        },
+      },
     );
     await listed(mounted);
     await pick(mounted, 'acc_1');
     await press(button(mounted, 'Use this account'));
     await settled(mounted, c => c.querySelector('[data-github-key-status]') !== null, 'the pending key');
-    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain('still being made');
+    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain('being made');
+    held = false;
+    release();
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('still working'),
+      'the budget to run out',
+    );
+    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain(
+      'check the account screen',
+    );
+    expect(reads).toBeGreaterThan(20);
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('keeps reading past the old window: a key that is ready after 40 reads replaces "being made"', async () => {
+    let reads = 0;
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return reads > 40 ? { phase: 'ready' } : { phase: 'waiting' };
+          },
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
+    expect(reads).toBe(41);
+    expect(mounted.container.querySelector('[data-github-key-status]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('keeps reading past the old window: a refusal that arrives after 40 reads replaces "being made"', async () => {
+    let reads = 0;
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return reads > 40 ? { phase: 'failed', message: 'GitHub refused the key' } : { phase: 'waiting' };
+          },
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
+      'the late refusal',
+    );
+    expect(reads).toBe(41);
     expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
     await mounted.unmount();
   });

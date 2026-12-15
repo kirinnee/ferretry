@@ -3,7 +3,7 @@ import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { TriangleAlert } from 'lucide-react';
 import type { ProjectRegistration, ProjectRepo, ProjectsConnectAccount } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { GithubSection, useGithubSetup } from '../project-setup/sections/github-section.tsx';
+import { GithubSection, type KeyFollow, useGithubSetup } from '../project-setup/sections/github-section.tsx';
 import { nextLine } from './create-project-model.ts';
 import type { GitAccountsState } from './use-git-accounts.ts';
 
@@ -18,6 +18,8 @@ export interface GithubStepProps {
   /** Linked: the project now holds these accounts. */
   readonly onLinked: (ids: readonly string[]) => void;
   readonly onNext: () => void;
+  /** Tests' key-status polling. */
+  readonly keyFollow?: KeyFollow;
 }
 
 export function GithubStep({
@@ -29,6 +31,7 @@ export function GithubStep({
   accounts,
   onLinked,
   onNext,
+  keyFollow,
 }: GithubStepProps) {
   const setup = useGithubSetup({
     keyStatus: connectAccount?.projectKeyStatus,
@@ -37,6 +40,7 @@ export function GithubStep({
     repos,
     accounts,
     onLinked,
+    ...(keyFollow === undefined ? {} : { keyFollow }),
   });
   const finished = setup.nothingToDo || setup.link.phase === 'done';
   const busy = setup.link.phase === 'busy';
