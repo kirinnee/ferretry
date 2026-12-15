@@ -33,7 +33,7 @@ const done = (rows: readonly Record<string, unknown>[], checks: readonly Record<
   checks,
   rows,
 });
-const atomi = { owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi' };
+const atomi = { owner: 'AtomiCloud', login: 'octocat', accountId: 'github-1', repos: 2, via: 'github-atomi' };
 const REPOS = [repo('a', 'AtomiCloud', 'one', 'github-atomi'), repo('b', 'AtomiCloud', 'two', 'github-atomi')];
 
 const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
@@ -45,7 +45,7 @@ const button = (mounted: Mounted, text: string): HTMLButtonElement =>
     `the "${text}" button`,
   );
 
-const card = (seen: ProjectsConnectAccountProps[], approve = 'gha_3'): ProjectsConnectAccount => ({
+const card = (seen: ProjectsConnectAccountProps[], approve = 'github-3'): ProjectsConnectAccount => ({
   panel: (props: ProjectsConnectAccountProps) => {
     seen.push(props);
     return (
@@ -94,10 +94,10 @@ const open = async (
     options.client ??
     scripted(
       {
-        [ACCOUNTS]: [account('gha_1', 'octocat')],
+        [ACCOUNTS]: [account('github-1', 'octocat')],
         [READ]: { exists: false, text: '', etag: 'absent' },
         [WRITE]: { outcome: 'applied' },
-        [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['gha_1'] },
+        [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['github-1'] },
         ...routes,
       },
       calls,
@@ -134,7 +134,7 @@ describe('the GitHub step body', () => {
     const { mounted, calls } = await open(
       {
         [PROPOSE]: done([atomi, { owner: 'ProtoDurian', repos: 1, via: 'github-durian' }]),
-        [ACCOUNTS]: [account('gha_1', 'octocat'), account('gha_2', 'hubot')],
+        [ACCOUNTS]: [account('github-1', 'octocat'), account('github-2', 'hubot')],
       },
       { repos: [...REPOS, repo('c', 'ProtoDurian', 'app', 'github-durian')] },
     );
@@ -146,9 +146,9 @@ describe('the GitHub step body', () => {
     await press(button(mounted, 'Use these'));
     await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
     const write = calls.find(call => call.route === WRITE)?.body as { text: string };
-    expect(write.text).toBe('owners:\n  "AtomiCloud": "gha_1"\n  "ProtoDurian": "gha_2"\n');
+    expect(write.text).toBe('owners:\n  "AtomiCloud": "github-1"\n  "ProtoDurian": "github-2"\n');
     // The account with the most repos comes first: it is the project's default.
-    expect(calls.find(call => call.route === SET_ACCOUNTS)?.body).toEqual({ accounts: ['gha_1', 'gha_2'] });
+    expect(calls.find(call => call.route === SET_ACCOUNTS)?.body).toEqual({ accounts: ['github-1', 'github-2'] });
     await mounted.unmount();
   });
 
@@ -189,7 +189,7 @@ describe('the GitHub step body', () => {
     const { mounted } = await open(
       {
         [PROPOSE]: done([{ owner: 'AtomiCloud', login: 'newcomer', repos: 2, via: 'github-atomi' }]),
-        [ACCOUNTS]: () => [account('gha_1', 'octocat'), ...(connected ? [account('gha_3', 'newcomer')] : [])],
+        [ACCOUNTS]: () => [account('github-1', 'octocat'), ...(connected ? [account('github-3', 'newcomer')] : [])],
       },
       { provided: card(seen) },
     );
@@ -216,7 +216,7 @@ describe('the GitHub step body', () => {
   it('offers a push key to an account without one, shows the key made, and states a refusal as worded', async () => {
     const { mounted, calls } = await open({
       [PROPOSE]: done([atomi]),
-      [ACCOUNTS]: [account('gha_1', 'octocat', false)],
+      [ACCOUNTS]: [account('github-1', 'octocat', false)],
       [KEYS]: refusal(409, 'GitHub refused the key (it may already be used by another account)', 'key_refused'),
     });
     await lines(mounted);
@@ -226,14 +226,14 @@ describe('the GitHub step body', () => {
     await press(button(mounted, 'Set up push and signing'));
     await settled(mounted, c => (c.textContent ?? '').includes('GitHub refused the key'), 'the refusal');
     expect(calls.find(call => call.route === KEYS)).toMatchObject({
-      params: { id: 'gha_1' },
+      params: { id: 'github-1' },
       body: { purpose: 'both' },
     });
     await mounted.unmount();
 
     const ok = await open({
       [PROPOSE]: done([atomi]),
-      [ACCOUNTS]: [account('gha_1', 'octocat', false)],
+      [ACCOUNTS]: [account('github-1', 'octocat', false)],
       [KEYS]: { fingerprint: 'SHA256:abc', registered: ['auth', 'signing'] },
     });
     await lines(ok.mounted);
@@ -268,14 +268,14 @@ describe('the GitHub step body', () => {
     expect(must(mounted.container.querySelector('[data-github-linked]'), 'it').textContent).toContain(
       'waiting for the owner',
     );
-    expect(linked).toEqual([['gha_1']]);
+    expect(linked).toEqual([['github-1']]);
     await mounted.unmount();
   });
 
   it('writes no map entry that is already there, and keeps the accounts the project already has', async () => {
     const { mounted, calls } = await open({
       [PROPOSE]: done([atomi]),
-      [READ]: { exists: true, text: '# mine\nowners:\n  atomicloud: gha_1 # note\n', etag: 'e1' },
+      [READ]: { exists: true, text: '# mine\nowners:\n  atomicloud: github-1 # note\n', etag: 'e1' },
     });
     await lines(mounted);
     await press(button(mounted, 'Use these'));
@@ -287,7 +287,7 @@ describe('the GitHub step body', () => {
   it('reads the connected accounts only on a press when the machine wants the passkey', async () => {
     const inner = scripted({
       [PROPOSE]: done([atomi]),
-      [ACCOUNTS]: [account('gha_1', 'octocat')],
+      [ACCOUNTS]: [account('github-1', 'octocat')],
       [READ]: { exists: false, text: '', etag: 'absent' },
     });
     const asking: ProjectsClient = {

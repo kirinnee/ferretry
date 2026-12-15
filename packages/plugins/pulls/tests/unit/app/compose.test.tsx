@@ -71,7 +71,7 @@ function scripted(
     call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
       if (route.startsWith('GET') && route.endsWith('/poster')) {
         if (login instanceof Error) throw login;
-        return { id: 'gha_4242', login: typeof login === 'function' ? login() : login };
+        return { id: 'github-4242', login: typeof login === 'function' ? login() : login };
       }
       if (route.startsWith('GET')) {
         reads.push(route);
@@ -232,7 +232,7 @@ describe('the comment box', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/comment');
     expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['account', 'body']);
-    expect(calls[0]?.body?.account).toEqual({ id: 'gha_4242', login: 'octo-fake' });
+    expect(calls[0]?.body?.account).toEqual({ id: 'github-4242', login: 'octo-fake' });
     expect(calls[0]?.body?.body).toBe('Looks good to me.');
     expect(String(calls[0]?.headers?.['x-fy-request-id'])).toMatch(/^[A-Za-z0-9_-]{16,64}$/u);
     expect(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]')?.value).toBe('');
@@ -688,8 +688,8 @@ describe('the account on the button', () => {
     await tap(mounted);
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[0]?.body?.account).toEqual({ id: 'gha_4242', login: 'octo-fake' });
-    expect(calls[1]?.body?.account).toEqual({ id: 'gha_4242', login: 'someone-else' });
+    expect(calls[0]?.body?.account).toEqual({ id: 'github-4242', login: 'octo-fake' });
+    expect(calls[1]?.body?.account).toEqual({ id: 'github-4242', login: 'someone-else' });
     await mounted.unmount();
   });
 });

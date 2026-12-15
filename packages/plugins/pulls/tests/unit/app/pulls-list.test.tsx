@@ -96,7 +96,7 @@ describe('the PRs screen', () => {
         repos: [
           {
             repo: REPO,
-            account: 'gha_1',
+            account: 'github-1',
             login: 'me',
             checkedAt: '2026-02-03T11:59:00Z',
             pulls: [
@@ -132,7 +132,7 @@ describe('the PRs screen', () => {
         repos: [
           {
             repo: REPO,
-            account: 'gha_1',
+            account: 'github-1',
             login: 'me',
             checkedAt: '2026-02-03T11:59:00Z',
             pulls: Array.from({ length: 45 }, (_, i) => pull(i + 1, { mine: true })),

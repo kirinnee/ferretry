@@ -31,7 +31,7 @@ afterAll(() => {
 
 const baseName = (program: string) => program.slice(program.lastIndexOf('/') + 1);
 const CLIENT = 'Ov23FAKECLIENTID';
-const ACCOUNT = 'gha_4242';
+const ACCOUNT = 'github-4242';
 const HAVE_TOOLS = ['ssh-agent', 'ssh-add', 'ssh-keygen'].every(
   tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0,
 );
@@ -216,7 +216,7 @@ async function boot(
     ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
     spawn: (program, args, options) => tools.spawn(baseName(program), args, options),
     start: (program, args, options) => tools.start(baseName(program), args, options),
-    config: { 'git-accounts.yaml': { github: { clientId: CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -334,10 +334,10 @@ describe('registering a key', () => {
 
     // The list shows public facts; the sealed entry holds the private half.
     const list = (await world.request('GET', '/v1/git-accounts')).json<
-      Array<{ keys: { ssh?: { githubKeyId: string; fingerprint: string }; signing?: { githubKeyId: string } } }>
+      Array<{ keys: { ssh?: { hostKeyId: string; fingerprint: string }; signing?: { hostKeyId: string } } }>
     >();
-    expect(list[0]?.keys.ssh).toMatchObject({ githubKeyId: String(auth?.id), fingerprint: result.fingerprint });
-    expect(list[0]?.keys.signing).toMatchObject({ githubKeyId: String(signing?.id) });
+    expect(list[0]?.keys.ssh).toMatchObject({ hostKeyId: String(auth?.id), fingerprint: result.fingerprint });
+    expect(list[0]?.keys.signing).toMatchObject({ hostKeyId: String(signing?.id) });
     const sealed = JSON.parse((await world.sealed.keys?.get(ACCOUNT as never)) as string) as { privateKey: string };
     expect(sealed.privateKey).toContain('BEGIN OPENSSH PRIVATE KEY');
     expect(JSON.stringify(list)).not.toContain('PRIVATE');
@@ -396,7 +396,7 @@ describe('registering a key', () => {
 
   test('an unknown account is a 404; a malformed or oversized body is a 400 that quotes nothing', async () => {
     const world = await boot(new KeyGithub(), fake().tools);
-    expect((await world.request('POST', '/v1/git-accounts/gha_9/keys', { purpose: 'auth' })).status).toBe(404);
+    expect((await world.request('POST', '/v1/git-accounts/github-9/keys', { purpose: 'auth' })).status).toBe(404);
     const bad = await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, {
       purpose: 'auth',
       publicKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETBODY',
@@ -507,7 +507,7 @@ describe('the agent seam (fake processes)', () => {
     await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'both' });
     const port = world.host.provided(GitAccountsPort);
     const socket = await port.agentSocket(ACCOUNT as never);
-    expect(socket).toBe(`${world.runFolder.path}/gha_4242.sock`);
+    expect(socket).toBe(`${world.runFolder.path}/github-4242.sock`);
 
     expect(rec.starts).toHaveLength(1);
     expect(rec.starts[0]?.program).toBe('ssh-agent');

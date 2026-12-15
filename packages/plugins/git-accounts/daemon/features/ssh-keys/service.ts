@@ -24,6 +24,7 @@ import type { AgentSupervisor } from './agents.ts';
 import { generateEd25519, parsePublicKey } from './openssh.ts';
 import type { GpgKeyService } from '../gpg-keys/service.ts';
 import { AccountLocks } from '../../lib/account-locks.ts';
+import { forgeFor } from '../../forges/index.ts';
 
 /** What the key feature needs from the account service: nothing that returns a token. */
 export interface KeyAccounts {
@@ -32,11 +33,11 @@ export interface KeyAccounts {
   recordKeys(id: GitAccountId, keys: GitAccountKeys): Promise<void>;
 }
 
-/** The two registrations: the record's slot, and where GitHub keeps each. */
+/** The two registrations: the record's slot. Where the host keeps each is the forge's `keyPaths`. */
 const KINDS = {
-  auth: { slot: 'ssh', path: '/user/keys' },
-  signing: { slot: 'signing', path: '/user/ssh_signing_keys' },
-} as const satisfies Record<GitKeyKind, { slot: 'ssh' | 'signing'; path: string }>;
+  auth: { slot: 'ssh' },
+  signing: { slot: 'signing' },
+} as const satisfies Record<GitKeyKind, { slot: 'ssh' | 'signing' }>;
 
 interface SealedKey {
   readonly privateKey: string;
@@ -79,7 +80,8 @@ export class SshKeyService {
   remove(id: GitAccountId, kind: GitKeyKind, gpg?: Pick<GpgKeyService, 'removeLocked'>): Promise<GitKeyRemoved> {
     return this.#serial(id, async () => {
       const account = await this.#account(id);
-      const { slot, path } = KINDS[kind];
+      const { slot } = KINDS[kind];
+      const path = forgeFor(account.provider).keyPaths[kind];
       const key = account.keys[slot];
       if (key === undefined) throw new ApiError(404, 'this account has no such key', GIT_ACCOUNT_CODES.unknownAccount);
       // Select the format INSIDE the same lock as create, removal and disconnect.
@@ -88,8 +90,8 @@ export class SshKeyService {
         return await gpg.removeLocked(id);
       }
       // A key the person already had is only forgotten here: it was never ours to delete at GitHub.
-      if (key.source !== 'own' && key.githubKeyId !== undefined) {
-        const answer = await this.accounts.api(id, { method: 'DELETE', path: `${path}/${key.githubKeyId}` });
+      if (key.source !== 'own' && key.hostKeyId !== undefined) {
+        const answer = await this.accounts.api(id, { method: 'DELETE', path: `${path}/${key.hostKeyId}` });
         if (answer.status !== 204 && answer.status !== 404)
           throw refused('GitHub did not delete the key; try again', GIT_ACCOUNT_CODES.providerRefused, 502);
       }
@@ -182,7 +184,8 @@ export class SshKeyService {
     let registeredNow = 0;
     try {
       for (const kind of wanted) {
-        const { slot, path } = KINDS[kind];
+        const { slot } = KINDS[kind];
+        const path = forgeFor(account.provider).keyPaths[kind];
         const held = keys[slot];
         if (held !== undefined) {
           if (held.source !== 'own' && held.fingerprint === key.fingerprint) continue;
@@ -194,10 +197,10 @@ export class SshKeyService {
           path,
           body: { title, key: key.publicKey.split(' ').slice(0, 2).join(' ') },
         });
-        const githubKeyId = githubIdOf(answer);
-        if (githubKeyId === undefined) throw providerFailure(answer.status);
+        const hostKeyId = registeredKeyId(answer);
+        if (hostKeyId === undefined) throw providerFailure(answer.status);
         const entry: GitAccountKey = {
-          githubKeyId,
+          hostKeyId,
           title,
           publicKey: key.publicKey,
           fingerprint: key.fingerprint,
@@ -227,7 +230,8 @@ export class SshKeyService {
     if (parsed === undefined) throw refused('that is not an OpenSSH public key', GIT_ACCOUNT_CODES.invalidRequest, 400);
     let keys: GitAccountKeys = account.keys;
     for (const kind of kindsOf(purpose)) {
-      const { slot, path } = KINDS[kind];
+      const { slot } = KINDS[kind];
+      const path = forgeFor(account.provider).keyPaths[kind];
       if (keys[slot] !== undefined) throw refused(`this account already has a ${kind} key; remove it first`);
       const title = await this.#titleOnAccount(account.id, path, parsed.bare);
       if (title === undefined)
@@ -322,7 +326,7 @@ function registrations(keys: GitAccountKeys, fingerprint: string): GitKeyKind[] 
 }
 
 /** GitHub's `201 {id}`; a 422 ("key is already in use") is the person's to fix, anything else is GitHub's failure. */
-function githubIdOf(answer: GitApiAnswer): string | undefined {
+function registeredKeyId(answer: GitApiAnswer): string | undefined {
   if (answer.status === 422) throw refused('GitHub refused the key (it may already be used by another account)');
   if (answer.status !== 201 && answer.status !== 200) return undefined;
   const id = (answer.body as { id?: unknown } | null | undefined)?.id;
