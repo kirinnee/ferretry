@@ -94,9 +94,13 @@ ferret file reader): `.env*`, `*.pem`, `*.key`, `id_*`, `.netrc`, `.npmrc`, sign
 `folders/fence.ts`) is read by the build and by the route:
 
 - **Secret (never listed, never searched, toggle or not, on the host too):** everything above, plus `.secrets*`, `.okta*`,
-  `.aws`, `.kube`, `.docker/config.json`, `.config/gh`, `.git-credentials`, `*_history`, `credentials*`, `.ferretry*`,
-  `.claude*` and `.codex*`, at any depth. The build drops them (counted `denied`); the route filters again, so an index that
-  held one still never answers it. `.env.example` stays in this set through the shared list (it over-matches on purpose).
+  `.aws`, `.kube`, `.docker/config.json`, `.config/gh`, `.config/gcloud`, `.git-credentials`, `*_history`, the known sign-in
+  names `credentials`, `credentials*.json` and `.credentials*`, `.ferretry*`, `.claude*` and `.codex*`, at any depth. The build
+  drops them (counted `denied`); the route filters again, so an index that held one still never answers it.
+  `.env.example` and `.env.sample` are NOT secret (exact names); `src/credentials.ts` is ordinary source. **The ferret file
+  routes use the same predicate** (`isSecretPath` in `@ferretry/std`): the conversation's file list, index (`@file`),
+  file and media routes refuse these names for everyone, so a ferret working in a home folder serves none of them. A
+  project's own `.claude/` is therefore not served there either.
 - **Hidden (default):** every other dot-entry at any depth, except `.github`, `.gitignore`, `.gitattributes`, `.editorconfig`,
   `.prettierrc*`, `.eslintrc*`, `.nvmrc` and `.tool-versions`. `.envrc` is hidden, not allow-listed. `?showHidden=true`
   (the app's "Show hidden files") lists them. A ferret never gets them, whatever it sends. The plain walk (a folder that is

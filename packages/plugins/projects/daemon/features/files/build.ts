@@ -3,7 +3,7 @@ import {
   coverageOf,
   indexPinnedTree,
   isIndexExcludedPath,
-  isSharedSecretPath,
+  isSharedSecretRoot,
   MAX_INDEX_DIRECTORIES,
   MAX_PROJECT_INDEX_CANDIDATES,
   MAX_PROJECT_INDEX_FILES,
@@ -308,7 +308,7 @@ async function indexProject(
   const root = held.root;
   try {
     // The folder itself is a key store or a secret name (`~/.ssh`, a folder called `.env`): nothing beneath it is innocent.
-    if (isSharedSecretPath(root.rootReal.split('/').filter(Boolean).join('/')))
+    if (isSharedSecretRoot(root.rootReal.split('/').filter(Boolean).join('/')))
       throw new ProjectFolderRefused('private');
     // Nothing below can be proved on the project's own disk without knowing which disk that is.
     const device = await deviceOf(root, '');
@@ -421,7 +421,7 @@ async function admitted(
 /** One folder Git would not enter: a repository (indexed on its own), a linked worktree or submodule (named), or neither. */
 async function indexNested(parent: HeldRoot, folder: string, rel: string, run: Run): Promise<void> {
   const { state, limits } = run;
-  if (isSharedSecretPath(rel) || isSecretPath(rel)) return void tally(state.skips, 'denied', 1);
+  if (isSecretPath(rel)) return void tally(state.skips, 'denied', 1);
   if (isIndexExcludedPath(rel) || depthOf(rel) > limits.maxDepth) return void tally(state.skips, 'excluded', 1);
   // Every folder from the parent down to the one Git named is judged like any other descendant (a repository under a
   // sign-in folder is under it), by the policy and the disk, before a marker is asked about or anything is held.
@@ -532,7 +532,7 @@ async function walk(root: HeldRoot, run: Run): Promise<void> {
           tally(state.skips, 'excluded', 1);
           continue;
         }
-        if (isSharedSecretPath(rel) || isSecretPath(rel)) {
+        if (isSecretPath(rel)) {
           tally(state.skips, 'denied', 1);
           continue;
         }

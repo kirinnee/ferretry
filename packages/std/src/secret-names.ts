@@ -48,7 +48,7 @@ export const SIGN_IN_FILES: readonly string[] = [
 /** Secret-looking file names beyond the sign-in files: matched on the folded name, so `.ENV` and `Server.PEM` match. */
 const SECRET_FILE_PATTERNS: readonly RegExp[] = [
   /^\.env$/,
-  /^\.env\..*$/,
+  /^\.env\.(?!(?:example|sample)$).*$/,
   /^secrets?\.ya?ml$/,
   /^secrets?\.enc\.ya?ml$/,
   /^secrets?\.json$/,
@@ -122,3 +122,58 @@ const SECRET_FOLDER_NAMES: ReadonlySet<string> = new Set(['.ssh', '.gnupg', '.pa
 
 /** Whether one folder name is a key store wherever it sits. */
 export const isSecretFolderName = (name: string): boolean => SECRET_FOLDER_NAMES.has(foldName(name));
+
+/**
+ * Secret names beyond {@link isSecretFileName} and {@link isSecretFolderName}, judged on the folded name of ONE segment
+ * and at ANY depth. They are what a home folder holds that no project does: shell history, a cloud or cluster sign-in,
+ * the owner's own scratch secrets, and the homes of Ferretry and its harnesses. Deliberately exact where a loose
+ * spelling would hide ordinary source: `credentials` is a known sign-in name, `src/credentials.ts` is not.
+ */
+const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
+  /^\.secrets/,
+  /^\.okta/,
+  /^\.ferretry/,
+  /^\.claude/,
+  /^\.codex/,
+  /^\.aws$/,
+  /^\.kube$/,
+  /^\.git-credentials/,
+  /^credentials$/,
+  /^\.credentials/,
+  /_history$/,
+];
+
+/**
+ * Runs of segments that are secret only together, at any depth: `.docker/config.json` holds a registry sign-in while the
+ * rest of `.docker` is ordinary project content (and so is `.config`, whose `gh` and `gcloud` folders hold sign-ins).
+ */
+const SECRET_SEGMENT_RUNS: readonly (readonly string[])[] = [
+  ['.config', 'gh'],
+  ['.config', 'gcloud'],
+  ['.docker', 'config.json'],
+  ['.local', 'share', 'keyrings'],
+];
+
+/**
+ * Whether a path (segments joined by `/`) names a key, a sign-in or a shell history: THE one predicate every reader
+ * that lists or serves files asks — the ferret file list, index, file and media routes (`core/ferrets`) and the
+ * project Files list (`plugins/projects`). Every segment is judged, so `a/b/.bash_history` and `.aws/credentials` are
+ * secret wherever they sit, and a run such as `.config/gcloud` is secret at any depth. It
+ * over-matches on purpose: a secret that slips through costs everything, a refused harmless name costs one click.
+ * `.env.example` and `.env.sample` are NOT secret (see `SECRET_FILE_PATTERNS`).
+ */
+export const isSecretPath = (rel: string): boolean => {
+  const segments = rel.split('/').filter(segment => segment !== '');
+  const folded = segments.map(foldName);
+  return (
+    segments.some(
+      (segment, index) =>
+        isSecretFileName(segment) ||
+        isSecretFolderName(segment) ||
+        SECRET_SEGMENT_PATTERNS.some(pattern => pattern.test(folded[index] as string)),
+    ) ||
+    folded.some((_name, index) =>
+      SECRET_SEGMENT_RUNS.some(run => run.every((part, offset) => folded[index + offset] === part)),
+    )
+  );
+};

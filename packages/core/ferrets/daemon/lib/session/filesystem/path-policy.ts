@@ -1,4 +1,4 @@
-import { isSecretFileName, isSecretFolderName } from '@ferretry/std';
+import { isSecretFileName, isSecretFolderName, isSecretPath } from '@ferretry/std';
 import { BINARY_SNIFF_BYTES, FsError } from './types.ts';
 
 /**
@@ -87,12 +87,12 @@ export function isDeniedPath(rel: string): boolean {
  */
 export function deniedSegment(rel: string): string | undefined {
   if (rel === '') return undefined;
-  return rel
-    .split('/')
-    .find(
-      segment =>
-        DENY_DIRECTORIES.includes(segment.toLowerCase()) || isSecretFileName(segment) || isSecretFolderName(segment),
-    );
+  const segments = rel.split('/');
+  const own = segments.find(segment => DENY_DIRECTORIES.includes(segment.toLowerCase()));
+  if (own !== undefined) return own;
+  // The shared predicate (`@ferretry/std`): the first segment at which the path, read from its start, is a secret.
+  // Prefixes, not the leaf, so a pair (`.docker/config.json`) or a private folder is named by the segment that completes it.
+  return segments.find((_segment, index) => isSecretPath(segments.slice(0, index + 1).join('/')));
 }
 
 /**
@@ -111,7 +111,12 @@ export function deniedSegment(rel: string): string | undefined {
  * by construction.
  */
 export function rootIsDenied(rootReal: string): boolean {
-  return isDeniedPath(rootReal.split('/').filter(Boolean).join('/'));
+  return rootReal
+    .split('/')
+    .some(
+      segment =>
+        DENY_DIRECTORIES.includes(segment.toLowerCase()) || isSecretFileName(segment) || isSecretFolderName(segment),
+    );
 }
 
 /** A NUL inside the sniff window means "do not try to render this as text". */

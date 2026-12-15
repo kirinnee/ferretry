@@ -43,7 +43,6 @@ describe('visibilityOf: the secret set is never listed', () => {
     'id_ed25519',
     'credentials',
     'credentials.json',
-    'credentials.csv',
     'vault.kdbx',
     '.password-store/x.gpg',
     '.ferretry/config/machine.yaml',
@@ -71,6 +70,13 @@ describe('visibilityOf: the secret set is never listed', () => {
     '.envrc',
     'deploy/.docker/compose.yml',
     'docs/history.md',
+    // the exact rules: examples stay open, and ordinary source is never hidden for a secret-looking word
+    '.env.example',
+    '.env.sample',
+    'app/.env.example',
+    'src/credentials.ts',
+    'docs/credentials-policy.md',
+    'src/order_history.ts',
   ];
   for (const path of NOT_SECRET) test(`${path} is not secret`, () => expect(isSecretPath(path)).toBe(false));
 });

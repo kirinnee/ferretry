@@ -1,5 +1,5 @@
 import type { PinnedFileKind, PinnedRoot, PinnedTarget, SpawnBudget, WorkBudget } from '@ferretry/kernel/contract';
-import { isSecretFileName, isSecretFolderName } from '@ferretry/std';
+import { isSecretFileName, isSecretFolderName, isSecretPath } from '@ferretry/std';
 import type { TreeGit } from './tree-git.ts';
 import {
   type SessionFileIndex,
@@ -109,7 +109,18 @@ export interface TreeIndexBounds {
  * policy, which is the point of owning it here rather than asking each caller for it.
  */
 export function isSharedSecretPath(rel: string): boolean {
-  return rel.split('/').some(segment => segment !== '' && (isSecretFileName(segment) || isSecretFolderName(segment)));
+  return isSecretPath(rel);
+}
+
+/**
+ * Is this ROOT's own real path (absolute, so every segment of it is a folder above the walk) a key store or a secret
+ * name? The narrow rule: a folder ABOVE a project — `~/.claude/worktrees/app`, a home that holds a `credentials` folder —
+ * is the project's place, not a secret; only a key store or a secret file name in the root's own path refuses the root.
+ */
+export function isSharedSecretRoot(rootRel: string): boolean {
+  return rootRel
+    .split('/')
+    .some(segment => segment !== '' && (isSecretFileName(segment) || isSecretFolderName(segment)));
 }
 
 /**
@@ -379,7 +390,7 @@ export async function indexPinnedTree(
   const { maxFiles, maxCandidates, maxDirectories, budgetMs, order } = resolveBounds(bounds);
   // First, before any budget answer: a root that is a key store is refused whatever the caller's policy or fence says.
   // The pinned REAL path is judged, so a symlink to a key store cannot launder it.
-  if (isSharedSecretPath(pinned.rootReal.split('/').filter(Boolean).join('/'))) throw new TreeRootDeniedError();
+  if (isSharedSecretRoot(pinned.rootReal.split('/').filter(Boolean).join('/'))) throw new TreeRootDeniedError();
   const budget = new IndexBudget(deps.nowMs, budgetMs, bounds.signal);
   const skips: SkipTally = new Map();
   // A caller who has already gone away gets the shape of an answer and none of the work. The pin is still taken,

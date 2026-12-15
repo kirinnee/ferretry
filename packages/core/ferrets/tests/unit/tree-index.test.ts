@@ -517,6 +517,28 @@ describe('indexPinnedTree with another caller’s secret rule', () => {
     should(index.skipped).eql([{ reason: 'denied', count: 4 }]);
   });
 
+  it('should withhold the home secrets (history, cloud and cluster sign-ins) and keep the exact examples', async () => {
+    // Arrange
+    const secrets = [
+      '.bash_history',
+      '.aws/credentials',
+      '.kube/config',
+      '.docker/config.json',
+      '.okta_aws_login_config',
+      '.secrets',
+    ];
+    const names = ['a.ts', '.env.example', 'src/credentials.ts', ...secrets];
+    const pinner = new FakeRootPinner({ tree: treeOf(...names.map(name => [name, textFile('x')] as const)) });
+    const root = await pinner.pin('/ignored');
+
+    // Act
+    const index = await indexPinnedTree(root, { git: gitListing(names), policy: policy(() => false), nowMs: () => 0 });
+
+    // Assert
+    should(index.files.map(file => file.path).sort()).eql(['.env.example', 'a.ts', 'src/credentials.ts']);
+    should(index.skipped).eql([{ reason: 'denied', count: secrets.length }]);
+  });
+
   it('should withhold the shared secret names from a walked tree too', async () => {
     // Arrange
     const pinner = new FakeRootPinner({
