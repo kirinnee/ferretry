@@ -25,7 +25,14 @@ export const outputRig = (
   };
   const stream = { id: 'stream', getAudioTracks: () => [{ id: 'track' }] };
   const hardware = { id: 'hardware' };
-  const state = { paused: true, playFails: over.playFails === true };
+  const state = {
+    paused: true,
+    playFails: over.playFails === true,
+    /** The context's clock, moved by a test. */
+    time: 4,
+    /** What the element does when told to play the given source: `undefined` follows `playFails`; `'hang'` never answers. */
+    playPolicy: undefined as undefined | ((source: unknown) => 'ok' | 'fail' | 'hang'),
+  };
   const node = { stream };
   let source: unknown = null;
   const element: OutputElement & { attributes: Record<string, string> } = {
@@ -45,7 +52,10 @@ export const outputRig = (
     },
     play: async () => {
       log.plays += 1;
-      if (state.playFails) throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
+      const policy = state.playPolicy?.(source);
+      if (policy === 'hang') return new Promise<void>(() => undefined);
+      if (policy === 'fail' || (policy === undefined && state.playFails))
+        throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
       state.paused = false;
     },
     pause: () => {
@@ -58,7 +68,9 @@ export const outputRig = (
       log.contexts += 1;
       if (over.contextFails === true) throw new Error('no audio');
       return {
-        currentTime: 4,
+        get currentTime() {
+          return state.time;
+        },
         destination: hardware,
         outputLatency: 0.02,
         state: 'suspended',
@@ -113,6 +125,14 @@ export const outputRig = (
     node,
     stream,
     hardware,
+    /** Moves the context's clock to `seconds`. */
+    setTime: (seconds: number): void => {
+      state.time = seconds;
+    },
+    /** Decides, per played source, whether the element's `play()` answers, is refused or never answers. */
+    playPolicy: (policy: (source: unknown) => 'ok' | 'fail' | 'hang'): void => {
+      state.playPolicy = policy;
+    },
     failPlays: (on: boolean): void => {
       state.playFails = on;
     },

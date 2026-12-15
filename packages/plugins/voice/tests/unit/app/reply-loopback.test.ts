@@ -66,3 +66,37 @@ describe('openLoopback', () => {
     loop.close();
   });
 });
+
+describe('openLoopback: cancel and loss (fix round 1)', () => {
+  test('cancel closes a pair that is still negotiating at once and rejects with loopback-cancelled', async () => {
+    const r = loopbackRig({ autoConnect: false });
+    const attempt = openLoopback(r.stream, r.factory, 1000);
+    attempt.cancel();
+    await expect(attempt).rejects.toBe('loopback-cancelled');
+    expect(r.log.closed).toBe(2);
+  });
+
+  test('cancel after the pair is up changes nothing; the connection closes itself', async () => {
+    const r = loopbackRig();
+    const attempt = openLoopback(r.stream, r.factory, 1000);
+    const loop = await attempt;
+    attempt.cancel();
+    expect(r.log.closed).toBe(0);
+    loop.close();
+    expect(r.log.closed).toBe(2);
+  });
+
+  test('the receiving end alone failing, disconnecting or closing tells the listener', async () => {
+    for (const state of ['failed', 'disconnected', 'closed']) {
+      const r = loopbackRig();
+      const loop = await openLoopback(r.stream, r.factory, 1000);
+      let lost = 0;
+      loop.onLost(() => {
+        lost += 1;
+      });
+      r.peers[1]?.state(state);
+      expect(lost).toBe(1);
+      loop.close();
+    }
+  });
+});

@@ -104,6 +104,11 @@ export interface ReplyPlayer {
   stop(): void;
   /** How much sound is still waiting to be heard, in milliseconds. */
   remainingMs(): number;
+  /**
+   * How much sound is still waiting to be HEARD by the person, in milliseconds: `remainingMs` on the direct route, and on the
+   * loopback the same window moved to when the sound is audible (what barge-in arming and the mic's `heard` mark read).
+   */
+  heardMs?(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
   /** How many pieces of sound were actually scheduled to play since this player was made; 0 means nothing was ever heard, whatever else was said. */

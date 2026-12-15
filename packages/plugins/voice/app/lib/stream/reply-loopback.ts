@@ -51,7 +51,13 @@ export interface LoopbackConnection {
 }
 
 /** Why a loopback could not be made. A code, never a message. */
-type LoopbackFailure = 'loopback-timeout' | 'loopback-no-track' | 'loopback-refused';
+type LoopbackFailure = 'loopback-timeout' | 'loopback-no-track' | 'loopback-refused' | 'loopback-cancelled';
+
+/** One attempt to connect: its result, and a handle that gives it up (closes whatever it made) at once. */
+export type LoopbackAttempt = Promise<LoopbackConnection> & {
+  /** Closes both ends now and rejects the result with `loopback-cancelled`. A no-op once the attempt has settled; close the connection itself then. */
+  cancel(): void;
+};
 
 /**
  * What the loopback adds before the stats say better. Measured in Chrome (the PR body has the numbers): the sound arrives a median
@@ -59,7 +65,7 @@ type LoopbackFailure = 'loopback-timeout' | 'loopback-no-track' | 'loopback-refu
  */
 export const NOMINAL_DELAY_S = 0.1;
 /** How long a connection may take before the output stays on the direct path for this start. */
-const CONNECT_DEADLINE_MS = 3000;
+export const CONNECT_DEADLINE_MS = 3000;
 /** How often the receiver's jitter-buffer delay is read once connected. */
 const STATS_EVERY_MS = 1000;
 /** What the receiver's jitter-buffer figures leave out: one Opus packet, the encoder's look-ahead and the playout hop (measured, ~40 ms). */
@@ -85,8 +91,9 @@ export function openLoopback(
   stream: LoopbackStream,
   makePeer: PeerFactory,
   deadlineMs: number = CONNECT_DEADLINE_MS,
-): Promise<LoopbackConnection> {
-  return new Promise<LoopbackConnection>((resolve, reject: (reason: LoopbackFailure) => void) => {
+): LoopbackAttempt {
+  let cancel = (): void => undefined;
+  const attempt = new Promise<LoopbackConnection>((resolve, reject: (reason: LoopbackFailure) => void) => {
     let a: LoopbackPeer | undefined;
     let b: LoopbackPeer | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -124,6 +131,7 @@ export function openLoopback(
       closeBoth();
       reject(reason);
     };
+    cancel = () => fail('loopback-cancelled');
     const checkUp = (): void => {
       if (settled || remote === undefined || a?.connectionState !== 'connected' || b?.connectionState !== 'connected')
         return;
@@ -160,8 +168,10 @@ export function openLoopback(
     };
     const watch = (): void => {
       if (up) {
-        const state = a?.connectionState;
-        if (state === 'failed' || state === 'disconnected' || state === 'closed') {
+        // Either end going is the route going: the sender's state alone left a dead receiver playing nothing.
+        const gone = (state: string | undefined): boolean =>
+          state === 'failed' || state === 'disconnected' || state === 'closed';
+        if (gone(a?.connectionState) || gone(b?.connectionState)) {
           const listeners = [...lost];
           lost.clear();
           for (const listener of listeners) listener();
@@ -208,6 +218,7 @@ export function openLoopback(
       fail('loopback-refused');
     }
   });
+  return Object.assign(attempt, { cancel: () => cancel() });
 }
 
 /** The browser's own pair: no ICE servers, so nothing is ever asked of a network server. */

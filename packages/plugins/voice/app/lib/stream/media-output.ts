@@ -5,6 +5,7 @@ import {
   type LoopbackConnection,
   type LoopbackStream,
   openLoopback,
+  CONNECT_DEADLINE_MS,
   type PeerFactory,
 } from './reply-loopback.ts';
 import { LIVE_VOICE_SETTINGS_KEY, parseLiveVoiceSettings } from '../voice-chat/live-settings.ts';
@@ -115,16 +116,25 @@ export function createVoiceOutput(
         },
       );
     };
-    /** The loopback in use now, and so how much later than the context's clock the person hears the sound. `null`: the direct path. */
+    /** The loopback in use now (connected, maybe not yet playing). `null`: none. */
     let loop: LoopbackConnection | null = null;
+    /** True once the element plays the loopback's stream: only then is the sound heard `delayS()` later than the context's clock says. */
+    let onRemote = false;
     /** Bumped by every connect and every teardown: a connection that comes up after either is closed, never used. */
     let generation = 0;
-    const lag = (): number => loop?.delayS() ?? 0;
+    /** Gives up the attempt in progress at once: closes a pair still negotiating, and stops its deadline and its wait for a quiet moment. */
+    let abandon: (() => void) | null = null;
+    /** The context time up to which sound is scheduled: the loopback is never switched in while any is queued. */
+    let busyUntil = 0;
+    const lag = (): number => (onRemote ? (loop?.delayS() ?? 0) : 0);
     /** The direct path again: the element plays the node's own stream. Says why when `code` is given (the voice log). */
     const goDirect = (code?: string): void => {
       generation += 1;
+      abandon?.();
+      abandon = null;
       loop?.close();
       loop = null;
+      onRemote = false;
       if (code !== undefined) {
         report(code);
         element.srcObject = node.stream;
@@ -132,15 +142,52 @@ export function createVoiceOutput(
       }
     };
     /**
-     * Tries the loopback for this start. Until it is up the element keeps playing the direct stream, so no reply is ever lost
-     * waiting for it; if it cannot connect in time, or is lost later, the element goes back to direct and the log says so.
+     * Tries the loopback for this start. Until it is up AND playing the element keeps playing the direct stream, so no reply is ever
+     * lost waiting for it. The ONE deadline covers negotiation and playback: the element is moved to the remote stream only once the
+     * pair is connected and nothing is queued (never in the middle of a reply), and if its `play()` is refused, or not answered by the
+     * deadline, the element goes back to the direct stream (the node it was fed all along) and the log says so.
      */
     const connectLoopback = (): void => {
       const makePeer = environment.createPeer;
       goDirect();
       if (environment.route?.() !== 'loopback' || makePeer === undefined) return;
       const mine = generation;
-      openLoopback(node.stream as LoopbackStream, makePeer, environment.connectDeadlineMs).then(
+      const deadlineMs = environment.connectDeadlineMs ?? CONNECT_DEADLINE_MS;
+      let quiet: ReturnType<typeof setTimeout> | undefined;
+      const attempt = openLoopback(node.stream as LoopbackStream, makePeer, deadlineMs);
+      const deadline = setTimeout(() => {
+        if (mine === generation) goDirect('loopback-fallback');
+      }, deadlineMs);
+      abandon = () => {
+        clearTimeout(deadline);
+        clearTimeout(quiet);
+        attempt.cancel();
+      };
+      const settle = (): void => {
+        clearTimeout(deadline);
+        clearTimeout(quiet);
+      };
+      /** Switches the element to the remote stream at the first moment nothing is queued, and plays it. */
+      const switchIn = (connection: LoopbackConnection): void => {
+        if (mine !== generation) return;
+        if (busyUntil > real.currentTime) {
+          quiet = setTimeout(() => switchIn(connection), 50);
+          return;
+        }
+        onRemote = true;
+        element.srcObject = connection.remote;
+        element.play().then(
+          () => {
+            if (mine !== generation) return;
+            settle();
+            routed = node;
+          },
+          () => {
+            if (mine === generation) goDirect('loopback-fallback');
+          },
+        );
+      };
+      attempt.then(
         connection => {
           if (mine !== generation) {
             connection.close();
@@ -150,11 +197,13 @@ export function createVoiceOutput(
           connection.onLost(() => {
             if (mine === generation) goDirect('loopback-lost');
           });
-          element.srcObject = connection.remote;
-          play();
+          switchIn(connection);
         },
         (code: unknown) => {
-          if (mine === generation) report(typeof code === 'string' ? code : 'loopback-refused');
+          if (mine !== generation) return;
+          settle();
+          abandon = null;
+          report(typeof code === 'string' ? code : 'loopback-refused');
         },
       );
     };
@@ -171,6 +220,10 @@ export function createVoiceOutput(
       },
       get destination() {
         return routed;
+      },
+      // The loopback's own delay, apart from the platform's: the player's "heard" window moves by it, never by the platform's alone.
+      get replyLagS() {
+        return lag();
       },
       // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
       ...(real.getOutputTimestamp === undefined
@@ -189,7 +242,16 @@ export function createVoiceOutput(
       // The page's one output outlives any one player or panel: nothing that is handed it can close it.
       close: async () => undefined,
       createBuffer: (channels, length, sampleRate) => real.createBuffer(channels, length, sampleRate),
-      createBufferSource: () => real.createBufferSource(),
+      createBufferSource: () => {
+        const source = real.createBufferSource();
+        const begin = source.start.bind(source);
+        // Where the queue ends, so a loopback is switched in only when nothing is waiting to be heard.
+        source.start = (when: number) => {
+          busyUntil = Math.max(busyUntil, when + ((source.buffer as { duration?: number } | null)?.duration ?? 0));
+          begin(when);
+        };
+        return source;
+      },
       createOscillator: () => real.createOscillator(),
       createGain: () => real.createGain(),
     };

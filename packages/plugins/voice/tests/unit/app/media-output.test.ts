@@ -359,3 +359,110 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
     expect(r.element.srcObject).toBe(r.stream);
   });
 });
+
+describe('the loopback keeps its deadline through playback, watches both ends and is cancelled at once (fix round 1)', () => {
+  afterEach(() => forgetVoiceOutput());
+  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+  const setup = (over: Parameters<typeof loopbackRig>[0] = {}, deadlineMs = 40) => {
+    const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
+    const l = loopbackRig(over);
+    const codes: string[] = [];
+    const environment = {
+      ...r.environment,
+      route: () => 'loopback' as const,
+      createPeer: l.factory,
+      connectDeadlineMs: deadlineMs,
+    };
+    const output = createVoiceOutput(environment, code => codes.push(code));
+    return { r, l, codes, output };
+  };
+
+  test('finding 1: a connected pair whose remote play() is refused puts the element back on Direct, keeps the sound audible and logs loopback-fallback', async () => {
+    const { r, l, codes, output } = setup();
+    r.playPolicy(source => (source === l.remote ? 'fail' : 'ok'));
+    output?.start();
+    output?.reopen();
+    await wait(10);
+    expect(codes).toEqual(['loopback-fallback']);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(r.element.paused).toBe(false);
+    // Nothing is left wired to a dead stream: new sound goes to the node, which the direct stream plays.
+    expect(output?.context.destination).toBe(r.node);
+    expect(output?.context.outputLatency).toBe(0.02);
+    expect(l.log.closed).toBe(2);
+  });
+
+  test('finding 1: a remote play() that never answers is given up at the deadline: Direct again, both peers closed, loopback-fallback logged', async () => {
+    const { r, l, codes, output } = setup();
+    r.playPolicy(source => (source === l.remote ? 'hang' : 'ok'));
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote);
+    await wait(80);
+    expect(codes).toEqual(['loopback-fallback']);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(output?.context.outputLatency).toBe(0.02);
+    expect(l.log.closed).toBe(2);
+  });
+
+  test('finding 1: a connected pair is not switched in while sound is queued, only once the queue has played out; a queue that outlasts the deadline stays Direct', async () => {
+    const queued = (output: ReturnType<typeof createVoiceOutput>, until: number): void => {
+      const source = output?.context.createBufferSource();
+      if (source === undefined) throw new Error('no source');
+      source.buffer = { duration: until - 4 };
+      source.start(4);
+    };
+    const first = setup({}, 400);
+    first.output?.start();
+    queued(first.output, 4.5); // sounding until 4.5 on the context's clock (now 4)
+    first.output?.reopen();
+    await wait(10);
+    expect(first.r.element.srcObject).toBe(first.r.stream);
+    first.r.setTime(4.6);
+    await wait(90);
+    expect(first.r.element.srcObject).toBe(first.l.remote);
+    expect(first.codes).toEqual([]);
+    forgetVoiceOutput();
+    const second = setup({}, 40);
+    second.output?.start();
+    queued(second.output, 60);
+    second.output?.reopen();
+    await wait(80);
+    expect(second.r.element.srcObject).toBe(second.r.stream);
+    expect(second.codes).toEqual(['loopback-fallback']);
+    expect(second.l.log.closed).toBe(2);
+  });
+
+  test('finding 2: the RECEIVING end going away alone sends the element back to Direct, closes both peers and logs it', async () => {
+    const { r, l, codes, output } = setup();
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote);
+    l.peers[1]?.state('disconnected');
+    expect(codes).toEqual(['loopback-lost']);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(l.log.closed).toBe(2);
+  });
+
+  test('finding 3: a stop or restart closes a pair that is still negotiating at once, not when it connects or times out', async () => {
+    const { l, r, output } = setup({ autoConnect: false });
+    output?.start();
+    output?.reopen();
+    output?.release();
+    expect(l.log.created).toBe(2);
+    expect(l.log.closed).toBe(2);
+    output?.reopen();
+    output?.reopen(); // a restart before the first attempt ended
+    expect(l.log.created).toBe(6);
+    expect(l.log.closed).toBe(4);
+    output?.release();
+    expect(l.log.closed).toBe(6);
+    expect(r.element.srcObject).toBe(r.stream);
+    await wait(80);
+    expect(l.log.closed).toBe(6);
+  });
+});

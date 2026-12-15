@@ -23,4 +23,4 @@ export interface PausableReplyPlayer extends ReplyPlayer {
  * stop the reply (`barge-confirm.ts`), and the `heard` mark on each uplink unit that tells the machine a backchannel was said over it.
  */
 export const replyHeard = (player: PausableReplyPlayer | undefined): boolean =>
-  player !== undefined && (player.remainingMs() > 0 || player.paused?.() === true);
+  player !== undefined && ((player.heardMs?.() ?? player.remainingMs()) > 0 || player.paused?.() === true);
