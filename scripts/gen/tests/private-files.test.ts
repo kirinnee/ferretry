@@ -196,6 +196,8 @@ const SWEEP: readonly Entry[] = [
   ['git-accounts', 'tokens.json', false],
   ['pulls', 'cache', true],
   ['pulls', 'watch', true],
+  ['pulls', 'webhooks.json', false],
+  ['pulls', 'webhook-secrets.json', false],
   ['catalogs', 'link-keys.json', false],
   ['catalogs', 'member-passkeys.json', false],
   ['catalogs', 'member-unlocks.json', false],
