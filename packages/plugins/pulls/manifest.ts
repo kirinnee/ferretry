@@ -52,6 +52,7 @@ export default definePlugin({
   // E2 buzzes the phone through Access when it is there; without it the watch still keeps and shows PRs.
   // E7 records every post through Gate's audit door; with no Gate no post is made.
   // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
+  // P10: a ferret's poke is limited to its own project, and Ferrets says which folder a ferret works in.
   uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },

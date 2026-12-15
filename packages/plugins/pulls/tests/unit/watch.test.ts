@@ -65,6 +65,7 @@ function servePull(github: FakeGithub, seed: Seed = {}, sha = SHA): void {
   ]);
   github.set(`${BASE}/commits/${sha}/check-runs?per_page=100`, { check_runs: seed.ci ?? [] });
   github.set(`${BASE}/actions/runs?head_sha=${sha}&per_page=50`, { workflow_runs: [] });
+  github.set(`${BASE}/actions/runs?per_page=20`, { workflow_runs: [] });
   github.set(`${BASE}/pulls/${number}/reviews?per_page=100`, seed.reviews ?? []);
   github.set(`${BASE}/issues/${number}/comments?per_page=100`, seed.comments ?? []);
 }
@@ -309,7 +310,7 @@ describe('watch: notifications', () => {
       title: 't',
       state: 'open',
       html_url: 'https://github.com/o/r/pull/7',
-      user: null,
+      user: { login: 'octo-fake' },
       created_at: '2026-11-01T00:00:00Z',
       updated_at: '2026-11-02T00:00:00Z',
       head: { sha: SHA, ref: 'f' },
@@ -324,7 +325,7 @@ describe('watch: notifications', () => {
       state: 'closed',
       merged_at: '2026-11-03T00:00:00Z',
       html_url: 'https://github.com/o/r/pull/7',
-      user: null,
+      user: { login: 'octo-fake' },
       created_at: '2026-11-01T00:00:00Z',
       updated_at: '2026-11-02T00:00:00Z',
       head: { sha: SHA, ref: 'f' },
@@ -540,6 +541,26 @@ describe('watch: one budget per account, shared by every project', () => {
 
   test('a long list of repositories is looked at eight a pass, the longest-waiting first, so GitHub is not hit all at once', async () => {
     const github = new FakeGithub();
+    const names = Array.from({ length: 10 }, (_, index) => `r${index}`);
+    for (const name of names)
+      github.set(`/repos/octo/${name}/pulls?state=open&sort=updated&direction=desc&per_page=30`, []);
+    const host = await boot(github, {
+      projects: [
+        project({
+          repos: names.map(name => ({ path: name, provider: 'github', remote: `https://github.com/octo/${name}` })),
+        }),
+      ],
+    });
+    const lists = () => github.seen.filter(seen => seen.path.includes('/pulls?state=open')).length;
+    await host.runJob('pulls-watch');
+    expect(lists()).toBe(8);
+    await host.clock.advance(1_000);
+    await host.runJob('pulls-watch');
+    expect(lists()).toBe(10);
+  });
+
+  test('ten projects that link the same account and repository cost ONE read, not ten', async () => {
+    const github = new FakeGithub();
     servePull(github, { ci: running });
     const ids = Array.from(
       { length: 10 },
@@ -550,10 +571,9 @@ describe('watch: one budget per account, shared by every project', () => {
       config: everyone(...ids),
     });
     await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(8);
-    await host.clock.advance(1_000);
-    await host.runJob('pulls-watch');
-    expect(looks(github)).toBe(10);
+    expect(looks(github)).toBe(1);
+    const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
+    expect(view.projects.map(each => each.repos[0]?.pulls.length)).toEqual(ids.map(() => 1));
   });
 });
 
@@ -772,7 +792,8 @@ describe('watch: many alerts at once, and a write that fails', () => {
     await host.clock.advance(STEP);
     await host.runJob('pulls-watch');
     const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
-    expect(github.seen.filter(seen => seen.path === LIST).length).toBe(3);
+    // Both projects read the one repository as one account: one shared read each time, and the refusal pauses both.
+    expect(github.seen.filter(seen => seen.path === LIST).length).toBe(2);
     expect(view.projects.map(each => each.repos[0]?.pulls.length)).toEqual([1, 1]);
     expect(view.projects.map(each => each.pausedUntil)).toEqual([expect.any(String), expect.any(String)]);
   });

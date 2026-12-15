@@ -131,6 +131,8 @@ export const WatchedPullSchema = PullSummarySchema.extend({
   requestedMe: z.boolean(),
   /** Comments in the main conversation (kept for the account's own PRs only; 0 otherwise). */
   comments: z.number().int().nonnegative(),
+  /** A short fingerprint of the per-check data a PR page shows (each check's name, state and result): it moves when one check does. */
+  checks: z.string().max(40).optional(),
 });
 export type WatchedPull = z.infer<typeof WatchedPullSchema>;
 
@@ -143,6 +145,8 @@ export const WatchedRepoSchema = z.strictObject({
   checkedAt: z.iso.datetime(),
   /** Why the last read of this repo did not answer, when it did not. A code of ours, never GitHub's text. */
   problem: z.string().max(60).optional(),
+  /** Workflow runs queued or running in this repository right now, with or without an open PR (a branch push starts CI first). */
+  activeRuns: z.number().int().nonnegative().max(1000).optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
