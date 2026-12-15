@@ -13,6 +13,8 @@ export interface PlayerContext {
   /** Seconds between a sample being scheduled and the person hearing it; absent where the browser does not say. */
   readonly outputLatency?: number;
   readonly state: string;
+  /** The output clock paired with a `performance.now()` reading (`AudioContext.getOutputTimestamp`), where the browser has it. */
+  getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
   readonly destination: unknown;
   resume(): Promise<void>;
   /** Freezes the audio clock (`AudioContext.suspend`); a context that cannot leaves it out and the player does not pause. */

@@ -515,6 +515,14 @@ describe('echo canceller', () => {
     expect(cold.stats().warm).toBe(false);
     run(new Float32Array(at(1)), ref.subarray(at(1.5), at(2.5)), cold);
     expect(cold.stats().erleDb).toBe(0);
+    // Its delay found but never yet trusted (a reply's first half second), then the same: thrown away as diverged, not as lost.
+    const early = createEchoCanceller();
+    run(heard.subarray(0, at(0.5)), ref.subarray(0, at(0.5)), early, 256);
+    expect(early.stats().delayMs).toBeGreaterThan(0);
+    expect(early.stats().warm).toBe(false);
+    const silent = run(new Float32Array(at(1)), ref.subarray(at(0.5), at(1.5)), early, 256);
+    expect(silent.out.every(sample => sample === 0)).toBe(true);
+    expect(early.stats().erleDb).toBe(0);
   });
 
   test('a filter that has diverged never makes a block louder than the microphone', () => {
@@ -587,5 +595,55 @@ describe('echo canceller: what cannot be filtered goes out at once', () => {
     expect(joined.length).toBeLessThanOrEqual(mic.length);
     // And it did filter: the end is well under the microphone.
     expect(rms(joined, at(5), joined.length)).toBeLessThan(0.5 * rms(mic, at(5), joined.length));
+  });
+});
+
+describe('echo canceller: locks on at a reply’s start and keeps it across a pause (c60)', () => {
+  /** Feeds `size`-sample calls and says, per call, when it ended (seconds) and the delay known then. */
+  const trace = (mic: Float32Array, ref: Float32Array, canceller = createEchoCanceller(), size = 2048) => {
+    const calls: { end: number; delayMs: number; out: Float32Array }[] = [];
+    for (let from = 0; from + size <= mic.length; from += size) {
+      const result = canceller.process(mic.subarray(from, from + size), ref.subarray(from, from + size));
+      calls.push({
+        end: (from + size) / ECHO_RATE,
+        delayMs: canceller.stats().delayMs,
+        out: result.out,
+      });
+    }
+    return calls;
+  };
+
+  test('primed from the first played sample: a clean speaker echo’s delay is known within 0.45 s of the reply’s sound', () => {
+    const ref = speechLike(3, 21);
+    const mic = echoOf(ref, 60, 0.6);
+    const calls = trace(mic, ref);
+    const known = calls.find(call => call.delayMs > 0);
+    expect(known?.end).toBeLessThanOrEqual(0.45);
+    expect(Math.abs((known?.delayMs ?? 0) - 60)).toBeLessThan(16);
+  });
+
+  test('a pause is not idle: the microphone goes through bit for bit, and the search goes on from what it had heard', () => {
+    const ref = speechLike(2, 31);
+    const mic = echoOf(ref, 60, 0.6);
+    const canceller = createEchoCanceller();
+    const BLOCK = 256;
+    // 192 ms of the reply (short of the first search), then a 1.5 s pause, then the reply goes on from where it stopped.
+    for (let from = 0; from < 12 * BLOCK; from += BLOCK)
+      canceller.process(mic.subarray(from, from + BLOCK), ref.subarray(from, from + BLOCK));
+    const room = speechLike(1.5, 37, 0.01, independent(37));
+    for (let from = 0; from + BLOCK <= room.length; from += BLOCK) {
+      const heard = room.subarray(from, from + BLOCK);
+      const result = canceller.process(heard, new Float32Array(BLOCK), true);
+      expect(Array.from(result.out)).toEqual(Array.from(heard));
+      expect(result.echo).toBe(0);
+    }
+    let after = 0;
+    for (let from = 12 * BLOCK; canceller.stats().delayMs === 0 && from < mic.length; from += BLOCK) {
+      canceller.process(mic.subarray(from, from + BLOCK), ref.subarray(from, from + BLOCK));
+      after += BLOCK / ECHO_RATE;
+    }
+    // What was heard before the pause still counts: found 64 ms of sound later plus the search, not after 256 ms more.
+    expect(after).toBeLessThanOrEqual(0.15);
+    expect(Math.abs(canceller.stats().delayMs - 60)).toBeLessThan(16);
   });
 });

@@ -69,14 +69,29 @@ const DECIMATION = 8;
 const MAX_LAG = Math.round(0.5 * ECHO_RATE);
 /** Decimated window the delay is measured on: 1.5 s. */
 const WINDOW = 3_000;
-/** Candidate lags scored per block: a whole search (1,001 lags) takes 32 blocks, about half a second. */
+/**
+ * Candidate lags scored per block on a whole window: a whole search (1,001 lags) takes 32 blocks, about half a second. A shorter
+ * window costs less per lag, so it scores more of them a block (at most {@link SHORT_LAGS_PER_BLOCK}), and its search ends sooner.
+ */
 const LAGS_PER_BLOCK = 32;
-const FIRST_ESTIMATE_BLOCKS = Math.ceil((0.75 * ECHO_RATE) / BLOCK); // 0.75 s of reference sound (half the window)
+/** The most lags a block scores on a short window: twice a whole window's, and the work a block stays below a whole search's. */
+const SHORT_LAGS_PER_BLOCK = 2 * LAGS_PER_BLOCK;
+/**
+ * PRIMED FROM THE FIRST PLAYED SAMPLE. The first search waits for only 256 ms of reference sound, so a reply's echo is found while
+ * its first words play (an echo correlates 0.9 and more with the reference in a single 128 ms block). A search on less than half
+ * the window scores only the lags that leave {@link MIN_OVERLAP} of it to compare (0–128 ms on 256 ms), and must reach
+ * {@link SHORT_FOUND_SCORE}: a short window matches by chance more easily. One that finds nothing simply waits for more sound.
+ */
+const FIRST_ESTIMATE_BLOCKS = Math.ceil((0.256 * ECHO_RATE) / BLOCK);
+/** The least decimated window a search runs on (256 ms), and the least of it every scored lag compares (128 ms). */
+const MIN_FILLED = Math.round((0.256 * ECHO_RATE) / DECIMATION);
+const MIN_OVERLAP = Math.round((0.128 * ECHO_RATE) / DECIMATION);
 const RECHECK_BLOCKS = Math.ceil((5 * ECHO_RATE) / BLOCK); // every 5 s of reference sound
 /** A search that found nothing (no echo: headphones, the browser took it out) waits twice as long before the next, up to 5 s. */
-const RETRY_BLOCKS = Math.floor(FIRST_ESTIMATE_BLOCKS / 2);
+const RETRY_BLOCKS = Math.floor(Math.ceil((0.75 * ECHO_RATE) / BLOCK) / 2);
 /** The correlation a delay must reach (two unrelated voices reach about 0.2 by chance over the 1,001 lags; an echo, 0.5 and more). */
 const FOUND_SCORE = 0.25;
+const SHORT_FOUND_SCORE = 0.5;
 /** A delay whose estimate is not found in the microphone within 3 s of reference sound was chance: it is dropped like a failed search. */
 const UNPROVEN_BLOCKS = Math.ceil((3 * ECHO_RATE) / BLOCK);
 const WARM_BLOCKS = Math.ceil((2 * ECHO_RATE) / BLOCK);
@@ -242,8 +257,13 @@ export interface EchoCanceller {
    * with a later call, and all of it the moment the microphone passes straight through again), except that samples of a block known
    * to pass through go out at once; with nothing played it is `mic`.
    * `echo` is the expected RMS of the echo left in it (the largest over the blocks of the call), `0` when nothing was played.
+   * `suspended`: the output is paused, so `ref` is silence that is not idleness: `mic` goes out untouched and nothing learned moves.
    */
-  process(mic: Float32Array, ref: Float32Array): { readonly out: Float32Array; readonly echo: number };
+  process(
+    mic: Float32Array,
+    ref: Float32Array,
+    suspended?: boolean,
+  ): { readonly out: Float32Array; readonly echo: number };
   stats(): EchoStats;
   /** The microphone's sound is not continuous here (a mute, a reopen, a new stream): forgets the held samples and every overlap. */
   drop(): void;
@@ -303,6 +323,10 @@ export function createEchoCanceller(): EchoCanceller {
   let searchFilled = 0;
   let searchLags = 0;
   let searchNext = 0;
+  let searchPerBlock = LAGS_PER_BLOCK;
+  /** The running search is on a short window; and one such found nothing this stretch, so the next waits for half a window. */
+  let searchShort = false;
+  let shortFailed = false;
   let searchBest = 0;
   let searchScore = 0;
 
@@ -395,6 +419,7 @@ export function createEchoCanceller(): EchoCanceller {
     decimated = 0;
     searchFrom = 0;
     searching = false;
+    shortFailed = false;
     shift = 0;
     lag = 0;
     lagKnown = false;
@@ -545,10 +570,10 @@ export function createEchoCanceller(): EchoCanceller {
     slew = slewLeft > 0 ? error / slewLeft : 0;
   };
 
-  /** Starts a search for the lag over the last 1.5 s; false when there is not enough of it yet. */
+  /** Starts a search for the lag over the last 1.5 s (at least 256 ms of it); false when there is not enough of it yet. */
   const startSearch = (): boolean => {
     const filled = Math.min(WINDOW, decimated - searchFrom);
-    if (filled < WINDOW / 2) return false;
+    if (filled < (shortFailed ? WINDOW / 2 : MIN_FILLED)) return false;
     const first = decimated - filled;
     prefixMic[0] = 0;
     prefixRef[0] = 0;
@@ -563,7 +588,12 @@ export function createEchoCanceller(): EchoCanceller {
     }
     searching = true;
     searchFilled = filled;
-    searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - 1);
+    searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - MIN_OVERLAP);
+    searchShort = filled < WINDOW / 2;
+    searchPerBlock = Math.min(
+      SHORT_LAGS_PER_BLOCK,
+      Math.max(LAGS_PER_BLOCK, Math.floor((LAGS_PER_BLOCK * WINDOW) / filled)),
+    );
     searchNext = 0;
     searchBest = 0;
     searchScore = 0;
@@ -572,7 +602,7 @@ export function createEchoCanceller(): EchoCanceller {
   /** Scores the next {@link LAGS_PER_BLOCK} lags: `'busy'` until the last, then the lag (samples) or `undefined` for none. */
   const searchStep = (): number | undefined | 'busy' => {
     const filled = searchFilled;
-    const last = Math.min(searchLags, searchNext + LAGS_PER_BLOCK - 1);
+    const last = Math.min(searchLags, searchNext + searchPerBlock - 1);
     for (let candidate = searchNext; candidate <= last; candidate += 1) {
       let dot = 0;
       for (let index = candidate; index < filled; index += 1)
@@ -588,7 +618,7 @@ export function createEchoCanceller(): EchoCanceller {
     searchNext = last + 1;
     if (searchNext <= searchLags) return 'busy';
     searching = false;
-    return searchScore >= FOUND_SCORE ? searchBest * DECIMATION : undefined;
+    return searchScore >= (searchShort ? SHORT_FOUND_SCORE : FOUND_SCORE) ? searchBest * DECIMATION : undefined;
   };
 
   /**
@@ -710,12 +740,16 @@ export function createEchoCanceller(): EchoCanceller {
         searchWait = Math.min(RECHECK_BLOCKS, 2 * searchWait);
         unproven = 0;
       }
-      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : searchWait) && !startSearch())
-        soundSinceEstimate -= RETRY_BLOCKS;
+      // Too little window yet (a stretch just began): it asks again on the next block, which costs nothing until it is enough.
+      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : searchWait)) startSearch();
     }
     if (searching) {
       const result = searchStep();
-      if (result === undefined) {
+      if (result === undefined && searchShort) {
+        // A short window that found nothing (a reverberant room spreads the echo past its bar): no back-off, the next search runs
+        // as soon as half a window has sounded, on the full bar, as it would have with no short first look.
+        shortFailed = true;
+      } else if (result === undefined) {
         // Nothing found (no echo to find): wait twice as long as last time, so a clean microphone costs next to nothing.
         soundSinceEstimate = 0;
         searchWait = Math.min(RECHECK_BLOCKS, searchWait === FIRST_ESTIMATE_BLOCKS ? RETRY_BLOCKS : 2 * searchWait);
@@ -1000,8 +1034,22 @@ export function createEchoCanceller(): EchoCanceller {
     return filtered ? Math.sqrt(echoPower / erle) : 0;
   };
   return {
-    process(mic, ref) {
+    process(mic, ref, suspended = false) {
       const length = Math.min(mic.length, ref.length);
+      if (suspended) {
+        // THE OUTPUT IS PAUSED, NOT IDLE: nothing it plays can echo, so the microphone (and what was held) goes out untouched, but
+        // nothing learned is lost. The delay, the filter, the search window and the counts that drop an unproven delay or end a
+        // stretch stand still; the reply carries on from the same timeline when the output runs again.
+        const out = new Float32Array(pending - ahead + length);
+        out.set(pendingMic.subarray(ahead, pending), 0);
+        out.set(mic.subarray(0, length), pending - ahead);
+        pending = 0;
+        ahead = 0;
+        previousE.fill(0);
+        previousY.fill(0);
+        lastEcho = 0;
+        return { out, echo: 0 };
+      }
       const idle =
         quiet > TAIL + Math.ceil(shift / BLOCK) &&
         power(ref, length) < SILENT_POWER &&
@@ -1025,6 +1073,7 @@ export function createEchoCanceller(): EchoCanceller {
         decimated = 0;
         searchFrom = 0;
         searching = false;
+        shortFailed = false;
         previousE.fill(0);
         previousY.fill(0);
         lastEcho = 0;
