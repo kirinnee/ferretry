@@ -360,7 +360,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     fakes: { sealed, gate },
     uses: { projects: { list: async () => projects } },
     fetch: github.keyFetch,
-    ...ghHost('/usr/bin', ['/usr/bin/gpg', '/usr/bin/curl', '/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
+    ...ghHost('/usr/bin', ['/usr/bin/gpg', '/usr/bin/curl', '/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
     spawn: real.spawn,
     start: real.start,
     config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
@@ -1031,7 +1031,8 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         const settings = new Map(settingsOf(env));
         expect(settings.get('gpg.format')).toBe('openpgp');
         expect(settings.get('user.signingkey')).toBe(gpg.fingerprint);
-        expect(settings.get('core.sshCommand')).toContain('IdentityAgent=');
+        // Pushes go through Ferretry's checked helper; it adds the agent, key and pinned host keys after the check.
+        expect(settings.get('core.sshCommand')).toBe(`${world.runFolder.path}/shims/git-ssh`);
         expect(env['SSH_AUTH_SOCK']).toBeDefined();
         expect(env['GNUPGHOME']).toBeDefined();
         const git = gitIn(project.path, world.home, env);
