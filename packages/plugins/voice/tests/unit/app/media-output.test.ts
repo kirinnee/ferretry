@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { loopbackRig } from '../../support/app/loopback-env.ts';
 import { outputRig as rig } from '../../support/app/output-env.ts';
+import { NOMINAL_DELAY_S } from '../../../app/lib/stream/reply-loopback.ts';
 import {
   createVoiceOutput,
   forgetVoiceOutput,
@@ -226,5 +228,134 @@ describe('two panels, one element (V-11 review L4)', () => {
     expect(r.log.pauses).toBe(0);
     second();
     expect(r.log.pauses).toBe(1);
+  });
+});
+
+describe('the reply audio route: direct, or a local loopback behind a setting', () => {
+  afterEach(() => forgetVoiceOutput());
+  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+  const withLoopback = (over: Parameters<typeof loopbackRig>[0] = {}, route: 'direct' | 'loopback' = 'loopback') => {
+    const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
+    const l = loopbackRig(over);
+    const environment = { ...r.environment, route: () => route, createPeer: l.factory, connectDeadlineMs: 30 };
+    return { r, l, environment };
+  };
+
+  test('direct (the default): reopen makes no peer connection and the element keeps the node’s stream', async () => {
+    const { r, l, environment } = withLoopback({}, 'direct');
+    const output = createVoiceOutput(environment);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(l.log.created).toBe(0);
+    expect(r.element.srcObject).toBe(r.stream);
+  });
+
+  test('loopback: after the mic-first reopen the element plays the pair’s remote stream, and the sound still goes to the node', async () => {
+    const { r, l, environment } = withLoopback();
+    const output = createVoiceOutput(environment);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(l.log.created).toBe(2);
+    expect(r.element.srcObject).toBe(l.remote);
+    expect(output?.context.destination).toBe(r.node);
+    // Direct first (the tap's unlock and the reopen), the loopback behind it; each a new load, so a new sink.
+    expect(r.log.sources).toEqual([r.stream, r.stream, l.remote]);
+  });
+
+  test('until the pair is up the element plays the direct stream: the first reply is not lost waiting', async () => {
+    const { r, environment } = withLoopback({ autoConnect: false });
+    const output = createVoiceOutput(environment);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(output?.context.destination).toBe(r.node);
+  });
+
+  test('fallback: a pair that does not connect by the deadline leaves the start direct and says so by code', async () => {
+    const codes: string[] = [];
+    const { r, l, environment } = withLoopback({ autoConnect: false });
+    const output = createVoiceOutput(environment, code => codes.push(code));
+    output?.start();
+    output?.reopen();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(codes).toEqual(['loopback-timeout']);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(l.log.closed).toBe(2);
+  });
+
+  test('fallback: a pair lost mid-session puts the element back on the direct stream, plays it, and says so by code', async () => {
+    const codes: string[] = [];
+    const { r, l, environment } = withLoopback();
+    const output = createVoiceOutput(environment, code => codes.push(code));
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote);
+    const plays = r.log.plays;
+    l.peers[0]?.state('failed');
+    await later();
+    expect(codes).toEqual(['loopback-lost']);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(r.log.plays).toBe(plays + 1);
+    expect(output?.context.outputLatency).toBe(0.02);
+  });
+
+  test('the word clock follows the speaker: the loopback’s delay is added to the output latency and taken off the clock stamp', async () => {
+    const { l, environment } = withLoopback();
+    const output = createVoiceOutput(environment);
+    expect(output?.context.outputLatency).toBe(0.02);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(output?.context.outputLatency).toBeCloseTo(0.02 + NOMINAL_DELAY_S, 6);
+    expect(output?.context.getOutputTimestamp?.().contextTime).toBeCloseTo(3.98 - NOMINAL_DELAY_S, 6);
+    expect(output?.context.getOutputTimestamp?.().performanceTime).toBe(1234.5);
+    expect(l.log.created).toBe(2);
+  });
+
+  test('a reopen that finds the setting off closes the pair and goes back to direct; release closes it too', async () => {
+    let route: 'direct' | 'loopback' = 'loopback';
+    const r = rig();
+    const l = loopbackRig();
+    const output = createVoiceOutput({ ...r.environment, route: () => route, createPeer: l.factory });
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote);
+    route = 'direct';
+    output?.reopen();
+    expect(l.log.closed).toBe(2);
+    expect(r.element.srcObject).toBe(r.stream);
+    route = 'loopback';
+    output?.reopen();
+    await later();
+    output?.release();
+    expect(l.log.closed).toBe(4);
+    expect(r.element.srcObject).toBe(r.stream);
+  });
+
+  test('a pair that connects after a newer reopen or a release is closed and never used', async () => {
+    const { r, l, environment } = withLoopback({ autoConnect: false });
+    const output = createVoiceOutput(environment);
+    output?.start();
+    output?.reopen();
+    await later();
+    output?.release();
+    l.connect();
+    await later();
+    expect(r.element.srcObject).toBe(r.stream);
+  });
+
+  test('no peer connections in the browser: loopback chosen, direct played, nothing thrown', async () => {
+    const r = rig();
+    const output = createVoiceOutput({ ...r.environment, route: () => 'loopback' });
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(r.stream);
   });
 });

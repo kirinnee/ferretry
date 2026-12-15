@@ -37,7 +37,7 @@ export interface BeginVoiceModeOptions {
 /** Starts voice mode with this ferret, from inside a tap. Never throws: every failure is a notice. */
 export async function beginVoiceMode({ store, ferretId, client, createPlayer }: BeginVoiceModeOptions): Promise<void> {
   // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
-  unlockVoiceOutput(undefined, code => console.warn(`voice: the sound output could not play (${code})`));
+  unlockVoiceOutput(undefined, code => console.warn(`voice: sound output: ${code}`));
   const player = tryPlayer(createPlayer);
   let taken = false;
   try {

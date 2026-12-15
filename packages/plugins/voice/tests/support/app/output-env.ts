@@ -23,7 +23,7 @@ export const outputRig = (
     /** Every `srcObject` the element was given, in order: each assignment is a new load, so a new output sink. */
     sources: [] as unknown[],
   };
-  const stream = { id: 'stream' };
+  const stream = { id: 'stream', getAudioTracks: () => [{ id: 'track' }] };
   const hardware = { id: 'hardware' };
   const state = { paused: true, playFails: over.playFails === true };
   const node = { stream };

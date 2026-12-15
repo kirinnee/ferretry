@@ -1,5 +1,13 @@
 import type { EarconContext } from '../voice-mode/earcon.ts';
 import type { PlayerContext } from './reply-player.ts';
+import {
+  browserPeerFactory,
+  type LoopbackConnection,
+  type LoopbackStream,
+  openLoopback,
+  type PeerFactory,
+} from './reply-loopback.ts';
+import { LIVE_VOICE_SETTINGS_KEY, parseLiveVoiceSettings } from '../voice-chat/live-settings.ts';
 
 /**
  * THE ONE SOUND OUTPUT OF VOICE MODE (V-11, B-5). The machine's reply voice and the earcons used to write straight to an
@@ -45,7 +53,16 @@ export interface OutputElement {
 export interface OutputEnvironment {
   createContext(): OutputAudioContext;
   createElement(): OutputElement;
+  /** "Reply audio route" (this device's setting), read each time the output is opened; absent, the sound goes direct. */
+  route?(): ReplyRoute;
+  /** Makes one in-page peer connection with no ICE servers, for the loopback route; absent, the loopback is not offered. */
+  createPeer?: PeerFactory;
+  /** How long the loopback may take to connect before the start stays on the direct path. */
+  readonly connectDeadlineMs?: number;
 }
+
+/** Where the reply sound goes: straight to the element's stream, or through a local peer-connection pair first. */
+type ReplyRoute = 'direct' | 'loopback';
 
 /** What the player and the earcons are given: a context whose `destination` is the stream node. */
 export type SharedOutputContext = PlayerContext & EarconContext;
@@ -98,12 +115,56 @@ export function createVoiceOutput(
         },
       );
     };
+    /** The loopback in use now, and so how much later than the context's clock the person hears the sound. `null`: the direct path. */
+    let loop: LoopbackConnection | null = null;
+    /** Bumped by every connect and every teardown: a connection that comes up after either is closed, never used. */
+    let generation = 0;
+    const lag = (): number => loop?.delayS() ?? 0;
+    /** The direct path again: the element plays the node's own stream. Says why when `code` is given (the voice log). */
+    const goDirect = (code?: string): void => {
+      generation += 1;
+      loop?.close();
+      loop = null;
+      if (code !== undefined) {
+        report(code);
+        element.srcObject = node.stream;
+        play();
+      }
+    };
+    /**
+     * Tries the loopback for this start. Until it is up the element keeps playing the direct stream, so no reply is ever lost
+     * waiting for it; if it cannot connect in time, or is lost later, the element goes back to direct and the log says so.
+     */
+    const connectLoopback = (): void => {
+      const makePeer = environment.createPeer;
+      goDirect();
+      if (environment.route?.() !== 'loopback' || makePeer === undefined) return;
+      const mine = generation;
+      openLoopback(node.stream as LoopbackStream, makePeer, environment.connectDeadlineMs).then(
+        connection => {
+          if (mine !== generation) {
+            connection.close();
+            return;
+          }
+          loop = connection;
+          connection.onLost(() => {
+            if (mine === generation) goDirect('loopback-lost');
+          });
+          element.srcObject = connection.remote;
+          play();
+        },
+        (code: unknown) => {
+          if (mine === generation) report(typeof code === 'string' ? code : 'loopback-refused');
+        },
+      );
+    };
     const context: SharedOutputContext = {
       get currentTime() {
         return real.currentTime;
       },
+      // The sound is heard `lag()` after the context's clock says: the word clock, captions and echo timeline follow the speaker.
       get outputLatency() {
-        return real.outputLatency;
+        return (real.outputLatency ?? 0) + lag();
       },
       get state() {
         return real.state;
@@ -112,7 +173,17 @@ export function createVoiceOutput(
         return routed;
       },
       // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
-      ...(real.getOutputTimestamp === undefined ? {} : { getOutputTimestamp: () => real.getOutputTimestamp?.() ?? {} }),
+      ...(real.getOutputTimestamp === undefined
+        ? {}
+        : {
+            getOutputTimestamp: () => {
+              const stamp = real.getOutputTimestamp?.() ?? {};
+              const behind = lag();
+              return behind === 0 || stamp.contextTime === undefined
+                ? stamp
+                : { ...stamp, contextTime: stamp.contextTime - behind };
+            },
+          }),
       resume: () => real.resume(),
       ...(real.suspend === undefined ? {} : { suspend: () => real.suspend?.() ?? Promise.resolve() }),
       // The page's one output outlives any one player or panel: nothing that is handed it can close it.
@@ -133,13 +204,23 @@ export function createVoiceOutput(
         if (real.state === 'suspended') void real.resume().catch(ignore);
         play();
       },
-      release: () => element.pause(),
+      release: () => {
+        element.pause();
+        // Voice mode ended: no peer connection runs in the background. The next start is direct until its own reopen connects.
+        // A pair still connecting is outdated too: it is closed when it comes up, never used.
+        const wasLooped = loop !== null;
+        goDirect();
+        if (wasLooped) element.srcObject = node.stream;
+      },
       reopen: () => {
         // Same element (iOS lets only the one the tap played keep playing, and its Media Session wiring stays), same stream node:
         // assigning `srcObject` runs the element's load again, which closes its output sink and opens a new one; the load pauses
         // the element, so it is played again at once.
+        goDirect();
         element.srcObject = node.stream;
         play();
+        // The loopback (when this device chose it) comes up behind that, opened after the microphone like the sink above.
+        connectLoopback();
       },
     };
   } catch {
@@ -147,8 +228,19 @@ export function createVoiceOutput(
   }
 }
 
+/** This device's "Reply audio route", read from its own settings record each time (a storage that refuses reads gives the default). */
+function storedRoute(): ReplyRoute {
+  try {
+    return parseLiveVoiceSettings(globalThis.localStorage.getItem(LIVE_VOICE_SETTINGS_KEY)).replyRoute;
+  } catch {
+    return 'direct';
+  }
+}
+
 function browserEnvironment(): OutputEnvironment {
   return {
+    route: storedRoute,
+    ...(typeof RTCPeerConnection === 'undefined' ? {} : { createPeer: browserPeerFactory }),
     createContext: () => new AudioContext() as unknown as OutputAudioContext,
     createElement: () => {
       const element = document.createElement('audio');
