@@ -2,6 +2,7 @@ import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { audit, GatePort } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectAccountsChanged,
   ProjectRegistered,
@@ -59,11 +60,22 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort },
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
     routes: [
+      // After a push the helper let through exits 0 it says so; the PR strip then looks at the repository now (P10 poke).
+      route('POST /v1/git-accounts/ssh/pushed', {
+        minimum: 'operator',
+        naturallyIdempotent:
+          'a repeated call only brings a PR look forward again; pokes are rate limited per repository',
+        caller: 'any',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: { skip: 'a best-effort nudge to the PR look; nothing is changed or recorded' },
+        guard: { none: 'a boolean: whether a look was brought forward; no key, token or path' },
+      }),
       route('POST /v1/git-accounts/ssh/check', {
         minimum: 'operator',
         naturallyIdempotent: 'a repeated check reads the current project and returns SSH options; it never runs Git',

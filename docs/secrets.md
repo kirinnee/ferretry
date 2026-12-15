@@ -2483,6 +2483,9 @@ repository's own account, else the project's first account. A link to an account
   a repo's account pin must match too. Unknown commands and unresolved repos are refused, with no default repo.
   On approval the client streams git's protocol directly through SSH with the same pinned public key, agent socket,
   known-hosts file, `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes`, `GlobalKnownHostsFile=none` and `-F none`.
+  When SSH exits 0 for a push (`git-receive-pack`), the helper tells `POST /v1/git-accounts/ssh/pushed` (same rule, two
+  seconds at most, its failure never changes git's exit status) and the daemon pokes the PR tool for that repository.
+  SSH does not carry the branch, so the look reads every open PR of the repo.
   `-F none` means the person's `~/.ssh/config` (a
   `ProxyCommand`, an `IdentityFile`, `ForwardAgent`, a host alias) is never read, and `IdentitiesOnly` with that one
   public `IdentityFile` offers exactly this account's key from the agent and no key from the host.
