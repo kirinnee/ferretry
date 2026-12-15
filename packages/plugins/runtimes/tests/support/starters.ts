@@ -29,24 +29,41 @@ export const TEST_MODEL_SOURCES = modelSourcesOf(TEST_STARTERS);
 
 type Held = { models: Record<string, string> } | undefined;
 
-/** The plugin's state port over one in-memory file: missing, held, or damaged (it exists and cannot be parsed). */
+/**
+ * The plugin's state port over one in-memory file: missing, held, or damaged (it exists and cannot be parsed). `reads` counts
+ * the reads of the file; `edit` is a change made on disk behind the adapter's back (the version stamp moves, as a real one does);
+ * `settled` says whether the stamp is old enough to trust (a stamp within the same tick of a write is not).
+ */
 export const fakePinState = (initial: Held, damaged = false) => {
   const box: { value: Held } = { value: initial };
   const writes: Held[] = [];
+  const disk = { reads: 0, stamp: 0, settled: true };
   const state = {
+    version: async (file: unknown) => {
+      expect(file).toBe(RUNTIMES_PINS);
+      return box.value === undefined && !damaged
+        ? undefined
+        : { size: 1, etag: String(disk.stamp), settled: disk.settled };
+    },
     read: async (file: unknown) => {
       expect(file).toBe(RUNTIMES_PINS);
+      disk.reads += 1;
       return damaged
         ? { ok: false as const, error: { file: 'starter-pins.json', reason: 'unparsable' as const, sentence: 'x' } }
         : { ok: true as const, value: box.value };
     },
     update: async (_file: unknown, fn: (current: Held) => Held) => {
       box.value = fn(box.value);
+      disk.stamp += 1;
       writes.push(box.value);
       return { ok: true as const, value: box.value };
     },
   };
-  return { box, writes, state: state as never };
+  const edit = (value: Held): void => {
+    box.value = value;
+    disk.stamp += 1;
+  };
+  return { box, writes, disk, edit, state: state as never };
 };
 
 /** The pins kept in memory over the real adapter, keyed `<harness>:<login>`: what the state file holds, for a test of the evaluator. */
