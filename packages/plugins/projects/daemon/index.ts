@@ -65,7 +65,7 @@ export const implementProjects = (
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
         for (const name of kernel.config.collection(PROJECT_SETTINGS_CONFIG).keys())
           kernel.events.publish(ProjectChanged, { id: name as ProjectId });
->>>>>>> 981d977e3f (feat(projects): optional private backup repo per account or org)
+      });
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
       // The folders ferrets ran in come from the ferret list HERE, so the one suggestion predicate judges them like every other source.
       const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser, async () =>
