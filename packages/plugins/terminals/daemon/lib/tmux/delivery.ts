@@ -17,7 +17,7 @@ import { composerHolds } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
-import { paneShowsActiveWork, paneShowsStartupWait } from './pane.ts';
+import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { startupDialogAction } from './startup.ts';
 import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
@@ -136,6 +136,8 @@ export function nextReadinessStep(
       ? { kind: 'stuck', reason: `the ${action.kind} dialog did not close after ${maxAttempts} attempts` }
       : { kind: 'answer_dialog', action, attempt };
   }
+  // An open structured-question form is never a prompt to type at: its keys are answers. Wait for it to close.
+  if (paneShowsQuestionForm(frame.visible) !== undefined) return { kind: 'wait' };
   return frame.promptReady ? { kind: 'ready' } : { kind: 'wait' };
 }
 

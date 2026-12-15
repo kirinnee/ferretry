@@ -9,7 +9,9 @@ import {
   paneShowsActiveWork,
   paneShowsCompacting,
   paneShowsPermissionPrompt,
+  paneShowsQuestionForm,
   promptIsReady,
+  QUESTION_FORM_SAYS,
 } from '../../../../daemon/lib/tmux/pane.ts';
 
 /** Claude 2.1.281's one-shot auto-mode dialog, as a bypass agent showed it: rows with no numbers. */
@@ -647,5 +649,44 @@ describe('the words of a busy or blocked screen, read only where the harness dra
       ready: false,
       idle: false,
     });
+  });
+});
+
+describe('an open structured-question form', () => {
+  const FORM = readFileSync(
+    join(import.meta.dir, '../../../fixtures/composer/claude-2.1.327-question-form-queued.txt'),
+    'utf8',
+  );
+
+  it('should be read on the real Claude frame that draws a queued message above it', () => {
+    should(paneShowsQuestionForm(FORM)).equal(QUESTION_FORM_SAYS);
+  });
+
+  it("should be read on Codex's footer and Claude's review page (the line shapes, not a capture)", () => {
+    should(paneShowsQuestionForm('Question 1/2\n\ntab to add notes | enter to submit answer | esc to interrupt')).equal(
+      QUESTION_FORM_SAYS,
+    );
+    should(paneShowsQuestionForm('Ready to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel')).equal(
+      QUESTION_FORM_SAYS,
+    );
+  });
+
+  it('should not be read on an idle composer, prose quoting a footer, or a footer that scrolled away', () => {
+    const idle = ['────────', '❯ tha tios fine*', '────────', '  ⏵⏵ bypass permissions on'].join('\n');
+    const prose = [
+      '● The footer reads "Enter to select · ↑/↓ to navigate · Esc to cancel" at the bottom.',
+      '────',
+      '❯ ',
+      '────',
+    ].join('\n');
+    const scrolled = ['Enter to select · ↑/↓ to navigate · Esc to cancel', '● Answered.', 'a', 'b', '❯ '].join('\n');
+
+    should(paneShowsQuestionForm(idle)).be.undefined();
+    should(paneShowsQuestionForm(prose)).be.undefined();
+    should(paneShowsQuestionForm(scrolled)).be.undefined();
+  });
+
+  it('should stay the question service’s, never a harness dialog the turn look reads as stuck', () => {
+    should(paneBlockingPrompt(FORM)).be.undefined();
   });
 });

@@ -2056,8 +2056,12 @@ describe('a pointer of ours left typed in the composer — the owner’s stuck t
 describe('the tracker nudging a pointer of ours with one more Enter', () => {
   const POINTER = turnFileInstruction('/state/turns/turn-004.md');
 
-  function typed(overrides: Partial<SendRecord> = {}, frames: SendPaneObservation[] = [pane({ draft: POINTER })]) {
-    const built = parts(target({ status: 'awaiting_user' }), frames);
+  function typed(
+    overrides: Partial<SendRecord> = {},
+    frames: SendPaneObservation[] = [pane({ draft: POINTER })],
+    current: SendTarget = target({ status: 'awaiting_user' }),
+  ) {
+    const built = parts(current, frames);
     built.ledger.records.set('send-0', {
       sendId: 'send-0',
       acceptedAt: at('2026-08-01T11:59:50.000Z'),
@@ -2084,6 +2088,24 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
     should(built.repository.journal_.at(0)).match({ event: 'control.send_resubmitted', data: { by: 'daemon' } });
     should(built.repository.transitions).match([{ turn: 4 }]);
     should(built.tracked).eql([ID]);
+  });
+
+  it('presses nothing for a ferret holding an unanswered structured question, whatever its pane draws', async () => {
+    // The pane reads as an idle composer holding the pointer — as a form's queued-message line does — but the record
+    // says a question is open: the same refusal a normal send gets, before the pane is even read.
+    const built = typed(
+      {},
+      [pane({ draft: POINTER })],
+      target({ status: 'awaiting_question', pendingQuestion: { toolUseId: 'tool-1' } }),
+    );
+    const before = built.ledger.records.get('send-0');
+
+    const record = await built.service.resubmit(ID, 'send-0');
+    const stuck = await built.service.resubmitStuck(ID, 'send-0');
+
+    should(record).equal(before);
+    should(stuck).equal('refused');
+    should(built.terminal.calls).not.containEql('submitComposer');
   });
 
   it('keeps counting when the Enter does not take, and starts nothing', async () => {

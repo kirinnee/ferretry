@@ -1090,6 +1090,9 @@ export class SessionSendService {
     // A send the update left unconfirmed is a person's to retry: no automatic Enter is pressed for it, and no Enter
     // here is consent to resend it (`isUpdateUnconfirmed`).
     if (isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    // The same refusal a normal send gets (`authorizeSend`): an open structured question is a form, and an Enter there
+    // answers it for the person. Refused before the pane is read; the pane's own form check is the second line.
+    if (await this.sendRefusedByPolicy(id)) return { outcome: 'refused', record };
     const records = await this.ports.ledger.list(id);
     const text = strandableText(record, records);
     const retracted = record.fate === 'delivered';
@@ -1106,6 +1109,17 @@ export class SessionSendService {
     if (retracted && !takenBack.showsWholeTakenBack(draft, text)) return { outcome: 'refused', record };
     const counted = await this.ports.ledger.settle(id, record.sendId, takenBack.countedEnter(record));
     return await this.finishStranded(await this.require(id), counted ?? record, by);
+  }
+
+  /** Whether `authorizeSend` would refuse a send to this session now (a held structured question, a quarantine). */
+  private async sendRefusedByPolicy(id: SessionId): Promise<boolean> {
+    try {
+      authorizeSend(await this.require(id), []);
+      return false;
+    } catch (error) {
+      if (error instanceof SendRefused) return true;
+      throw error;
+    }
   }
 
   /**
