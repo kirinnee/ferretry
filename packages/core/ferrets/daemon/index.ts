@@ -808,6 +808,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       const checked = root.resolve(folder);
       return checked.ok ? await root.realPath(checked.value) : undefined;
     },
+    // `.git/HEAD` and a worktree's `.git` pointer, as bounded text: through the same `work` root, so a path out of it, a
+    // link out of it or an unreadable file answers nothing. A device file or a pipe is refused by the root's own read.
+    readWorkText: async (ferret, path, limitBytes) => {
+      const root = kernel.roots.root('work', { ferret });
+      const checked = root.resolve(path);
+      if (!checked.ok) return undefined;
+      return await root.readText(checked.value, limitBytes).catch(() => undefined);
+    },
     // The registry the worktrees module keeps (built below); read only, through its own lifecycle chain.
     managedWorktrees: async () => await lateOf(late.worktrees, 'worktrees').service.records(),
     // Bound below, once the moves are built (the moves resume through this very service).

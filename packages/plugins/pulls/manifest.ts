@@ -3,7 +3,6 @@ import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manif
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
-import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 import {
@@ -176,6 +175,8 @@ export default definePlugin({
       screen('pulls', { path: 'pulls', nav: { label: 'PRs & CI', icon: 'git-pull-request', order: 37 } }),
       // E4: the PR page.
       screen('pull', { path: 'pulls/:project/:repo/:number' }),
+      // P12: the same PR page, opened on its CI tab (the strip's "+N more" lands here).
+      screen('pull-ci', { path: 'pulls/:project/:repo/:number/ci' }),
       // E9 (CI run page): one workflow run's jobs, steps and timing. No nav entry: a run is reached from a PR's CI tab.
       screen('ci-run', { path: 'pulls/:project/:repo/runs/:runId' }),
     ],

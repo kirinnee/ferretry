@@ -261,6 +261,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       await service.loginEnded.markLoginRestored(loginId, signIn);
     },
     workFolder: ferret => service.workFolder(ferret),
+    workBranch: ferret => service.workBranch(ferret),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),

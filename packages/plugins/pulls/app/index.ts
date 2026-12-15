@@ -20,7 +20,7 @@ const loadFerretPr = (): Promise<Record<string, unknown>> => import(`./features/
 
 type ScreenFactory = (client: PullsClient) => AppComponent<ScreenProps>;
 
-const screen = (factory: 'createPullScreen', client: PullsClient) =>
+const screen = (factory: 'createPullScreen' | 'createPullCiScreen', client: PullsClient) =>
   lazyComponent<ScreenProps>(async () => ((await loadScreens())[factory] as ScreenFactory)(client));
 
 const ciRunScreen = (client: CiClient) =>
@@ -62,6 +62,7 @@ export default provideToShell(
       screens: {
         pulls: listScreen(client),
         pull: screen('createPullScreen', client),
+        'pull-ci': screen('createPullCiScreen', client),
         'ci-run': ciRunScreen(client),
       },
       panels: {

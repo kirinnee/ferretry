@@ -1,7 +1,9 @@
 /**
  * The "PR & CI" strip on a ferret's own screen (P12): the PR (opens the in-app PR page), its state, its review, its CI
  * word, the check counts and the names of the red jobs. A state is never told by colour alone: each carries a word and
- * an icon. On a phone the pieces wrap onto lines; nothing widens the page (job names break anywhere).
+ * an icon. On a phone the pieces wrap onto lines and nothing widens the page. The red line names at most {@link SHOWN_RED}
+ * jobs, each cut with an ellipsis, then "+N more" (a link to the PR's CI tab); the whole strip has a height cap and scrolls
+ * inside it, so a red main never pushes the conversation or the composer off a phone.
  */
 import { useScreenHref } from '@ferretry/app';
 import { Badge, RouteLink } from '@ferretry/app/ui';
@@ -13,6 +15,9 @@ import type { CiStatus } from '../../../contract/wire.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import { CI_ROW_WORDS } from '../list/model.ts';
 import { REVIEW_WORDS } from '../pr-page/format.ts';
+
+/** The most red job names the strip draws; the rest are counted. */
+const SHOWN_RED = 2;
 
 type Pull = Extract<FerretPull, { outcome: 'pull' }>;
 
@@ -48,8 +53,18 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
           repo: repoSegment(pull.repo),
           number: String(pull.number),
         });
+  const ciTab =
+    daemon === undefined
+      ? undefined
+      : hrefOf(daemon, 'pulls', 'pull-ci', {
+          project: pull.project,
+          repo: repoSegment(pull.repo),
+          number: String(pull.number),
+        });
   const ci = CI_STATUS[pull.ci];
   const { checks } = pull;
+  /** Red jobs the line does not name: past the first {@link SHOWN_RED}, and past the ones the answer carried. */
+  const unnamed = Math.max(checks.failed, pull.failedJobs.length) - Math.min(pull.failedJobs.length, SHOWN_RED);
   const label = (
     <>
       <GitPullRequest aria-hidden="true" size={14} />
@@ -59,7 +74,7 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
   return (
     <section
       aria-label="This ferret's PR and CI"
-      className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs px-control-x py-1 text-meta text-muted"
+      className="flex max-h-[30vh] min-w-0 flex-wrap items-center gap-x-sm gap-y-xs overflow-y-auto px-control-x py-1 text-meta text-muted"
       data-ferret-pr={pull.number}
     >
       {to === undefined ? (
@@ -94,9 +109,31 @@ export function FerretPrStrip({ daemon, pull, onOpen }: FerretPrStripProps) {
         </span>
       )}
       {pull.failedJobs.length > 0 && (
-        <span className="min-w-0 text-err [overflow-wrap:anywhere]" data-ferret-pr-failed="">
-          Red: {pull.failedJobs.map(job => job.name).join(', ')}
-          {checks.failed > pull.failedJobs.length ? ` +${checks.failed - pull.failedJobs.length} more` : ''}
+        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-xs text-err" data-ferret-pr-failed="">
+          <span>Red:</span>
+          {pull.failedJobs.slice(0, SHOWN_RED).map(job => (
+            <span
+              className="inline-block max-w-[12rem] truncate align-bottom"
+              data-ferret-pr-job=""
+              key={job.id}
+              title={job.name}
+            >
+              {job.name}
+            </span>
+          ))}
+          {unnamed > 0 &&
+            (ciTab === undefined ? (
+              <span data-ferret-pr-more="">+{unnamed} more</span>
+            ) : (
+              <RouteLink
+                className="text-err underline"
+                data-ferret-pr-more=""
+                onNavigate={onOpen ?? (() => undefined)}
+                to={ciTab}
+              >
+                +{unnamed} more
+              </RouteLink>
+            ))}
         </span>
       )}
     </section>

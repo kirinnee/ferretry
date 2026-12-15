@@ -80,6 +80,7 @@ import type {
   FerretPrompt,
   FerretAddress,
   FerretsApi,
+  FerretWorkBranch,
   ManagedWorktreeSummary,
   ResumeOptions,
   Sitrep,
@@ -1090,6 +1091,14 @@ export class FakeFerrets implements FerretsApi {
   }
   async summary(ferret: FerretId): Promise<string | undefined> {
     return this.#ferrets.get(ferret)?.state === 'stopped' ? this.#summaries.get(ferret) : undefined;
+  }
+  readonly #workBranches = new Map<FerretId, FerretWorkBranch>();
+  /** TEST ONLY: what `workBranch(ferret)` answers (an unset ferret answers `not-git`). */
+  setWorkBranch(ferret: FerretId, branch: FerretWorkBranch): void {
+    this.#workBranches.set(ferret, branch);
+  }
+  async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
+    return this.#ferrets.has(ferret) ? (this.#workBranches.get(ferret) ?? { state: 'not-git' }) : undefined;
   }
   #worktrees: readonly ManagedWorktreeSummary[] = [];
   /** TEST ONLY: the managed worktree registry `managedWorktrees()` answers. */

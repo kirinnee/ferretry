@@ -12,7 +12,8 @@ import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
 import { PullHeader } from './header.tsx';
 
-type TabId = 'conversation' | 'files' | 'ci';
+export type PullTab = 'conversation' | 'files' | 'ci';
+type TabId = PullTab;
 
 /** What the page knows: nothing yet, a page (maybe stale after a failed refresh), a pause, or why it could not read. */
 type Reading =
@@ -72,14 +73,16 @@ function Body({
   daemon,
   address,
   refresh,
+  tab: openTab,
 }: {
+  readonly tab: PullTab;
   readonly page: PullPage;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
   readonly refresh: () => void;
 }) {
-  const [tab, setTab] = useState<TabId>('conversation');
+  const [tab, setTab] = useState<TabId>(openTab);
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
   return (
@@ -118,7 +121,9 @@ export function PullPageView({
   daemon,
   address,
   onNavigate,
+  tab = 'conversation',
 }: {
+  readonly tab?: PullTab;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
@@ -156,7 +161,9 @@ export function PullPageView({
             This is the last page read; refreshing failed: {reading.stale}
           </p>
         )}
-        {page !== undefined && <Body address={address} client={client} daemon={daemon} page={page} refresh={refresh} />}
+        {page !== undefined && (
+          <Body address={address} client={client} daemon={daemon} page={page} refresh={refresh} tab={tab} />
+        )}
       </div>
     </main>
   );
