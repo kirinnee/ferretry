@@ -133,11 +133,11 @@ export function kernelBrowser(kernel: Kernel): FolderBrowser {
     };
     return {
       real: pinned.rootReal,
-      entries: async limit => {
+      entries: async (limit, budget) => {
         try {
           const target = await pinned.open('', { wantDirectory: true });
           try {
-            const listing = await target.list(limit);
+            const listing = await target.list(limit, budget);
             const entries: RawFolderEntry[] = [];
             for (const entry of listing.entries) {
               if (entry.type === 'symlink') continue;

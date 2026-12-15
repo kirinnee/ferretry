@@ -47,9 +47,10 @@ esac
 `;
 
 const account: GitAccount = {
-  id: 'gha_7',
+  id: 'github-7',
   provider: 'github',
-  githubId: 7,
+  host: 'github.com',
+  hostUserId: '7',
   login: 'adelphi-liong',
   scopes: [],
   keys: {},
@@ -86,7 +87,7 @@ describe('the proposal with a real child', () => {
     expect(byOwner.AtomiCloud).toEqual({
       owner: 'AtomiCloud',
       login: 'adelphi-liong',
-      accountId: 'gha_7',
+      accountId: 'github-7',
       repos: 1,
       via: 'github-atomi',
     });

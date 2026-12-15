@@ -14,15 +14,20 @@ import { milliseconds } from '@ferretry/std';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS } from '../../contract/index.ts';
-import daemon from '../../daemon/index.ts';
+import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
 import { GhRunner } from '../../daemon/features/gh-run/gh-runner.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { GH_REAL, ghHost } from './gh-host.ts';
 import { testClient } from './run-folder.ts';
 
+/** Only the gh runs: project keys are made and removed on their own as accounts connect, and are recorded too. */
+const ghAudits = (audits: readonly unknown[]): readonly unknown[] =>
+  audits.filter(each => JSON.stringify(each).includes('git-account.gh.run'));
+
 const CLIENT = 'Ov23FAKECLIENTID';
-const ACCOUNT = 'gha_4242';
+const ACCOUNT = 'github-4242';
 const OK: SpawnResult = { exitCode: 0, signal: null, stdout: '', stderr: '' };
 
 type Call = { program: string; args: readonly string[]; options?: SpawnOptions };
@@ -64,7 +69,7 @@ async function boot(
   const gate = new FakeGate();
   const calls: Call[] = [];
   const host = await testHost({
-    plugins: [daemon],
+    plugins: [gitAccountsDaemon({ commonDirectory: fakeCheckouts((options.projects ?? []) as never) })],
     ...ghHost(
       options.where?.path,
       options.where?.executables === undefined ? undefined : [...options.where.executables, '/usr/bin/git'],
@@ -83,7 +88,7 @@ async function boot(
       calls.push(call);
       return options.spawn?.(call) ?? OK;
     },
-    config: { 'git-accounts.yaml': { github: { clientId: CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -287,12 +292,16 @@ describe("Ferretry's gh runs as the account the folder is linked to", () => {
     const { root } = projectFolder();
     const world = await boot({ projects: [linked(root)] });
     await world.gh(['pr', 'list', '--search', 'a private query'], root);
-    expect(world.gate.audits).toHaveLength(1);
-    const record = world.gate.audits[0] as { subject?: string; outcome: string; detail?: Record<string, unknown> };
+    expect(ghAudits(world.gate.audits)).toHaveLength(1);
+    const record = ghAudits(world.gate.audits)[0] as {
+      subject?: string;
+      outcome: string;
+      detail?: Record<string, unknown>;
+    };
     expect(record.subject).toBe(ACCOUNT);
     expect(record.outcome).toBe('succeeded');
     expect(record.detail).toEqual({ command: 'pr list', repo: 'acme/app', exitCode: 0 });
-    expect(JSON.stringify(world.gate.audits)).not.toContain('private query');
+    expect(JSON.stringify(ghAudits(world.gate.audits))).not.toContain('private query');
   });
 
   test('a repository the caller names with -R is kept; the api endpoint placeholders come from the record', async () => {
@@ -359,7 +368,7 @@ describe('what is refused is answered with a sentence, audited as refused, and n
     const refused = (await world.gh(argv, root)).json<{ refused: string }>();
     expect(refused.refused).toContain(expected);
     expect(world.calls).toHaveLength(0);
-    expect((world.gate.audits[0] as { outcome: string }).outcome).toBe('refused');
+    expect((ghAudits(world.gate.audits)[0] as { outcome: string }).outcome).toBe('refused');
     expect(everything(world)).not.toContain(FAKE_TOKEN);
   });
 
@@ -808,6 +817,7 @@ describe('bounds', () => {
   test('at most 4 runs at once for one caller; the 5th is refused until one finishes', async () => {
     const release: (() => void)[] = [];
     const runner = new GhRunner({
+      commonDirectory: fakeCheckouts([{ path: '/w' }]),
       help: async () => OK,
       accounts: {
         list: async () =>
@@ -815,7 +825,8 @@ describe('bounds', () => {
             {
               id: ACCOUNT,
               provider: 'github',
-              githubId: 1,
+              host: 'github.com',
+              hostUserId: '1',
               login: 'octo',
               scopes: [],
               keys: {},
@@ -973,8 +984,8 @@ describe('a refusal is always an answer, and a failure is always recorded', () =
     expect(refused.length).toBeLessThanOrEqual(1_000);
     expect(refused.startsWith('gh is not run that way: --xxx')).toBe(true);
     expect(world.calls).toHaveLength(0);
-    expect(world.gate.audits).toHaveLength(1);
-    expect((world.gate.audits[0] as { outcome: string }).outcome).toBe('refused');
+    expect(ghAudits(world.gate.audits)).toHaveLength(1);
+    expect((ghAudits(world.gate.audits)[0] as { outcome: string }).outcome).toBe('refused');
   });
 
   test('a spawn that throws is a 500 with one failed record: no argument, no folder, no body', async () => {
@@ -987,13 +998,17 @@ describe('a refusal is always an answer, and a failure is always recorded', () =
     });
     const answer = await world.gh(['pr', 'list', '--search', 'private query'], root);
     expect(answer.status).toBe(500);
-    expect(world.gate.audits).toHaveLength(1);
-    const record = world.gate.audits[0] as { outcome: string; subject?: string; detail?: Record<string, unknown> };
+    expect(ghAudits(world.gate.audits)).toHaveLength(1);
+    const record = ghAudits(world.gate.audits)[0] as {
+      outcome: string;
+      subject?: string;
+      detail?: Record<string, unknown>;
+    };
     expect(record.outcome).toBe('failed');
     expect(record.subject).toBe(ACCOUNT);
     expect(record.detail).toEqual({ command: 'pr list', repo: 'acme/app' });
-    expect(JSON.stringify(world.gate.audits)).not.toContain('private query');
-    expect(JSON.stringify(world.gate.audits)).not.toContain(root);
+    expect(JSON.stringify(ghAudits(world.gate.audits))).not.toContain('private query');
+    expect(JSON.stringify(ghAudits(world.gate.audits))).not.toContain(root);
     expect(answer.body).not.toContain(FAKE_TOKEN);
     // The call is no longer counted as running.
     const again = await world.gh(['pr', 'list'], root);

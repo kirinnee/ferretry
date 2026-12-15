@@ -17,12 +17,13 @@ import {
   isGpgKey,
   keptHere,
 } from '../../../contract/index.ts';
-import { noreplyEmail } from '../launch/environment.ts';
-import type { KeyAccounts } from '../ssh-keys/service.ts';
+import { forgeFor } from '../../forges/index.ts';
+import type { KeyAccounts } from '../project-keys/service.ts';
 import type { GpgSigners, GpgKit } from './signer.ts';
 import type { GpgMaterial } from './material.ts';
 
-const PATH = '/user/gpg_keys';
+/** Where this account's host keeps OpenPGP keys. */
+const gpgPath = (account: GitAccount): string => forgeFor(account.provider).keyPaths.gpg;
 
 interface SealedGpg {
   readonly secretKey: string;
@@ -67,7 +68,7 @@ export class GpgKeyService {
         throw refused('this account already has a signing key; remove it first');
       }
       this.#revoking.delete(id);
-      const identity = { name: account.name ?? account.login, email: noreplyEmail(account) };
+      const identity = { name: account.name ?? account.login, email: forgeFor(account.provider).noreplyEmail(account) };
       // A key that cannot be made or taken leaves no home behind.
       const material = await (request.keyBlock === undefined
         ? this.homes.generate(id, identity)
@@ -86,9 +87,9 @@ export class GpgKeyService {
       };
       let pending = false;
       let registered = false;
-      let githubKeyId: string | undefined;
+      let hostKeyId: string | undefined;
       try {
-        if ((await this.#listed(account.id, material.fingerprint)) === undefined) {
+        if ((await this.#listed(account, material.fingerprint)) === undefined) {
           // Write intent BEFORE the upload. A death or final-record failure leaves a visible, non-signing,
           // retryable registration, even when the provider id never reached the account record.
           await this.accounts.recordKeys(id, {
@@ -96,32 +97,32 @@ export class GpgKeyService {
             signing: { ...entry, revoking: true, registrationPending: true },
           });
           pending = true;
-          githubKeyId = await this.#register(account, material);
+          hostKeyId = await this.#register(account, material);
           registered = true;
         }
         await this.accounts.recordKeys(id, {
           ...account.keys,
-          signing: { ...entry, ...(githubKeyId === undefined ? {} : { githubKeyId }) },
+          signing: { ...entry, ...(hostKeyId === undefined ? {} : { hostKeyId }) },
         });
       } catch (error) {
         await this.#drop(id);
         let cleaned =
-          !pending || (registered && githubKeyId === undefined) || (error instanceof ApiError && error.status === 409);
-        if (githubKeyId !== undefined) {
+          !pending || (registered && hostKeyId === undefined) || (error instanceof ApiError && error.status === 409);
+        if (hostKeyId !== undefined) {
           try {
-            const answer = await this.accounts.api(id, { method: 'DELETE', path: `${PATH}/${githubKeyId}` });
+            const answer = await this.accounts.api(id, { method: 'DELETE', path: `${gpgPath(account)}/${hostKeyId}` });
             cleaned = answer.status === 204 || answer.status === 404;
           } catch {
             cleaned = false;
           }
         }
         if (cleaned && pending) await this.accounts.recordKeys(id, account.keys);
-        else if (githubKeyId !== undefined) {
+        else if (hostKeyId !== undefined) {
           // A known POST id proves ownership. Preserve it when rollback fails; an unknown outcome is manual cleanup.
           await this.accounts
             .recordKeys(id, {
               ...account.keys,
-              signing: { ...entry, githubKeyId, revoking: true, registrationPending: true },
+              signing: { ...entry, hostKeyId, revoking: true, registrationPending: true },
             })
             .catch(() => undefined);
         }
@@ -130,6 +131,11 @@ export class GpgKeyService {
       }
       return resultOf(sealOf(material), source);
     });
+  }
+
+  /** The same, serialised with every other change to this account. */
+  remove(id: GitAccountId): Promise<GitKeyRemoved> {
+    return this.exclusive(id, () => this.removeLocked(id));
   }
 
   /** Takes the signing key off the account at GitHub and out of the record, and forgets the secret half. */
@@ -141,20 +147,20 @@ export class GpgKeyService {
     // Even a provider outage must not leave the account able to sign. Keep the public registration record on
     // failure so DELETE is retryable; launchKit refuses a record whose sealed capability has been removed.
     await this.forgetLocked(id);
-    const githubKeyId = key.githubKeyId;
+    const hostKeyId = key.hostKeyId;
     if (
-      githubKeyId === undefined &&
+      hostKeyId === undefined &&
       key.registrationPending === true &&
       key.openpgpFingerprint !== undefined &&
-      (await this.#listed(id, key.openpgpFingerprint)) !== undefined
+      (await this.#listed(account, key.openpgpFingerprint)) !== undefined
     )
       throw refused(
         'the upload outcome is unknown; signing is stopped. Check this key at github.com/settings/keys before retrying or disconnecting',
         GIT_ACCOUNT_CODES.keyCleanupManual,
         502,
       );
-    if (githubKeyId !== undefined) {
-      const answer = await this.accounts.api(id, { method: 'DELETE', path: `${PATH}/${githubKeyId}` });
+    if (hostKeyId !== undefined) {
+      const answer = await this.accounts.api(id, { method: 'DELETE', path: `${gpgPath(account)}/${hostKeyId}` });
       if (answer.status !== 204 && answer.status !== 404)
         throw refused('GitHub did not delete the key; try again', GIT_ACCOUNT_CODES.providerRefused, 502);
     }
@@ -249,11 +255,11 @@ export class GpgKeyService {
   async #register(account: GitAccount, material: GpgMaterial): Promise<string | undefined> {
     const answer = await this.accounts.api(account.id, {
       method: 'POST',
-      path: PATH,
+      path: gpgPath(account),
       body: { name: titleFor(this.machineName()), armored_public_key: material.publicKey },
     });
     if (answer.status === 422) {
-      if ((await this.#listed(account.id, material.fingerprint)) !== undefined) return undefined;
+      if ((await this.#listed(account, material.fingerprint)) !== undefined) return undefined;
       throw refused('GitHub refused the key (it may already be used by another account)');
     }
     const id = (answer.body as { id?: unknown } | null | undefined)?.id;
@@ -268,10 +274,13 @@ export class GpgKeyService {
   }
 
   /** Whether the account lists this key (GitHub names a key by the last sixteen hex digits of its fingerprint). */
-  async #listed(id: GitAccountId, fingerprint: string): Promise<{ id?: string } | undefined> {
+  async #listed(account: GitAccount, fingerprint: string): Promise<{ id?: string } | undefined> {
     const keyId = fingerprint.slice(-16).toUpperCase();
     for (let page = 1; page <= 5; page += 1) {
-      const answer = await this.accounts.api(id, { method: 'GET', path: `${PATH}?per_page=100&page=${String(page)}` });
+      const answer = await this.accounts.api(account.id, {
+        method: 'GET',
+        path: `${gpgPath(account)}?per_page=100&page=${String(page)}`,
+      });
       if (answer.status !== 200 || !Array.isArray(answer.body)) throw providerFailure(answer.status);
       const found = (answer.body as readonly { key_id?: unknown; id?: unknown }[]).find(
         entry => String(entry.key_id ?? '').toUpperCase() === keyId,

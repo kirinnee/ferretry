@@ -36,10 +36,10 @@ describe('pulls daemon', () => {
     const { PULLS_CACHE } = await import('../../contract/index.ts');
     const folder = host.state('pulls');
     const bytes = new TextEncoder().encode('{}');
-    folder.plantBytes(PULLS_CACHE, bytes, `${P1}/gha_4242-aaaa.json`);
+    folder.plantBytes(PULLS_CACHE, bytes, `${P1}/github-4242-aaaa.json`);
     host.emit(ProjectRemoved, { id: P1 as never });
     await host.settle();
-    expect(folder.rawBytes(PULLS_CACHE, `${P1}/gha_4242-aaaa.json`)).toBeUndefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-4242-aaaa.json`)).toBeUndefined();
   });
 
   test('git-accounts.removed purges that account’s files in every project at once, before any reconnect can read them', async () => {
@@ -48,14 +48,14 @@ describe('pulls daemon', () => {
     const folder = host.state('pulls');
     const P2 = '22222222-2222-4222-8222-222222222222';
     const plant = (name: string) => folder.plantBytes(PULLS_CACHE, new TextEncoder().encode('{}'), name);
-    plant(`${P1}/gha_4242-old.json`);
-    plant(`${P2}/gha_4242-old.json`);
-    plant(`${P1}/gha_9-other.json`);
-    host.emit(GitAccountDisconnected, { id: 'gha_4242' as never });
+    plant(`${P1}/github-4242-old.json`);
+    plant(`${P2}/github-4242-old.json`);
+    plant(`${P1}/github-9-other.json`);
+    host.emit(GitAccountDisconnected, { id: 'github-4242' as never });
     await host.settle();
-    expect(folder.rawBytes(PULLS_CACHE, `${P1}/gha_4242-old.json`)).toBeUndefined();
-    expect(folder.rawBytes(PULLS_CACHE, `${P2}/gha_4242-old.json`)).toBeUndefined();
-    expect(folder.rawBytes(PULLS_CACHE, `${P1}/gha_9-other.json`)).toBeDefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-4242-old.json`)).toBeUndefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P2}/github-4242-old.json`)).toBeUndefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-9-other.json`)).toBeDefined();
   });
 
   test('the sweep job drops a project that is gone and an account that is gone, and keeps the rest', async () => {
@@ -64,12 +64,12 @@ describe('pulls daemon', () => {
     const folder = host.state('pulls');
     const plant = (name: string) => folder.plantBytes(PULLS_CACHE, new TextEncoder().encode('{}'), name);
     const P2 = '22222222-2222-4222-8222-222222222222';
-    plant(`${P1}/gha_4242-keep.json`); // a known project and account
-    plant(`${P1}/gha_7-gone.json`); // the account was removed
-    plant(`${P2}/gha_4242-gone.json`); // the project was removed
+    plant(`${P1}/github-4242-keep.json`); // a known project and account
+    plant(`${P1}/github-7-gone.json`); // the account was removed
+    plant(`${P2}/github-4242-gone.json`); // the project was removed
     await host.runJob('cache-reconcile');
-    expect(folder.rawBytes(PULLS_CACHE, `${P1}/gha_4242-keep.json`)).toBeDefined();
-    expect(folder.rawBytes(PULLS_CACHE, `${P1}/gha_7-gone.json`)).toBeUndefined();
-    expect(folder.rawBytes(PULLS_CACHE, `${P2}/gha_4242-gone.json`)).toBeUndefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-4242-keep.json`)).toBeDefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P1}/github-7-gone.json`)).toBeUndefined();
+    expect(folder.rawBytes(PULLS_CACHE, `${P2}/github-4242-gone.json`)).toBeUndefined();
   });
 });

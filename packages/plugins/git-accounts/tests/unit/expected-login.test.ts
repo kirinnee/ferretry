@@ -32,7 +32,7 @@ async function boot() {
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { sealed, gate: new FakeGate() },
     fetch: github.fetch,
-    config: { 'git-accounts.yaml': { github: { clientId: 'Ov23FAKECLIENTID' } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: 'Ov23FAKECLIENTID' } } } },
   });
   const connect = async (body: unknown) => {
     const flow = (await host.request('POST', '/v1/git-accounts/github/device', { body })).json<{ flowId: string }>();
@@ -60,7 +60,7 @@ describe('a sign-in for one login (the fake GitHub signs in as octo-fake)', () =
     const { connect, list } = await boot();
     expect(await connect({ expectedLogin: 'OCTO-fake' })).toEqual({
       status: 'done',
-      accountId: 'gha_4242',
+      accountId: 'github-4242',
       login: 'octo-fake',
     });
     expect((await list()).map(account => account.login)).toEqual(['octo-fake']);

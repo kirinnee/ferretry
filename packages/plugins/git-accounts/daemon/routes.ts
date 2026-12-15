@@ -11,15 +11,24 @@ import {
   GIT_ACCOUNT_AUDIT,
   GIT_ACCOUNT_CODES,
   GitAccountIdSchema,
+  GitProviderSchema,
   GitAccountListSchema,
   GitAccountRemovedSchema,
   GitDeviceFlowSchema,
   GitDeviceFlowStatusSchema,
   GitFlowIdSchema,
   GitConnectRequestSchema,
+  type GitProvider,
 } from '../contract/index.ts';
-import type { GithubDeviceFlows } from './lib/device-flow.ts';
+import type { DeviceFlows } from './lib/device-flow.ts';
 import type { GitAccountsService } from './lib/service.ts';
+
+/** The provider a route names, or a 404: only a provider in `GIT_PROVIDERS` has a sign-in. */
+function providerOf(call: CallContext): GitProvider {
+  const provider = GitProviderSchema.safeParse(decodeParameter(call.params.get('provider') ?? ''));
+  if (!provider.success) throw new ApiError(404, 'no such Git provider', GIT_ACCOUNT_CODES.unknownProvider);
+  return provider.data;
+}
 
 function flowIdOf(call: CallContext): string {
   const id = GitFlowIdSchema.safeParse(decodeParameter(call.params.get('flowId') ?? ''));
@@ -37,12 +46,15 @@ export function actorOf(call: CallContext): AuditActor {
 }
 
 export function gitAccountRoutes(
-  flows: GithubDeviceFlows,
+  flows: DeviceFlows,
   accounts: GitAccountsService,
   record: (draft: AuditDraft) => Promise<void>,
+  /** Said once per connect, after the account is stored: the project keys follow it. */
+  onConnected: (id: string) => void = () => undefined,
 ) {
   return {
-    'POST /v1/git-accounts/github/device': async (call: CallContext) => {
+    'POST /v1/git-accounts/:provider/device': async (call: CallContext) => {
+      const provider = providerOf(call);
       let value: unknown;
       try {
         const text = await call.request.text(1024);
@@ -53,21 +65,24 @@ export function gitAccountRoutes(
       const parsed = GitConnectRequestSchema.safeParse(value);
       if (!parsed.success) throw new ApiError(400, 'a signing format is ssh or gpg', GIT_ACCOUNT_CODES.invalidRequest);
       return jsonResponse(
-        GitDeviceFlowSchema.parse(await flows.start(parsed.data.signingFormat, parsed.data.expectedLogin)),
+        GitDeviceFlowSchema.parse(await flows.start(provider, parsed.data.signingFormat, parsed.data.expectedLogin)),
       );
     },
-    'GET /v1/git-accounts/github/device/:flowId': async (call: CallContext) => {
+    'GET /v1/git-accounts/:provider/device/:flowId': async (call: CallContext) => {
+      providerOf(call);
       const flowId = flowIdOf(call);
       const status = GitDeviceFlowStatusSchema.parse(await flows.poll(flowId));
       // Recorded once per connect (the first poll that sees it done takes it), with the ACCOUNT id as the subject.
       const connected = status.status === 'done' ? flows.takeConnected(flowId) : undefined;
-      if (connected !== undefined)
+      if (connected !== undefined) {
         await record({
           event: auditKind(GIT_ACCOUNT_AUDIT.added),
           actor: actorOf(call),
           subject: connected,
           outcome: 'succeeded',
         }).catch(() => undefined);
+        onConnected(connected);
+      }
       return jsonResponse(status);
     },
     'GET /v1/git-accounts': async () => jsonResponse(GitAccountListSchema.parse(await accounts.list())),

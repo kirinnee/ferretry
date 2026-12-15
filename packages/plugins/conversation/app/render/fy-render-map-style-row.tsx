@@ -116,18 +116,18 @@ export function MapStyleRow() {
       explanation={`OpenStreetMap is the default. Google Maps draws one marker or a plain view; anything more stays on OpenStreetMap. Choosing it tells Google which places you open. ${GOOGLE_KEY_NOTE} You enter it once on each device.`}
       wide
       control={() => (
-        <div className="flex w-full min-w-0 flex-col gap-3 md:w-96" data-map-style-row="">
+        <div className="flex w-full min-w-0 max-w-96 flex-col gap-3" data-map-style-row="">
           <Segmented label="Map style" value={choice.style} options={OPTIONS} onChange={pick} fill />
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor={keyId} className="text-ui font-semibold text-fg">
               Google Maps Embed API key
             </label>
             {showBox ? (
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+              <div className="flex min-w-0 flex-wrap gap-2">
                 <SecretInput
                   id={keyId}
                   field={field}
-                  className="kt-input min-w-0 flex-1"
+                  className="kt-input min-w-40 flex-1"
                   placeholder="Paste your key"
                   data-map-style-key="input"
                   onTyped={setTyped}
@@ -143,12 +143,12 @@ export function MapStyleRow() {
                 </Button>
               </div>
             ) : (
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+              <div className="flex min-w-0 flex-wrap gap-2">
                 <input
                   id={keyId}
                   readOnly
                   tabIndex={-1}
-                  className="kt-input min-w-0 flex-1 text-muted"
+                  className="kt-input min-w-40 flex-1 text-muted"
                   value={MASK}
                   aria-label="Google Maps Embed API key: stored on this device"
                   data-map-style-key="stored"

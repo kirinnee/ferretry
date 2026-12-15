@@ -11,6 +11,7 @@ const PUT = 'PUT /v1/config/file';
 const PATCH = 'PATCH /v1/projects/:id';
 const DELETE = 'DELETE /v1/projects/:id';
 const LIST = 'GET /v1/projects';
+const REMOVAL = 'GET /v1/projects/:id/removal';
 
 const runtime = (name: string) => ({
   id: `rt-${name}`,
@@ -46,7 +47,14 @@ const daemon = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
         state.project = { ...state.project, name: (call.body as { name: string }).name };
         return state.project;
       },
-      [DELETE]: () => state.project,
+      [REMOVAL]: () => ({
+        project: { id: PROJECT.id, name: PROJECT.name },
+        folder: PROJECT.path,
+        worktrees: [],
+        unreadable: [],
+        truncated: false,
+      }),
+      [DELETE]: () => ({ project: state.project, removed: [], left: [] }),
       [FILE]: (call: Call) =>
         (call.query?.path ?? '').startsWith('projects/')
           ? { path: call.query?.path, exists: state.exists, text: state.text, etag: 'e1' }
@@ -246,12 +254,15 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     expect(sent(calls, DELETE)).toHaveLength(0);
     await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-remove-preview]') !== null, 'the preview', interact);
     expect(sent(calls, DELETE)).toHaveLength(0);
+    expect(c.querySelector('[data-remove-headline]')?.textContent).toBe('No worktrees to delete.');
     expect(c.querySelector('[data-settings-remove]')?.textContent).toContain('The folder and everything in it stay');
     await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
     await settleUntil(() => went.length > 0, 'the way back', interact);
     expect(sent(calls, DELETE)).toHaveLength(1);
     expect(sent(calls, DELETE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'remove', accept: { unpushed: [], dirty: [] } });
     expect(went).toEqual(['/d/workstation/projects']);
     await mounted.unmount();
   });
@@ -263,10 +274,133 @@ describe('ProjectSettings (B5-19 S11)', () => {
     const c = mounted.container;
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-remove-preview]') !== null, 'the preview', interact);
     await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
     await settleUntil(() => c.querySelector('[data-remove-error]') !== null, 'the refusal', interact);
     expect(c.querySelector('[data-remove-error]')?.textContent).toContain('Removing needs the passkey.');
     expect(went).toEqual([]);
+    await mounted.unmount();
+  });
+
+  const worktree = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    repo: '.',
+    branch: id.split('/').pop(),
+    tracked: 'managed',
+    fate: 'remove',
+    unpushed: { state: 'none' },
+    remoteBranch: 'yes',
+    dirty: [],
+    ferrets: [],
+    stoppedBy: [],
+    ...over,
+  });
+  const withWorktrees = (...worktrees: Record<string, unknown>[]) => ({
+    [REMOVAL]: {
+      project: { id: PROJECT.id, name: PROJECT.name },
+      folder: PROJECT.path,
+      worktrees,
+      unreadable: [],
+      truncated: false,
+    },
+  });
+  const openRemove = async (container: HTMLElement) => {
+    await settleUntil(() => container.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(container.querySelector('[data-remove-ask]'), 'the ask'));
+    await settleUntil(
+      () =>
+        container.querySelector('[data-remove-preview]') !== null ||
+        container.querySelector('[data-remove-preview-error]') !== null,
+      'the preview',
+      interact,
+    );
+  };
+
+  it('Remove shows the worktrees that would go first, and the unpushed work, before it asks', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(
+      withWorktrees(
+        worktree('/w/one', { unpushed: { state: 'some', commits: 2 } }),
+        worktree('/w/two'),
+        worktree('/w/hand', { tracked: 'none', fate: 'leave', reason: 'You made it by hand.' }),
+      ),
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-headline]')?.textContent).toBe('2 worktrees will be deleted.');
+    expect(c.querySelector('[data-remove-loss]')?.textContent).toBe('1 has 2 unpushed commits: one');
+    expect(c.querySelector('[data-remove-stays]')?.textContent).toContain('/w/hand stays.');
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    expect(c.querySelector('[data-remove-confirm]')?.textContent).toBe('Remove ferretry and 2 worktrees');
+    await mounted.unmount();
+  });
+
+  it('the confirm waits for a tick on each worktree that would lose work, and sends only those ticks', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(
+      withWorktrees(
+        worktree('/w/one', { unpushed: { state: 'some', commits: 2 }, dirty: ['untracked'] }),
+        worktree('/w/two'),
+      ),
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    const confirm = () => must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm');
+    expect(confirm().disabled).toBe(true);
+    expect(c.querySelector('[data-remove-missing]')?.textContent).toContain('one');
+    await press(must(c.querySelector('[data-accept-unpushed="/w/one"]'), 'the unpushed tick'));
+    expect(confirm().disabled).toBe(true);
+    await press(must(c.querySelector('[data-accept-dirty="/w/one"]'), 'the dirty tick'));
+    expect(confirm().disabled).toBe(false);
+    await press(confirm());
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({
+      worktrees: 'remove',
+      accept: { unpushed: ['/w/one'], dirty: ['/w/one'] },
+    });
+    await mounted.unmount();
+  });
+
+  it('a ferret working in a worktree is named, and stops the removal until it is stopped', async () => {
+    const { client } = daemon(withWorktrees(worktree('/w/one', { ferrets: [{ id: 'f1', name: 'quill' }] })));
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-blockers]')?.textContent).toContain('Stop quill first');
+    expect(must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm').disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('keeping the worktrees needs no tick and sends keep', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon(withWorktrees(worktree('/w/one', { unpushed: { state: 'some', commits: 1 } })), calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    await press(must(c.querySelector('[data-remove-choice="keep"]'), 'the keep choice'));
+    const confirm = must(c.querySelector<HTMLButtonElement>('[data-remove-confirm]'), 'the confirm');
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.textContent).toBe('Remove ferretry');
+    await press(confirm);
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'keep' });
+    await mounted.unmount();
+  });
+
+  it('a preview that cannot be read leaves one honest choice: forget the project, touch no worktree', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({ [REMOVAL]: refusal(503, 'Ferretry cannot read worktrees right now.') }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await openRemove(c);
+    expect(c.querySelector('[data-remove-preview-error]')?.textContent).toContain('cannot read worktrees right now');
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => sent(calls, DELETE).length > 0, 'the delete', interact);
+    expect(sent(calls, DELETE)[0]?.body).toEqual({ worktrees: 'keep' });
     await mounted.unmount();
   });
 
@@ -359,7 +493,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await mounted.unmount();
   });
 
-  it('the GitHub section is the wizard’s own: Use these writes the owner map once and links the accounts once, and nothing else', async () => {
+  it('the GitHub section is the wizard’s own: a hand pick, and "Use this account" links it once and writes nothing else', async () => {
     const calls: Call[] = [];
     const withRepos = {
       ...PROJECT,
@@ -371,32 +505,28 @@ describe('ProjectSettings (B5-19 S11)', () => {
     const { client } = daemon(
       {
         [LIST]: () => [withRepos],
-        'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
-        'POST /v1/git-accounts/owner-map/proposals': {
-          id: 'proposal-0000000001',
-          status: 'done',
-          checks: [],
-          rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi' }],
-        },
-        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['gha_1'] },
+        'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['github-1'] },
       },
       calls,
     );
     const mounted = await mount(screen(client));
     const c = mounted.container;
-    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
-    expect(c.querySelector('[data-github-owner="AtomiCloud"]')?.textContent).toContain('@octocat');
-    // Nothing was written by looking.
+    await settleUntil(() => c.querySelector('[data-github-accounts]') !== null, 'the accounts', interact);
+    // Nothing is proposed or chosen for the person, and nothing was written by looking.
+    expect(sent(calls, 'POST /v1/git-accounts/owner-map/proposals')).toHaveLength(0);
+    expect(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input')?.checked).toBe(false);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(0);
     expect(sent(calls, PUT)).toHaveLength(0);
-    await press(byLabel(c, 'Use these github'));
+    await interact(async () =>
+      must(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input'), 'the row').click(),
+    );
+    await press(byLabel(c, 'Use this account github'));
     await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
     expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
-    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['gha_1'] });
-    // One write of the owner map; the project's own settings file and the name were not touched.
-    expect(sent(calls, PUT).map(call => (call.body as { path: string }).path)).not.toContain(
-      `projects/${PROJECT.id}.yaml`,
-    );
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['github-1'] });
+    // No owner map: the project's own settings file and the name were not touched either.
+    expect(sent(calls, PUT)).toHaveLength(0);
     expect(sent(calls, PATCH)).toHaveLength(0);
     await mounted.unmount();
   });
@@ -408,19 +538,16 @@ describe('ProjectSettings (B5-19 S11)', () => {
     };
     const { client } = daemon({
       [LIST]: () => [withRepos],
-      'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
-      'POST /v1/git-accounts/owner-map/proposals': {
-        id: 'proposal-0000000001',
-        status: 'done',
-        checks: [],
-        rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 1, via: 'github.com' }],
-      },
+      'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: { ssh: { id: 1 } } }],
       'PUT /v1/projects/:id/accounts': refusal(403, 'Linking needs the passkey.'),
     });
     const mounted = await mount(screen(client));
     const c = mounted.container;
-    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
-    await press(byLabel(c, 'Use these github'));
+    await settleUntil(() => c.querySelector('[data-github-accounts]') !== null, 'the accounts', interact);
+    await interact(async () =>
+      must(c.querySelector<HTMLInputElement>('[data-choice="github-1"] input'), 'the row').click(),
+    );
+    await press(byLabel(c, 'Use this account github'));
     await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
     expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
     await mounted.unmount();

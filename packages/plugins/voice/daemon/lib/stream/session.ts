@@ -27,7 +27,7 @@ import {
   decodeUplinkUnit,
 } from '../../../contract/index.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
-import { Deliverer, type SendMessage } from './deliver.ts';
+import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { applyGlossary } from './glossary.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
@@ -491,7 +491,9 @@ export class VoiceStream implements SocketHandler {
     this.samples.dropBefore(cut);
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
+    const flushStartMs = this.parts.clock.nowMs();
     const heard = await this.decodeWithin(audio, heardLength);
+    const marks = { speechEndMs, flushStartMs, flushEndMs: this.parts.clock.nowMs() };
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
@@ -514,7 +516,7 @@ export class VoiceStream implements SocketHandler {
       this.phase = 'idle';
       return;
     }
-    return this.sendWords(words, turn);
+    return this.sendWords(words, turn, marks);
   }
 
   private async sendHeld(): Promise<void> {
@@ -524,15 +526,18 @@ export class VoiceStream implements SocketHandler {
     await this.sendWords(held.text, held.turn);
   }
 
-  /** The tail of a turn: the phone is proved alive by a nonce issued after the decode, then the words go (or are kept). */
-  private async sendWords(text: string, turn: number): Promise<void> {
-    const pausedAfter = this.nonces.seq;
+  /** The tail of a turn: the final words go down AT ONCE (not on the next tick), the phone is proved alive by a nonce issued after the decode, then they are sent (or kept). */
+  private async sendWords(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+    const pausedAfter = this.nonces.last;
     this.setWords(text, true);
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
+    // The final words go down at once, with no reply sound: if that closes the stream (a backlog), the kept words above are what is left.
+    this.emit(() => undefined);
+    if (this.ended) return;
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
     if (this.ended) return;
     const unsent = this.held.take();
@@ -541,7 +546,7 @@ export class VoiceStream implements SocketHandler {
       if (unsent !== undefined) this.deliverer.keep(unsent.text, unsent.turn);
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
-    await this.deliverer.deliver(text, turn);
+    await this.deliverer.deliver(text, turn, marks);
   }
 
   private finalBudget(samples: number): number {
@@ -622,8 +627,8 @@ export class VoiceStream implements SocketHandler {
     this.words = newWords(this.words, this.turn, applyGlossary(text), final);
   }
 
-  /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
-  private emit(): void {
+  /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits (`() => undefined`: no reply sound, a unit between ticks). */
+  private emit(nextSound = () => this.replyOut.nextSound()): void {
     if (this.ended) return;
     if (this.parts.downstream.bufferedBytes() > MAX_BUFFERED) {
       this.endWith(STREAM_CLOSES.overloaded);
@@ -642,8 +647,7 @@ export class VoiceStream implements SocketHandler {
       scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
-    const reply =
-      this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: this.replyOut.nextSound() } : undefined;
+    const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;
     const kept =
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined

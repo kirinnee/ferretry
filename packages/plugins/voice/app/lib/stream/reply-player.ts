@@ -1,4 +1,5 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { type EchoReference, echoReference } from './echo-reference.ts';
 import { sharedOutputContext, wakeVoiceOutput } from './media-output.ts';
 import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
 import type { PausableReplyPlayer } from './pausable-player.ts';
@@ -12,6 +13,8 @@ export interface PlayerContext {
   /** Seconds between a sample being scheduled and the person hearing it; absent where the browser does not say. */
   readonly outputLatency?: number;
   readonly state: string;
+  /** The output clock paired with a `performance.now()` reading (`AudioContext.getOutputTimestamp`), where the browser has it. */
+  getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
   readonly destination: unknown;
   resume(): Promise<void>;
   /** Freezes the audio clock (`AudioContext.suspend`); a context that cannot leaves it out and the player does not pause. */
@@ -34,6 +37,14 @@ export interface PlayerContext {
   };
 }
 
+/** What the echo canceller is told of the sound the player plays: each piece as it is scheduled, and the moment a stop cuts the rest. */
+export interface SoundListener {
+  /** `samples` (16 kHz) were scheduled to start at `at`, seconds on the context's clock. */
+  onSound(samples: Float32Array, at: number): void;
+  /** The player stopped at `at`: nothing scheduled after it will be heard. */
+  onCut(at: number): void;
+}
+
 /** Sound is scheduled this far ahead of "now" at the start of a line, so the next unit lands before the last one ends. */
 export const PLAYBACK_LEAD_S = 0.15;
 
@@ -47,6 +58,7 @@ export function createReplyPlayer(
   given?: PlayerContext,
   openDecoder: OpenDecoder = () => createPacketDecoder(),
   onFailed: () => void = () => undefined,
+  listener?: SoundListener,
 ): PausableReplyPlayer {
   // With no context given it makes its own and closes it; the voice-mode panel gives it the page's one output (`createVoiceModePlayer`).
   const context: PlayerContext = given ?? browserContext();
@@ -100,6 +112,7 @@ export function createReplyPlayer(
     source.onended = () => playing.delete(source);
     playing.add(source);
     source.start(at);
+    listener?.onSound(samples, at);
     queue.push({ id, at, samples: samples.length });
     scheduledPieces += 1;
     nextAt = at + samples.length / STREAM_SAMPLE_RATE;
@@ -149,6 +162,7 @@ export function createReplyPlayer(
         void context.resume().catch(() => undefined);
       }
       generation += 1;
+      listener?.onCut(context.currentTime);
       for (const source of playing) {
         try {
           source.stop();
@@ -185,8 +199,21 @@ function browserContext(): PlayerContext {
  * output open. Where there is no such output (no audio) it makes its own, like any other player. Everything that is not voice
  * mode (Settings › Voice › Hear it) uses {@link createReplyPlayer} with no context, so it never writes into a paused element.
  */
-export function createVoiceModePlayer(openDecoder?: OpenDecoder): PausableReplyPlayer {
-  const inner = createReplyPlayer(sharedOutputContext() ?? undefined, openDecoder);
+export function createVoiceModePlayer(
+  openDecoder?: OpenDecoder,
+  reference: Pick<EchoReference, 'bind' | 'note' | 'cut'> = echoReference,
+): PausableReplyPlayer {
+  const output = sharedOutputContext();
+  // Only this player is cancelled out of the microphone: Settings › Hear it plays with the microphone closed and never notes.
+  if (output !== null) reference.bind(output);
+  const inner = createReplyPlayer(
+    output ?? undefined,
+    openDecoder,
+    undefined,
+    output === null
+      ? undefined
+      : { onSound: (samples, at) => reference.note(samples, at), onCut: at => reference.cut(at) },
+  );
   return {
     ...inner,
     play(packets, soundSamples, id) {

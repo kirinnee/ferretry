@@ -46,7 +46,7 @@ export const view = (over: Record<string, unknown> = {}) => ({
   repos: [
     {
       repo: REPO,
-      account: 'gha_1',
+      account: 'github-1',
       login: 'me',
       pulls: [] as WatchedPull[],
       checkedAt: '2026-02-03T11:59:00Z',
@@ -66,7 +66,7 @@ export const mixed = (): WatchOverview =>
       repos: [
         {
           repo: REPO,
-          account: 'gha_1',
+          account: 'github-1',
           login: 'me',
           checkedAt: '2026-02-03T11:59:00Z',
           pulls: [

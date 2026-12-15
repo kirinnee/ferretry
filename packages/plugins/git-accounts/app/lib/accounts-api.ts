@@ -13,16 +13,18 @@ import {
   GitDeviceFlowSchema,
   type GitDeviceFlowStatus,
   GitDeviceFlowStatusSchema,
+  type GitProjectKeysAnswer,
+  GitProjectKeysAnswerSchema,
   type GitKeyFormat,
+  type GitProvider,
   GitGpgKeyResultSchema,
-  GitKeyResultSchema,
   GitKeyRemovedSchema,
 } from '../../contract/index.ts';
 import type { GitAccountsClient } from '../shell.tsx';
 
 const LIST_ROUTE = 'GET /v1/git-accounts';
-const START_ROUTE = 'POST /v1/git-accounts/github/device';
-const POLL_ROUTE = 'GET /v1/git-accounts/github/device/:flowId';
+const START_ROUTE = 'POST /v1/git-accounts/:provider/device';
+const POLL_ROUTE = 'GET /v1/git-accounts/:provider/device/:flowId';
 const REMOVE_ROUTE = 'DELETE /v1/git-accounts/:id';
 
 /** `pressed`: the owner pressed for this read (a retry after a cancelled passkey prompt), so it may ask again. */
@@ -36,24 +38,28 @@ export async function startFlow(
   client: GitAccountsClient,
   signingFormat: GitKeyFormat = 'ssh',
   expectedLogin?: string,
+  provider: GitProvider = 'github',
 ): Promise<GitDeviceFlow> {
   return GitDeviceFlowSchema.parse(
     await client.call(START_ROUTE, {
+      params: { provider },
       body: { signingFormat, ...(expectedLogin === undefined ? {} : { expectedLogin }) },
     }),
   );
 }
 
-export async function createSigningKey(
-  client: GitAccountsClient,
-  id: GitAccountId,
-  format: GitKeyFormat,
-): Promise<void> {
+/** An account's GPG signing key. SSH keys are not asked for: each project has its own, made when it gets the account. */
+export async function createSigningKey(client: GitAccountsClient, id: GitAccountId): Promise<void> {
   const answer = await client.call('POST /v1/git-accounts/:id/keys', {
     params: { id },
-    body: { purpose: 'signing', format },
+    body: { purpose: 'signing', format: 'gpg' },
   });
-  (format === 'gpg' ? GitGpgKeyResultSchema : GitKeyResultSchema).parse(answer);
+  GitGpgKeyResultSchema.parse(answer);
+}
+
+/** The keys Ferretry made for projects, the deletions waiting at the host, and the keys that could not be made. */
+export async function listProjectKeys(client: GitAccountsClient): Promise<GitProjectKeysAnswer> {
+  return GitProjectKeysAnswerSchema.parse(await client.call('GET /v1/git-accounts/project-keys'));
 }
 
 export async function removeSigningKey(client: GitAccountsClient, id: GitAccountId): Promise<void> {
@@ -67,8 +73,9 @@ export async function pollFlow(
   client: GitAccountsClient,
   flowId: string,
   pressed = false,
+  provider: GitProvider = 'github',
 ): Promise<GitDeviceFlowStatus> {
-  const params = { flowId };
+  const params = { provider, flowId };
   return GitDeviceFlowStatusSchema.parse(
     await (pressed
       ? client.call(POLL_ROUTE, { params, quiet: false })

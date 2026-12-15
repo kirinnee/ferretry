@@ -24,11 +24,11 @@ const project = ProjectInfoSchema.parse({
   path: '/fake/site',
   source: 'existing-folder',
   createdAt: '2026-08-01T10:00:00.000Z',
-  ...(scene === 'removed' ? { accounts: ['gha_gone', 'gha_1'] } : {}),
+  ...(scene === 'removed' ? { accounts: ['github-gone', 'github-1'] } : {}),
 });
 const accounts = [
-  { id: 'gha_1', login: 'fake-octocat', keys: {} },
-  { id: 'gha_2', login: 'fake-hubot', keys: {} },
+  { id: 'github-1', login: 'fake-octocat', keys: {} },
+  { id: 'github-2', login: 'fake-hubot', keys: {} },
 ];
 
 const client = {

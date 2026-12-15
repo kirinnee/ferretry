@@ -3,7 +3,7 @@
  * call. The device flow answers what the daemon would: `pending`, then whatever `polls` says, in order.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { GitAccount, GitDeviceFlowStatus } from '../../contract/index.ts';
+import type { GitAccount, GitDeviceFlowStatus, GitProjectKeysAnswer } from '../../contract/index.ts';
 
 export const FAKE_USER_CODE = 'WDJB-MJHT';
 const FLOW_ID = 'flow_0123456789abcdef';
@@ -11,23 +11,24 @@ export const EXPIRES = '2026-11-19T08:15:00.000Z';
 export const NOW = Date.parse('2026-11-19T08:00:00.000Z');
 
 export const octo: GitAccount = {
-  id: 'gha_4242',
+  id: 'github-4242',
   provider: 'github',
-  githubId: 4242,
+  host: 'github.com',
+  hostUserId: '4242',
   login: 'octo-fake',
   name: 'Octo Fake',
   avatarUrl: 'https://avatars.example/u/4242',
   scopes: ['read:user', 'repo'],
   keys: {
-    ssh: { githubKeyId: '11', title: 'Ferretry laptop' },
-    signing: { githubKeyId: '12', title: 'Ferretry laptop' },
+    signing: { hostKeyId: '12', title: 'Ferretry laptop' },
   },
   createdAt: '2026-11-01T10:00:00.000Z',
 };
 export const hubot: GitAccount = {
-  id: 'gha_777',
+  id: 'github-777',
   provider: 'github',
-  githubId: 777,
+  host: 'github.com',
+  hostUserId: '777',
   login: 'hubot-fake',
   scopes: ['read:user'],
   keys: {},
@@ -50,6 +51,8 @@ export interface ScriptOptions {
   failures?: Record<string, unknown>;
   keysLeftOnProvider?: string[];
   gpgUploadsToCheck?: string[];
+  /** What `GET /v1/git-accounts/project-keys` answers (the default is none). */
+  projectKeys?: GitProjectKeysAnswer;
   /**
    * Per-action confirmation: a poll nobody pressed for is refused for want of the passkey step-up (403
    * `grant_step_up_required`), as the daemon client answers an unattended read once the proof is spent; a poll sent
@@ -87,7 +90,9 @@ export function scriptedGithub(options: ScriptOptions = {}) {
         }
         return structuredClone(accounts);
       }
-      if (route === 'POST /v1/git-accounts/github/device')
+      if (route === 'GET /v1/git-accounts/project-keys')
+        return structuredClone(options.projectKeys ?? { keys: [], pending: [], problems: [] });
+      if (route === 'POST /v1/git-accounts/:provider/device')
         return {
           flowId: FLOW_ID,
           provider: 'github',
@@ -96,7 +101,7 @@ export function scriptedGithub(options: ScriptOptions = {}) {
           expiresAt: EXPIRES,
           interval: 1,
         };
-      if (route === 'GET /v1/git-accounts/github/device/:flowId') {
+      if (route === 'GET /v1/git-accounts/:provider/device/:flowId') {
         const pressed = init?.quiet === false;
         if (options.pollNeedsPress === true && !pressed) throw stepUpRefusal();
         if (pressed) {
@@ -126,20 +131,20 @@ export function scriptedGithub(options: ScriptOptions = {}) {
       if (route === 'POST /v1/git-accounts/:id/keys') {
         const account = accounts.find(each => each.id === init?.params?.id);
         if (account === undefined) throw new Error('no synthetic account');
-        const format = (init?.body as { format?: string } | undefined)?.format ?? 'ssh';
-        const fingerprint = format === 'gpg' ? 'A'.repeat(40) : `SHA256:${'A'.repeat(43)}`;
+        const format = 'gpg';
+        const fingerprint = 'A'.repeat(40);
         account.keys.signing = {
           title: 'Ferretry test',
-          format: format as 'ssh' | 'gpg',
+          format,
           source: 'generated',
-          ...(format === 'gpg' ? { openpgpFingerprint: fingerprint } : { fingerprint }),
+          openpgpFingerprint: fingerprint,
         };
         return {
-          ...(format === 'gpg' ? { format: 'gpg' } : {}),
+          format,
           fingerprint,
           registered: ['signing'],
           source: 'generated',
-          publicKey: format === 'gpg' ? 'synthetic public block' : 'ssh-ed25519 AAAA',
+          publicKey: 'synthetic public block',
         };
       }
       if (route === 'DELETE /v1/git-accounts/:id/keys/:purpose') {

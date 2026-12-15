@@ -14,7 +14,7 @@ import { worktreeVerdict } from './verdict.ts';
 interface WorktreeNeeds {
   readonly ferrets: Pick<FerretsApi, 'repoWorktrees' | 'checkWorktreeRemoval' | 'removeWorktree'>;
   readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
-  readonly pulls: () => PullsApi | undefined;
+  readonly pulls: () => Pick<PullsApi, 'branchPulls'> | undefined;
 }
 
 /** Saved project repositories only. U3 authorizes and proves each common directory before reading Git. */

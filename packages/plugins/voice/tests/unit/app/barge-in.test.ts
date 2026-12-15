@@ -85,6 +85,47 @@ describe('barge-in detector', () => {
     for (let index = 0; index < 100; index += 1) expect(d.push(unit(MIN_SPEECH_RMS / 2), true)).toBe(false);
   });
 
+  describe("the echo the page's canceller expects (a unit's echo)", () => {
+    /** Fires if 40 ms units of `level` with `echo` reach 300 ms while armed. */
+    const fires = (level: number, echo: number | undefined): boolean => {
+      const d = createBargeInDetector();
+      for (let index = 0; index < 50; index += 1) d.push(unit(0.002), true, echo);
+      let fired = false;
+      for (let index = 0; index < 20; index += 1) fired = d.push(unit(level), true, echo) || fired;
+      return fired;
+    };
+
+    test('while armed a unit must be twice the expected echo to count: just under does not fire, just over does', () => {
+      expect(fires(0.07, 0.04)).toBe(false);
+      expect(fires(0.09, 0.04)).toBe(true);
+    });
+
+    test("echo 0, and no echo given, is today's rule", () => {
+      expect(fires(0.1, 0)).toBe(true);
+      expect(fires(0.1, undefined)).toBe(true);
+      expect(fires(MIN_SPEECH_RMS / 2, 0)).toBe(false);
+    });
+
+    test('Infinity (the canceller is not warm) never fires, however loud, and never counts as loud', () => {
+      expect(fires(0.9, Number.POSITIVE_INFINITY)).toBe(false);
+      const d = createBargeInDetector();
+      d.push(unit(0.9), true, Number.POSITIVE_INFINITY);
+      expect(d.loud()).toBe(false);
+    });
+
+    test('a NaN echo is not a number to trust: it fails closed, like Infinity', () => {
+      expect(fires(0.5, Number.NaN)).toBe(false);
+    });
+
+    test('the echo is ignored while no reply plays: the room level is learned and nothing fires', () => {
+      const d = createBargeInDetector();
+      for (let index = 0; index < 40; index += 1) d.push(unit(0.002), false, Number.POSITIVE_INFINITY);
+      for (let index = 0; index < 20; index += 1)
+        expect(d.push(unit(0.3), false, Number.POSITIVE_INFINITY)).toBe(false);
+      expect(d.loud()).toBe(true);
+    });
+  });
+
   test('reset forgets the speech so far', () => {
     const d = createBargeInDetector();
     for (let index = 0; index < 50; index += 1) d.push(unit(0.002), true);

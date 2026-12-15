@@ -150,9 +150,10 @@ const projectRoutes = (fake: FakeDaemon): Record<string, Handler> => {
 /** The made-up GitHub accounts a machine holds: none at the start (one on a fresh machine); the device flow below adds one. Never a token. */
 const github = new WeakMap<FakeDaemon, { accounts: object[]; polls: number }>();
 const FAKE_ACCOUNT = {
-  id: 'gha_7',
+  id: 'github-7',
   provider: 'github',
-  githubId: 4_242,
+  host: 'github.com',
+  hostUserId: '4242',
   login: 'hubot-fake',
   scopes: ['repo'],
   keys: {},
@@ -164,7 +165,8 @@ const githubRoutes = (fake: FakeDaemon): Record<string, Handler> => {
   github.set(fake, state);
   return {
     'GET /v1/git-accounts': () => state.accounts,
-    'POST /v1/git-accounts/github/device': () => {
+    'GET /v1/git-accounts/project-keys': () => ({ keys: [], pending: [], problems: [] }),
+    'POST /v1/git-accounts/:provider/device': () => {
       state.polls = 0;
       return {
         flowId: 'flow_0123456789abcdef',
@@ -175,7 +177,7 @@ const githubRoutes = (fake: FakeDaemon): Record<string, Handler> => {
         interval: 1,
       };
     },
-    'GET /v1/git-accounts/github/device/:flowId': () => {
+    'GET /v1/git-accounts/:provider/device/:flowId': () => {
       state.polls += 1;
       if (state.polls < 2) return { status: 'pending', interval: 1 };
       if (state.accounts.length === 0) state.accounts.push(FAKE_ACCOUNT);

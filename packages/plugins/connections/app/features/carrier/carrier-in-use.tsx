@@ -32,7 +32,7 @@ export function CarrierInUse({ choice, health, relayFallback }: CarrierInUseProp
   const detail = method === undefined || status === 'reconnecting' ? undefined : carrierDetail(method);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-carrier-in-use={status}>
-      <p role="status" className="m-0 text-cell leading-base text-fg">
+      <p role="status" className="m-0 text-cell leading-base text-fg [overflow-wrap:anywhere]">
         <span className="text-muted">In use now: </span>
         <span className="font-semibold">
           {status === 'none' && choice?.ok === false ? NOT_CONNECTED_LABEL : CONNECTION_STATUS_LABEL[status]}

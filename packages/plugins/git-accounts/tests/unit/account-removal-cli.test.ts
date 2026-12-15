@@ -6,9 +6,10 @@ import type { GitAccount } from '../../contract/index.ts';
 test('disconnect CLI separates an uncertain upload fingerprint from confirmed keys needing deletion', async () => {
   const fingerprint = 'A'.repeat(40);
   const account: GitAccount = {
-    id: 'gha_1',
+    id: 'github-1',
     provider: 'github',
-    githubId: 1,
+    host: 'github.com',
+    hostUserId: '1',
     login: 'synthetic',
     scopes: [],
     keys: {},

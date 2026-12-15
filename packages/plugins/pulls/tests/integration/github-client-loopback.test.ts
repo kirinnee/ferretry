@@ -200,7 +200,7 @@ describe('the failures a caller sees', () => {
     const unauthorised = await w.client.get(w.reading('/repos/o/r/unauthorised'));
     const broken = await w.client.get(w.reading('/repos/o/r/broken'));
     const refused = await w.client.get(w.reading('/repos/o/../r'));
-    const gone = await w.client.get(w.reading('/repos/o/r', 'gha_9' as GitAccountId));
+    const gone = await w.client.get(w.reading('/repos/o/r', 'github-9' as GitAccountId));
 
     expect(!missing.ok && missing.error).toMatchObject({ code: PULLS_CODES.notFound, status: 404 });
     expect(!forbidden.ok && forbidden.error).toMatchObject({ code: PULLS_CODES.denied, status: 403 });
@@ -393,7 +393,7 @@ describe('GraphQL over real HTTP', () => {
     const errors = await w.client.graphql(FAKE_ACCOUNT, '{ boom }');
     const empty = await w.client.graphql(FAKE_ACCOUNT, '{ empty }');
     const broken = await w.client.graphql(FAKE_ACCOUNT, '{ broken }');
-    const refused = await w.client.graphql('gha_9' as GitAccountId, '{ viewer { login } }');
+    const refused = await w.client.graphql('github-9' as GitAccountId, '{ viewer { login } }');
 
     expect(good.ok && good.value).toEqual({ viewer: { login: 'octo-fake' } });
     expect(!errors.ok && errors.error.code).toBe(PULLS_CODES.github);
@@ -446,7 +446,7 @@ describe('a write over real HTTP', () => {
     const w = await world();
 
     const path = await w.client.write(FAKE_ACCOUNT, 'rest', { path: '/repos/o/../r', body: {} });
-    const account = await w.client.write('gha_9' as GitAccountId, 'rest', post);
+    const account = await w.client.write('github-9' as GitAccountId, 'rest', post);
 
     expect(path).toMatchObject({ kind: 'unsent', failure: { code: PULLS_CODES.refused } });
     expect(account).toMatchObject({ kind: 'unsent', failure: { code: PULLS_CODES.refused } });

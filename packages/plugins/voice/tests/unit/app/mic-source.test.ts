@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
-import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
+import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
+import { browserMic, type MicEnvironment, type OpenEncoder, voiceModeMic } from '../../../app/lib/stream/mic-source.ts';
+import { createBargeInDetector } from '../../../app/lib/voice-mode/barge-in.ts';
+import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 import {
   type MicState,
   type MicUnit,
@@ -81,6 +84,7 @@ function fake(sampleRate: number): Fake {
   const timers = new Set<{ run: () => void; ms: number; at: number }>();
   const context = {
     sampleRate,
+    currentTime: 0,
     destination: {},
     resume: async () => {
       resumes += 1;
@@ -842,4 +846,417 @@ describe('local only: the page hears the microphone, the machine is sent silence
     expect(units.every(unit => unit.samples.every(sample => sample === 0))).toBe(true);
     expect(units[5]?.local).toBeUndefined();
   });
+});
+
+describe("the page's echo canceller sits between the capture and the units", () => {
+  /** A stand-in canceller: it halves the block and says which echo it expects, and logs when it was asked. */
+  const rig = async (echoes: number[] = [7]) => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    const log: string[] = [];
+    const asked: { block: Float32Array; playbackTime: number | undefined }[] = [];
+    let call = 0;
+    let drops = 0;
+    const encoding = encoderOf({ encoded: 0 });
+    const mic = browserMic(
+      f.environment,
+      linkClass =>
+        encoding(linkClass).then(real => ({
+          ...real,
+          encode: async samples => {
+            log.push('encode');
+            return await real.encode(samples);
+          },
+        })),
+      {
+        cancel: (block, _context, playbackTime) => {
+          log.push('cancel');
+          asked.push({ block: Float32Array.from(block), playbackTime });
+          const echo = echoes[Math.min(call, echoes.length - 1)] as number;
+          call += 1;
+          return { out: Float32Array.from(block, sample => sample / 2), echo };
+        },
+        drop: () => {
+          drops += 1;
+        },
+      },
+    );
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    log.length = 0; // the silence packet encoded at start
+    return { f, units, mic, log, asked, drops: () => drops };
+  };
+
+  test('a microphone given no canceller (Settings, dictation) never cancels: what it hears is what it sends', async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    await browserMic(f.environment, encoder).start(unit => void units.push(unit), 'clean', FAILED);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(units.every(unit => unit.samples[0] === 16_384 && unit.echo === 0)).toBe(true);
+  });
+
+  test('the canceller is told at every break in the sound: the stream starts, Mute, Unmute, a reopen, the stream ends', async () => {
+    const { f, mic, drops } = await rig();
+    expect(drops()).toBe(1); // start
+    mic.setMuted(true);
+    mic.setMuted(false);
+    expect(drops()).toBe(3);
+    f.tracks[0]?.fire('ended');
+    await flush();
+    expect(drops()).toBe(4); // the reopen
+    mic.stop();
+    expect(drops()).toBe(5);
+  });
+
+  test('each unmuted block is cancelled before it is cut and encoded: the encoder and the units get the cancelled sound', async () => {
+    const { f, units, log, asked } = await rig();
+    f.node.onaudioprocess?.({
+      inputBuffer: { getChannelData: () => new Float32Array(1920).fill(0.5) },
+      playbackTime: 3.25,
+    });
+    await flush();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.playbackTime).toBe(3.25);
+    expect(asked[0]?.block).toHaveLength(1920);
+    expect(log.slice(0, 4)).toEqual(['cancel', 'encode', 'encode', 'encode']);
+    expect(units).toHaveLength(3);
+    expect(units[0]?.samples[0]).toBe(8_192); // 0.5 halved, not 0.5
+    expect(peakOf(units[0] as MicUnit)).toBe(8_192);
+  });
+
+  test('every unit says the echo expected in it: the most of the blocks that make it', async () => {
+    const { f, units } = await rig([1, 5, 2]);
+    const block = (): { inputBuffer: { getChannelData: () => Float32Array } } => ({
+      inputBuffer: { getChannelData: () => new Float32Array(1000).fill(0.1) },
+    });
+    f.node.onaudioprocess?.(block()); // samples 0-999: unit 0 (0-639) is block 1's alone; 640-999 wait
+    f.node.onaudioprocess?.(block()); // 1000-1999: unit 1 (640-1279) is blocks 1 and 2; unit 2 (1280-1919) block 2's
+    f.node.onaudioprocess?.(block()); // 2000-2999: unit 3 (1920-2559) is blocks 2 and 3
+    await flush();
+    expect(units.map(unit => unit.echo)).toEqual([1, 5, 5, 5]);
+  });
+
+  test('a muted block is never cancelled and never encoded as sound; its units say no echo', async () => {
+    const { f, units, mic, asked } = await rig();
+    mic.setMuted(true);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(0);
+    expect(units).toHaveLength(3);
+    expect(units.every(unit => peakOf(unit) === 0 && unit.echo === undefined)).toBe(true);
+    // The first block after Unmute may hold audio from while muted: it goes as zeros and is not cancelled either.
+    mic.setMuted(false);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(0);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
+  test("under the phone's own voice the cancelled sound is what the page hears, and the echo rides it, while zeros go upstream", async () => {
+    const { f, units, mic } = await rig([3]);
+    mic.setLocalOnly?.(true);
+    f.process(new Float32Array(1920).fill(0.5));
+    await flush();
+    expect(units).toHaveLength(3);
+    expect(units.every(unit => peakOf(unit) === 0)).toBe(true);
+    expect(units[0]?.local?.[0]).toBe(8_192);
+    expect(units[0]?.echo).toBe(3);
+  });
+
+  test("voice mode's microphone, and only it, is tied to the page's one played-sound timeline", () => {
+    const real = echoReference.drop;
+    let drops = 0;
+    echoReference.drop = () => {
+      drops += 1;
+    };
+    try {
+      browserMic().stop();
+      expect(drops).toBe(0);
+      voiceModeMic().stop();
+      expect(drops).toBe(1);
+    } finally {
+      echoReference.drop = real;
+    }
+  });
+
+  test("keeps the browser's own echo cancellation on", () => {
+    const f = fake(16_000);
+    void browserMic(f.environment, encoder).start(() => undefined, 'clean', FAILED);
+    return flush().then(() => {
+      expect(f.constraints[0]).toMatchObject({ audio: { echoCancellation: true } });
+    });
+  });
+});
+
+describe('voice mode: the real canceller behind the real microphone, at 48 kHz', () => {
+  /** The page's output and a timeline of its own; the reply plays from output second 0. */
+  const voiceMode = () => {
+    const output = { currentTime: 0, state: 'running' };
+    const reference = createEchoReference({ now: () => 0 });
+    reference.bind(output);
+    let seed = 7;
+    const noise = (length: number, level: number): Float32Array =>
+      Float32Array.from({ length }, () => {
+        seed = (seed * 16_807) % 2_147_483_647;
+        return level * ((seed / 2_147_483_647) * 2 - 1);
+      });
+    reference.note(noise(16_000, 0.3), 0);
+    /** A 48 kHz microphone on the timeline; returns its units and the fake. */
+    const open = async () => {
+      const f = fake(48_000);
+      const units: MicUnit[] = [];
+      const mic = browserMic(f.environment, encoder, reference);
+      await mic.start(unit => void units.push(unit), 'clean', FAILED);
+      const hear = (level: number, playbackTime: number): void =>
+        f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => noise(2048, level) }, playbackTime });
+      return { f, units, mic, hear };
+    };
+    return { output, reference, open };
+  };
+
+  test('a new stream starts clean: nothing the last one held comes out of the next one', async () => {
+    const { output, reference, open } = voiceMode();
+    const first = await open();
+    first.hear(0.2, 0.25);
+    first.hear(0.2, 0.5);
+    reference.cut(0.6);
+    first.mic.stop();
+    output.currentTime = 5;
+    const second = await open();
+    for (const at of [5.1, 5.2, 5.3]) second.hear(0, at);
+    await flush();
+    expect(second.units.length).toBeGreaterThan(0);
+    expect(second.units.every(unit => peakOf(unit) === 0)).toBe(true);
+  });
+
+  test('Mute and Unmute: the first unmuted block carries nothing from before the mute', async () => {
+    const { reference, open } = voiceMode();
+    const { mic, units, hear } = await open();
+    hear(0.2, 0.25);
+    hear(0.2, 0.5);
+    await flush();
+    const before = units.length;
+    mic.setMuted(true);
+    hear(0.2, 0.6);
+    reference.cut(0.6);
+    mic.setMuted(false);
+    hear(0, 0.7); // straddles the edge: zeros
+    for (const at of [0.8, 0.9, 1.0]) hear(0, at);
+    await flush();
+    expect(units.slice(before).every(unit => peakOf(unit) === 0)).toBe(true);
+  });
+
+  test('once the reply is over, the microphone goes straight through again: every unit whole, none expecting echo', async () => {
+    const { output, reference, open } = voiceMode();
+    const { units, hear } = await open();
+    const step = 2048 / 48_000;
+    let at = 0.25;
+    hear(0.2, at);
+    reference.cut(0.3);
+    // The capture goes on, block after block: quiet for a second and a half, then the person, long after the reply.
+    for (; at < 2; at += step) {
+      output.currentTime = at;
+      hear(0, at);
+    }
+    await flush();
+    const mark = units.length;
+    for (let block = 0; block < 15; block += 1, at += step) {
+      output.currentTime = at;
+      hear(0.25, at);
+    }
+    await flush();
+    const after = units.slice(mark + 1);
+    expect(after.length).toBeGreaterThan(10);
+    expect(after.every(unit => unit.echo === 0 && peakOf(unit) > 0)).toBe(true);
+  });
+});
+
+describe('voice mode: talking over the reply pauses it as with no canceller, through the real microphone and wiring at 48 kHz', () => {
+  const RATE = 16_000;
+  /** Seeded xorshift in -1…1: the reply and the person never share a sequence. */
+  const random = (seed: number): (() => number) => {
+    let state = seed >>> 0 || 1;
+    return () => {
+      state ^= state << 13;
+      state >>>= 0;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      state >>>= 0;
+      return (state / 2 ** 32) * 2 - 1;
+    };
+  };
+  /** Speech-like at `rate`: coloured noise under a syllable and a phrase rhythm. */
+  const speechLike = (seconds: number, seed: number, level: number, rate: number): Float32Array => {
+    const next = random(seed);
+    const out = new Float32Array(Math.round(seconds * rate));
+    let high = 0;
+    let low = 0;
+    for (let index = 0; index < out.length; index += 1) {
+      high = 0.7 * high + 0.3 * next();
+      low = 0.95 * low + 0.05 * next();
+      const time = index / rate;
+      out[index] =
+        level *
+        (0.55 + 0.45 * Math.sin(2 * Math.PI * 3.7 * time) * Math.sin(2 * Math.PI * 0.9 * time + 1)) *
+        (high + 2 * low);
+    }
+    return out;
+  };
+  const reply = speechLike(4, 11, 0.3, RATE);
+  const person = speechLike(1.2, 23, 0.2, 3 * RATE);
+
+  interface Scene {
+    /** The reply as played (16 kHz, from output second 0). */
+    readonly reply: Float32Array;
+    /** How long the microphone listens, seconds. */
+    readonly seconds: number;
+    /** The reply's echo in the microphone at 48 kHz sample `index`: its gain, and how late it is (seconds). */
+    readonly path: (index: number) => { readonly gain: number; readonly late: number };
+    /** When the person starts, seconds; `undefined` for echo alone. */
+    readonly start?: number;
+    readonly person?: Float32Array;
+    /** Units before this second are fed unarmed (no reply being read yet): the detectors still learn the room from them. */
+    readonly armFrom?: number;
+  }
+  const at48 = (signal: Float32Array, position: number): number => {
+    const whole = Math.floor(position);
+    if (whole < 0) return 0;
+    return (signal[whole] ?? 0) + (position - whole) * ((signal[whole + 1] ?? 0) - (signal[whole] ?? 0));
+  };
+
+  /**
+   * The scene fed in 2,048-sample callbacks at 48 kHz to a microphone with the page's canceller or without one; after each callback the
+   * units it delivered go to the real barge wiring as voice mode sends them. Every pause (its unit and the CALLBACK that delivered it),
+   * the units the plain detector fires on (the raw sound, no canceller), and every unit's samples.
+   */
+  const run = async (scene: Scene, cancel: boolean) => {
+    const f = fake(48_000);
+    const output = { currentTime: 0, state: 'running' };
+    const reference = createEchoReference({ now: () => 0 });
+    reference.bind(output);
+    reference.note(scene.reply, 0);
+    const units: MicUnit[] = [];
+    const mic = cancel ? browserMic(f.environment, encoder, reference) : browserMic(f.environment, encoder);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    const onset = Math.round((scene.start ?? Number.POSITIVE_INFINITY) * 3 * RATE);
+    const voice = scene.person ?? person;
+    const heard = Float32Array.from({ length: Math.round(scene.seconds * 3 * RATE) }, (_, index) => {
+      const { gain, late } = scene.path(index);
+      return (
+        gain * at48(scene.reply, index / 3 - late * RATE) + (voice[index - onset] ?? 0) + 0.001 * Math.sin(index * 0.37)
+      );
+    });
+    const pauses: { unit: number; callback: number }[] = [];
+    const plainFires: number[] = [];
+    const plain = createBargeInDetector();
+    let unit = 0;
+    let callback = 0;
+    const wiring = createBargeWiring({
+      pause: () => void pauses.push({ unit, callback }),
+      resume: () => undefined,
+      stop: () => undefined,
+      interruptWork: () => undefined,
+    });
+    for (let index = 0; index < 75; index += 1) {
+      wiring.unit(new Int16Array(UNIT_SAMPLES), false, false);
+      plain.push(new Int16Array(UNIT_SAMPLES), false);
+    }
+    for (; callback * 2048 + 2048 <= heard.length; callback += 1) {
+      const from = callback * 2048;
+      output.currentTime = from / (3 * RATE);
+      const block = heard.slice(from, from + 2048);
+      f.node.onaudioprocess?.({ inputBuffer: { getChannelData: () => block }, playbackTime: from / (3 * RATE) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      for (; unit < units.length; unit += 1) {
+        const { samples, echo, raw } = units[unit] as MicUnit;
+        const armed = unit * 0.04 >= (scene.armFrom ?? 0);
+        if (plain.push(raw ?? samples, armed)) plainFires.push(unit);
+        wiring.unit(samples, armed, false, armed, echo, raw);
+      }
+    }
+    mic.stop();
+    return { pauses, plainFires, units };
+  };
+  /** The first pause at or after the person started (the scene's unit count). */
+  const firstAfter = (pauses: readonly { unit: number; callback: number }[], start: number) =>
+    pauses.find(pause => pause.unit * 0.04 >= start);
+  const thirtyMs = (gain: number) => () => ({ gain, late: 0.03 });
+  const clean = (start: number): Scene => ({ reply, seconds: 3, path: thirtyMs(0), start });
+
+  for (const start of [0, 0.16, 0.24, 0.32]) {
+    test(`a clean microphone (no echo reaches it), the person ${start * 1000} ms into the reply: the same samples, the same pause, the same callback`, async () => {
+      const ours = await run(clean(start), true);
+      const plain = await run(clean(start), false);
+      expect(plain.pauses[0]).toBeDefined();
+      // Delivered by the same capture callback, not one 42.7 ms later (the canceller held part of a block back).
+      expect(ours.pauses[0]).toEqual(plain.pauses[0] as { unit: number; callback: number });
+      expect(ours.units.map(unit => Array.from(unit.samples))).toEqual(
+        plain.units.map(unit => Array.from(unit.samples)),
+      );
+      expect(ours.units.every(unit => unit.echo === 0 && unit.raw === undefined)).toBe(true);
+    });
+  }
+
+  /** A steady reply that fades in (half level until 3 s, full by 4.5 s), like a reply whose loudness the room learned quiet. */
+  const steady = Float32Array.from(speechLike(9, 31, 0.3, RATE), (sample, index) => {
+    const time = index / RATE;
+    return sample * (0.5 + 0.5 * Math.max(0, Math.min(1, (time - 3) / 1.5)));
+  });
+  /** A recorded reply held at 35% until 2.35 s and full by 3 s. */
+  const faded = Float32Array.from(
+    speechLike(9, 47, 0.3, RATE),
+    (sample, index) => sample * Math.min(1, Math.max(0.35, index / RATE - 2)),
+  );
+  /** The scenes, each with and without the person: (name, scene). */
+  const scenes: readonly [string, Scene][] = [
+    [
+      'the echo path moves from 30 to 70 ms at 6 s',
+      { reply: steady, seconds: 8, path: index => ({ gain: 0.6, late: index < 6 * 3 * RATE ? 0.03 : 0.07 }) },
+    ],
+    ['a faded reply over a fixed 30 ms echo', { reply: faded, seconds: 8, path: thirtyMs(0.3) }],
+    ['a loud fixed 30 ms echo', { reply: steady, seconds: 8, path: thirtyMs(0.6) }],
+    ['a quiet echo in the first reply', { reply, seconds: 3, path: thirtyMs(0.1) }],
+    ['a clean microphone', { reply, seconds: 3, path: thirtyMs(0) }],
+  ];
+  const starts = (scene: Scene): readonly number[] => (scene.seconds > 4 ? [6, 6.5] : [0.2, 0.8]);
+  /** Over a loud reply the person speaks up (2.5 times), as people do: loud enough that the plain microphone hears them too. */
+  const louder = Float32Array.from(person, sample => 2.5 * sample);
+
+  for (const [name, scene] of scenes) {
+    test(`${name}, echo alone: it pauses only where the plain microphone's detector fires, and no more often than with no canceller`, async () => {
+      const ours = await run(scene, true);
+      const plain = await run(scene, false);
+      for (const pause of ours.pauses) expect(ours.plainFires).toContain(pause.unit);
+      expect(ours.pauses.length).toBeLessThanOrEqual(plain.pauses.length);
+    });
+    for (const start of starts(scene))
+      test(`${name}, the person ${start * 1000} ms in: paused no later than with no canceller (the callback that delivers it)`, async () => {
+        // A reply that starts 0.5 s before them, so an earlier pause of the echo's own is not still holding it.
+        const talking = {
+          ...scene,
+          start,
+          person: scene.seconds > 4 ? louder : person,
+          armFrom: Math.max(0, start - 0.5),
+        };
+        const ours = await run(talking, true);
+        const plain = await run(talking, false);
+        const theirs = firstAfter(plain.pauses, start);
+        expect(theirs).toBeDefined();
+        const mine = firstAfter(ours.pauses, start);
+        expect(mine).toBeDefined();
+        expect((mine as { callback: number }).callback).toBeLessThanOrEqual((theirs as { callback: number }).callback);
+      });
+  }
+
+  for (const start of [0.2, 0.4, 0.8, 1.2]) {
+    test(`a quiet real echo in a session's first reply, the person ${start * 1000} ms in: paused as with no canceller`, async () => {
+      const ours = await run({ reply, seconds: 3, path: thirtyMs(0.1), start }, true);
+      const plain = await run({ reply, seconds: 3, path: thirtyMs(0.1), start }, false);
+      expect(plain.pauses[0]).toBeDefined();
+      expect(ours.pauses[0]).toBeDefined();
+      expect(ours.pauses[0]?.unit as number).toBeLessThanOrEqual(plain.pauses[0]?.unit as number);
+    });
+  }
 });

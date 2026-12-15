@@ -8,7 +8,7 @@
  *
  * What is ever signalled is decided by three facts that must ALL hold, so a stranger's `ssh-agent` is never touched:
  *
- * - its command line is exactly what {@link AgentSupervisor} starts: `ssh-agent -D -a <this folder>/gha_<digits>.sock`
+ * - its command line is exactly what {@link AgentSupervisor} starts: `ssh-agent -D -a <this folder>/pk-<digest>.sock`
  *   (the folder is this daemon's own private `downloads` folder, so another daemon, another install and the person's
  *   own login agent have other paths);
  * - its owner is this daemon's own uid;
@@ -20,7 +20,6 @@
  */
 import type { Clock, Log } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { GitAccountId } from '../../../contract/index.ts';
 
 /** One process of the host's table. */
 export interface AgentProcess {
@@ -52,10 +51,10 @@ export interface LeftoverAgents {
 /** The longest the killed agents are waited for: each removes its own socket path as it exits. */
 const GONE_WAIT_MS = 3_000;
 const GONE_POLL_MS = 50;
-const SOCKET_NAME = /^(gha_[0-9]{1,20})\.sock$/u;
+const SOCKET_NAME = /^(pk-[0-9a-f]{16})\.sock$/u;
 
 /** The account whose agent `args` is, when it is exactly an agent this plugin starts in `folder`; otherwise `undefined`. */
-export function ownAgentAccount(args: string, folder: string): GitAccountId | undefined {
+export function ownAgentKey(args: string, folder: string): string | undefined {
   const space = args.indexOf(' ');
   if (space < 1) return undefined;
   const program = args.slice(0, space);
@@ -65,7 +64,7 @@ export function ownAgentAccount(args: string, folder: string): GitAccountId | un
   if (!rest.startsWith(flags)) return undefined;
   const name = rest.slice(flags.length);
   // A name only: a path that goes anywhere else (a slash, a `..`) is not this plugin's.
-  return SOCKET_NAME.exec(name)?.[1] as GitAccountId | undefined;
+  return SOCKET_NAME.exec(name)?.[1] as string | undefined;
 }
 
 export interface SweepPorts {
@@ -88,7 +87,7 @@ export async function sweepLeftoverAgents(ports: SweepPorts): Promise<number> {
           entry.uid === uid &&
           entry.pid > 1 &&
           entry.pid !== self &&
-          ownAgentAccount(entry.args, ports.folder) !== undefined,
+          ownAgentKey(entry.args, ports.folder) !== undefined,
       );
     const listed = await table.list();
     if (listed === undefined) {
@@ -115,9 +114,9 @@ export async function sweepLeftoverAgents(ports: SweepPorts): Promise<number> {
       if (pids.size > 0) await ports.clock.sleep(milliseconds(GONE_POLL_MS)).catch(() => undefined);
     }
     for (const entry of found) {
-      const account = ownAgentAccount(entry.args, ports.folder) as GitAccountId;
-      await ports.remove(`${account}.sock`).catch(() => undefined);
-      ports.log.warn('git-accounts: an agent left behind by an earlier run was stopped', { account });
+      const key = ownAgentKey(entry.args, ports.folder) as string;
+      await ports.remove(`${key}.sock`).catch(() => undefined);
+      ports.log.warn('git-accounts: an agent left behind by an earlier run was stopped', { key });
     }
     return ended.length;
   } catch {

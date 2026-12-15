@@ -10,6 +10,8 @@ import {
   filesystemConfigure,
   filesystemUse,
   PROJECT_ACCOUNTS_AUDIT,
+  PROJECT_EXTRA_REPO_ADDED_AUDIT,
+  PROJECT_EXTRA_REPO_REMOVED_AUDIT,
   PROJECT_FOLDER_CREATED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
@@ -17,11 +19,14 @@ import {
   PROJECT_RENAMED_AUDIT,
   ProjectRegistered,
   ProjectRemoved,
+  ProjectAccountsChanged,
   ProjectsFileSchema,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
+  SUGGESTIONS_STATE,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
@@ -49,7 +54,7 @@ export default definePlugin({
   provides: { projects: ProjectsPort },
 
   // `launch.roots`: which folders are known projects decides whether a governed device's start is an ordinary act or
-  // terminal access. `ferret.started`: a ferret started in an unregistered repository registers it. Neither grants anything.
+  // terminal access. `ferret.started`: a ferret started in an unregistered repository gets that folder suggested (never registered). Neither grants anything.
   hooks: { takes: [{ hook: LaunchRoots, key: 'projects' }, { hook: FerretStarted }] },
 
   /**
@@ -75,6 +80,40 @@ export default definePlugin({
         noStore: true,
         audit: { record: PROJECT_REGISTERED_AUDIT },
         guard: { none: 'answers the registered record; no pane, page or vault text' },
+      }),
+      // NEW in P3: folders worth making projects of (a repository, or a folder holding some), found by a bounded scan of the home
+      // and by where ferrets were started. A suggestion is never registered by itself. A person's read (names only).
+      route('GET /v1/projects/suggestions', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of folder names under the home that could be projects' },
+        guard: {
+          none: 'folder names, repository folder names and counts only; no file content, no pane, page or vault text',
+        },
+      }),
+      route('POST /v1/projects/suggestions/scan', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'a scan only reads the home folder and replaces the held result with what it finds again, so a repeat is the same scan',
+        audit: {
+          skip: 'starts the same read of folder names the suggestions route answers from; changes nothing on the host',
+        },
+        guard: { none: 'answers the held suggestions and that a scan is running; folder names only' },
+      }),
+      route('POST /v1/projects/suggestions/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'putting a folder off adds it to a set, so a repeat after a lost answer leaves the same set',
+        audit: { skip: 'remembers that a folder name is not wanted as a suggestion; registers and changes nothing' },
+        guard: { none: 'answers the held suggestions; folder names only' },
       }),
       // NEW in B5-19 S3, S4: where a clone or a repo scan stands (phase, git's own percent or the scan's own counts, and the
       // project or the repositories when done).
@@ -105,7 +144,20 @@ export default definePlugin({
         capability: filesystemConfigure,
         noStore: true,
         audit: { record: PROJECT_REMOVED_AUDIT },
-        guard: { none: 'answers the removed record; no pane, page or vault text' },
+        guard: {
+          none: 'answers the removed record, the worktree folders removed and the ones left; no pane, page or vault text',
+        },
+      }),
+      // NEW in P9: what deleting a project would do to its worktrees (unpushed commits, uncommitted files, live ferrets), read before it is asked.
+      route('GET /v1/projects/:id/removal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        audit: { skip: 'a read of worktree folder names, branch names and counts for a project' },
+        guard: {
+          none: 'worktree folder and branch names, commit and file kinds, ferret names; no file content, no pane, page or vault text',
+        },
       }),
       // NEW in r9 (B6): the folder explorer behind the project picker. Names anywhere the skip list allows, never a private
       // folder (`daemon/features/folders/fence.ts`); a person's act, never a ferret's. The home is `filesystem.use`; a place
@@ -144,6 +196,25 @@ export default definePlugin({
         guard: {
           none: 'folder names and remote addresses (never with a password); no file content, no pane, page or vault text',
         },
+      }),
+      // NEW in P6 (owner Q1): a git repository from elsewhere added to a project, or taken off it. A person's act.
+      route('POST /v1/projects/:id/repos/extra', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'adding a repository the project already holds answers the same record',
+        audit: { record: PROJECT_EXTRA_REPO_ADDED_AUDIT },
+        guard: { none: 'answers the project record: folder names; no pane, page or vault text' },
+      }),
+      route('DELETE /v1/projects/:id/repos/extra', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'taking off a repository the project does not hold answers the same record',
+        audit: { record: PROJECT_EXTRA_REPO_REMOVED_AUDIT },
+        guard: { none: 'answers the project record: folder names; no pane, page or vault text' },
       }),
       // NEW in B5-19 S4: the same scan as the route above, run as a job so the wizard can show live counts; the answer is the job.
       route('POST /v1/projects/:id/repos/scan', {
@@ -213,9 +284,24 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the registry as JSON' }],
       }),
       verb('project remove', {
-        summary: 'forget a registered project; the folder itself is left alone',
+        summary: 'forget a registered project, showing its worktrees first; the folder itself is left alone',
         args: [{ name: 'project', help: 'the project’s name, id or folder' }],
-        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+        options: [
+          {
+            flag: '--remove-worktrees',
+            help: 'delete the project’s worktrees with it (needs the accept flags for any that would lose work)',
+          },
+          { flag: '--keep-worktrees', help: 'forget the project and leave its worktrees where they are' },
+          {
+            flag: '--accept-unpushed <folder>',
+            help: 'agree to lose the unpushed commits of this worktree (repeatable) (default: [])',
+          },
+          {
+            flag: '--accept-dirty <folder>',
+            help: 'agree to lose the uncommitted files of this worktree (repeatable) (default: [])',
+          },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
       }),
     ],
     app: [appAction('project.remove', { on: 'project', label: 'Remove', calls: 'DELETE /v1/projects/:id' })],
@@ -255,11 +341,11 @@ export default definePlugin({
   ],
 
   data: {
-    state: [PROJECTS_STATE],
+    state: [PROJECTS_STATE, SUGGESTIONS_STATE],
     // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
     config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
-    publishes: [ProjectRegistered, ProjectRemoved],
+    publishes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged],
     // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.
     subscribes: [FerretsChanged, ProjectRegistered, ProjectRemoved],
   },
@@ -267,7 +353,7 @@ export default definePlugin({
   // Which folder a ferret works in, to tell which project a turn end touched. Soft: with no Ferrets, nothing refreshes early.
   // The first ferret's step (onboarding O7) reads the runtimes catalog and the setup scan to say which tools are ready and
   // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
-  uses: { ferrets: FerretsPort, runtimes: RuntimesPort },
+  uses: { ferrets: FerretsPort, runtimes: RuntimesPort, gate: GatePort },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

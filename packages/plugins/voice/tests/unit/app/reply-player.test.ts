@@ -332,6 +332,7 @@ describe('the reply player', () => {
   test('without a context of its own it uses the browser’s', async () => {
     const real = (globalThis as { AudioContext?: unknown }).AudioContext;
     const { context } = fakeContext();
+    // biome-ignore lint/complexity/useArrowFunction: the player calls it with `new`, which an arrow function cannot take
     (globalThis as { AudioContext?: unknown }).AudioContext = function () {
       return context;
     };
@@ -418,5 +419,48 @@ describe('pausing the reply in place (noise plan N1)', () => {
     player.pause?.();
     expect(player.paused?.()).toBe(false);
     expect(state.suspends).toBe(0);
+  });
+
+  test('a listener is told the exact samples and moment of each piece it schedules, and the moment of a stop', async () => {
+    const { context, started, state } = fakeContext();
+    const heard: { samples: Float32Array; at: number }[] = [];
+    const cuts: number[] = [];
+    const player = createReplyPlayer(context, fakeDecoder().open, undefined, {
+      onSound: (samples, at) => void heard.push({ samples, at }),
+      onCut: at => void cuts.push(at),
+    });
+    player.play(sound(1_280, 64), 1_280, 0);
+    await flush();
+    expect(heard).toHaveLength(1);
+    expect(heard[0]?.at).toBe(started[0]?.at as number);
+    expect(heard[0]?.at).toBeCloseTo(state.time + PLAYBACK_LEAD_S, 6);
+    expect(heard[0]?.samples).toHaveLength(1_280);
+    expect(heard[0]?.samples.every(sample => sample === 0.5)).toBe(true);
+    player.play(sound(640, 32), 640, 0);
+    await flush();
+    // The second piece lands exactly where the first ended.
+    expect(heard[1]?.at).toBeCloseTo((heard[0]?.at as number) + 1_280 / 16_000, 6);
+    expect(heard[1]?.samples.every(sample => sample === 0.25)).toBe(true);
+    state.time = 10.5;
+    player.stop();
+    expect(cuts).toEqual([10.5]);
+  });
+
+  test('a piece that was cut before it was decoded is never told, and a player with no listener works as before', async () => {
+    const { context } = fakeContext();
+    const heard: number[] = [];
+    const player = createReplyPlayer(context, fakeDecoder().open, undefined, {
+      onSound: () => void heard.push(1),
+      onCut: () => undefined,
+    });
+    player.play(sound(640, 64), 640, 0);
+    player.stop();
+    await flush();
+    expect(heard).toEqual([]);
+    const plain = createReplyPlayer(fakeContext().context, fakeDecoder().open);
+    plain.play(sound(640, 64), 640, 0);
+    await flush();
+    expect(plain.scheduled?.()).toBe(1);
+    plain.stop();
   });
 });

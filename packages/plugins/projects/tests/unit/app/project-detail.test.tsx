@@ -333,8 +333,8 @@ describe('the project’s board switch', () => {
     const calls: Call[] = [];
     let linked: readonly string[] = [];
     const accounts = [
-      { id: 'gha_1', login: 'octocat', keys: {} },
-      { id: 'gha_2', login: 'hubot', keys: {} },
+      { id: 'github-1', login: 'octocat', keys: {} },
+      { id: 'github-2', login: 'hubot', keys: {} },
     ];
     const mounted = await mount(
       detail(
@@ -357,14 +357,14 @@ describe('the project’s board switch', () => {
 
     await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
     // Pick the second account, then the first: the order of the picks is the order sent (the first is the default).
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_2"] input'), 'hubot'));
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
 
     await settled(mounted, c => c.querySelector('[data-project-accounts="ready"]') !== null, 'the linked list');
     expect(
       calls.filter(call => call.route === 'PUT /v1/projects/:id/accounts').map(call => [call.params, call.body]),
-    ).toEqual([[{ id: PROJECT.id }, { accounts: ['gha_2', 'gha_1'] }]]);
+    ).toEqual([[{ id: PROJECT.id }, { accounts: ['github-2', 'github-1'] }]]);
     expect([...mounted.container.querySelectorAll('[data-project-account]')].map(row => row.textContent)).toEqual([
       '@hubot',
       '@octocat',
@@ -376,14 +376,14 @@ describe('the project’s board switch', () => {
     const mounted = await mount(
       detail(
         client([], {
-          'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: {} }],
+          'GET /v1/git-accounts': [{ id: 'github-1', login: 'octocat', keys: {} }],
           'PUT /v1/projects/:id/accounts': refusal(403, 'only the owner links accounts'),
         }),
       ),
     );
     await settled(mounted, c => c.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
     await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
     await settled(mounted, c => c.querySelector('[data-project-accounts-editor] [role="alert"]') !== null, 'refusal');
 
@@ -395,14 +395,14 @@ describe('the project’s board switch', () => {
 describe('linking accounts to a project (review fixes for PR 2288)', () => {
   const ACCOUNTS = 'GET /v1/git-accounts';
   const PUT_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
-  const octocat = { id: 'gha_1', login: 'octocat', keys: {} };
-  const hubot = { id: 'gha_2', login: 'hubot', keys: {} };
+  const octocat = { id: 'github-1', login: 'octocat', keys: {} };
+  const hubot = { id: 'github-2', login: 'hubot', keys: {} };
   const putsOf = (calls: Call[]) =>
     calls.filter(call => call.route === PUT_ACCOUNTS).map(call => [call.params, call.body]);
 
   it('lets the owner confirm the passkey and link the FIRST account on a project with no links', async () => {
     const calls: Call[] = [];
-    const base = client([], { [LIST]: [PROJECT], [PUT_ACCOUNTS]: { ...PROJECT, accounts: ['gha_1'] } }, calls);
+    const base = client([], { [LIST]: [PROJECT], [PUT_ACCOUNTS]: { ...PROJECT, accounts: ['github-1'] } }, calls);
     // The account list is protected: a read the page makes on its own is refused; the person's press reads it.
     const guarded = {
       call: <Answer,>(route: string, init?: { readonly quiet?: boolean }) =>
@@ -421,21 +421,21 @@ describe('linking accounts to a project (review fixes for PR 2288)', () => {
     await settled(mounted, c => c.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
     expect(mounted.container.querySelector('[data-confirm-to-see]')).toBeNull();
     await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_1"] input'), 'octocat'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-1"] input'), 'octocat'));
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
     await settled(mounted, () => putsOf(calls).length === 1, 'the save');
-    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['gha_1'] }]]);
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-1'] }]]);
     await mounted.unmount();
   });
 
   it('drops an open editor draft when the page moves to another project on the same daemon', async () => {
     const calls: Call[] = [];
-    const other = { ...ANSWERED, accounts: ['gha_1'] };
+    const other = { ...ANSWERED, accounts: ['github-1'] };
     const c = client([], { [ACCOUNTS]: [octocat, hubot], [LIST]: [PROJECT, other] }, calls);
     const mounted = await mount(detail(c));
     await settled(mounted, x => x.querySelector('[data-project-accounts-edit]') !== null, 'the link control');
     await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_2"] input'), 'hubot'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
 
     await mounted.render(detail(c, ANSWERED.id));
     await settled(
@@ -449,15 +449,15 @@ describe('linking accounts to a project (review fixes for PR 2288)', () => {
     await press(must(mounted.container.querySelector('[data-project-accounts-edit]'), 'the link control'));
     const checked = (id: string) =>
       (mounted.container.querySelector(`[data-project-accounts-choice="${id}"] input`) as HTMLInputElement).checked;
-    expect([checked('gha_1'), checked('gha_2')]).toEqual([true, false]);
+    expect([checked('github-1'), checked('github-2')]).toEqual([true, false]);
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
     await settled(mounted, () => putsOf(calls).length === 1, 'the save');
-    expect(putsOf(calls)).toEqual([[{ id: ANSWERED.id }, { accounts: ['gha_1'] }]]);
+    expect(putsOf(calls)).toEqual([[{ id: ANSWERED.id }, { accounts: ['github-1'] }]]);
     await mounted.unmount();
   });
 
   const removedDefault = async (calls: Call[]) => {
-    const linked = { ...PROJECT, accounts: ['gha_9', 'gha_1'] };
+    const linked = { ...PROJECT, accounts: ['github-9', 'github-1'] };
     const mounted = await mount(
       detail(client([], { [ACCOUNTS]: [octocat, hubot], [LIST]: [linked], [PUT_ACCOUNTS]: linked }, calls)),
     );
@@ -469,26 +469,30 @@ describe('linking accounts to a project (review fixes for PR 2288)', () => {
   it('shows a removed default in the editor and lets the owner choose a new default, keeping the other links', async () => {
     const calls: Call[] = [];
     const mounted = await removedDefault(calls);
-    const gone = must(mounted.container.querySelector('[data-project-accounts-choice="gha_9"]'), 'the removed link');
+    const gone = must(mounted.container.querySelector('[data-project-accounts-choice="github-9"]'), 'the removed link');
     expect(gone.textContent).toContain('account removed');
     expect(mounted.container.querySelector('[data-project-accounts-default-gone]')).not.toBeNull();
 
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_2"] input'), 'hubot'));
-    await press(must(mounted.container.querySelector('[data-project-accounts-make-default="gha_2"]'), 'make default'));
+    await press(must(mounted.container.querySelector('[data-project-accounts-choice="github-2"] input'), 'hubot'));
+    await press(
+      must(mounted.container.querySelector('[data-project-accounts-make-default="github-2"]'), 'make default'),
+    );
     expect(mounted.container.querySelector('[data-project-accounts-default-gone]')).toBeNull();
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
     await settled(mounted, () => putsOf(calls).length === 1, 'the save');
-    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['gha_2', 'gha_9', 'gha_1'] }]]);
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-2', 'github-9', 'github-1'] }]]);
     await mounted.unmount();
   });
 
   it('lets the owner drop the removed link, so the next account becomes the default', async () => {
     const calls: Call[] = [];
     const mounted = await removedDefault(calls);
-    await press(must(mounted.container.querySelector('[data-project-accounts-choice="gha_9"] input'), 'removed link'));
+    await press(
+      must(mounted.container.querySelector('[data-project-accounts-choice="github-9"] input'), 'removed link'),
+    );
     await press(must(mounted.container.querySelector('[data-project-accounts-save]'), 'save'));
     await settled(mounted, () => putsOf(calls).length === 1, 'the save');
-    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['gha_1'] }]]);
+    expect(putsOf(calls)).toEqual([[{ id: PROJECT.id }, { accounts: ['github-1'] }]]);
     await mounted.unmount();
   });
 });

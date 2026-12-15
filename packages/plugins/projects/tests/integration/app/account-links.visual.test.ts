@@ -142,12 +142,12 @@ describe('a project page’s GitHub accounts', () => {
           await tab.waitForSelector('[data-project-accounts-edit]');
           await tab.locator('[data-project-accounts-edit]').click();
           await tab.waitForSelector('[data-project-accounts-editor]');
-          const removedRow = tab.locator('[data-project-accounts-choice="gha_gone"]');
+          const removedRow = tab.locator('[data-project-accounts-choice="github-gone"]');
           expect(await removedRow.textContent()).toContain('account removed');
           expect(await tab.locator('[data-project-accounts-default-gone]').count(), 'the warning shows at once').toBe(
             1,
           );
-          await tab.locator('[data-project-accounts-choice="gha_2"] input').click();
+          await tab.locator('[data-project-accounts-choice="github-2"] input').click();
           await tab.waitForSelector('[data-project-accounts-default-gone]');
           await shot('removed-default');
           const rows = await inside(tab, '[data-project-accounts-editor] li');
@@ -161,9 +161,9 @@ describe('a project page’s GitHub accounts', () => {
             button?.sectionRight ?? 0,
           );
           expect(button?.scrollWidth ?? 999_999, 'no sideways scroll').toBeLessThanOrEqual(button?.viewport ?? 0);
-          await tab.locator('[data-project-accounts-make-default="gha_2"]').click();
+          await tab.locator('[data-project-accounts-make-default="github-2"]').click();
           await tab.waitForFunction(() => document.querySelector('[data-project-accounts-default-gone]') === null);
-          expect(await tab.locator('[data-project-accounts-choice="gha_2"]').textContent()).toContain('default');
+          expect(await tab.locator('[data-project-accounts-choice="github-2"]').textContent()).toContain('default');
           await shot('new-default');
         }));
     }

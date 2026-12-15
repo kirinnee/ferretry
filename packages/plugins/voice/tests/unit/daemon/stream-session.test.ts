@@ -84,7 +84,7 @@ async function rig(
     resolveFerret?: StreamParts['resolveFerret'];
     registry?: StreamRegistry;
     streamId?: string;
-    buffered?: number;
+    buffered?: number | (() => number);
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
@@ -107,7 +107,7 @@ async function rig(
     close(code, reason) {
       closes.push({ code, reason });
     },
-    bufferedBytes: () => overrides.buffered ?? 0,
+    bufferedBytes: () => (typeof overrides.buffered === 'function' ? overrides.buffered() : (overrides.buffered ?? 0)),
   };
   const registry = overrides.registry ?? new StreamRegistry();
   let ended = 0;
@@ -2420,6 +2420,274 @@ describe('the voice stream: speech back before the hold ends is joined, and held
       await firstHalf(sent, 4_200);
       expect(sent.sent).toHaveLength(1);
       expect(keptWords(sent)).toBeUndefined();
+    });
+  });
+});
+
+describe('the voice stream: a finished sentence sends soon after the last word', () => {
+  type Afterable = { after: (ms: never, fn: () => void) => unknown };
+  /** An engine whose final flush takes `finishMs` on the stream clock (an engine that is slow to finalise its words). */
+  const slowFinish = (finishMs: number, text: string, holder: { clock?: Afterable }) => ({
+    openTurn: async () => ({
+      push: async () => text,
+      finish: async () => {
+        await new Promise<void>(resolve => void holder.clock?.after(finishMs as never, resolve));
+        return { text, decodeMs: finishMs, realTimeFactor: 0 };
+      },
+      cancel: () => undefined,
+    }),
+  });
+
+  /** Milliseconds from the last word heard to the send, on the stream clock (null: not sent within 6 s). */
+  const sentAfter = async (finishMs: number, text: string): Promise<number | null> => {
+    const holder: { clock?: Afterable } = {};
+    const r = await rig({ engine: slowFinish(finishMs, text, holder) });
+    holder.clock = r.clock;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    const lastWord = r.clock.nowMs();
+    for (let at = 0; at < 6_000; at += 40) {
+      await r.talk(40);
+      if (r.sent.length > 0) return r.clock.nowMs() - lastWord;
+    }
+    return null;
+  };
+
+  // Before: 1160 / 1760 / 2160 / 2360 ms for a flush of 0 / 600 / 1000 / 1300 ms; after: 960 / 1560 / 1960 / 2160 (the proof wanted the
+  // SECOND nonce after the pause, a whole tick more than the first).
+  test('a finished sentence is sent within a pause, a flush and one nonce round of the last word', async () => {
+    for (const finishMs of [0, 600, 1_000, 1_300]) {
+      const after = await sentAfter(finishMs, 'please check the build');
+      expect(after).not.toBeNull();
+      // 0.6 s of quiet and the detector's margin (about 0.72 s), then the flush, then the next nonce's round trip (up to 0.25 s).
+      expect(after as number).toBeLessThanOrEqual(1_000 + finishMs);
+    }
+  });
+
+  test('with no flush wait a finished sentence is sent within 1.0 s of the last word', async () => {
+    expect(await sentAfter(0, 'please check the build')).toBeLessThanOrEqual(1_000);
+  });
+
+  test('unfinished words still hold for up to 3 s, then go', async () => {
+    const after = await sentAfter(0, 'our budget for dinner is');
+    expect(after).toBeGreaterThan(2_900);
+    expect(after).toBeLessThanOrEqual(3_900);
+  });
+});
+
+describe('the voice stream: the final words of a finished turn go out at once', () => {
+  type Afterable = { after: (ms: never, fn: () => void) => unknown };
+  /** An engine that counts its flushes and says when each ran (on the stream clock). */
+  const counting = (finishMs: number, text: string, holder: { clock?: Afterable; now?: () => number }) => {
+    const finishedAt: number[] = [];
+    return {
+      finishedAt,
+      engine: {
+        openTurn: async () => ({
+          push: async () => text,
+          finish: async () => {
+            finishedAt.push(holder.now?.() ?? 0);
+            if (finishMs > 0) await new Promise<void>(resolve => void holder.clock?.after(finishMs as never, resolve));
+            return { text, decodeMs: finishMs, realTimeFactor: 0 };
+          },
+          cancel: () => undefined,
+        }),
+      },
+    };
+  };
+  const PHASES = [0, 40, 80, 120, 160]; // where in a 200 ms tick the last word falls
+
+  /** Runs one turn whose voice ends `phase` ms into a tick: when the flush ran, and when the words were sent, from the last word. */
+  const oneTurn = async (phase: number, finishMs = 0, text = 'please check the build') => {
+    const holder: { clock?: Afterable; now?: () => number } = {};
+    const probe = counting(finishMs, text, holder);
+    const r = await rig({ engine: probe.engine });
+    holder.clock = r.clock;
+    holder.now = () => r.clock.nowMs();
+    r.start(chat);
+    await r.talk(1_500 + phase);
+    await r.talk(2_500, { loud: true });
+    const lastWord = r.clock.nowMs();
+    let sentAt: number | null = null;
+    for (let at = 0; at < 6_000 && sentAt === null; at += 40) {
+      await r.talk(40);
+      if (r.sent.length > 0) sentAt = r.clock.nowMs() - lastWord;
+    }
+    return { r, flushAt: probe.finishedAt.map(at => at - lastWord), sentAt, flushes: probe.finishedAt.length };
+  };
+
+  test('with no flush wait the mean last word to send is under 800 ms', async () => {
+    const times: number[] = [];
+    for (const phase of PHASES) times.push((await oneTurn(phase)).sentAt as number);
+    const mean = times.reduce((sum, ms) => sum + ms, 0) / times.length;
+    expect(mean).toBeLessThanOrEqual(800);
+  });
+
+  test('voice that comes back before the pause has passed is joined: one decode, one send', async () => {
+    const holder: { clock?: Afterable; now?: () => number } = {};
+    const probe = counting(0, 'please check the build', holder);
+    const r = await rig({ engine: probe.engine });
+    holder.clock = r.clock;
+    holder.now = () => r.clock.nowMs();
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    await r.talk(300); // the harness's detector ends a voice about 0.2 s early, so 0.3 s here is 0.5 s of quiet to the rule
+    await r.talk(2_000, { loud: true });
+    await r.talk(3_000);
+    expect(probe.finishedAt).toHaveLength(1);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('the final words leave at once, with no reply sound, and the reply packet rate is unchanged across the turn end', async () => {
+    const voice: NonNullable<StreamParts['reply']> = {
+      view: async () => ({ state: 'ready' }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
+      warm: async () => undefined,
+      speak: async text => ({ samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 }),
+    };
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+      reply: voice,
+    });
+    r.start({ ...chat, reply: 'machine' });
+    await r.talk(600);
+    r.stream.fromClient(
+      encodeSpeakFrame({ t: 'speak', id: 0, text: 'x'.repeat(300) }), // 30 s of sound: playing through the whole turn
+    );
+    await r.talk(1_000);
+    await r.talk(2_500, { loud: true });
+    const timeline: { at: number; packets: number; final: boolean }[] = [];
+    let seen = r.frames.length;
+    for (let at = 0; at < 3_000; at += 40) {
+      await r.talk(40);
+      for (const frame of r.frames.slice(seen)) {
+        const unit = decodeDownlinkUnit('clean', frame);
+        timeline.push({
+          at: r.clock.nowMs(),
+          packets: unit.packets.length,
+          final: unit.snapshot.words?.final === true,
+        });
+      }
+      seen = r.frames.length;
+    }
+    const finalUnit = timeline.find(unit => unit.final);
+    expect(finalUnit).toBeDefined();
+    // The extra unit that carries the final words has no sound; every tick still carries one tick (5 packets), one tick apart: no double speed.
+    const sounding = timeline.filter(unit => unit.packets > 0);
+    const silent = timeline.filter(unit => unit.packets === 0);
+    expect(silent).toEqual([finalUnit as (typeof timeline)[number]]);
+    for (const [index, unit] of sounding.entries()) {
+      expect(unit.packets).toBe(5);
+      if (index > 0) expect(unit.at - (sounding[index - 1] as (typeof timeline)[number]).at).toBe(200);
+    }
+  });
+
+  test('a stream that ends during the decode sends no unit after the end', async () => {
+    const holder: { clock?: Afterable; now?: () => number } = {};
+    const probe = counting(1_000, 'please check the build', holder);
+    const r = await rig({ engine: probe.engine });
+    holder.clock = r.clock;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(800); // the pause has passed and the flush is under way
+    r.stream.close({ code: 1000 } as never);
+    const frames = r.frames.length;
+    await r.talk(2_000);
+    expect(r.frames.length).toBe(frames);
+    expect(r.sent).toEqual([]);
+  });
+
+  test('the sent log line carries the turn-end timings as whole numbers', async () => {
+    const lines: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+      log: { info: (message, fields) => void lines.push({ message, ...(fields === undefined ? {} : { fields }) }) },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    const sentLine = lines.find(line => line.message === 'voice.stream.sent');
+    expect(sentLine).toBeDefined();
+    for (const key of ['pauseLagMs', 'flushMs', 'proofMs']) {
+      const value = sentLine?.fields?.[key];
+      expect(Number.isInteger(value)).toBe(true);
+    }
+  });
+});
+
+describe('the voice stream: speech that resumes after a pause is never split sooner than the tick would have split it', () => {
+  /** The number of messages one phrase, a pause of `pause` ms, and resumed speech send (the lead-in sets where in a 200 ms tick the phrase falls). */
+  const messages = async (leadIn: number, pause: number): Promise<number> => {
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+    });
+    r.start(chat);
+    await r.talk(leadIn);
+    await r.talk(2_500, { loud: true });
+    await r.talk(pause);
+    await r.talk(2_000, { loud: true });
+    await r.talk(3_000);
+    return r.sent.length;
+  };
+
+  /**
+   * Where the resumed voice is seen by the tick that ends the pause, so ONE message goes: the detector reports a new voice only
+   * after 256 ms of it, so whether a pause is over at a tick is decided by that tick alone. Measured before turn-end timing existed
+   * (pause ms -> the phases of the 200 ms tick, in the lead-in's 0 / 40 / 80 / 120 / 160 ms, that send one message).
+   */
+  const ONE: Record<number, readonly number[]> = {
+    450: [80, 120],
+    460: [80, 120],
+    470: [80, 120],
+    480: [80, 120],
+    490: [80],
+    500: [80],
+    510: [80],
+    520: [80],
+  };
+
+  test('pauses of 450 to 590 ms at every tick phase: one message wherever the tick-bound rule sent one, and never more where it sent two', async () => {
+    for (let pause = 450; pause <= 590; pause += 10) {
+      for (const phase of [0, 40, 80, 120, 160]) {
+        const one = ONE[pause]?.includes(phase) === true;
+        expect([pause, phase, await messages(1_500 + phase, pause)]).toEqual([pause, phase, one ? 1 : 2]);
+      }
+    }
+  }, 120_000);
+
+  test('a 1,580 ms lead-in, a 2,500 ms phrase, a 520 ms pause and then more speech is ONE message', async () => {
+    expect(await messages(1_580, 520)).toBe(1);
+  });
+});
+
+describe('the voice stream: a finished turn whose final words overload the connection keeps them', () => {
+  test('a backlog past 64 KiB inside the final flush closes the stream and keeps the words for a retry', async () => {
+    let backlog = 0;
+    const r = await rig({
+      buffered: () => backlog,
+      engine: {
+        openTurn: async () => ({
+          push: async () => 'please check the build',
+          finish: async () => {
+            backlog = 70_000; // the phone stopped draining while the last words were being decoded
+            return { text: 'please check the build', decodeMs: 1, realTimeFactor: 0 };
+          },
+          cancel: () => undefined,
+        }),
+      },
+    });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.overloaded);
+    expect(r.sent).toHaveLength(0);
+    expect(r.registry.kept.peek('device:d1', 'fer-1', r.clock.nowMs())).toMatchObject({
+      streamId: 'abc123',
+      state: 'kept',
     });
   });
 });

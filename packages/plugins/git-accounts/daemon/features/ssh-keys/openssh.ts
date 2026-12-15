@@ -27,31 +27,8 @@ function concat(parts: readonly Uint8Array[]): Uint8Array {
 }
 
 /** `SHA256:` + the unpadded base64 of the SHA-256 of the key blob, as `ssh-keygen -l` prints it. */
-export function fingerprintOfBlob(blob: Uint8Array): string {
+function fingerprintOfBlob(blob: Uint8Array): string {
   return `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/u, '')}`;
-}
-
-export interface ParsedPublicKey {
-  readonly type: string;
-  /** The base64 body, exactly as written. */
-  readonly body: string;
-  readonly fingerprint: string;
-  /** `type body`: the key without its comment, the form GitHub compares. */
-  readonly bare: string;
-}
-
-/** Reads one OpenSSH public key line; `undefined` when it is not one (wrong shape, or a body that is not a key blob of that type). */
-export function parsePublicKey(line: string): ParsedPublicKey | undefined {
-  const match = /^([a-z0-9@.-]{3,64}) ([A-Za-z0-9+/]+={0,2})(?: [^\r\n]{0,200})?$/u.exec(line.trim());
-  if (match === null) return undefined;
-  const type = match[1] as string;
-  const body = match[2] as string;
-  const blob = Buffer.from(body, 'base64');
-  // The blob opens with its own type name: a key line whose body says another type is damaged or forged.
-  if (blob.length < 8) return undefined;
-  const nameLength = blob.readUInt32BE(0);
-  if (nameLength !== type.length || blob.subarray(4, 4 + nameLength).toString('latin1') !== type) return undefined;
-  return { type, body, fingerprint: fingerprintOfBlob(blob), bare: `${type} ${body}` };
 }
 
 export interface GeneratedKey {

@@ -4,7 +4,7 @@
  *
  * The folder is registered when the name step is confirmed; everything after that works on a project that already exists,
  * so leaving at any step leaves a real, usable project and never half of one. There is no Back past the registration.
- * GitHub is one step (who acts for each owner, from Git accounts' proposal) and is skippable.
+ * GitHub is one step (the person picks the project's account by hand) and is skippable.
  *
  * The registration itself is the page's (`onRegister`, with its status): the page fences a write to the daemon it was
  * issued against, and this flow does not reimplement that. The flow advances when the page reports the project registered.
@@ -75,7 +75,7 @@ export function CreateProjectFlow({
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
   const [registering, setRegistering] = useState<RegisterProjectRequest | null>(null);
   const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
-  // What the Repos step found: the GitHub step proposes its owners from it.
+  // What the Repos step found: the GitHub step reads from it whether any repo is on GitHub.
   const [found, setFound] = useState<readonly ProjectRepo[]>([]);
   // Defaults: the runtime picked ('' is the machine's), the one the project's file names, and the worktrees adopted.
   const [runtime, setRuntime] = useState('');

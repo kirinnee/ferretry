@@ -230,7 +230,11 @@ export function ActiveCarrierCard({
         <h3 id="settings-carrier-heading" className="m-0 text-row font-semibold text-fg">
           Connection
         </h3>
-        <p role="status" className="m-0 min-w-0 flex-1 text-row font-semibold text-fg" data-connection-status={status}>
+        <p
+          role="status"
+          className="m-0 min-w-0 flex-1 text-row font-semibold text-fg [overflow-wrap:anywhere]"
+          data-connection-status={status}
+        >
           {status === 'none' && choice?.ok === false ? NOT_CONNECTED_LABEL : CONNECTION_STATUS_LABEL[status]}
           {detail !== undefined && outage === undefined ? (
             <span className="font-normal text-muted"> — {detail}</span>

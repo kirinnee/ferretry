@@ -7,6 +7,15 @@ import type { HarnessHistorySource } from '../history.ts';
 import type { RepoWorktreeListResponse } from '../worktrees.ts';
 
 /**
+ * What a ferret's work folder is on right now (`FerretsApi.workBranch`): a branch, a checkout with no usable branch (a
+ * detached head), or no checkout at all.
+ */
+export type FerretWorkBranch =
+  | { readonly state: 'branch'; readonly branch: string }
+  | { readonly state: 'detached' }
+  | { readonly state: 'not-git' };
+
+/**
  * One checkout in the managed worktree registry (`<home>-worktrees`, `state/ferrets/worktrees.json`): the durable
  * facts of today's `ManagedWorktreeView` (`protocol/src/lib/worktrees.ts`), copied. Live Git state, the removal
  * verdict and who stands in it are left out — reading them runs Git. `projectId` is not here: Ferrets is core and
@@ -150,6 +159,12 @@ export interface ReadsApi {
    * Accounts gets it from the Board.
    */
   workFolder(ferret: FerretId): Promise<{ readonly folder: string } | undefined>;
+  /**
+   * The branch a ferret's work folder is on NOW (additive, read only): `.git/HEAD` read as bounded text inside the ferret's
+   * fenced `work` root (a linked worktree's `.git` file is followed), so it is the live branch and not the one a managed
+   * worktree was made on. `undefined` for an unknown ferret or a work folder that fails {@link workFolder}'s checks.
+   */
+  workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.

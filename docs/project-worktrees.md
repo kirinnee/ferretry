@@ -20,11 +20,11 @@ prove are finished. This page is the rules; the owner's decisions behind them ar
 A project has **one** common root under the machine's managed worktree folder (`<home>-worktrees`, mode `0700`):
 
 ```text
-<home>-worktrees/<project-slug>-<id8>/<repo>-<hash>/<branch>-<hash>-<session>
+<home>-worktrees/<project-id>/<repo>-<hash>/<branch>-<hash>-<session>
 ```
 
-- The project folder name is `projectGroup(project)`: the project's name as a short slug plus the first eight characters
-  of its id, so two projects with the same name never share a root.
+- The project folder name is `projectGroup(project)`: the project's id alone, so two projects with the same name never
+  share a root and renaming a project never strands the checkouts filed under its old name.
 - The root is **outside** the project's own folder. The project's folder stays free of generated checkouts, so they do
   not show up in `git status` or in the file index.
 - A worktree there is **still part of the project** when it belongs to one of the project's repositories (see
@@ -122,6 +122,37 @@ reviewed, each bound to its identity (record, branch ref, checkout, HEAD). Each 
 with its reason; the answer lists both. Nothing is removed that the review did not name. Tidy never sends the
 override confirmations (`discard changes`, `accept unpushed`), so dirty or unpushed work cannot be lost through it.
 Those stay a deliberate, command-line choice: `fy worktree rm <path>` with its own flags.
+
+## Deleting a project removes its worktrees
+
+Worktrees are project-scoped (owner point 1, 2026-12-14): **deleting a project takes its worktrees with it**, and shows
+the work that would be lost first. Only the worktrees go. The folder the project was registered at, every main checkout
+and every branch stay.
+
+- **What is listed.** `GET /v1/projects/:id/removal` unions three sets and lists each worktree once: the worktrees of
+  the project's repositories (by git common directory), and the checkouts Ferretry filed under the project's group
+  folder (`<home>-worktrees/<project id>/…`) whose repository the project no longer lists. A worktree that is not
+  listed by Git is not invented.
+- **What each row says.** Its folder (the id the request repeats), repository, branch, how many commits are ahead of its
+  upstream, which kinds of uncommitted work it holds (`staged`, `unstaged`, `untracked`, `ignored`, `conflicted`,
+  `submodule`), whether its branch has an upstream (as of the last fetch: nothing here fetches), and the ferrets
+  working in it, by name.
+- **What stays.** A worktree made by hand (`tracked: none`, Ferretry holds no record of it) and any worktree that is,
+  or holds, the project's own folder are left where they are and said so.
+- **`DELETE /v1/projects/:id`** takes `{ worktrees: 'remove' | 'keep', accept?: { unpushed: id[], dirty: id[] } }`. No
+  body is `keep`, which destroys nothing. `remove` refuses with a 409 and a sentence, before anything is touched, while
+  a live ferret works in a worktree (`worktree_ferret_live`), while anything nothing can clear stands in the way, such as
+  a live terminal (`worktree_stopped`), while a worktree's unpushed commits or uncommitted files are not in `accept`
+  (`worktree_loss_unaccepted`), or while a repository could not be read (`worktrees_unreadable`). An override is sent
+  only for the worktree whose own box was accepted, and only for the class accepted.
+- **Order.** Each worktree is proved again and removed through Ferrets (`removeProjectWorktree`, branch kept), one at a
+  time, and **the record goes last**, so Tidy and every listing work until the end. A worktree that will not go stops
+  the rest, keeps the record and says which went and which did not (`worktree_removal_partial`); the same call again
+  asks only for what is still there.
+- **Audit.** Each worktree removed is one `project.worktree-removed` line: the project id and the worktree's folder.
+- **CLI.** `fy project remove <project>` prints the preview and removes nothing until it is told what to do:
+  `--remove-worktrees` (with `--accept-unpushed <folder>` and `--accept-dirty <folder>` for each worktree that would
+  lose work) or `--keep-worktrees`. There is no prompt.
 
 ## How ferrets are told
 

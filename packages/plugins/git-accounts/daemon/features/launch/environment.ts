@@ -4,7 +4,8 @@
  * `GIT_CONFIG_VALUE_n`. Plain words and paths only. The private key is not here and cannot be got from here: the socket
  * can be asked to sign and to authenticate, never to hand the key over.
  */
-import { type GitAccount, keptHere } from '../../../contract/index.ts';
+import type { GitAccount } from '../../../contract/index.ts';
+import { forgeFor } from '../../forges/index.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -42,10 +43,6 @@ export const sshCommand = (kit: AccountKit): string =>
     '-o GlobalKnownHostsFile=none',
   ].join(' ');
 
-/** GitHub counts `<id>+<login>@users.noreply.github.com` as a verified address of the account. */
-export const noreplyEmail = (account: GitAccount): string =>
-  `${String(account.githubId)}+${account.login}@users.noreply.github.com`;
-
 /** ssh offering no identity at all: no agent, no default key file, no password. */
 const NO_IDENTITY_SSH =
   'ssh -F none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o IdentityAgent=none -o PasswordAuthentication=no';
@@ -58,40 +55,39 @@ const NO_IDENTITY_SSH =
 const SIGNING_SWITCHES: readonly string[] = ['commit.gpgsign', 'tag.gpgsign', 'tag.forceSignAnnotated', 'push.gpgSign'];
 
 /**
- * What a launch is given when the account has a key Ferretry made that is RECORDED but cannot be served: git is told to
- * offer no identity at all (no agent, no default key file, no password) instead of the machine's own, and not to sign
- * with a key that is not the account's. A push then fails where it would otherwise have succeeded as somebody else.
+ * What a launch is given when the project's key for this account is expected but cannot be served: git is told to offer no
+ * identity at all (no agent, no default key file, no password) instead of the machine's own, and not to sign with a key
+ * that is not the project's. A push then fails where it would otherwise have succeeded as somebody else.
  *
- * Any generated key (a push key OR a signing-only one) closes ssh, because the account is Ferretry's to speak for; a
- * slot holding the person's OWN key is theirs and is never blocked here. Git reads `GIT_SSH_COMMAND` before
- * `core.sshCommand` before `GIT_SSH`, and a login's environment may set either variable, so the command is set in BOTH
- * places: this part is merged after the login (core ferrets), so `GIT_SSH_COMMAND` here is what git runs. Signing is
- * switched off twice too: as settings, and as the END of `GIT_CONFIG_PARAMETERS` (git applies it last, so a login's own
- * parameters cannot keep signing on).
+ * Git reads `GIT_SSH_COMMAND` before `core.sshCommand` before `GIT_SSH`, and a login's environment may set either variable,
+ * so the command is set in BOTH places: this part is merged after the login (core ferrets), so `GIT_SSH_COMMAND` here is
+ * what git runs. Signing is switched off twice too (as settings, and as the END of `GIT_CONFIG_PARAMETERS`, which git applies
+ * last, so a login's own parameters cannot keep signing on), unless the account's own GPG signer is served (`gpg`), which is a
+ * separate capability that is served or refused on its own.
  */
-export function noIdentityEnvironment(account: GitAccount): Readonly<Record<string, string>> {
-  const { ssh, signing } = account.keys;
-  if (!keptHere(ssh) && !keptHere(signing)) return {};
-  const settings: [string, string][] = [];
-  const env: Record<string, string> = {};
-  if (ssh?.source !== 'own') {
-    settings.push(['core.sshCommand', NO_IDENTITY_SSH], ['url.git@github.com:.insteadOf', 'https://github.com/']);
-    env['GIT_SSH_COMMAND'] = NO_IDENTITY_SSH;
-  }
-  if (signing?.source !== 'own') {
+
+export function noIdentityEnvironment(account?: GitAccount, gpg?: GpgKit): Readonly<Record<string, string>> {
+  const forge = forgeFor(account?.provider ?? 'github');
+  // The identity words (and the GPG signer, when it is served) are still given: only the ssh identity and a signing key that is not
+  // the project's are taken away.
+  const base = account === undefined ? {} : gitEnvironment(account, undefined, gpg);
+  const settings: [string, string][] = [
+    ['core.sshCommand', NO_IDENTITY_SSH],
+    [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
+  ];
+  const env: Record<string, string> = { ...base, GIT_SSH_COMMAND: NO_IDENTITY_SSH };
+  if (gpg === undefined) {
     for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
-    // Git applies GIT_CONFIG_PARAMETERS AFTER GIT_CONFIG_COUNT, and a login may set it to keep signing on. Core ferrets
-    // appends this value to the login's, so these entries come last, in git's own quoted `'key'='value'` form, and win.
     env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => `'${key}'='false'`).join(' ');
   }
-  env['GIT_CONFIG_COUNT'] = String(settings.length);
+  const first = Number(base['GIT_CONFIG_COUNT'] ?? '0');
+  env['GIT_CONFIG_COUNT'] = String(first + settings.length);
   settings.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${String(index)}`] = key;
-    env[`GIT_CONFIG_VALUE_${String(index)}`] = value;
+    env[`GIT_CONFIG_KEY_${String(first + index)}`] = key;
+    env[`GIT_CONFIG_VALUE_${String(first + index)}`] = value;
   });
   return env;
 }
-
 /**
  * What git is told for the account. `kit` is the SSH side (an agent, for pushing or for SSH signing); `gpg` is the
  * OpenPGP signer with its public-only `GNUPGHOME`. An account signs with one of them: a GPG kit means `gpg.format`
@@ -102,9 +98,10 @@ export function gitEnvironment(
   kit: AccountKit | undefined,
   gpg?: GpgKit,
 ): Readonly<Record<string, string>> {
+  const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
     ['user.name', clean(account.name ?? '') || account.login],
-    ['user.email', noreplyEmail(account)],
+    ['user.email', forge.noreplyEmail(account)],
   ];
   if (kit?.signing)
     settings.push(
@@ -122,7 +119,10 @@ export function gitEnvironment(
       ['tag.gpgsign', 'true'],
     );
   if (kit?.auth)
-    settings.push(['core.sshCommand', sshCommand(kit)], ['url.git@github.com:.insteadOf', 'https://github.com/']);
+    settings.push(
+      ['core.sshCommand', sshCommand(kit)],
+      [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
+    );
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
   if (kit !== undefined) env['SSH_AUTH_SOCK'] = kit.socket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;

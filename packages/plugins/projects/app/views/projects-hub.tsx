@@ -29,7 +29,8 @@ import type { ProjectRegistration, ProjectsConnectAccount, RegisterProjectReques
 import { ChoiceCards } from '@ferretry/app';
 import { FolderOpen, GitBranch, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { RecentProjectOption } from '../lib/discoveries.ts';
+import type { SuggestionStopReason } from '../../contract/index.ts';
+import type { SuggestedRow } from '../lib/suggestions-model.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
 import type { CreateDraft } from '../features/create-project/create-project-model.ts';
@@ -37,7 +38,7 @@ import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/ferrets.ts';
 import { AddProjectForm } from './add-project-form.tsx';
 import { ProjectCard } from './project-card.tsx';
-import { ProjectDiscoveries } from './project-discoveries.tsx';
+import { ProjectSuggestions } from './project-suggestions.tsx';
 
 import { Loading } from '@ferretry/app/ui';
 import {
@@ -49,9 +50,18 @@ import {
 
 interface ProjectsHubProps {
   readonly slice: ProjectsSlice;
-  /** The authoritative unregistered-path projection; `null` = ferrets unread. */
-  readonly discoveries: readonly RecentProjectOption[] | null;
-  readonly ferretsError: string | null;
+  /** The one suggested-folders list (the daemon's scan and the folders ferrets used); `null` = nothing read. */
+  readonly suggestions: readonly SuggestedRow[] | null;
+  /** Why nothing could be read, when that is what happened. */
+  readonly suggestionsError: string | null;
+  /** The daemon is looking through the home folder now. */
+  readonly scanning?: boolean;
+  /** The last look did not see everything, and why. */
+  readonly stoppedBy?: SuggestionStopReason;
+  /** "Not now" on one suggested folder. */
+  readonly onNotNow?: (path: string) => void;
+  /** "Look again". */
+  readonly onLookAgain?: () => void;
   /** The ferret list the page read, for each card's "N ferrets"; `null`/absent = unread, so no count is claimed. */
   readonly ferrets?: readonly FerretRow[] | null;
   /** The daemon this registry belongs to: where a card's "Start a ferret here" goes. Without it the card has no start button. */
@@ -140,8 +150,12 @@ function RegisteredNotice({
 
 export function ProjectsHub({
   slice,
-  discoveries,
-  ferretsError,
+  suggestions,
+  suggestionsError,
+  scanning = false,
+  stoppedBy,
+  onNotNow = () => undefined,
+  onLookAgain = () => undefined,
   ferrets,
   daemon,
   status,
@@ -197,7 +211,8 @@ export function ProjectsHub({
               Projects
             </Heading>
             <p className="m-0 max-w-prose text-ui leading-base text-muted">
-              The folders this machine knows by name. A folder a ferret used stays a discovery until you confirm it.
+              The folders this machine knows by name. Folders that hold repos are suggested below. Nothing becomes a
+              project until you tap it.
             </p>
           </div>
           <button
@@ -314,10 +329,14 @@ export function ProjectsHub({
           </section>
         )}
 
-        <ProjectDiscoveries
-          discoveries={discoveries}
-          ferretsError={ferretsError}
+        <ProjectSuggestions
+          rows={suggestions}
+          unreadReason={suggestionsError}
           status={status}
+          scanning={scanning}
+          stoppedBy={stoppedBy}
+          onNotNow={onNotNow}
+          onLookAgain={onLookAgain}
           onConfirm={path => {
             void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
               if (accepted) setConfirmed(path);

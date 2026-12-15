@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import appHalf from '../../../app/index.ts';
 import { buttonNamed, click, mount, q, settle, settleUntil } from '../../support/app-dom.ts';
 import { hubot, NOW, scriptedGithub } from '../../support/scripted-github.ts';
+import type { ProjectsConnectAccount } from '@ferretry/plugin-projects/contract';
 
 const mounts: Array<{ unmount: () => Promise<void> }> = [];
 afterEach(async () => {
@@ -16,6 +17,50 @@ afterEach(async () => {
 const HOOK = 'projects.connect-account';
 
 describe('the connect card given to Projects', () => {
+  it('confirms project keys through its own client only after the exact project/account record is complete', async () => {
+    const projectId = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
+    const key = {
+      projectId,
+      accountId: hubot.id,
+      projectName: 'App',
+      title: 'Ferretry test · App',
+      publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLICPUBLIC',
+      fingerprint: `SHA256:${'A'.repeat(43)}`,
+      complete: true,
+      authKeyId: '1',
+      signingKeyId: '2',
+      createdAt: new Date(NOW).toISOString(),
+    };
+    for (const complete of [false, true]) {
+      const { client, calls } = scriptedGithub({
+        projectKeys: { keys: [{ ...key, complete }], pending: [], problems: [] },
+      });
+      const provided = appHalf.shell?.hooks?.[HOOK]?.({
+        client: client as never,
+        daemon: 'workstation',
+      }) as ProjectsConnectAccount;
+      expect(await provided.projectKeyStatus?.(projectId, [hubot.id])).toEqual({
+        phase: complete ? 'ready' : 'waiting',
+      });
+      expect(await provided.projectKeyStatus?.(projectId, ['github-999'])).toEqual({ phase: 'waiting' });
+      expect(calls.every(call => call.route === 'GET /v1/git-accounts/project-keys')).toBe(true);
+    }
+    const { client } = scriptedGithub({
+      projectKeys: {
+        keys: [],
+        pending: [],
+        problems: [{ projectId, accountId: hubot.id, message: 'GitHub refused the key' }],
+      },
+    });
+    const provided = appHalf.shell?.hooks?.[HOOK]?.({
+      client: client as never,
+      daemon: 'workstation',
+    }) as ProjectsConnectAccount;
+    expect(await provided.projectKeyStatus?.(projectId, [hubot.id])).toEqual({
+      phase: 'failed',
+      message: 'GitHub refused the key',
+    });
+  });
   it('is provided under the name Projects offers, as a component', () => {
     const { client } = scriptedGithub();
     const given = appHalf.shell?.hooks?.[HOOK]?.({ client: client as never, daemon: 'workstation' }) as {
@@ -67,8 +112,8 @@ describe('the connect card for one login (B5-19 S7)', () => {
     );
     await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
     await click(buttonNamed(mounted.container, 'Continue to GitHub'));
-    await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/github/device'), 400);
-    const start = calls.find(call => call.route === 'POST /v1/git-accounts/github/device');
+    await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/:provider/device'), 400);
+    const start = calls.find(call => call.route === 'POST /v1/git-accounts/:provider/device');
     expect(start?.init?.body).toEqual({ signingFormat: 'ssh', expectedLogin: 'adelphi-liong' });
     // The code card says it too, while the person signs in.
     expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toContain('@adelphi-liong');

@@ -11,9 +11,7 @@ const USAGE = 2;
 const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.json === true;
 
 function describe(account: GitAccount): string {
-  const keys = [account.keys.ssh === undefined ? '' : 'ssh', account.keys.signing === undefined ? '' : 'signing']
-    .filter(Boolean)
-    .join('+');
+  const keys = account.keys.signing === undefined ? '' : 'gpg signing';
   return `${account.id}  ${account.login}${account.name === undefined ? '' : ` (${account.name})`}  keys: ${keys || 'none'}`;
 }
 
@@ -21,6 +19,9 @@ function describe(account: GitAccount): string {
  * Git accounts (cli half): `fy git account add|ls|rm`. Every answer is names and ids; no route behind these returns a
  * token. `add` shows the code and polls the flow until GitHub answers.
  */
+/** GitHub is the only provider with a sign-in today. */
+const flowProvider = 'github';
+
 export default implementCli(manifest, {
   build: context => {
     const { client, io, sleep } = context;
@@ -28,7 +29,9 @@ export default implementCli(manifest, {
       verbs: {
         ...ghVerbs(context),
         'git account add': async invocation => {
-          const flow = await client.call<GitDeviceFlow>('POST /v1/git-accounts/github/device');
+          const flow = await client.call<GitDeviceFlow>('POST /v1/git-accounts/:provider/device', {
+            params: { provider: flowProvider },
+          });
           if (wantsJson(invocation)) io.out(JSON.stringify({ flow }));
           else
             io.out(`Open ${flow.verificationUri} and type:  ${flow.userCode}\nWaiting for you to authorize Ferretry…`);
@@ -39,8 +42,8 @@ export default implementCli(manifest, {
               return FAILED;
             }
             await sleep(seconds(interval));
-            const status = await client.call<GitDeviceFlowStatus>('GET /v1/git-accounts/github/device/:flowId', {
-              params: { flowId: flow.flowId },
+            const status = await client.call<GitDeviceFlowStatus>('GET /v1/git-accounts/:provider/device/:flowId', {
+              params: { provider: flowProvider, flowId: flow.flowId },
             });
             if (status.status === 'pending' || status.status === 'slow_down') {
               interval = status.interval;
@@ -68,7 +71,7 @@ export default implementCli(manifest, {
         'git account rm': async invocation => {
           const wanted = invocation.args[0]?.trim() ?? '';
           if (wanted === '') {
-            io.err('name the account: its id (gha_…) or its login');
+            io.err('name the account: its id (github-…) or its login');
             return USAGE;
           }
           const accounts = await client.call<readonly GitAccount[]>('GET /v1/git-accounts');

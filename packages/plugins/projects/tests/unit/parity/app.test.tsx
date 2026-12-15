@@ -56,15 +56,15 @@ describe('app parity', () => {
 
     // Bound to a daemon, the registry page draws the registered row, the add form's disclosure and the discoveries.
     const page = await mount(routed(<ProjectsPage client={scripted(ROUTES)} daemon="workstation" />));
-    await settled(page, c => c.querySelector('[data-project-discovery]') !== null, 'the registry page');
+    await settled(page, c => c.querySelector('[data-project-suggestion]') !== null, 'the registry page');
     expect(must(page.container.querySelector('#projects-heading'), 'the heading').textContent).toBe('Projects');
     expect(must(page.container.querySelector('h3 a'), 'the registered row').getAttribute('href')).toBe(
       projectPath('workstation', PROJECT.id),
     );
     expect(page.container.querySelector('[aria-controls="add-project-form"]')).not.toBeNull();
     expect(
-      [...page.container.querySelectorAll('[data-project-discovery]')].map(row =>
-        row.getAttribute('data-project-discovery'),
+      [...page.container.querySelectorAll('[data-project-suggestion]')].map(row =>
+        row.getAttribute('data-project-suggestion'),
       ),
     ).toEqual(['/home/k/scratch']);
     await page.unmount();
@@ -123,7 +123,7 @@ describe('app parity', () => {
     await detail.unmount();
 
     const hub = await mount(routed(<ProjectsPage client={scripted(ROUTES)} daemon="workstation" />));
-    await settled(hub, c => c.querySelector('[data-project-discoveries]') !== null, 'the discoveries');
+    await settled(hub, c => c.querySelector('[data-project-suggestions]') !== null, 'the discoveries');
     await interact(() =>
       must(hub.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure').dispatchEvent(
         clickEvent(),

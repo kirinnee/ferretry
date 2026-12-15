@@ -8,7 +8,6 @@ import {
   settingsOf,
   WATCH_CADENCE_MS,
   type WatchedPull,
-  type WatchedRepo,
 } from '../../contract/index.ts';
 import { intervalFor, isViewed } from '../../daemon/features/watch/cadence.ts';
 import { foldCi } from '../../daemon/features/watch/ci-fold.ts';
@@ -166,21 +165,18 @@ describe('buzzOf: words only', () => {
   });
 });
 
-describe('cadence', () => {
-  const repoWith = (ci: WatchedPull['ci']): WatchedRepo => ({
-    repo,
-    account: 'gha_1',
-    login: 'me',
-    pulls: [pull({ ci })],
-    checkedAt: '2026-11-01T00:00:00Z',
-  });
-  test('30 s with CI running or queued, 60 s with a screen open, 5 min otherwise', () => {
-    expect(intervalFor([repoWith('running')], false)).toBe(WATCH_CADENCE_MS.running);
-    expect(intervalFor([repoWith('queued')], true)).toBe(WATCH_CADENCE_MS.running);
-    expect(intervalFor([repoWith('passing')], true)).toBe(WATCH_CADENCE_MS.viewed);
-    expect(intervalFor([repoWith('passing')], false)).toBe(WATCH_CADENCE_MS.idle);
+describe('cadence (per repository)', () => {
+  test('20 s where a PR is open or CI is queued or running, 60 s with a screen open, 5 min otherwise', () => {
+    expect(intervalFor([pull({ ci: 'running' })], false)).toBe(WATCH_CADENCE_MS.hot);
+    expect(intervalFor([pull({ ci: 'queued' })], true)).toBe(WATCH_CADENCE_MS.hot);
+    // An open PR with settled CI is still the level check's business.
+    expect(intervalFor([pull({ ci: 'passing' })], false)).toBe(WATCH_CADENCE_MS.hot);
+    expect(intervalFor([pull({ ci: 'none' })], true)).toBe(WATCH_CADENCE_MS.hot);
+    // No PR open and nothing running: quiet, so a screen speeds it to a minute and nothing else does.
+    expect(intervalFor([], true)).toBe(WATCH_CADENCE_MS.viewed);
     expect(intervalFor([], false)).toBe(WATCH_CADENCE_MS.idle);
-    expect(WATCH_CADENCE_MS).toMatchObject({ running: 30_000, viewed: 60_000, idle: 300_000 });
+    expect(intervalFor([pull({ state: 'merged', ci: 'passing' })], false)).toBe(WATCH_CADENCE_MS.idle);
+    expect(WATCH_CADENCE_MS).toMatchObject({ hot: 20_000, viewed: 60_000, idle: 300_000 });
   });
   test('a screen counts as open for a little over two reads', () => {
     expect(isViewed(undefined, 1_000_000)).toBe(false);
@@ -244,7 +240,8 @@ describe('repos', () => {
   const account = (id: string): GitAccount => ({
     id: id as GitAccount['id'],
     provider: 'github',
-    githubId: 1,
+    host: 'github.com',
+    hostUserId: '1',
     login: `u-${id}`,
     scopes: [],
     keys: {},
@@ -259,25 +256,25 @@ describe('repos', () => {
     expect(repoRefOf({ path: '.', remote: 'https://github.com/octo/widgets' })).toBeUndefined();
   });
   test('a repo’s own account wins over the project’s first; a link to a gone account reads as none', () => {
-    const accounts = [account('gha_1'), account('gha_2')];
+    const accounts = [account('github-1'), account('github-2')];
     const p = project({
-      accounts: ['gha_1'],
+      accounts: ['github-1'],
       repos: [
         { path: 'a', provider: 'github', remote: 'https://github.com/octo/a' },
-        { path: 'b', provider: 'github', remote: 'https://github.com/octo/b', account: 'gha_2' },
-        { path: 'c', provider: 'github', remote: 'https://github.com/octo/c', account: 'gha_9' },
+        { path: 'b', provider: 'github', remote: 'https://github.com/octo/b', account: 'github-2' },
+        { path: 'c', provider: 'github', remote: 'https://github.com/octo/c', account: 'github-9' },
         { path: 'd', provider: 'github', remote: 'https://github.com/octo/A' },
       ],
     });
     const out = reposOf(p, accounts);
     expect(out.map(each => [each.repo.name, each.account?.id])).toEqual([
-      ['a', 'gha_1'],
-      ['b', 'gha_2'],
+      ['a', 'github-1'],
+      ['b', 'github-2'],
       ['c', undefined],
     ]);
   });
   test('a project with no accounts reads every repo as needing one', () => {
     const p = project({ repos: [{ path: 'a', provider: 'github', remote: 'https://github.com/octo/a' }] });
-    expect(reposOf(p, [account('gha_1')])[0]?.account).toBeUndefined();
+    expect(reposOf(p, [account('github-1')])[0]?.account).toBeUndefined();
   });
 });

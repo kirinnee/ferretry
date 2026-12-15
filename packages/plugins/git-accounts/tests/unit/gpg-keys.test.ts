@@ -32,7 +32,7 @@ import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
 import { tmpRunFolder } from './run-folder.ts';
 
-const ACCOUNT = 'gha_4242';
+const ACCOUNT = 'github-4242';
 const EMAIL = '4242+octo-fake@users.noreply.github.com';
 const CLIENT = 'Ov23FAKECLIENTID';
 const HAVE_SSH = ['ssh-agent', 'ssh-add'].every(tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0);
@@ -41,7 +41,8 @@ const HAVE_GPG = ['gpg', 'curl', 'git'].every(tool => spawnSync('which', [tool],
 const account = (extra: Partial<GitAccount> = {}): GitAccount => ({
   id: ACCOUNT as GitAccount['id'],
   provider: 'github',
-  githubId: 4242,
+  host: 'github.com',
+  hostUserId: '4242',
   login: 'octo-fake',
   name: 'Octo Fake',
   scopes: [],
@@ -51,13 +52,13 @@ const account = (extra: Partial<GitAccount> = {}): GitAccount => ({
 });
 
 const GPG_KIT: GpgKit = {
-  home: '/run/fy/gha_4242.gpg-public',
+  home: '/run/fy/github-4242.gpg-public',
   fingerprint: 'A'.repeat(40),
-  program: '/run/fy/gha_4242.gpg-sign',
+  program: '/run/fy/github-4242.gpg-sign',
 };
 const SSH_KIT: AccountKit = {
-  socket: '/run/fy/gha_4242.sock',
-  publicKeyFile: '/run/fy/gha_4242.pub',
+  socket: '/run/fy/github-4242.sock',
+  publicKeyFile: '/run/fy/github-4242.pub',
   knownHosts: '/run/fy/known_hosts',
   auth: true,
   signing: false,
@@ -94,7 +95,7 @@ describe('what git is told for a GPG key (the launch environment)', () => {
     const env = gitEnvironment(account(), SSH_KIT, GPG_KIT);
     const settings = new Map(settingsOf(env));
     expect(settings.get('gpg.format')).toBe('openpgp');
-    expect(settings.get('core.sshCommand')).toContain('IdentityAgent=/run/fy/gha_4242.sock');
+    expect(settings.get('core.sshCommand')).toContain('IdentityAgent=/run/fy/github-4242.sock');
     expect(env['SSH_AUTH_SOCK']).toBe(SSH_KIT.socket);
     expect(env['GNUPGHOME']).toBe(GPG_KIT.home);
   });
@@ -137,8 +138,9 @@ describe('the GPG request and answer', () => {
     expect(GitKeyRequestSchema.safeParse({ purpose: 'signing', format: 'gpg', keyBlock: 'not a key' }).success).toBe(
       false,
     );
-    // The older SSH request is unchanged.
-    expect(GitKeyRequestSchema.safeParse({ purpose: 'both' }).success).toBe(true);
+    // An SSH request is no request any more: every project makes its own key.
+    expect(GitKeyRequestSchema.safeParse({ purpose: 'both' }).success).toBe(false);
+    expect(GitKeyRequestSchema.safeParse({ purpose: 'auth', publicKey: 'ssh-ed25519 AAAA' }).success).toBe(false);
   });
 
   test('no field of the GPG answer is named like a secret', () => {
@@ -188,7 +190,10 @@ class GpgGithub extends FakeGithub {
   /** `key_id`s the account lists. */
   listed: string[] = [];
   readonly deleted: string[] = [];
+  /** The project keys (ssh) made and deleted beside the GPG key: their own ids and their own list. */
+  readonly projectKeysDeleted: string[] = [];
   #next = 700;
+  #nextKey = 9000;
 
   readonly keyFetch = async (url: URL, init?: RequestInit): Promise<Response> => {
     const method = init?.method ?? 'GET';
@@ -238,12 +243,16 @@ class GpgGithub extends FakeGithub {
       }
       return Response.json({ id: this.#next, name: body.name }, { status: 201 });
     }
-    if (url.host === 'api.github.com' && url.pathname === '/user/keys' && method === 'POST') {
-      this.#next += 1;
-      return Response.json({ id: this.#next }, { status: 201 });
+    if (url.host === 'api.github.com' && /^\/user\/(keys|ssh_signing_keys)$/u.test(url.pathname) && method === 'POST') {
+      this.#nextKey += 1;
+      return Response.json({ id: this.#nextKey }, { status: 201 });
     }
-    if (url.host === 'api.github.com' && /^\/user\/keys\/[0-9]+$/u.test(url.pathname) && method === 'DELETE') {
-      this.deleted.push(url.pathname);
+    if (
+      url.host === 'api.github.com' &&
+      /^\/user\/(keys|ssh_signing_keys)\/[0-9]+$/u.test(url.pathname) &&
+      method === 'DELETE'
+    ) {
+      this.projectKeysDeleted.push(url.pathname);
       return new Response(null, { status: 204 });
     }
     const gone = /^\/user\/gpg_keys\/([0-9]+)$/u.exec(url.pathname);
@@ -302,7 +311,16 @@ function realGpg(home: string) {
   return {
     trace,
     children,
-    spawn: (program: string, args: readonly string[], options?: SpawnOptions) => run(baseName(program), args, options),
+    spawn: async (program: string, args: readonly string[], options?: SpawnOptions): Promise<SpawnResult> => {
+      // The test host's clock only moves when told, so the daemon's agent readiness wait (it sleeps on that clock) would
+      // never wake if the agent was not listening yet at the first probe: wait for it in real time here instead.
+      const probe = baseName(program) === 'ssh-add' && args[0] === '-l';
+      for (let attempt = 0; ; attempt += 1) {
+        const result = await run(baseName(program), args, options);
+        if (!probe || result.exitCode !== 2 || attempt >= 100) return result;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    },
     start,
   };
 }
@@ -315,7 +333,15 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
   const runFolder = tmpRunFolder();
   const home = mkdtempSync(`${scratch}/home-`);
   const held: { source?: Source; state?: StatePort } = {};
-  const impl = gitAccountsDaemon({ runFolder });
+  const impl = gitAccountsDaemon({
+    runFolder,
+    commonDirectory: async folder => {
+      const root = (projects as { path: string }[]).find(
+        project => folder === project.path || folder.startsWith(`${project.path}/`),
+      );
+      return root === undefined ? undefined : `${root.path}/.git`;
+    },
+  });
   const wrapped = {
     ...impl,
     build: (ctx: never) => {
@@ -337,7 +363,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     ...ghHost('/usr/bin', ['/usr/bin/gpg', '/usr/bin/curl', '/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
     spawn: real.spawn,
     start: real.start,
-    config: { 'git-accounts.yaml': { github: { clientId: CLIENT } } },
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
   });
   const responses: string[] = [];
   const request = async (method: string, path: string, body?: unknown) => {
@@ -644,7 +670,7 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
       });
       expect(held.status).toBe(200);
       const after = (await world.request('GET', '/v1/git-accounts')).json<GitAccount[]>();
-      expect(after[0]?.keys.signing?.githubKeyId).toBeUndefined();
+      expect(after[0]?.keys.signing?.hostKeyId).toBeUndefined();
       expect(after[0]?.keys.signing?.format).toBe('gpg');
       await world.request('DELETE', `/v1/git-accounts/${ACCOUNT}/keys/signing`);
       expect(github.deleted).toEqual([]);
@@ -963,7 +989,7 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
       expect(again.fingerprint).toBe(first.fingerprint);
       expect(github.registered).toHaveLength(1);
       const ssh = await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'signing' });
-      expect(ssh.status).toBe(409);
+      expect(ssh.status).toBe(400);
     } finally {
       await world.host.stop();
     }
@@ -985,11 +1011,17 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
   }, 90_000);
 
   test.skipIf(!HAVE_SSH)(
-    'a push key and a GPG signing key side by side: ssh pushes, gpg signs, and removing the push key keeps the signing key working',
+    'the project key and a GPG signing key side by side: ssh pushes as the project, gpg signs, and removing the GPG key keeps the push key working',
     async () => {
-      const { github, world, project } = await setup('both');
+      const { world, project } = await setup('both');
       try {
-        expect((await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'auth' })).status).toBe(200);
+        // The project's own push key is made when the project has the account: wait for it.
+        for (
+          let round = 0;
+          round < 500 && (await paneEnvFor(world, project.path))['SSH_AUTH_SOCK'] === undefined;
+          round += 1
+        )
+          await new Promise(resolve => setTimeout(resolve, 5));
         const gpg = GitGpgKeyResultSchema.parse(
           (
             await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'signing', format: 'gpg' })
@@ -1007,16 +1039,13 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         expect((await git(['commit', '--allow-empty', '-q', '-m', 'both'])).status).toBe(0);
         expect((await git(['verify-commit', 'HEAD'])).status).toBe(0);
 
-        // The push key goes; its sealed private half goes with it, and the GPG key is untouched.
-        expect((await world.request('DELETE', `/v1/git-accounts/${ACCOUNT}/keys/auth`)).status).toBe(200);
-        expect(await world.sealed.keys?.get(ACCOUNT as never)).toBeUndefined();
-        expect(await world.sealed.keys?.get(`${ACCOUNT}:gpg` as never)).toContain('PRIVATE KEY BLOCK');
-        const left = (await world.request('GET', '/v1/git-accounts')).json<GitAccount[]>();
-        expect(left[0]?.keys.ssh).toBeUndefined();
-        expect(left[0]?.keys.signing?.format).toBe('gpg');
-        expect(github.registered).toHaveLength(1);
+        // Removing the GPG key leaves the project's push key in place; the push key is not the account's to remove here.
+        expect((await world.request('DELETE', `/v1/git-accounts/${ACCOUNT}/keys/signing`)).status).toBe(200);
+        expect(await world.sealed.keys?.get(`${ACCOUNT}:gpg` as never)).toBeUndefined();
+        expect((await world.request('DELETE', `/v1/git-accounts/${ACCOUNT}/keys/auth`)).status).toBe(404);
         const after = await paneEnvFor(world, project.path);
-        expect(after['SSH_AUTH_SOCK']).toBeUndefined();
+        expect(after['SSH_AUTH_SOCK']).toBeDefined();
+        expect(new Map(settingsOf(after)).get('gpg.format')).toBe('ssh');
         expect(
           (await gitIn(project.path, world.home, after)(['commit', '--allow-empty', '-q', '-m', 'after'])).status,
         ).toBe(0);

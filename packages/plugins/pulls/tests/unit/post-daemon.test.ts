@@ -14,13 +14,13 @@ const project = (): ProjectInfo =>
     id: P1,
     path: '/work/demo',
     name: 'demo',
-    accounts: ['gha_4242'],
+    accounts: ['github-4242'],
     repos: [{ path: '.', remote: 'https://github.com/octo/demo', provider: 'github' }],
   }) as ProjectInfo;
 
 const ID = 'req-aaaaaaaaaaaaaaaa';
 /** The account the person was shown on the button (the fake's one connected account). */
-const SHOWN = { id: 'gha_4242', login: 'octo-fake' };
+const SHOWN = { id: 'github-4242', login: 'octo-fake' };
 const BASE = `/v1/pulls/${P1}/octo~demo/7`;
 
 async function boot(
@@ -93,7 +93,7 @@ describe('POST …/comment', () => {
       replayed: false,
     });
     expect(posted(w).map(call => [call.path, call.body, call.account])).toEqual([
-      ['/repos/octo/demo/issues/7/comments', { body: 'Looks good to me.' }, 'gha_4242'],
+      ['/repos/octo/demo/issues/7/comments', { body: 'Looks good to me.' }, 'github-4242'],
     ]);
   });
 
@@ -177,7 +177,7 @@ describe('POST …/comment', () => {
     expect(line.event).toBe('pulls.comment.posted');
     expect(line.subject).toBe(P1);
     expect(line.outcome).toBe('succeeded');
-    const shared = { repo: 'octo/demo', number: 7, kind: 'comment', requestId: ID, account: 'gha_4242' };
+    const shared = { repo: 'octo/demo', number: 7, kind: 'comment', requestId: ID, account: 'github-4242' };
     expect(line.detail).toEqual({ ...shared, commentId: '9001' });
     const intent = lines(w, 'pulls.comment.intent')[0] as typeof line;
     expect([intent.outcome, intent.subject, intent.detail]).toEqual(['succeeded', P1, shared]);
@@ -201,8 +201,9 @@ describe('POST …/comment', () => {
   test('a call that may have reached GitHub answers "unknown" and is never sent again, under that id', async () => {
     let calls = 0;
     const w = await boot({
-      api: async () => {
-        calls += 1;
+      api: async (_account, call) => {
+        // A post also brings the repository's next look forward (a read): only the POST is what must never be sent twice.
+        if (call.method === 'POST') calls += 1;
         throw new ApiError(502, 'GitHub could not be reached (timeout)', 'provider_unreachable');
       },
     });
@@ -365,7 +366,7 @@ describe('GET …/poster', () => {
     const w = await boot();
     const answer = await w.host.request('GET', `${BASE}/poster`);
     expect(answer.status).toBe(200);
-    expect(answer.json()).toEqual({ id: 'gha_4242', login: 'octo-fake' });
+    expect(answer.json()).toEqual({ id: 'github-4242', login: 'octo-fake' });
   });
 });
 
@@ -408,8 +409,8 @@ describe('the account the person was shown', () => {
   test('a post whose account is not the one the project posts as is refused with our words and sends nothing', async () => {
     const w = await boot();
     for (const [i, shown] of [
-      { id: 'gha_4242', login: 'someone-else' },
-      { id: 'gha_9999', login: 'octo-fake' },
+      { id: 'github-4242', login: 'someone-else' },
+      { id: 'github-9999', login: 'octo-fake' },
     ].entries()) {
       const refused = await w.post(
         'comment',
@@ -434,12 +435,12 @@ describe('the account the person was shown', () => {
     const { account: _shown, ...bare } = comment();
     expect((await w.post('comment', bare)).status).toBe(400);
     expect((await w.post('comment', comment())).status).toBe(201);
-    expect(posted(w).map(call => call.account)).toEqual(['gha_4242']);
+    expect(posted(w).map(call => call.account)).toEqual(['github-4242']);
   });
 
   test('the answer follows the project: when the account changes between the poster read and the tap, the tap is refused', async () => {
     let login = 'octo-fake';
-    const w = await boot({ accounts: async () => [{ id: 'gha_4242', login }] });
+    const w = await boot({ accounts: async () => [{ id: 'github-4242', login }] });
     const shown = (await w.host.request('GET', `${BASE}/poster`)).json() as { id: string; login: string };
     login = 'renamed-fake';
     expect((await w.post('comment', comment({ account: shown }))).status).toBe(409);
@@ -452,7 +453,7 @@ describe('a call that may have reached GitHub is never "unsent"', () => {
     let calls = 0;
     const w = await boot({
       wrap: real => async (account, call) => {
-        calls += 1;
+        if (call.method === 'POST') calls += 1;
         await real(account, call);
         // The seam read the reply as a stream and the stream died: the post is on GitHub.
         throw new TypeError('terminated');
@@ -540,5 +541,23 @@ describe('the audit trail of a post', () => {
     expect(said).toHaveLength(1);
     expect(JSON.stringify(said)).toContain(ID);
     expect(JSON.stringify(said)).not.toContain('Looks good');
+  });
+});
+
+describe('a post brings the next look forward', () => {
+  test('the repository is looked at right after a comment is posted (the edge), with no wait for the timer', async () => {
+    const w = await boot();
+    const looked = () => w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open')).length;
+    expect(looked()).toBe(0);
+    expect((await w.post('comment', comment())).status).toBe(201);
+    // The poke starts the pass without waiting for it; the same pass is what a tick would run.
+    await w.host.runJob('pulls-watch');
+    expect(looked()).toBe(1);
+  });
+
+  test('a refused post pokes nothing', async () => {
+    const w = await boot();
+    expect((await w.post('comment', comment({ account: { id: 'github-9', login: 'someone-else' } }))).status).toBe(409);
+    expect(w.github.seen.filter(call => call.path.startsWith('/repos/octo/demo/pulls?state=open'))).toHaveLength(0);
   });
 });

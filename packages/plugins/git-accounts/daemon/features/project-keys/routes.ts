@@ -8,17 +8,17 @@ import {
 import {
   GIT_ACCOUNT_CODES,
   GitAccountIdSchema,
+  GitGpgKeyResultSchema,
   GitKeyKindSchema,
   GitKeyRemovedSchema,
   GitKeyRequestSchema,
-  GitGpgKeyResultSchema,
-  GitKeyResultSchema,
+  GitProjectKeysAnswerSchema,
   GPG_KEY_BLOCK_MAX,
 } from '../../../contract/index.ts';
 import type { GpgKeyService } from '../gpg-keys/service.ts';
-import type { SshKeyService } from './service.ts';
+import type { ProjectKeyService } from './service.ts';
 
-/** A key request is a purpose and, at most, one public key line, or (GPG) an armored secret key to keep. */
+/** A key request is a purpose, a format and, at most, one armored secret key to keep. */
 const MAX_BODY_BYTES = GPG_KEY_BLOCK_MAX + 1024;
 
 function accountOf(call: CallContext) {
@@ -45,28 +45,36 @@ async function requestOf(call: CallContext) {
   if (!parsed.success)
     throw new ApiError(
       400,
-      'a key request is a purpose and optionally a public key (or, for a GPG signing key, a format and an optional key block)',
+      'a key request is a GPG signing key: a purpose of signing, a format of gpg and an optional key block. SSH keys are made for each project, not asked for here',
       GIT_ACCOUNT_CODES.invalidRequest,
     );
   return parsed.data;
 }
 
-/** `POST /v1/git-accounts/:id/keys` and `DELETE /v1/git-accounts/:id/keys/:purpose`. Answers are public facts only. */
-export function sshKeyRoutes(keys: SshKeyService, gpg: GpgKeyService) {
+/**
+ * `GET /v1/git-accounts/project-keys`: the keys Ferretry made for projects, what is waiting to be deleted at the host, and
+ * the keys that should exist and could not be made. Public facts only.
+ * `POST /v1/git-accounts/:id/keys` and `DELETE /v1/git-accounts/:id/keys/:purpose`: an account's GPG signing key.
+ */
+export function keyRoutes(projectKeys: ProjectKeyService, gpg: GpgKeyService) {
   return {
+    'GET /v1/git-accounts/project-keys': async () =>
+      jsonResponse(GitProjectKeysAnswerSchema.parse(await projectKeys.read())),
     'POST /v1/git-accounts/:id/keys': async (call: CallContext) => {
       const id = accountOf(call);
       const request = await requestOf(call);
-      return request.format === 'gpg'
-        ? jsonResponse(GitGpgKeyResultSchema.parse(await gpg.create(id, request)))
-        : jsonResponse(GitKeyResultSchema.parse(await keys.create(id, request)));
+      return jsonResponse(GitGpgKeyResultSchema.parse(await gpg.create(id, request)));
     },
     'DELETE /v1/git-accounts/:id/keys/:purpose': async (call: CallContext) => {
       const kind = GitKeyKindSchema.safeParse(decodeParameter(call.params.get('purpose') ?? ''));
-      if (!kind.success) throw new ApiError(404, 'a key purpose is auth or signing', GIT_ACCOUNT_CODES.invalidRequest);
+      if (!kind.success || kind.data !== 'signing')
+        throw new ApiError(
+          404,
+          'only the signing key of an account can be removed here',
+          GIT_ACCOUNT_CODES.invalidRequest,
+        );
       const id = accountOf(call);
-      const removed = await keys.remove(id, kind.data, gpg);
-      return jsonResponse(GitKeyRemovedSchema.parse(removed));
+      return jsonResponse(GitKeyRemovedSchema.parse(await gpg.remove(id)));
     },
   } satisfies Record<string, RouteHandler>;
 }

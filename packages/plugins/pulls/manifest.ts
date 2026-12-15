@@ -1,11 +1,15 @@
-import { definePlugin, route, screen } from '@ferretry/kernel/manifest';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
-import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 import {
+  FERRET_PR_SLOT,
+  FERRET_PR_VERBS,
+  FERRET_PULL_ROUTE,
+  FERRET_PULL_ROUTE_OPTIONS,
   PULLS_AUDIT,
   PULLS_AUDIT_SKIP,
   PULLS_CACHE,
@@ -52,6 +56,7 @@ export default definePlugin({
   // E2 buzzes the phone through Access when it is there; without it the watch still keeps and shows PRs.
   // E7 records every post through Gate's audit door; with no Gate no post is made.
   // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
+  // P10: a ferret's poke is limited to its own project, and Ferrets says which folder a ferret works in.
   uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },
@@ -66,6 +71,18 @@ export default definePlugin({
         audit: PULLS_AUDIT_SKIP.read,
         guard: PULLS_GUARD,
       }),
+      // P10 · the edge: a ferret (or the daemon) just pushed, opened or merged, so that repository is looked at now. Names a
+      // repository and one reason word; brings a look forward and reads nothing back, so any caller may make it.
+      route('POST /v1/pulls/poke', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: 'brings a look at a repository forward; nothing is changed and no text is recorded' },
+        guard: { none: 'one word naming whether a look was scheduled; no PR text and never a token' },
+        naturallyIdempotent:
+          'a repeat joins the look already wanted for that repository (one real look per 5 s), so it changes nothing more',
+      }),
       route('PATCH /v1/pulls/watch/:project', {
         minimum: 'operator',
         caller: 'person',
@@ -74,7 +91,7 @@ export default definePlugin({
         audit: audit(PULLS_AUDIT.watchChanged),
         guard: PULLS_GUARD,
       }),
-      // E8 (CI data): a person's read of a project repository's CI. Names, statuses and times; logs are never read.
+      // E8 (CI data): a person's read of a project repository's CI. Names, statuses and times.
       route('GET /v1/pulls/:project/:repo/runs', {
         minimum: 'operator',
         caller: 'person',
@@ -90,6 +107,17 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of one CI run’s job and step names, statuses and times' },
         guard: { none: 'job and step names, statuses and times only; no pane, page or vault text' },
+      }),
+      // P4: one job's log. Build output is private (it can name anything), so: person only, read on demand, never stored on disk.
+      route('GET /v1/pulls/:project/:repo/jobs/:jobId/log', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: "a read of one job's log from a repository the project holds; nothing is changed" },
+        guard: {
+          none: 'build output text of a repository the project holds, colours and timestamps removed; no pane, page or vault text, and no token',
+        },
       }),
       // G3 U5: the latest PR of each head branch, any state (ids, states, times, a commit id and a CI word; no text).
       route('GET /v1/pulls/:project/:repo/branches', {
@@ -157,8 +185,13 @@ export default definePlugin({
         audit: PULLS_AUDIT_SKIP.read,
         guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
       }),
+      route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
     ],
+    cli: [verb('pr status', FERRET_PR_VERBS.status), verb('pr logs', FERRET_PR_VERBS.logs)], // P12: fy pr status | logs
   },
+
+  // P12: the one instruction that teaches push, PR and CI to a ferret in a linked project.
+  hooks: { takes: [{ hook: LaunchParts }] },
 
   ui: {
     screens: [
@@ -166,9 +199,13 @@ export default definePlugin({
       screen('pulls', { path: 'pulls', nav: { label: 'PRs & CI', icon: 'git-pull-request', order: 37 } }),
       // E4: the PR page.
       screen('pull', { path: 'pulls/:project/:repo/:number' }),
+      // P12: the same PR page, opened on its CI tab (the strip's "+N more" lands here).
+      screen('pull-ci', { path: 'pulls/:project/:repo/:number/ci' }),
       // E9 (CI run page): one workflow run's jobs, steps and timing. No nav entry: a run is reached from a PR's CI tab.
       screen('ci-run', { path: 'pulls/:project/:repo/runs/:runId' }),
     ],
+    // P12: the PR & CI strip above the composer, for the ferret's own branch.
+    panels: [panel(FERRET_PR_SLOT, { id: 'ferret-pr', order: 35 })],
   },
 
   data: {
