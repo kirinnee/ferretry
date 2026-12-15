@@ -212,7 +212,7 @@ export class WebhookService {
     const file = await this.#read();
     return file.retiring
       .filter(hook => hook.account === id)
-      .map(hook => `webhook ${hook.owner}/${hook.repo} (github.com/${hook.owner}/${hook.repo}/settings/hooks)`);
+      .map(hook => `webhook github.com/${hook.owner}/${hook.repo}/settings/hooks`);
   }
 
   async #retire(file: WebhookFile, gone: readonly HookRecord[]): Promise<void> {
