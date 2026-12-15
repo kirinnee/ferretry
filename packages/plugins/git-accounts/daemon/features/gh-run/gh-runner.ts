@@ -145,13 +145,16 @@ export class GhRunner {
       if (repo === undefined) return refused(NO_REPOSITORY, { account: account.id });
       argv = withRepository(argv, repo);
     }
-    const writeRefused = ghWriteRefusal(
-      argv,
-      repo,
-      projects.find(each => each.id === found?.project),
-      account,
-      accounts,
-    );
+    const writeRefused =
+      caller.ferret === undefined
+        ? undefined
+        : ghWriteRefusal(
+            argv,
+            repo,
+            projects.find(each => each.id === found?.project),
+            account,
+            accounts,
+          );
     if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
 
     return this.#limited(caller, verdict.command, account.id, async () => {
