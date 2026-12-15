@@ -242,6 +242,7 @@ export class DeviceFlows {
         ...(user.name === undefined ? {} : { name: user.name }),
         ...(user.avatarUrl === undefined ? {} : { avatarUrl: user.avatarUrl }),
         scopes,
+        connectedBy: 'device',
       },
       token,
     );

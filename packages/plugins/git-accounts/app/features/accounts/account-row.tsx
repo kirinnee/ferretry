@@ -3,9 +3,17 @@
  * because it deletes those keys on GitHub). The avatar is the login's first letter: the app's Content-Security-Policy
  * lets no image in from GitHub's avatar host, and this screen does not widen it.
  */
+import { ExternalLink } from '@ferretry/app/ui';
 import { useState } from 'react';
-import type { GitAccount, GitProjectKeysAnswer } from '../../../contract/index.ts';
+import {
+  GITHUB_TOKENS_URL,
+  SIGN_IN_REJECTED_WORDS,
+  TOKEN_REJECTED_WORDS,
+  type GitAccount,
+  type GitProjectKeysAnswer,
+} from '../../../contract/index.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
+import { TokenForm } from '../connect/token-form.tsx';
 import { ProjectKeyNotes } from './project-key-notes.tsx';
 import { SigningControls } from './signing-controls.tsx';
 
@@ -33,6 +41,8 @@ function Chip({ on, label }: { readonly on: boolean; readonly label: string }) {
 
 export function AccountRow({ account, busy, onRemove, client, onChanged, projectKeys }: AccountRowProps) {
   const [asking, setAsking] = useState(false);
+  const [addingToken, setAddingToken] = useState(false);
+  const byToken = account.connectedBy === 'token';
   const made = projectKeys.keys.filter(key => key.accountId === account.id);
   const waiting = projectKeys.pending.filter(entry => entry.accountId === account.id);
   const problems = projectKeys.problems.filter(problem => problem.accountId === account.id);
@@ -51,7 +61,10 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
             <span className="whitespace-nowrap">
               {account.name === undefined || account.name === '' ? 'GitHub' : `${account.name} · GitHub`}
             </span>{' '}
-            <span className="whitespace-nowrap">· connected {account.createdAt.slice(0, 10)}</span>
+            <span className="whitespace-nowrap">· connected {account.createdAt.slice(0, 10)}</span>{' '}
+            <span className="whitespace-nowrap" data-connected-by={account.connectedBy ?? 'device'}>
+              · {byToken ? 'by token' : 'by sign-in'}
+            </span>
           </p>
         </div>
         {/* Kept in place (invisible) while the question is open, so the row does not reflow. */}
@@ -77,13 +90,50 @@ export function AccountRow({ account, busy, onRemove, client, onChanged, project
         </span>
         <Chip on={account.keys.signing !== undefined} label="GPG signing key" />
       </div>
+      {account.needsReconnect === true ? (
+        <div className="flex flex-col gap-2" data-testid="git-needs-reconnect">
+          <p role="alert" className="m-0 text-cell text-warn">
+            {byToken ? TOKEN_REJECTED_WORDS : SIGN_IN_REJECTED_WORDS}
+          </p>
+          {byToken && !addingToken ? (
+            <div>
+              <button type="button" className="kt-btn min-h-[44px]" onClick={() => setAddingToken(true)}>
+                Add a new token
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {addingToken ? (
+        <TokenForm
+          client={client}
+          replace
+          expectedLogin={account.login}
+          onConnected={() => {
+            setAddingToken(false);
+            onChanged();
+          }}
+          onClose={() => setAddingToken(false)}
+        />
+      ) : null}
       <ProjectKeyNotes made={made} waiting={waiting} problems={problems} login={account.login} />
       <SigningControls account={account} client={client} onChanged={onChanged} />
       {asking ? (
         <section className="flex flex-col gap-2 rounded-panel bg-warn-bg p-4" aria-label={`Remove @${account.login}?`}>
           <p className="m-0 text-cell leading-base text-muted">
             This deletes the keys Ferretry registered on @{account.login} at GitHub, then forgets its token on this
-            machine. To fully revoke the app, open github.com/settings/applications afterwards.
+            machine.{' '}
+            {byToken ? (
+              <>
+                GitHub keeps the token itself: delete it at{' '}
+                <ExternalLink href={GITHUB_TOKENS_URL} className="text-accent underline">
+                  github.com/settings/tokens
+                </ExternalLink>{' '}
+                too.
+              </>
+            ) : (
+              'To fully revoke the app, open github.com/settings/applications afterwards.'
+            )}
           </p>
           <div className="flex flex-wrap gap-2">
             <button

@@ -78,6 +78,10 @@ export const GitAccountKeysSchema = z.strictObject({
 });
 export type GitAccountKeys = z.infer<typeof GitAccountKeysSchema>;
 
+/** How an account was connected: the OAuth device sign-in, or a classic personal access token typed in (P14). */
+export const GitConnectedBySchema = z.enum(['device', 'token']);
+export type GitConnectedBy = z.infer<typeof GitConnectedBySchema>;
+
 /** What the daemon remembers about an account in the clear, and what every route answers. No secret, no digest. */
 export const GitAccountSchema = z.strictObject({
   id: GitAccountIdSchema,
@@ -91,6 +95,10 @@ export const GitAccountSchema = z.strictObject({
   avatarUrl: z.url().max(500).optional(),
   scopes: z.array(z.string().min(1).max(64)).max(32),
   keys: GitAccountKeysSchema,
+  /** How it was connected. Absent on an account made before this was recorded: that was always the sign-in. */
+  connectedBy: GitConnectedBySchema.optional(),
+  /** GitHub no longer accepts the credential (a 401): the person adds a new token or signs in again. Never stored; read live. */
+  needsReconnect: z.literal(true).optional(),
   createdAt: z.iso.datetime(),
 });
 export type GitAccount = z.infer<typeof GitAccountSchema>;
@@ -142,6 +150,8 @@ export const GitAccountRemovedSchema = z.strictObject({
   gpgUploadsToCheck: z.array(OpenpgpFingerprintSchema).max(8),
   /** Revoking an OAuth token needs the client secret, which Ferretry deliberately does not have. */
   revokeAt: z.url(),
+  /** How the account was connected: a token has no revoke call, so the person deletes it on GitHub too. */
+  connectedBy: GitConnectedBySchema.optional(),
 });
 export type GitAccountRemoved = z.infer<typeof GitAccountRemovedSchema>;
 
@@ -162,6 +172,18 @@ export const GIT_ACCOUNT_CODES = {
   scratchUnusable: 'scratch_unusable',
   unknownProposal: 'unknown_proposal',
   tooManyProposals: 'too_many_proposals',
+  /** A typed token that is not a classic personal access token (fine-grained, an app token, or the wrong shape). */
+  tokenWrongKind: 'token_wrong_kind',
+  /** A classic token that lacks scopes Ferretry needs. */
+  tokenMissingScopes: 'token_missing_scopes',
+  /** GitHub does not accept the token (expired, revoked or mistyped). */
+  tokenRejected: 'token_rejected',
+  /** The account is already connected; the person must choose to replace it. */
+  alreadyConnected: 'already_connected',
+  /** That provider has no token path. */
+  tokenUnsupported: 'token_unsupported',
+  /** The token is for another login than the step needs. */
+  wrongLogin: 'wrong_login',
 } as const;
 
 /** Where a person ends an OAuth app's access to their account. Shown, never opened for them. */

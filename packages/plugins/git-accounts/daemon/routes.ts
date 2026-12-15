@@ -18,10 +18,16 @@ import {
   GitDeviceFlowStatusSchema,
   GitFlowIdSchema,
   GitConnectRequestSchema,
+  GitTokenConnectedSchema,
+  GitTokenRequestSchema,
   type GitProvider,
 } from '../contract/index.ts';
 import type { DeviceFlows } from './lib/device-flow.ts';
 import type { GitAccountsService } from './lib/service.ts';
+import type { TokenConnect } from './lib/token-connect.ts';
+
+/** A typed token is a page of text at most; anything longer is not one. */
+const TOKEN_BODY_BYTES = 2048;
 
 /** The provider a route names, or a 404: only a provider in `GIT_PROVIDERS` has a sign-in. */
 function providerOf(call: CallContext): GitProvider {
@@ -48,6 +54,7 @@ export function actorOf(call: CallContext): AuditActor {
 export function gitAccountRoutes(
   flows: DeviceFlows,
   accounts: GitAccountsService,
+  tokens: TokenConnect,
   record: (draft: AuditDraft) => Promise<void>,
   /** Said once per connect, after the account is stored: the project keys follow it. */
   onConnected: (id: string) => void = () => undefined,
@@ -84,6 +91,38 @@ export function gitAccountRoutes(
         onConnected(connected);
       }
       return jsonResponse(status);
+    },
+    'POST /v1/git-accounts/:provider/token': async (call: CallContext) => {
+      const provider = providerOf(call);
+      let value: unknown;
+      try {
+        value = JSON.parse(await call.request.text(TOKEN_BODY_BYTES));
+      } catch {
+        // Nothing of the body is repeated: it may hold the token.
+        throw new ApiError(400, 'send the token as JSON: { "token": "…" }', GIT_ACCOUNT_CODES.invalidRequest);
+      }
+      const parsed = GitTokenRequestSchema.safeParse(value);
+      if (!parsed.success)
+        throw new ApiError(
+          400,
+          'a token connect sends a token, and replace when asked',
+          GIT_ACCOUNT_CODES.invalidRequest,
+        );
+      const connected = await tokens.connect(
+        provider,
+        parsed.data.token,
+        parsed.data.replace,
+        parsed.data.expectedLogin,
+      );
+      // The audit line names the account only: never the token, its scopes or the request.
+      await record({
+        event: auditKind(GIT_ACCOUNT_AUDIT.added),
+        actor: actorOf(call),
+        subject: connected.accountId,
+        outcome: 'succeeded',
+      }).catch(() => undefined);
+      onConnected(connected.accountId);
+      return jsonResponse(GitTokenConnectedSchema.parse(connected));
     },
     'GET /v1/git-accounts': async () => jsonResponse(GitAccountListSchema.parse(await accounts.list())),
     'DELETE /v1/git-accounts/:id': async (call: CallContext) => {

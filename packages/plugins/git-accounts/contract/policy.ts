@@ -31,6 +31,9 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
     skip: 'a poll; the service records git-account.added once, with the account id, when the flow connects it',
   },
   list: { skip: 'a read of logins and key titles; no token' },
+  token: {
+    skip: 'the route records git-account.added itself, once, with the account id after the token is stored; a refusal files nothing',
+  },
   ghRun: {
     skip: 'the service records git-account.gh.run itself, once per run, with the exit code the route cannot know first',
   },

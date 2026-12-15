@@ -67,6 +67,8 @@ export interface ScriptOptions {
   pressedGate?: Promise<void>;
   /** A pressed poll fails with this, after the gate. */
   pressedFailure?: unknown;
+  /** What each token connect answers, in order (the last repeats): a refusal to throw, or the account it files. */
+  tokenResults?: Array<{ readonly fail: unknown } | { readonly connects: GitAccount }>;
 }
 
 export const stepUpRefusal = () => Object.assign(new Error('step up'), { status: 403, code: 'grant_step_up_required' });
@@ -75,6 +77,7 @@ export function scriptedGithub(options: ScriptOptions = {}) {
   const accounts = [...(options.accounts ?? [])];
   const polls = options.polls ?? [{ status: 'pending', interval: 1 }];
   let polled = 0;
+  let tokensTried = 0;
   let listReads = 0;
   let cancelled = options.cancelledPresses ?? 0;
   const calls: Call[] = [];
@@ -89,6 +92,22 @@ export function scriptedGithub(options: ScriptOptions = {}) {
           listReads += 1;
         }
         return structuredClone(accounts);
+      }
+      if (route === 'POST /v1/git-accounts/:provider/token') {
+        const results = options.tokenResults ?? [];
+        const result = results[Math.min(tokensTried, results.length - 1)];
+        tokensTried += 1;
+        if (result === undefined) throw new Error('no scripted token answer');
+        if ('fail' in result) throw result.fail;
+        const at = accounts.findIndex(each => each.id === result.connects.id);
+        if (at >= 0) accounts.splice(at, 1);
+        accounts.push(result.connects);
+        return {
+          accountId: result.connects.id,
+          login: result.connects.login,
+          scopes: result.connects.scopes,
+          replaced: at >= 0,
+        };
       }
       if (route === 'GET /v1/git-accounts/project-keys')
         return structuredClone(options.projectKeys ?? { keys: [], pending: [], problems: [] });
@@ -119,13 +138,18 @@ export function scriptedGithub(options: ScriptOptions = {}) {
       }
       if (route === 'DELETE /v1/git-accounts/:id') {
         const at = accounts.findIndex(each => each.id === init?.params?.id);
+        const gone = at >= 0 ? accounts[at] : undefined;
         if (at >= 0) accounts.splice(at, 1);
         return {
           id: init?.params?.id,
           removed: true,
           keysLeftOnProvider: options.keysLeftOnProvider ?? [],
           gpgUploadsToCheck: options.gpgUploadsToCheck ?? [],
-          revokeAt: 'https://github.com/settings/applications',
+          revokeAt:
+            gone?.connectedBy === 'token'
+              ? 'https://github.com/settings/tokens'
+              : 'https://github.com/settings/applications',
+          ...(gone?.connectedBy === undefined ? {} : { connectedBy: gone.connectedBy }),
         };
       }
       if (route === 'POST /v1/git-accounts/:id/keys') {

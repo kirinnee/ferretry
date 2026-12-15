@@ -82,7 +82,14 @@ export default definePlugin({
       verb('git account add', {
         summary: 'connect a GitHub account: shows a code to type on GitHub, then waits',
         args: [],
-        options: [{ flag: '--json', help: 'print the code and the result as JSON' }],
+        options: [
+          { flag: '--json', help: 'print the code and the result as JSON' },
+          {
+            flag: '--token',
+            help: 'connect with a classic token typed here (hidden) instead of a code, for orgs that block apps',
+          },
+          { flag: '--replace', help: 'with --token: replace the account if it is already connected' },
+        ],
       }),
       verb('git account ls', {
         summary: 'list the Git accounts connected to this machine (never a token)',

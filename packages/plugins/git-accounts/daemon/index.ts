@@ -37,6 +37,7 @@ import { AccountLocks } from './lib/account-locks.ts';
 import { DeviceFlows } from './lib/device-flow.ts';
 import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
+import { TokenConnect } from './lib/token-connect.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
 import type { ProjectId } from '@ferretry/plugin-projects/contract';
@@ -168,6 +169,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         ghLocator(locatorPorts),
         (id, work) => locks.run(id, work),
       );
+      const tokens = new TokenConnect({
+        http,
+        book,
+        accepted: id => service.accepted(id),
+      });
       // One sealed document and one handle for both kinds of key: two handles over one file would race each other's writes.
       const sealedKeys = needs.sealed.open(kernel.state, GIT_ACCOUNT_KEYS);
       const keyService = new ProjectKeyService({
@@ -262,7 +268,16 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       };
       return {
         routes: {
-          ...gitAccountRoutes(flows, service, async draft => await needs.gate.audit(draft), reconcile),
+          ...gitAccountRoutes(
+            flows,
+            service,
+            tokens,
+            async draft => await needs.gate.audit(draft),
+            id => {
+              service.accepted(id);
+              reconcile();
+            },
+          ),
           ...keyRoutes(keyService, gpgService),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),

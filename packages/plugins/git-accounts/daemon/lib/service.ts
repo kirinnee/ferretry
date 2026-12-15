@@ -5,6 +5,7 @@ import {
   GIT_ACCOUNT_CODES,
   GIT_JOB_LOG_DEFAULT_BYTES,
   GIT_JOB_LOG_MAX_BYTES,
+  GITHUB_TOKENS_URL,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
   type GitAccountId,
@@ -40,6 +41,9 @@ const providerOfId = (id: GitAccountId): GitProvider => {
 };
 
 export class GitAccountsService {
+  /** Accounts GitHub answered 401 to since they were last connected: read live, never stored. */
+  readonly #refused = new Set<GitAccountId>();
+
   constructor(
     private readonly book: AccountBook,
     private readonly http: GithubHttp,
@@ -57,8 +61,20 @@ export class GitAccountsService {
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
   ) {}
 
-  list(): Promise<readonly GitAccount[]> {
-    return this.book.list();
+  async list(): Promise<readonly GitAccount[]> {
+    return (await this.book.list()).map(account =>
+      this.#refused.has(account.id) ? { ...account, needsReconnect: true as const } : account,
+    );
+  }
+
+  /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
+  accepted(id: GitAccountId): void {
+    this.#refused.delete(id);
+  }
+
+  #noteStatus(id: GitAccountId, status: number): void {
+    if (status === 401) this.#refused.add(id);
+    else if (status < 400) this.#refused.delete(id);
   }
 
   find(id: GitAccountId): Promise<GitAccount | undefined> {
@@ -102,6 +118,7 @@ export class GitAccountsService {
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
     });
+    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -128,6 +145,7 @@ export class GitAccountsService {
       bearer: token,
       maxBytes,
     });
+    this.#noteStatus(id, answer.status);
     if (answer.status === 200 && answer.log !== undefined) return answer.log;
     if (answer.status === 404 || answer.status === 410)
       throw new ApiError(
@@ -349,6 +367,7 @@ export class GitAccountsService {
       };
     }
     const left: string[] = [...projectKeys];
+    this.#refused.delete(id);
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
     const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
@@ -378,7 +397,15 @@ export class GitAccountsService {
     }
     await this.book.forget(id);
     await this.removed(id);
-    return { id, removed: true, keysLeftOnProvider: left, gpgUploadsToCheck, revokeAt: forge.revokeUrl };
+    return {
+      id,
+      removed: true,
+      keysLeftOnProvider: left,
+      gpgUploadsToCheck,
+      // A token has no revoke call Ferretry may make (and the OAuth app one is not it): point at the token list.
+      revokeAt: account.connectedBy === 'token' ? GITHUB_TOKENS_URL : forge.revokeUrl,
+      ...(account.connectedBy === undefined ? {} : { connectedBy: account.connectedBy }),
+    };
   }
 
   async #accountOf(id: GitAccountId): Promise<GitAccount> {

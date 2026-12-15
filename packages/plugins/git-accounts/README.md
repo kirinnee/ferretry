@@ -1,0 +1,49 @@
+# Git accounts (`git-accounts`)
+
+GitHub accounts connected to this machine, so ferrets can push, sign and use `gh` as them. The contract for tokens, keys and
+the `gh` seam is [docs/secrets.md](../../../docs/secrets.md) (sections "A Git account's token", "A project's SSH key").
+
+## Two ways to connect one account
+
+| Way                     | Where                                                  | For                                                        |
+| ----------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
+| **Sign in** (default)   | Settings › GitHub accounts, `fy git account add`       | Personal accounts and orgs that allow Ferretry's OAuth app |
+| **Use a token instead** | Under the sign-in button, `fy git account add --token` | Orgs that **block apps** until an org owner approves them  |
+
+Both file the **same account** (`github-<id>`) and seal the credential in the **same store** (`state/git-accounts/tokens.json`).
+Everything after connect is identical: project keys, the push check, pulls and CI. The record says which way it was
+(`connectedBy`: `device` or `token`).
+
+## Connecting with a token
+
+1. Open the link on the screen (or the one `fy git account add --token` prints). It opens GitHub's **new classic token** page with the
+   name and scopes filled in: `repo`, `read:org`, `admin:public_key`, `admin:ssh_signing_key`, `read:user`, `user:email`.
+2. Make the token and paste it into the password field (or the hidden prompt). It is sent once and never shown again.
+3. Ferretry checks it with `GET /user` and refuses, with a sentence, a **fine-grained** token, a token **missing a scope** (it
+   names which), or one GitHub does not accept. A user who is already connected is replaced only if you choose **Replace**.
+
+### What the token can reach
+
+**Everything your GitHub account can reach**, as with the sign-in's `repo` scope. GitHub cannot narrow a classic token to some
+repositories; Ferretry narrows what a ferret may do through the owner map and the push check.
+
+### Organisations with single sign-on (SAML)
+
+A token for an org that enforces SAML must be authorised for it, or the org's repositories answer 404:
+
+1. On GitHub open **Settings › Developer settings › Personal access tokens › Tokens (classic)**.
+2. Next to the token press **Configure SSO**.
+3. Next to the organisation press **Authorize**.
+
+An org may also restrict classic tokens by policy; then only an org owner can allow them.
+
+### Expiry, and disconnecting
+
+- If GitHub answers 401 later, the account shows **"Token expired or revoked. Add a new one."** and **Add a new token** replaces it.
+- **Disconnect does not delete the token on GitHub.** Ferretry has no call for that. It removes the keys it registered and forgets
+  the token here; delete the token at [github.com/settings/tokens](https://github.com/settings/tokens) too.
+
+## Never
+
+- Ferretry **never reads the GitHub CLI's token** and never borrows its client id.
+- No route, command, log or audit line carries a token; the only request that does is `GET /user` to `api.github.com`.
