@@ -25,6 +25,8 @@ function treeBrowser(tree: {
   readonly wide?: readonly string[];
   /** Folders whose listing never answers. */
   readonly hang?: readonly string[];
+  /** A repository's `.git/config` text, by the repository's path. */
+  readonly configs?: Readonly<Record<string, string>>;
 }): FolderBrowser & {
   readonly opened: string[];
   readonly probed: string[];
@@ -95,6 +97,8 @@ function treeBrowser(tree: {
           },
           lookup: async () => 'missing',
           readText: async rel => {
+            const config = /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
+            if (config !== undefined) return tree.configs?.[`${real}/${config}`];
             const name = /^(.+)\/\.git$/u.exec(rel)?.[1];
             return name === undefined ? undefined : gitFiles.get(`${real}/${name}`);
           },
@@ -212,6 +216,26 @@ describe('scanSuggestions: what is left out', () => {
       { path: `${HOME}/ws/mine` },
     ]);
     expect(view(result)).toEqual([`repo ${HOME}/ws/x 1`, `repo ${HOME}/ws/y 1`]);
+  });
+
+  test('a repository is ranked by its remote: a remote is said as host/owner/name, never as written', async () => {
+    const result = await found({
+      repos: [`${HOME}/hosted`, `${HOME}/local`],
+      configs: { [`${HOME}/hosted`]: '[remote "origin"]\n\turl = https://me:ghp_SECRET@github.com/o/hosted.git\n' },
+    });
+    expect(result.suggestions.map(s => [s.path, s.tier, s.remote])).toEqual([
+      [`${HOME}/hosted`, 'remote', 'github.com/o/hosted'],
+      [`${HOME}/local`, 'git', undefined],
+    ]);
+    expect(JSON.stringify(result)).not.toContain('SECRET');
+  });
+
+  test('a folder of repositories is a remote one when any of them has a remote', async () => {
+    const result = await found({
+      repos: [`${HOME}/ws/a`, `${HOME}/ws/b`],
+      configs: { [`${HOME}/ws/b`]: '[remote "origin"]\n\turl = git@github.com:o/b.git\n' },
+    });
+    expect(result.suggestions.map(s => [s.path, s.kind, s.tier])).toEqual([[`${HOME}/ws`, 'folder', 'remote']]);
   });
 
   test('a project at the home folder hides nothing below it', async () => {

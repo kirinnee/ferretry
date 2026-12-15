@@ -5,10 +5,9 @@
  * and hands them to `ProjectsHub`. Everything a reader can see is in the hub, which takes plain values — so the
  * screenshot harness and the unit tier mount the shipped component rather than a stand-in, and neither needs a store.
  *
- * WHY IT READS THE FERRET LIST AT ALL. A folder a FERRET used that no registered project covers is a suggestion too, so the
- * unregistered set cannot be derived from the registry alone. `discoveriesFrom` owns that derivation, including the
- * fold-away rule, so the hub and every picker can never disagree about which folders are unregistered. The daemon's own
- * suggestions (a scan of the home for folders holding repos) are read beside it, and `suggestedRows` makes them ONE list.
+ * SUGGESTIONS COME FROM THE DAEMON ALONE. A folder a ferret used is suggested too, but the daemon reads the ferret list and judges
+ * it with the same predicate as everything else (no temp or scratchpad folder, no linked checkout of a project), so this page
+ * adds nothing of its own to the list: `suggestedRows` only hides what was put off and ranks what the daemon answered.
  *
  * DAEMON SCOPING. The client is bound to one daemon and credential, and the registration status is dropped whenever the
  * client changes: a refusal from the laptop must never be read as the workstation's answer, and a success notice naming
@@ -27,7 +26,6 @@ import {
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { useSuggestions } from '../hooks/use-suggestions.ts';
 import { type ProjectsClient, reasonOf } from '../lib/client.ts';
-import { discoveriesFrom } from '../lib/discoveries.ts';
 import { suggestedRows } from '../lib/suggestions-model.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
@@ -50,7 +48,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   }>({ rows: null, error: null });
   const [status, setStatus] = useState<ProjectRegistrationStatus | null>(null);
 
-  // Discoveries are a claim about ferrets, so the page that shows them reads them. A failed read is a status the hub
+  // The project cards show the ferrets in each project, so the page reads them. A failed read is a status the hub
   // states, never a rethrow.
   useEffect(() => {
     let current = true;
@@ -85,11 +83,10 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     onScreen.current = client;
   }, [client]);
 
-  const discoveries = discoveriesFrom(ferrets.rows, slice.projects);
-  // One list: the daemon's suggestions (a scan of the home, and the folders ferrets were started in) with the ferret list's own
-  // folders folded in. Nothing in it is a project until a person taps "Make a project".
+  // One list, judged and ranked by the daemon (a scan of the home, and the folders ferrets were started in). Nothing in it is a
+  // project until a person taps "Make a project".
   const suggested = useSuggestions(client);
-  const rows = suggestedRows(suggested.answer, discoveries, suggested.dismissedHere);
+  const rows = suggestedRows(suggested.answer, suggested.dismissedHere);
 
   /**
    * One write, fenced by the client it was issued with. A registration is the one thing here that outlives a render:
@@ -131,7 +128,7 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     <ProjectsHub
       slice={slice}
       suggestions={rows}
-      suggestionsError={ferrets.error ?? suggested.error}
+      suggestionsError={suggested.error}
       scanning={suggested.answer?.scanning ?? false}
       stoppedBy={suggested.answer?.stoppedBy}
       onNotNow={suggested.dismiss}

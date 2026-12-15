@@ -12,17 +12,25 @@ const TEMP_TREES: readonly string[] = ['/tmp', '/var/tmp', '/private/tmp', '/var
 
 /** A folder name the harness keeps its linked worktrees under: those resolve to their main checkout, never to themselves. */
 const WORKTREE_FOLDER = '.worktrees';
+/** A folder name agents keep their throwaway files in: nothing under one is the owner's project. */
+const SCRATCHPAD_FOLDER = 'scratchpad';
 
 /**
- * Whether a repository root is somewhere a project is never guessed at: the owner's home itself or any folder above it
- * (a tracked home is dotfiles, not a project; a tracked `/` is a machine), the OS temp folders, a worktrees folder, and
+ * Whether a folder is somewhere a project is never guessed at: the owner's home itself or any folder above it
+ * (a tracked home is dotfiles, not a project; a tracked `/` is a machine), the OS temp folders and the daemon's own temp
+ * folder (`tempRoots`, from the folders port), a scratchpad, a worktrees folder, and
  * a private place inside the home (`~/.claude`, `~/.ssh`, …). Ferretry's own home is the `imports` fence's (`mayName`).
+ * This is the by-name half of the ONE suggestion predicate (`features/suggestions/suggestible.ts`).
  */
-export function isAmbientRoot(root: string, home: string): boolean {
+export function isAmbientRoot(root: string, home: string, tempRoots: readonly string[] = []): boolean {
   if (isAtOrUnder(home, root)) return true;
   const inHome = isAtOrUnder(root, home);
   if (!inHome && TEMP_TREES.some(tree => isAtOrUnder(root, tree))) return true;
-  if (root.split('/').includes(WORKTREE_FOLDER)) return true;
+  // The daemon's own temp folder counts wherever it is, unless it is the home itself or above it (never the owner's whole home).
+  if (tempRoots.some(tree => !isAtOrUnder(home, tree) && isAtOrUnder(root, tree))) return true;
+  const segments = root.split('/');
+  if (segments.includes(WORKTREE_FOLDER) || segments.some(name => name.toLowerCase() === SCRATCHPAD_FOLDER))
+    return true;
   return inHome && isPrivateBelowHome(root.slice(home.length).split('/').filter(Boolean));
 }
 
@@ -48,7 +56,7 @@ export async function noteStartedFolder(
   if (common === undefined || basename(common) !== '.git') return;
   const root = dirname(common);
   const home = await folders.home();
-  if (isAmbientRoot(root, home)) return;
+  if (isAmbientRoot(root, home, await folders.tempRoots())) return;
   if (!(await folders.mayName(root))) return;
   if (!(await folders.isCheckout(root, common))) return;
   const known = await registry.list();

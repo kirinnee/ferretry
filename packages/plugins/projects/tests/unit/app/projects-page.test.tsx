@@ -23,16 +23,38 @@ const suggested = (over: Record<string, unknown> = {}) => ({
       name: 'nitroso',
       kind: 'folder',
       repoCount: 4,
+      tier: 'git',
       repoNames: ['a', 'b', 'c', 'd'],
       ferretsRan: false,
     },
-    { path: '/home/k/solo', name: 'solo', kind: 'repo', repoCount: 1, repoNames: ['solo'], ferretsRan: false },
+    {
+      path: '/home/k/solo',
+      name: 'solo',
+      kind: 'repo',
+      tier: 'remote',
+      remote: 'github.com/o/solo',
+      repoCount: 1,
+      repoNames: ['solo'],
+      ferretsRan: false,
+    },
   ],
   dismissed: [],
   folded: [],
   scanning: false,
   scannedAt: '2026-12-14T09:00:00.000Z',
   ...over,
+});
+
+/** A folder ferrets ran in that nothing else said anything about: the daemon answers it as a plain folder. */
+const used = (path: string) => ({
+  path,
+  name: path.slice(path.lastIndexOf('/') + 1),
+  kind: 'recent',
+  tier: 'plain',
+  repoCount: 0,
+  repoNames: [],
+  ferretsRan: true,
+  lastActivity: '2026-12-14T09:00:00.000Z',
 });
 
 /** The explorer's listing of a folder (empty), as the daemon answers it: the page's "Add project" is the Create flow. */
@@ -161,16 +183,14 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
-  it('shows an unregistered ferret folder as a discovery and enrols nothing on its own', async () => {
+  it('lists a folder ferrets used only when the daemon says so, and enrols nothing on its own', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
         [LIST]: [PROJECT],
-        [FERRETS]: [
-          ferret('f-1', '/home/k/scratch'),
-          // Nested under a registered root: folded away by the SAME rule every project lookup uses.
-          ferret('f-2', '/work/ferretry/packages/app'),
-        ],
+        // The page adds no row from the ferret list: a scratch folder here is the daemon's to judge, and it left it out.
+        [FERRETS]: [ferret('f-1', '/home/k/scratch'), ferret('f-2', '/tmp/claude-1000/x/scratchpad')],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')] }),
       },
       calls,
     );
@@ -183,25 +203,27 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
-  it('lists the daemon’s suggested folders and the folders ferrets used as ONE list, and registers nothing on its own', async () => {
+  it('lists the daemon’s suggested folders as ONE list ranked by tier, and registers nothing on its own', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
         [LIST]: [PROJECT],
-        [FERRETS]: [ferret('f-1', '/home/k/solo/src'), ferret('f-2', '/home/k/scratch')],
-        [SUGGESTIONS]: suggested(),
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch'), ...suggested().suggestions] }),
       },
       calls,
     );
     const mounted = await mount(page(client));
     await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 3, 'the one list');
 
-    // The ferret folder inside a suggestion marks it; the one nothing holds is its own row; none is listed twice.
+    // A repo with a remote first, then one without, then a plain folder, whatever order the daemon listed them in.
     expect(
       [...mounted.container.querySelectorAll('[data-project-suggestion]')].map(row =>
         row.getAttribute('data-project-suggestion'),
       ),
-    ).toEqual(['/home/k/scratch', '/home/k/solo', '/home/k/Workspace/nitroso']);
+    ).toEqual(['/home/k/solo', '/home/k/Workspace/nitroso', '/home/k/scratch']);
+    expect(mounted.container.textContent).toContain('Git repo · github.com/o/solo');
+    expect(mounted.container.textContent).toContain('Plain folder');
     expect(mounted.container.textContent).toContain('4 repos: a, b, c, d');
     expect(calls.some(call => call.route === REGISTER)).toBe(false);
     await mounted.unmount();
@@ -269,7 +291,7 @@ describe('ProjectsPage', () => {
     const client = scripted({
       [LIST]: [PROJECT],
       [FERRETS]: [ferret('f-1', '/home/k/scratch')],
-      [SUGGESTIONS]: suggested({ suggestions: [], dismissed: ['/home/k/scratch'] }),
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')], dismissed: ['/home/k/scratch'] }),
     });
     const mounted = await mount(page(client));
     await settle();
@@ -281,10 +303,10 @@ describe('ProjectsPage', () => {
   it('a "Not now" the daemon took holds for a recent row even when the daemon leaves the path out of its answer (finding 3)', async () => {
     const client = scripted({
       [LIST]: [PROJECT],
-      [FERRETS]: [ferret('f-1', '/home/k/removed'), ferret('f-2', '/home/k/kept')],
+      [FERRETS]: [],
       // The daemon remembers the dismissal but, the checkout being gone, does not say its path.
-      [SUGGESTIONS]: suggested({ suggestions: [] }),
-      [DISMISS]: () => suggested({ suggestions: [], dismissed: [] }),
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/removed'), used('/home/k/kept')] }),
+      [DISMISS]: () => suggested({ suggestions: [used('/home/k/removed'), used('/home/k/kept')], dismissed: [] }),
     });
     const mounted = await mount(page(client));
     await settled(mounted, c => c.querySelectorAll('[data-project-suggestion]').length === 2, 'the two recents');
@@ -301,8 +323,8 @@ describe('ProjectsPage', () => {
   it('a refused "Not now" leaves the row where it was', async () => {
     const client = scripted({
       [LIST]: [PROJECT],
-      [FERRETS]: [ferret('f-1', '/home/k/stay')],
-      [SUGGESTIONS]: suggested({ suggestions: [] }),
+      [FERRETS]: [],
+      [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/stay')] }),
       [DISMISS]: () => refusal(500, 'the daemon is busy'),
     });
     const mounted = await mount(page(client));
@@ -353,7 +375,8 @@ describe('ProjectsPage', () => {
           reads += 1;
           return reads > 1 ? [PROJECT, ANSWERED] : [PROJECT];
         },
-        [FERRETS]: [ferret('f-1', '/home/k/scratch')],
+        [FERRETS]: [],
+        [SUGGESTIONS]: () => suggested({ suggestions: reads > 1 ? [] : [used('/home/k/scratch')] }),
         [REGISTER]: ANSWERED,
       },
       calls,
@@ -381,7 +404,8 @@ describe('ProjectsPage', () => {
     const client = scripted(
       {
         [LIST]: [PROJECT],
-        [FERRETS]: [ferret('f-1', '/home/k/scratch')],
+        [FERRETS]: [],
+        [SUGGESTIONS]: suggested({ suggestions: [used('/home/k/scratch')] }),
         [REGISTER]: ANSWERED,
         'POST /v1/projects/:id/repos/scan': new Error('not scripted for this test'),
       },
@@ -524,28 +548,30 @@ describe('ProjectsPage', () => {
     await mounted.unmount();
   });
 
-  it('states that discoveries are unknown while the ferret list is unread', async () => {
-    let release: (rows: readonly FerretRow[]) => void = () => undefined;
-    const pending = new Promise<readonly FerretRow[]>(resolve => {
+  it('states that suggestions are unknown while the daemon has not answered', async () => {
+    let release: (answer: unknown) => void = () => undefined;
+    const pending = new Promise<unknown>(resolve => {
       release = resolve;
     });
-    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: () => pending })));
+    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: [], [SUGGESTIONS]: () => pending })));
     await settle();
 
     expect(mounted.container.querySelector('[data-project-suggestions-state="unread"]')).not.toBeNull();
-    release([]);
+    release(suggested({ suggestions: [] }));
     await settled(
       mounted,
       c => c.querySelector('[data-project-suggestions-state="unread"]') === null,
-      'the settled discoveries',
+      'the settled suggestions',
     );
     // Read and empty is said as empty, with the way to look again (never drawn as nothing at all).
     expect(mounted.container.querySelector('[data-project-suggestions-state="empty"]')).not.toBeNull();
     await mounted.unmount();
   });
 
-  it('names the reason when the ferret list itself could not be read', async () => {
-    const mounted = await mount(page(scripted({ [LIST]: [], [FERRETS]: new Error('daemon is offline') })));
+  it('names the reason when the suggestions could not be read', async () => {
+    const mounted = await mount(
+      page(scripted({ [LIST]: [], [FERRETS]: [], [SUGGESTIONS]: new Error('daemon is offline') })),
+    );
     await settled(
       mounted,
       c =>

@@ -263,7 +263,16 @@ function Flow() {
 
 const NOW = Date.parse(at) + 3_600_000;
 const DISCOVERY = [
-  { kind: 'recent' as const, key: 'd1', name: 'globex', path: `${HOME}/work/clients/globex`, lastActivity: at },
+  {
+    kind: 'recent' as const,
+    tier: 'plain' as const,
+    name: 'globex',
+    path: `${HOME}/work/clients/globex`,
+    repoCount: 0,
+    repoNames: [],
+    ferretsRan: true,
+    lastActivity: at as never,
+  },
 ];
 function Hub({ projects, open }: { readonly projects: readonly (typeof project)[]; readonly open: boolean }) {
   const [status, setStatus] = useState<ProjectRegistrationStatus | null>(null);
@@ -271,7 +280,7 @@ function Hub({ projects, open }: { readonly projects: readonly (typeof project)[
     <div style={{ height: '100dvh' }} data-scene-ready="">
       <ProjectsHub
         slice={{ projects, status: 'ready', error: null }}
-        suggestions={suggestedRows(null, DISCOVERY)}
+        suggestions={suggestedRows({ suggestions: DISCOVERY, dismissed: [], folded: [], scanning: false })}
         suggestionsError={null}
         status={status}
         onRegister={async request => {

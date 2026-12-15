@@ -59,8 +59,13 @@ export const implementProjects = (
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
-      const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser);
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
+      // The folders ferrets ran in come from the ferret list HERE, so the one suggestion predicate judges them like every other source.
+      const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser, async () =>
+        ((await ferretsPort()?.list()) ?? [])
+          .map(ferret => ({ folder: ferret.folder, lastActivity: ferret.stateAt }))
+          .toSorted((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity)),
+      );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
