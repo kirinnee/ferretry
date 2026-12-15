@@ -1,0 +1,109 @@
+# Voice AEC rig
+
+An **opt-in gate** (`FY_VOICE_AEC_RIG=1`, never on by itself) for every change to the reply's playback path, the microphone's
+constraints, the page's canceller or the barge-in rule. It plays the **real voice page's reply** out of a real Chrome, through the
+operating system's sound loop, back into the same Chrome's microphone, with the browser's echo cancellation **on**, and counts
+what the product does about it.
+
+It is a **manual gate**. It needs PulseAudio, Xvfb, Chrome and about 1.7 GB of voice models, so it is not in the Realworld
+workflow; see [CI](#ci).
+
+## Run it
+
+```sh
+# PulseAudio is not in the dev shell: any shell that has `pulseaudio` and `paplay` on PATH works,
+nix shell nixpkgs#pulseaudio -c env FY_VOICE_AEC_RIG=1 \
+  bun test --config=bunfig.realworld.toml packages/plugins/voice/tests/realworld/aec-rig.realworld.test.ts -t "OS loop"
+# or name the folder of its binaries:
+FY_VOICE_AEC_RIG=1 FY_VOICE_AEC_PULSE_DIR=/nix/store/…-pulseaudio-17.0/bin bun test --config=bunfig.realworld.toml \
+  packages/plugins/voice/tests/realworld/aec-rig.realworld.test.ts -t "OS loop"
+```
+
+Without `FY_VOICE_AEC_RIG=1` only the pure scoring tests run (under a second). With it and no PulseAudio, Xvfb or Chrome the rig
+**skips and prints what is missing**. A full run is about 15 minutes (7 cells x 3 runs, real time, plus a control run).
+
+| Variable                                    | Default                                   | Meaning                                                                         |
+| ------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
+| `FY_VOICE_AEC_RIG`                          | unset                                     | `1` runs the rig                                                                |
+| `FY_VOICE_AEC_PULSE_DIR`                    | PATH                                      | Folder holding `pulseaudio` and `paplay`                                        |
+| `FY_VOICE_AEC_RUNS`                         | `3`                                       | Fresh-profile runs per cell                                                     |
+| `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                         |
+| `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)    |
+| `FY_VOICE_AEC_OUT`                          | `<tmp>/voice-aec-rig/<time>`              | Where `results.json`, `results.md` and `raw.json` (every stamp of every run) go |
+| `FY_VOICE_ENGINE_DIR`, `FY_REPLY_VOICE_DIR` | `/tmp/claude-1000/vc-native-bench/real/…` | Engine files, as the other realworld voice tests                                |
+
+## What runs
+
+```
+Kokoro (real) -> VoiceStream (real) -> WebSocket -> the page: VoiceModeSlot, its player, its <audio>, its canceller, its barge-in rule
+                                                                |  (Chrome: headful on a private Xvfb, AEC ON, the product's own mic constraints)
+   private PulseAudio: sink "spk" (the speaker)  <----- Chrome's output
+                       source "mic" = spk.monitor ----> Chrome's microphone (default source)
+   a PERSON: paplay of a clip into "spk" (NOT Chrome's output, so the browser has no reference for it, as for a real voice)
+```
+
+- **The page is ours**: the voice rig's scene (`../voice-rig/scene.tsx`: the shipped `VoiceModeSlot` and its recorder) plus `probe.ts`,
+  which only stamps when the output context is suspended (the player's PAUSE) and when the page tells the machine the person
+  stopped the reply (a `hush` frame that carries a `cut`). Nothing is stubbed.
+- **The engines are the daemon's real ones** (speech engine, reply voice, `VoiceStream`), as `voice-rig` and 3423's echo gate use.
+- **Private everything, no sudo**: its own PulseAudio (own socket, `autospawn = no`, own `HOME` and `XDG_RUNTIME_DIR`), its own Xvfb
+  display, a fresh Chrome profile per run. The caller's `DISPLAY`, `PULSE_*`, `XDG_RUNTIME_DIR` and D-Bus are not passed on, so the
+  real audio server is never touched.
+
+## The cells
+
+The reply is 3423's: "Welcome!" alone, then three sentences (about 17 s). The person's lines are Kokoro's (a synthetic voice, as 3423):
+**Stop.**, **Wait.** and **Mario, use staging.** (several words, none of them the reply's, no stop word), each cutting in **1 s** (the
+browser's canceller has not settled) and **5.5 s** (well into the reply) after the reply's first sound.
+
+| Cell                                        | Runs | Counts                                                                     |
+| ------------------------------------------- | ---- | -------------------------------------------------------------------------- |
+| `echo`                                      | N    | the reply on its own: false pauses, false cuts, echo turns sent (target 0) |
+| `stop@1s`, `stop@5.5s`, `wait@…`, `multi@…` | N    | as above before the person speaks, then missed barge-ins and the times     |
+
+Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every
+cell alike. A `control` run (a person alone, no reply) is made once to read the rig's own constant.
+
+## What is counted
+
+| Column              | Meaning                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| False pauses        | the player paused (the output context `suspend()`ed) while the reply played and before the person's first sound: the echo's doing                  |
+| False cuts          | a `hush` carrying a `cut` (the reply stopped for "the person") before the person's first sound                                                     |
+| Echo turns sent     | messages the machine sent the ferret before the person spoke: the reply's own sound heard as a turn                                                |
+| Echo (dBFS)         | mean level of what the phone sent up (after Chrome's AEC, the page's canceller and Opus) before the person spoke; `echoFirst3sDb` is in `raw.json` |
+| Missed (no pause)   | the person spoke and no pause came within 4 s                                                                                                      |
+| Missed (no cut)     | the person spoke and the reply was not cut within 6 s                                                                                              |
+| Time to pause / cut | ms from the person's first sound to the first pause / the first cut                                                                                |
+
+Only the `echo` row's level is comparable across runs: in a person's cell it is the level BEFORE the person spoke, which is the browser's first
+second (about -23 dBFS, the canceller has not converged) for a 1 s cut-in and the first 5.5 s (about -30) for the late one.
+
+A pause is the player's `suspend()`, a cut is the cut `hush`; **a stop word that only pauses and resumes shows as "no cut"**, which is the
+product's behaviour today for a lone stop word (3423 changes it).
+
+## What this does NOT measure (declared gaps)
+
+- **A perfect digital loop**: no room, no speaker distortion, no noise, no delay jitter. A real room is worse. This gate catches
+  regressions in the digital path, not field echo.
+- **Not Android or iOS**: their platform echo cancellers and the output-before-mic ordering need a phone. It is Chrome on Linux.
+- **The person is a synthetic voice** (Kokoro), and `paplay`'s start has a small unknown latency: the time to pause is counted from
+  the person's **nominal** first sound (`paplay` spawn + the clip's own lead). The `control` line prints how long a lone sound takes to reach
+  the phone's uplink (about 120 ms): read pause times as "nominal first sound to the pause", the same offset in every run.
+- **Timing is real time on a real box**: a loaded machine moves every number; compare runs made on a quiet one, several times.
+- The page's `Opus` and the link are the cold link class's, over loopback.
+
+## CI
+
+**Manual only.** `Realworld` runs `scripts/ci/test.sh realworld` under `scripts/test/swept.sh`, which removes every `FY_*` variable it
+does not set itself, so the opt-in cannot be switched on from the workflow without editing that script; the nightly image also
+carries no PulseAudio (it would be one line in `nix/env.nix`, no sudo) and downloads no 1.7 GB of models. A runner **could** do it
+without sudo (PulseAudio from nix in user mode, Xvfb is already in the shell), but that touches the shared nix env, the workflow and the
+sweep script: left for when the gate has earned a nightly slot. Until then run it before and after any change to the paths above, and put
+the table in the PR.
+
+## Files
+
+`score.ts` (pure counts, the table, the baseline compare) · `audio-loop.ts` (private PulseAudio, Xvfb, the person) · `probe.ts` + `scene.tsx`
+(the page's extra stamps; the scene is the voice rig's) · `rig.ts` (the run loop and results) · `baseline.json` (the committed numbers a
+change must not be worse than) · `../aec-rig.realworld.test.ts` (the gate).

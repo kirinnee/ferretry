@@ -1,0 +1,40 @@
+{
+  "cells": {
+    "stop@1s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 603,
+      "stopMs": 1602
+    },
+    "stop@5.5s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 436,
+      "stopMs": 1518
+    },
+    "wait@1s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 468,
+      "stopMs": 1603
+    },
+    "wait@5.5s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 426,
+      "stopMs": 1303
+    },
+    "multi@1s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 480,
+      "stopMs": 1598
+    },
+    "multi@5.5s": {
+      "missedPause": 0,
+      "missedStop": 0,
+      "pauseMs": 457,
+      "stopMs": 3127
+    }
+  }
+}
