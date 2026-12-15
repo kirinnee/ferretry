@@ -20,13 +20,22 @@ export const outputRig = (
     pauses: 0,
     destinations: 0,
     connected: [] as unknown[],
+    /** Every `srcObject` the element was given, in order: each assignment is a new load, so a new output sink. */
+    sources: [] as unknown[],
   };
   const stream = { id: 'stream' };
   const hardware = { id: 'hardware' };
   const state = { paused: true, playFails: over.playFails === true };
   const node = { stream };
+  let source: unknown = null;
   const element: OutputElement & { attributes: Record<string, string> } = {
-    srcObject: null,
+    get srcObject() {
+      return source;
+    },
+    set srcObject(next: unknown) {
+      source = next;
+      log.sources.push(next);
+    },
     get paused() {
       return state.paused;
     },

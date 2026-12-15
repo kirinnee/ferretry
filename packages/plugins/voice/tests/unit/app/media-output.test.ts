@@ -4,6 +4,7 @@ import {
   createVoiceOutput,
   forgetVoiceOutput,
   holdVoiceOutput,
+  reopenVoiceOutput,
   sharedOutputContext,
   unlockVoiceOutput,
   wakeVoiceOutput,
@@ -101,6 +102,48 @@ describe('the one sound output of voice mode', () => {
     unlockVoiceOutput(r.environment);
     expect(sharedOutputContext()).not.toBeNull();
     forgetVoiceOutput();
+  });
+});
+
+describe('the output is opened again once the microphone is live (Android: a voice-call sink, not a media one)', () => {
+  afterEach(() => forgetVoiceOutput());
+
+  test('reopen hands the SAME element the SAME stream again and plays it: a new load, so a new sink; nothing else is made', async () => {
+    const r = rig();
+    const output = createVoiceOutput(r.environment);
+    output?.start();
+    await Promise.resolve();
+    expect(r.log.sources).toEqual([r.stream]);
+    output?.reopen();
+    await Promise.resolve();
+    expect(r.log.sources).toEqual([r.stream, r.stream]);
+    expect(r.log).toMatchObject({ contexts: 1, elements: 1, destinations: 1, plays: 2, closes: 0 });
+    expect(r.element.attributes).toEqual({ playsinline: '' });
+    // The sound still goes to the stream node the element plays, not to the hardware.
+    expect(output?.context.destination).toBe(r.node);
+  });
+
+  test('a reopen the browser refuses sends the sound to the real destination, like any refused play', async () => {
+    const codes: string[] = [];
+    const r = rig();
+    const output = createVoiceOutput(r.environment, code => codes.push(code));
+    output?.start();
+    await Promise.resolve();
+    r.failPlays(true);
+    output?.reopen();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(output?.context.destination).toBe(r.hardware);
+    expect(codes).toEqual(['NotAllowedError']);
+  });
+
+  test('the page-level call reopens the shared output on every call, and is a no-op where there is none', () => {
+    forgetVoiceOutput();
+    reopenVoiceOutput();
+    const r = rig();
+    unlockVoiceOutput(r.environment);
+    reopenVoiceOutput();
+    reopenVoiceOutput();
+    expect(r.log.sources).toHaveLength(3);
   });
 });
 

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
+import { forgetVoiceOutput, reopenVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
+import { outputRig } from '../../support/app/output-env.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder, voiceModeMic } from '../../../app/lib/stream/mic-source.ts';
 import { createBargeInDetector } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
@@ -978,6 +980,57 @@ describe("the page's echo canceller sits between the capture and the units", () 
       expect(drops).toBe(1);
     } finally {
       echoReference.drop = real;
+    }
+  });
+
+  test('the output is re-opened once the microphone is live, before the encoder, and again on every start', async () => {
+    forgetVoiceOutput();
+    const rig = outputRig();
+    // The tap made the output first.
+    unlockVoiceOutput(rig.environment);
+    expect(rig.log.sources).toHaveLength(1);
+    const order: string[] = [];
+    const f = fake(16_000);
+    const asking = f.environment.getUserMedia;
+    f.environment.getUserMedia = async wanted => {
+      const granted = await asking(wanted);
+      order.push(`mic live (output opened ${rig.log.sources.length}x)`);
+      return granted;
+    };
+    const slowEncoder: OpenEncoder = async linkClass => {
+      order.push(`encoder (output opened ${rig.log.sources.length}x)`);
+      return await encoder(linkClass);
+    };
+    try {
+      const mic = browserMic(f.environment, slowEncoder, undefined, reopenVoiceOutput);
+      await mic.start(() => undefined, 'clean', FAILED);
+      // Mic live first, THEN the output re-opened (before the encoder is even made), never the other way round.
+      expect(order).toEqual(['mic live (output opened 1x)', 'encoder (output opened 2x)']);
+      mic.stop();
+      await browserMic(f.environment, slowEncoder, undefined, reopenVoiceOutput).start(
+        () => undefined,
+        'clean',
+        FAILED,
+      );
+      expect(rig.log.sources).toHaveLength(3);
+    } finally {
+      forgetVoiceOutput();
+    }
+  });
+
+  test('a start stopped while the browser was still asking never re-opens the output', async () => {
+    forgetVoiceOutput();
+    const rig = outputRig();
+    unlockVoiceOutput(rig.environment);
+    const f = fake(16_000);
+    try {
+      const mic = browserMic(f.environment, encoder, undefined, reopenVoiceOutput);
+      const starting = mic.start(() => undefined, 'clean', FAILED);
+      mic.stop();
+      await starting;
+      expect(rig.log.sources).toHaveLength(1);
+    } finally {
+      forgetVoiceOutput();
     }
   });
 
