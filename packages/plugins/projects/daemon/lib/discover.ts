@@ -58,7 +58,7 @@ export async function discoverProject(
     known.some(
       project =>
         (isAtOrUnder(root, project.path) && !isHomeOrAbove(project.path, home)) ||
-        (project.extraRepos ?? []).some(extra => isAtOrUnder(root, extra.path)) ||
+        (project.extraRepos ?? []).some(extra => isAtOrUnder(root, extra.path) || extra.commonDirectory === common) ||
         project.git?.commonDirectory === common,
     )
   )

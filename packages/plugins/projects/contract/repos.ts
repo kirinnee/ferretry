@@ -82,6 +82,11 @@ const absoluteFolder = z
 export const ExtraRepoSchema = z.strictObject({
   /** Absolute, resolved folder of the repository's top. */
   path: absoluteFolder,
+  /**
+   * The repository's Git common directory, read when it was added. A repository has one owner however many checkouts it has
+   * (a main checkout and its linked work trees share this directory), so it is what a clash is judged on, not the path alone.
+   */
+  commonDirectory: absoluteFolder,
   addedAt: InstantSchema,
 });
 export type ExtraRepo = z.infer<typeof ExtraRepoSchema>;

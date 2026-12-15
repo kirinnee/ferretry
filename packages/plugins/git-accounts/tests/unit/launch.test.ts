@@ -565,7 +565,11 @@ describe('the key service hands a launch its kit, and brings the agents back at 
 });
 
 describe('a repository from elsewhere belongs to its project', () => {
-  const extra = (path: string) => ({ path, addedAt: '2026-12-14T00:00:00.000Z' as never });
+  const extra = (path: string) => ({
+    path,
+    commonDirectory: `${path}/.git`,
+    addedAt: '2026-12-14T00:00:00.000Z' as never,
+  });
   test('a folder in an extra repository takes the project’s first account, and the project is named', () => {
     const projects = [{ ...project('/work/app', { accounts: ['gha_1'] }), extraRepos: [extra('/srv/lib')] }];
     const found = accountForFolder('/srv/lib/src', projects, () => true);
