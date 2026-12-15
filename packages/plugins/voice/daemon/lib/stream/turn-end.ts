@@ -23,7 +23,10 @@ export const TURN_MAX_SAMPLES = (TURN_MAX_MS / 1000) * SECOND;
  * holds them and keeps listening instead of sending half a sentence. Pure text rules, no audio and no I/O.
  *
  * A missing end mark is deliberately NOT a signal: the Google engine and the unit rig write unpunctuated words, and it would hold
- * every turn there.
+ * every turn there. A `?` or `!` at the end IS: it closes the sentence whatever the last word is ("What room did you leave the
+ * charger in?"). A full stop is NOT: Google's `trimGuess` closes a turn with one after cutting the model's guessed words, and
+ * those are the very turns the person stopped in the middle of ("Our budget for dinner is."), so counting it would switch the
+ * hold off there. `...` and `…` stay open.
  */
 
 /**
@@ -42,11 +45,15 @@ const DANGLING: ReadonlySet<string> = new Set([
 
 const OPEN_MARK = /(?:[,;:\-–—…]|\.\.\.)$/u;
 
-/** Whether these words read as stopped in the middle: a trailing comma, dash or ellipsis, or a last word that needs a next one. */
+/** A question or exclamation mark, possibly followed by closing quotes or brackets: the sentence is over. Not after an ellipsis ("send it to the…?" trails off). */
+const END_MARK = /(?<!(?:…|\.\.\.)[?!]*)[?!][\p{Pf}\p{Pe}"']*$/u;
+
+/** Whether these words read as stopped in the middle: a trailing comma, dash or ellipsis, or a last word that needs a next one (unless `?`/`!` ends them). */
 export function looksUnfinished(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed === '') return false;
   if (OPEN_MARK.test(trimmed)) return true;
+  if (END_MARK.test(trimmed)) return false;
   const last = trimmed.split(/\s+/u).at(-1) ?? '';
   const word = last.toLowerCase().replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
   return DANGLING.has(word);
