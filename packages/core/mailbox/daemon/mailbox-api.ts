@@ -37,6 +37,9 @@ const originOfCaller = (caller: MailboxCaller): LaunchOrigin =>
       ? { kind: 'agent', ferret: caller.ferret }
       : AGENT_ORIGIN;
 
+/** A send whose whole port call took this long (ms) leaves one `send.timing` line; a faster one leaves nothing. */
+export const SLOW_SEND_MS = 250;
+
 /** The send half of the Mailbox's port: every act on a message that is not the queue's own. */
 export function sendApi({
   kernel,
@@ -45,19 +48,41 @@ export function sendApi({
   ledger,
 }: MailboxParts): Omit<MailboxApi, 'queue' | 'editQueued' | 'cancelQueued'> {
   const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } = send;
+  const lapMs = (from: number): number => Math.max(0, Math.round(kernel.clock.nowMs() - from));
   const { deliverer } = send;
   return {
     send: async (ferret, caller, request) => {
+      // LOG-ONLY: where a slow send's time went, in whole ms (see `send.timing` below). Nothing here changes what a send does.
+      const startedMs = kernel.clock.nowMs();
+      const laps: Record<string, number | string> = {};
+      const timed = async <T>(step: string, run: () => Promise<T>): Promise<T> => {
+        const from = kernel.clock.nowMs();
+        try {
+          return await run();
+        } finally {
+          laps[step] = lapMs(from);
+        }
+      };
+      let counted: string | undefined;
       try {
-        const kept = await keptSend(ferret, request.sendId);
+        const kept = await timed('keptSendMs', async () => await keptSend(ferret, request.sendId));
         if (kept !== undefined) return ok(kept);
         // Asked before an id is minted or the text is prepared: a refused send runs no transform and spends nothing.
         mayGo(request);
-        const delivered = await deliverAttachments(ferret, request.attachmentIds);
+        const delivered = await timed(
+          'attachmentsMs',
+          async () => await deliverAttachments(ferret, request.attachmentIds),
+        );
+        const sendId = request.sendId ?? String(kernel.ids.mint('send'));
+        counted = sendId;
+        send.beginLaps(sendId);
         return ok(
           await submit(ferret, {
-            sendId: request.sendId ?? String(kernel.ids.mint('send')),
-            message: messageWithAttachments(await prepared(ferret, request.message), delivered),
+            sendId,
+            message: messageWithAttachments(
+              await timed('transformMs', async () => await prepared(ferret, request.message)),
+              delivered,
+            ),
             ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
             ...(request.label === undefined ? {} : { label: request.label }),
             ...(request.now === undefined ? {} : { now: request.now }),
@@ -81,6 +106,18 @@ export function sendApi({
           code: refusalCode(error),
           message: `${error instanceof Error ? error.message : String(error)}${unconfirmed}`,
         });
+      } finally {
+        const totalMs = lapMs(startedMs);
+        const inner = counted === undefined ? {} : send.takeLaps(counted);
+        // Ids and whole milliseconds only, never a message's words. `laneBehind` names what held the ferret's lane when this send arrived.
+        if (totalMs >= SLOW_SEND_MS)
+          kernel.log.info('send.timing', {
+            ferret,
+            sendId: counted ?? request.sendId ?? '',
+            totalMs,
+            ...laps,
+            ...inner,
+          });
       }
     },
     interrupt: async (ferret, request) => {

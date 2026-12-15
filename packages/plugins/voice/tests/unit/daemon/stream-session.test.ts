@@ -2611,10 +2611,32 @@ describe('the voice stream: the final words of a finished turn go out at once', 
     await r.talk(3_000);
     const sentLine = lines.find(line => line.message === 'voice.stream.sent');
     expect(sentLine).toBeDefined();
-    for (const key of ['pauseLagMs', 'flushMs', 'proofMs']) {
+    for (const key of ['pauseLagMs', 'flushMs', 'proofMs', 'sendMs']) {
       const value = sentLine?.fields?.[key];
       expect(Number.isInteger(value)).toBe(true);
     }
+  });
+
+  test('the sent log line carries how long the send itself took, and never the words', async () => {
+    const lines: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
+    const holder: { clock?: Rig['clock'] } = {};
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+      log: { info: (message, fields) => void lines.push({ message, ...(fields === undefined ? {} : { fields }) }) },
+      send: async () => {
+        await holder.clock?.advance(1_200);
+        return { ok: true };
+      },
+    });
+    holder.clock = r.clock;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    const sentLine = lines.find(line => line.message === 'voice.stream.sent');
+    expect(Number.isInteger(sentLine?.fields?.sendMs)).toBe(true);
+    expect(sentLine?.fields?.sendMs as number).toBeGreaterThanOrEqual(1_200);
+    expect(JSON.stringify(lines)).not.toContain('check the build');
   });
 });
 

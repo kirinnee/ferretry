@@ -243,6 +243,42 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const lane = new KeyedSerialExecutor();
   /**
+   * WHERE A SLOW SEND'S TIME WENT (log-only): whole-millisecond laps of the steps one send passes through, by send id, and
+   * what this half itself holds a ferret's lane for. Begun by the port's `send`, added to by the steps below, taken (and cleared) by
+   * the port's `send`, which logs one line when the whole send was slow. Numbers and ids only, never a message's words.
+   */
+  const stepLaps = new Map<string, Record<string, number | string>>();
+  const laneHolders = new Map<string, string>();
+  const lapOf = (from: number): number => Math.max(0, Math.round(kernel.clock.nowMs() - from));
+  const timedStep = async <T>(sendId: string, step: string, run: () => Promise<T>): Promise<T> => {
+    const from = kernel.clock.nowMs();
+    try {
+      return await run();
+    } finally {
+      const laps = stepLaps.get(sendId);
+      if (laps !== undefined) laps[step] = lapOf(from);
+    }
+  };
+  /** The lane, as a send takes it: what held it on arrival (`send`, `channel-retry`, or `other` for a holder this half does not name), and how long the wait was. */
+  const onLane = async <T>(ferret: SessionId, sendId: string | undefined, holder: string, run: () => Promise<T>) => {
+    const behind = laneHolders.get(ferret);
+    const from = kernel.clock.nowMs();
+    return await lane.run(ferret, async (): Promise<T> => {
+      const waitMs = lapOf(from);
+      const laps = sendId === undefined ? undefined : stepLaps.get(sendId);
+      if (laps !== undefined) {
+        laps.laneWaitMs = waitMs;
+        if (waitMs > 0) laps.laneBehind = behind ?? 'other';
+      }
+      laneHolders.set(ferret, holder);
+      try {
+        return await run();
+      } finally {
+        laneHolders.delete(ferret);
+      }
+    });
+  };
+  /**
    * The whose-turn watcher's last word per ferret (today's `turnState` / `turnStateAt`): `working` or `idle`, and the instant
    * it last CHANGED. Fed by every look Ferrets' phase gets ({@link ConversationAHalf.turns}); the tracker's "a turn started
    * after this send" guard reads it, so a send the transcript matcher missed but the agent took is held, not typed twice.
@@ -745,7 +781,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /** One typed send on the ferret's one lane ({@link lane}): nothing else presses a key on this ferret meanwhile. */
   const typeMessage = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     try {
-      return await lane.run(ferret, async () => await typeLocked(ferret, request));
+      return await onLane(ferret, request.sendId, 'send', async () => await typeLocked(ferret, request));
     } finally {
       // Every transport finished (or refused), tracked or not: the tracker looks once soon, and again only for a send
       // that is still open (a ferret with nothing in flight costs one ledger read).
@@ -827,37 +863,42 @@ export function buildSendHalf(deps: SendHalfDeps) {
     shape: { readonly path: SendPath; readonly matchText?: string; readonly turn?: number },
   ) => {
     const at = kernel.clock.now();
-    return await ledger.accept(ferret, {
-      sendId: request.sendId,
-      acceptedAt: at,
-      acceptedTurn: 0,
-      path: shape.path,
-      // What the agent reads, banner and all, as today's ledger keeps it: the row is the record of what was typed.
-      message: text,
-      ...(request.attachmentIds === undefined ? {} : { attachmentIds: [...request.attachmentIds] }),
-      ...(shape.matchText === undefined ? {} : { matchText: shape.matchText }),
-      ...(shape.turn === undefined ? {} : { turn: shape.turn }),
-      fate: 'accepted',
-      attempt: 1,
-      attemptAt: at,
-      senderKind:
-        request.warden === true || request.notice === true || request.agenda === true
-          ? 'daemon'
-          : request.senderSessionId === undefined
-            ? 'human'
-            : 'agent',
-      // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
-      ...(request.warden === true ? { by: { kind: 'ferretry' as const, feature: 'Warden' } } : {}),
-      ...(request.agenda === true ? { by: { kind: 'ferretry' as const, feature: 'Agenda' } } : {}),
-      ...(request.notice === true ? { by: { kind: 'ferretry' as const, feature: 'Delivery' } } : {}),
-      // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
-      ...(request.by === undefined ? {} : { by: request.by }),
-      ...(request.parts === undefined || request.parts.length < 2
-        ? {}
-        : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
-      ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
-      ...(fromName === undefined ? {} : { fromName }),
-    });
+    return await timedStep(
+      request.sendId,
+      'acceptMs',
+      async () =>
+        await ledger.accept(ferret, {
+          sendId: request.sendId,
+          acceptedAt: at,
+          acceptedTurn: 0,
+          path: shape.path,
+          // What the agent reads, banner and all, as today's ledger keeps it: the row is the record of what was typed.
+          message: text,
+          ...(request.attachmentIds === undefined ? {} : { attachmentIds: [...request.attachmentIds] }),
+          ...(shape.matchText === undefined ? {} : { matchText: shape.matchText }),
+          ...(shape.turn === undefined ? {} : { turn: shape.turn }),
+          fate: 'accepted',
+          attempt: 1,
+          attemptAt: at,
+          senderKind:
+            request.warden === true || request.notice === true || request.agenda === true
+              ? 'daemon'
+              : request.senderSessionId === undefined
+                ? 'human'
+                : 'agent',
+          // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
+          ...(request.warden === true ? { by: { kind: 'ferretry' as const, feature: 'Warden' } } : {}),
+          ...(request.agenda === true ? { by: { kind: 'ferretry' as const, feature: 'Agenda' } } : {}),
+          ...(request.notice === true ? { by: { kind: 'ferretry' as const, feature: 'Delivery' } } : {}),
+          // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
+          ...(request.by === undefined ? {} : { by: request.by }),
+          ...(request.parts === undefined || request.parts.length < 2
+            ? {}
+            : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
+          ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
+          ...(fromName === undefined ? {} : { fromName }),
+        }),
+    );
   };
   /** Said when a send meant to revive a ferret handed the relaunch nothing to type: the id may go again. */
   const NOT_CARRIED =
@@ -931,7 +972,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const fallBackToTyping = async (ferret: SessionId, record: { readonly sendId: string }): Promise<void> => {
     const claude = deps.claude;
     if (claude === undefined) return;
-    const moved = await lane.run(ferret, async () => {
+    const moved = await onLane(ferret, undefined, 'channel-retry', async () => {
       const current = (await ledger.list(ferret)).find(entry => entry.sendId === record.sendId);
       if (current?.path !== 'channel' || current.fate !== 'accepted') return false;
       // A claim the server was granted a moment ago may still be written (it writes only within the budget of its own send,
@@ -1020,7 +1061,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // The order is always lane, then queue (the revive above takes only the queue, inside its resume), so it cannot deadlock.
     // Ferrets offering no queue (a unit fixture) leaves the lane as the only guard, as before.
     const typed = async (): Promise<SendResult> => await typeOnPane(ferret, request, first);
-    return ferrets.exclusive === undefined ? await typed() : await ferrets.exclusive(ferret, typed);
+    const mutationFrom = kernel.clock.nowMs();
+    return ferrets.exclusive === undefined
+      ? await typed()
+      : await ferrets.exclusive(ferret, async () => {
+          const laps = stepLaps.get(request.sendId);
+          if (laps !== undefined) laps.mutationWaitMs = lapOf(mutationFrom);
+          return await typed();
+        });
   };
   /** Types one message into a live ferret's pane (a ferret that was running when {@link typeLocked} read it). */
   const typeOnPane = async (ferret: SessionId, request: TypedSend, first: SendTarget): Promise<SendResult> => {
@@ -1386,7 +1434,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if ((request.agenda === true || request.monitor === true) && stopped) throw neverRevives(request);
     // The ferret's terminal is opened first, as the typing send opens it: a ferret with no terminal to reach, or one
     // Ferrets will not let this caller touch, is refused here in plain words, before anything is kept or queued.
-    if (!stopped) await terminal.bind(ferret);
+    if (!stopped) await timedStep(request.sendId, 'bindMs', async () => await terminal.bind(ferret));
     const unnamedAgent = request.origin.kind === 'agent' && request.senderSessionId === undefined;
     const daemon =
       request.warden === true ||
@@ -1400,17 +1448,23 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const label = bannerLabel(request.label);
     awaiting.add(request.sendId);
     try {
-      const direct = await sends.send({
-        id: ferret,
-        sendId: request.sendId,
-        message,
-        ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
-        ...(request.now === true ? { now: true } : {}),
-        ...(request.replyExpected === true ? { replyExpected: true } : {}),
-        ...(label === undefined ? {} : { label }),
-        ...(request.senderSessionId === undefined ? {} : { senderReference: request.senderSessionId }),
-        ...(daemon ? { origin: 'daemon' as const } : {}),
-      });
+      // The queue write, and the wait for the deliverer's first look at the message (where the lane and the ledger laps are taken).
+      const direct = await timedStep(
+        request.sendId,
+        'queueMs',
+        async () =>
+          await sends.send({
+            id: ferret,
+            sendId: request.sendId,
+            message,
+            ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
+            ...(request.now === true ? { now: true } : {}),
+            ...(request.replyExpected === true ? { replyExpected: true } : {}),
+            ...(label === undefined ? {} : { label }),
+            ...(request.senderSessionId === undefined ? {} : { senderReference: request.senderSessionId }),
+            ...(daemon ? { origin: 'daemon' as const } : {}),
+          }),
+      );
       if (direct !== undefined) return direct;
       // The look's own refusal reaches the sender only when it ended the message (failed, or typed and uncertain): one
       // that only made it wait (a draft, a dialog) is the queue's to retry, so the sender is not told to send it again.
@@ -1446,6 +1500,16 @@ export function buildSendHalf(deps: SendHalfDeps) {
     mayGo,
     deliverAttachments,
     submit: oneSendAtATime(submit),
+    /** The port's send starts counting the laps of its steps under its send id (a send the port did not start is never counted). */
+    beginLaps: (sendId: string): void => {
+      stepLaps.set(sendId, {});
+    },
+    /** The laps a send's steps took (whole ms, plus what the lane was behind), taken once and cleared: for the port's slow-send line. */
+    takeLaps: (sendId: string): Readonly<Record<string, number | string>> => {
+      const laps = stepLaps.get(sendId);
+      stepLaps.delete(sendId);
+      return laps ?? {};
+    },
     keptSend,
     turnsOf,
     sendsStamp,
