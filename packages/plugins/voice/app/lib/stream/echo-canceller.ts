@@ -30,8 +30,9 @@
  * longer in the microphone over a third of a second is thrown away and searched afresh. No block of `out` is ever louder than
  * the same block of the microphone either.
  *
- * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`. On a filtered block, the echo it found less what the filter
- * has shown it takes out; on every other block 0 (no claim, the bar with no canceller), so a person's own voice never raises it.
+ * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`. On a filtered block, only the echo still in it: the output's
+ * share along the filter's estimate, never the part it took out. On every other block 0 (no claim, the bar with no canceller), so a
+ * person's own voice never raises it.
  *
  * NOTHING CROSSES A GAP. `out` holds only whole processed blocks (a call that is not a whole number of blocks hands the rest out with
  * the next one, never zeros in their place) — except a block that cannot be filtered (untrusted and not about to earn trust): its
@@ -195,6 +196,8 @@ interface EchoStats {
   readonly delayMs: number;
   /** Whether the filter is trusted (its estimate found in the microphone) and has shown 10 dB of cancellation. */
   readonly warm: boolean;
+  /** How many times the filter was seeded from a found delay (each seed must earn trust afresh). */
+  readonly seeds: number;
 }
 
 export interface EchoCanceller {
@@ -308,6 +311,7 @@ export function createEchoCanceller(): EchoCanceller {
   /** Filtered output is allowed: the last {@link TRUST_EARN} judged blocks found the estimate, none missed it since. */
   let trusted = false;
   let foundRun = 0;
+  let seeds = 0;
   /** This filter has been trusted since it was last cleared: only a learned path can be lost. */
   let learned = false;
   // The slow evidence: <mic, y>, <y, y> and <mic, mic> per sample.
@@ -362,6 +366,7 @@ export function createEchoCanceller(): EchoCanceller {
     silentRun = PARTITIONS + 1;
     quiet = Number.MAX_SAFE_INTEGER;
     lastEcho = 0;
+    seeds = 0;
   };
   reset();
 
@@ -463,6 +468,10 @@ export function createEchoCanceller(): EchoCanceller {
         sum -= (seedMatrix[k * SEED_TAPS + row] as number) * (seedCross[k] as number);
       seedCross[row] = sum / (seedMatrix[row * SEED_TAPS + row] as number);
     }
+    // New taps owe nothing to the old ones' evidence: trust is earned again from TRUST_EARN found blocks of their own.
+    trusted = false;
+    foundRun = 0;
+    seeds += 1;
     // The taps into the partitions they fall in (a partition is BLOCK taps, the first half of its frame).
     wRe.fill(0);
     wIm.fill(0);
@@ -868,10 +877,12 @@ export function createEchoCanceller(): EchoCanceller {
     }
     fft(bRe, bIm, true);
     let finalPower = 0;
+    let leftOnEstimate = 0;
     for (let index = 0; index < BLOCK; index += 1) {
       const value = bRe[BLOCK + index] as number;
       outBlock[index] = value;
       finalPower += value * value;
+      leftOnEstimate += value * (yBlock[index] as number);
     }
     // Untrusted, not found in this block, or louder than what the microphone heard: the block is the microphone, bit for bit, and
     // no echo is claimed in it (barge-in keeps the bar it has with no canceller).
@@ -880,8 +891,10 @@ export function createEchoCanceller(): EchoCanceller {
 
     // Warm: two seconds of reference sound, and the filter takes out 10 dB.
     if (!warm && soundBlocks >= WARM_BLOCKS && erleDb >= WARM_ERLE) warm = true;
-    // Filtered: the echo it found, less what the filter has shown it takes out (the suppressor takes more, unclaimed).
-    return filtered ? Math.sqrt(echoPower / erle) : 0;
+    // Filtered: only the echo still IN the output, never the part taken out. That is the output's share along the estimate
+    // (|<out, y>| / |y|): echo the filter left is that estimate scaled, while a person's voice is not the reply and projects onto it
+    // only by chance (about 1/16 of their level on a block), so their own voice never raises the bar they must clear.
+    return filtered ? Math.abs(leftOnEstimate / BLOCK) / Math.sqrt(echoPower) : 0;
   };
   return {
     process(mic, ref, suspended = false) {
@@ -958,6 +971,7 @@ export function createEchoCanceller(): EchoCanceller {
       erleDb: 10 * Math.log10(erle),
       delayMs: (lag / ECHO_RATE) * 1000,
       warm: trusted && warm,
+      seeds,
     }),
     drop,
     reset,

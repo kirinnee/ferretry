@@ -440,7 +440,7 @@ describe('echo canceller', () => {
     const { canceller } = run(echoOf(ref, 50, 0.5), ref);
     expect(canceller.stats().warm).toBe(true);
     canceller.reset();
-    expect(canceller.stats()).toEqual({ erleDb: 0, delayMs: 0, warm: false });
+    expect(canceller.stats()).toEqual({ erleDb: 0, delayMs: 0, warm: false, seeds: 0 });
   });
 
   test('non-finite samples are treated as silence, never spread', () => {
@@ -595,6 +595,52 @@ describe('echo canceller: starts from the found delay, not an empty filter (c60 
     }
     expect(trusted ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(0.7);
     expect(erle(mic, out, 4 + (trusted ?? 0), 7)).toBeGreaterThanOrEqual(20);
+  });
+
+  test('a person 6 dB under the echo from the first sample: a filtered block claims only the echo left in it, never the part taken out', () => {
+    // Review 3427 r1: the claim was the whole echo found (its ERLE starts at 1), so barge-in's bar (twice it) hid the person.
+    const ref = speechLike(3, 61, 0.9);
+    const echo = echoOf(ref, 30, 0.65);
+    const voice = speechLike(3, 0, 0.3, independent(67));
+    const scale = rms(echo) / rms(voice) / 2;
+    const person = Float32Array.from(voice, sample => sample * scale);
+    const { echoes } = run(
+      Float32Array.from(echo, (sample, index) => sample + (person[index] as number)),
+      ref,
+    );
+    const claimed = echoes.filter(echo => echo > 0);
+    expect(claimed.length).toBeGreaterThan(0);
+    // The person clears twice the claim with room to spare.
+    expect(Math.max(...claimed)).toBeLessThanOrEqual(rms(person) / 4);
+  });
+
+  test('a re-seed earns trust afresh: no block is filtered until the new taps are found in 4 blocks of their own', () => {
+    // Review 3427 r1: the found streak of the old taps carried over, so new taps filtered after 2 blocks of their own evidence.
+    // A person in 240 ms bursts every 960 ms keeps revoking trust, so the delay is searched again and the filter re-seeded.
+    for (const seed of [1, 2, 3]) {
+      const ref = speechLike(6, seed);
+      const person = speechLike(6, 0, 0.3, independent(seed * 7 + 1));
+      const mic = Float32Array.from(
+        ref,
+        (_, index) =>
+          0.65 * (ref[index - 480] ?? 0) +
+          (index >= 1920 && (index - 1920) % 15_360 < 3840 ? (person[index] as number) : 0),
+      );
+      const canceller = createEchoCanceller();
+      let seeds = 0;
+      let sinceSeed = Number.POSITIVE_INFINITY;
+      let early = 0;
+      for (let from = 0; from + 256 <= mic.length; from += 256) {
+        const result = canceller.process(mic.subarray(from, from + 256), ref.subarray(from, from + 256));
+        const now = canceller.stats().seeds;
+        sinceSeed = now === seeds ? sinceSeed + 1 : 0;
+        seeds = now;
+        // The seed's own block is judged with the new taps: the 4th found block in a row is 3 blocks after it.
+        if (result.echo > 0 && sinceSeed < 3) early += 1;
+      }
+      expect(seeds).toBeGreaterThan(1);
+      expect(early).toBe(0);
+    }
   });
 
   test('a person talking through the search: what the seed learned of them never takes them out', () => {

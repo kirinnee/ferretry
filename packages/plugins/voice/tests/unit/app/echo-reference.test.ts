@@ -17,7 +17,7 @@ function spy() {
       refs.push(Float32Array.from(ref));
       return { out: Float32Array.from(mic), echo: 7 };
     },
-    stats: () => ({ erleDb: 12.34, delayMs: 41.6, warm: true }),
+    stats: () => ({ erleDb: 12.34, delayMs: 41.6, warm: true, seeds: 2 }),
     drop: () => {
       calls.drops += 1;
     },
