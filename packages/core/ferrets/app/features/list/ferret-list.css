@@ -195,6 +195,12 @@
 .fy-sbar__marks:has(.fy-slot:empty) {
   display: none;
 }
+/* A plugin whose mark has nothing to say for this ferret (Relocate's "Moved to", Browsers' page dot) leaves an EMPTY panel box
+   in the slot, and the slot's flex gap (8px) is paid once per box: two of them put 16px of air between the directory and the
+   quota line. An empty panel takes no place, so the line sits one line-gap under the directory. */
+.fy-sbar__marks .fy-panel:empty {
+  display: none;
+}
 /* Folder mode: the focused folder's bar, and the group name that focuses a folder. */
 .fy-sbar__scope {
   display: flex;
