@@ -49,6 +49,14 @@ const check = (projects: readonly ProjectInfo[] = [project]) =>
   });
 
 describe('whole Git remote commands', () => {
+  test('dot-prefixed repository names are valid, while dot path components are refused', () => {
+    expect(gitRemoteCommand("git-receive-pack 'Acme/.github.git'")).toEqual({
+      repository: 'acme/.github',
+      write: true,
+    });
+    for (const path of ['acme/.', 'acme/..', './app', '../app'])
+      expect(gitRemoteCommand(`git-receive-pack '${path}'`)).toBeUndefined();
+  });
   for (const path of ['Acme/App', '/Acme/App.git', 'acme/app.GIT']) {
     for (const [command, write] of [
       ['git-receive-pack', true],
@@ -81,12 +89,9 @@ describe('whole Git remote commands', () => {
 });
 
 test('canonical remote forms match; an SSH nickname must first be rewritten', () => {
-  for (const remote of [
-    'https://github.com/Acme/App.git',
-    'git@github.com:/Acme/App.git',
-    'ssh://git@github.com/Acme/App',
-  ])
+  for (const remote of ['https://github.com/Acme/App', 'git@github.com:/Acme/App.git', 'ssh://git@github.com/Acme/App'])
     expect(remoteRepository(remote, 'github.com')).toBe('acme/app');
+  expect(remoteRepository('https://github.com/Acme/App.git', 'github.com')).toBe('acme/app.git');
   for (const remote of ['git@work:acme/app', 'https://evil.example/acme/app', 'https://token@github.com/acme/app'])
     expect(remoteRepository(remote, 'github.com')).toBeUndefined();
 });
@@ -141,6 +146,22 @@ test('repo account pins refuse the wrong identity, and a missing pin never choos
     'Refused: acme/app pushes as @right; this project is @octo.',
   );
   expect(projectWriteRefusal('acme/app', pinned, account, [account])).toContain('pinned Git account is unavailable');
+});
+
+test('the scan’s canonical .git repo name is not stripped twice or confused with another repo', async () => {
+  const literal = { ...project, repos: [{ path: '.', remote: 'https://github.com/acme/app.git' }] };
+  expect(
+    await check([literal]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app.git.git'"] }),
+  ).toHaveProperty('argv');
+  expect(
+    await check([literal]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app.git'"] }),
+  ).toHaveProperty('refused');
+  expect(
+    ghWriteRefusal(['api', 'repos/acme/app.git/issues', '-X', 'POST'], undefined, literal, account, [account]),
+  ).toBeUndefined();
+  expect(
+    ghWriteRefusal(['api', 'repos/acme/app/issues', '-X', 'POST'], undefined, literal, account, [account]),
+  ).toContain('not a repo');
 });
 
 test('unconfigured projects and plain folders get no SSH helper', async () => {
@@ -198,6 +219,14 @@ describe('gh writes use the project fence', () => {
     ['pr', 'merge', '--unknown', 'value'],
   ])
     test(`${argv.join(' ')} unresolved`, () => expect(judge(argv)).toContain('this write must name a repo'));
+  test('REST and gh selectors keep literal .git names; only Git transport paths strip the suffix', () => {
+    for (const argv of [
+      ['api', 'repos/acme/app.git/issues', '-X', 'POST'],
+      ['pr', 'close', '1', '-R', 'acme/app.git'],
+      ['pr', 'close', 'https://github.com/acme/app.git/pull/1'],
+    ])
+      expect(judge(argv)).toContain('acme/app.git is not a repo');
+  });
 });
 
 test('fy git-ssh sends arguments to a fake daemon, then streams only approved SSH arguments and exit status', async () => {
