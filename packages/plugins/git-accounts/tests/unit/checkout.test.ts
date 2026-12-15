@@ -107,3 +107,67 @@ test('Git common directory verifies outside worktrees, nested foreign checkouts,
   expect(await identity(app)).toBeDefined();
   expect(await Bun.file(marker).exists()).toBe(false);
 });
+
+test('a repository from elsewhere, and a work tree of it anywhere on disk, resolve to its project by Git identity alone', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'p7-extra-'));
+  roots.push(root);
+  const app = join(root, 'app');
+  const lib = join(root, 'srv', 'lib');
+  const stranger = join(root, 'srv', 'stranger');
+  for (const repo of [app, lib, stranger]) {
+    mkdirSync(repo, { recursive: true });
+    run('init', '-q', repo);
+    run(
+      '-C',
+      repo,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'initial',
+    );
+  }
+  const tree = join(root, 'anywhere', 'lib-feature');
+  run('-C', lib, 'worktree', 'add', '-q', '--detach', tree);
+  const extra = { path: lib, commonDirectory: join(lib, '.git'), addedAt: '2026-12-14T00:00:00.000Z' as never };
+  const projects = [{ ...project('a', app, 'github-1'), extraRepos: [extra] }];
+  const inside = join(lib, 'src');
+  mkdirSync(inside);
+  for (const folder of [lib, inside, tree])
+    expect(await accountForFolder(folder, projects, () => true, identity)).toMatchObject({
+      project: 'a',
+      account: 'github-1',
+      available: true,
+    });
+  // Not a verified checkout of the extra repository: a plain folder in a work-tree group's shape, a `.git` file that points
+  // somewhere else, a repository nobody registered, and a folder that is not a repository at all.
+  const shaped = join(root, 'fake-worktrees', 'app-aaaaaaaa', 'lib');
+  mkdirSync(shaped, { recursive: true });
+  expect(await accountForFolder(shaped, projects, () => true, identity)).toBeUndefined();
+  writeFileSync(join(shaped, '.git'), `gitdir: ${stranger}/.git\n`);
+  expect(await accountForFolder(shaped, projects, () => true, identity)).toBeUndefined();
+  expect(await accountForFolder(stranger, projects, () => true, identity)).toBeUndefined();
+  expect(await accountForFolder(join(root, 'srv'), projects, () => true, identity)).toBeUndefined();
+  // A project with no account gives its extra repository nothing; a repository claimed by two projects is nobody's.
+  expect(
+    await accountForFolder(
+      tree,
+      [{ ...project('a', app, 'github-1'), accounts: [], extraRepos: [extra] }],
+      () => true,
+      identity,
+    ),
+  ).toBeUndefined();
+  expect(
+    await accountForFolder(
+      tree,
+      [...projects, { ...project('b', stranger, 'github-2'), extraRepos: [extra] }],
+      () => true,
+      identity,
+    ),
+  ).toBeUndefined();
+});

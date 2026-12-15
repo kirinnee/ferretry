@@ -2366,7 +2366,8 @@ may **use** it and can never **read** it. There is no key per account any more, 
   stopping is waited for first. At boot every finished key whose project link is confirmed gets its agent back, so a surviving ferret finds its socket where
   it left it. The wait for an agent to listen is bounded to about five seconds.
 - **Which key a ferret gets.** Git resolves the checkout's canonical common directory and compares it with the project's
-  registered repositories. This includes worktrees anywhere on disk, even under another project's folder. Group names
+  registered repositories and its repositories from elsewhere (an extra repository takes the project's first account: it names none of
+  its own). This includes worktrees anywhere on disk, even under another project's folder. Group names
   prove nothing; plain folders and unregistered nested checkouts get nothing, and ambiguous ownership is refused.
   The matched repository chooses its own account, else the project's first, then that pair's key
   (`launchKit(account, project)`, the one function a launch and the push check both call). A project with an account whose
