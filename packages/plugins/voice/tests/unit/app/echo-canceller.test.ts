@@ -414,6 +414,14 @@ describe('echo canceller', () => {
     expect(cold.stats().warm).toBe(false);
     run(new Float32Array(at(1)), ref.subarray(at(1.5), at(2.5)), cold);
     expect(cold.stats().erleDb).toBe(0);
+    // Its delay found but never yet trusted (a reply's first half second), then the same: thrown away as diverged, not as lost.
+    const early = createEchoCanceller();
+    run(heard.subarray(0, at(0.5)), ref.subarray(0, at(0.5)), early, 256);
+    expect(early.stats().delayMs).toBeGreaterThan(0);
+    expect(early.stats().warm).toBe(false);
+    const silent = run(new Float32Array(at(1)), ref.subarray(at(0.5), at(1.5)), early, 256);
+    expect(silent.out.every(sample => sample === 0)).toBe(true);
+    expect(early.stats().erleDb).toBe(0);
   });
 
   test('a filter that has diverged never makes a block louder than the microphone', () => {
