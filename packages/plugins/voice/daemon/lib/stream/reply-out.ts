@@ -588,6 +588,11 @@ export class ReplyOut {
     if (oldest.done !== true) this.began.delete(oldest.value);
   }
 
+  /** The reply's part of a downlink unit: its state and, unless `play` is false (a unit between ticks), the next tick of sound. */
+  unit(play: boolean) {
+    return { state: this.state, sound: play ? this.nextSound() : undefined };
+  }
+
   /** The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit. */
   nextSound():
     | { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[]; readonly line?: LineCaption }
