@@ -62,12 +62,42 @@ export interface GithubSetupInputs {
   readonly onLinked?: (accountIds: readonly string[]) => void;
   /** Tests' polling. */
   readonly follow?: ProposalFollow;
+  /** Tests' key-status polling. */
+  readonly keyFollow?: KeyFollow;
 }
 
-export function useGithubSetup({ client, project, repos, accounts, onLinked, follow, keyStatus }: GithubSetupInputs) {
+/** How long the setup screen keeps reading the key status: delays grow from `firstMs` to `maxMs`, and it stops after `budgetMs` of waiting. */
+export interface KeyFollow {
+  readonly firstMs?: number;
+  readonly maxMs?: number;
+  readonly budgetMs?: number;
+  /** Tests' clock: resolves when a delay has passed. Absent, a real timer waits. */
+  readonly wait?: (ms: number) => Promise<void>;
+}
+const KEY_FOLLOW: Pick<Required<KeyFollow>, 'firstMs' | 'maxMs' | 'budgetMs'> = {
+  firstMs: 250,
+  maxMs: 5_000,
+  budgetMs: 120_000,
+};
+
+/** The record's own answer, or "the wait ran out": the key may still finish, and Git accounts says when. */
+type ProjectKeyView = ProjectKeyStatus | { readonly phase: 'slow' };
+
+export function useGithubSetup({
+  client,
+  project,
+  repos,
+  accounts,
+  onLinked,
+  follow,
+  keyStatus,
+  keyFollow,
+}: GithubSetupInputs) {
   // Polling is read when a check starts, never a reason to start another.
   const polling = useRef(follow);
   polling.current = follow;
+  const keyPolling = useRef(keyFollow);
+  keyPolling.current = keyFollow;
   const asked = useMemo(() => proposalRepos(repos), [repos]);
   const [proposal, setProposal] = useState<Proposal>(
     asked.length === 0 ? { phase: 'none' } : { phase: 'running', checks: [] },
@@ -75,7 +105,7 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
   const [map, setMap] = useState<Readonly<Record<string, string>>>({});
   const [picks, setPicks] = useState<Readonly<Record<string, string>>>({});
   const [link, setLink] = useState<Link>({ phase: 'idle' });
-  const [projectKey, setProjectKey] = useState<ProjectKeyStatus>({ phase: 'waiting' });
+  const [projectKey, setProjectKey] = useState<ProjectKeyView>({ phase: 'waiting' });
 
   useEffect(() => {
     if (asked.length === 0) {
@@ -117,7 +147,9 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
     if (link.phase !== 'done') return undefined;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let remaining = 20;
+    const { firstMs, maxMs, budgetMs, wait } = { ...KEY_FOLLOW, ...keyPolling.current };
+    let delay = firstMs;
+    let waited = 0;
     const check = async () => {
       try {
         const status =
@@ -129,7 +161,18 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
             : await keyStatus(project.id, choices(lines).accounts);
         if (!current) return;
         setProjectKey(status);
-        if (status.phase === 'waiting' && --remaining > 0) timer = setTimeout(() => void check(), 250);
+        if (status.phase !== 'waiting') return;
+        // Backoff, bounded: a GitHub request can take 15 s and reconcile can queue behind others, so the screen keeps reading
+        // until the record is ready or failed, and only then (budget spent) says it is still working.
+        if (waited + delay > budgetMs) {
+          setProjectKey({ phase: 'slow' });
+          return;
+        }
+        const next = delay;
+        waited += next;
+        delay = Math.min(delay * 2, maxMs);
+        if (wait === undefined) timer = setTimeout(() => void check(), next);
+        else void wait(next).then(() => (current ? check() : undefined));
       } catch (cause) {
         if (current) setProjectKey({ phase: 'failed', message: `Could not check the project key: ${reasonOf(cause)}` });
       }
@@ -316,7 +359,9 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
         <p className="m-0 text-meta text-warn" role="status" data-github-key-status="">
           {projectKey.phase === 'failed'
             ? projectKey.message
-            : 'The project key is still being made. Open Git accounts to check its status.'}
+            : projectKey.phase === 'slow'
+              ? 'The project key is still working — check the account screen.'
+              : 'The project key is being made…'}
         </p>
       )}
       {link.phase !== 'done' && (
