@@ -10,6 +10,7 @@ import type { watchFeature } from './features/watch/index.ts';
 import { filesRoutes } from './features/files/index.ts';
 import { type PostServices, postRoutes } from './features/post/index.ts';
 import { type FerretChoiceServices, ferretChoicesRoute } from './features/ferrets/index.ts';
+import { mergeRoutes } from './features/merge/index.ts';
 import type { PullsCache } from './lib/cache/store.ts';
 
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
@@ -20,7 +21,7 @@ export interface PullsServices {
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog'>;
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull'>;
   /** P4: finished jobs' logs, kept in memory. */
   readonly logs: JobLogCache;
   readonly nowMs: () => number;
@@ -51,4 +52,5 @@ export const pullsRoutes = (services: PullsServices, watch: ReturnType<typeof wa
     accounts: services.accounts,
   }), // E7 and P5
   'GET /v1/pulls/:project/:repo/:number/ferrets': ferretChoicesRoute(services), // P5: where a quote can go
+  ...mergeRoutes({ ...services.post, projects: services.projects, accounts: services.accounts }), // owner Q4: the person merges
 });

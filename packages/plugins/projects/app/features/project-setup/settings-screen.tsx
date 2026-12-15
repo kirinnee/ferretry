@@ -13,6 +13,7 @@ import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isProjectsConnectAccount,
+  type MergeConsentSetting,
   type ProjectInfo,
   type ProjectReposAnswer,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
@@ -22,11 +23,13 @@ import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
-import { saveDefaultRuntime } from '../../lib/settings-api.ts';
+import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
+import { MergingSection } from './sections/merging-section.tsx';
+import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
@@ -118,6 +121,24 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     defaultsSave.run(async () => {
       await saveDefaultRuntime(client, project.id, runtime);
       setSavedRuntime(runtime);
+      saved.reload();
+    });
+
+  // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
+  const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
+  const [merge, setMerge] = useState<MergeConsentSetting>('ask');
+  const [mergeHeld, setMergeHeld] = useState(false);
+  const [mergeTick, setMergeTick] = useState(0);
+  const mergeSave = useSave();
+  // The file's own value is the starting point once it has been read, and again after a save lands.
+  useEffect(() => {
+    if (fileMerge !== undefined && !mergeHeld) setMerge(fileMerge);
+  }, [fileMerge, mergeHeld]);
+  const saveMerge = (): void =>
+    mergeSave.run(async () => {
+      const written = await saveMergeSetting(client, project.id, merge);
+      setMergeHeld(written === 'held');
+      setMergeTick(known => known + 1);
       saved.reload();
     });
 
@@ -230,6 +251,35 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 changed={runtime !== savedRuntime}
                 blocked={adopting}
                 onSave={saveRuntime}
+              />
+            </>,
+          )}
+          {panel(
+            'merging',
+            SECTION_TITLES.merging,
+            mergeSummary(fileMerge),
+            <>
+              <MergingSection
+                client={client}
+                projectId={project.id}
+                value={merge}
+                onChange={choice => {
+                  setMerge(choice);
+                  setMergeHeld(false);
+                }}
+                savedTick={mergeTick}
+                disabled={mergeSave.state.phase === 'saving'}
+              />
+              {mergeHeld ? (
+                <p className="m-0 text-meta text-warn" role="status" data-merging-held="">
+                  {HELD_WORDS}
+                </p>
+              ) : null}
+              <SaveBar
+                section="merging"
+                state={mergeSave.state}
+                changed={fileMerge !== undefined && merge !== fileMerge && !mergeHeld}
+                onSave={saveMerge}
               />
             </>,
           )}

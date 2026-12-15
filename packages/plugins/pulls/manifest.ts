@@ -15,6 +15,7 @@ import {
   PULLS_CACHE,
   PULLS_CAPS,
   PULLS_GUARD,
+  PULLS_GUARD_MERGE,
   PULLS_GUARD_POST,
   PULLS_WORDS,
   PullsChanged,
@@ -175,6 +176,12 @@ export default definePlugin({
       route('POST /v1/pulls/:project/:repo/:number/comment', POST_ROUTE),
       route('POST /v1/pulls/:project/:repo/:number/reply', POST_ROUTE),
       route('POST /v1/pulls/:project/:repo/:number/line-comment', POST_ROUTE),
+      // Owner Q4: the person merges from Ferretry. Person only, once per request id, passkey step-up, recorded before it is sent.
+      route('POST /v1/pulls/:project/:repo/:number/merge', {
+        ...POST_ROUTE,
+        capability: PULLS_CAPS.merge,
+        guard: PULLS_GUARD_MERGE,
+      }),
       route('GET /v1/pulls/:project/:repo/:number/poster', {
         minimum: 'operator',
         caller: 'person',

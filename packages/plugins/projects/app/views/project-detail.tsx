@@ -6,6 +6,7 @@ import {
   FolderTree,
   GitBranch,
   GitFork,
+  GitMerge,
   GitPullRequest,
   KanbanSquare,
   LayoutList,
@@ -28,6 +29,7 @@ import { startFerretHref } from '../lib/start-href.ts';
 import { ProjectAccountLinks } from '../features/create-project/account-links.tsx';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
 import { SetupBanner } from '../features/project-setup/setup-banner.tsx';
+import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
@@ -202,6 +204,9 @@ function ProjectDetailView({
               project={project}
               edit={{ projectId: project.id, onSaved: onAccountsSaved }}
             />
+          </Section>
+          <Section icon={<GitMerge className="text-muted" size={16} aria-hidden="true" />} title="Merging">
+            <ProjectMergingLine key={project.id} client={client} projectId={project.id} />
           </Section>
           {/* With Board off on this daemon (the work switch) the page offers no trace of it. */}
           {boardOffered && (

@@ -8,6 +8,7 @@ export * from './config.ts';
 export * from './files.ts';
 export * from './gh.ts';
 export * from './known-hosts.ts';
+export * from './merge.ts';
 export * from './policy.ts';
 export * from './project-keys.ts';
 export * from './port.ts';

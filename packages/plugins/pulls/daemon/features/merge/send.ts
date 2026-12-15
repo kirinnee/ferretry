@@ -1,0 +1,85 @@
+/**
+ * The one write a merge is: `PUT .../pulls/N/merge` through Git accounts' seam, pinned to the head commit the person saw.
+ * No token (the seam places it), no GitHub text passed on (a status and a few phrases are READ to choose our own
+ * sentence), no retry: a call that may have reached GitHub answers `unknown`, never "did not merge".
+ */
+import type { GitAccountId, GitAccountsApi, MergeMethod } from '@ferretry/plugin-git-accounts/contract';
+import { MERGE_CODES, PULLS_CODES } from '../../../contract/index.ts';
+import type { PostRefusal, Settled } from '../post/send.ts';
+
+export interface Merged {
+  readonly sha?: string;
+}
+type Sent = Settled<Merged, PostRefusal>;
+
+const refuse = (status: number, code: string, message: string): Sent => ({
+  kind: 'refused',
+  refusal: { status, code, message },
+});
+
+/** GitHub's own words, read only to pick one of ours. */
+const messageOf = (body: unknown): string =>
+  typeof (body as { message?: unknown } | null)?.message === 'string' ? (body as { message: string }).message : '';
+
+/** What a status that is not a merge says, in our own words. */
+function refusalOf(status: number, body: unknown): Sent {
+  const said = messageOf(body);
+  switch (status) {
+    case 401:
+    case 403:
+      return refuse(403, PULLS_CODES.denied, 'GitHub did not let this account merge here');
+    case 404:
+      return refuse(404, PULLS_CODES.notFound, 'GitHub does not have that, or this account cannot see it');
+    case 409:
+      return refuse(
+        409,
+        MERGE_CODES.staleHead,
+        'The pull request changed after you opened it. Reload it, check the new commits, and merge again.',
+      );
+    case 405:
+      if (/merge queue/iu.test(said))
+        return refuse(405, MERGE_CODES.useGitHub, 'This repository merges through a queue. Use GitHub to add it.');
+      if (/review/iu.test(said))
+        return refuse(405, MERGE_CODES.needsReviewer, 'It needs another reviewer: a required review is still missing.');
+      if (/status check|checks? (?:are|is|have)|required status/iu.test(said))
+        return refuse(405, MERGE_CODES.checksPending, 'The required checks have not passed yet.');
+      return refuse(
+        405,
+        MERGE_CODES.notMergeable,
+        'GitHub says it cannot be merged right now: there may be conflicts or a branch rule. Check it on GitHub.',
+      );
+    case 422:
+      return refuse(
+        422,
+        MERGE_CODES.methodNotAllowed,
+        'This repository does not allow that way of merging. Pick another method.',
+      );
+    case 429:
+      return refuse(429, PULLS_CODES.paused, 'GitHub asked for a pause');
+    default:
+      return refuse(502, PULLS_CODES.github, 'GitHub answered with an error');
+  }
+}
+
+export async function sendMerge(
+  accounts: Pick<GitAccountsApi, 'mergePull'>,
+  target: { readonly account: GitAccountId; readonly owner: string; readonly name: string; readonly number: number },
+  request: { readonly method: MergeMethod; readonly sha: string },
+): Promise<Sent> {
+  const answer = await accounts.mergePull(target.account, {
+    owner: target.owner,
+    name: target.name,
+    number: target.number,
+    method: request.method,
+    sha: request.sha,
+  });
+  if (answer.status === 200) {
+    const body = answer.body as { merged?: unknown; sha?: unknown } | null;
+    // Only GitHub's own `merged: true` counts. A 200 that says anything else may or may not have merged.
+    if (body?.merged !== true) return { kind: 'unknown' };
+    const sha = typeof body.sha === 'string' && /^[0-9a-f]{7,64}$/u.test(body.sha) ? body.sha : undefined;
+    return { kind: 'done', value: sha === undefined ? {} : { sha } };
+  }
+  if (answer.status >= 200 && answer.status < 300) return { kind: 'unknown' };
+  return refusalOf(answer.status, answer.body);
+}

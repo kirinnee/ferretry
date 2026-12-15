@@ -36,6 +36,8 @@ const LOG_TIMEOUT_MS = 60_000;
 /** The logs endpoint, and where the redirect it answers may lead (whole-label suffixes, mirrored by `GIT_JOB_LOG_HOSTS`). */
 const LOG_PATH = /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/actions\/jobs\/[0-9]{1,20}\/logs$/u;
 const LOG_HOST_SUFFIXES = ['.actions.githubusercontent.com', '.blob.core.windows.net'] as const;
+/** `PUT /repos/{owner}/{repo}/pulls/{n}/merge`: the only PUT this adapter sends. */
+const MERGE_PATH = /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pulls\/[1-9][0-9]{0,9}\/merge$/u;
 const SAFE_QUERY = /^\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,1024}$/u;
 
 function transportReason(error: unknown): string {
@@ -239,6 +241,9 @@ export class FetchGithubHttp implements GithubHttp {
     const queryOk = url.search === '' || (rule?.query === true && SAFE_QUERY.test(url.search));
     if (rule === undefined || !plainPath || !queryOk)
       throw new TypeError('git-accounts: a request outside the GitHub allow-list');
+    // The one PUT: a pull request's merge. A PUT anywhere else would write what no seam method names.
+    if (request.method === 'PUT' && (url.search !== '' || !MERGE_PATH.test(url.pathname)))
+      throw new TypeError('git-accounts: a PUT outside the pull request merge');
     const headers: Record<string, string> = {
       accept: 'application/json',
       'user-agent': USER_AGENT,

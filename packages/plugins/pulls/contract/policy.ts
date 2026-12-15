@@ -10,6 +10,8 @@ export const PULLS_CAPS = {
   read: cap('filesystem', 'use'),
   configure: cap('filesystem', 'configure'),
   post: cap('secrets', 'use'),
+  /** Merging is the strongest thing a person does here: it needs the same passkey step-up as connecting an account. */
+  merge: cap('secrets', 'configure'),
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
 /** Ids and counts only: never a title, a body or a comment's text. */
@@ -19,6 +21,9 @@ export const PULLS_AUDIT = {
   commentIntent: 'pulls.comment.intent',
   /** E2: a project's watch or notify choice changed. The project id and which keys only. */
   watchChanged: 'pulls.watch.changed',
+  /** Written BEFORE a merge is sent (ids only), then again with the outcome. */
+  mergeIntent: 'pulls.merge.intent',
+  merged: 'pulls.merge.merged',
 } as const;
 
 /** Why a read did not answer. A closed list; none carries GitHub's text. */
@@ -47,4 +52,9 @@ export const PULLS_GUARD = {
 /** What a post route's output holds: the new comment's id and address, and the login it was posted as. */
 export const PULLS_GUARD_POST = {
   none: 'the id and GitHub address of a comment just posted, or the login of the account it posts as; never a token',
+} as const satisfies GuardDeclaration;
+
+/** What the merge route's output holds: whether GitHub merged it, and the merge commit's id. */
+export const PULLS_GUARD_MERGE = {
+  none: 'whether GitHub merged the pull request and the merge commit id; never a token',
 } as const satisfies GuardDeclaration;

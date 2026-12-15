@@ -9,7 +9,12 @@
  * values that changed are touched.
  */
 import { z } from 'zod';
-import { type ProjectSettings, ProjectSettingsSchema, projectSettingsPath } from '../../contract/index.ts';
+import {
+  type MergeConsentSetting,
+  type ProjectSettings,
+  ProjectSettingsSchema,
+  projectSettingsPath,
+} from '../../contract/index.ts';
 import type { ProjectsClient } from './client.ts';
 
 const READ = 'GET /v1/config/file' as const;
@@ -90,6 +95,7 @@ const quoted = (value: string): string => JSON.stringify(value);
 const wanted = (settings: ProjectSettings): readonly { section: string; key: string; value: string | undefined }[] => [
   { section: 'defaults', key: 'runtime', value: settings.defaults?.runtime },
   { section: 'setup', key: 'completedAt', value: settings.setup?.completedAt },
+  { section: 'consent', key: 'merge', value: settings.consent?.merge },
 ];
 
 /** Where a line's value ends and its trailing `# …` comment begins (the whole text when there is none). */
@@ -232,3 +238,14 @@ export const saveDefaultRuntime = async (
   await saveProjectSettings(client, projectId, ({ defaults, ...rest }) =>
     runtime === '' ? rest : { ...rest, defaults: { ...defaults, runtime } },
   );
+
+/**
+ * Says whether a ferret may merge in this project (owner, Q4). `ask` and `never` take effect at once; `always` gives
+ * every ferret more than it had, so the daemon holds it for the owner's confirm and this answers `held`.
+ */
+export const saveMergeSetting = async (
+  client: ProjectsClient,
+  projectId: string,
+  merge: MergeConsentSetting,
+): Promise<SettingsWrite> =>
+  await saveProjectSettings(client, projectId, settings => ({ ...settings, consent: { ...settings.consent, merge } }));

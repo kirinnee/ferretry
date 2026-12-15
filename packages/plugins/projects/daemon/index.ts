@@ -2,6 +2,7 @@ import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
+  mergeConsentOf,
   PROJECT_SETTINGS_CONFIG,
   ProjectAccountsChanged,
   type ProjectId,
@@ -145,6 +146,7 @@ export const implementProjects = (
             find: id => registry.find(id),
             register: request => registry.register(request),
             remove: id => registry.remove(id),
+            mergeConsent: async id => mergeConsentOf(kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
           },
         },
       };
