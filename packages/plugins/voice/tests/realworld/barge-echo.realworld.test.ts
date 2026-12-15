@@ -21,7 +21,7 @@ import { openRealCodec, realCodecs } from '../support/daemon/stream-codec.ts';
 import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
 
 /**
- * THE ECHO GATE FOR "ONE REAL WORD INTERRUPTS" (review 3423 r1), driven by AUDIO, never by injected words. A reply is spoken by the
+ * THE ECHO GATE FOR TALKING OVER THE REPLY (review 3423), driven by AUDIO, never by injected words. A reply is spoken by the
  * repo's real Kokoro, played into the microphone the way junie's live harness does (every played sample copied into the mic at
  * +30 ms, gain 0.3 for a narrow screen and 0.6 for a wide one, the browser's own echo cancellation bypassed: the worst case), and
  * from there everything is the product's: the page's canceller (`createEchoCanceller`, fed the played sound as its reference and cut
@@ -33,14 +33,14 @@ import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
  * a pause, so the recogniser hears the reply's own first word before the canceller has found the delay. The ferret is working the
  * whole time, so a self-interrupt shows up both as a reply `stop` and as a work Esc (`interruptWork`).
  *
- * BEYOND BASE, exactly: every stop and Esc is noted with the words that made it. Everything that decides one (the exact echo check,
- * where the turn began, the turn working) is the code before one real word; only the number of words changed (two real words
- * stopped the reply, three Escs the work, a stop word either). So a stop on fewer than two real words, or an Esc on fewer than
- * three, with no stop word, is one the old rule would not have made on those words: a self-interrupt this change added.
- *   - echo only: 0 stops and 0 Escs beyond base (a garbled echo the old rule also acted on is printed, never hidden);
- *   - the person over the reply (Kokoro, gain 0.5: "Mario.", not one of its words, at 5.5 s, and early at 1 s and 2.5 s; "Stop." at
- *     5.5 s): one Esc at most, and no echo beyond base. Whether their word was heard and how soon it stopped the reply and Esc'd
- *     the work (`stopS`, `escS`, seconds from their first sound) are printed to compare with base, which misses them as often.
+ * BEYOND BASE, exactly: every stop and Esc is noted with the words that made it. The bar is base's (two real words stop the reply,
+ * three Esc the work, one stop word either), so a stop on fewer than two real words, or an Esc on fewer than three, with no stop
+ * word, is one base would not have made on those words: a self-interrupt beyond base.
+ *   - echo only: 0 stops and 0 Escs beyond base (a garbled echo base also acts on is printed, never hidden);
+ *   - the person over the reply (Kokoro, gain 0.5, or `FY_VOICE_BARGE_PERSON_GAIN`): one stop word ("Stop." and "Wait." at 5.5 s,
+ *     and early, "Stop." at 1 s and "Wait." at 2.5 s), and words of their own at base's bar ("Mario, use staging." at 5.5 s, none of
+ *     them a reply word): one Esc at most, and no echo beyond base. Whether their words were heard and how soon they stopped the
+ *     reply and Esc'd the work (`stopS`, `escS`, seconds from their first sound) are printed to compare with base.
  *
  * It runs only when asked, `FY_VOICE_BARGE_REAL=1` (like every model-backed voice test). FY_VOICE_ENGINE_DIR and FY_REPLY_VOICE_DIR
  * name the folders the engine files are kept in. It runs in real time, about 20 s a run (ten runs; `FY_VOICE_BARGE_RUNS` repeats
@@ -63,14 +63,17 @@ const REPLY = [
   'The session cookie was written after the redirect, so the page never saw it.',
   'I moved the write before the redirect, and the tests pass now.',
 ];
-/** What the person says over the reply, and how many seconds after its first sound: one real word that is NOT a reply word, the
- * same word cutting in early (1 s: before the canceller has found the delay; 2.5 s: just after), and a stop word. */
+/** What the person says over the reply, and how many seconds after its first sound: a stop word (also cutting in early, 1 s: before
+ * the canceller has found the delay; 2.5 s: just after), and words of their own, none of them a reply word, at base's bar. */
 const PEOPLE = [
-  { text: 'Mario.', atS: 5.5, heard: /mario/iu },
+  { text: 'Mario, use staging.', atS: 5.5, heard: /mario|staging/iu },
   { text: 'Stop.', atS: 5.5, heard: /stop/iu },
-  { text: 'Mario.', atS: 1, heard: /mario/iu },
-  { text: 'Mario.', atS: 2.5, heard: /mario/iu },
+  { text: 'Wait.', atS: 5.5, heard: /wait/iu },
+  { text: 'Stop.', atS: 1, heard: /stop/iu },
+  { text: 'Wait.', atS: 2.5, heard: /wait/iu },
 ] as const;
+/** The person's voice into the microphone (`FY_VOICE_BARGE_PERSON_GAIN`, default 0.5; 0.25 is about 6 dB quieter). */
+const PERSON_GAIN = Number(process.env.FY_VOICE_BARGE_PERSON_GAIN ?? '0.5');
 type Person = (typeof PEOPLE)[number];
 /** How many times each case runs (`FY_VOICE_BARGE_RUNS`, default 1): a run's outcome varies with real-time scheduling. */
 const RUNS = Math.max(1, Number(process.env.FY_VOICE_BARGE_RUNS ?? '1'));
@@ -321,7 +324,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
       const mic = new Float32Array(BLOCK);
       for (let index = 0; index < BLOCK; index += 1) {
         const at = from + index;
-        mic[index] = gain * (played[at - DELAY] ?? 0) + 0.5 * (voice[at] as number) + 0.0015 * noise();
+        mic[index] = gain * (played[at - DELAY] ?? 0) + PERSON_GAIN * (voice[at] as number) + 0.0015 * noise();
       }
       const cancelled = canceller.process(mic, played.subarray(from, from + BLOCK));
       // Cut into 40 ms units exactly as `mic-source.ts` does: the echo of the block carried, `raw` only where the canceller changed it.

@@ -89,7 +89,7 @@ describe('noise pauses the reply and then gives it back', () => {
 });
 
 describe('words decide', () => {
-  test('one real word stops the reply; the ferret is not working, so its work is untouched', () => {
+  test('two real words stop the reply; the ferret is not working, so its work is untouched', () => {
     const r = rig();
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -120,7 +120,7 @@ describe('words decide', () => {
     expect(r.effects).toEqual(['stop']);
   });
 
-  test('one real word stops a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
+  test('two real words stop a playing reply that never paused; a backchannel does not; the last turn’s late words do not', () => {
     const r = rig();
     // The person's turn 2 was just sent and the reply began; its final words are still arriving.
     r.wiring.snapshot({ state: 'listening', turn: 2, began: 0 });
@@ -129,7 +129,7 @@ describe('words decide', () => {
     quietRoom(r);
     r.wiring.words({ turn: 2, text: 'please change the name' });
     expect(r.effects).toEqual([]);
-    // Turn 3 opens over the reply: "mm-hm" is no interruption, a real word is.
+    // Turn 3 opens over the reply: "mm-hm" is no interruption, two real words are.
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.wiring.words({ turn: 3, text: 'Mm-hm.' });
     expect(r.effects).toEqual([]);
@@ -156,15 +156,15 @@ describe('words decide', () => {
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 
-  test('one real word while the ferret works interrupts its work (and stops the speech with it), once', () => {
+  test('three words while the ferret works interrupt its work (and stop the speech with it); two do not', () => {
     const r = rig();
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     // The ferret has been working since before the turn opened.
     r.feedAll(repeat(ROOM, 2), { working: true });
     r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'change' });
-    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
+    r.wiring.words({ turn: 3, text: 'change that' });
+    expect(r.effects).toEqual(['pause', 'stop']);
     r.wiring.words({ turn: 3, text: 'change that name' });
     expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
   });
@@ -233,13 +233,15 @@ describe('the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
+  test('a stop phrase the reply also said does not count (review 3423 fix 4; was review 3378, 2); two words of the person’s own do', () => {
     const r = rig();
     r.wiring.spoken('Hold on while I check the build.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Hold on' });
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.words({ turn: 3, text: 'Hold on, use staging' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
@@ -512,149 +514,76 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
   });
 });
 
-// ONE REAL WORD INTERRUPTS (`INTERRUPT_WORDS = 1`): the price of a one-word bar is that the reply's own sound must never come
-// back as a word, so the reply played alone, through the page's canceller, must start nothing.
-describe('one real word interrupts', () => {
-  test('one real word stops the reply and, while the ferret works, interrupts its work once', () => {
+// REVIEW 3423 FIX 4: one word acts only when it is a stop word (`contract/backchannel.ts`), and never when the reply itself is
+// saying it. Every other word keeps the bar: two real words stop the reply, three interrupt the work.
+describe('one word acts only as a stop word the reply is not saying', () => {
+  /** The reply is playing its line, the ferret works, and turn 3 opened over the reply with the person's voice units in. */
+  const over = (line = 'I looked at the login page and found the bug.') => {
     const r = rig();
+    r.wiring.spoken(line);
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'No' });
-    r.wiring.words({ turn: 3, text: 'No, Mario' });
-    r.wiring.words({ turn: 3, text: 'No, Mario, not Maria' });
-    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-    expect(r.effects).toContain('stop');
+    return r;
+  };
+  const escs = (r: ReturnType<typeof rig>): number => r.effects.filter(effect => effect === 'interruptWork').length;
+
+  test.each(['Stop.', 'wait', 'Hold on', 'No.', 'cancel', 'pause', 'shut up'])(
+    '%p alone stops the reply and interrupts the work once',
+    text => {
+      const r = over();
+      r.wiring.words({ turn: 3, text });
+      r.wiring.words({ turn: 3, text });
+      expect(r.effects).toContain('stop');
+      expect(escs(r)).toBe(1);
+    },
+  );
+
+  test.each(['Mario', "It's", 'Weather'])(
+    '%p alone (no stop word) neither stops the reply nor interrupts the work',
+    text => {
+      const r = over();
+      r.wiring.words({ turn: 3, text });
+      expect(r.effects).toEqual(['pause']);
+    },
+  );
+
+  test('a word that is no stop word needs the bar: two real words stop the reply, three interrupt the work', () => {
+    const r = over();
+    r.wiring.words({ turn: 3, text: 'I know.' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+    r.wiring.words({ turn: 3, text: 'Mario, use staging' });
+    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
   });
 
-  test('words the text matcher reads as the reply heard back never Esc the work on one or two words, though the reply may still stop', () => {
-    const r = rig();
-    r.wiring.spoken('They depend on dense fur to keep warm in the water.');
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
-    // "dense for" is the reply misheard (not exact, so the exact check lets it through): echo to the matcher.
-    r.wiring.words({ turn: 3, text: 'dense for' });
-    expect(r.effects).not.toContain('interruptWork');
-    // The reply path is exactly as before: two real words stop it.
-    expect(r.effects).toContain('stop');
+  test.each([
+    ['“no” in the reply', 'No, the login page is fine.', 'No.'],
+    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.'],
+    ['“stop” in the reply, heard with its neighbours', 'I will stop the server and restart it.', 'stop the server'],
+  ])('a stop word the reply is saying (%s) counts for nothing', (_name, line, text) => {
+    const r = over(line);
+    r.wiring.words({ turn: 3, text });
+    expect(r.effects).toEqual(['pause']);
   });
 
-  test('a real word of the person’s own, beside the echo, Escs the work on that word', () => {
-    const r = rig();
-    r.wiring.spoken('They depend on dense fur to keep warm in the water.');
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'Mario' });
-    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
+    const r = over('No, the login page is fine.');
+    // Two real words of the person's own: the reply stops; three are needed for the work.
+    r.wiring.words({ turn: 3, text: 'No, use staging' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+    // A stop word the reply did NOT say still acts on one.
+    r.wiring.words({ turn: 3, text: 'No, use staging, wait' });
+    expect(escs(r)).toBe(1);
   });
 
   test.each(['Mm-hm.', 'uh', 'um', 'yeah', 'uh-huh', 'okay, yeah'])('%p alone interrupts nothing', text => {
-    const r = rig();
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
+    const r = over();
     r.wiring.words({ turn: 3, text });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
+    expect(r.effects).toEqual(['pause']);
   });
 
-  test('a word that is no backchannel but is the reply heard back does not interrupt; the person’s own word after it does', () => {
-    const r = rig();
-    r.wiring.spoken('…from Cedar Hall, which hosts the chess club.');
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'which hosts the chess' });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-    r.wiring.words({ turn: 3, text: 'which hosts the chess Mario' });
-    expect(r.effects).toContain('interruptWork');
-  });
-
-  // COLD ONSET (review 3423 r1): the reply's own first word, heard back before the canceller found the delay. The audio-driven
-  // gate for it (real Kokoro reply, real canceller, real Silero + Parakeet) is tests/realworld/barge-echo.realworld.test.ts.
-  test('the reply’s own word alone (“Welcome.”) neither stops the reply nor Escs the work; a second real word does', () => {
-    const r = rig();
-    r.wiring.spoken('Welcome! I looked at the login page.');
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'Welcome.' });
-    r.wiring.words({ turn: 3, text: 'uh, welcome' });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-    r.wiring.words({ turn: 3, text: 'Welcome, Mario' });
-    expect(r.effects).toContain('stop');
-    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-  });
-
-  test('a turn begun in the reply’s first 2 s of sound keeps the old bar: two real words stop it, three Esc the work', () => {
-    const r = rig();
-    r.wiring.spoken('Welcome! I looked at the login page.');
-    // 1 s of the reply's sound, then speech: the canceller cannot have learned the echo yet.
-    r.feedAll(repeat(ROOM, 25), { working: true });
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(ROOM, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'Mario' });
-    expect(r.effects).not.toContain('stop');
-    r.wiring.words({ turn: 3, text: 'I look' });
-    expect(r.effects).toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-    // The reply is cut; the turn's final words come after it and are still of the cold start.
-    r.feedAll(repeat(ROOM, 5), { working: true, armed: false });
-    r.wiring.words({ turn: 3, text: 'I look' });
-    expect(r.effects).not.toContain('interruptWork');
-    r.wiring.words({ turn: 3, text: 'I look at the' });
-    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-    // After 2 s of sound, one word acts again.
-    const warm = rig();
-    warm.wiring.spoken('Welcome! I looked at the login page.');
-    warm.feedAll(repeat(ROOM, 50), { working: true });
-    warm.wiring.snapshot({ state: 'hearing', turn: 3, began: warm.unit() });
-    warm.feedAll(repeat(ROOM, 10), { working: true });
-    warm.wiring.words({ turn: 3, text: 'Mario' });
-    expect(warm.effects).toContain('stop');
-    expect(warm.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-  });
-
-  test('a turn begun just after the canceller lost trust (it filtered, then passed the reply through) keeps the old bar', () => {
-    const lost = (passedBefore: boolean) => {
-      const r = rig();
-      r.wiring.spoken('Welcome! I looked at the login page.');
-      // 3 s of the reply filtered: the cold start is over.
-      r.feedAll(repeat(ROOM, 75), { working: true, raw: SPEECH });
-      // Trust lost: the reply's sound goes through as it was, and the recogniser writes it down as a word the reply did not say.
-      if (passedBefore) r.feedAll(repeat(ROOM, 3), { working: true });
-      r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-      r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
-      r.wiring.words({ turn: 3, text: "It's" });
-      return r;
-    };
-    const passed = lost(true);
-    expect(passed.effects).not.toContain('stop');
-    expect(passed.effects).not.toContain('interruptWork');
-    passed.wiring.words({ turn: 3, text: "It's a" });
-    expect(passed.effects).toContain('stop');
-    expect(passed.effects).not.toContain('interruptWork');
-    // Still filtering when the speech began: one word acts.
-    const filtering = lost(false);
-    expect(filtering.effects).toContain('stop');
-    expect(filtering.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-    // A canceller that never filtered this reply (headphones: no echo to take out) passes everything: one word acts.
-    const none = rig();
-    none.wiring.spoken('Welcome! I looked at the login page.');
-    none.feedAll(repeat(ROOM, 75), { working: true });
-    none.wiring.snapshot({ state: 'hearing', turn: 3, began: none.unit() });
-    none.feedAll(repeat(ROOM, 10), { working: true });
-    none.wiring.words({ turn: 3, text: 'Mario' });
-    expect(none.effects).toContain('stop');
-    expect(none.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-  });
-
-  // THE REPLY BOUNDARY (review 3423 r2): a turn is judged on the reply it began over, and a replacement reply starts cold.
-  test('a turn begun just after the canceller lost trust keeps the old bar after the next reply starts', () => {
+  // The two reply-boundary probes of review 3423 r2 (a one-word echo after the canceller lost trust, and in a replacement reply).
+  test('after the canceller lost trust, one echo word ("It\'s") does nothing, even once the next reply starts', () => {
     const r = rig();
     r.wiring.replyStarted();
     r.wiring.spoken('I looked at the login page.');
@@ -663,23 +592,19 @@ describe('one real word interrupts', () => {
     r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
     r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
     r.wiring.words({ turn: 1, text: "It's" });
-    expect(r.effects).toEqual([]);
-    // The reply ends and the next one starts (its sound is filtered from its first unit): the same turn's words still wait.
     r.feed(ROOM, { working: true, armed: false });
     r.wiring.replyStarted();
     r.wiring.spoken('Here is what happened next.');
     r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
     r.wiring.words({ turn: 1, text: "It's" });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
+    expect(r.effects).toEqual([]);
   });
 
-  test('a replacement reply (the reader never stopped) starts cold: one word in its first half-second waits', () => {
+  test('one echo word ("Weather") in a replacement reply’s first half-second does nothing', () => {
     const r = rig();
     r.wiring.replyStarted();
     r.wiring.spoken('I looked at the login page.');
     r.feedAll(repeat(ROOM, 75), { working: true });
-    // The reader switches readings: armed throughout, three units with no sound, then the replacement's sound.
     r.wiring.replyStarted();
     r.feedAll(repeat(ROOM, 3), { working: true, sounding: false });
     r.wiring.spoken('Here is what happened next.');
@@ -687,34 +612,6 @@ describe('one real word interrupts', () => {
     r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
     r.feedAll(repeat(ROOM, 10), { working: true });
     r.wiring.words({ turn: 1, text: 'Weather' });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-    // Its own warm, filtered sound earns the one-word bar back.
-    r.feedAll(repeat(ROOM, 50), { working: true, raw: SPEECH });
-    r.wiring.snapshot({ state: 'hearing', turn: 2, began: r.unit() });
-    r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
-    r.wiring.words({ turn: 2, text: 'Mario' });
-    expect(r.effects).toContain('stop');
-    expect(r.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-  });
-
-  test('one word the reply did not say still acts on one, and so does a stop word the reply did say', () => {
-    const own = rig();
-    own.wiring.spoken('Welcome! I looked at the login page.');
-    quietRoom(own);
-    own.wiring.snapshot({ state: 'hearing', turn: 3, began: own.unit() });
-    own.feedAll(repeat(SPEECH, 10), { working: true });
-    own.wiring.words({ turn: 3, text: 'Mario.' });
-    expect(own.effects).toContain('stop');
-    expect(own.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
-
-    const stop = rig();
-    stop.wiring.spoken('Wait for the build, then look at the login page.');
-    quietRoom(stop);
-    stop.wiring.snapshot({ state: 'hearing', turn: 3, began: stop.unit() });
-    stop.feedAll(repeat(SPEECH, 10), { working: true });
-    stop.wiring.words({ turn: 3, text: 'Wait.' });
-    expect(stop.effects).toContain('stop');
-    expect(stop.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+    expect(r.effects).toEqual([]);
   });
 });

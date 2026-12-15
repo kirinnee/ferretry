@@ -17,24 +17,13 @@ function rig(): { readonly wins: SpeechWins; readonly asked: () => number } {
 }
 
 describe('words while the ferret is working', () => {
-  test('the first real word interrupts it, once however long the person goes on', () => {
+  test('three real words interrupt it, once however long the person goes on', () => {
     const { wins, asked } = rig();
     wins.observe({ working: true, openTurn: 5 });
-    expect(wins.words(5, 'mm-hm')).toBe(false);
-    expect(wins.words(5, 'please')).toBe(true);
+    expect(wins.words(5, 'please change')).toBe(false);
+    expect(wins.words(5, 'please change the')).toBe(true);
     expect(wins.words(5, 'please change the name of the file')).toBe(false);
     expect(asked()).toBe(1);
-  });
-
-  test('words that may be the reply heard back (nearEcho) wait for three real words; a stop word still goes at once', () => {
-    const { wins, asked } = rig();
-    wins.observe({ working: true, openTurn: 5 });
-    expect(wins.words(5, 'dense for', true)).toBe(false);
-    expect(wins.words(5, 'dense for the', true)).toBe(true);
-    expect(asked()).toBe(1);
-    const stop = rig();
-    stop.wins.observe({ working: true, openTurn: 5 });
-    expect(stop.wins.words(5, 'stop', true)).toBe(true);
   });
 
   test('one stop word interrupts it', () => {
@@ -44,9 +33,10 @@ describe('words while the ferret is working', () => {
     expect(asked()).toBe(1);
   });
 
-  test('backchannel does not interrupt it', () => {
+  test('two words do not (that stops the SPOKEN reply, never the work), and neither does backchannel', () => {
     const { wins, asked } = rig();
     wins.observe({ working: true, openTurn: 5 });
+    wins.words(5, 'change that');
     wins.words(5, 'mm-hm yeah okay right');
     wins.words(5, 'yeah');
     expect(asked()).toBe(0);

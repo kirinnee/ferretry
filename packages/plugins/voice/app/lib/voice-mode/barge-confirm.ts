@@ -8,7 +8,7 @@
  * The person still hears the reply go quiet at the same 300 ms, so it still feels instant; but the machine is told NOTHING
  * until words prove it was speech, so a false alarm drops no line and the ferret is never told it was cut.
  *
- * The WORDS are the machine's own for the open turn (`words(turn, text)`): one that is not backchannel, or one stop
+ * The WORDS are the machine's own for the open turn (`words(turn, text)`): at least two that are not backchannel, or one stop
  * word (`contract/backchannel.ts`). They stop a playing reply WITH OR WITHOUT a pause first: soft or short speech can be
  * recognized without ever reaching the 300 ms of sound.
  *
