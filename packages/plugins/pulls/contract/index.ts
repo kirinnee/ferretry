@@ -10,6 +10,7 @@ export * from './post.ts';
 export * from './review.ts';
 export * from './files.ts';
 export * from './poke.ts';
+export * from './job-log.ts';
 export * from './policy.ts';
 export * from './state-def.ts';
 export * from './watch.ts';

@@ -183,7 +183,7 @@ export const CiJobSchema = z.strictObject({
   end: Instant.optional(),
   live: z.boolean().optional(),
   steps: z.array(CiStepSchema).max(1000),
-  /** Where the logs are. Logs are never read into Ferretry (declared). */
+  /** The job on GitHub. Its log is read on demand by `GET …/jobs/:jobId/log`, never carried here. */
   url: Url.optional(),
 });
 export type CiJob = z.infer<typeof CiJobSchema>;

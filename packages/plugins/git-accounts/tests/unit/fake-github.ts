@@ -23,6 +23,8 @@ export class FakeGithub {
   userStatus = 200;
   /** When set, `/reflect` answers a body, a key and an ETag that echo the bearer (a hostile or broken provider). */
   reflect = false;
+  /** What a job's log blob answers. */
+  logText = '##[group]Run tests\nfailing\n##[endgroup]\n';
   deviceInterval = 5;
   deviceExpiresIn = 900;
   verificationUri = 'https://github.com/login/device';
@@ -102,6 +104,16 @@ export class FakeGithub {
       throw new Error('network down');
     if (url.host === 'api.github.com' && init?.method === 'DELETE')
       return new Response(null, { status: this.deleteStatus.get(url.pathname) ?? 204 });
+    // A job's log (P4): the logs endpoint answers 302 to a signed blob address, which answers the text.
+    if (url.host === 'api.github.com' && /^\/repos\/[^/]+\/[^/]+\/actions\/jobs\/([0-9]+)\/logs$/u.test(url.pathname)) {
+      const job = url.pathname.split('/')[6] as string;
+      if (job === '404' || job === '403' || job === '500') return json({ message: 'no' }, Number(job));
+      return new Response(null, {
+        status: 302,
+        headers: { location: `https://productionresultssa1.blob.core.windows.net/logs/${job}?sig=s` },
+      });
+    }
+    if (url.host === 'productionresultssa1.blob.core.windows.net') return new Response(this.logText);
     if (url.host === 'api.github.com') return json({ ok: true, path: url.pathname });
     return new Response('not found', { status: 404 });
   };

@@ -40,6 +40,33 @@ export interface GitApiAnswer {
   readonly headers: GitApiHeaders;
 }
 
+/** A job of a GitHub Actions run, named by repository and job id. */
+export interface GitJobRef {
+  readonly owner: string;
+  readonly repo: string;
+  readonly jobId: number;
+}
+/** A job's log as plain text: the LAST `maxBytes` of it, and whether the front was cut. */
+export interface GitJobLog {
+  readonly text: string;
+  readonly truncated: boolean;
+  /** How many bytes were read from the provider (all of the log unless it ran past the seam's own ceiling). */
+  readonly totalBytes: number;
+  /**
+   * True when the read stopped at the seam's ceiling before GitHub's last byte: `text` is then the last part of what
+   * could be read, not the log's end (a failure at the very end is missing). Never a claim that the log ended.
+   */
+  readonly endMissing: boolean;
+}
+/** What a job log may be at most, whatever a caller asks (the seam keeps the tail). */
+export const GIT_JOB_LOG_MAX_BYTES = 8 * 1024 * 1024;
+export const GIT_JOB_LOG_DEFAULT_BYTES = 2 * 1024 * 1024;
+/**
+ * Where GitHub keeps a job's log: the logs endpoint answers 302 to a short-lived signed address on one of these hosts.
+ * The token is NEVER sent there (the address is the credential). A host suffix is a whole label: `x.blob.core.windows.net`.
+ */
+export const GIT_JOB_LOG_HOSTS = ['*.actions.githubusercontent.com', '*.blob.core.windows.net'] as const;
+
 /** One `gh` run with an account's token in the child's environment. The token is never an argument or an answer. */
 export interface GitRunSpec {
   /** The program; `gh` only (the declared spawn). */
@@ -60,6 +87,12 @@ export interface GitAccountsApi {
   list(): Promise<readonly GitAccount[]>;
   /** The provider's API on an account's behalf, over a fixed set of paths. */
   api(account: GitAccountId, call: GitApiCall): Promise<GitApiAnswer>;
+  /**
+   * A job's log as text. The token goes to `api.github.com` only; GitHub answers with ONE redirect to a signed blob
+   * address (`GIT_JOB_LOG_HOSTS`, `https:` only), which is fetched WITHOUT the token or any cookie. Only the last
+   * `maxBytes` (default 2 MiB, at most 8 MiB) are kept. A second redirect, another host or `http:` is refused.
+   */
+  jobLog(account: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog>;
   /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.

@@ -12,6 +12,7 @@ import {
   GIT_ACCOUNT_KEY_GUARD,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
+  GIT_JOB_LOG_HOSTS,
   GIT_ACCOUNTS_WORDS,
   GitAccountsConfigDef,
   GitOwnersConfigDef,
@@ -201,6 +202,7 @@ export default definePlugin({
     // `fy gh-doctor`: where this pane's `gh` is and whether a GitHub token sits in it. Names only are read; no value is ever printed.
     cliEnvReads: ['PATH', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'],
     // The device flow and the profile read (github.com), the profile and key calls (api.github.com): nowhere else.
-    network: ['github.com', 'api.github.com'],
+    // A job's log (`jobLog`): GitHub answers with one redirect to a signed address on a GitHub Actions blob host, read WITHOUT the token.
+    network: ['github.com', 'api.github.com', ...GIT_JOB_LOG_HOSTS],
   },
 });

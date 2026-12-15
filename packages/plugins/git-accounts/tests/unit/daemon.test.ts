@@ -333,8 +333,61 @@ describe('listing, removing and the port', () => {
       status: 404,
     });
     // The listing has no method that returns a token.
-    expect(Object.keys(port).sort()).toEqual(['agentSocket', 'api', 'knownHostsFile', 'list', 'recordKeys', 'run']);
+    expect(Object.keys(port).sort()).toEqual([
+      'agentSocket',
+      'api',
+      'jobLog',
+      'knownHostsFile',
+      'list',
+      'recordKeys',
+      'run',
+    ]);
     expect(JSON.stringify(await port.list())).not.toContain(FAKE_TOKEN);
+  });
+
+  test('jobLog reads a log through the port: the token to api.github.com only, the redirect without it, and nothing else', async () => {
+    const { host, github } = await connected();
+    const port = host.provided(GitAccountsPort);
+    github.logText = 'one\ntwo\n';
+    const log = await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 });
+    expect(log).toEqual({ text: 'one\ntwo\n', truncated: false, totalBytes: 8, endMissing: false });
+    const sent = github.seen.slice(-2);
+    expect(sent.map(call => new URL(call.url).host)).toEqual([
+      'api.github.com',
+      'productionresultssa1.blob.core.windows.net',
+    ]);
+    expect(sent[0]?.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
+    expect(sent[1]?.authorization).toBeUndefined();
+    expect(JSON.stringify(log)).not.toContain(FAKE_TOKEN);
+    // The cap is applied: a tiny ask is raised to the 1 KiB floor, so a short log is whole.
+    expect(
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: 1 })).truncated,
+    ).toBe(false);
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 404 })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 403 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 500 })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(
+      (await port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 7 }, { maxBytes: Number.NaN }))
+        .truncated,
+    ).toBe(false);
+    await expect(port.jobLog('github-4242' as never, { owner: '..', repo: 'r', jobId: 7 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r/x', jobId: 7 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('github-4242' as never, { owner: 'o', repo: 'r', jobId: 0 })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(port.jobLog('gha_9' as never, { owner: 'o', repo: 'r', jobId: 7 })).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   test('the api seam: conditional GETs, 304, pagination and rate-limit headers, PATCH and GraphQL, a plain query', async () => {
@@ -837,6 +890,9 @@ describe('a provider that reflects the bearer (review MED 2)', () => {
 describe('device codes are dropped as soon as a flow ends (review MED 3)', () => {
   class ScriptedHttp implements GithubHttp {
     answers: Array<Record<string, unknown>> = [{ error: 'authorization_pending' }];
+    async logText(): Promise<never> {
+      throw new Error('not used');
+    }
     async request(request: GithubRequest): Promise<GithubResponse> {
       if (request.url.endsWith('/login/device/code'))
         return {
