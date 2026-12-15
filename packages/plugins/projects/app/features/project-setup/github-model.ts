@@ -135,6 +135,6 @@ export const checkLine = (check: OwnerCheck): string =>
       ? `${check.alias} signs in as @${check.login}`
       : `Couldn't check ${check.alias}: ${check.problem?.message ?? 'GitHub did not say who it is.'}`;
 
-/** Honest about what skipping means today (the push check itself is not built yet). */
+/** Honest about what skipping means: a project with no account is not checked (the push check only runs for a project with an account). */
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';
 export const NO_GITHUB_LINE = "No GitHub repos here. You can set this later in the project's settings.";

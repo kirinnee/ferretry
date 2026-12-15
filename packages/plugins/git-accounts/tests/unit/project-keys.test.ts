@@ -177,7 +177,7 @@ async function boot(github: KeyGithub, initial: Project[]) {
       },
     },
     fetch: github.keyFetch,
-    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
+    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
     spawn: (program, args, options) => rec.fakeRun(baseName(program), args, options),
     start: (program, args) => rec.fakeStart(baseName(program), args),
     config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
@@ -290,8 +290,10 @@ describe('a key is made when a project gets an account', () => {
     const add = world.rec.runs.find(run => run.program === 'ssh-add' && run.args[0] === '-');
     expect(add?.options?.stdin).toContain('BEGIN OPENSSH PRIVATE KEY');
     expect(add?.options?.sealed).toBe(true);
-    for (const name of readdirSync(world.runFolder.path).filter(entry => !entry.endsWith('.sock')))
-      expect(readFileSync(`${world.runFolder.path}/${name}`, 'utf8')).not.toContain('PRIVATE KEY');
+    for (const entry of readdirSync(world.runFolder.path, { withFileTypes: true }).filter(
+      each => each.isFile() && !each.name.endsWith('.sock'),
+    ))
+      expect(readFileSync(`${world.runFolder.path}/${entry.name}`, 'utf8')).not.toContain('PRIVATE KEY');
   });
 
   test('no wire shape of a project key names a secret field', () => {
@@ -413,7 +415,8 @@ describe('a launch gets the project’s key', () => {
     ]) {
       const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
       expect(env?.['SSH_AUTH_SOCK']).toBe(socket);
-      expect(Object.values(env ?? {}).some(value => value.includes(`IdentityAgent=${socket}`))).toBe(true);
+      // git's ssh is Ferretry's checked helper; the daemon answers it with this project's agent (push-check.test.ts).
+      expect(env?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     }
     expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
     expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);

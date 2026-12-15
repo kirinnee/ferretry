@@ -202,10 +202,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         audit: async draft => await needs.gate.audit(draft),
       });
       const ssh = new GitSshCheck({
+        commonDirectory,
         accounts: service,
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
-        kit: account => keyService.launchKit(account),
+        kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
       });
       const ownerProposals = new OwnerProposals({
