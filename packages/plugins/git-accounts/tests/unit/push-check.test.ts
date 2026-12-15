@@ -487,3 +487,99 @@ test('fy git-ssh sends arguments to a fake daemon, then streams only approved SS
   expect(errors).toEqual([`${refused}\n`]);
   expect(runs).toHaveLength(1);
 });
+
+describe('the push nudge (P10 poke)', () => {
+  const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
+  const pokes = (poked: unknown[], fail = false) =>
+    new GitSshCheck({
+      commonDirectory: fakeCheckouts([project]),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [project],
+      workFolder: async id => (id === 'mine' ? '/work' : undefined),
+      kit: async () => kit,
+      ssh: async () => '/usr/bin/ssh',
+      poke: async request => {
+        poked.push(request);
+        if (fail) throw new Error('the PR tool is down');
+      },
+    });
+
+  test('a push is marked for the helper; a fetch and an LFS call are not', async () => {
+    const ssh = pokes([]);
+    expect(await ssh.check('mine', PUSH)).toMatchObject({ pushed: true });
+    for (const command of ["git-upload-pack 'acme/app'", 'git-lfs-authenticate acme/app upload'])
+      expect(await ssh.check('mine', { argv: ['git@github.com', command] })).not.toHaveProperty('pushed');
+  });
+
+  test('after a push the caller’s project allowed, the repository is poked (no branch is known over SSH)', async () => {
+    const poked: unknown[] = [];
+    expect(await pokes(poked).pushed('mine', PUSH)).toEqual({ poked: true });
+    expect(poked).toEqual([{ owner: 'acme', repo: 'app', reason: 'push' }]);
+  });
+
+  test('nothing is poked for a fetch, a repo outside the project, another ferret, or an unknown ferret', async () => {
+    const poked: unknown[] = [];
+    const ssh = pokes(poked);
+    for (const [ferret, command] of [
+      ['mine', "git-upload-pack 'acme/app'"],
+      ['mine', 'git-lfs-authenticate acme/app upload'],
+      ['mine', "git-receive-pack 'acme/other'"],
+      ['neighbour', "git-receive-pack 'acme/app'"],
+      [undefined, "git-receive-pack 'acme/app'"],
+    ] as const)
+      expect(await ssh.pushed(ferret, { argv: ['git@github.com', command] })).toEqual({ poked: false });
+    expect(poked).toEqual([]);
+  });
+
+  test('a PR tool that is off, or that fails, never turns into an error', async () => {
+    expect(await check().pushed('mine', PUSH)).toEqual({ poked: false });
+    const poked: unknown[] = [];
+    expect(await pokes(poked, true).pushed('mine', PUSH)).toEqual({ poked: false });
+    expect(poked).toHaveLength(1);
+  });
+
+  const verbWith = (calls: string[], code: number, pushed: boolean, nudge: () => Promise<unknown>) =>
+    gitSshVerb(
+      {
+        client: {
+          call: async (route: string) => {
+            calls.push(route);
+            if (route === 'POST /v1/git-accounts/ssh/pushed') return await nudge();
+            return {
+              program: '/usr/bin/ssh',
+              argv: ['-F', 'none', 'git@github.com', PUSH.argv[1]],
+              ...(pushed ? { pushed: true } : {}),
+            };
+          },
+        },
+        io: { err: () => undefined },
+      } as never,
+      async () => code,
+      10,
+    );
+  const invocation = { words: ['--', ...PUSH.argv], args: [], options: {} };
+
+  test('the helper tells the daemon only after ssh exits 0 for a push, and the exit status stays ssh’s own', async () => {
+    const calls: string[] = [];
+    expect(await verbWith(calls, 0, true, async () => ({ poked: true }))(invocation)).toBe(0);
+    expect(calls).toEqual(['POST /v1/git-accounts/ssh/check', 'POST /v1/git-accounts/ssh/pushed']);
+    for (const [code, pushed] of [
+      [1, true],
+      [0, false],
+    ] as const) {
+      const seen: string[] = [];
+      expect(await verbWith(seen, code, pushed, async () => ({ poked: true }))(invocation)).toBe(code);
+      expect(seen).toEqual(['POST /v1/git-accounts/ssh/check']);
+    }
+  });
+
+  test('a nudge that fails or hangs never changes the push result (the wait is cut short)', async () => {
+    const calls: string[] = [];
+    expect(
+      await verbWith(calls, 0, true, async () => {
+        throw new Error('daemon gone');
+      })(invocation),
+    ).toBe(0);
+    expect(await verbWith([], 0, true, async () => await new Promise(() => undefined))(invocation)).toBe(0);
+  });
+});

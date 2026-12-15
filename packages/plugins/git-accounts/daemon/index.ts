@@ -53,7 +53,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel }) => {
-      const { projects, ferrets } = uses;
+      const { projects, ferrets, pulls } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -206,6 +206,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
+        poke: async request => await pulls.current()?.poke(request),
       });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.

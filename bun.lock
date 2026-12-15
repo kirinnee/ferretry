@@ -607,6 +607,7 @@
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
+        "@ferretry/plugin-pulls": "workspace:*",
         "@ferretry/std": "workspace:*",
         "openpgp": "6.3.3",
         "react": "^19.0.0",
