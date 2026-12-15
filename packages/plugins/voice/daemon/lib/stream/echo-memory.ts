@@ -3,6 +3,7 @@ import {
   ECHO_WORDS_KEPT,
   echoWordsOf,
   isBackchannel,
+  isEchoOf,
   isStopWordOnly,
   splitEcho,
   wordsOf,
@@ -11,6 +12,8 @@ import {
 /** One piece of the reply whose sound went down: its words, which reply it belongs to, and when its sound began and ends. */
 interface HeardPiece {
   readonly words: readonly string[];
+  /** The same piece read for the log-only matcher ({@link echoWordsOf}): numbers as one value, names with their capital. */
+  readonly read: readonly string[];
   /** Which reply: every hush starts a new one (`ReplyOut`'s hush count), so a replacement never inherits the old words. */
   readonly reply: number;
   /** When its first sound went down (stream clock, ms). */
@@ -36,10 +39,9 @@ export class EchoMemory {
 
   /** A piece of reply `reply` went down as sound at `startMs`, projected to finish at `endMs`. */
   line(text: string, reply: number, startMs: number, endMs: number): void {
-    // Each piece read on its own: a number never runs on across two pieces, and its names keep their capitals.
-    const words = echoWordsOf(text).slice(-ECHO_WORDS_KEPT);
+    const words = wordsOf(text).slice(-ECHO_WORDS_KEPT);
     if (words.length === 0) return;
-    this.pieces.push({ words, reply, startMs, endMs });
+    this.pieces.push({ words, read: echoWordsOf(text).slice(-ECHO_WORDS_KEPT), reply, startMs, endMs });
     this.kept += words.length;
     while (this.kept > ECHO_WORDS_KEPT && this.pieces.length > 1) this.kept -= this.pieces.shift()?.words.length ?? 0;
   }
@@ -55,23 +57,27 @@ export class EchoMemory {
    * than {@link ECHO_TAIL_MS} before it, oldest first, at most {@link ECHO_WORDS_KEPT}.
    */
   recent(atMs: number | undefined): readonly string[] {
+    return this.window(atMs, piece => piece.words);
+  }
+
+  /** {@link recent}, read for the log-only matcher. */
+  recentRead(atMs: number | undefined): readonly string[] {
+    return this.window(atMs, piece => piece.read);
+  }
+
+  private window(atMs: number | undefined, pick: (piece: HeardPiece) => readonly string[]): readonly string[] {
     if (atMs === undefined) return [];
     const reply = this.pieces.findLast(piece => piece.startMs <= atMs)?.reply;
     if (reply === undefined) return [];
     const words = this.pieces
       .filter(piece => piece.reply === reply && piece.endMs >= atMs - ECHO_TAIL_MS)
-      .flatMap(piece => piece.words);
+      .flatMap(pick);
     return words.length > ECHO_WORDS_KEPT ? words.slice(words.length - ECHO_WORDS_KEPT) : words;
   }
 }
 
 /** Why a turn said over the reply is not a message: the code its outcome carries, or `undefined` when it is sent. */
-type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo';
-
-/** What becomes of a turn said over the reply: it is dropped (with why), or what is left of it after the reply's own words go is sent. */
-export type OverReply =
-  | { readonly drop: OverReplyDrop; readonly send?: undefined }
-  | { readonly send: string; readonly drop?: undefined };
+export type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo';
 
 export interface OverReplyInput {
   readonly text: string;
@@ -83,26 +89,39 @@ export interface OverReplyInput {
   readonly near: boolean;
   /** The reply words recently heard ({@link EchoMemory.recent}). */
   readonly recent: readonly string[];
-  /** Counts only, never words: the log line `voice.stream.echo_checked`. */
+  /** The same words read for the log-only matcher ({@link EchoMemory.recentRead}). */
+  readonly recentRead: readonly string[];
+  /** Counts only, never words: the log line `voice.stream.echo_dropped`. */
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly stream: string;
   readonly turn: number;
-  /** Whether an echo verdict decides anything ({@link ECHO_TEXT_ACTS}); off, it is only counted in the log. */
-  readonly acts: boolean;
 }
 
 /**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), or the
  * reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
- * The echo check is LOG-ONLY unless `acts`: it counts what it would have dropped and the turn is sent whole. On, a turn that is
- * the reply's words AND the person's ("mixed") sends the person's words alone. `undefined`: send the turn as heard.
+ * The exact-word check (`isEchoOf`) decides. The newer matcher (`splitEcho`) only COUNTS, in `voice.stream.echo_checked`: what it
+ * would have said and how many words it would have dropped; it never changes what is sent.
  */
-export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
+export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined {
   if (!input.chat) return undefined;
-  if (input.over && isBackchannel(input.text)) return { drop: 'backchannel' };
-  if (input.over && isStopWordOnly(input.text)) return { drop: 'stop_word' };
-  if (!input.over && !input.near) return undefined;
-  const split = splitEcho(input.text, input.recent);
+  if (input.over && isBackchannel(input.text)) return 'backchannel';
+  if (input.over && isStopWordOnly(input.text)) return 'stop_word';
+  if (input.over || input.near) checkOnly(input);
+  if ((input.over || input.near) && isEchoOf(input.text, input.recent)) {
+    input.log.info('voice.stream.echo_dropped', {
+      stream: input.stream,
+      turn: input.turn,
+      words: wordsOf(input.text).length,
+    });
+    return 'echo';
+  }
+  return undefined;
+}
+
+/** Runs the log-only matcher on a final transcript over the reply: counts and the verdict, never a word. */
+function checkOnly(input: OverReplyInput): void {
+  const split = splitEcho(input.text, input.recentRead);
   const words = wordsOf(input.text).length;
   const kept = wordsOf(split.kept).length;
   input.log.info('voice.stream.echo_checked', {
@@ -112,11 +131,6 @@ export function overReplyDrop(input: OverReplyInput): OverReply | undefined {
     words,
     kept,
     wouldDrop: words - kept,
-    acted: input.acts,
+    acted: false,
   });
-  if (!input.acts || split.verdict === 'person') return undefined;
-  if (split.verdict === 'echo') return { drop: 'echo' };
-  // What is left over the reply is a bare "Stop.": it is the cut itself, as when it is said alone.
-  if (input.over && isStopWordOnly(split.kept)) return { drop: 'stop_word' };
-  return { send: split.kept };
 }

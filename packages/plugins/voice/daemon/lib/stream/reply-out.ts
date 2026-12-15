@@ -14,12 +14,11 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
-  ECHO_TEXT_ACTS,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
-import { EchoMemory, type OverReply, overReplyDrop } from './echo-memory.ts';
+import { EchoMemory, type OverReplyDrop, overReplyDrop } from './echo-memory.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
 import { toInt16 } from './units.ts';
@@ -213,8 +212,7 @@ export class ReplyOut {
 
   /**
    * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
-   * the reply's own words coming back through the microphone, over it or in its tail (when the person spoke too, only the person's
-   * words are sent). Only a chat turn is ever dropped.
+   * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.
    */
   dropOver(turn: {
     readonly text: string;
@@ -222,17 +220,17 @@ export class ReplyOut {
     readonly over: boolean;
     readonly onset: number | undefined;
     readonly turn: number;
-  }): OverReply | undefined {
+  }): OverReplyDrop | undefined {
     return overReplyDrop({
       text: turn.text,
       chat: turn.purpose === 'chat',
       over: turn.over,
       near: this.nearReply(turn.onset),
       recent: this.echo.recent(turn.onset),
+      recentRead: this.echo.recentRead(turn.onset),
       log: this.host.log,
       stream: this.host.streamId,
       turn: turn.turn,
-      acts: ECHO_TEXT_ACTS,
     });
   }
 

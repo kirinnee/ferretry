@@ -495,22 +495,15 @@ export class VoiceStream implements SocketHandler {
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
-    const said = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
-    if (!/[\p{L}\p{N}]/u.test(said)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
+    const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
+    if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
-    const over = this.replyOut.dropOver({
-      text: said,
-      purpose: this.start?.purpose,
-      over: this.overReply,
-      onset,
-      turn,
-    });
-    if (over?.drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: over.drop });
+    const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
+    if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
-    // Mixed with the reply's own words, only the person's words of THIS take are joined; the held prefix is never filtered again.
-    const words = this.held.join(over?.send ?? said);
+    const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {
       // Unfinished: keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
       this.held.hold(words, turn, speechEndMs, heardLength);

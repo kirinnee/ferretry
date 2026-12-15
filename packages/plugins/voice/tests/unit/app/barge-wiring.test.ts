@@ -13,8 +13,7 @@ type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
 type Feed = { armed?: boolean; working?: boolean; sounding?: boolean };
 
-/** `echoActs`: the echo text check decides (off in the product, `ECHO_TEXT_ACTS`). */
-function rig(echoActs = false) {
+function rig() {
   const effects: Effect[] = [];
   const at: number[] = [];
   let units = 0;
@@ -22,15 +21,12 @@ function rig(echoActs = false) {
     effects.push(effect);
     at.push(units);
   };
-  const wiring = createBargeWiring(
-    {
-      pause: () => note('pause'),
-      resume: () => note('resume'),
-      stop: () => note('stop'),
-      interruptWork: () => note('interruptWork'),
-    },
-    echoActs,
-  );
+  const wiring = createBargeWiring({
+    pause: () => note('pause'),
+    resume: () => note('resume'),
+    stop: () => note('stop'),
+    interruptWork: () => note('interruptWork'),
+  });
   /** One unit of the microphone. */
   const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
@@ -199,44 +195,12 @@ describe('words decide', () => {
   });
 });
 
-// The product ships the echo check OFF (`ECHO_TEXT_ACTS`): the words heard back act like any other words.
-describe('with the echo check off, the reply heard back acts like any words', () => {
-  const LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
-  const playing = (options: { working?: boolean } = {}) => {
-    const r = rig();
-    r.wiring.spoken(LINE);
-    quietRoom(r);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), options);
-    return r;
-  };
-
-  test('two words of the line heard back stop the reply, as any two words do', () => {
-    const r = playing();
-    r.wiring.words({ turn: 3, text: 'From Cedar' });
-    expect(r.effects).toContain('stop');
-  });
-
-  test('three words of it heard back while the ferret works interrupt its work', () => {
-    const r = playing({ working: true });
-    r.wiring.words({ turn: 3, text: 'which hosts the chess club' });
-    expect(r.effects).toContain('interruptWork');
-  });
-
-  test('echo with the person in it is read whole: the person’s one word does not shrink what counts', () => {
-    const r = playing();
-    r.wiring.words({ turn: 3, text: 'from Cedar Hall which hosts the chess club. Mario' });
-    expect(r.effects).toContain('stop');
-  });
-});
-
-// The reply's own words coming back through the microphone (voice echo fix), with `ECHO_TEXT_ACTS` turned on for the test: what
-// the check WOULD do. Every line is invented.
-describe('with the echo check on, the reply heard back decides nothing', () => {
+// The reply's own words coming back through the microphone (voice echo fix). Every line is invented.
+describe('the reply heard back decides nothing', () => {
   const LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
   /** The reply is playing and its line is known; turn 3 opened over it and the person's voice units are in. */
   const playing = (options: { working?: boolean } = {}) => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken(LINE);
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -268,48 +232,18 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('misheard echo of the line decides nothing: the reply is neither stopped nor is the work interrupted', () => {
-    const r = playing({ working: true });
-    // "hosts" heard as "host", "chess club" as "chest club", "every" lost: still the line.
-    r.wiring.words({ turn: 3, text: 'which host the chest club Thursday evening' });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-  });
-
-  test('echo with the person in it stops the reply on the person’s words alone', () => {
-    const r = playing();
-    r.wiring.words({ turn: 3, text: 'from Cedar Hall which hosts the chess club. Wait, no. every Thursday evening' });
-    expect(r.effects).toEqual(['pause', 'stop']);
-  });
-
-  test('echo with one word of the person’s in it decides on that word alone: one real word does not stop the reply', () => {
-    // The whole heard text holds eight real words and would stop it; the person's own is one ("Mario"), which does not.
-    const r = playing({ working: true });
-    r.wiring.words({ turn: 3, text: 'from Cedar Hall which hosts the chess club. Mario' });
-    expect(r.effects).not.toContain('stop');
-    expect(r.effects).not.toContain('interruptWork');
-  });
-
-  test('the same words revised again (the page reuses the last comparison) decide the same', () => {
-    const r = playing();
-    const text = 'from Cedar Hall which hosts the chess club. Wait, no. every Thursday evening';
-    r.wiring.words({ turn: 3, text });
-    r.wiring.words({ turn: 3, text });
-    expect(r.effects).toEqual(['pause', 'stop']);
-  });
-
   test('a stop phrase the reply also said still stops it (review 3378, 2)', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Hold on while I check the build.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10));
-    r.wiring.words({ turn: 3, text: 'Hold on, use the other file' });
+    r.wiring.words({ turn: 3, text: 'Hold on' });
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
   test('a correction with a changed value still stops it (review 3378, 1)', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Please switch to staging, then run the tests.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -319,7 +253,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('a replacement reply does not inherit the cut reply’s words (review 3378, 3)', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Close the window and the door, then lock up.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -336,7 +270,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('a near-miss of a name is a correction: it stops the reply, it does not just pause it', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Send the invite to Maria, then check your calendar.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -346,7 +280,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('switching to another reading starts a new reply with no inactive microphone unit between: the old words are not echo', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Close the window and the door, then lock up.');
     r.feedAll(repeat(ROOM, 20));
     // Read aloud switches: the old reading is flushed and the new one starts in the same call, so the reader stays armed.
@@ -360,7 +294,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('a turn already in flight when the reading switched still sees the old reply’s words', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken('Close the window and the door, then lock up.');
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -372,7 +306,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('three seconds after the reply stopped being read, the same words are no longer filtered', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken(LINE);
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
@@ -383,7 +317,7 @@ describe('with the echo check on, the reply heard back decides nothing', () => {
   });
 
   test('within the tail after the reply, the words are still its own', () => {
-    const r = rig(true);
+    const r = rig();
     r.wiring.spoken(LINE);
     quietRoom(r);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });

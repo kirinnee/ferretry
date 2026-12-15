@@ -68,7 +68,7 @@
  * is never worked out. The words of the reply are given already read by {@link echoWordsOf}; the caller keeps the window of
  * them (the reply heard in the last {@link ECHO_TAIL_MS}, at most {@link ECHO_WORDS_KEPT} words).
  */
-import { hasStopWord, isStopWordOnly } from './backchannel.ts';
+import { hasStopWord, isStopWordOnly, wordsOf } from './backchannel.ts';
 
 /**
  * The phrases the matcher reads as one locked unit. Local to the matcher: what stops a reply is `backchannel.ts`, which this
@@ -92,11 +92,36 @@ const phraseAt = (words: readonly string[], at: number, phrases: readonly (reado
 export const ECHO_TAIL_MS = 2_000;
 /** The most reply words remembered. */
 export const ECHO_WORDS_KEPT = 120;
+
 /**
- * Whether the text matcher DECIDES anything. Off: it is only measured (counts in a log line) and every turn is sent whole, since
- * its review rounds still found real corrections it drops, and dropping a person's words costs more than an echo let through.
+ * THE EXACT-WORD CHECK (#3378), the one that DECIDES: heard words that are exactly a run of the reply's own words (read by
+ * {@link wordsOf}), in order, are the reply coming back and are not sent. It is deliberately blunt (identical words only, never a
+ * stop word, never one word alone), and unchanged. {@link splitEcho} below is the newer, fuzzier matcher; it is only measured.
  */
-export const ECHO_TEXT_ACTS: boolean = false;
+/** Reply words a run may skip between heard words: recognition drops a word now and then. */
+const WINDOW_SLACK = 2;
+/** Whether every heard word lies, in order, in the reply run that starts at `from` (its first word is the run's first). */
+function runFrom(words: readonly string[], reply: readonly string[], from: number): boolean {
+  const end = Math.min(reply.length, from + words.length + WINDOW_SLACK);
+  let at = 1;
+  // Taking the earliest match each time is optimal for "is it a subsequence", whatever the match rule is.
+  for (let to = from + 1; to < end && at < words.length; to += 1) if (words[at] === reply[to]) at += 1;
+  return at === words.length;
+}
+
+/** Whether `heard` (a turn's words, as the machine wrote them) is only the reply's own `spoken` words coming back. */
+export function isEchoOf(heard: string, spoken: readonly string[]): boolean {
+  const words = wordsOf(heard).filter(word => !FILLERS.has(word));
+  // One word is a command or an answer; more than the reply could hold is a person.
+  if (words.length < 2 || words.length > ECHO_WORDS_KEPT) return false;
+  // A stop word or phrase always reaches barge-in, even when the reply said it too.
+  if (hasStopWord(heard)) return false;
+  const reply = spoken.length > ECHO_WORDS_KEPT ? spoken.slice(spoken.length - ECHO_WORDS_KEPT) : spoken;
+  const first = words[0] ?? '';
+  for (let from = 0; from < reply.length; from += 1)
+    if (first === reply[from] && runFrom(words, reply, from)) return true;
+  return false;
+}
 
 /** What recognition writes for a hesitation; it is neither echo nor not-echo. */
 const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
