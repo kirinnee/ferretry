@@ -2,7 +2,8 @@ import { highlightToHtml } from '@ferretry/app';
 import { trustedHighlight } from '@ferretry/app/ui';
 import { memo, type ReactNode, useMemo } from 'react';
 import { type DiffHunk, type DiffLine, type DiffSide, splitRows } from '../../../contract/diff-hunks.ts';
-import { VisibleText } from './visible-text.tsx';
+import { colourOf, type HunkColour, hunkColour } from './block-colour.ts';
+import { hasControls, VisibleText } from './visible-text.tsx';
 
 /** Where a line sits, for a thread drawn under it (E6): its file, the side it is on and its number on that side. */
 export interface LineAt {
@@ -22,8 +23,10 @@ const TONE = {
 const NUMBER_TONE = { add: 'text-ok', del: 'text-err', context: 'text-faint' } as const;
 
 /**
- * One line's text. A language the app's highlighter knows is coloured by it, line by line; anything else is the plain
- * escaped text. The highlighter's own contract is what makes the markup safe (it escapes what it tokenizes), the same one
+ * One line's text. A language the app's highlighter knows is coloured by it; anything else is the plain
+ * escaped text. A line that is part of a hunk is coloured WITH the lines around it (`block`, see `block-colour.ts`) so a
+ * comment or a string over several lines is right on each; a line that holds hidden controls, or was cut, is coloured on
+ * its own, run by run, so its controls are still drawn as chips. The highlighter's own contract is what makes the markup safe (it escapes what it tokenizes), the same one
  * the transcript's code blocks rely on; a stranger's text is never forwarded as markup on either path.
  */
 const Run = memo(function Run({ text, lang }: { readonly text: string; readonly lang: string | undefined }) {
@@ -41,14 +44,22 @@ const Code = memo(function Code({
   text,
   lang,
   cut,
+  block,
 }: {
   readonly text: string;
   readonly lang: string | undefined;
   readonly cut: number | undefined;
+  readonly block?: string | undefined;
 }) {
+  const whole = block !== undefined && cut === undefined && !hasControls(text);
   return (
     <>
-      <VisibleText render={run => <Run lang={lang} text={run} />} text={text} />
+      {whole ? (
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: the highlighter's own escaped markup, cut back into lines
+        <span dangerouslySetInnerHTML={{ __html: trustedHighlight(block) }} />
+      ) : (
+        <VisibleText render={run => <Run lang={lang} text={run} />} text={text} />
+      )}
       {cut === undefined ? null : (
         <span className="pl-1 text-meta text-faint" data-diff-cut={cut}>
           … {cut.toLocaleString('en-US')} more characters not shown
@@ -93,12 +104,17 @@ export function UnifiedHunk({
   path,
   lang,
   extras,
+  colour: given,
 }: {
   readonly hunk: DiffHunk;
   readonly path: string;
   readonly lang: string | undefined;
   readonly extras?: LineExtras | undefined;
+  /** The colour of the WHOLE hunk, so a longer window of it never recolours the lines already drawn. */
+  readonly colour?: HunkColour | undefined;
 }) {
+  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const colour = given ?? (own as HunkColour);
   return (
     <div className="grid grid-cols-[3rem_3rem_minmax(0,1fr)] font-mono text-code leading-base" data-diff-view="unified">
       <HunkHeader hunk={hunk} />
@@ -120,7 +136,7 @@ export function UnifiedHunk({
               <span aria-hidden="true" className={`select-none pr-1 ${NUMBER_TONE[line.kind]}`}>
                 {MARK[line.kind]}
               </span>
-              <Code cut={line.cut} lang={lang} text={line.text} />
+              <Code block={colourOf(colour, line, 'unified')} cut={line.cut} lang={lang} text={line.text} />
               {line.noNewline === true ? (
                 <span className="pl-2 text-meta text-faint">no newline at end of file</span>
               ) : null}
@@ -140,11 +156,13 @@ function Half({
   side,
   path,
   lang,
+  colour,
 }: {
   readonly line: DiffLine | undefined;
   readonly side: DiffSide;
   readonly path: string;
   readonly lang: string | undefined;
+  readonly colour: HunkColour;
 }) {
   if (line === undefined)
     return (
@@ -168,7 +186,7 @@ function Half({
         data-diff-path={path}
         data-diff-side={side}
       >
-        <Code cut={line.cut} lang={lang} text={line.text} />
+        <Code block={colourOf(colour, line, side)} cut={line.cut} lang={lang} text={line.text} />
         {line.noNewline === true ? <span className="pl-2 text-meta text-faint">no newline at end of file</span> : null}
       </span>
     </>
@@ -181,13 +199,18 @@ export function SplitHunk({
   path,
   lang,
   extras,
+  colour: given,
 }: {
   readonly hunk: DiffHunk;
   readonly path: string;
   readonly lang: string | undefined;
   readonly extras?: LineExtras | undefined;
+  /** The colour of the WHOLE hunk, so a longer window of it never recolours the lines already drawn. */
+  readonly colour?: HunkColour | undefined;
 }) {
   const rows = useMemo(() => splitRows(hunk), [hunk]);
+  const own = useMemo(() => (given === undefined ? hunkColour(hunk, lang) : undefined), [given, hunk, lang]);
+  const colour = given ?? (own as HunkColour);
   return (
     <div
       className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)] font-mono text-code leading-base"
@@ -200,8 +223,8 @@ export function SplitHunk({
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: rows are derived from the hunk and never reorder
           <div className="col-span-full grid grid-cols-subgrid" key={index}>
-            <Half line={left} lang={lang} path={path} side="left" />
-            <Half line={right} lang={lang} path={path} side="right" />
+            <Half colour={colour} line={left} lang={lang} path={path} side="left" />
+            <Half colour={colour} line={right} lang={lang} path={path} side="right" />
             {left?.oldLine === undefined ? null : (
               <Extras at={{ path, side: 'left', line: left.oldLine }} extras={extras} />
             )}

@@ -1,0 +1,4 @@
+/* The text a person selected to send to a ferret stays marked while the message is being written. */
+::highlight(fy-pull-quote) {
+  background-color: color-mix(in srgb, var(--accent, #6b8afd) 28%, transparent);
+}

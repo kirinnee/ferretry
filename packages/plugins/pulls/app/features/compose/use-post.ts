@@ -40,7 +40,7 @@ export interface PostHooks {
 }
 
 /** One id per tap's worth of text, minted when there is none: a repeat of the same tap carries the same one. */
-function mintRequestId(): string {
+export function mintRequestId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
   if (uuid !== undefined) return uuid;
   return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
@@ -54,7 +54,7 @@ function mintRequestId(): string {
  */
 async function readWhereItWouldBe(client: PullsClient, address: PullAddress, payload: PostPayload): Promise<boolean> {
   try {
-    if (payload.kind === 'comment') await readPullPage(client, address);
+    if (payload.kind === 'comment' || payload.kind === 'review') await readPullPage(client, address);
     else await fetchThreads(client, address.project, address.owner, address.name, address.number);
     return true;
   } catch {

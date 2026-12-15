@@ -23,18 +23,35 @@ import {
   PostUnknownAnswerSchema,
   PULLS_AUDIT,
   PULLS_CODES,
+  OWN_PULL_SENTENCE,
+  REVIEW_CODES,
+  ResolveThreadRequestSchema,
   SECRET_SHAPED_SENTENCE,
+  SubmitReviewRequestSchema,
 } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { resolveTarget } from '../files/target.ts';
 import { type PostJob, type PostRefusal, type Posted, type Settled, sendPost } from './send.ts';
 
+/** What a kind of post says besides its common shape: the words a secret check reads, and what must hold first. */
+interface PostKind<R> {
+  /** Every text of the request that goes to GitHub (the second tap is asked for when any looks like a secret). */
+  readonly textOf: (request: R) => string;
+  /** A refusal made before anything is recorded or sent, or `undefined` to go on. */
+  readonly check?: (
+    request: R,
+    target: { readonly project: string; readonly account: string; readonly login: string },
+    repo: { readonly owner: string; readonly name: string },
+    number: number,
+  ) => Promise<{ readonly reason: string; readonly error: NoEffectError } | undefined>;
+}
+
 /** A body is at most 65,536 characters; JSON can spend up to six bytes on one of them (`\u0000`). */
 const BODY_LIMIT = { maxBytes: 512 * 1024 } as const;
 
 export interface PostServices {
-  readonly github: Pick<GithubClient, 'write' | 'graphql'>;
+  readonly github: Pick<GithubClient, 'write' | 'graphql' | 'get'>;
   readonly projects: Pick<ProjectsApi, 'find'>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   /** Gate's audit door, or nothing when Gate is not there: then no post is made, because none could be recorded. */
@@ -42,6 +59,9 @@ export interface PostServices {
   /** Where a failed audit write is said, after the post it belongs to has gone out. */
   readonly log: Pick<Log, 'error'>;
 }
+
+/** The three comment kinds: one `body`, and nothing else to check. */
+const bodyOnly = { textOf: (request: { readonly body: string }) => request.body };
 
 /** An outcome line is written again this many times before it is given up on (and said, loudly, in the log). */
 const OUTCOME_TRIES = 3;
@@ -81,13 +101,13 @@ export function postRoutes(services: PostServices) {
   const post =
     <
       S extends z.ZodType<{
-        body: string;
         postAnyway?: boolean | undefined;
         account: { id: string; login: string };
       }>,
     >(
       kind: PostJob['kind'],
       schema: S,
+      how: PostKind<z.output<S>>,
     ): RouteHandler =>
     async call => {
       const request = (await parseBody(call.request, schema, BODY_LIMIT)) as z.output<S>;
@@ -144,7 +164,13 @@ export function postRoutes(services: PostServices) {
         );
       }
 
-      if (request.postAnyway !== true && rawTextMayHold(request.body)) {
+      const stopped = await how.check?.(request, target, repo, number);
+      if (stopped !== undefined) {
+        await audit('refused', { reason: stopped.reason });
+        throw stopped.error;
+      }
+
+      if (request.postAnyway !== true && rawTextMayHold(how.textOf(request))) {
         await audit('refused', { reason: 'secret-shaped' });
         throw new NoEffectError(409, SECRET_SHAPED_SENTENCE, POST_CODES.secretShaped);
       }
@@ -201,9 +227,33 @@ export function postRoutes(services: PostServices) {
     };
 
   return {
-    'POST /v1/pulls/:project/:repo/:number/comment': post('comment', PostCommentRequestSchema),
-    'POST /v1/pulls/:project/:repo/:number/reply': post('reply', PostReplyRequestSchema),
-    'POST /v1/pulls/:project/:repo/:number/line-comment': post('line', PostLineRequestSchema),
+    'POST /v1/pulls/:project/:repo/:number/comment': post('comment', PostCommentRequestSchema, bodyOnly),
+    'POST /v1/pulls/:project/:repo/:number/reply': post('reply', PostReplyRequestSchema, bodyOnly),
+    'POST /v1/pulls/:project/:repo/:number/line-comment': post('line', PostLineRequestSchema, bodyOnly),
+    // P5: a review with its saved-up line comments; GitHub refuses an author's own approval, and so do we, in words.
+    'POST /v1/pulls/:project/:repo/:number/review': post('review', SubmitReviewRequestSchema, {
+      textOf: request => [request.body, ...request.comments.map(comment => comment.body)].join('\n'),
+      check: async (request, target, repo, number) => {
+        if (request.event === 'COMMENT') return undefined;
+        const pull = await services.github.get({
+          project: target.project,
+          account: target.account as never,
+          path: `/repos/${repo.owner}/${repo.name}/pulls/${String(number)}`,
+        });
+        const author = pull.ok ? (pull.value.body as { user?: { login?: unknown } } | null)?.user?.login : undefined;
+        // A pull request that cannot be read is left to GitHub to answer: it refuses a self-review itself.
+        return typeof author === 'string' && author.toLowerCase() === target.login.toLowerCase()
+          ? {
+              reason: 'own-pull',
+              error: new NoEffectError(409, OWN_PULL_SENTENCE, REVIEW_CODES.ownPull),
+            }
+          : undefined;
+      },
+    }),
+    // P5: a thread marked resolved, or opened again.
+    'POST /v1/pulls/:project/:repo/:number/resolve': post('resolve', ResolveThreadRequestSchema, {
+      textOf: () => '',
+    }),
     /** Which account a post goes out as: its GitHub login, so the button can say "Post as @login" before it is tapped. */
     'GET /v1/pulls/:project/:repo/:number/poster': (async call => {
       const { target } = await addressOf(services, call);

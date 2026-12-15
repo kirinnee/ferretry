@@ -9,6 +9,8 @@ import {
   type PostLineRequest,
   type PostReplyRequest,
   type RepoRef,
+  type ResolveThreadRequest,
+  type SubmitReviewRequest,
 } from '../../../contract/index.ts';
 import type { GithubClient, ReadFailure, WriteOutcome } from '../../adapters/github/client.ts';
 
@@ -22,7 +24,11 @@ export interface PostTarget {
 export type PostJob =
   | { readonly kind: 'comment'; readonly request: PostCommentRequest }
   | { readonly kind: 'reply'; readonly request: PostReplyRequest }
-  | { readonly kind: 'line'; readonly request: PostLineRequest };
+  | { readonly kind: 'line'; readonly request: PostLineRequest }
+  /** A review with its saved-up line comments (`POST …/pulls/:n/reviews`). */
+  | { readonly kind: 'review'; readonly request: SubmitReviewRequest }
+  /** A thread marked resolved, or opened again. */
+  | { readonly kind: 'resolve'; readonly request: ResolveThreadRequest };
 
 export interface Posted {
   readonly id: string;
@@ -72,6 +78,14 @@ const REPLY_MUTATION = `mutation($thread: ID!, $body: String!) {
   }
 }`;
 
+const RESOLVE_MUTATION = `mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { id isResolved } }
+}`;
+
+const UNRESOLVE_MUTATION = `mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { id isResolved } }
+}`;
+
 /** Which PR a thread is on, asked BEFORE a reply so a thread of another repository or PR is never replied to from here. */
 const THREAD_HOME_QUERY = `query($thread: ID!) {
   node(id: $thread) { ... on PullRequestReviewThread { pullRequest { number repository { nameWithOwner } } } }
@@ -97,7 +111,7 @@ function refusalOf(outcome: Extract<WriteOutcome, { kind: 'answered' }>, what: s
       return refuse(
         422,
         PULLS_CODES.refused,
-        `GitHub did not accept that ${what === 'reply' ? 'reply' : 'comment'}; the line may have left the diff, or the pull request may have changed`,
+        `GitHub did not accept that ${what === 'reply' || what === 'review' ? what : what === 'resolve' ? 'change' : 'comment'}; the line may have left the diff, or the pull request may have changed`,
       );
     case 429:
       return refuse(429, PULLS_CODES.paused, 'GitHub asked for a pause');
@@ -114,6 +128,17 @@ function restPosted(body: unknown): Posted | undefined {
   if (text === undefined) return undefined;
   const link = githubUrl(url);
   return { id: text, ...(link === undefined ? {} : { url: link }) };
+}
+
+/** The thread a resolve mutation answered for, or `undefined` when the answer holds none (or one in another state). */
+function resolvedAs(body: unknown, resolved: boolean): Posted | undefined {
+  const data = (
+    body as { data?: Record<string, { thread?: { id?: unknown; isResolved?: unknown } | null } | null> } | null
+  )?.data;
+  const thread = data?.[resolved ? 'resolveReviewThread' : 'unresolveReviewThread']?.thread;
+  if (thread === null || thread === undefined || typeof thread.id !== 'string') return undefined;
+  if (thread.isResolved !== resolved || !/^[A-Za-z0-9_=-]{1,100}$/u.test(thread.id)) return undefined;
+  return { id: thread.id };
 }
 
 /** The reply a mutation made, `undefined` when the answer holds none. */
@@ -171,6 +196,57 @@ export async function sendPost(
     return Array.isArray(errors) && errors.length > 0
       ? refuse(502, PULLS_CODES.github, 'GitHub did not accept that reply')
       : { kind: 'unknown' };
+  }
+  if (job.kind === 'resolve') {
+    const wrong = await threadIsOnThisPull(github, target, job.request.threadId);
+    if (wrong !== undefined) return wrong;
+    const outcome = await github.write(target.account, 'graphql', {
+      path: '/graphql',
+      body: {
+        query: job.request.resolved ? RESOLVE_MUTATION : UNRESOLVE_MUTATION,
+        variables: { thread: job.request.threadId },
+      },
+    });
+    if (outcome.kind === 'unsent') return unsent(outcome.failure);
+    if (outcome.kind === 'unknown') return { kind: 'unknown' };
+    if (outcome.status !== 200) return refusalOf(outcome, 'resolve');
+    const done = resolvedAs(outcome.body, job.request.resolved);
+    if (done !== undefined) return { kind: 'done', value: done };
+    const errors = (outcome.body as { errors?: unknown } | null)?.errors;
+    return Array.isArray(errors) && errors.length > 0
+      ? refuse(502, PULLS_CODES.github, 'GitHub did not accept that change')
+      : { kind: 'unknown' };
+  }
+  if (job.kind === 'review') {
+    const { request } = job;
+    const outcome = await github.write(target.account, 'rest', {
+      path: `${base}/pulls/${target.number}/reviews`,
+      body: {
+        commit_id: request.commitId,
+        event: request.event,
+        ...(request.body.trim() === '' ? {} : { body: request.body }),
+        ...(request.comments.length === 0
+          ? {}
+          : {
+              comments: request.comments.map(comment => ({
+                path: comment.path,
+                body: comment.body,
+                line: comment.line,
+                side: comment.side === 'left' ? 'LEFT' : 'RIGHT',
+                ...(comment.startLine === undefined
+                  ? {}
+                  : { start_line: comment.startLine, start_side: comment.side === 'left' ? 'LEFT' : 'RIGHT' }),
+              })),
+            }),
+      },
+    });
+    if (outcome.kind === 'unsent') return unsent(outcome.failure);
+    if (outcome.kind === 'unknown') return { kind: 'unknown' };
+    // A review answers 200 (a comment answers 201).
+    if (outcome.status !== 200)
+      return outcome.status >= 200 && outcome.status < 300 ? { kind: 'unknown' } : refusalOf(outcome, 'review');
+    const posted = restPosted(outcome.body);
+    return posted === undefined ? { kind: 'unknown' } : { kind: 'done', value: posted };
   }
   const path =
     job.kind === 'comment' ? `${base}/issues/${target.number}/comments` : `${base}/pulls/${target.number}/comments`;

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { PullFile } from '../../../contract/index.ts';
-import { languageOf } from '../../../app/features/diff/language.ts';
 import { buildTree, filterFiles, type TreeFolder } from '../../../app/features/diff/tree-model.ts';
 import { describeFailure } from '../../../app/features/diff/use-pull-files.ts';
 import {
@@ -100,16 +99,6 @@ describe('viewed ticks', () => {
     const read = [...readTicks(storage, 's')];
     expect(read).toHaveLength(3000);
     expect(read[0]).toBe('k5');
-  });
-});
-
-describe('language by path', () => {
-  test('from the extension or the file name, and nothing otherwise', () => {
-    expect(languageOf('src/a.tsx')).toBe('typescript');
-    expect(languageOf('Dockerfile')).toBe('dockerfile');
-    expect(languageOf('a/b/Config.YAML')).toBe('yaml');
-    expect(languageOf('LICENSE')).toBeUndefined();
-    expect(languageOf('x.unknownext')).toBeUndefined();
   });
 });
 

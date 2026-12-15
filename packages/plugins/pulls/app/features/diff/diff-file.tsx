@@ -1,10 +1,11 @@
 import { ExternalLink } from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
 import type { PullFile } from '../../../contract/index.ts';
-import { parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
+import { type DiffHunk, parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
+import { type HunkColour, hunkColour } from './block-colour.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
-import { languageOf } from './language.ts';
+import { langFromPath } from '@ferretry/app';
 import { useWide } from './use-wide.ts';
 import { VisibleRuns } from './visible-text.tsx';
 
@@ -66,15 +67,43 @@ function DiffBody({
   const parsed = useMemo(() => parsePatch(patch), [patch]);
   const [budget, setBudget] = useState(FIRST_LINES);
   const visible = useMemo(() => takeLines(parsed.hunks, budget), [parsed, budget]);
-  const lang = languageOf(path);
+  const lang = langFromPath(path);
+  // Colour is worked out for a hunk WHOLE and kept while the window grows: "Show more" only draws more rows. Cutting the
+  // hunk at the window would recolour the lines already shown (and drop it all once the text passes the highlighter's limit).
+  const colourOfHunk = useMemo(() => {
+    const held = new Map<DiffHunk, HunkColour>();
+    return (index: number): HunkColour | undefined => {
+      const whole = parsed.hunks[index];
+      if (whole === undefined) return undefined;
+      const known = held.get(whole);
+      if (known !== undefined) return known;
+      const made = hunkColour(whole, lang);
+      held.set(whole, made);
+      return made;
+    };
+  }, [parsed, lang]);
   return (
     <>
       <div className="overflow-x-auto" data-diff-body={split ? 'split' : 'unified'}>
-        {visible.hunks.map(hunk =>
+        {visible.hunks.map((hunk, index) =>
           split ? (
-            <SplitHunk extras={extras} hunk={hunk} key={hunk.header + hunk.oldStart} lang={lang} path={path} />
+            <SplitHunk
+              colour={colourOfHunk(index)}
+              extras={extras}
+              hunk={hunk}
+              key={hunk.header + hunk.oldStart}
+              lang={lang}
+              path={path}
+            />
           ) : (
-            <UnifiedHunk extras={extras} hunk={hunk} key={hunk.header + hunk.oldStart} lang={lang} path={path} />
+            <UnifiedHunk
+              colour={colourOfHunk(index)}
+              extras={extras}
+              hunk={hunk}
+              key={hunk.header + hunk.oldStart}
+              lang={lang}
+              path={path}
+            />
           ),
         )}
       </div>

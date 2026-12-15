@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import manifest from '../../manifest.ts';
 
-test('every post route is applied once per request id, and names a declared read to reconcile with', () => {
+test('every post route (a comment, a reply, a line comment, a review, a resolve) is applied once per request id, and names a declared read to reconcile with', () => {
   const routes = manifest.actions?.routes ?? [];
   const posts = routes.filter(route => route.method === 'POST');
-  expect(posts.length).toBe(3);
+  expect(posts.length).toBe(5);
   for (const post of posts) {
     const reconcile = post.idempotent?.reconcile;
     expect(reconcile).toBeDefined();
