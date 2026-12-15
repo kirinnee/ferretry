@@ -208,6 +208,17 @@ describe('structured question projection', () => {
     should(later).match({ status: 'running', pendingQuestion: undefined });
   });
 
+  it('leaves a status that is not awaiting_question alone when a resolved form is still in the transcript tail', () => {
+    for (const status of ['waiting', 'interrupted', 'rate_limited', 'running'] as const) {
+      const patch = structuredQuestionStatePatch(
+        { id: 's1', status, turn: 1 },
+        { kind: 'resolved', toolUseId: 'tool-1' },
+      );
+
+      should(patch).not.have.property('status');
+    }
+  });
+
   it('leaves a newer bound question awaiting when an older form is the one that resolved', () => {
     const current = {
       id: 's1',

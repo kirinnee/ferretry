@@ -59,6 +59,24 @@ export function authorizeSend(target: SendTarget, attachmentIds: readonly string
   void attachmentIds;
 }
 
+/**
+ * Why no KEY may be pressed for this session, from its RECORD alone, or `undefined`.
+ *
+ * A structured-question form is answered by Enter, so an Enter pressed for "our own stranded text" picks an
+ * option for the owner (Gasper, 2026-12-15). The pane reader that spots a form reads one footer line, which
+ * Claude wraps, truncates and rewords with the width, the editor and vim mode; the daemon ALREADY KNOWS from
+ * its own document that a form is open, and that knowledge does not depend on how the pane is drawn. Every
+ * path that presses Enter for a message without going through {@link authorizeSend} asks this first, as a
+ * second guard independent of the pane.
+ */
+export function questionFormRefusal(target: SendTarget): string | undefined {
+  if (target.pendingQuestion === undefined && target.status !== 'awaiting_question') return undefined;
+  return (
+    `session ${target.id} has a structured question open (${target.pendingQuestion?.toolUseId ?? 'status awaiting_question'}); ` +
+    'a key pressed now would answer it, so no Enter was pressed. Answer or abandon the question first'
+  );
+}
+
 /** How a send must treat the session it found. */
 export type SendRouting =
   /** No live, supervised agent to type into. The message becomes a revive's first turn. */

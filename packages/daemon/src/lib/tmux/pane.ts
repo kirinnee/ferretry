@@ -227,6 +227,10 @@ export function paneBlockingPrompt(pane: string): string | undefined {
  */
 const QUESTION_FORM_LINES = [
   /^enter to select\s+·\s+.+\s+·\s+esc to cancel$/u,
+  // The same footer drawn the other ways Claude 2.1.327 draws it: wrapped by a narrow pane (its first row keeps
+  // the opening words), led by vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>` with no
+  // `Esc to cancel` left in vim mode. The opening words and the navigation hint are what every form's footer has.
+  /^(?:--\s*insert\s*--\s*)?enter to select\s+·\s+(?:↑\/↓|tab\/arrow keys)\s+to navigate\b/u,
   /^ready to submit your answers\?$/u,
   /^(?:.+\|\s*)?enter to submit (?:answer|all)(?:\s*\|.+)?$/u,
 ];

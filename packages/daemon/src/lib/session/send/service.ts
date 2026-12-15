@@ -17,6 +17,7 @@ import {
   peerPreamble,
   peerSender,
   queuedPayloadInstruction,
+  questionFormRefusal,
   routeSend,
   sendPayload,
   shouldPressStopKey,
@@ -1013,6 +1014,8 @@ export class SessionSendService {
       // Codex parks a submission made during its startup and has already accepted it: the composer shows the
       // text, but Enter is not ours to press (the terminal refuses too; this says why).
       this.refuseWhileParked(id, await this.ports.terminal.observe(id));
+      // The record's own word that a form is open, before the pane's: Enter at a form answers it.
+      this.refuseAtQuestionForm(await this.require(id));
       const outcome = await this.ports.terminal.submitComposer(id, current.matchText ?? current.message);
       if (outcome === 'absent')
         throw new SendRefused(`send ${sendId} is not sitting in the agent's composer, so Enter was not pressed`);
@@ -1108,6 +1111,8 @@ export class SessionSendService {
     limit: number,
     observed?: SendPaneObservation,
   ): Promise<{ readonly outcome: StrandedEnterOutcome; readonly record: SendRecord }> {
+    // A form the record knows is open is never pressed at, whatever the pane draws (a second guard, independent of it).
+    if (questionFormRefusal(await this.require(id)) !== undefined) return { outcome: 'refused', record };
     const records = await this.ports.ledger.list(id);
     const text = strandableText(record, records);
     if (text === undefined || (record.submitNudges ?? 0) >= limit) return { outcome: 'refused', record };
@@ -1136,6 +1141,7 @@ export class SessionSendService {
   async resolveDraft(id: SessionId, action: ComposerDraftAction, draft: string): Promise<ComposerDraftOutcome> {
     const outcome = await this.ports.serial.run(id, async () => {
       const target = await this.require(id);
+      this.refuseAtQuestionForm(target);
       authorizeSend(target, []);
       const pane = await this.ports.terminal.observe(id);
       if (!pane.alive || pane.dead)
@@ -1179,6 +1185,8 @@ export class SessionSendService {
     except?: string,
   ): Promise<{ readonly target: SendTarget; readonly pane: SendPaneObservation }> {
     if (pane.draft === undefined) return { target, pane };
+    // The "draft" above an open form is its queued message, not a composer: say so rather than "occupied".
+    this.refuseAtQuestionForm(target);
     const draft = pane.draft;
     const records = (await this.ports.ledger.list(target.id)).filter(record => record.sendId !== except);
     const stranded = this.finishable(pane) ? strandedSend(draft, records) : undefined;
@@ -1200,6 +1208,12 @@ export class SessionSendService {
       throw new SendPending(
         `session ${id} is still starting; its agent is holding an earlier message until startup ends, so this one is pending, not failed`,
       );
+  }
+
+  /** Refuses, naming the open structured question, when the RECORD says a form is open (see {@link questionFormRefusal}). */
+  private refuseAtQuestionForm(target: SendTarget): void {
+    const refusal = questionFormRefusal(target);
+    if (refusal !== undefined) throw new SendUnavailable(refusal);
   }
 
   /** A pane where Enter submits the composer: alive, not mid-turn, not parked on a dialog, and not holding a submission until startup ends. */

@@ -1,58 +1,21 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { holdsExactly, TmuxSendTerminal } from '../../../../src/adapters/session/send/tmux-send-terminal.ts';
-import { PaneStrandedError } from '../../../../src/adapters/tmux/pane-delivery.ts';
+import { blockedByDialog, PaneStrandedError } from '../../../../src/adapters/tmux/pane-delivery.ts';
 import { SendLandingUnconfirmed } from '../../../../src/lib/session/send/index.ts';
 import { parseSessionId, type TmuxController } from '../../../../src/lib/index.ts';
 import { type DeliveryFrame, promptIsReady, QUESTION_FORM_SAYS } from '../../../../src/lib/tmux/index.ts';
+import { capture, terminalOverPane } from './real-pane.ts';
 
 const ID = parseSessionId('session-1');
-const FIXTURES = join(import.meta.dir, '../../../fixtures/composer');
-
-/** A real pane (codex-cli 0.166.0 at 80x24 unless named `claude-…`), with its cursor, as the daemon reads it. */
-function capture(state: string): { readonly visible: string; readonly cursorX: number; readonly cursorY: number } {
-  const name = state.startsWith('claude-') ? state : `codex-0.166.0-${state}`;
-  const [x, y] = readFileSync(join(FIXTURES, `${name}.cursor`), 'utf8')
-    .trim()
-    .split('|');
-  return {
-    visible: readFileSync(join(FIXTURES, `${name}.txt`), 'utf8'),
-    cursorX: Number(x),
-    cursorY: Number(y),
-  };
-}
 
 function frameOf(state: string): DeliveryFrame {
   const pane = capture(state);
   return { alive: true, dead: false, promptReady: promptIsReady(pane.visible, pane.cursorY, pane.cursorX), ...pane };
 }
 
-/** Just the controller verbs this adapter's observe, clear and submit use, answering one pane. */
-function terminalOver(state: string): { readonly terminal: TmuxSendTerminal; readonly keys: string[] } {
-  const pane = capture(state);
-  const keys: string[] = [];
-  const tmux = {
-    state: async () => ({
-      alive: true,
-      dead: false,
-      promptReady: promptIsReady(pane.visible, pane.cursorY, pane.cursorX),
-      history: '',
-      ...pane,
-    }),
-    rows: async () => undefined,
-    sendKey: async (_session: string, key: string) => void keys.push(key),
-  } as unknown as TmuxController;
-  const terminal = new TmuxSendTerminal(
-    tmux,
-    async () => 'pane',
-    {} as never,
-    {} as never,
-    async () => undefined,
-    { clearMargin: 2, submitPolls: 2, pollMs: 0 },
-  );
-  return { terminal, keys };
+function terminalOver(state: string) {
+  return terminalOverPane(capture(state));
 }
 
 describe('a composer parked under Codex 0.166’s `Waiting for startup` line', () => {
@@ -120,6 +83,11 @@ describe('Gasper 2026-12-15: a message queued above an open structured-question 
 
   it('is held in the harness queue, never typed-and-unsent, so no nudge is ever due', async () => {
     should(await terminalOver(FORM).terminal.heldAt(ID, QUEUED)).equal('queue');
+  });
+
+  it('is a dialog to the deliver and queue Enter that follows a fill, so neither presses at it', () => {
+    should(blockedByDialog(capture(FORM).visible)).be.true();
+    should(blockedByDialog('────────\n❯ \n────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)')).be.false();
   });
 
   it('presses no key at the form: no Enter to pick an option, no C-u', async () => {

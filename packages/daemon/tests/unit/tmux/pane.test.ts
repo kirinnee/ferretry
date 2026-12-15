@@ -470,6 +470,22 @@ describe('Gasper 2026-12-15: an open structured-question form', () => {
     should(paneShowsQuestionForm(scrolledAway)).be.undefined();
   });
 
+  it('is read on the footer as a narrow pane wraps it and as vim mode and an editor hint reshape it', () => {
+    const rows = (footer: string) => ['❯ 1. Red', '  3. Type something.', '', footer].join('\n');
+    const shapes = [
+      'Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Nano · Esc to cancel',
+      'Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in',
+      '-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim',
+      '-- INSERT -- Enter to select · Tab/Arrow keys to navigate',
+    ];
+
+    for (const footer of shapes) should(paneShowsQuestionForm(rows(footer))).equal(QUESTION_FORM_SAYS, footer);
+    // Prose that merely mentions the words is not the footer.
+    should(
+      paneShowsQuestionForm(rows('The footer says Enter to select · Tab/Arrow keys to navigate here')),
+    ).be.undefined();
+  });
+
   it('is not a harness dialog: the turn look keeps it the question service’s', () => {
     const form = readFileSync(join(COMPOSER, 'claude-2.1.327-question-form-queued.txt'), 'utf8');
 
