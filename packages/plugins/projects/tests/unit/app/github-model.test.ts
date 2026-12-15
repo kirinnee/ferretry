@@ -15,8 +15,8 @@ import {
   renderOwnerMapText,
 } from '../../../app/features/project-setup/owner-map-api.ts';
 
-const keyed = { id: 'github-1', login: 'octocat', keys: { ssh: {} } };
-const bare = { id: 'github-2', login: 'hubot', keys: {} };
+const keyed = { id: 'github-1', login: 'octocat' };
+const bare = { id: 'github-2', login: 'hubot' };
 const row = (extra: Record<string, unknown> = {}) => ({ owner: 'AtomiCloud', repos: 2, via: 'github-atomi', ...extra });
 const lines = (rows: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
   ownerLines({ rows: rows as never, accounts: [keyed, bare], picks: {}, map: {}, ...extra });
@@ -46,9 +46,9 @@ describe('the repos the proposal asks about', () => {
 });
 
 describe('the line each owner reads as', () => {
-  it('is ready for a connected account with a key, and needs a key for one without', () => {
+  it('is ready for any connected account: the project’s own key is made when it is linked', () => {
     expect(lines([row({ accountId: 'github-1' })])[0]?.state).toEqual({ kind: 'ready', account: keyed });
-    expect(lines([row({ accountId: 'github-2' })])[0]?.state).toEqual({ kind: 'needs-key', account: bare });
+    expect(lines([row({ accountId: 'github-2' })])[0]?.state).toEqual({ kind: 'ready', account: bare });
   });
   it('asks to connect as the named login when that account is not connected, and to pick when nobody is named', () => {
     expect(lines([row({ login: 'adelphi-liong' })])[0]?.state).toEqual({ kind: 'connect', login: 'adelphi-liong' });
@@ -58,13 +58,9 @@ describe('the line each owner reads as', () => {
     expect(lines([row({ login: 'OctoCat' })])[0]?.state).toEqual({ kind: 'ready', account: keyed });
   });
   it('lets a pick win over the proposal, and the proposal over what the map already says', () => {
-    expect(lines([row({ accountId: 'github-1' })], { picks: { atomicloud: 'github-2' } })[0]?.state.kind).toBe(
-      'needs-key',
-    );
+    expect(lines([row({ accountId: 'github-1' })], { picks: { atomicloud: 'github-2' } })[0]?.state.kind).toBe('ready');
     expect(lines([row()], { map: { AtomiCloud: 'github-1' } })[0]?.state.kind).toBe('ready');
-    expect(lines([row({ accountId: 'github-2' })], { map: { AtomiCloud: 'github-1' } })[0]?.state.kind).toBe(
-      'needs-key',
-    );
+    expect(lines([row({ accountId: 'github-2' })], { map: { AtomiCloud: 'github-1' } })[0]?.state.kind).toBe('ready');
   });
   it('treats an account that is gone as nobody', () => {
     expect(lines([row({ accountId: 'github-9' })])[0]?.state).toEqual({ kind: 'pick' });

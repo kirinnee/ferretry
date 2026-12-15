@@ -134,7 +134,7 @@ describe('git-accounts contract', () => {
       hostUserId: '1',
       login: 'a',
       scopes: [],
-      keys: { ssh: { hostKeyId: '42', title: 'k' } },
+      keys: { signing: { hostKeyId: '42', title: 'k' } },
       createdAt: '2026-11-19T00:00:00.000Z',
     };
     expect(GitAccountSchema.safeParse(account).success).toBe(true);
@@ -210,13 +210,14 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the nine routes, each governed by an existing capability (no new one)', () => {
+  test('declares the ten routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:provider/device/:flowId',
       'GET /v1/git-accounts/owner-map/proposals/:id',
+      'GET /v1/git-accounts/project-keys',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/gh/run',

@@ -3,17 +3,17 @@
  *
  * Git accounts proposes it from the SSH nicknames the repos use ("AtomiCloud → @adelphi-liong · from your `github-atomi`
  * key"), and ONE press, "Use these", writes the owner map and links the accounts to the project. Each owner then reads as
- * ready, needing a push key, needing its account connected (as exactly that login), or waiting for a pick.
+ * ready (Ferretry makes the project its own key when it is linked), needing its account connected (as exactly that login), or waiting for a pick.
  *
  * `useGithubSetup` is the state and the one write; `GithubSection` draws it. Nothing here is secret: logins, owner names,
  * account ids, SSH host names, and a public key fingerprint.
  */
-import { ConfirmToSee, SelectBox, Spinner } from '@ferretry/app/ui';
-import { Check, KeyRound, TriangleAlert } from 'lucide-react';
+import { ConfirmToSee, ExternalLink, SelectBox } from '@ferretry/app/ui';
+import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectRepo, ProjectsConnectAccount } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
-import { setProjectAccounts, setUpKeys } from '../../create-project/accounts-api.ts';
+import { setProjectAccounts } from '../../create-project/accounts-api.ts';
 import { ConnectCard } from '../../create-project/connect-card.tsx';
 import type { GitAccountsState } from '../../create-project/use-git-accounts.ts';
 import {
@@ -52,11 +52,6 @@ type Link =
   | { readonly phase: 'done'; readonly held: boolean }
   | { readonly phase: 'failed'; readonly message: string };
 
-type KeyState =
-  | { readonly phase: 'working' }
-  | { readonly phase: 'done'; readonly fingerprint: string }
-  | { readonly phase: 'refused'; readonly message: string };
-
 export interface GithubSetupInputs {
   readonly client: ProjectsClient;
   readonly project: { readonly id: string; readonly accounts?: readonly string[] };
@@ -79,7 +74,6 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
   const [map, setMap] = useState<Readonly<Record<string, string>>>({});
   const [picks, setPicks] = useState<Readonly<Record<string, string>>>({});
   const [link, setLink] = useState<Link>({ phase: 'idle' });
-  const [keys, setKeys] = useState<Readonly<Record<string, KeyState>>>({});
 
   useEffect(() => {
     if (asked.length === 0) {
@@ -138,31 +132,14 @@ export function useGithubSetup({ client, project, repos, accounts, onLinked, fol
     })();
   }, [client, lines, link.phase, onLinked, project.accounts, project.id]);
 
-  const setUpKey = useCallback(
-    (accountId: string): void => {
-      setKeys(current => ({ ...current, [accountId]: { phase: 'working' } }));
-      void setUpKeys(client, accountId).then(
-        answer => {
-          setKeys(current => ({ ...current, [accountId]: { phase: 'done', fingerprint: answer.fingerprint } }));
-          accounts.reload();
-        },
-        (cause: unknown) =>
-          setKeys(current => ({ ...current, [accountId]: { phase: 'refused', message: reasonOf(cause) } })),
-      );
-    },
-    [accounts, client],
-  );
-
   const read = accounts.accounts !== null;
   return {
     proposal,
     lines,
     total: asked.length,
     link,
-    keys,
     pick,
     use,
-    setUpKey,
     /** Every owner has an account, the connected accounts were read, and no check is still running. */
     canUse: read && proposal.phase !== 'running' && proposal.phase !== 'none' && canUse(lines),
     /** The step has nothing to write: no GitHub repos, so Next is just Next. */
@@ -180,7 +157,7 @@ export interface GithubSectionProps {
 }
 
 export function GithubSection({ setup, accounts, connectAccount, wait }: GithubSectionProps) {
-  const { proposal, lines, link, keys } = setup;
+  const { proposal, lines, link } = setup;
   const connected = accounts.accounts?.length ?? 0;
   const picking = lines.filter(line => line.state.kind === 'pick');
   const connectedTo = (line: OwnerLine) => (accountId: string) => {
@@ -250,9 +227,7 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
             >
               <p className="m-0 min-w-0 break-words text-ui text-fg">
                 <strong>{line.owner}</strong>
-                {line.state.kind === 'ready' || line.state.kind === 'needs-key'
-                  ? ` → @${line.state.account.login}`
-                  : ''}
+                {line.state.kind === 'ready' ? ` → @${line.state.account.login}` : ''}
                 {line.state.kind === 'connect' ? ` → @${line.state.login}` : ''}
               </p>
               <p className="m-0 text-meta text-muted">
@@ -268,8 +243,6 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
                 line={line}
                 accounts={accounts}
                 connectAccount={connectAccount}
-                keyState={line.state.kind === 'needs-key' ? keys[line.state.account.id] : undefined}
-                onKey={setup.setUpKey}
                 onPick={id => setup.pick(line.owner, id)}
                 onConnected={connectedTo(line)}
                 connected={connected}
@@ -299,6 +272,15 @@ export function GithubSection({ setup, accounts, connectAccount, wait }: GithubS
             : 'Accounts linked to this project.'}
         </p>
       )}
+      {link.phase === 'done' && (
+        <p className="m-0 text-meta text-muted" data-github-key-sentence="">
+          Ferretry made a key for this project on {linkedLogins(lines)}. On SAML-SSO orgs, authorise it once:{' '}
+          <ExternalLink href="https://github.com/settings/keys" className="text-accent underline">
+            github.com/settings/keys
+          </ExternalLink>
+          .
+        </p>
+      )}
       {link.phase !== 'done' && (
         <p className="m-0 text-meta text-faint" data-github-skip-line="">
           {SKIP_LINE}
@@ -312,60 +294,18 @@ interface LineStateProps {
   readonly line: OwnerLine;
   readonly accounts: GitAccountsState;
   readonly connectAccount: ProjectsConnectAccount | undefined;
-  readonly keyState: KeyState | undefined;
   readonly connected: number;
-  readonly onKey: (accountId: string) => void;
   readonly onPick: (accountId: string) => void;
   readonly onConnected: (accountId: string) => void;
 }
 
-function LineState({
-  line,
-  accounts,
-  connectAccount,
-  keyState,
-  connected,
-  onKey,
-  onPick,
-  onConnected,
-}: LineStateProps) {
+function LineState({ line, accounts, connectAccount, connected, onPick, onConnected }: LineStateProps) {
   const { state } = line;
   if (state.kind === 'ready')
     return (
       <p className="m-0 flex items-center gap-xs text-meta text-ok" data-github-chip="ready">
         <Check size={14} aria-hidden="true" /> ready
       </p>
-    );
-  if (state.kind === 'needs-key')
-    return (
-      <div className="grid gap-xs" data-github-chip="needs-key">
-        <p className="m-0 text-meta text-muted">no push key</p>
-        {keyState?.phase === 'done' ? (
-          <p className="m-0 flex items-center gap-xs text-meta text-ok" role="status">
-            <Check className="shrink-0" size={14} aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap">Key added</span>
-            <span className="mono min-w-0 break-all text-muted">{keyState.fingerprint}</span>
-          </p>
-        ) : (
-          <div>
-            <button
-              type="button"
-              className="kt-btn min-h-control max-w-full"
-              disabled={keyState?.phase === 'working'}
-              onClick={() => onKey(state.account.id)}
-            >
-              {keyState?.phase === 'working' ? <Spinner size={14} wait /> : <KeyRound size={14} aria-hidden="true" />}
-              {keyState?.phase === 'working' ? 'Adding the key to GitHub…' : 'Set up push and signing'}
-            </button>
-          </div>
-        )}
-        {keyState?.phase === 'refused' && (
-          <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
-            <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-            {keyState.message}
-          </p>
-        )}
-      </div>
     );
   if (state.kind === 'connect')
     return (
@@ -391,4 +331,11 @@ function LineState({
       />
     </div>
   );
+}
+
+/** "@a, @b": the logins this project was just linked to. */
+function linkedLogins(lines: readonly OwnerLine[]): string {
+  const logins = new Set<string>();
+  for (const line of lines) if (line.state.kind === 'ready') logins.add(`@${line.state.account.login}`);
+  return [...logins].join(', ');
 }

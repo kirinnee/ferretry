@@ -223,13 +223,10 @@ describe('create a project', () => {
           await open('stage=github-mixed');
           await tab.waitForSelector('[data-github-chip="connect"]');
           expect(await tab.locator('[data-github-owner]').count()).toBe(4);
-          expect(await tab.locator('[data-github-chip="ready"]').count()).toBe(1);
-          expect(await tab.locator('[data-github-chip="needs-key"]').count()).toBe(1);
+          expect(await tab.locator('[data-github-chip="ready"]').count()).toBe(2);
+          expect(await tab.locator('[data-github-chip="needs-key"]').count()).toBe(0);
           expect(await tab.locator('[data-github-chip="pick"]').count()).toBe(1);
           await shot('github-mixed');
-          await tab.getByRole('button', { name: 'Set up push and signing' }).click();
-          await tab.waitForSelector('[data-github-chip="needs-key"] [role="status"]');
-          await shot('github-key-added');
           await open('stage=github-checking');
           await tab.waitForSelector('[data-step-wait]');
           await tab.waitForTimeout(700);
