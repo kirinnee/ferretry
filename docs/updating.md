@@ -92,6 +92,21 @@ as a switch, not as an update.
   suite that boots a real daemon stays off the network. The kernel reads the switch and folds it into
   `kernel.updateHost.checks` (a compiled build AND not `off`), so the Updates plugin never reads the environment.
 
+## The rolling preview build
+
+A test build of 5.0 is published as the GitHub pre-release `v5-preview` on every green build of `rebuild/5.0-after`
+([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
+
+```bash
+curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+```
+
+- **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
+  `5.0.0`, which is not a pre-release version, so the daemon asks `releases/latest` (a v4 release, another major, never offered).
+- **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
+  The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
+- **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
+
 ## Major versions
 
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This

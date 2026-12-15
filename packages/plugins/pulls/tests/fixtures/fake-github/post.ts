@@ -5,7 +5,7 @@
 import type { FakeGithub } from './server.ts';
 
 export interface FakePosted {
-  readonly kind: 'comment' | 'line' | 'reply';
+  readonly kind: 'comment' | 'line' | 'reply' | 'review' | 'resolve';
   readonly body: string;
   readonly payload: unknown;
   readonly id: string;
@@ -34,8 +34,37 @@ export function servePosts(fake: FakeGithub, repo = 'octo/demo', number = 7): Fa
   };
   fake.on('POST', `/repos/${repo}/issues/${number}/comments`, rest('comment'));
   fake.on('POST', `/repos/${repo}/pulls/${number}/comments`, rest('line'));
+  fake.on('POST', `/repos/${repo}/pulls/${number}/reviews`, request => {
+    if (state.status !== 201) return { status: state.status, body: { message: 'fake refusal with GitHub words' } };
+    const body = request.body as { body?: string; event?: string };
+    // What GitHub documents: `body` is required for COMMENT and REQUEST_CHANGES.
+    if (body.event !== 'APPROVE' && (body.body ?? '').trim() === '')
+      return { status: 422, body: { message: 'Unprocessable Entity: body is required' } };
+    next += 1;
+    state.posted.push({ kind: 'review', body: body.body ?? '', payload: request.body, id: String(next) });
+    // A review answers 200, not 201.
+    return {
+      status: 200,
+      body: { id: next, html_url: `https://github.com/${repo}/pull/${number}#pullrequestreview-${next}` },
+    };
+  });
   fake.on('POST', '/graphql', request => {
     const { query, variables } = request.body as { query: string; variables: { thread: string; body?: string } };
+    if (query.includes('resolveReviewThread') || query.includes('unresolveReviewThread')) {
+      if (state.status !== 201) return { status: state.status, body: { message: 'fake refusal' } };
+      const resolved = !query.includes('unresolveReviewThread');
+      state.posted.push({ kind: 'resolve', body: '', payload: request.body, id: variables.thread });
+      return {
+        status: 200,
+        body: {
+          data: {
+            [resolved ? 'resolveReviewThread' : 'unresolveReviewThread']: {
+              thread: { id: variables.thread, isResolved: resolved },
+            },
+          },
+        },
+      };
+    }
     if (query.includes('addPullRequestReviewThreadReply')) {
       if (state.status !== 201) return { status: state.status, body: { message: 'fake refusal' } };
       next += 1;

@@ -362,7 +362,14 @@ export {
 } from './prose/table-view-preference.ts';
 export { type ProseProps, ProseView } from './prose/prose-view.tsx';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
-export { escapeHtml, fenceLanguage, highlightToHtml, isKnownLanguage, type Tokenizer } from './prose/highlight.ts';
+export {
+  escapeHtml,
+  fenceLanguage,
+  highlightToHtml,
+  isKnownLanguage,
+  langFromPath,
+  type Tokenizer,
+} from './prose/highlight.ts';
 export {
   type ReferenceFences,
   type ReferenceSurface,

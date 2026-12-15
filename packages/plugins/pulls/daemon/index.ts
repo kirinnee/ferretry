@@ -65,6 +65,7 @@ export default implementDaemon(manifest, {
           projects: needs.projects,
           accounts: needs.gitAccounts,
           nowMs: () => kernel.clock.nowMs(),
+          ferrets: () => uses.ferrets.current(),
           // E7: a post is recorded through Gate, or it is not made.
           post: {
             record: () => {

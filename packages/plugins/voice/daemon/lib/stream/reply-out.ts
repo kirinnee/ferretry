@@ -227,6 +227,7 @@ export class ReplyOut {
       over: turn.over,
       near: this.nearReply(turn.onset),
       recent: this.echo.recent(turn.onset),
+      recentRead: this.echo.recentRead(turn.onset),
       log: this.host.log,
       stream: this.host.streamId,
       turn: turn.turn,

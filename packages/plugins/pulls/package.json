@@ -17,8 +17,10 @@
   },
   "dependencies": {
     "@ferretry/app": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/plugin-git-accounts": "workspace:*",
     "@ferretry/plugin-projects": "workspace:*",
     "@ferretry/std": "workspace:*",

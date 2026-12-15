@@ -7,6 +7,9 @@ import { Fragment, type ReactNode } from 'react';
  */
 const CONTROLS = /[‪-‮⁦-⁩​-‏﻿]/gu;
 
+/** Whether `text` holds any control character that is drawn as a chip. */
+export const hasControls = (text: string): boolean => new RegExp(CONTROLS.source, 'u').test(text);
+
 /** The label of one control character: `U+202E`. */
 const controlLabel = (char: string): string =>
   `U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`;

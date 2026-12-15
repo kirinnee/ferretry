@@ -26,6 +26,7 @@ export function Composer({
   onClose,
   closeLabel = 'Close',
   blocked,
+  onAddToReview,
 }: {
   readonly payload: PostPayload;
   readonly value: string;
@@ -39,6 +40,8 @@ export function Composer({
   readonly closeLabel?: string;
   /** Why this cannot be posted as it stands (the lines were picked on an older commit): said, and the button is off. */
   readonly blocked?: string | undefined;
+  /** Holds this comment for the next review instead of posting it now. Only a comment on diff lines can wait for a review. */
+  readonly onAddToReview?: ((text: string) => void) | undefined;
 }) {
   const { client, address, poster, recheckPoster, pullUrl, changed, reloadThreads } = useCompose();
   const login = poster === undefined || poster === null ? poster : poster.login;
@@ -218,24 +221,37 @@ export function Composer({
             </>
           )}
         </span>
-        <Button
-          busy={busy}
-          disabled={!ready}
-          icon={<Send aria-hidden="true" size={16} />}
-          onClick={() => void post(value)}
-          size="sm"
-          type="button"
-          variant="primary"
-        >
-          {login === undefined || login === null ? (
-            'Post'
-          ) : (
-            // One element: a button lays its children out in a row, which would split the words from the name.
-            <span>
-              Post as @<bdi>{login}</bdi>
-            </span>
+        <span className="flex flex-wrap items-center gap-xs">
+          {onAddToReview !== undefined && (
+            <Button
+              data-compose-add-to-review=""
+              disabled={blank || over || busy}
+              onClick={() => onAddToReview(value)}
+              size="sm"
+              type="button"
+            >
+              Add to review
+            </Button>
           )}
-        </Button>
+          <Button
+            busy={busy}
+            disabled={!ready}
+            icon={<Send aria-hidden="true" size={16} />}
+            onClick={() => void post(value)}
+            size="sm"
+            type="button"
+            variant="primary"
+          >
+            {login === undefined || login === null ? (
+              'Post'
+            ) : (
+              // One element: a button lays its children out in a row, which would split the words from the name.
+              <span>
+                Post as @<bdi>{login}</bdi>
+              </span>
+            )}
+          </Button>
+        </span>
       </div>
     </section>
   );

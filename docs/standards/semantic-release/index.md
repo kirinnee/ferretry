@@ -72,6 +72,9 @@ and a real GoReleaser run against a fake GitHub API sent `"prerelease": true`, `
 A 5.0 pre-release never moves down either: its own check sees latest = 4.x and `isUpdateAvailable` and the updater refuse a lower
 version (`packages/plugins/updates/tests/unit/install.test.ts`, `service.test.ts`, `packages/cli/tests/unit/update/updater.test.ts`).
 
+For continuous testing with no tag at all, the rolling `v5-preview` pre-release is published by CI on every green `rebuild/5.0-after` build
+([CI/CD, "Rolling preview"](../ci-cd/index.md#rolling-preview)); it is never a `v*.*.*` tag and never starts `cd.yaml`.
+
 Install on the clean machine (`TAG` is the pre-release's tag; the installer verifies `checksums.txt`):
 
 ```bash

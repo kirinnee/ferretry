@@ -2,7 +2,9 @@ import { definePlugin, route, screen } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
-import { audit, GatePort } from '@ferretry/core-gate/contract';
+import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
+import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 import {
   PULLS_AUDIT,
   PULLS_AUDIT_SKIP,
@@ -49,7 +51,8 @@ export default definePlugin({
   needs: { gitAccounts: GitAccountsPort, projects: ProjectsPort },
   // E2 buzzes the phone through Access when it is there; without it the watch still keeps and shows PRs.
   // E7 records every post through Gate's audit door; with no Gate no post is made.
-  uses: { access: AccessPort, gate: GatePort },
+  // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
+  uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },
 
@@ -142,6 +145,17 @@ export default definePlugin({
         noStore: true,
         audit: PULLS_AUDIT_SKIP.read,
         guard: PULLS_GUARD_POST,
+      }),
+      // P5: a review, a resolve, and where a quote can go.
+      route('POST /v1/pulls/:project/:repo/:number/review', POST_ROUTE),
+      route('POST /v1/pulls/:project/:repo/:number/resolve', POST_ROUTE),
+      route('GET /v1/pulls/:project/:repo/:number/ferrets', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: PULLS_AUDIT_SKIP.read,
+        guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
       }),
     ],
   },
