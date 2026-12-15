@@ -25,7 +25,7 @@ Without `FY_VOICE_AEC_RIG=1` only the pure scoring tests run (under a second). W
 | Variable                                    | Default                                   | Meaning                                                                         |
 | ------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | `FY_VOICE_AEC_RIG`                          | unset                                     | `1` runs the rig                                                                |
-| `FY_VOICE_AEC_PULSE_DIR`                    | PATH                                      | Folder holding `pulseaudio` and `paplay`                                        |
+| `FY_VOICE_AEC_PULSE_DIR`                    | PATH                                      | Folder holding `pulseaudio`, `paplay` and `parec`                               |
 | `FY_VOICE_AEC_RUNS`                         | `3`                                       | Fresh-profile runs per cell                                                     |
 | `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                         |
 | `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)    |
@@ -47,7 +47,8 @@ Kokoro (real) -> VoiceStream (real) -> WebSocket -> the page: VoiceModeSlot, its
   stopped the reply (a `hush` frame that carries a `cut`). Nothing is stubbed.
 - **The engines are the daemon's real ones** (speech engine, reply voice, `VoiceStream`), as `voice-rig` and 3423's echo gate use.
 - **Private everything, no sudo**: its own PulseAudio (own socket, `autospawn = no`, own `HOME` and `XDG_RUNTIME_DIR`), its own Xvfb
-  display, a fresh Chrome profile per run. The caller's `DISPLAY`, `PULSE_*`, `XDG_RUNTIME_DIR` and D-Bus are not passed on, so the
+  (started with `-displayfd`: the server picks the display and reports it on a pipe only the rig reads, so the display is always its own
+  child's; if that child ends the rig fails loudly and never adopts another server's socket), a fresh Chrome profile per run. The caller's `DISPLAY`, `PULSE_*`, `XDG_RUNTIME_DIR` and D-Bus are not passed on, so the
   real audio server is never touched.
 
 ## The cells
@@ -66,21 +67,33 @@ cell alike. A `control` run (a person alone, no reply) is made once to read the 
 
 ## What is counted
 
-| Column              | Meaning                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| False pauses        | the player paused (the output context `suspend()`ed) while the reply played and before the person's first sound: the echo's doing                  |
-| False cuts          | a `hush` carrying a `cut` (the reply stopped for "the person") before the person's first sound                                                     |
-| Echo turns sent     | messages the machine sent the ferret before the person spoke: the reply's own sound heard as a turn                                                |
-| Echo (dBFS)         | mean level of what the phone sent up (after Chrome's AEC, the page's canceller and Opus) before the person spoke; `echoFirst3sDb` is in `raw.json` |
-| Missed (no pause)   | the person spoke and no pause came within 4 s                                                                                                      |
-| Missed (no cut)     | the person spoke and the reply was not cut within 6 s                                                                                              |
-| Time to pause / cut | ms from the person's first sound to the first pause / the first cut                                                                                |
+| Column                 | Meaning                                                                                                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| False pauses           | the player paused (the output context `suspend()`ed) while the reply played and before the person's first sound: the echo's doing                                                                                                                                         |
+| False cuts             | a `hush` carrying a `cut` (the reply stopped for "the person") before the person's first sound                                                                                                                                                                            |
+| Echo turns sent        | messages the machine sent the ferret before the person spoke: the reply's own sound heard as a turn                                                                                                                                                                       |
+| Reply heard on speaker | seconds the PRIVATE SPEAKER's monitor (`parec`) was audible (100 ms windows at RMS >= 0.005) over the seconds of reply the page scheduled, from the reply's first sound to the person's first sound if there is one: proof the reply was really heard, not only scheduled |
+| Echo (dBFS)            | mean level of what the phone sent up (after Chrome's AEC, the page's canceller and Opus) before the person spoke; `echoFirst3sDb` is in `raw.json`                                                                                                                        |
+| Missed (no pause)      | the person spoke and no pause came within 4 s                                                                                                                                                                                                                             |
+| Missed (no cut)        | the person spoke and the reply was not cut within 6 s                                                                                                                                                                                                                     |
+| Time to pause / cut    | ms from the person's first sound to the first pause / the first cut                                                                                                                                                                                                       |
 
 Only the `echo` row's level is comparable across runs: in a person's cell it is the level BEFORE the person spoke, which is the browser's first
 second (about -23 dBFS, the canceller has not converged) for a 1 s cut-in and the first 5.5 s (about -30) for the late one.
 
 A pause is the player's `suspend()`, a cut is the cut `hush`; **a stop word that only pauses and resumes shows as "no cut"**, which is the
 product's behaviour today for a lone stop word (3423 changes it).
+
+## The rules of the gate
+
+- **The reply alone**: no pause, no cut, no echo turn (flat 0), **and the reply was really heard**: in the `echo` cell the private speaker's
+  monitor must be audible for at least half of the reply the page scheduled (`MIN_HEARD_SHARE`), on every run. A muted or silent reply (a muted
+  element, a dead sink) is only _scheduled_; it cannot echo, so it **fails** instead of passing on zeros. The gate's own test mutes the
+  reply (`runRig({ muteReply: true })`) and expects exactly that failure.
+- **A person**: a missed barge-in fails on any run. Time to pause / to cut is judged on the **median of at least 3 timed runs** against the
+  **slowest run the baseline saw + 300 ms** (`baseline.json` keeps each cell's median and its `[fastest, slowest]` range): one slow run
+  of normal variance never fails a cell, a regression (every run later) does. With fewer than 3 runs the times are printed, named as
+  "not judged", and only the misses count.
 
 ## What this does NOT measure (declared gaps)
 

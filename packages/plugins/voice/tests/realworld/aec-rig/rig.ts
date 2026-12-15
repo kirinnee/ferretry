@@ -5,6 +5,7 @@
  * speaker comes straight back as the microphone), so the browser's echo cancellation is ON and has real work to do. Optionally a
  * PERSON's clip is played into the same loop at a known moment. From the page's own stamps it counts, per run (`score.ts`):
  * false pauses and cuts the echo caused, and for a person talking over the reply, missed barge-ins and the time to pause and to cut.
+ * A recorder on the private speaker's monitor proves the reply was really HEARD (a muted reply that is only scheduled scores nothing).
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,10 +18,12 @@ import {
   type Cell,
   type CellSummary,
   type PageStamps,
+  MONITOR_WINDOW_MS,
   type RunScore,
   renderTable,
   scoreRun,
   summarizeCell,
+  windowRms,
 } from './score.ts';
 
 /** The reply, one `<voice>` line each: the first word alone, then the rest (the reply of 3423's echo gate, so the two are comparable). */
@@ -51,7 +54,13 @@ interface RunRecord {
   readonly cell: string;
   readonly run: number;
   readonly score: RunScore;
-  readonly raw: { readonly page: PageStamps; readonly sent: readonly { at: number; message: string }[] };
+  readonly raw: {
+    readonly page: PageStamps;
+    readonly sent: readonly { at: number; message: string }[];
+    /** The private speaker's monitor, as the RMS of each 100 ms window from `monitorStartAt`. */
+    readonly monitor: readonly number[];
+    readonly monitorStartAt: number;
+  };
   readonly nominalAt: number | undefined;
 }
 
@@ -60,6 +69,8 @@ export interface RigOptions {
   readonly runs: number;
   readonly cells: readonly string[] | undefined;
   readonly out: string;
+  /** Self-test of the gate: mutes every media element in the page, so the reply is scheduled and played but never reaches the speaker. */
+  readonly muteReply?: boolean;
   readonly log: (message: string) => void;
 }
 
@@ -79,6 +90,7 @@ interface Shared {
   readonly tools: Tools;
   readonly clips: ReadonlyMap<string, { readonly samples: Float32Array; readonly onsetMs: number }>;
   readonly replyMs: number;
+  readonly muteReply: boolean;
 }
 
 const epoch = (): number => performance.timeOrigin + performance.now();
@@ -97,6 +109,7 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
   });
   const clip = cell.words === undefined ? undefined : shared.clips.get(cell.words);
   const play = clip === undefined ? undefined : await loop.person(clip.samples);
+  const recorder = loop.record();
   const browser = await chromium.launch({
     executablePath: tools.chrome,
     headless: false,
@@ -110,7 +123,16 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
     ],
   });
   try {
-    const tab = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    if (shared.muteReply)
+      await context.addInitScript(() => {
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function mutedPlay(this: HTMLMediaElement) {
+          this.muted = true;
+          return play.call(this);
+        };
+      });
+    const tab = await context.newPage();
     await tab.goto(`http://127.0.0.1:${String(bridge.port)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
@@ -155,9 +177,15 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
       .locator('[data-voice-mode-start]')
       .click({ timeout: 5_000 })
       .catch(() => undefined);
+    const recording = await recorder.stop();
+    const monitor = {
+      startAt: recording.startedAt,
+      windows: windowRms(recording.samples, recording.rate, MONITOR_WINDOW_MS),
+    };
     const score = scoreRun({
       page,
       sent: stamps.sent,
+      monitor,
       ...(nominalAt === undefined ? {} : { person: { nominalAt } }),
       endAt,
     });
@@ -165,10 +193,16 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
       cell: cell.id,
       run: Number(tag.split('-').at(-1)),
       score,
-      raw: { page, sent: stamps.sent.map(({ at, message }) => ({ at, message })) },
+      raw: {
+        page,
+        sent: stamps.sent.map(({ at, message }) => ({ at, message })),
+        monitor: monitor.windows.map(rms => Math.round(rms * 10_000) / 10_000),
+        monitorStartAt: monitor.startAt,
+      },
       nominalAt,
     };
   } finally {
+    await recorder.stop().catch(() => undefined);
     await browser.close();
   }
 }
@@ -203,6 +237,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
       tools: options.tools,
       clips,
       replyMs: seconds * 1000 + 4_000,
+      muteReply: options.muteReply === true,
     };
     const wanted = CELLS.filter(cell => options.cells === undefined || options.cells.includes(cell.id));
     const records: RunRecord[] = [];

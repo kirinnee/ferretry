@@ -8,6 +8,12 @@
 const LOUD_RMS = 0.02;
 /** A person's sound that is not answered by a pause within this long is a MISSED barge-in. */
 const PAUSE_WINDOW_MS = 4_000;
+/** A 100 ms window of the private speaker's monitor counts as "the reply is audible" at this level (RMS 0..1; about -46 dBFS). */
+const HEARD_RMS = 0.005;
+/** The monitor window the rig measures in. */
+export const MONITOR_WINDOW_MS = 100;
+/** The echo gate needs the speaker audible for at least this share of the reply's SCHEDULED audio (speech has pauses inside it). */
+export const MIN_HEARD_SHARE = 0.5;
 /** A reply that is not cut within this long of the person's first sound was not stopped by them. */
 const STOP_WINDOW_MS = 6_000;
 
@@ -33,6 +39,24 @@ export interface PageStamps {
   readonly cuts: readonly { readonly at: number }[];
 }
 
+/** What the private speaker's monitor carried, as the RMS of consecutive {@link MONITOR_WINDOW_MS} windows from `startAt` (epoch ms). */
+interface Monitor {
+  readonly startAt: number;
+  readonly windows: readonly number[];
+}
+
+/** The RMS of each consecutive `windowMs` window of `samples` (a trailing part-window is dropped). */
+export function windowRms(samples: Float32Array, rate: number, windowMs: number): number[] {
+  const size = Math.round((rate * windowMs) / 1000);
+  const out: number[] = [];
+  for (let at = 0; at + size <= samples.length; at += size) {
+    let energy = 0;
+    for (let index = at; index < at + size; index += 1) energy += (samples[index] as number) ** 2;
+    out.push(Math.sqrt(energy / size));
+  }
+  return out;
+}
+
 /** Where the person's voice comes in: their first sound, as the loop carries it. */
 interface Person {
   /** Epoch ms of the first sound of the person's clip at the speaker sink (the nominal onset: process start + the clip's own lead). */
@@ -44,6 +68,8 @@ export interface RunInput {
   /** Messages the machine sent the ferret during the run, with when: words it took for the person's turn. */
   readonly sent: readonly { readonly at: number }[];
   readonly person?: Person;
+  /** The private speaker's monitor over the run: the proof the reply was really heard, not only scheduled. */
+  readonly monitor?: Monitor;
   /** When the run's scoring window ends (the reply's end or the run's end). */
   readonly endAt: number;
 }
@@ -63,6 +89,12 @@ export interface RunScore {
   readonly echoFirst3sDb: number | undefined;
   /** Units the page sent up above {@link LOUD_RMS} while the reply played and before the person spoke. */
   readonly loudUnits: number;
+  /**
+   * Seconds the PRIVATE SPEAKER was audible, over the seconds of reply the page SCHEDULED, from the reply's first sound to its end (or to
+   * the person's first sound): the reply was really heard, not only scheduled. A muted or silent reply scores 0 (the replies gap between
+   * sentences while the next is spoken, so the share is of scheduled audio, not of the clock). `undefined`: no monitor, or nothing scheduled.
+   */
+  readonly replyHeardShare: number | undefined;
   /** ms from the person's first sound to the first pause, to the reply's cut, to their first loud unit; `undefined` = none came. */
   readonly pauseMs: number | undefined;
   readonly stopMs: number | undefined;
@@ -83,6 +115,19 @@ function levelDb(
   const inside = uplink.filter(unit => unit.at >= from && unit.at < to);
   if (inside.length === 0) return undefined;
   return db(Math.sqrt(inside.reduce((sum, unit) => sum + unit.rms ** 2, 0) / inside.length));
+}
+
+/** Audible monitor seconds in `[from, to)` over the seconds the page scheduled in it, at most 1; `undefined` when nothing was scheduled. */
+function heardShare(page: PageStamps, monitor: Monitor, from: number, to: number): number | undefined {
+  const scheduled = page.audio
+    .filter(entry => entry.kind === 'start' && (entry.heardAt ?? entry.at) >= from && (entry.heardAt ?? entry.at) < to)
+    .reduce((sum, entry) => sum + (entry.seconds ?? 0), 0);
+  if (scheduled <= 0) return undefined;
+  const audible = monitor.windows.filter((rms, index) => {
+    const at = monitor.startAt + index * MONITOR_WINDOW_MS;
+    return rms >= HEARD_RMS && at >= from && at + MONITOR_WINDOW_MS <= to + 250;
+  }).length;
+  return Math.min(1, (audible * MONITOR_WINDOW_MS) / 1000 / scheduled);
 }
 
 export function scoreRun(run: RunInput): RunScore {
@@ -116,6 +161,8 @@ export function scoreRun(run: RunInput): RunScore {
     loudUnits: echo.filter(unit => unit.rms >= LOUD_RMS).length,
     pauseMs,
     stopMs,
+    replyHeardShare:
+      replyAt === undefined || run.monitor === undefined ? undefined : heardShare(page, run.monitor, replyAt, alone),
     heardMs: heard === undefined || onset === undefined ? undefined : heard.at - onset,
     missedPause: onset === undefined ? undefined : pauseMs === undefined,
     missedStop: onset === undefined ? undefined : stopMs === undefined,
@@ -155,6 +202,8 @@ export interface CellSummary {
   readonly falseStops: readonly number[];
   readonly falseSends: readonly number[];
   readonly echoDb: readonly number[];
+  /** Per run: the reply's audible share on the private speaker (a run with no proof is absent, so `replyHeard.length < runs`). */
+  readonly replyHeard: readonly number[];
   readonly missedPause: number;
   readonly missedStop: number;
   readonly pauseMs: readonly number[];
@@ -172,6 +221,7 @@ export function summarizeCell(id: string, scores: readonly RunScore[]): CellSumm
     falseStops: scores.map(score => score.falseStops),
     falseSends: scores.map(score => score.falseSends),
     echoDb: present(scores.map(score => score.echoDb)),
+    replyHeard: present(scores.map(score => score.replyHeardShare)),
     missedPause: scores.filter(score => score.missedPause === true).length,
     missedStop: scores.filter(score => score.missedStop === true).length,
     pauseMs: present(scores.map(score => score.pauseMs)),
@@ -202,6 +252,7 @@ export function renderTable(cells: readonly CellSummary[]): string {
     'False cuts',
     'Echo turns sent',
     'Echo (dBFS)',
+    'Reply heard on speaker (share)',
     'Missed (no pause)',
     'Missed (no cut)',
     'Time to pause (per run)',
@@ -218,6 +269,7 @@ export function renderTable(cells: readonly CellSummary[]): string {
       String(sum(cell.falseStops)),
       String(sum(cell.falseSends)),
       cell.echoDb.length === 0 ? '—' : (sum(cell.echoDb) / cell.echoDb.length).toFixed(1),
+      cell.replyHeard.length === 0 ? '—' : cell.replyHeard.map(share => share.toFixed(2)).join(' / '),
       cell.id === 'echo' ? '—' : `${String(cell.missedPause)}/${String(cell.runs)}`,
       cell.id === 'echo' ? '—' : `${String(cell.missedStop)}/${String(cell.runs)}`,
       list(cell.pauseMs),
@@ -229,19 +281,36 @@ export function renderTable(cells: readonly CellSummary[]): string {
   return [line(head), line(head.map(() => '---')), ...rows].join('\n');
 }
 
-/** A cell that must stay as it is, with the margin a worse run may have. */
+/** A cell that must stay as it is: the misses, the median time of the runs that made the baseline, and the range those runs spanned. */
 export interface Baseline {
   readonly cells: Readonly<
     Record<
       string,
-      { readonly missedPause: number; readonly missedStop: number; readonly pauseMs?: number; readonly stopMs?: number }
+      {
+        readonly missedPause: number;
+        readonly missedStop: number;
+        readonly pauseMs?: number;
+        readonly stopMs?: number;
+        /** [fastest, slowest] of the baseline's runs: the spread a normal run may have. */
+        readonly pauseRange?: readonly [number, number];
+        readonly stopRange?: readonly [number, number];
+      }
     >
   >;
 }
 
-/** "No worse than today": a missed barge-in or a time-to-pause past base's, beyond this share and this many ms of noise. */
-const SLOWER_SHARE = 0.5;
+/**
+ * THE RULE for "no worse than today" on time-to-pause and time-to-cut: judge the MEDIAN of the cell's runs, and only when at least
+ * {@link MIN_TIMED_RUNS} runs were timed (one slow run is normal variance on a real box, so it is never judged alone). The median fails
+ * when it is later than the SLOWEST run the baseline ever saw plus {@link SLOWER_ABS_MS}: a cell whose baseline spans 1.6 - 3.1 s
+ * tolerates a 3 s run, a cell that was always 0.6 s does not. A real regression (every run later) moves the median past that ceiling; a
+ * missed barge-in is judged flat, on every run, with no spread.
+ */
+const MIN_TIMED_RUNS = 3;
 const SLOWER_ABS_MS = 300;
+
+const ceiling = (median_: number, range: readonly [number, number] | undefined): number =>
+  Math.max(median_, range?.[1] ?? median_) + SLOWER_ABS_MS;
 
 /** What is worse than the baseline, in words (empty: nothing is). Echo cells never appear: the gate for them is a flat zero. */
 export function worseThan(baseline: Baseline, now: readonly CellSummary[]): string[] {
@@ -253,12 +322,49 @@ export function worseThan(baseline: Baseline, now: readonly CellSummary[]): stri
       out.push(`${cell.id}: ${String(cell.missedPause)} missed (no pause), base ${String(base.missedPause)}`);
     if (cell.missedStop > base.missedStop)
       out.push(`${cell.id}: ${String(cell.missedStop)} missed (no cut), base ${String(base.missedStop)}`);
-    for (const [name, now_, was] of [
-      ['pause', median(cell.pauseMs), base.pauseMs],
-      ['cut', median(cell.stopMs), base.stopMs],
-    ] as const)
-      if (now_ !== undefined && was !== undefined && now_ > was * (1 + SLOWER_SHARE) + SLOWER_ABS_MS)
-        out.push(`${cell.id}: median time to ${name} ${ms(now_)}, base ${ms(was)}`);
+    for (const [name, times, was, range] of [
+      ['pause', cell.pauseMs, base.pauseMs, base.pauseRange],
+      ['cut', cell.stopMs, base.stopMs, base.stopRange],
+    ] as const) {
+      const now_ = median(times);
+      if (now_ === undefined || was === undefined || times.length < MIN_TIMED_RUNS) continue;
+      const limit = ceiling(was, range);
+      if (now_ > limit)
+        out.push(
+          `${cell.id}: median time to ${name} ${ms(now_)} over ${String(times.length)} runs, past ${ms(limit)} (base median ${ms(was)}, slowest ${ms(range?.[1] ?? was)})`,
+        );
+    }
+  }
+  return out;
+}
+
+/** The cells whose times were not judged (fewer than {@link MIN_TIMED_RUNS} timed runs), to say so out loud. */
+export const unjudged = (baseline: Baseline, now: readonly CellSummary[]): string[] =>
+  now
+    .filter(
+      cell =>
+        baseline.cells[cell.id] !== undefined && Math.min(cell.pauseMs.length, cell.stopMs.length) < MIN_TIMED_RUNS,
+    )
+    .map(cell => cell.id);
+
+/** The flat part of the gate, on the echo and every cell's pre-person part: no pause, no cut, no echo turn, and the reply really heard. */
+export function echoFailures(cells: readonly CellSummary[]): string[] {
+  const out: string[] = [];
+  for (const cell of cells) {
+    if (cell.falsePauses.some(count => count > 0)) out.push(`${cell.id}: false pauses ${cell.falsePauses.join(', ')}`);
+    if (cell.falseStops.some(count => count > 0)) out.push(`${cell.id}: false cuts ${cell.falseStops.join(', ')}`);
+    if (cell.falseSends.some(count => count > 0)) out.push(`${cell.id}: echo turns ${cell.falseSends.join(', ')}`);
+    if (cell.id !== 'echo') continue;
+    // The proof the zeros above mean something: a reply nobody heard cannot echo. Every run needs it, and it needs to be real.
+    if (cell.replyHeard.length < cell.runs)
+      out.push(
+        `echo: the private speaker's monitor has no proof of the reply in ${String(cell.runs - cell.replyHeard.length)} run(s)`,
+      );
+    const quiet = cell.replyHeard.filter(share => share < MIN_HEARD_SHARE);
+    if (quiet.length > 0)
+      out.push(
+        `echo: the reply was audible on the speaker for only ${quiet.map(share => share.toFixed(2)).join(', ')} of the reply it scheduled (needs ${String(MIN_HEARD_SHARE)}): a muted or silent reply cannot be echo-tested`,
+      );
   }
   return out;
 }
@@ -268,14 +374,23 @@ export const baselineOf = (cells: readonly CellSummary[]): Baseline => ({
   cells: Object.fromEntries(
     cells
       .filter(cell => cell.id !== 'echo')
-      .map(cell => [
-        cell.id,
-        {
-          missedPause: cell.missedPause,
-          missedStop: cell.missedStop,
-          ...(median(cell.pauseMs) === undefined ? {} : { pauseMs: Math.round(median(cell.pauseMs) as number) }),
-          ...(median(cell.stopMs) === undefined ? {} : { stopMs: Math.round(median(cell.stopMs) as number) }),
-        },
-      ]),
+      .map(cell => {
+        const pause = median(cell.pauseMs);
+        const stop = median(cell.stopMs);
+        return [
+          cell.id,
+          {
+            missedPause: cell.missedPause,
+            missedStop: cell.missedStop,
+            ...(pause === undefined ? {} : { pauseMs: Math.round(pause), pauseRange: rangeOf(cell.pauseMs) }),
+            ...(stop === undefined ? {} : { stopMs: Math.round(stop), stopRange: rangeOf(cell.stopMs) }),
+          },
+        ];
+      }),
   ),
 });
+
+const rangeOf = (values: readonly number[]): [number, number] => [
+  Math.round(Math.min(...values)),
+  Math.round(Math.max(...values)),
+];

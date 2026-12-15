@@ -4,37 +4,49 @@
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 603,
-      "stopMs": 1602
+      "pauseRange": [578, 650],
+      "stopMs": 1602,
+      "stopRange": [1203, 1607]
     },
     "stop@5.5s": {
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 436,
-      "stopMs": 1518
+      "pauseRange": [394, 538],
+      "stopMs": 1518,
+      "stopRange": [1378, 1703]
     },
     "wait@1s": {
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 468,
-      "stopMs": 1603
+      "pauseRange": [410, 475],
+      "stopMs": 1603,
+      "stopRange": [1599, 1801]
     },
     "wait@5.5s": {
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 426,
-      "stopMs": 1303
+      "pauseRange": [352, 466],
+      "stopMs": 1303,
+      "stopRange": [1302, 1563]
     },
     "multi@1s": {
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 480,
-      "stopMs": 1598
+      "pauseRange": [400, 501],
+      "stopMs": 1598,
+      "stopRange": [1596, 3111]
     },
     "multi@5.5s": {
       "missedPause": 0,
       "missedStop": 0,
       "pauseMs": 457,
-      "stopMs": 3127
+      "pauseRange": [425, 502],
+      "stopMs": 3127,
+      "stopRange": [2899, 3194]
     }
   }
 }
