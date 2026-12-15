@@ -113,7 +113,7 @@ export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 
 /**
  * What `api()` forwards, by method. REST reads and writes on `api.github.com` and the one GraphQL endpoint; a `DELETE`
- * only for the two kinds of registered key (so no plugin can delete a repository or a branch through here). Whoever
+ * only for the kinds of registered key and one repository webhook by number (so no plugin can delete a repository or a branch through here). Whoever
  * holds the seam acts with `repo` scope, so only a daemon half that needs it should `use` this plugin.
  */
 const REST = /^\/(?!graphql(?:\/|$))[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/u;
@@ -125,6 +125,8 @@ export const GITHUB_API_RULES = {
     /^\/user\/keys\/[0-9]{1,20}$/u,
     /^\/user\/ssh_signing_keys\/[0-9]{1,20}$/u,
     /^\/user\/gpg_keys\/[0-9]{1,20}$/u,
+    // P16: a repository's own webhook, by number, so a hook Ferretry made can be removed (nothing else of a repository).
+    /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/hooks\/[0-9]{1,20}$/u,
   ],
 } as const satisfies Record<GitApiCall['method'], readonly RegExp[]>;
 

@@ -51,7 +51,7 @@ export interface Forge {
   /** The OAuth app's client id, from this machine's settings (empty when unset). */
   clientId(config: GitAccountsConfig): string;
   /** The scopes a sign-in asks for. */
-  scopes(signingFormat: GitKeyFormat): readonly string[];
+  scopes(signingFormat: GitKeyFormat, webhooks?: boolean): readonly string[];
   /** The "who am I" answer's body, or `undefined` when it is not one. */
   parseUser(body: unknown): ForgeUser | undefined;
   /** The text of a `known_hosts` file pinning this host's SSH keys. */

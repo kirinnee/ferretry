@@ -181,6 +181,8 @@ export const GitConnectRequestSchema = z.strictObject({
   signingFormat: GitKeyFormatSchema.default('ssh'),
   /** The login this sign-in is for (a project step needs one account). A different login is refused and nothing is stored. */
   expectedLogin: GitLoginSchema.optional(),
+  /** P16: also ask to manage repository webhooks (`admin:repo_hook`), for instant PR and CI updates. A wider consent. */
+  webhooks: z.boolean().optional(),
 });
 /** The most an armored secret key may be (a 4096-bit RSA key with a few subkeys is about 10 KiB). */
 export const GPG_KEY_BLOCK_MAX = 24 * 1024;
