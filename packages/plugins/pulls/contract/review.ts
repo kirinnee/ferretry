@@ -25,7 +25,8 @@ export const OWN_PULL_SENTENCE =
 export const MAX_REVIEW_COMMENTS = 50;
 
 const Account = z.strictObject({
-  id: z.string().regex(/^gha_[0-9]{1,20}$/u),
+  /** The account id shape git-accounts gives (`github-15990242`): a provider, a hyphen, the host user id. */
+  id: z.string().regex(/^[a-z]{2,20}-[A-Za-z0-9_]{1,20}$/u),
   login: z.string().min(1).max(100),
 });
 

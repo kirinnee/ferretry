@@ -28,7 +28,7 @@ function scripted(onPost: (call: Call) => unknown, options: { login?: string; fe
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
       if (route.startsWith('GET') && route.endsWith('/poster'))
-        return { id: 'gha_4242', login: options.login ?? 'octo-fake' };
+        return { id: 'github-4242', login: options.login ?? 'octo-fake' };
       if (route.endsWith('/ferrets')) return options.ferrets ?? { branch: 'feature', ferrets: [] };
       if (route.startsWith('GET')) return THREADS;
       const call = { route, body: init?.body, headers: init?.headers };
@@ -129,7 +129,7 @@ describe('the Review button and sheet', () => {
     await settleUntil(() => calls.length === 1, 'the review', interact);
     expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/review');
     expect(calls[0]?.body).toEqual({
-      account: { id: 'gha_4242', login: 'octo-fake' },
+      account: { id: 'github-4242', login: 'octo-fake' },
       event: 'REQUEST_CHANGES',
       body: 'Please look at the notes.',
       commitId: HEAD,
@@ -348,7 +348,7 @@ describe('Resolve on a thread', () => {
     await settleUntil(() => calls.length === 1, 'the resolve', interact);
     expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/resolve');
     expect(calls[0]?.body).toEqual({
-      account: { id: 'gha_4242', login: 'octo-fake' },
+      account: { id: 'github-4242', login: 'octo-fake' },
       threadId: 'PRRT_abc123',
       resolved: true,
     });
