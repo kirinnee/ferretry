@@ -293,6 +293,35 @@ describe('POST /v1/projects at the home folder', () => {
     expect(lines[0]?.detail).toEqual({ folder: '/home/owner' });
   });
 
+  test('an audit line that cannot be written is logged, and the registration the person asked for still stands', async () => {
+    const { registry } = over(home);
+    const logged: string[] = [];
+    const done = answer(
+      await registerRoute(registry, testJobs(), {
+        home: async () => '/home/owner',
+        record: () => async () => {
+          throw new Error('audit store is full');
+        },
+        log: { error: message => logged.push(message) },
+      })(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+    expect(logged).toEqual(['a home-folder project was registered and its audit line could not be written']);
+    expect(await registry.list()).toHaveLength(1);
+  });
+
+  test('with no Gate there is nothing to audit with: the registration still stands', async () => {
+    const { registry } = over(home);
+    const done = answer(
+      await registerRoute(registry, testJobs(), {
+        home: async () => '/home/owner',
+        record: () => undefined,
+        log: { error: () => {} },
+      })(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+  });
+
   test('a ferret that sends the confirmation is refused outright, and nothing is registered or audited', async () => {
     const { registry } = over(home);
     const { lines, deps } = audited();
