@@ -11,7 +11,8 @@ import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
-type Feed = { armed?: boolean; working?: boolean; sounding?: boolean };
+/** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
+type Feed = { armed?: boolean; working?: boolean; sounding?: boolean; raw?: Int16Array };
 
 function rig() {
   const effects: Effect[] = [];
@@ -31,7 +32,7 @@ function rig() {
   const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
     const armed = options.armed ?? true;
-    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed);
+    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed, 0, options.raw);
   };
   const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
@@ -616,6 +617,40 @@ describe('one real word interrupts', () => {
     warm.wiring.words({ turn: 3, text: 'Mario' });
     expect(warm.effects).toContain('stop');
     expect(warm.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+  });
+
+  test('a turn begun just after the canceller lost trust (it filtered, then passed the reply through) keeps the old bar', () => {
+    const lost = (passedBefore: boolean) => {
+      const r = rig();
+      r.wiring.spoken('Welcome! I looked at the login page.');
+      // 3 s of the reply filtered: the cold start is over.
+      r.feedAll(repeat(ROOM, 75), { working: true, raw: SPEECH });
+      // Trust lost: the reply's sound goes through as it was, and the recogniser writes it down as a word the reply did not say.
+      if (passedBefore) r.feedAll(repeat(ROOM, 3), { working: true });
+      r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+      r.feedAll(repeat(ROOM, 10), { working: true, raw: SPEECH });
+      r.wiring.words({ turn: 3, text: "It's" });
+      return r;
+    };
+    const passed = lost(true);
+    expect(passed.effects).not.toContain('stop');
+    expect(passed.effects).not.toContain('interruptWork');
+    passed.wiring.words({ turn: 3, text: "It's a" });
+    expect(passed.effects).toContain('stop');
+    expect(passed.effects).not.toContain('interruptWork');
+    // Still filtering when the speech began: one word acts.
+    const filtering = lost(false);
+    expect(filtering.effects).toContain('stop');
+    expect(filtering.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
+    // A canceller that never filtered this reply (headphones: no echo to take out) passes everything: one word acts.
+    const none = rig();
+    none.wiring.spoken('Welcome! I looked at the login page.');
+    none.feedAll(repeat(ROOM, 75), { working: true });
+    none.wiring.snapshot({ state: 'hearing', turn: 3, began: none.unit() });
+    none.feedAll(repeat(ROOM, 10), { working: true });
+    none.wiring.words({ turn: 3, text: 'Mario' });
+    expect(none.effects).toContain('stop');
+    expect(none.effects.filter(effect => effect === 'interruptWork')).toHaveLength(1);
   });
 
   test('one word the reply did not say still acts on one, and so does a stop word the reply did say', () => {

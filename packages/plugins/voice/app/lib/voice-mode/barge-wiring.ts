@@ -19,6 +19,12 @@
  * second real word. A stop word still acts on one. Nothing sent changes: only when it acts. Measured with the real canceller and
  * recogniser by `tests/realworld/barge-echo.realworld.test.ts`.
  *
+ * LOST TRUST (review 3423 fix 2). Later in a reply the canceller can lose trust and pass the reply's sound through as it was (no
+ * `raw`), and the recogniser then writes the echo down as one or two words the reply did not say ("It's" over "I looked"). So
+ * speech that began within a unit of such a unit (the machine places a turn up to a unit early) keeps the old bar too, once the
+ * canceller has filtered this reply at all: one that never did (headphones, the browser took the echo out) is passing a microphone
+ * with no echo in it, and the person keeps one word. The old bar is the rule before one real word, so this is never worse than it.
+ *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A pause they started is given back by the confirm
  * machine's own timer, so an echo costs a moment of the reply, never the reply.
@@ -113,7 +119,15 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
    * The newest reply heard: the unit of its first sound, its units of sound so far, and the unit its cold start ended on (after
    * {@link COLD_UNITS} of sound, or when it ended sooner). Kept after the reply ends: a turn's last words often come after the cut.
    */
-  let sound: { readonly first: number; heard: number; warmAt?: number } | undefined;
+  let sound:
+    | {
+        readonly first: number;
+        heard: number;
+        warmAt?: number;
+        filtered: boolean /** Units passed after it filtered. */;
+        readonly passed: Set<number>;
+      }
+    | undefined;
   let hearing = false;
   let openTurn = 0;
   let working = false;
@@ -133,11 +147,13 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
         hearing = false;
       } else if (sounding && !hearing) {
         hearing = true;
-        sound = { first: unit, heard: 0 };
+        sound = { first: unit, heard: 0, filtered: false, passed: new Set() };
       }
       if (hearing && sound !== undefined && sounding && !confirm.paused) {
         sound.heard += 1;
         if (sound.heard === COLD_UNITS) sound.warmAt = unit;
+        if (raw !== undefined) sound.filtered = true;
+        else if (sound.filtered) sound.passed.add(unit);
       }
       wins.observe({ working, openTurn });
       const baseFired = baseline.push(raw ?? samples, armed);
@@ -165,7 +181,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       if (isEchoOf(text, said) || isLoneReplyWord(text, said)) return;
       const onset = replies.onset(turn);
       const cold =
-        onset !== undefined && sound !== undefined && onset >= sound.first && onset < (sound.warmAt ?? units);
+        onset !== undefined &&
+        sound !== undefined &&
+        onset >= sound.first &&
+        (onset < (sound.warmAt ?? units) ||
+          [onset - 1, onset, onset + 1].some(each => sound?.passed.has(each) === true));
       if (!cold || hasStopWord(text) || countRealWords(text) >= COLD_STOP_WORDS) act(confirm.words(turn, text));
       // The text matcher only decides WHEN the work is interrupted: words that may be the reply heard back wait for three real words.
       const split = splitEcho(text, replies.readOf(turn));
