@@ -193,7 +193,15 @@ export function PullPageView({
           </p>
         )}
         {page !== undefined && (
-          <Body address={address} changes={changes} client={client} daemon={daemon} page={page} refresh={refresh} tab={tab} />
+          <Body
+            address={address}
+            changes={changes}
+            client={client}
+            daemon={daemon}
+            page={page}
+            refresh={refresh}
+            tab={tab}
+          />
         )}
       </div>
     </main>
