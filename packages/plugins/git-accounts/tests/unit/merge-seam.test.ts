@@ -3,6 +3,7 @@ import type { FetchPort } from '@ferretry/kernel/contract';
 import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import type { GithubRequest } from '../../daemon/lib/github-http.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
+import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
 import { GITHUB_API_RULES, type GitApiCall } from '../../contract/index.ts';
 
 const TOKEN = 'gho_FAKE_TOKEN_0123456789abcdefABCDEF';
@@ -130,3 +131,70 @@ function serviceOver(http: FetchGithubHttp): GitAccountsService {
     (_id, work) => work(),
   );
 }
+
+describe('the account seam refuses every merge-shaped write but the one merge', () => {
+  test.each([
+    { method: 'POST', path: '/repos/acme/app/pulls/12/merge-async' },
+    { method: 'PUT', path: '/repos/acme/app/pulls/12/merge-async' },
+    { method: 'POST', path: '/repos/acme/app/pulls/12/auto_merge' },
+    { method: 'PATCH', path: '/repos/acme/app/pulls/12/merge_queue' },
+    { method: 'POST', path: '/repos/acme/app/merges' },
+    { method: 'POST', path: '/repos/acme/app/merge-upstream' },
+    { method: 'POST', path: '/repos/acme/app/pulls/12/merge%2Dasync' },
+    { method: 'POST', path: '/repos/acme/app/pulls/12/enqueue' },
+  ])('api() refuses $method $path before anything is sent', async call => {
+    const { http, sent } = adapter();
+    await expect(serviceOver(http).api('github-1' as never, call as unknown as GitApiCall)).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('api() refuses a GraphQL merge mutation and still reads and writes everything else', async () => {
+    const { http, sent } = adapter();
+    const s = serviceOver(http);
+    for (const mutation of ['mergePullRequest', 'enablePullRequestAutoMerge', 'enqueuePullRequest'])
+      await expect(
+        s.api(
+          'github-1' as never,
+          {
+            method: 'POST',
+            path: '/graphql',
+            body: { query: `mutation { ${mutation}(input: {}) { clientMutationId } }` },
+          } as GitApiCall,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    expect(sent).toEqual([]);
+    await s.api(
+      'github-1' as never,
+      { method: 'POST', path: '/repos/acme/app/issues/3/comments', body: { body: 'hi' } } as GitApiCall,
+    );
+    await s.api(
+      'github-1' as never,
+      { method: 'PATCH', path: '/repos/acme/merge-tool/issues/3', body: { state: 'closed' } } as GitApiCall,
+    );
+    await s.api('github-1' as never, { method: 'GET', path: '/repos/acme/app/pulls/12/merge' } as GitApiCall);
+    expect(sent.map(each => each.method)).toEqual(['POST', 'PATCH', 'GET']);
+  });
+
+  test.each([
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/auto_merge'],
+    ['api', '-X', 'POST', 'repos/acme/app/merges', '-f', 'base=main'],
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/enqueue'],
+    ['api', 'repos/acme/app/pulls/12/merge-queue', '-f', 'x=y'],
+    ['api', 'graphql', '-f', 'query=query { x } ', '-f', 'q=enqueuePullRequest'],
+  ])('gh api %j is refused by the guard', (...cols: unknown[]) => {
+    const args = cols as string[];
+    expect(() => checkGhArgs(args)).toThrow();
+  });
+
+  test('gh api allows the one merge resource, reads of the others and a repository named merge', () => {
+    expect(() => checkGhArgs(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge', '-f', 'sha=abc'])).not.toThrow();
+    expect(() => checkGhArgs(['api', 'repos/acme/app/pulls/12/merge-async'])).not.toThrow();
+    expect(() =>
+      checkGhArgs(['api', '-X', 'PATCH', 'repos/acme/merge-tool/issues/3', '-f', 'state=closed']),
+    ).not.toThrow();
+  });
+});

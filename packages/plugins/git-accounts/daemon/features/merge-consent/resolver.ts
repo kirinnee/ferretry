@@ -39,6 +39,8 @@ export interface MergeConsentDeps {
   /** How long one call waits for the owner before it answers "still waiting"; a retry waits again. */
   readonly waitMs: number;
   readonly sleep: (ms: number) => Promise<void>;
+  /** Runs `fn` once, `ms` from now (the kernel's clock): what closes an unanswered ask at its deadline. */
+  readonly after: (ms: number, fn: () => void) => void;
   /** Atomic durable claim; absent means one-time consent cannot dispatch. */
   readonly claim?: (target: MergeTarget, ask: string) => Promise<boolean>;
 }
@@ -78,10 +80,17 @@ const oneLine = (text: string, max: number): string =>
     .slice(0, max);
 
 const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:');
+const EXPIRED = 'This merge question expired. Run the command again to ask a new question.';
+/** The title every merge question has: how a restart finds the open ones again. */
+const ASK_TITLE = / wants to merge /u;
 
 export class MergeConsent {
   readonly #memo = new Map<string, Memo>();
   readonly #etags = new Map<string, { readonly etag: string; readonly body: unknown }>();
+  /** Asks with a deadline timer running in this process. */
+  readonly #armed = new Set<string>();
+  /** The agenda handles this consent has registered its answer check on. */
+  readonly #attached = new WeakSet<object>();
 
   constructor(private readonly deps: MergeConsentDeps) {}
 
@@ -136,6 +145,77 @@ export class MergeConsent {
     return answer;
   }
 
+  /**
+   * Takes the deadline into the ask's own life, so it does not depend on anybody running the command again:
+   * - a timer closes each merge question at its deadline (30 minutes from when it was raised), with no second command;
+   * - an answer that arrives after the deadline is refused where it is given, so the owner is told instead of approving
+   *   something that does nothing;
+   * - after a restart, the questions still open are found again and given their timers.
+   * Safe to call as often as you like; it does nothing the second time for the same agenda.
+   */
+  async attach(): Promise<boolean> {
+    const asks = this.deps.asks();
+    if (asks === undefined) return false;
+    if (this.#attached.has(asks)) return true;
+    this.#attached.add(asks);
+    asks.registerSource({
+      apply: async answer => {
+        const row = await asks.show(answer.ask);
+        const age = row === undefined ? 0 : this.deps.nowMs() - Date.parse(row.at);
+        if (row === undefined || (Number.isFinite(age) && age < WINDOW_MS)) return 'applied';
+        // Closing waits for the answer call to finish: the store is mid-answer right now.
+        this.deps.after(0, () => void this.#expire(asks, row.id));
+        return { refused: EXPIRED };
+      },
+    });
+    try {
+      const open = await asks.find({ state: ['open'], search: 'wants to merge', limit: 100 });
+      for (const row of open.rows)
+        if (ASK_TITLE.test(row.title) && (row.raiser === undefined || row.raiser === 'git-accounts'))
+          this.#arm(asks, row.id, Date.parse(row.at));
+    } catch {
+      // The scan is a courtesy; every ask is armed when it is raised, and an answer is checked either way.
+    }
+    return true;
+  }
+
+  #arm(asks: AsksApiV2, id: string, raisedAt: number): void {
+    if (this.#armed.has(id) || !Number.isFinite(raisedAt)) return;
+    this.#armed.add(id);
+    this.deps.after(Math.max(0, raisedAt + WINDOW_MS - this.deps.nowMs()), () => void this.#expire(asks, id));
+  }
+
+  /** The timer: closes the ask when it is still open at its deadline. A clock that fired early arms it again. */
+  async #expire(asks: AsksApiV2, id: string): Promise<void> {
+    this.#armed.delete(id);
+    try {
+      const row = await asks.show(id as AskId);
+      if (row === undefined || row.state !== 'open') return;
+      const left = Date.parse(row.at) + WINDOW_MS - this.deps.nowMs();
+      if (left > 0) return this.#arm(asks, id, Date.parse(row.at));
+      await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
+    } catch {
+      // A close that failed is tried again when the question is next looked at; it is never answerable late (see attach).
+    }
+  }
+
+  /**
+   * The LAST look before a send: the project setting and, for standing consent, the default branch's CLAUDE.md, both as
+   * they are now. Awaits nothing after the setting is read, so the caller sends in the very next step.
+   */
+  async verify(target: MergeTarget, source: MergeConsentSource): Promise<MergeVerdict> {
+    if (source.kind === 'claude-md') {
+      const standing = await this.#standingLine(target.account, target.repo, true);
+      if (standing.source === undefined)
+        return { allowed: false, sentence: 'CLAUDE.md no longer gives leave to merge; check consent again.' };
+    }
+    const setting = await this.deps.setting(target.project);
+    if (setting === 'never') return { allowed: false, sentence: 'This project is now set to never let ferrets merge.' };
+    if (source.kind === 'settings' && setting !== 'always')
+      return { allowed: false, sentence: 'The project merge setting changed; check consent again.' };
+    return { allowed: true, source };
+  }
+
   /** Revalidate and durably spend one approval BEFORE sending, including uncertain delivery. */
   async dispatch(target: MergeTarget, source: MergeConsentSource): Promise<MergeVerdict> {
     // Recheck live settings and GitHub at the last boundary; the display cache never authorizes a dispatch.
@@ -157,6 +237,7 @@ export class MergeConsent {
   }
 
   async #ask(target: MergeTarget): Promise<MergeVerdict> {
+    await this.attach();
     const asks = this.deps.asks();
     const where = `${target.repo}#${target.number}`;
     if (asks === undefined)
@@ -184,6 +265,9 @@ export class MergeConsent {
     if (!slot.ok)
       return { allowed: false, sentence: 'The merge question could not be recorded, so nothing was merged.' };
     const raised = slot.value.ask;
+    // The deadline timer: the question closes itself 30 minutes after it was raised, whoever is or is not asking again.
+    const created = await asks.show(raised as AskId).catch(() => undefined);
+    if (created !== undefined) this.#arm(asks, created.id, Date.parse(created.at));
     const asked = async (): Promise<MergeVerdict | undefined> => {
       const row = await asks.show(raised as AskId);
       if (row !== undefined) {
@@ -191,10 +275,7 @@ export class MergeConsent {
         if (!Number.isFinite(age) || age >= WINDOW_MS) {
           if (row.state === 'open')
             await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
-          return {
-            allowed: false,
-            sentence: 'This merge question expired. Run the command again to ask a new question.',
-          };
+          return { allowed: false, sentence: EXPIRED };
         }
         if (row.state === 'dismissed' || row.state === 'archived')
           return { allowed: false, sentence: 'The owner closed this merge question. Ask them before trying again.' };

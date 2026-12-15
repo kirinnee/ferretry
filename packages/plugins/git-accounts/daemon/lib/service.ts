@@ -21,6 +21,7 @@ import {
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
+import { mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
@@ -70,6 +71,20 @@ export class GitAccountsService {
     const rules: readonly RegExp[] = forge.apiRules[call.method] ?? [];
     const plain = !path.includes('..') && !path.includes('//');
     if (!plain || !rules.some(pattern => pattern.test(path)) || (query !== '' && !forge.apiQuery.test(query)))
+      throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    // No merge, queued or not, goes through the generic seam: a merge is `mergePull`, the one PUT, and nothing else.
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(path);
+      } catch {
+        return path;
+      }
+    })();
+    if (
+      call.method !== 'GET' &&
+      (mergeShaped(decoded.replace(/^\//u, '')) ||
+        (path === '/graphql' && mergeMutation(JSON.stringify(call.body ?? ''))))
+    )
       throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
     if (call.body !== undefined && JSON.stringify(call.body).length > MAX_BODY_BYTES)
       throw new ApiError(413, 'that request body is too large', GIT_ACCOUNT_CODES.invalidRequest);

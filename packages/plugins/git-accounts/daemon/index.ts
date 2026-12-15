@@ -178,7 +178,22 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         nowMs: () => kernel.clock.nowMs(),
         waitMs: MERGE_WAIT_MS,
         sleep: ms => new Promise<void>(done => kernel.clock.after(milliseconds(ms), done)),
+        after: (ms, fn) => void kernel.clock.after(milliseconds(ms), fn),
       });
+      // The agenda is bound after this build: join it as soon as it is there, so a merge question closes at its deadline
+      // and a late yes is refused even when nobody has run a merge since this daemon started.
+      const attachConsent = (left: number): void => {
+        const later = (): void => {
+          if (left > 0 && !kernel.lifecycle.stopping())
+            kernel.clock.after(milliseconds(1_000), () => attachConsent(left - 1));
+        };
+        // Not there yet (or still building): look again in a second.
+        void Promise.resolve()
+          .then(() => consent.attach())
+          .then(joined => (joined ? undefined : later()))
+          .catch(later);
+      };
+      attachConsent(120);
       const gh = new GhRunner({
         accounts: service,
         consent,

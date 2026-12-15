@@ -26,6 +26,9 @@ interface World {
   readonly store: StubAsksV2Store;
   readonly reads: string[];
   readonly clock: { now: number };
+  /** Timers the consent asked the clock for; `tick` runs the ones that are due. */
+  readonly timers: { at: number; fn: () => void }[];
+  tick: () => Promise<void>;
   setting: MergeSetting;
   files: Record<string, string>;
   fail: boolean;
@@ -39,6 +42,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
   const store = new StubAsksV2Store();
   const reads: string[] = [];
   const clock = { now: BASE_MS };
+  const timers: { at: number; fn: () => void }[] = [];
   const w = {
     setting: 'ask' as MergeSetting,
     files: {} as Record<string, string>,
@@ -80,8 +84,16 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
       nowMs: () => clock.now,
       waitMs: options.waitMs ?? 0,
       sleep: async () => await options.sleep?.(),
+      after: (ms, fn) => void timers.push({ at: clock.now + ms, fn }),
     });
-  return Object.assign(w, { consent: restart(), restart, store, reads, clock });
+  const tick = async (): Promise<void> => {
+    for (const timer of timers.filter(each => each.at <= clock.now)) {
+      timers.splice(timers.indexOf(timer), 1);
+      timer.fn();
+    }
+    await new Promise(done => setTimeout(done, 5));
+  };
+  return Object.assign(w, { consent: restart(), restart, store, reads, clock, timers, tick });
 }
 
 const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({
@@ -313,6 +325,8 @@ function ferretRunner(
   options: {
     pull?: object | 'missing';
     run?: () => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+    /** Runs while an audit record is being written: the window between the last consent check and the send. */
+    duringAudit?: (event: string) => Promise<void>;
   } = {},
 ) {
   const ran: string[][] = [];
@@ -359,6 +373,7 @@ function ferretRunner(
       ] as never,
     workFolder: async () => '/w',
     audit: async draft => {
+      await options.duringAudit?.(String(draft.event));
       audits.push({ outcome: draft.outcome, detail: draft.detail as Record<string, unknown> });
     },
   });
@@ -566,9 +581,83 @@ describe('review regressions: merge authority at dispatch', () => {
     const second = [...w.store.asks.values()].at(-1)!;
     expect(second.full.id).not.toBe(first.full.id);
     w.clock.now += 31 * 60_000;
-    await w.store.view('agenda').answer(second.full.id, { effect: 'approve' }, { requestId: 'late', by: 'host' });
+    // The late yes is refused where it is given: the owner is told, and nothing is approved.
+    await expect(
+      w.store.view('agenda').answer(second.full.id, { effect: 'approve' }, { requestId: 'late', by: 'host' }),
+    ).rejects.toThrow('expired');
     expect((await w.consent.decide(target())).allowed).toBe(false);
     expect(w.store.asks.size).toBe(3);
+  });
+});
+
+describe('an unanswered ask ends at its deadline, with nobody running the command again', () => {
+  const MIN = 60_000;
+
+  test('the timer closes the ask 30 minutes after it was raised, and the next try is a new question', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [first] = [...w.store.asks.values()];
+    expect(first?.full.state).toBe('open');
+    // Not due yet: still open.
+    w.clock.now += 29 * MIN;
+    await w.tick();
+    expect(w.store.asks.get(first!.full.id)?.full.state).toBe('open');
+    // Due: closed as expired, with no merge command run since the first.
+    w.clock.now += 2 * MIN;
+    await w.tick();
+    expect(w.store.asks.get(first!.full.id)?.full).toMatchObject({ state: 'dismissed', closeReason: 'expired' });
+    expect(w.store.asks.size).toBe(1);
+    // The next attempt gets a new ask with a new id.
+    expect(await w.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(w.store.asks.size).toBe(2);
+    expect([...w.store.asks.values()].at(-1)?.full.id).not.toBe(first!.full.id);
+  });
+
+  test('a yes that arrives after the deadline is refused where it is given, even before the timer has run', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    w.clock.now += 31 * MIN;
+    await expect(
+      w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'late', by: 'host' }),
+    ).rejects.toThrow('expired');
+    expect(w.store.answers).toHaveLength(0);
+    // The close that was queued runs when the clock next ticks.
+    await w.tick();
+    expect(w.store.asks.get(ask!.full.id)?.full).toMatchObject({ state: 'dismissed', closeReason: 'expired' });
+  });
+
+  test('a yes inside the deadline still counts', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    w.clock.now += 29 * MIN;
+    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'owner-yes' } });
+  });
+
+  test('after a restart the questions still open are found again and closed at their deadline', async () => {
+    const w = world();
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    w.timers.length = 0; // the old process and its timers are gone
+    w.clock.now += 10 * MIN;
+    const restarted = w.restart();
+    await restarted.attach();
+    expect(w.timers).toHaveLength(1);
+    w.clock.now += 21 * MIN;
+    await w.tick();
+    expect(w.store.asks.get(ask!.full.id)?.full).toMatchObject({ state: 'dismissed', closeReason: 'expired' });
+  });
+
+  test('attaching twice registers and scans once; no agenda yet is simply not joined', async () => {
+    const w = world();
+    expect(await w.consent.attach()).toBe(true);
+    expect(await w.consent.attach()).toBe(true);
+    expect(await world({ asks: false }).consent.attach()).toBe(false);
   });
 });
 
@@ -685,5 +774,164 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(await gh.ferret(['api', 'repos/acme/app/pulls/12/merge'])).toMatchObject({ exitCode: 0 });
     expect(await gh.person(['pr', 'merge', '12'])).toMatchObject({ exitCode: 0 });
     expect(await gh.ferret(['pr', 'merge', '12', '--disable-auto'])).toMatchObject({ exitCode: 0 });
+  });
+});
+
+describe('consent is looked at again as the last step before the send', () => {
+  const merging = (argv: string[] = ['pr', 'merge', '12']) => argv;
+
+  test('standing consent revoked in the settings while the audit is pending: nothing is sent', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w, {
+      duringAudit: async event => {
+        if (event.includes('merge')) w.setting = 'never';
+      },
+    });
+    expect(await gh.ferret(merging())).toMatchObject({ refused: expect.stringContaining('never') });
+    expect(gh.ran).toEqual([]);
+  });
+
+  test('a settings grant withdrawn to ask-me while the audit is pending: nothing is sent', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w, {
+      duringAudit: async event => {
+        if (event.includes('merge')) w.setting = 'ask';
+      },
+    });
+    expect(await gh.ferret(merging())).toHaveProperty('refused');
+    expect(gh.ran).toEqual([]);
+  });
+
+  test('CLAUDE.md consent withdrawn on the default branch while the audit is pending: nothing is sent', async () => {
+    const w = world();
+    w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    const gh = ferretRunner(w, {
+      duringAudit: async event => {
+        if (event.includes('merge')) w.files['CLAUDE.md'] = 'Never merge.\n';
+      },
+    });
+    expect(await gh.ferret(merging())).toMatchObject({ refused: expect.stringContaining('CLAUDE.md') });
+    expect(gh.ran).toEqual([]);
+  });
+
+  test('the owner’s yes does not survive a setting changed to never while the audit is pending', async () => {
+    const w = world();
+    const gh = ferretRunner(w);
+    await gh.ferret(['pr', 'merge', '12']);
+    const [ask] = [...w.store.asks.values()];
+    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y', by: 'host' });
+    const paused = ferretRunner(w, {
+      duringAudit: async event => {
+        if (event.includes('merge')) w.setting = 'never';
+      },
+    });
+    expect(await paused.ferret(['pr', 'merge', '12'])).toMatchObject({ refused: expect.stringContaining('never') });
+    expect(paused.ran).toEqual([]);
+  });
+
+  test('with nothing changed the merge is sent once', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w, { duringAudit: async () => {} });
+    expect(await gh.ferret(merging())).toMatchObject({ exitCode: 0 });
+    expect(gh.ran).toHaveLength(1);
+  });
+});
+
+describe('standing consent keeps the head the caller named as a precondition', () => {
+  const OLD = 'b'.repeat(40);
+
+  test.each([
+    ['an old full head', OLD],
+    ['a short prefix of the real head', HEAD.slice(0, 7)],
+    ['a head that is not hex', 'main'],
+  ])('%s is refused and nothing is sent', async (_name, pin) => {
+    for (const standing of ['settings', 'claude-md'] as const) {
+      const w = world();
+      if (standing === 'settings') w.setting = 'always';
+      else w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+      const gh = ferretRunner(w);
+      expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit', pin])).toMatchObject({
+        refused: expect.stringContaining('head changed'),
+      });
+      expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit=' + pin])).toHaveProperty('refused');
+      expect(gh.ran).toEqual([]);
+    }
+  });
+
+  test('the verified full head is sent, whatever case the caller wrote it in', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w);
+    expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit', HEAD.toUpperCase()])).toMatchObject({
+      exitCode: 0,
+    });
+    expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit', HEAD])).toMatchObject({ exitCode: 0 });
+    expect(gh.ran).toEqual([
+      ['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD],
+      ['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD],
+    ]);
+  });
+
+  test('an empty pin is no precondition, and the full head is still sent', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w);
+    expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit='])).toMatchObject({ exitCode: 0 });
+    expect(gh.ran).toEqual([['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD]]);
+  });
+
+  test('a pin on --auto is kept too', async () => {
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w);
+    expect(await gh.ferret(['pr', 'merge', '12', '--auto', '--match-head-commit', OLD])).toHaveProperty('refused');
+    expect(gh.ran).toEqual([]);
+  });
+});
+
+describe('every merge-shaped write is one decision, for a ferret and for a person', () => {
+  test.each([
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/auto_merge'],
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge_queue'],
+    ['api', '-X', 'POST', 'repos/acme/app/merge-upstream', '-f', 'branch=main'],
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/enqueue'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/merge-queue-entries'],
+    ['api', 'repos/acme/app/pulls/12/merge-async', '-f', 'sha=x'],
+  ])('%j never reaches GitHub as a ferret, whatever the consent', async (...cols: unknown[]) => {
+    const argv = cols as string[];
+    const w = world();
+    w.setting = 'always';
+    const gh = ferretRunner(w);
+    expect(await gh.ferret(argv)).toHaveProperty('refused');
+    expect(gh.ran).toEqual([]);
+  });
+
+  test.each([
+    ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/acme/app/pulls/12/auto_merge'],
+    ['api', '-X', 'POST', 'repos/acme/app/merge-upstream', '-f', 'branch=main'],
+  ])('%j is refused for a person too: only the one merge resource is ever written', async (...cols: unknown[]) => {
+    const argv = cols as string[];
+    const w = world();
+    const gh = ferretRunner(w);
+    expect(await gh.person(argv)).toHaveProperty('refused');
+    expect(await gh.runner.run({ actor: { kind: 'host' } }, { argv, cwd: '/w' })).toHaveProperty('refused');
+    expect(gh.ran).toEqual([]);
+  });
+
+  test('a repository whose own name has merge in it is not a merge', async () => {
+    const w = world();
+    const gh = ferretRunner(w);
+    expect(
+      await gh.runner.run(
+        { actor: { kind: 'host' } },
+        { argv: ['api', '-X', 'PATCH', 'repos/acme/merge-tool/issues/3', '-f', 'state=closed'], cwd: '/w' },
+      ),
+    ).not.toHaveProperty('refused', expect.stringContaining('merge'));
   });
 });

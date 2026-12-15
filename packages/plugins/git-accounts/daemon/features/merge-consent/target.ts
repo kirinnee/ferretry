@@ -1,5 +1,6 @@
 /** Classify on resources, then dispatch only constructed commands. */
 import type { MergeMethod } from '../../../contract/index.ts';
+import { mergeMutation, mergeShaped, SYNC_MERGE } from '../../lib/merge-shape.ts';
 export type MergeAct =
   | {
       readonly kind: 'pr';
@@ -9,6 +10,8 @@ export type MergeAct =
       readonly auto: boolean;
       readonly admin: boolean;
       readonly cancel: boolean;
+      /** The head the caller says it reviewed (`--match-head-commit`); `undefined` when none, or an empty one. */
+      readonly matchHead?: string;
     }
   | {
       readonly kind: 'api';
@@ -26,7 +29,7 @@ const repoOf = (s: string): string | undefined =>
 const numberOf = (s: string): number | undefined =>
   /^0*[1-9][0-9]*$/u.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : undefined;
 function prMerge(argv: readonly string[]): MergeAct {
-  let selector: string | undefined, repo: string | undefined;
+  let selector: string | undefined, repo: string | undefined, matchHead: string | undefined;
   let method: MergeMethod = 'squash';
   let auto = false,
     admin = false,
@@ -55,7 +58,7 @@ function prMerge(argv: readonly string[]): MergeAct {
       if (name === '--repo') {
         repo = repoOf(value);
         if (repo === undefined) return invalid;
-      }
+      } else if (value !== '') matchHead = value;
       continue;
     }
     if (inline !== undefined) return invalid;
@@ -68,7 +71,16 @@ function prMerge(argv: readonly string[]): MergeAct {
     else return invalid;
   }
   if (cancel && [...seen].some(name => name !== '--repo' && name !== '--disable-auto')) return invalid;
-  return { kind: 'pr', selector, repo, method, auto, admin, cancel };
+  return {
+    kind: 'pr',
+    selector,
+    repo,
+    method,
+    auto,
+    admin,
+    cancel,
+    ...(matchHead === undefined ? {} : { matchHead }),
+  };
 }
 function apiMerge(argv: readonly string[]): MergeAct | undefined {
   let method: string | undefined, endpoint: string | undefined;
@@ -105,11 +117,7 @@ function apiMerge(argv: readonly string[]): MergeAct | undefined {
     } else bad = true;
   }
   const resource = (endpoint ?? '').replace(/^https:\/\/api\.github\.com\//iu, '').replace(/^\//u, '');
-  if (
-    resource.split('?')[0]?.toLowerCase() === 'graphql' &&
-    argv.some(arg => /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/iu.test(arg))
-  )
-    return invalid;
+  if (resource.split('?')[0]?.toLowerCase() === 'graphql' && argv.some(arg => mergeMutation(arg))) return invalid;
   if ((method ?? (hasFields ? 'POST' : 'GET')) === 'GET') return undefined;
   let decoded: string;
   try {
@@ -117,8 +125,8 @@ function apiMerge(argv: readonly string[]): MergeAct | undefined {
   } catch {
     return invalid;
   }
-  if (!/(?:^|\/)merges?(?:\/|$)/iu.test(decoded)) return undefined;
-  const match = /^repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/(0*[1-9][0-9]*)\/merge$/iu.exec(resource);
+  if (!mergeShaped(decoded)) return undefined;
+  const match = SYNC_MERGE.exec(resource);
   if (bad || method !== 'PUT' || match === null) return invalid;
   const number = numberOf(match[3] as string),
     mergeMethod = fields.get('merge_method') ?? 'squash',

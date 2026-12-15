@@ -11,6 +11,7 @@ import {
 import { actorOf } from '../../routes.ts';
 import type { GhRunner } from './gh-runner.ts';
 import { mergeActOf } from '../merge-consent/target.ts';
+import { ghHelpArgs } from '../../lib/gh-format.ts';
 
 /** The request body: at most every argument at its longest, plus the folder and an account name. */
 const MAX_BODY_BYTES = MAX_GH_ARGS * MAX_GH_ARG_LENGTH + 8 * 1024;
@@ -45,7 +46,8 @@ export function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
     'POST /v1/git-accounts/gh/run': async (call: CallContext) => {
       const ferret = ferretOf(call);
       const request = await requestOf(call);
-      const merging = mergeActOf(request.argv) !== undefined;
+      // Help text merges nothing: the runner reads it as help, so no merge authority or passkey is asked for it.
+      const merging = ghHelpArgs(request.argv) === undefined && mergeActOf(request.argv) !== undefined;
       if (ferret === undefined && merging) {
         const demand = GIT_ACCOUNT_CAPS.configure;
         const decision = call.governance?.decide(demand) ?? { allowed: false, refusal: 'undetermined' as const };

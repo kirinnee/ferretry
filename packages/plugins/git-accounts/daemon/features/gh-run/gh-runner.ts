@@ -61,7 +61,7 @@ export interface GhCaller {
 export interface GhRunnerDeps {
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
-  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch'>;
+  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
@@ -226,6 +226,12 @@ export class GhRunner {
             },
           });
         }
+        // The audit above and the claim before it both wait: the owner may have changed the setting, or CLAUDE.md, meanwhile.
+        // Consent is looked at once more as the LAST thing before the send, and nothing is awaited between it and the send.
+        if (merged !== undefined && consent !== undefined) {
+          const last = await this.deps.consent.verify(merged, consent);
+          if (!last.allowed) return refused(last.sentence, { account: account.id, ...consentDetail(consent) });
+        }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
@@ -337,6 +343,15 @@ export class GhRunner {
         return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence);
+      // Standing consent keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
+      // merged on that consent. (One-time consent is the owner's yes to the head they were shown, so a pin there is dropped.)
+      if (
+        act.kind === 'pr' &&
+        act.matchHead !== undefined &&
+        verdict.source.kind !== 'owner-yes' &&
+        act.matchHead.toLowerCase() !== sha
+      )
+        return no('The PR head changed from the commit you named with --match-head-commit; check it and try again.');
       if (act.kind === 'pr' && act.auto && verdict.source.kind === 'owner-yes')
         return no('--auto would merge a later commit than the one the owner said yes to. Run it without --auto.');
       return {

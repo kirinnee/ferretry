@@ -132,3 +132,76 @@ describe('which merge a gh command is', () => {
     expect(pullOf('0')).toEqual({ branch: '0' });
   });
 });
+
+describe('quotes and code inside list items never grant leave', () => {
+  const grant = 'Ferrets may merge pull requests.';
+  test.each([
+    ['a quote in a list item', `- Policy examples:\n  > ${grant}\n`],
+    ['a quote after a numbered mark', `1. > ${grant}\n`],
+    ['a quote under two list marks', `- - > ${grant}\n`],
+    ['a quote in a nested list', `- one\n  - two\n    > ${grant}\n`],
+    ['a quote with a lazy second line', `- note\n  > First line\n${grant}\n`],
+    ['a list inside a quote', `> - ${grant}\n`],
+    ['a fence in a list item', `- Example:\n  \`\`\`\n  ${grant}\n  \`\`\`\n`],
+    ['a fence opened on the list mark', `- \`\`\`\n  ${grant}\n  \`\`\`\n`],
+    ['a tilde fence under a numbered item', `1. Steps\n   ~~~md\n   ${grant}\n   ~~~\n`],
+    ['a fence in a quote in a list', `- a\n  > \`\`\`\n  > ${grant}\n  > \`\`\`\n`],
+    ['indented code inside a list item', `- Example:\n\n      ${grant}\n`],
+    ['indented code after a nested mark', `- one\n  - two\n\n          ${grant}\n`],
+    ['code after a list mark and five spaces', `-     ${grant}\n`],
+    ['a tab-indented code line at the top', `\t${grant}\n`],
+  ])('%s', (_name, text) => {
+    expect(standingMergeLine(text)).toBeUndefined();
+  });
+
+  test('a veto inside a nested quote or fence is no more a veto than a grant is', () => {
+    expect(standingMergeLine(`- Examples:\n  > Never merge.\n- ${grant}\n`)?.line).toBe(3);
+    expect(standingMergeLine(`- Examples:\n  \`\`\`\n  Never merge.\n  \`\`\`\n- ${grant}\n`)?.line).toBe(5);
+  });
+
+  test.each([
+    ['a plain list item', `- ${grant}\n`, 1],
+    ['a numbered item', `1. ${grant}\n`, 1],
+    ['a nested list item', `- Rules\n  - ${grant}\n`, 2],
+    ['a list item after a closed fence', `- a\n  \`\`\`\n  x\n  \`\`\`\n- ${grant}\n`, 5],
+    ['a list item after a quote', `- a\n  > q\n- ${grant}\n`, 3],
+    ['prose after a list ends', `- a\n\n${grant}\n`, 3],
+    ['a quote ends at its blank line', `> q\n\n- ${grant}\n`, 3],
+    ['a continuation line of the item', `- Ferrets rule:\n  ${grant}\n`, 2],
+  ])('still counts: %s', (_name, text, line) => {
+    expect(standingMergeLine(text)?.line).toBe(line);
+  });
+});
+
+describe('every merge-shaped write is classified on its resource', () => {
+  test.each([
+    ['api', '-X', 'PUT', 'repos/o/r/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/o/r/pulls/12/merge-async'],
+    ['api', '-X', 'POST', 'repos/o/r/pulls/12/auto_merge'],
+    ['api', '-X', 'PUT', 'repos/o/r/pulls/12/merge_queue'],
+    ['api', '-X', 'POST', 'repos/o/r/merge-upstream', '-f', 'branch=main'],
+    ['api', '-X', 'PUT', 'repos/o/r/pulls/12/enqueue'],
+    ['api', '-X', 'DELETE', 'repos/o/r/pulls/12/merge-async'],
+    ['api', 'repos/o/r/pulls/12/merge-async', '-f', 'sha=abc'],
+    ['api', '-X', 'PUT', 'repos/o/r/pulls/12/Merge-Async'],
+    ['api', '-X', 'PUT', 'repos/o/r/pulls/12/merge%2Dasync'],
+  ])('%j is a merge the classifier refuses to run', (...cols: unknown[]) => {
+    const argv = cols as string[];
+    expect(mergeActOf(argv)).toEqual({ kind: 'invalid' });
+  });
+
+  test('reads of them, and a repository merely named merge, are not merges', () => {
+    expect(mergeActOf(['api', 'repos/o/r/pulls/12/merge-async'])).toBeUndefined();
+    expect(mergeActOf(['api', '-X', 'GET', 'repos/o/r/merge-upstream'])).toBeUndefined();
+    expect(mergeActOf(['api', '-X', 'PATCH', 'repos/o/merge-tool/issues/3', '-f', 'state=closed'])).toBeUndefined();
+    expect(mergeActOf(['api', '-X', 'PUT', 'repos/o/r/pulls/3/update-branch'])).toBeUndefined();
+  });
+
+  test('the caller’s expected head is kept as a precondition, an empty one is not', () => {
+    const head = 'a'.repeat(40);
+    expect(mergeActOf(['pr', 'merge', '12', '--match-head-commit', head])).toMatchObject({ matchHead: head });
+    expect(mergeActOf(['pr', 'merge', '12', `--match-head-commit=${head}`])).toMatchObject({ matchHead: head });
+    expect(mergeActOf(['pr', 'merge', '12', '--match-head-commit='])).not.toHaveProperty('matchHead');
+    expect(mergeActOf(['pr', 'merge', '12'])).not.toHaveProperty('matchHead');
+  });
+});

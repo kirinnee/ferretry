@@ -25,39 +25,120 @@ const MERGING = /\bmerg(?:e|es|ed|ing)\b/iu;
 const CONDITION =
   /\b(?:only|unless|if|when|whenever|after|before|once|until|provided|except|ask|asks|approval|approve[sd]?|permission|confirm\w*|review\w*|green|passing|ci|checks?|with|without|but)\b/iu;
 
-/** The line number and text a file's rule is, after the code fences and comments are taken out. */
+/** One Markdown line with its containers (quote marks, list marks, indentation) peeled off. */
+interface Peeled {
+  /** Whether a block quote mark was among the containers, at any depth (`> `, `- > `, `1. > `, …). */
+  readonly quoted: boolean;
+  /** The column the first container or word starts at. */
+  readonly indent: number;
+  /** Each list mark met: where it stands and where its item's content starts. */
+  readonly marks: readonly { readonly col: number; readonly content: number }[];
+  /** The line's own text once every container is off. */
+  readonly text: string;
+  /** Indented code inside a list mark: more than four spaces after it. */
+  readonly code: boolean;
+}
+
+const LIST_MARK = /^(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)/u;
+
+/** Peels quote marks, list marks and indentation, in any order and depth, so a rule is judged by its own text and its containers. */
+function peel(raw: string): Peeled {
+  let pos = 0;
+  let col = 0;
+  let quoted = false;
+  let code = false;
+  let indent = -1;
+  const marks: { col: number; content: number }[] = [];
+  const spaces = (): number => {
+    const from = col;
+    while (raw[pos] === ' ' || raw[pos] === '\t') {
+      col += raw[pos] === '\t' ? 4 - (col % 4) : 1;
+      pos += 1;
+    }
+    return col - from;
+  };
+  for (;;) {
+    spaces();
+    if (indent < 0) indent = col;
+    const rest = raw.slice(pos);
+    if (rest.startsWith('>')) {
+      quoted = true;
+      pos += 1;
+      col += 1;
+      if (raw[pos] === ' ') {
+        pos += 1;
+        col += 1;
+      }
+      continue;
+    }
+    const mark = LIST_MARK.exec(rest);
+    if (mark === null) break;
+    const markCol = col;
+    pos += mark[0].length;
+    col += mark[0].length;
+    const gap = spaces();
+    // A mark followed by five or more spaces starts the item with an indented code block.
+    marks.push({ col: markCol, content: col - (gap >= 5 ? gap - 1 : 0) });
+    if (gap >= 5) {
+      code = true;
+      break;
+    }
+  }
+  return { quoted, indent: Math.max(indent, 0), marks, text: raw.slice(pos), code };
+}
+
+const FENCE_OPENER = /^(`{3,}|~{3,})/u;
+const FENCE_CLOSER = /^(`{3,}|~{3,})\s*$/u;
+const HEADING = /^#{1,6}\s+/u;
+
+/** The line number and text a file's rule is, after code (fenced or indented, in lists or not), quotes and comments are taken out. */
 function rules(text: string): readonly (ConsentLine & { readonly original: string })[] {
   const out: (ConsentLine & { readonly original: string })[] = [];
   let fence: string | undefined;
   let comment = false;
   let quote = false;
+  /** The content column of each list item still open, innermost last. */
+  let items: number[] = [];
   const lines = text.split(/\r?\n/u);
   for (let at = 0; at < lines.length; at += 1) {
     const raw = lines[at] as string;
-    if (/^\s*>/u.test(raw)) {
-      quote = true;
+    if (raw.trim() === '') {
+      quote = false;
       continue;
     }
-    if (quote) {
-      if (raw.trim() === '') quote = false;
-      else continue;
-    }
-    if (/^(?: {4}|\t)/u.test(raw)) continue;
-    const opener = /^\s*(`{3,}|~{3,})/u.exec(raw);
+    const line = peel(raw);
+    const body = line.text.trimStart();
     if (fence !== undefined) {
+      const closer = FENCE_CLOSER.exec(body);
       if (
-        opener !== null &&
-        (opener[1] as string).startsWith(fence[0] as string) &&
-        (opener[1] as string).length >= fence.length
+        closer !== null &&
+        line.marks.length === 0 &&
+        (closer[1] as string).startsWith(fence[0] as string) &&
+        (closer[1] as string).length >= fence.length
       )
         fence = undefined;
       continue;
     }
-    if (opener !== null) {
+    // A list item ends where a line no longer reaches its content column; a lazy line only ever shrinks the nesting,
+    // which makes MORE lines code, never fewer.
+    const first = line.marks[0];
+    items = items.filter(content => (first === undefined ? line.indent : first.col) >= content);
+    const base = items.length === 0 ? 0 : (items[items.length - 1] as number);
+    const indentedCode = line.code || (first === undefined ? line.indent >= base + 4 : first.col >= base + 4);
+    for (const mark of line.marks) items.push(mark.content);
+    const opener = FENCE_OPENER.exec(body);
+    if (opener !== null && !indentedCode) {
       fence = opener[1] as string;
+      quote = line.quoted;
       continue;
     }
-    let kept = raw;
+    if (!line.quoted && (line.marks.length > 0 || HEADING.test(body))) quote = false;
+    if (line.quoted) {
+      quote = true;
+      continue;
+    }
+    if (quote || indentedCode) continue;
+    let kept = line.text;
     if (comment) {
       const end = kept.indexOf('-->');
       if (end < 0) continue;
@@ -70,9 +151,9 @@ function rules(text: string): readonly (ConsentLine & { readonly original: strin
       comment = true;
       kept = kept.slice(0, open);
     }
-    // Markdown dressing: list marks, quotes, headings, emphasis, code ticks and links' brackets.
+    // Markdown dressing that is left: headings, emphasis, code ticks and links' brackets.
     const plain = kept
-      .replace(/^\s*(?:[-*+>]\s+|\d+[.)]\s+|#{1,6}\s+)+/u, '')
+      .replace(HEADING, '')
       .replace(/[*_`~]/gu, '')
       .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
       .trim();
