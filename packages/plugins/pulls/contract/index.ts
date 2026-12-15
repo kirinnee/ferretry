@@ -21,3 +21,4 @@ export const PULLS_WORDS: readonly Word[] = [
   { word: 'PR', means: 'a pull request on a connected GitHub repository' },
   { word: 'CI', means: 'the checks and workflow runs GitHub shows for a commit' },
 ];
+export * from './webhook.ts';

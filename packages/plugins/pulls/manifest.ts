@@ -3,6 +3,8 @@ import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manif
 import { GitAccountDisconnected, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
+import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
+import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 import {
@@ -21,6 +23,12 @@ import {
   PullsPort,
   PullsConfigDef,
   WATCH_STATE,
+  WEBHOOK_READ_OPTIONS,
+  WEBHOOK_ROUTE,
+  WEBHOOK_SECRETS,
+  WEBHOOK_STATE,
+  WEBHOOK_AUDIT,
+  WEBHOOK_GUARD,
 } from './contract/index.ts';
 
 /**
@@ -57,7 +65,14 @@ export default definePlugin({
   // E7 records every post through Gate's audit door; with no Gate no post is made.
   // P5: Ferrets (where a quote can go) and Conversation (the app half sends it through the machine's outbox), both optional.
   // P10: a ferret's poke is limited to its own project, and Ferrets says which folder a ferret works in.
-  uses: { access: AccessPort, gate: GatePort, ferrets: FerretsPort, conversation: ConversationPort },
+  uses: {
+    access: AccessPort,
+    gate: GatePort,
+    ferrets: FerretsPort,
+    conversation: ConversationPort,
+    connections: ConnectionsPort,
+    sealed: SealedDocumentsPort,
+  },
   // G3 U5: the latest PR of each branch, for the worktree cleanup.
   provides: { pulls: PullsPort },
 
@@ -186,6 +201,28 @@ export default definePlugin({
         guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
       }),
       route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
+      // P16: instant updates; the last is the one public-door route
+      route('GET /v1/pulls/webhook', WEBHOOK_READ_OPTIONS),
+      route('PUT /v1/pulls/webhook/:project/:repo', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: PULLS_CAPS.configure,
+        noStore: true,
+        audit: audit(WEBHOOK_AUDIT.switched),
+        guard: WEBHOOK_GUARD,
+        naturallyIdempotent: 'turning it on when on, or off when off, changes nothing more',
+      }),
+      route(WEBHOOK_ROUTE, {
+        door: 'public',
+        minimum: 'none',
+        caller: 'any',
+        noStore: true,
+        audit: {
+          skip: 'a signed poke from GitHub: it records nothing and changes nothing but when the next look happens',
+        },
+        guard: { none: 'an empty answer (204, 401 or 413); no detail of any kind' },
+        naturallyIdempotent: 'a repeated delivery id is dropped, and any repeat only brings the same look forward',
+      }),
     ],
     cli: [verb('pr status', FERRET_PR_VERBS.status), verb('pr logs', FERRET_PR_VERBS.logs)], // P12: fy pr status | logs
   },
@@ -210,7 +247,7 @@ export default definePlugin({
 
   data: {
     // Private code (diffs): `0600` files in `0700` folders, bounded, deleted with the project or account.
-    state: [PULLS_CACHE, WATCH_STATE],
+    state: [PULLS_CACHE, WATCH_STATE, WEBHOOK_STATE, WEBHOOK_SECRETS.state],
     // E2: which projects are watched and which events notify.
     config: [PullsConfigDef],
     publishes: [PullsChanged],
@@ -219,7 +256,7 @@ export default definePlugin({
   },
 
   // Private code: no ferret reaches the cache through any root.
-  privacy: { private: ['cache', 'watch'] },
+  privacy: { private: ['cache', 'watch', 'webhooks.json', 'webhook-secrets.json'] },
 
   permissions: { roots: [], spawn: [], network: [] },
 });

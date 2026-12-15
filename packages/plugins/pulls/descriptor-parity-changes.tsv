@@ -1,0 +1,6 @@
+# Descriptor-parity changes for packages/plugins/pulls. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	POST /hooks/github	added	new in 5.0 (P16): the one public-door route, a GitHub webhook delivery that only pokes a look; HMAC-checked with a sealed per-hook secret, answers 204/401/413, grants no authority
+route	GET /v1/pulls/webhook	added	new in 5.0 (P16): the owner read of which repositories have instant updates on (filesystem.use, no store)
+route	PUT /v1/pulls/webhook/:project/:repo	added	new in 5.0 (P16): the person turns instant updates on or off for one repository (filesystem.configure, audited)

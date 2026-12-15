@@ -187,13 +187,17 @@ export class GithubClient {
   async write(
     account: GitAccountId,
     resource: RateResource,
-    call: { readonly path: string; readonly body: unknown },
+    call: { readonly path: string; readonly body?: unknown; readonly method?: 'POST' | 'PATCH' | 'DELETE' },
   ): Promise<WriteOutcome> {
     const paused = this.#paused(account, resource);
     if (paused !== undefined) return { kind: 'unsent', failure: paused };
     let answer: GitApiAnswer;
     try {
-      answer = await this.accounts.api(account, { method: 'POST', path: call.path, body: call.body });
+      answer = await this.accounts.api(account, {
+        method: call.method ?? 'POST',
+        path: call.path,
+        ...(call.body === undefined ? {} : { body: call.body }),
+      });
     } catch (error) {
       // Only the seam's OWN refusals, made before it opens a connection (a path it does not allow, a body too large, an
       // account or token that is gone), prove nothing left. Anything else (a transport failure, a timeout, a reply that
