@@ -80,11 +80,13 @@ export class Deliverer {
     const announce = host.announcer.pending();
     const message = formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
+    const sendStartMs = parts.clock.nowMs();
     try {
       result = await parts.send(ferretId, message, sendId);
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
+    const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
       host.said.failed(sending);
       return host.settle({ turn, outcome: 'failed', code: result.code });
@@ -92,13 +94,13 @@ export class Deliverer {
     host.said.delivered(sending);
     if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
-    // Where the time went, in whole milliseconds (numbers only, never words); words held from an earlier turn have no marks.
+    // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
     const timing = marks && {
       pauseLagMs: lap(marks.speechEndMs, marks.flushStartMs),
       flushMs: lap(marks.flushStartMs, marks.flushEndMs),
       proofMs: lap(marks.flushEndMs, arrivedMs),
     };
-    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, ...timing });
+    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, sendMs, ...timing });
     host.settle({ turn, outcome: 'sent', sendId });
   }
 
