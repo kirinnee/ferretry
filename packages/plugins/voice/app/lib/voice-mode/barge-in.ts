@@ -5,11 +5,13 @@
  * reply (`barge-confirm.ts`: words stop it, nothing resumes it); the phone's own voice has no words to wait for.
  *
  * WHY 300 ms AND A MOVING FLOOR. A cough, a chair and the tail of the reply's own echo are short or steady; words are
- * neither. The browser's echo cancellation takes most of the reply out of the microphone, and what is left is steady, so
- * the bar is a multiple of the room's own level (the quietest tenth of the last three seconds, which includes the left-over
- * echo) and never lower than {@link MIN_SPEECH_RMS}. A person's voice is several times louder than what is left, so it
- * clears the bar; the left-over does not. Only the person's own speakers and microphone can prove that, so the number is
- * measured on a recorded clip here and on the owner's laptop and phone, and it is the only thing to tune (`docs/voice.md`).
+ * neither. The page's own canceller (`echo-canceller.ts`, on top of the browser's) takes the reply out of the microphone and tells
+ * each unit how much echo it expects is left (`echo`), so while the reply plays the bar is a multiple of the room's own level (the
+ * quietest tenth of the last three seconds, which includes the left-over echo), twice that expected echo, and never lower than
+ * {@link MIN_SPEECH_RMS}. A person's voice is several times louder than what is left, so it clears the bar; the left-over does
+ * not. `echo` is claimed only on a block where the canceller found its estimate in the microphone; elsewhere it is 0, the bar as without it.
+ * Only the person's own speakers and microphone can prove the numbers, so they are measured on a recorded clip here and on the
+ * owner's laptop and phone (`docs/voice.md`).
  *
  * Speech is allowed small gaps, as speech has: a quiet stretch shorter than {@link GAP_MS} does not restart the count.
  */
@@ -26,6 +28,8 @@ export const PHONE_BARGE_IN_MS = 500;
 export const MIN_SPEECH_RMS = 0.02;
 /** A unit is speech when it is this many times the room's level. */
 const FLOOR_MULTIPLIER = 3;
+/** While the reply plays, a unit is speech only when it is this many times the echo expected to be left in it. */
+const ECHO_MULTIPLIER = 2;
 /** A quiet stretch shorter than this inside speech does not break it. */
 const GAP_MS = 120;
 /** Units kept to judge the room's level: three seconds. */
@@ -35,8 +39,10 @@ export interface BargeInDetector {
   /**
    * One unit of the microphone. `armed` is true while a reply is being played; the room's level is learned either way, but
    * only an armed detector fires. Returns true at the unit that completes {@link BARGE_IN_MS} of speech, and then starts over.
+   * `echo`: the RMS of echo expected left in this unit (`MicUnit.echo`; 0 when none is known); while armed, a unit is loud only at
+   * twice that or more, so `Infinity` means sound never fires.
    */
-  push(samples: Int16Array, armed: boolean): boolean;
+  push(samples: Int16Array, armed: boolean, echo?: number): boolean;
   /** Whether the last unit pushed was loud enough to count as sound (the room's level is learned either way). */
   loud(): boolean;
   /** Forget the speech heard so far (a reply ended, or voice mode was muted). The room's level is kept. */
@@ -51,23 +57,19 @@ const levelOf = (samples: Int16Array): number => {
   return Number.isFinite(level) ? level : 0;
 };
 
-export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeInDetector {
-  const history: number[] = [];
-  let lastLoud = false;
+/** The speech heard so far, once each unit is judged loud or not: what makes barge-in fire. */
+export interface SpeechCount {
+  /** One unit, judged. True at the unit that completes the speech; then it starts over. An unarmed unit forgets the count. */
+  push(loud: boolean, armed: boolean): boolean;
+  reset(): void;
+}
+
+/** Counts loud units toward `fireAfterMs`, allowing quiet gaps shorter than {@link GAP_MS}. */
+export function createSpeechCount(fireAfterMs: number = BARGE_IN_MS): SpeechCount {
   let speechMs = 0;
   let quietMs = 0;
-  const floor = (): number => {
-    if (history.length === 0) return 0;
-    const sorted = [...history].sort((a, b) => a - b);
-    return sorted[Math.floor(sorted.length * 0.1)] ?? 0;
-  };
   return {
-    push(samples, armed) {
-      const level = levelOf(samples);
-      const loud = level >= Math.max(MIN_SPEECH_RMS, floor() * FLOOR_MULTIPLIER);
-      lastLoud = loud;
-      history.push(level);
-      if (history.length > HISTORY_UNITS) history.shift();
+    push(loud, armed) {
       if (!armed) {
         speechMs = 0;
         quietMs = 0;
@@ -85,11 +87,34 @@ export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeI
       quietMs = 0;
       return true;
     },
-    loud: () => lastLoud,
     reset() {
       speechMs = 0;
       quietMs = 0;
     },
+  };
+}
+
+export function createBargeInDetector(fireAfterMs: number = BARGE_IN_MS): BargeInDetector {
+  const history: number[] = [];
+  let lastLoud = false;
+  const count = createSpeechCount(fireAfterMs);
+  const floor = (): number => {
+    if (history.length === 0) return 0;
+    const sorted = [...history].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length * 0.1)] ?? 0;
+  };
+  return {
+    push(samples, armed, echo = 0) {
+      const level = levelOf(samples);
+      const expected = armed && !(echo <= 0) ? ECHO_MULTIPLIER * echo : 0;
+      const loud = level >= Math.max(MIN_SPEECH_RMS, floor() * FLOOR_MULTIPLIER, expected);
+      lastLoud = loud;
+      history.push(level);
+      if (history.length > HISTORY_UNITS) history.shift();
+      return count.push(loud, armed);
+    },
+    loud: () => lastLoud,
+    reset: () => count.reset(),
   };
 }
 

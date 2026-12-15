@@ -1,0 +1,816 @@
+/**
+ * THE PAGE'S OWN ECHO CANCELLER (voice echo plan, PR A). Pure DSP, 16 kHz mono, no browser types: it is handed what the microphone
+ * heard and what the page played (already on the microphone's clock, `echo-reference.ts`) and hands back the microphone less the
+ * played sound, plus how loud the echo left in it is expected to be.
+ *
+ * WHY HERE AND NOT THE BROWSER'S. The browser's own cancellation may or may not hear this page's `<audio>` output as its
+ * reference, and on a laptop it is weak. The page holds the exact samples it played, so one cancel here cleans BOTH the barge-in
+ * detector and the audio the machine's voice-activity detector and transcriber hear. The browser's stays on and ours runs on top.
+ *
+ * THE RULE: IT NEVER MAKES THE PERSON WORSE THAN NO CANCELLER. Without affirmative, current evidence of echo it gets out of
+ * the way: `out` is the microphone bit for bit and `echo` is 0, so barge-in has exactly the bar it has with no canceller.
+ *
+ * HOW. A partitioned-block frequency-domain NLMS (MDF): blocks of {@link BLOCK} samples (16 ms), FFT {@link FRAME}, {@link PARTITIONS}
+ * partitions, so a tail of 128 ms. Its step is `mu * min(1, echo / residual) ^ 0.5`, frozen while the output is louder than the
+ * microphone and while the reference is silent. A coarse delay estimator (8x decimated normalised cross-correlation, 0–500 ms)
+ * finds what the clocks missed and the reference is read at `lag - 32 ms`; its search is spread over half a second of blocks
+ * ({@link LAGS_PER_BLOCK} lags a block), so no audio callback ever carries a whole one. A per-bin residual echo suppressor
+ * (Wiener-like, 30 dB floor) takes out part of what the filter leaves.
+ *
+ * NO ECHO, NO WORK. Until the search finds a delay nothing is filtered or learned; a search that finds nothing waits twice as long
+ * before the next (up to 5 s), and a delay whose estimate is never found in the microphone within 3 s is dropped the same way. So
+ * a clean microphone (headphones, the browser already took the echo out) costs about the decimation and a rare search.
+ *
+ * FOUND, IN THIS BLOCK, BEFORE ANYTHING IS TAKEN OUT ({@link FOUND_WHOLE}). The estimate the filter made before it learned from
+ * the block must take 6 dB out of the whole block and 3 dB out of every band that carries a share of it. Real echo does that;
+ * the person's voice matched by chance against a stale estimate (the path just vanished) almost never does in every band at once,
+ * and while they talk over a real echo the block is theirs, not the echo's, so it is not judged found either. A block is filtered
+ * only when it is found AND the filter is TRUSTED: {@link TRUST_EARN} found blocks in a row earned it and none has missed since
+ * (one miss revokes it). Everything else is the microphone, subtraction and suppression both bypassed. A learned path that is no
+ * longer in the microphone over a third of a second is thrown away and searched afresh. No block of `out` is ever louder than
+ * the same block of the microphone either.
+ *
+ * WHAT IT TELLS BARGE-IN: `echo`, the RMS of echo expected in `out`. On a filtered block, the echo it found less what the filter
+ * has shown it takes out; on every other block 0 (no claim, the bar with no canceller), so a person's own voice never raises it.
+ *
+ * NOTHING CROSSES A GAP. `out` holds only whole processed blocks (a call that is not a whole number of blocks hands the rest out with
+ * the next one, never zeros in their place) — except a block that cannot be filtered (untrusted and not about to earn trust): its
+ * samples are the microphone's and go out as they arrive, so a clean microphone reaches barge-in when it would with no canceller — and once nothing has played for the tail the held samples go out at once and the
+ * microphone passes straight through again. {@link EchoCanceller.drop} forgets the held samples and every overlap (a mute, a
+ * reopen, a new stream); {@link EchoCanceller.reset} forgets everything (the voice-mode session ended).
+ *
+ * Everything is allocated once; a call allocates only its result.
+ */
+
+/** Both signals are 16 kHz: the stream's rate, and what the page schedules. */
+export const ECHO_RATE = 16_000;
+/** Samples per adaptation block (16 ms). */
+const BLOCK = 256;
+const FRAME = 2 * BLOCK;
+/** Bins 0..BLOCK of a real frame. */
+const BINS = BLOCK + 1;
+/** 8 × 16 ms = a 128 ms tail. */
+const PARTITIONS = 8;
+const MU = 0.8;
+/** The reference is read this far before the estimated delay's peak. */
+const PRE_ROLL = Math.round(0.032 * ECHO_RATE);
+/** A delay that moves more than this resets the filter. */
+const LAG_RESET = Math.round(0.016 * ECHO_RATE);
+const DECIMATION = 8;
+const MAX_LAG = Math.round(0.5 * ECHO_RATE);
+/** Decimated window the delay is measured on: 1.5 s. */
+const WINDOW = 3_000;
+/** Candidate lags scored per block: a whole search (1,001 lags) takes 32 blocks, about half a second. */
+const LAGS_PER_BLOCK = 32;
+const FIRST_ESTIMATE_BLOCKS = Math.ceil((0.75 * ECHO_RATE) / BLOCK); // 0.75 s of reference sound (half the window)
+const RECHECK_BLOCKS = Math.ceil((5 * ECHO_RATE) / BLOCK); // every 5 s of reference sound
+/** A search that found nothing (no echo: headphones, the browser took it out) waits twice as long before the next, up to 5 s. */
+const RETRY_BLOCKS = Math.floor(FIRST_ESTIMATE_BLOCKS / 2);
+/** The correlation a delay must reach (two unrelated voices reach about 0.2 by chance over the 1,001 lags; an echo, 0.5 and more). */
+const FOUND_SCORE = 0.25;
+/** A delay whose estimate is not found in the microphone within 3 s of reference sound was chance: it is dropped like a failed search. */
+const UNPROVEN_BLOCKS = Math.ceil((3 * ECHO_RATE) / BLOCK);
+const WARM_BLOCKS = Math.ceil((2 * ECHO_RATE) / BLOCK);
+const WARM_ERLE = 10;
+const REWARM_ERLE = 3;
+const ERLE_ALPHA = 0.05;
+const ERLE_MIN = 1;
+const ERLE_MAX = 1_000;
+/** Mean power under which a block of reference is silent (no step), and under which the filter's whole history is nothing. */
+const STEP_POWER = 1e-7;
+const SOUND_POWER = 1e-6;
+const SILENT_POWER = 1e-10;
+/** Suppressor: never more than 30 dB, over-estimating the leftover so a near-miss is removed rather than kept. */
+const GAIN_FLOOR = 10 ** (-30 / 20);
+const OVER = 2;
+/** Blocks (0.5 s) of a filter that makes things worse before it is thrown away. */
+const DIVERGED_BLOCKS = 32;
+/**
+ * FOUND, judged on THIS block before anything is taken out of it, with the filter's estimate made before it learned from the block
+ * (so it cannot have learned the person's voice in it): subtracting the estimate takes at least 6 dB out of the whole block
+ * ({@link FOUND_WHOLE}) and at least 3 dB out of every band that carries a real share of the estimate ({@link FOUND_BAND},
+ * {@link BAND_SHARE}). Real echo does that in every band at once; the person's voice, matched by chance against a stale estimate,
+ * can do it in one band of one block, almost never in all of them. An estimate under -20 dB of the microphone says nothing either
+ * way ({@link NEGLIGIBLE}). The bands' edges are FFT bins of 31.25 Hz: 31 Hz to 8 kHz.
+ */
+const FOUND_WHOLE = 0.25;
+const FOUND_BAND = 0.5;
+const BAND_SHARE = 0.05;
+const NEGLIGIBLE = 0.01;
+const BAND_EDGES = [1, 4, 8, 13, 19, 26, 35, 48, 64, 90, 128, BINS];
+/**
+ * Found blocks in a row (64 ms) that earn trust; one block where the estimate is missing loses it. An estimate in fewer than
+ * {@link FOUND_BANDS} bands (a tone, a hum) is not judged: one band can match by chance.
+ */
+const FOUND_BANDS = 3;
+const TRUST_EARN = 4;
+/** About a third of a second of evidence (`<mic, y>` against `<y, y>`) that throws a learned filter away when its path is gone. */
+const TRUST_SLOW = 0.05;
+const TRUST_OFF = 0.5;
+const LOSE_LEVEL = 0.001;
+/** Blocks (320 ms) after the last reference sound for which its echo may still arrive. */
+const TAIL = 20;
+
+// ---- FFT (radix-2, in place, Float32 storage) -------------------------------------------------------------------------------
+const COS = new Float32Array(FRAME / 2);
+const SIN = new Float32Array(FRAME / 2);
+const REVERSE = new Uint16Array(FRAME);
+for (let index = 0; index < FRAME / 2; index += 1) {
+  COS[index] = Math.cos((2 * Math.PI * index) / FRAME);
+  SIN[index] = Math.sin((2 * Math.PI * index) / FRAME);
+}
+for (let index = 0; index < FRAME; index += 1) {
+  let reversed = 0;
+  for (let bit = 0; bit < 9; bit += 1) reversed |= ((index >> bit) & 1) << (8 - bit);
+  REVERSE[index] = reversed;
+}
+
+function fft(re: Float32Array, im: Float32Array, inverse: boolean): void {
+  for (let index = 0; index < FRAME; index += 1) {
+    const other = REVERSE[index] as number;
+    if (index < other) {
+      const r = re[index] as number;
+      re[index] = re[other] as number;
+      re[other] = r;
+      const i = im[index] as number;
+      im[index] = im[other] as number;
+      im[other] = i;
+    }
+  }
+  const sign = inverse ? 1 : -1;
+  for (let length = 2; length <= FRAME; length <<= 1) {
+    const half = length >> 1;
+    const step = FRAME / length;
+    for (let k = 0; k < half; k += 1) {
+      const wr = COS[k * step] as number;
+      const wi = sign * (SIN[k * step] as number);
+      for (let a = k; a < FRAME; a += length) {
+        const b = a + half;
+        const xr = (re[b] as number) * wr - (im[b] as number) * wi;
+        const xi = (re[b] as number) * wi + (im[b] as number) * wr;
+        re[b] = (re[a] as number) - xr;
+        im[b] = (im[a] as number) - xi;
+        re[a] = (re[a] as number) + xr;
+        im[a] = (im[a] as number) + xi;
+      }
+    }
+  }
+  if (inverse) {
+    for (let index = 0; index < FRAME; index += 1) {
+      re[index] = (re[index] as number) / FRAME;
+      im[index] = (im[index] as number) / FRAME;
+    }
+  }
+}
+
+interface EchoStats {
+  /** The live echo return loss enhancement of the filter, in dB (0 until it has seen echo). */
+  readonly erleDb: number;
+  /** The delay the estimator found between what was played and what the microphone heard, in ms (0 until found). */
+  readonly delayMs: number;
+  /** Whether the filter is trusted (its estimate found in the microphone) and has shown 10 dB of cancellation. */
+  readonly warm: boolean;
+}
+
+export interface EchoCanceller {
+  /**
+   * `mic` and `ref` are the same length: what the microphone heard and what was played, on the microphone's clock. `out` holds
+   * whole processed blocks of {@link BLOCK} samples, so it may be up to a block shorter or longer than `mic` (what is held goes out
+   * with a later call, and all of it the moment the microphone passes straight through again), except that samples of a block known
+   * to pass through go out at once; with nothing played it is `mic`.
+   * `echo` is the expected RMS of the echo left in it (the largest over the blocks of the call), `0` when nothing was played.
+   */
+  process(mic: Float32Array, ref: Float32Array): { readonly out: Float32Array; readonly echo: number };
+  stats(): EchoStats;
+  /** The microphone's sound is not continuous here (a mute, a reopen, a new stream): forgets the held samples and every overlap. */
+  drop(): void;
+  /** Forgets everything learned (the voice-mode session ended). */
+  reset(): void;
+}
+
+const power = (block: Float32Array, length: number): number => {
+  let sum = 0;
+  for (let index = 0; index < length; index += 1) sum += (block[index] as number) ** 2;
+  return sum / Math.max(1, length);
+};
+
+export function createEchoCanceller(): EchoCanceller {
+  // Reference spectra of the last PARTITIONS frames (newest at `head`), and the filter, per partition.
+  const xRe = new Float32Array(PARTITIONS * BINS);
+  const xIm = new Float32Array(PARTITIONS * BINS);
+  const wRe = new Float32Array(PARTITIONS * BINS);
+  const wIm = new Float32Array(PARTITIONS * BINS);
+  let head = 0;
+  let constrain = 0;
+  // Scratch (never reallocated).
+  const aRe = new Float32Array(FRAME);
+  const aIm = new Float32Array(FRAME);
+  const bRe = new Float32Array(FRAME);
+  const bIm = new Float32Array(FRAME);
+  const yRe = new Float32Array(BINS);
+  const yIm = new Float32Array(BINS);
+  const eBlock = new Float32Array(BLOCK);
+  const yBlock = new Float32Array(BLOCK);
+  const xBlock = new Float32Array(BLOCK);
+  const previousX = new Float32Array(BLOCK);
+  const previousE = new Float32Array(BLOCK);
+  const previousY = new Float32Array(BLOCK);
+  const gain = new Float32Array(BINS);
+  const rawGain = new Float32Array(BINS);
+  const smoothedPower = new Float32Array(BINS);
+  const outBlock = new Float32Array(BLOCK);
+
+  // The reference as given, kept for the delay shift (1 s of it, a power of two).
+  const RING = 16_384;
+  const ring = new Float32Array(RING);
+  let written = 0;
+  // Decimated mic and reference for the delay estimate, and the window one search scores.
+  const D_RING = 16_384;
+  const decimatedMic = new Float32Array(D_RING);
+  const decimatedRef = new Float32Array(D_RING);
+  let decimated = 0;
+  const windowMic = new Float32Array(WINDOW);
+  const windowRef = new Float32Array(WINDOW);
+  const prefixMic = new Float64Array(WINDOW + 1);
+  const prefixRef = new Float64Array(WINDOW + 1);
+  let searching = false;
+  /** Where (in decimated samples) the evidence a search may use starts: a thrown-away filter's path is not evidence for the next. */
+  let searchFrom = 0;
+  let searchFilled = 0;
+  let searchLags = 0;
+  let searchNext = 0;
+  let searchBest = 0;
+  let searchScore = 0;
+
+  // Input carried between calls.
+  const pendingMic = new Float32Array(BLOCK);
+  const pendingRef = new Float32Array(BLOCK);
+  let pending = 0;
+  /** How many of the held samples already went out: they were known to pass through (see `process`), so they never go out twice. */
+  let ahead = 0;
+
+  let shift = 0;
+  let lag = 0;
+  let lagKnown = false;
+  let soundSinceEstimate = 0;
+  /** Reference sound a search waits for: {@link FIRST_ESTIMATE_BLOCKS}, then longer after each search that found nothing. */
+  let searchWait = FIRST_ESTIMATE_BLOCKS;
+  let soundBlocks = 0;
+  /** Reference sound since the delay was found while the filter has not yet been trusted. */
+  let unproven = 0;
+  /** Blocks since the reference (as read, at the shift) last sounded, and since the reference as given did. */
+  let silentRun = PARTITIONS + 1;
+  let quiet = Number.MAX_SAFE_INTEGER;
+  let erle = 1;
+  let warm = false;
+  let lowErleBlocks = 0;
+  let divergedBlocks = 0;
+  let lastEcho = 0;
+  /** Filtered output is allowed: the last {@link TRUST_EARN} judged blocks found the estimate, none missed it since. */
+  let trusted = false;
+  let foundRun = 0;
+  /** This filter has been trusted since it was last cleared: only a learned path can be lost. */
+  let learned = false;
+  // The slow evidence: <mic, y>, <y, y> and <mic, mic> per sample.
+  let slowFound = 0;
+  let slowEstimated = 0;
+  let slowHeard = 0;
+
+  const clearFilter = (): void => {
+    xRe.fill(0);
+    xIm.fill(0);
+    wRe.fill(0);
+    wIm.fill(0);
+    previousX.fill(0);
+    gain.fill(1);
+    smoothedPower.fill(0);
+    erle = 1;
+    warm = false;
+    lowErleBlocks = 0;
+    divergedBlocks = 0;
+    trusted = false;
+    foundRun = 0;
+    learned = false;
+    slowFound = 0;
+    slowEstimated = 0;
+    slowHeard = 0;
+  };
+  const drop = (): void => {
+    pending = 0;
+    ahead = 0;
+    previousE.fill(0);
+    previousY.fill(0);
+  };
+  const reset = (): void => {
+    clearFilter();
+    drop();
+    ring.fill(0);
+    decimatedMic.fill(0);
+    decimatedRef.fill(0);
+    written = 0;
+    decimated = 0;
+    searchFrom = 0;
+    searching = false;
+    shift = 0;
+    lag = 0;
+    lagKnown = false;
+    soundSinceEstimate = 0;
+    searchWait = FIRST_ESTIMATE_BLOCKS;
+    unproven = 0;
+    soundBlocks = 0;
+    silentRun = PARTITIONS + 1;
+    quiet = Number.MAX_SAFE_INTEGER;
+    lastEcho = 0;
+  };
+  reset();
+
+  /** Starts a search for the lag over the last 1.5 s; false when there is not enough of it yet. */
+  const startSearch = (): boolean => {
+    const filled = Math.min(WINDOW, decimated - searchFrom);
+    if (filled < WINDOW / 2) return false;
+    const first = decimated - filled;
+    prefixMic[0] = 0;
+    prefixRef[0] = 0;
+    for (let index = 0; index < filled; index += 1) {
+      const position = (first + index) & (D_RING - 1);
+      const m = decimatedMic[position] as number;
+      const r = decimatedRef[position] as number;
+      windowMic[index] = m;
+      windowRef[index] = r;
+      prefixMic[index + 1] = (prefixMic[index] as number) + m * m;
+      prefixRef[index + 1] = (prefixRef[index] as number) + r * r;
+    }
+    searching = true;
+    searchFilled = filled;
+    searchLags = Math.min(Math.floor(MAX_LAG / DECIMATION), filled - 1);
+    searchNext = 0;
+    searchBest = 0;
+    searchScore = 0;
+    return true;
+  };
+  /** Scores the next {@link LAGS_PER_BLOCK} lags: `'busy'` until the last, then the lag (samples) or `undefined` for none. */
+  const searchStep = (): number | undefined | 'busy' => {
+    const filled = searchFilled;
+    const last = Math.min(searchLags, searchNext + LAGS_PER_BLOCK - 1);
+    for (let candidate = searchNext; candidate <= last; candidate += 1) {
+      let dot = 0;
+      for (let index = candidate; index < filled; index += 1)
+        dot += (windowMic[index] as number) * (windowRef[index - candidate] as number);
+      const refEnergy = (prefixRef[filled - candidate] as number) - (prefixRef[0] as number);
+      const micEnergy = (prefixMic[filled] as number) - (prefixMic[candidate] as number);
+      const score = Math.abs(dot) / Math.sqrt(refEnergy * micEnergy + 1e-12);
+      if (score > searchScore) {
+        searchScore = score;
+        searchBest = candidate;
+      }
+    }
+    searchNext = last + 1;
+    if (searchNext <= searchLags) return 'busy';
+    searching = false;
+    return searchScore >= FOUND_SCORE ? searchBest * DECIMATION : undefined;
+  };
+
+  /**
+   * Is the filter's estimate (`yBlock`, made before it learned from this block) in THIS block of the microphone? `'none'` when the
+   * estimate is too small to say, `'missing'` when subtracting it would not take out what real echo would, `'found'` when it does,
+   * in the whole block and in every band that carries a share of it ({@link FOUND_WHOLE}).
+   */
+  const judge = (
+    mic: Float32Array,
+    micPower: number,
+    echoPower: number,
+    leftPower: number,
+  ): 'found' | 'missing' | 'none' => {
+    if (echoPower < SILENT_POWER || echoPower < NEGLIGIBLE * micPower) return 'none';
+    if (leftPower > FOUND_WHOLE * micPower) return 'missing';
+    // The microphone and the estimate in one transform (real and imaginary), zero-padded.
+    for (let index = 0; index < BLOCK; index += 1) {
+      aRe[index] = mic[index] as number;
+      aIm[index] = yBlock[index] as number;
+      aRe[BLOCK + index] = 0;
+      aIm[BLOCK + index] = 0;
+    }
+    fft(aRe, aIm, false);
+    let estimated = 0;
+    for (let bin = 1; bin < BINS; bin += 1) {
+      const mirror = (FRAME - bin) % FRAME;
+      estimated +=
+        ((aIm[bin] as number) + (aIm[mirror] as number)) ** 2 + ((aRe[bin] as number) - (aRe[mirror] as number)) ** 2;
+    }
+    let bands = 0;
+    for (let band = 0; band + 1 < BAND_EDGES.length; band += 1) {
+      let heard = 0;
+      let mine = 0;
+      let left = 0;
+      for (let bin = BAND_EDGES[band] as number; bin < (BAND_EDGES[band + 1] as number); bin += 1) {
+        const mirror = (FRAME - bin) % FRAME;
+        const zr = aRe[bin] as number;
+        const zi = aIm[bin] as number;
+        const mr = aRe[mirror] as number;
+        const mi = aIm[mirror] as number;
+        // M = (Z + conj(Z[-k])) / 2, Y = (Z - conj(Z[-k])) / 2i; the sums below are 4× theirs, which the ratios do not see.
+        const micRe = zr + mr;
+        const micIm = zi - mi;
+        const yRe2 = zi + mi;
+        const yIm2 = mr - zr;
+        heard += micRe * micRe + micIm * micIm;
+        mine += yRe2 * yRe2 + yIm2 * yIm2;
+        left += (micRe - yRe2) ** 2 + (micIm - yIm2) ** 2;
+      }
+      if (mine < BAND_SHARE * estimated) continue;
+      if (left > FOUND_BAND * heard) return 'missing';
+      bands += 1;
+    }
+    return bands >= FOUND_BANDS ? 'found' : 'none';
+  };
+
+  /** One block into `outBlock`. Returns the expected echo RMS left in it. */
+  const block = (mic: Float32Array, ref: Float32Array): number => {
+    // The reference as given, for the delay shift; the decimated pair for the estimator.
+    for (let index = 0; index < BLOCK; index += 1) ring[(written + index) & (RING - 1)] = ref[index] as number;
+    for (let index = 0; index < BLOCK; index += DECIMATION) {
+      let m = 0;
+      let r = 0;
+      for (let step = 0; step < DECIMATION; step += 1) {
+        m += mic[index + step] as number;
+        r += ref[index + step] as number;
+      }
+      const position = decimated & (D_RING - 1);
+      decimatedMic[position] = m / DECIMATION;
+      decimatedRef[position] = r / DECIMATION;
+      decimated += 1;
+    }
+    for (let index = 0; index < BLOCK; index += 1)
+      xBlock[index] = ring[(written + index - shift) & (RING - 1)] as number;
+    written += BLOCK;
+    const micPower = power(mic, BLOCK);
+    const givenPower = power(ref, BLOCK);
+    quiet = givenPower >= SILENT_POWER ? 0 : quiet + 1;
+    const refPower = power(xBlock, BLOCK);
+    const sounds = refPower >= SOUND_POWER;
+    silentRun = refPower >= SILENT_POWER ? 0 : silentRun + 1;
+
+    if (silentRun > PARTITIONS) {
+      // Nothing played now or within the filter's tail: the microphone goes through untouched.
+      outBlock.set(mic.subarray(0, BLOCK));
+      previousE.set(mic.subarray(0, BLOCK));
+      previousY.fill(0);
+      previousX.fill(0);
+      gain.fill(1);
+      return 0;
+    }
+    if (sounds) {
+      soundBlocks += 1;
+      soundSinceEstimate += 1;
+      unproven = lagKnown && !learned ? unproven + 1 : 0;
+      if (unproven >= UNPROVEN_BLOCKS) {
+        // Never found in the microphone: no echo after all. The filter goes, and the next search waits longer.
+        clearFilter();
+        lagKnown = false;
+        searchFrom = decimated;
+        soundSinceEstimate = 0;
+        searchWait = Math.min(RECHECK_BLOCKS, 2 * searchWait);
+        unproven = 0;
+      }
+      if (!searching && soundSinceEstimate >= (lagKnown ? RECHECK_BLOCKS : searchWait) && !startSearch())
+        soundSinceEstimate -= RETRY_BLOCKS;
+    }
+    if (searching) {
+      const result = searchStep();
+      if (result === undefined) {
+        // Nothing found (no echo to find): wait twice as long as last time, so a clean microphone costs next to nothing.
+        soundSinceEstimate = 0;
+        searchWait = Math.min(RECHECK_BLOCKS, searchWait === FIRST_ESTIMATE_BLOCKS ? RETRY_BLOCKS : 2 * searchWait);
+      } else if (result !== 'busy') {
+        soundSinceEstimate = 0;
+        // Only a move of where the reference is READ resets the filter: a lag the filter already reaches (under 32 ms) needs none.
+        const next = Math.max(0, result - PRE_ROLL);
+        lag = result;
+        lagKnown = true;
+        if (Math.abs(next - shift) > LAG_RESET) {
+          shift = next;
+          clearFilter();
+          // The block in hand is read at the new shift.
+          for (let index = 0; index < BLOCK; index += 1)
+            xBlock[index] = ring[(written - BLOCK + index - shift) & (RING - 1)] as number;
+        }
+      }
+    }
+    if (!lagKnown) {
+      // No echo found (yet, or since a path was thrown away): nothing could be trusted, so nothing is filtered or learned and only
+      // the delay search runs, ever more rarely while it finds nothing. A clean microphone costs next to nothing.
+      outBlock.set(mic.subarray(0, BLOCK));
+      previousE.set(mic.subarray(0, BLOCK));
+      previousY.fill(0);
+      previousX.set(xBlock);
+      return 0;
+    }
+
+    // Reference spectrum of [previous | current].
+    for (let index = 0; index < BLOCK; index += 1) {
+      aRe[index] = previousX[index] as number;
+      aRe[BLOCK + index] = xBlock[index] as number;
+    }
+    aIm.fill(0);
+    previousX.set(xBlock);
+    fft(aRe, aIm, false);
+    head = (head + PARTITIONS - 1) % PARTITIONS;
+    const headBase = head * BINS;
+    for (let bin = 0; bin < BINS; bin += 1) {
+      xRe[headBase + bin] = aRe[bin] as number;
+      xIm[headBase + bin] = aIm[bin] as number;
+      smoothedPower[bin] =
+        0.9 * (smoothedPower[bin] as number) + 0.1 * ((aRe[bin] as number) ** 2 + (aIm[bin] as number) ** 2);
+    }
+    // The echo estimate: the sum over partitions of reference × filter.
+    yRe.fill(0);
+    yIm.fill(0);
+    for (let partition = 0; partition < PARTITIONS; partition += 1) {
+      const base = ((head + partition) % PARTITIONS) * BINS;
+      const filterBase = partition * BINS;
+      for (let bin = 0; bin < BINS; bin += 1) {
+        const xr = xRe[base + bin] as number;
+        const xi = xIm[base + bin] as number;
+        const wr = wRe[filterBase + bin] as number;
+        const wi = wIm[filterBase + bin] as number;
+        yRe[bin] = (yRe[bin] as number) + xr * wr - xi * wi;
+        yIm[bin] = (yIm[bin] as number) + xr * wi + xi * wr;
+      }
+    }
+    for (let bin = 0; bin < BINS; bin += 1) {
+      aRe[bin] = yRe[bin] as number;
+      aIm[bin] = yIm[bin] as number;
+      if (bin > 0 && bin < BLOCK) {
+        aRe[FRAME - bin] = yRe[bin] as number;
+        aIm[FRAME - bin] = -(yIm[bin] as number);
+      }
+    }
+    fft(aRe, aIm, true);
+    let outPower = 0;
+    let echoPower = 0;
+    let crossPower = 0;
+    for (let index = 0; index < BLOCK; index += 1) {
+      const estimateAt = aRe[BLOCK + index] as number;
+      const heard = mic[index] as number;
+      const left = heard - estimateAt;
+      yBlock[index] = estimateAt;
+      eBlock[index] = left;
+      outPower += left * left;
+      echoPower += estimateAt * estimateAt;
+      crossPower += heard * estimateAt;
+    }
+    outPower /= BLOCK;
+    echoPower /= BLOCK;
+    crossPower /= BLOCK;
+
+    // Is the estimate in THIS block, before anything is taken out of it? Missing once, trust is gone until earned again; earned
+    // only by blocks in a row where it is found, on a path the delay search found since the last filter was thrown away.
+    const found = judge(mic, micPower, echoPower, outPower);
+    if (found === 'missing') trusted = false;
+    foundRun = found === 'found' && lagKnown ? foundRun + 1 : 0;
+    if (foundRun >= TRUST_EARN) trusted = true;
+    if (trusted && !learned) {
+      // A real path: the back-off is over.
+      learned = true;
+      searchWait = FIRST_ESTIMATE_BLOCKS;
+    }
+    slowFound += TRUST_SLOW * (crossPower - slowFound);
+    slowEstimated += TRUST_SLOW * (echoPower - slowEstimated);
+    slowHeard += TRUST_SLOW * (micPower - slowHeard);
+    // A learned path that is no longer in the microphone (headphones, the browser took the echo out, a new delay) is thrown away.
+    let discard = learned && slowEstimated > LOSE_LEVEL * slowHeard && slowFound < TRUST_OFF * slowEstimated;
+
+    // The live ERLE: only on blocks that carry echo and no near end (the output is below the echo the filter claims).
+    if (echoPower > 1e-6 && outPower < echoPower) {
+      const ratio = Math.min(ERLE_MAX, Math.max(ERLE_MIN, micPower / Math.max(outPower, 1e-12)));
+      erle = Math.min(ERLE_MAX, Math.max(ERLE_MIN, (1 - ERLE_ALPHA) * erle + ERLE_ALPHA * ratio));
+    }
+    const erleDb = 10 * Math.log10(erle);
+    if (sounds && outPower > 4 * micPower) divergedBlocks += 1;
+    else divergedBlocks = 0;
+    if (warm) {
+      lowErleBlocks = sounds && erleDb < REWARM_ERLE ? lowErleBlocks + 1 : 0;
+      if (lowErleBlocks >= WARM_BLOCKS || divergedBlocks >= DIVERGED_BLOCKS) {
+        discard = true;
+        lag = 0;
+        shift = 0;
+        lagKnown = false;
+        soundSinceEstimate = 0;
+        soundBlocks = 0;
+      }
+    } else if (divergedBlocks >= DIVERGED_BLOCKS) {
+      discard = true;
+      soundBlocks = 0;
+    }
+    if (discard) {
+      // The path is not what the filter learned: this block is the microphone, and the filter starts again on a path searched afresh.
+      clearFilter();
+      lagKnown = false;
+      searching = false;
+      searchFrom = decimated;
+      soundSinceEstimate = 0;
+      outBlock.set(mic.subarray(0, BLOCK));
+      previousE.set(mic.subarray(0, BLOCK));
+      previousY.fill(0);
+      return 0;
+    }
+
+    // Adapt: NLMS per bin, the gradient constrained to the first block in time.
+    const step =
+      refPower < STEP_POWER || outPower > 4 * micPower
+        ? 0
+        : MU * Math.min(1, (echoPower + 1e-7) / (outPower + 1e-7)) ** 0.5;
+    if (step > 0) {
+      aRe.fill(0);
+      for (let index = 0; index < BLOCK; index += 1) aRe[BLOCK + index] = eBlock[index] as number;
+      aIm.fill(0);
+      fft(aRe, aIm, false);
+      // Keep the error spectrum (bins 0..BLOCK) in y*, which the echo estimate no longer needs.
+      for (let bin = 0; bin < BINS; bin += 1) {
+        yRe[bin] = aRe[bin] as number;
+        yIm[bin] = aIm[bin] as number;
+      }
+      for (let partition = 0; partition < PARTITIONS; partition += 1) {
+        const base = ((head + partition) % PARTITIONS) * BINS;
+        const filterBase = partition * BINS;
+        for (let bin = 0; bin < BINS; bin += 1) {
+          const scale = step / (PARTITIONS * (smoothedPower[bin] as number) + FRAME * 1e-6);
+          const er = yRe[bin] as number;
+          const ei = yIm[bin] as number;
+          // conj(X) · E
+          wRe[filterBase + bin] =
+            (wRe[filterBase + bin] as number) +
+            scale * ((xRe[base + bin] as number) * er + (xIm[base + bin] as number) * ei);
+          wIm[filterBase + bin] =
+            (wIm[filterBase + bin] as number) +
+            scale * ((xRe[base + bin] as number) * ei - (xIm[base + bin] as number) * er);
+        }
+      }
+    }
+    // The constraint (a filter is BLOCK taps long in time), one pair of partitions per block, in turn. Two real time signals are
+    // the real and imaginary parts of one complex one, so one transform pair does two partitions.
+    const filterA = constrain * 2 * BINS;
+    const filterB = filterA + BINS;
+    constrain = (constrain + 1) % (PARTITIONS / 2);
+    for (let bin = 0; bin < BINS; bin += 1) {
+      const ar = wRe[filterA + bin] as number;
+      const ai = wIm[filterA + bin] as number;
+      const br = wRe[filterB + bin] as number;
+      const bi = wIm[filterB + bin] as number;
+      aRe[bin] = ar - bi;
+      aIm[bin] = ai + br;
+      if (bin > 0 && bin < BLOCK) {
+        aRe[FRAME - bin] = ar + bi;
+        aIm[FRAME - bin] = -ai + br;
+      }
+    }
+    fft(aRe, aIm, true);
+    for (let index = BLOCK; index < FRAME; index += 1) {
+      aRe[index] = 0;
+      aIm[index] = 0;
+    }
+    fft(aRe, aIm, false);
+    for (let bin = 0; bin < BINS; bin += 1) {
+      const mirror = (FRAME - bin) % FRAME;
+      const zr = aRe[bin] as number;
+      const zi = aIm[bin] as number;
+      const mr = aRe[mirror] as number;
+      const mi = aIm[mirror] as number;
+      // A = (Z + conj(Z[-k])) / 2, B = (Z - conj(Z[-k])) / 2i.
+      wRe[filterA + bin] = (zr + mr) / 2;
+      wIm[filterA + bin] = (zi - mi) / 2;
+      wRe[filterB + bin] = (zi + mi) / 2;
+      wIm[filterB + bin] = -(zr - mr) / 2;
+    }
+
+    // The residual echo suppressor: [previous | current] of the error and of the echo estimate, in one transform.
+    for (let index = 0; index < BLOCK; index += 1) {
+      aRe[index] = previousE[index] as number;
+      aRe[BLOCK + index] = eBlock[index] as number;
+      aIm[index] = previousY[index] as number;
+      aIm[BLOCK + index] = yBlock[index] as number;
+    }
+    previousE.set(eBlock);
+    previousY.set(yBlock);
+    fft(aRe, aIm, false);
+    for (let bin = 0; bin < BINS; bin += 1) {
+      const mirror = (FRAME - bin) % FRAME;
+      const zr = aRe[bin] as number;
+      const zi = aIm[bin] as number;
+      const mr = aRe[mirror] as number;
+      const mi = aIm[mirror] as number;
+      const er = (zr + mr) / 2;
+      const ei = (zi - mi) / 2;
+      const yr = (zi + mi) / 2;
+      const yi = -(zr - mr) / 2;
+      const binPower = er * er + ei * ei;
+      const echoSpectrum = (yr * yr + yi * yi) / erle;
+      const wanted = binPower > 0 ? Math.max(GAIN_FLOOR * GAIN_FLOOR, 1 - (OVER * echoSpectrum) / binPower) : 1;
+      rawGain[bin] = Math.sqrt(wanted);
+      // The error's own spectrum goes to bRe/bIm for the filtering below (full Hermitian).
+      bRe[bin] = er;
+      bIm[bin] = ei;
+      if (bin > 0 && bin < BLOCK) {
+        bRe[FRAME - bin] = er;
+        bIm[FRAME - bin] = -ei;
+      }
+    }
+    // Smooth across bins (a 3-tap window keeps the filter inside the 16 ms it may last) and let a rising gain through at once.
+    for (let bin = 0; bin < BINS; bin += 1) {
+      const lower = rawGain[Math.max(0, bin - 1)] as number;
+      const upper = rawGain[Math.min(BLOCK, bin + 1)] as number;
+      const target = 0.25 * lower + 0.5 * (rawGain[bin] as number) + 0.25 * upper;
+      const before = gain[bin] as number;
+      gain[bin] = target >= before ? target : 0.5 * before + 0.5 * target;
+    }
+    for (let bin = 0; bin < BINS; bin += 1) {
+      const g = gain[bin] as number;
+      bRe[bin] = (bRe[bin] as number) * g;
+      bIm[bin] = (bIm[bin] as number) * g;
+      if (bin > 0 && bin < BLOCK) {
+        bRe[FRAME - bin] = (bRe[FRAME - bin] as number) * g;
+        bIm[FRAME - bin] = (bIm[FRAME - bin] as number) * g;
+      }
+    }
+    fft(bRe, bIm, true);
+    let finalPower = 0;
+    for (let index = 0; index < BLOCK; index += 1) {
+      const value = bRe[BLOCK + index] as number;
+      outBlock[index] = value;
+      finalPower += value * value;
+    }
+    // Untrusted, not found in this block, or louder than what the microphone heard: the block is the microphone, bit for bit, and
+    // no echo is claimed in it (barge-in keeps the bar it has with no canceller).
+    const filtered = trusted && found === 'found' && finalPower / BLOCK <= micPower;
+    if (!filtered) outBlock.set(mic.subarray(0, BLOCK));
+
+    // Warm: two seconds of reference sound, and the filter takes out 10 dB.
+    if (!warm && soundBlocks >= WARM_BLOCKS && erleDb >= WARM_ERLE) warm = true;
+    // Filtered: the echo it found, less what the filter has shown it takes out (the suppressor takes more, unclaimed).
+    return filtered ? Math.sqrt(echoPower / erle) : 0;
+  };
+  return {
+    process(mic, ref) {
+      const length = Math.min(mic.length, ref.length);
+      const idle =
+        quiet > TAIL + Math.ceil(shift / BLOCK) &&
+        power(ref, length) < SILENT_POWER &&
+        (pending === 0 || power(pendingRef, pending) < SILENT_POWER);
+      if (idle) {
+        // Nothing is playing and nothing can still be echoing: what was held goes out first, then the microphone, untouched.
+        const out = new Float32Array(pending - ahead + length);
+        out.set(pendingMic.subarray(ahead, pending), 0);
+        out.set(mic.subarray(0, length), pending - ahead);
+        for (let index = 0; index < pending + length; index += 1) ring[(written + index) & (RING - 1)] = 0;
+        written += pending + length;
+        pending = 0;
+        ahead = 0;
+        decimated = 0;
+        searchFrom = 0;
+        searching = false;
+        previousE.fill(0);
+        previousY.fill(0);
+        lastEcho = 0;
+        return { out, echo: 0 };
+      }
+      // At most everything not yet out: the held samples that have not gone ahead, and the call's own.
+      const out = new Float32Array(pending - ahead + length);
+      let made = 0;
+      let blocks = 0;
+      let echo = 0;
+      for (let index = 0; index < length; index += 1) {
+        const m = mic[index] as number;
+        const r = ref[index] as number;
+        pendingMic[pending] = Number.isFinite(m) ? m : 0;
+        pendingRef[pending] = Number.isFinite(r) ? r : 0;
+        pending += 1;
+        if (pending < BLOCK) continue;
+        pending = 0;
+        echo = Math.max(echo, block(pendingMic, pendingRef));
+        blocks += 1;
+        // What went ahead was this same microphone (the block was known to pass through), so only the rest goes out now.
+        out.set(outBlock.subarray(ahead), made);
+        made += BLOCK - ahead;
+        ahead = 0;
+      }
+      // PASSED THROUGH AT ONCE. The next block can be filtered only if the filter is trusted, or earns it in that very block (from
+      // one found block short of it). Otherwise that block is the microphone bit for bit, so its samples held so far go out now,
+      // not a block later: the encoder and barge-in get them in the same callback they would with no canceller. They stay held
+      // for the filter to learn from, and are never sent twice.
+      if (!trusted && foundRun < TRUST_EARN - 1 && pending > ahead) {
+        out.set(pendingMic.subarray(ahead, pending), made);
+        made += pending - ahead;
+        ahead = pending;
+      }
+      if (blocks > 0) lastEcho = echo;
+      return { out: made === out.length ? out : out.slice(0, made), echo: lastEcho };
+    },
+    stats: () => ({
+      erleDb: 10 * Math.log10(erle),
+      delayMs: (lag / ECHO_RATE) * 1000,
+      warm: trusted && warm,
+    }),
+    drop,
+    reset,
+  };
+}

@@ -63,7 +63,8 @@ import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
-import { browserMic } from '../lib/stream/mic-source.ts';
+import { echoSession } from '../lib/stream/echo-reference.ts';
+import { voiceModeMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
@@ -163,7 +164,7 @@ export function VoiceModeSlot({
   client,
   turn,
   fallback,
-  createMic = browserMic,
+  createMic = voiceModeMic,
   createPlayer = createVoiceModePlayer,
   deviceSpeaker = browserSpeaker,
   switchWaitMs = SWITCH_WAIT_MS,
@@ -279,6 +280,8 @@ function VoiceModeSession({
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [outcome, setOutcome] = useState<string | null>(null);
+  // The page's echo canceller is this session's: its counts logged per reply, and all it learned forgotten when the session ends.
+  useEffect(() => echoSession(counts => console.info('[voice-mode] echo', counts)), []);
   // The person's Mute is the shared session's, so a stream reopened under the same session keeps it.
   const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
@@ -666,14 +669,15 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture) => {
+        onMicUnit: (samples, local, heardAtCapture, echo, raw) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, heardAtCapture ?? replyHeard(player));
+          const sounding = heardAtCapture ?? replyHeard(player);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
