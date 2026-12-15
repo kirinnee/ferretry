@@ -85,7 +85,7 @@ const open = async (viewport: (typeof VIEWPORTS)[number], state: 'fresh' | 'read
   );
   const tab: Page = await context.newPage();
   await tab.goto(`${origin}${HOME}?theme=studio-light&state=${state}`);
-  await tab.waitForSelector('.fy-slot, .fy-page h1', { timeout: 15_000 });
+  await tab.locator('.fy-slot:visible, .fy-page h1:visible').first().waitFor({ timeout: 15_000 });
   // Let every panel's reads come back and settle.
   await tab.waitForTimeout(1_500);
   return { tab, close: async () => await context.close() };
