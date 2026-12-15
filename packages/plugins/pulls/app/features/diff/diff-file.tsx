@@ -1,11 +1,13 @@
 import { ExternalLink } from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
-import type { PullFile } from '../../../contract/index.ts';
+import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
 import { type DiffHunk, parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
 import { type HunkColour, hunkColour } from './block-colour.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
 import { langFromPath } from '@ferretry/app';
+import { RenderedFile } from './rendered-file.tsx';
+import type { ContentOf } from './use-pull-content.ts';
 import { useWide } from './use-wide.ts';
 import { VisibleRuns } from './visible-text.tsx';
 
@@ -129,6 +131,40 @@ function DiffBody({
   );
 }
 
+/** The two ways to read a changed Markdown file: its raw diff (first, always) or both versions drawn as Markdown. */
+function ViewToggle({
+  view,
+  onView,
+}: {
+  readonly view: 'raw' | 'rendered';
+  readonly onView: (view: 'raw' | 'rendered') => void;
+}) {
+  return (
+    <fieldset
+      aria-label="How to show this file"
+      className="m-0 flex min-w-0 items-center gap-1 border-0 p-0 text-meta"
+      data-diff-view-toggle=""
+    >
+      {(['raw', 'rendered'] as const).map(choice => (
+        <button
+          aria-pressed={view === choice}
+          className={
+            view === choice
+              ? 'rounded-sm bg-surface px-1.5 text-fg underline'
+              : 'rounded-sm bg-transparent px-1.5 text-muted hover:underline'
+          }
+          data-diff-view={choice}
+          key={choice}
+          onClick={() => onView(choice)}
+          type="button"
+        >
+          {choice === 'raw' ? 'Raw diff' : 'Rendered'}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
 export function DiffFile({
   file,
   anchor,
@@ -136,6 +172,7 @@ export function DiffFile({
   viewed,
   onViewed,
   extras,
+  contentOf,
 }: {
   readonly file: PullFile;
   /** The card's element id, so the tree can scroll to it: unique per file in the list, whatever the paths look like. */
@@ -144,7 +181,12 @@ export function DiffFile({
   readonly viewed: boolean;
   readonly onViewed: (viewed: boolean) => void;
   readonly extras?: LineExtras | undefined;
+  /** Reads a Markdown file's old and new text (P13). Absent: no rendered view is offered. */
+  readonly contentOf?: ContentOf | undefined;
 }) {
+  const markdown = contentOf !== undefined && isMarkdownPath(file.path);
+  // Raw first, and per file: the choice is not kept anywhere.
+  const [view, setView] = useState<'raw' | 'rendered'>('raw');
   const large = (file.patch?.length ?? 0) > LARGE_PATCH_CHARS;
   const [open, setOpen] = useState(!viewed);
   const [showLarge, setShowLarge] = useState(false);
@@ -178,6 +220,7 @@ export function DiffFile({
           </bdi>
         </button>
         <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
+        {markdown ? <ViewToggle onView={setView} view={view} /> : null}
         {file.additions === 0 && file.deletions === 0 ? null : (
           <>
             <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
@@ -196,7 +239,9 @@ export function DiffFile({
           Viewed
         </label>
       </header>
-      {!open ? null : file.patch === undefined || file.patch === '' ? (
+      {!open ? null : markdown && view === 'rendered' ? (
+        <RenderedFile contentOf={contentOf} file={file} />
+      ) : file.patch === undefined || file.patch === '' ? (
         <Hollow file={file} />
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">

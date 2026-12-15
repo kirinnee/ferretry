@@ -161,6 +161,15 @@ export default definePlugin({
           none: 'file paths, counts and diff text of a repository the project holds; no pane, page or vault text',
         },
       }),
+      // P13: one Markdown file of the PR at its base or head commit (private code, never cached by anything shared).
+      route('GET /v1/pulls/:project/:repo/:number/content', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: PULLS_CAPS.read,
+        noStore: true,
+        audit: { skip: "a read of one Markdown file of a pull request's repository; nothing is changed" },
+        guard: { none: 'the text of one Markdown file of a repository the project holds; no pane, page or vault text' },
+      }),
       // E7: posts to GitHub AS THE PERSON (their connected account). Person only: a ferret is refused `owner_only`.
       // Each records its own audit line through Gate (ids only, never the body), so the declarative record is skipped.
       route('POST /v1/pulls/:project/:repo/:number/comment', POST_ROUTE),
