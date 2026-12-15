@@ -1844,6 +1844,48 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(JSON.stringify(logged)).not.toContain('Cedar');
   });
 
+  // The newer matcher (`splitEcho`) is log-only: it counts, never decides. The exact-word drop above is the only one.
+  const checkedLog = async (said: string, line: string) => {
+    const logged: { message: string; fields?: Record<string, unknown> }[] = [];
+    const r = await rig({
+      ...decoding(said),
+      reply: voice(),
+      log: { info: (message, fields) => void logged.push({ message, fields }) },
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, line);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    return { r, checked: logged.filter(entry => entry.message === 'voice.stream.echo_checked'), logged };
+  };
+
+  test('the log-only matcher counts a turn it would have trimmed, sends it whole, and logs no word', async () => {
+    const said = 'Live all all along the Pacific coast of North America. No, Mario, use the staging database.';
+    const line =
+      'Sea otters live all along the Pacific coast of North America and they depend on dense fur to keep warm.';
+    const { r, checked, logged } = await checkedLog(said, line);
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.fields).toMatchObject({ verdict: 'mixed', acted: false });
+    expect(Number(checked[0]?.fields?.wouldDrop)).toBeGreaterThan(0);
+    expect(JSON.stringify(logged)).not.toContain('Mario');
+    expect(JSON.stringify(logged)).not.toContain('staging');
+    expect(JSON.stringify(logged)).not.toContain('otters');
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
+  });
+
+  test('a real correction the matcher would have dropped is counted, and what the exact-word drop does is as before', async () => {
+    // Only the exact-word drop decides: this turn is not a run of the reply's words, so it is sent whole.
+    const said = 'Set the alert threshold to less than 20 percent for the morning run';
+    const { r, checked } = await checkedLog(
+      said,
+      'Set the alert threshold to more than 20 percent for the morning run.',
+    );
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.fields).toMatchObject({ acted: false });
+    expect(r.sent.map(each => each.message)).toEqual([`(voice mode on) (voice) ${said}`]);
+  });
+
   test('the last words of the line, whose onset is just after its last sound, are an echo; the same words long after are sent', async () => {
     const near = await heardBack(LAST_WORDS, { waitMs: ECHO_LINE.length * 100 - 1_000 + 1_000 });
     expect(near.sent).toEqual([]);
