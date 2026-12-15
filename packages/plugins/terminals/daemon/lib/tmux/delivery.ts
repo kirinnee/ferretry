@@ -16,7 +16,7 @@ import type { LandingEvidence } from './composer.ts';
 import { composerHolds } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
-import { composerContains, composerInput, readComposer, showsPayload } from './composer-screen.ts';
+import { composerContains, composerInput, payloadEchoes, readComposer, showsPayload } from './composer-screen.ts';
 import { paneShowsActiveWork, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { startupDialogAction } from './startup.ts';
@@ -224,18 +224,19 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
 }
 
 /**
- * What a frame taken SOONER than a submit's first ordinary look may decide: only a positive proof that the turn
- * started — the pane alive and at work, with a composer it can read and the cursor proves empty, so the payload
- * has left it. Anything less answers `undefined` and decides nothing: a blank or half-drawn frame, an unreadable
- * composer or a status repaint is left to the ordinary looks, on their own clock — `classifySubmit` reads a blank
- * frame as a turn started (the payload is not found), which is safe only on that clock.
+ * What a frame taken SOONER than a submit's first ordinary look may decide: only a positive proof that THIS payload
+ * was accepted — the pane alive and at work, a composer it can read and the cursor proves empty, AND the payload
+ * echoed as a sent message above it once more than in `before`, the frame taken just before the Enter. Anything
+ * less answers `undefined` and decides nothing: a blank or half-drawn frame, an unreadable composer, a status repaint,
+ * or a working line over an empty prompt with no echo — which a TUI that swallowed the Enter can draw while it still
+ * holds the draft — is left to the ordinary looks, on their own clock. `classifySubmit` reads a blank frame as a turn
+ * started (the payload is not found), which is safe only on that clock.
  */
-export function submitProven(frame: DeliveryFrame): 'turn-started' | undefined {
+export function submitProven(before: DeliveryFrame, frame: DeliveryFrame, text: string): 'turn-started' | undefined {
   if (!frame.alive || frame.dead || !(frame.screen?.working ?? paneShowsActiveWork(frame.visible))) return undefined;
   const composer = readComposer(frame.visible, frameCursor(frame));
-  return composer !== undefined && composer.placeholder !== undefined && composerInput(composer) === ''
-    ? 'turn-started'
-    : undefined;
+  if (composer === undefined || composer.placeholder === undefined || composerInput(composer) !== '') return undefined;
+  return payloadEchoes(frame.visible, text) > payloadEchoes(before.visible, text) ? 'turn-started' : undefined;
 }
 
 /**

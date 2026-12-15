@@ -1130,8 +1130,16 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
   /** A pane that records the virtual time of every Enter, and may draw something of its own after the first. */
   class TimedPane extends FakeTmuxServer {
     readonly enteredAt: number[] = [];
-    /** Drawn after the first Enter: a blank screen for a while, or a status repaint, at times after that Enter. */
-    afterEnter: { readonly blankForMs?: number; readonly repaintAtMs?: number; readonly readsAtMs?: number } = {};
+    /**
+     * Drawn after the first Enter: a blank screen for a while (or `redraw` in its place), or a status repaint, at times
+     * after that Enter.
+     */
+    afterEnter: {
+      readonly blankForMs?: number;
+      readonly redraw?: string;
+      readonly repaintAtMs?: number;
+      readonly readsAtMs?: number;
+    } = {};
 
     override async execute(argv: readonly string[], stdin?: string) {
       if (argv[0] === 'send-keys' && argv.at(-1) === 'Enter') {
@@ -1142,7 +1150,7 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
       const first = this.enteredAt[0];
       if (argv[0] === 'capture-pane' && first !== undefined && this.nowMs < first + (this.afterEnter.blankForMs ?? 0)) {
         this.calls.push(argv);
-        return { stdout: '\n', stderr: '', code: 0 };
+        return { stdout: this.afterEnter.redraw ?? '\n', stderr: '', code: 0 };
       }
       if (
         first !== undefined &&
@@ -1165,6 +1173,23 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
     const outcome = await subject.deliver(SESSION, 'continue');
 
     // Assert — the blank frame proved nothing: the retry came at the old 3 s, and the payload went once.
+    should(outcome).equal('turn-started');
+    should(server.submitted).deepEqual(['continue']);
+    should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);
+  });
+
+  it('should press Enter again, once, when a swallowed Enter is followed by a 180 ms working redraw with an empty prompt', async () => {
+    // Arrange — the first Enter is swallowed, and for 180 ms the TUI draws a working line over an empty prompt while it
+    // still holds the draft, which it then draws again (PR 3444, round 2). Nothing on that frame is THIS payload.
+    const server = new TimedPane();
+    server.swallowEnters = 1;
+    server.afterEnter = { blankForMs: 180, redraw: 'the last frame\n• Working (1s • esc to interrupt)\n> \n' };
+    const { subject } = delivery(server);
+
+    // Act
+    const outcome = await subject.deliver(SESSION, 'continue');
+
+    // Assert — the working frame proved nothing: the retry came at the old 3 s, and the payload went once.
     should(outcome).equal('turn-started');
     should(server.submitted).deepEqual(['continue']);
     should(server.enteredAt.map(at => at - (server.enteredAt[0] ?? 0))).deepEqual([0, 3_000]);

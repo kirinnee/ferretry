@@ -90,7 +90,7 @@ const DEFAULTS = {
 
 /**
  * One look sooner than the first ordinary one after the first Enter: an idle pane has usually started its turn within
- * tens of ms. It may only ACCEPT (`submitProven`), and it is extra only within that first poll.
+ * tens of ms. It may only ACCEPT this payload seen sent (`submitProven`), and it is extra only within that first poll.
  */
 const SUBMIT_GLANCE_MS = 50;
 
@@ -347,12 +347,12 @@ export class TmuxPaneDelivery {
           );
       }
       await this.tmux.sendKey(session, 'Enter');
-      // The glance may only accept a turn proven started. Whatever else it sees decides nothing: the polls below run
+      // The glance may only accept this payload proven sent. Whatever else it sees decides nothing: the polls below run
       // at the same times after this Enter as if it had never been taken, so no window or retry moves.
       let ahead = 0;
       if (attempt === 0 && SUBMIT_GLANCE_MS < this.settings.pollMs) {
         await this.sleep(SUBMIT_GLANCE_MS);
-        const proven = submitProven(await captureFrame(this.tmux, session));
+        const proven = submitProven(before, await captureFrame(this.tmux, session), text);
         if (proven !== undefined) return proven;
         ahead = SUBMIT_GLANCE_MS;
       }

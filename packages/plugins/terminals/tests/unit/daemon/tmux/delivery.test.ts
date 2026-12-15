@@ -16,6 +16,7 @@ import {
   occupiedComposer,
   paneResponded,
   startupSettleStep,
+  submitProven,
 } from '../../../../daemon/lib/tmux/delivery.ts';
 import {
   codexUpdateAction,
@@ -1122,5 +1123,62 @@ describe('startup dialogs keyed on the REGISTERED harness (a screen never picks 
     const step = nextReadinessStep(modal(...codexUpdate.split('\n')), noAttempts, { harness: 'fake-third' });
 
     should(step.kind).equal('wait');
+  });
+});
+
+describe('submitProven — an early look accepts only this payload seen sent', () => {
+  /** A frame with the cursor on its last row, after the prompt glyph: an empty composer the cursor proves empty. */
+  const frame = (...lines: string[]): DeliveryFrame => ({
+    alive: true,
+    dead: false,
+    promptReady: false,
+    visible: lines.join('\n'),
+    cursorX: 2,
+    cursorY: lines.length - 1,
+  });
+  const before = frame('the last frame', '> continue');
+
+  it('should accept a working pane with an empty composer and the payload echoed above it once more', () => {
+    should(
+      submitProven(
+        before,
+        frame('the last frame', '> continue', '• Working (1s • esc to interrupt)', '> '),
+        'continue',
+      ),
+    ).equal('turn-started');
+  });
+
+  it('should decide nothing from a working line over an empty prompt with no echo of the payload', () => {
+    // A TUI that swallowed the Enter can draw this while it still holds the draft (PR 3444, round 2).
+    should(
+      submitProven(before, frame('the last frame', '• Working (1s • esc to interrupt)', '> '), 'continue'),
+    ).be.undefined();
+  });
+
+  it('should decide nothing from an echo that was already there before the Enter', () => {
+    const earlier = frame('> continue', '⏺ done', '> continue');
+
+    should(
+      submitProven(earlier, frame('> continue', '⏺ done', '• Working (1s • esc to interrupt)', '> '), 'continue'),
+    ).be.undefined();
+  });
+
+  it('should decide nothing from an echo of other words, or while the pane is not at work', () => {
+    should(
+      submitProven(before, frame('> carry on', '• Working (1s • esc to interrupt)', '> '), 'continue'),
+    ).be.undefined();
+    should(submitProven(before, frame('the last frame', '> continue', '> '), 'continue')).be.undefined();
+  });
+
+  it('should match an echo whose later lines the harness indents under the glyph', () => {
+    const text = 'first line\nsecond line';
+
+    should(
+      submitProven(
+        frame('the last frame', '> [Pasted text #1 +2 lines]'),
+        frame('> first line', '  second line', '✻ Working… (1s · esc to interrupt)', '> '),
+        text,
+      ),
+    ).equal('turn-started');
   });
 });
