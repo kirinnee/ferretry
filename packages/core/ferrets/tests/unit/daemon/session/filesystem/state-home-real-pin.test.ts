@@ -124,13 +124,14 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(forPerson.changes.map(change => change.path)).toEqual(view.changes.map(change => change.path));
   });
 
-  test('S47 an agent listing badges the home denied and the index walk counts it denied; a person cannot list into it either', async () => {
+  test('S47 an agent listing leaves the home out and the index walk counts it denied; a person cannot list into it either', async () => {
     const { parent, home } = await layout();
     const filesystem = viewer(home, parent, { repoInfo: () => ({ repo: false, prefix: '', hasHead: false }) });
 
     const listing = await filesystem.list(parent, undefined, agent);
     const badge = (name: string) => listing.entries.find(entry => entry.name === name)?.denied;
-    expect(badge('.ferretry')).toBe(true);
+    // A secret name is not listed at all: no row, no badge.
+    expect(listing.entries.some(entry => entry.name === '.ferretry')).toBe(false);
     expect(badge('notes.md')).toBeUndefined();
     expect(badge('src')).toBeUndefined();
     expect(await codeOf(filesystem.list(parent, '.ferretry', agent))).toBe('denied');
@@ -141,7 +142,7 @@ describe('S47 an agent behind the real kernel pin', () => {
     expect(index.skipped.find(skip => skip.reason === 'unreadable')).toBeUndefined();
 
     const person = await filesystem.list(parent);
-    expect(person.entries.find(entry => entry.name === '.ferretry')?.denied).toBe(true);
+    expect(person.entries.some(entry => entry.name === '.ferretry')).toBe(false);
     expect(await codeOf(filesystem.list(parent, '.ferretry'))).toBe('denied');
     expect((await filesystem.list(parent, 'src')).entries.map(entry => entry.name)).toEqual(['a.ts']);
   });

@@ -185,13 +185,14 @@ describe('SessionFilesystem.list', () => {
     should(listing.truncated).be.true();
   });
 
-  it('should badge a denied entry by its own name and by what a symlink points at', async () => {
-    // Arrange: `alias` is lexically innocent and canonically the object store.
+  it('should badge a denied entry by what a symlink points at and not list a secret name at all', async () => {
+    // Arrange: `alias` is lexically innocent and canonically the object store; `.env` and a link to it are secret.
     const { filesystem } = viewer({
       tree: treeOf([
         '',
         directory([
           { name: '.env', type: 'file' },
+          { name: 'envlink', type: 'symlink', target: '.env' },
           { name: 'alias', type: 'symlink', target: '.git' },
           { name: 'notes.md', type: 'file' },
         ]),
@@ -203,7 +204,8 @@ describe('SessionFilesystem.list', () => {
     const byName = new Map(listing.entries.map(entry => [entry.name, entry]));
 
     // Assert
-    should(byName.get('.env')?.denied).be.true();
+    should(byName.has('.env')).be.false();
+    should(byName.has('envlink')).be.false();
     should(byName.get('alias')?.denied).be.true();
     should(byName.get('notes.md')?.denied).be.undefined();
   });
@@ -1111,7 +1113,7 @@ describe('a session rooted at a home folder', () => {
     });
   }
 
-  it('should badge every top-level secret name in a listing and leave ordinary names alone', async () => {
+  it('should leave every top-level secret name out of a listing and keep ordinary names', async () => {
     // Arrange
     const names = [
       '.bash_history',
@@ -1141,7 +1143,8 @@ describe('a session rooted at a home folder', () => {
     const byName = new Map(listing.entries.map(entry => [entry.name, entry]));
 
     // Assert
-    for (const name of names) should(byName.get(name)?.denied).be.true();
+    for (const name of names) should(byName.has(name)).be.false();
+    should(listing.entries.map(entry => entry.name).toSorted()).eql(['.env.example', 'credentials.ts']);
     should(byName.get('.env.example')?.denied).be.undefined();
     should(byName.get('credentials.ts')?.denied).be.undefined();
   });

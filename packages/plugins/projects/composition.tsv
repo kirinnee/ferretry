@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+oversize	daemon/index.ts	200	2026-12-31	the projects daemon wiring; every route a feature adds is registered here (churn, not size); move route wiring into per-feature registration files when next touched

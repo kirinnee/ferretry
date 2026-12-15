@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { isAbsolute, relative, sep } from 'node:path';
-import type { SecretPathBase } from '@ferretry/std';
+import { isSecretPath, type SecretPathBase } from '@ferretry/std';
 import { checkTreeIndexBounds, indexPinnedTree, type TreeIndexBounds } from '../../../../contract/tree-index.ts';
 import type { SessionFileIndex } from '../../protocol/session-search.ts';
 import {
@@ -644,6 +644,10 @@ export class SessionFilesystem {
     for (const child of listing.entries) {
       const childRel = childRelOf(child.name);
       const candidates = gateCandidates(childRel, child.target);
+      // A secret name (a key, a sign-in, a shell history, the harness homes) is not LISTED at all: no row, no badge, no
+      // name. Same on the `@` menu that reads this listing and on the projects Files list. A link is judged on what it
+      // points at too. Other denials (`.git`, the state-home fence) keep their badge.
+      if (candidates.some(candidate => isSecretPath(candidate, this.baseOf(pinned)))) continue;
       const entry: FsEntry = {
         name: child.name,
         type: child.type,

@@ -1,7 +1,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { sessionFilesystemRoutes } from '../lib/runtime/mounts/session-filesystem.ts';
 import { AGENT_READ_FENCE, SessionFilesystem } from '../lib/session/filesystem/index.ts';
-import { KernelSessionRootPinner } from '../adapters/session/filesystem/index.ts';
+import { KernelSessionRootPinner, realHomeOf } from '../adapters/session/filesystem/index.ts';
 import { callerIsAgent } from '../lib/ferrets/launch-origin.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -12,6 +12,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // path inside the state home and every hard link, and the service asks the pin's name verdict wherever a name never
   // passes through the walk (Git's change list, a HEAD read, a badge); a PERSON is unfenced, as today (S47). The
   // service is stateless, so one is made for the ferret a request names.
+  const home = realHomeOf(kernel);
   const fileBrowser = sessionFilesystemRoutes({
     filesystem: sessionFilesystemOf,
     // `scope=media` (F-0327): the ferret's `media/` folder on the sessions root, held open the same way and no wider.
@@ -20,7 +21,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         new KernelSessionRootPinner(sessionFiles.mediaRoot(ferret)),
         sessionGit,
         () => kernel.clock.nowMs(),
-        kernel.paths.home(),
+        home.current(),
       ),
     redaction: kernel.redaction,
     reach: async call => {

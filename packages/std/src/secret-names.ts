@@ -60,6 +60,9 @@ const SECRET_FILE_PATTERNS: readonly RegExp[] = [
   /^id_dsa/,
   /\.age$/,
   /credentials.*\.json$/,
+  // A file named `credentials` with a config or data extension (cargo's `.cargo/credentials.toml`, the AWS console's
+  // `credentials.csv`, Jenkins' `credentials.xml`). A code file (`credentials.ts`, `.py`, `.go`, `.rs`) stays ordinary.
+  /^credentials\.(?:toml|json|csv|xml|ya?ml|ini|cfg|conf|txt|env|db|sqlite)$/,
   /\.kdbx$/,
   /^\.netrc$/,
   /^\.npmrc$/,

@@ -89,7 +89,12 @@ import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
-import { KernelDiffScratch, KernelSessionRootPinner, RunnerSessionGit } from './adapters/session/filesystem/index.ts';
+import {
+  KernelDiffScratch,
+  KernelSessionRootPinner,
+  RunnerSessionGit,
+  realHomeOf,
+} from './adapters/session/filesystem/index.ts';
 import { StateAgentPinRepository } from './adapters/agent-pins/index.ts';
 import { KeyedSerialExecutor } from './adapters/storage/keyed-serial-executor.ts';
 import type { StateHomeLaunchReach } from './lib/route-security/state-home.ts';
@@ -1000,12 +1005,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     }),
     new KernelDiffScratch(kernel.scratch),
   );
+  const home = realHomeOf(kernel);
   const sessionFilesystemOf = (ferret: string): SessionFilesystem =>
     new SessionFilesystem(
       new KernelSessionRootPinner(kernel.roots.root('work', { ferret: ferret as FerretId })),
       sessionGit,
       () => kernel.clock.nowMs(),
-      kernel.paths.home(),
+      home.current(),
     );
 
   const parseJson = (text: string): unknown => {
