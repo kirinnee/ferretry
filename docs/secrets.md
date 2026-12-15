@@ -2318,54 +2318,79 @@ creating or editing issues, re-running workflows) and, through `api`, any REST o
 only where it is printed back exactly or in a GitHub token's usual shape, not an encoded or split copy. Use an account only
 with agents and projects you would trust with those scopes.
 
-## A Git account's SSH key (B3: `git-accounts`)
+## A project's SSH key (B3, per project since P7: `git-accounts`)
 
-Each connected account can have **one SSH key that Ferretry makes**, registered on GitHub as an _authentication_ key
-(push and pull over SSH), a _signing_ key (signed commits), or both: one key, two registrations. A ferret may **use** it
-and can never **read** it.
+**Each project has its own SSH key on each Git account it uses, made by Ferretry, and removed with the project.** A ferret
+may **use** it and can never **read** it. There is no key per account any more, and no key the person pastes in: the older
+"own key" mode (a public key GitHub already lists, used through the host's agent) is gone.
 
+- **One rule keeps them.** `ProjectKeyService.reconcile` compares what the projects use (each project's linked accounts, and
+  each repository's own account) with the keys on record. In this order it (1) retries deletions that are waiting, (2)
+  removes every key nothing asks for any more (the project is gone, or the account was unlinked or replaced) and only then
+  (3) makes the keys that are missing. Removing first makes the old key unusable locally before its replacement exists;
+  an offline GitHub deletion can finish later. It runs at boot, on `projects.registered`, `projects.removed` and `projects.accounts-changed`, when an account
+  connects, and once when a launch finds no key. Two runs never overlap. **When Projects cannot answer it makes or removes
+  no active key and warms no agent**: a list that could not be read is never read as "no projects". Durable deletions and
+  orphan private entries can still be cleaned up. Provisioning and every capability answer recheck the current project link.
 - **Made in the daemon.** `node:crypto` makes an ed25519 key pair; the private half is written as an unencrypted
   `openssh-key-v1` file and **sealed** in the plugin's own document `state/git-accounts/keys.json` (`0600`, the vault's
-  key; one entry per account id). It is listed under the plugin's `privacy.private`, so no root reaches it, and it is no
+  key) under the entry `<project id>:<account id>`. It is listed under `privacy.private`, so no root reaches it, and it is no
   more a `fy secret` than the token is: `use` and `${secret:}` never touch it.
-- **Only the public half leaves.** The key is registered by `POST /user/keys` and `POST /user/ssh_signing_keys`
-  (titled `Ferretry <machine name>`) through the account's API seam. Every answer, the account list and the audit line
-  (`git-account.key-added` / `git-account.key-removed`: the account id) hold the public key, its fingerprint and which
-  registrations exist. A request body is never quoted back, because a person may have pasted a private key into it.
-- **Used through an ssh-agent, one per account.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for an
-  account's socket (`GitAccountsApi.agentSocket`; the launch of a ferret that needs it asks), then feeds the key with
-  `ssh-add -` **on stdin**. The key is never an argument, an environment variable or a file; the children run
-  `sealed` (only the nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key
-  files live in one private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
-  (`<home>/state/git-accounts/downloads`, checked private before each use and refused if its path is too long for a
-  unix socket, about 104 bytes). The same path on every run is the point: a ferret started before a daemon restart or
-  update keeps `SSH_AUTH_SOCK` and `UserKnownHostsFile` in its environment, and they must still mean the same thing.
-  The socket is `<account id>.sock`, `0600`; a stale file left by an agent that died unclean is removed before the
-  next binds, and an agent that is still stopping is waited for first (it removes its own socket path as it exits). At
-  boot the daemon brings back the agent of every account that has a key Ferretry made, so a surviving ferret finds its
-  socket where it left it. The wait for an agent to listen is bounded to about five seconds. An agent stops when the
-  account is removed, when its last registration is removed, and when the daemon stops.
-- **A key the person already has** (`POST …/keys` with a `publicKey`): GitHub must list that exact key on the account;
-  Ferretry records the public key, asks for no private half, and never deletes it from GitHub. `agentSocket` answers
-  `undefined`, so the host's own `SSH_AUTH_SOCK` is used. A private key is never imported from `~/.ssh`.
+- **Only the public half leaves.** It is registered by `POST /user/keys` (authentication) and, unless the account signs with
+  a GPG key, `POST /user/ssh_signing_keys`, titled `Ferretry <machine> · <project name>`, through the account's API seam.
+  Machine and project labels are truncated to 80 characters plus an ellipsis so a long project name cannot prevent setup.
+  What is recorded is public: `state/git-accounts/project-keys.json` holds the project id and name, the account id, the
+  title, the public key line, its fingerprint and the host's registration ids. `GET /v1/git-accounts/project-keys` answers the
+  same facts (and the deletions waiting, and the keys that could not be made). A request body is never quoted back.
+- **Crash-safe.** The public record is written first, marked incomplete, before sealing the private half; then each registration is added and noted. A record that
+  never finished is removed on the next run: its registrations are found by their public key at the host and deleted, and a
+  new key is made. An unsuccessful or truncated host lookup is indeterminate, never proof of absence; its record stays
+  until a complete lookup or deletion confirms it is gone. Sealed project entries with no public record are swept too.
+- **Removing a key.** First an atomic write moves the key to a **waiting record** (project, account, optional registration
+  id, title, public key and fingerprint). Then the agent ends, the sealed private half and public file go, and local
+  completion is recorded. Only then does Ferretry ask GitHub to delete the public registrations. If GitHub is offline,
+  signed out or refuses, the durable record stays until deletion is confirmed; a replacement can already be made because
+  the old private half is gone. Boot and every later change retry it, and the account screen says it is waiting.
+  Disconnect writes records for every key before destroying any local capability or removing the token. Missing accounts
+  do not discard waiting records: reconnect retries them, including registrations whose POST response was lost.
+- **Used through an ssh-agent, one per project key.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
+  key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
+  **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
+  nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
+  private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
+  (`<home>/state/git-accounts/downloads`, checked private before each use). The socket is `pk-<16 hex>.sock`, a short digest
+  of the project and account ids; the actual path is checked in UTF-8 bytes before starting, with a 100-byte limit below
+  macOS's 104-byte maximum. A state path too long is refused. The socket is
+  `0600`. The same path on every run is the point: a ferret started before a daemon restart keeps `SSH_AUTH_SOCK` in its
+  environment. A stale file left by an agent that died unclean is removed before the next binds, and an agent that is still
+  stopping is waited for first. At boot every finished key whose project link is confirmed gets its agent back, so a surviving ferret finds its socket where
+  it left it. The wait for an agent to listen is bounded to about five seconds.
+- **Which key a ferret gets.** Git resolves the checkout's canonical common directory and compares it with the project's
+  registered repositories and its repositories from elsewhere (an extra repository takes the project's first account: it names none of
+  its own). This includes worktrees anywhere on disk, even under another project's folder. Group names
+  prove nothing; plain folders and unregistered nested checkouts get nothing, and ambiguous ownership is refused.
+  The matched repository chooses its own account, else the project's first, then that pair's key
+  (`launchKit(account, project)`, the one function a launch and the push check both call). A project with an account whose
+  key cannot be served, including a disconnected or missing account, gives the ferret no identity at all (never the
+  machine's own) and a sentence saying so. The same verified checkout decision feeds `gh`.
 - **Pinned host keys.** `known_hosts` for `github.com` is compiled from GitHub's published keys
   (`contract/known-hosts.ts`, with the update path in its header and a test that compares them with GitHub's published
-  SHA256 fingerprints); `GitAccountsApi.knownHostsFile` writes it beside the sockets (and it stays there across a restart).
-  Use it with `StrictHostKeyChecking=yes`.
-- **Removing** a registration deletes it at GitHub first (a refusal keeps it recorded, so it can be retried); removing
-  the last one, or the account, stops the agent and deletes the sealed private key.
-- Add and remove are `secrets.configure` from a person (passkey step-up from a paired device).
+  SHA256 fingerprints); `GitAccountsApi.knownHostsFile` writes it beside the sockets. Use it with `StrictHostKeyChecking=yes`.
+- Connect and remove an account are `secrets.configure` (passkey step-up from a paired device). Making and removing a project
+  key is not a request of its own: the project change that causes it is the act, and each is recorded in the audit log as
+  `git-account.project-key-made` / `git-account.project-key-removed` (account id, project id, never a key).
 
-**GAP — use is real.** Any process that can open an account's agent socket (every process of a ferret that was given it,
+**GAP — use is real.** Any process that can open a project key's agent socket (every process of a ferret that was given it,
 and any other process of the same OS user) can push and sign as that account while the agent runs, and a GitHub SSH key
-opens every repository the account can reach, not one. That is the point of "use". It cannot extract the key through the
-socket, but a process running as the owner that can read the daemon's memory or its state folder can reach the sealed
-key, as for every secret here ([threat model](#threat-model)).
+opens every repository the account can reach, **not just the project's**: GitHub cannot narrow a user key to a repository.
+That is the point of "use"; narrowing to the project's repositories is Ferretry's own check (the push check), not GitHub's.
+It cannot extract the key through the socket, but a process running as the owner that can read the daemon's memory or its
+state folder can reach the sealed key, as for every secret here ([threat model](#threat-model)).
 
 **An unclean daemon death, and the boot sweep.** The agent is a child of the daemon. After a `SIGKILL` nothing stops it: it
 keeps the key in its memory, behind a `0600` socket in a `0700` folder of this user. The next boot ends it, before any new
 agent starts: it lists the machine's processes once and sends `SIGTERM`, by pid, to each process that is **all of**
-`ssh-agent -D -a <this plugin's own folder>/<provider>-<id>.sock` (the exact command line the daemon starts, in its own
+`ssh-agent -D -a <this plugin's own folder>/pk-<digest>.sock` (the exact command line the daemon starts, in its own
 folder, so another install's agents, the person's login agent and any other `ssh-agent` have other paths), owned by the
 daemon's own uid, and not the daemon itself; it waits for each to exit, then removes its socket. A list that cannot be
 read ends the sweep with a warning (nothing is guessed). **The process table is never read through a program found on
@@ -2377,17 +2402,17 @@ is still word for word the same and its owner is still this uid. **GAP — pid r
 `SIGTERM` there is still a window of microseconds in which an exited agent's pid could be handed to another process of the
 same user; the re-check shrinks it from "however long the listing took" to that instant and cannot close it (a signal by
 pid has no handle to hold). **GAP:** the sweep cannot tell a leftover from the live agent of a
-second daemon sharing the same state home, which cannot work anyway (one socket per account); and a power loss takes the
+second daemon sharing the same state home, which cannot work anyway (one socket per project key); and a power loss takes the
 agents with the machine. **`ssh-agent` and `ssh-add` are found like `gh`** (below): the `PATH` folders inside the state home
 are dropped, the kernel resolves the name in what is left, an answer still inside the state home is refused, and the
 program is run by that absolute path. `ssh-add -` receives the account's PRIVATE KEY on stdin, so a planted `ssh-add` would
 read it; with no trusted `ssh-agent` or `ssh-add` found no agent starts, the key is sent nowhere and the ask answers 503. A clean stop ends every agent; the folder stays (a surviving ferret's paths must keep their meaning), holding no key.
 
-**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/<provider>-<id>.sock`: any process of the
+**GAP — a predictable socket name.** The socket is `<state>/git-accounts/downloads/pk-<digest>.sock`: any process of the
 same OS user can connect to it (the folder is `0700` and the socket `0600`, so no other user can). That is "use", above.
 
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
-to its repositories works; Ferretry cannot do that for the person.
+to its repositories works; Ferretry cannot do that for the person. Each project has its own key, so it is one click per project on such an organisation (the key list at `github.com/settings/keys` has an "Authorize" button beside each). The account and project screens say so: "Ferretry made a key for this project on @login. On SAML-SSO orgs, authorise it once."
 
 ## A Git account's GPG signing key (G8: `git-accounts`)
 

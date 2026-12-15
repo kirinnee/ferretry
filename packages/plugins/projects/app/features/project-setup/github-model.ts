@@ -42,12 +42,8 @@ export const savedAccount = (
   accounts: readonly GitAccountRow[],
 ): GitAccountRow | undefined => accounts.find(account => account.id === savedId);
 
-/** The one line that says what a saved account means. Said only when the account has a Ferretry push key. */
+/** The one line that says what a saved account means. True once the project is linked: Ferretry makes it its own key then. */
 export const pushLine = (login: string): string => `Ferrets here push as @${login}.`;
-
-/** Said when the saved account has no push key yet: honest that the push still goes through the person's own SSH setup. */
-export const noKeyLine = (login: string): string =>
-  `Linked @${login}, but it has no push key yet. Until it has one, ferrets here push with your own SSH setup.`;
 
 /** Honest about what skipping means today (the push check itself is not built yet). */
 export const SKIP_LINE = 'Until you set this up, ferrets here push with your own SSH setup, unchecked.';

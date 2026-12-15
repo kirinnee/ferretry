@@ -9,7 +9,7 @@ import { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
 import { programLocator } from '../../daemon/lib/program-locator.ts';
 import { bareNames, tmpRunFolder } from './run-folder.ts';
 
-const ID = 'github-77' as GitAccountId;
+const ID = 'pk-0000000000000077' as GitAccountId;
 const HAVE_TOOLS = ['ssh-agent', 'ssh-add', 'ssh-keygen'].every(
   tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0,
 );
@@ -94,7 +94,7 @@ describe('an agent that is slow, hung or in the way of a stop (fake processes)',
       return result(probes === 2 ? 2 : 1);
     });
     const supervisor = new AgentSupervisor(tools, folder, stubClock(false).clock, quiet, bareNames);
-    expect(await supervisor.socketFor(ID, key)).toBe(`${folder.path}/github-77.sock`);
+    expect(await supervisor.socketFor(ID, key)).toBe(`${folder.path}/pk-0000000000000077.sock`);
     expect(probes).toBe(3);
     await supervisor.stopAll();
   });
@@ -266,9 +266,9 @@ describe('a stable path (fake processes)', () => {
     const known = await first.knownHostsFile();
     const pub = await first.publicKeyFile(ID, 'ssh-ed25519 AAAA key');
     expect([socket, known, pub]).toEqual([
-      `${folder.path}/github-77.sock`,
+      `${folder.path}/pk-0000000000000077.sock`,
       `${folder.path}/known_hosts`,
-      `${folder.path}/github-77.pub`,
+      `${folder.path}/pk-0000000000000077.pub`,
     ]);
     await first.stopAll();
     // The daemon restarts: a new supervisor, the same paths; nothing was removed with the old one.
@@ -338,12 +338,12 @@ describe('a stable path (fake processes)', () => {
 });
 
 describe('the socket length is checked on the ACTUAL path, in bytes', () => {
-  // `<path>/github-77.sock` is 15 bytes past the path: a path of 85 bytes makes exactly 100, the limit.
-  const fits = `/${'x'.repeat(84)}`;
+  // A project socket adds 25 bytes to the folder; 75 bytes makes exactly the 100-byte limit.
+  const fits = `/${'x'.repeat(74)}`;
   test('a path that makes a socket of exactly the limit starts the agent (the old worst-case id would have refused it)', async () => {
     const { tools, runs } = scripted(() => result(0));
     const supervisor = new AgentSupervisor(tools, { ...folder, path: fits }, stubClock(false).clock, quiet, bareNames);
-    expect(await supervisor.socketFor(ID, key)).toBe(`${fits}/github-77.sock`);
+    expect(await supervisor.socketFor(ID, key)).toBe(`${fits}/${ID}.sock`);
     expect(hasAdd(runs)).toBe(true);
     await supervisor.stopAll();
   });
@@ -356,10 +356,10 @@ describe('the socket length is checked on the ACTUAL path, in bytes', () => {
     expect(runs).toHaveLength(0);
     expect(await supervisor.knownHostsFile()).toBe(`${path}/known_hosts`);
     expect(existsSync(`${folder.path}/known_hosts`)).toBe(true);
-    expect(await supervisor.publicKeyFile(ID, 'ssh-ed25519 AAAA')).toBe(`${path}/github-77.pub`);
+    expect(await supervisor.publicKeyFile(ID, 'ssh-ed25519 AAAA')).toBe(`${path}/${ID}.pub`);
   });
 
-  test('bytes count, not characters: 44 characters that are 87 bytes make a socket of 102 bytes, refused', async () => {
+  test('bytes count, not characters: a multibyte folder exceeds the actual socket byte limit', async () => {
     const { tools, runs } = scripted(() => result(0));
     const path = `/${'é'.repeat(43)}`;
     const supervisor = new AgentSupervisor(tools, { ...folder, path }, stubClock(false).clock, quiet, bareNames);

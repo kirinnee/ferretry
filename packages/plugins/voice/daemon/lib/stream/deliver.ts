@@ -30,7 +30,7 @@ interface DeliverParts {
   readonly kept?: {
     readonly keep: (ferretId: string, kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'>) => boolean;
   };
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
 }
@@ -51,12 +51,22 @@ export interface DeliverHost {
   readonly settle: (outcome: TurnOutcome) => void;
 }
 
+/** The clock marks (ms) of a finished turn: the end of the voice, the flush's start and end (the phone's proof starts where the flush ends). */
+export interface TurnMarks {
+  readonly speechEndMs: number;
+  readonly flushStartMs: number;
+  readonly flushEndMs: number;
+}
+
+const lap = (from: number, to: number): number => Math.max(0, Math.round(to - from));
+
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
 
   constructor(private readonly host: DeliverHost) {}
 
-  async deliver(text: string, turn: number): Promise<void> {
+  async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+    const arrivedMs = this.host.parts.clock.nowMs();
     const { host } = this;
     const { parts } = host;
     // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
@@ -82,7 +92,13 @@ export class Deliverer {
     host.said.delivered(sending);
     if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
-    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn });
+    // Where the time went, in whole milliseconds (numbers only, never words); words held from an earlier turn have no marks.
+    const timing = marks && {
+      pauseLagMs: lap(marks.speechEndMs, marks.flushStartMs),
+      flushMs: lap(marks.flushStartMs, marks.flushEndMs),
+      proofMs: lap(marks.flushEndMs, arrivedMs),
+    };
+    parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, ...timing });
     host.settle({ turn, outcome: 'sent', sendId });
   }
 

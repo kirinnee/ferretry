@@ -89,8 +89,8 @@ const project = ProjectInfoSchema.parse({
   git: { commonDirectory: `${HOME}/work/clients/acme/.git` },
 });
 const ACCOUNTS = [
-  { id: 'github-101', login: 'sam-dev', keys: {} },
-  { id: 'github-202', login: 'sam-at-work', keys: { ssh: { hostKeyId: '1', title: 'Ferretry' } } },
+  { id: 'github-101', login: 'sam-dev' },
+  { id: 'github-202', login: 'sam-at-work' },
 ];
 
 /**
@@ -227,11 +227,6 @@ const client: ProjectsClient = {
     if (route === 'PUT /v1/config/file') return { outcome: 'applied' } as Answer;
     if (route === 'PUT /v1/projects/:id/accounts')
       return { ...project, accounts: (init?.body as { accounts: string[] } | undefined)?.accounts ?? [] } as Answer;
-    if (route === 'POST /v1/git-accounts/:id/keys')
-      return {
-        fingerprint: 'SHA256:Zq1kF0x2VdRk8n5mJc3oYwB7sLpA4tHeU9iGvNyXr6E',
-        registered: ['auth', 'signing'],
-      } as Answer;
     throw new Error(`no route ${route}`);
   },
 };

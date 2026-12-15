@@ -49,6 +49,8 @@ export function gitAccountRoutes(
   flows: DeviceFlows,
   accounts: GitAccountsService,
   record: (draft: AuditDraft) => Promise<void>,
+  /** Said once per connect, after the account is stored: the project keys follow it. */
+  onConnected: (id: string) => void = () => undefined,
 ) {
   return {
     'POST /v1/git-accounts/:provider/device': async (call: CallContext) => {
@@ -72,13 +74,15 @@ export function gitAccountRoutes(
       const status = GitDeviceFlowStatusSchema.parse(await flows.poll(flowId));
       // Recorded once per connect (the first poll that sees it done takes it), with the ACCOUNT id as the subject.
       const connected = status.status === 'done' ? flows.takeConnected(flowId) : undefined;
-      if (connected !== undefined)
+      if (connected !== undefined) {
         await record({
           event: auditKind(GIT_ACCOUNT_AUDIT.added),
           actor: actorOf(call),
           subject: connected,
           outcome: 'succeeded',
         }).catch(() => undefined);
+        onConnected(connected);
+      }
       return jsonResponse(status);
     },
     'GET /v1/git-accounts': async () => jsonResponse(GitAccountListSchema.parse(await accounts.list())),

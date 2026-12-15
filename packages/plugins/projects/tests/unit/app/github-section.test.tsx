@@ -7,16 +7,16 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import type { ProjectRepo, ProjectsConnectAccount, ProjectsConnectAccountProps } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { CREATE_STEPS, createProgress } from '../../../app/features/create-project/create-project-model.ts';
+import type { KeyFollow } from '../../../app/features/project-setup/sections/github-section.tsx';
 import { GithubStep } from '../../../app/features/create-project/github-step.tsx';
 import { useGitAccounts } from '../../../app/features/create-project/use-git-accounts.ts';
 import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
 
 const ACCOUNTS = 'GET /v1/git-accounts';
-const KEYS = 'POST /v1/git-accounts/:id/keys';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
 const WRITE = 'PUT /v1/config/file';
 
-const account = (id: string, login: string, keyed = true) => ({ id, login, keys: keyed ? { ssh: { id: 1 } } : {} });
+const account = (id: string, login: string) => ({ id, login });
 const repo = (path: string, owner: string, name: string, via?: string): ProjectRepo => ({
   path,
   remote: `https://github.com/${owner}/${name}`,
@@ -56,6 +56,7 @@ function Harness(props: {
   linked?: string[][];
   nexts?: string[];
   project?: typeof ANSWERED & { accounts?: string[] };
+  keyFollow?: KeyFollow;
 }) {
   const accounts = useGitAccounts(props.client);
   return (
@@ -68,6 +69,7 @@ function Harness(props: {
       accounts={accounts}
       onLinked={ids => props.linked?.push([...ids])}
       onNext={() => props.nexts?.push('next')}
+      keyFollow={props.keyFollow ?? { firstMs: 1, maxMs: 2, budgetMs: 400, wait: async () => undefined }}
     />
   );
 }
@@ -81,6 +83,7 @@ const open = async (
     nexts?: string[];
     client?: ProjectsClient;
     project?: typeof ANSWERED & { accounts?: string[] };
+    keyFollow?: KeyFollow;
   } = {},
 ) => {
   const calls: Call[] = [];
@@ -102,6 +105,7 @@ const open = async (
       {...(options.linked === undefined ? {} : { linked: options.linked })}
       {...(options.nexts === undefined ? {} : { nexts: options.nexts })}
       {...(options.project === undefined ? {} : { project: options.project })}
+      {...(options.keyFollow === undefined ? {} : { keyFollow: options.keyFollow })}
     />,
   );
   return { mounted, calls };
@@ -181,39 +185,147 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
-  it('links an account with no push key without claiming ferrets push as it, and keeps the key control', async () => {
-    const { mounted } = await open({
-      [ACCOUNTS]: [account('acc_1', 'octocat', false)],
-      [KEYS]: { fingerprint: 'SHA256:abc', registered: ['auth', 'signing'] },
-    });
+  it('asks for no key (the project gets its own when it is linked) and says so, with the one SAML step, once the key record confirms it', async () => {
+    const checked: unknown[] = [];
+    const { mounted, calls } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async (project, accounts) => {
+            checked.push({ project, accounts });
+            return { phase: 'ready' };
+          },
+        },
+      },
+    );
     await listed(mounted);
     await pick(mounted, 'acc_1');
+    expect(mounted.container.textContent).not.toContain('push key');
+    expect(button(mounted, 'Use this account').disabled).toBe(false);
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
     await press(button(mounted, 'Use this account'));
-    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
-    const line = must(mounted.container.querySelector('[data-github-saved]'), 'the saved line');
-    expect(line.getAttribute('data-github-pushes')).toBe('false');
-    expect(line.textContent).not.toContain('push as');
-    expect(line.textContent).toContain('no push key yet');
-    expect(mounted.container.querySelector('[data-github-key="missing"]')).not.toBeNull();
-    // Once the key is made, the claim is true and is said.
-    await press(button(mounted, 'Set up push and signing'));
-    await settled(mounted, c => c.querySelector('[data-github-pushes="true"]') !== null, 'the claim');
-    expect(must(mounted.container.querySelector('[data-github-saved]'), 'the line').textContent).toContain(
-      'Ferrets here push as @octocat.',
-    );
+    await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
+    const sentence = must(mounted.container.querySelector('[data-github-key-sentence]'), 'it').textContent ?? '';
+    expect(sentence).toContain('Ferretry made a key for this project on @octocat.');
+    expect(sentence).toContain('On SAML-SSO orgs, authorise it once');
+    expect(mounted.container.querySelector('a[href="https://github.com/settings/keys"]')).not.toBeNull();
+    // The key itself is the daemon's: nothing here asks any route to make one.
+    expect(calls.some(call => call.route.startsWith('POST') && call.route.includes('/keys'))).toBe(false);
+    expect(checked).toContainEqual({ project: ANSWERED.id, accounts: ['acc_1'] });
     await mounted.unmount();
   });
 
-  it('treats a signing-only account as having no push key, and offers the key', async () => {
-    const signingOnly = { id: 'acc_1', login: 'octocat', keys: { signing: { id: 2 } } };
-    const { mounted } = await open({ [ACCOUNTS]: [signingOnly] });
+  it('keeps success words hidden until the key record confirms it, and says why provisioning failed', async () => {
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => ({ phase: 'failed', message: 'GitHub refused the key' }),
+        },
+      },
+    );
     await listed(mounted);
     await pick(mounted, 'acc_1');
     await press(button(mounted, 'Use this account'));
-    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
-    expect(mounted.container.querySelector('[data-github-saved]')?.textContent).not.toContain('push as');
-    expect(mounted.container.querySelector('[data-github-key="missing"]')).not.toBeNull();
-    expect(button(mounted, 'Set up push and signing').disabled).toBe(false);
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
+      'the key refusal',
+    );
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('says the key is being made while it waits, and "still working" only when the wait runs out', async () => {
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let held = true;
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        // The first wait is held, so the screen can be read while the key is still pending.
+        keyFollow: { firstMs: 1, maxMs: 2, budgetMs: 400, wait: () => (held ? gate : Promise.resolve()) },
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return { phase: 'waiting' };
+          },
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-key-status]') !== null, 'the pending key');
+    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain('being made');
+    held = false;
+    release();
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('still working'),
+      'the budget to run out',
+    );
+    expect(mounted.container.querySelector('[data-github-key-status]')?.textContent).toContain(
+      'check the account screen',
+    );
+    expect(reads).toBeGreaterThan(20);
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('keeps reading past the old window: a key that is ready after 40 reads replaces "being made"', async () => {
+    let reads = 0;
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return reads > 40 ? { phase: 'ready' } : { phase: 'waiting' };
+          },
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-key-sentence]') !== null, 'the key sentence');
+    expect(reads).toBe(41);
+    expect(mounted.container.querySelector('[data-github-key-status]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('keeps reading past the old window: a refusal that arrives after 40 reads replaces "being made"', async () => {
+    let reads = 0;
+    const { mounted } = await open(
+      { [ACCOUNTS]: [account('acc_1', 'octocat')] },
+      {
+        provided: {
+          panel: () => null,
+          projectKeyStatus: async () => {
+            reads += 1;
+            return reads > 40 ? { phase: 'failed', message: 'GitHub refused the key' } : { phase: 'waiting' };
+          },
+        },
+      },
+    );
+    await listed(mounted);
+    await pick(mounted, 'acc_1');
+    await press(button(mounted, 'Use this account'));
+    await settled(
+      mounted,
+      c => (c.querySelector('[data-github-key-status]')?.textContent ?? '').includes('GitHub refused'),
+      'the late refusal',
+    );
+    expect(reads).toBe(41);
+    expect(mounted.container.querySelector('[data-github-key-sentence]')).toBeNull();
     await mounted.unmount();
   });
 
@@ -296,38 +408,6 @@ describe('the GitHub step body', () => {
     await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the card'));
     await settled(mounted, () => radio(mounted, 'acc_3').checked, 'the new account picked');
     await mounted.unmount();
-  });
-
-  it('offers a push key to a picked account without one, shows the key made, and states a refusal as worded', async () => {
-    const { mounted, calls } = await open({
-      [ACCOUNTS]: [account('acc_1', 'octocat', false)],
-      [KEYS]: refusal(409, 'GitHub refused the key (it may already be used by another account)', 'key_refused'),
-    });
-    await listed(mounted);
-    expect(mounted.container.querySelector('[data-github-key]')).toBeNull();
-    await pick(mounted, 'acc_1');
-    expect(must(mounted.container.querySelector('[data-github-key]'), 'the key line').textContent).toContain(
-      'no push key',
-    );
-    // A missing key does not block the press: the project can be set up and the key added after.
-    expect(button(mounted, 'Use this account').disabled).toBe(false);
-    await press(button(mounted, 'Set up push and signing'));
-    await settled(mounted, c => (c.textContent ?? '').includes('GitHub refused the key'), 'the refusal');
-    expect(calls.find(call => call.route === KEYS)).toMatchObject({
-      params: { id: 'acc_1' },
-      body: { purpose: 'both' },
-    });
-    await mounted.unmount();
-
-    const ok = await open({
-      [ACCOUNTS]: [account('acc_1', 'octocat', false)],
-      [KEYS]: { fingerprint: 'SHA256:abc', registered: ['auth', 'signing'] },
-    });
-    await listed(ok.mounted);
-    await pick(ok.mounted, 'acc_1');
-    await press(button(ok.mounted, 'Set up push and signing'));
-    await settled(ok.mounted, c => (c.textContent ?? '').includes('SHA256:abc'), 'the key');
-    await ok.mounted.unmount();
   });
 
   it('shows the daemon’s refusal of the link beside Next and keeps the step', async () => {

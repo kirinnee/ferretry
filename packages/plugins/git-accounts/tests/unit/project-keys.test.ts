@@ -1,0 +1,471 @@
+/**
+ * A project's own SSH key (P7): made when a project gets an account, replaced (old one first) when its account changes,
+ * removed with the project, kept in a waiting list when GitHub will not delete it, and handed to a launch by the PROJECT
+ * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
+import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
+import type { ChildHandle, SpawnOptions, SpawnResult, StatePort } from '@ferretry/kernel/contract';
+import { testHost } from '@ferretry/kernel/testing';
+import {
+  GIT_ACCOUNT_KEYS,
+  GitProjectKeysAnswerSchema,
+  type GitProjectKeysAnswer,
+  GitAccountsPort,
+  NO_SECRET_FIELDS,
+  GitProjectKeySchema,
+  projectKeyName,
+} from '../../contract/index.ts';
+import { ProjectAccountsChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { gitAccountsDaemon } from '../../daemon/index.ts';
+import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
+import { titleFor } from '../../daemon/features/project-keys/service.ts';
+import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
+import { ghHost } from './gh-host.ts';
+import { tmpRunFolder } from './run-folder.ts';
+import { fakeCheckouts } from './fake-checkouts.ts';
+
+const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
+afterAll(() => {
+  for (const folder of folders) folder.destroy();
+});
+
+const baseName = (program: string) => program.slice(program.lastIndexOf('/') + 1);
+const CLIENT = 'Ov23FAKECLIENTID';
+const A = 'github-4242';
+const B = 'github-77';
+const P1 = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
+const P2 = '9d4e7a20-bbbb-4ccc-8ddd-0123456789ab';
+
+class SpySealed extends FakeSealedDocuments {
+  keys: SealedDocumentHandle | undefined;
+  override open(own: StatePort, document: SealedDocumentDef): SealedDocumentHandle {
+    const opened = super.open(own, document);
+    if (document === GIT_ACCOUNT_KEYS) this.keys = opened;
+    return opened;
+  }
+}
+
+interface Registered {
+  id: number;
+  title: string;
+  key: string;
+}
+
+/** GitHub's key endpoints over the scripted device-flow fake. */
+class KeyGithub extends FakeGithub {
+  readonly keys: Registered[] = [];
+  readonly signing: Registered[] = [];
+  /** Every key call in order, as `METHOD path`. */
+  readonly order: string[] = [];
+  /** A status answered instead of the usual one, by `METHOD path`. */
+  refuse = new Map<string, number>();
+  #next = 100;
+
+  readonly keyFetch = async (url: URL, init?: RequestInit): Promise<Response> => {
+    const method = init?.method ?? 'GET';
+    const path = url.pathname;
+    const list = path.startsWith('/user/keys')
+      ? this.keys
+      : path.startsWith('/user/ssh_signing_keys')
+        ? this.signing
+        : undefined;
+    if (url.host !== 'api.github.com' || list === undefined) return await this.fetch(url, init);
+    this.order.push(`${method} ${path}`);
+    const status = this.refuse.get(`${method} ${path}`);
+    if (method === 'POST') {
+      if (status !== undefined) return Response.json({ message: 'Validation Failed' }, { status });
+      const body = JSON.parse(String(init?.body)) as { title: string; key: string };
+      this.#next += 1;
+      list.push({ id: this.#next, ...body });
+      return Response.json({ id: this.#next, ...body }, { status: 201 });
+    }
+    if (method === 'DELETE') {
+      if (status !== undefined) return new Response(null, { status });
+      const id = Number(path.split('/').at(-1));
+      const at = list.findIndex(entry => entry.id === id);
+      if (at < 0) return new Response(null, { status: 404 });
+      list.splice(at, 1);
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(list);
+  };
+}
+
+/** Records every spawn; answers `ssh-add` as a running agent would. */
+function recorder() {
+  const runs: Array<{ program: string; args: readonly string[]; options?: SpawnOptions }> = [];
+  const starts: Array<{ program: string; args: readonly string[] }> = [];
+  const killed: string[] = [];
+  const fakeStart = (program: string, args: readonly string[]): ChildHandle => {
+    starts.push({ program, args });
+    let end: (code: number | null) => void = () => undefined;
+    const exited = new Promise<number | null>(resolve => {
+      end = resolve;
+    });
+    const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
+    return {
+      pid: 4321,
+      stdout: empty(),
+      stderr: empty(),
+      write: () => undefined,
+      kill: signal => {
+        killed.push(`${args.at(-1) ?? ''}:${signal ?? 'SIGTERM'}`);
+        end(null);
+      },
+      exited,
+      pipes: [],
+      closePipes: () => undefined,
+    };
+  };
+  const fakeRun = (program: string, args: readonly string[], options?: SpawnOptions): SpawnResult => {
+    runs.push({ program, args, ...(options === undefined ? {} : { options }) });
+    return { exitCode: program === 'ssh-add' && args[0] === '-l' ? 1 : 0, signal: null, stdout: '', stderr: '' };
+  };
+  return { runs, starts, killed, fakeStart, fakeRun };
+}
+
+type Source = { parts(spec: object): Promise<readonly LaunchPart[]> };
+interface Project {
+  id: string;
+  name: string;
+  path: string;
+  accounts?: string[];
+  [key: string]: unknown;
+}
+
+async function boot(github: KeyGithub, initial: Project[]) {
+  const rec = recorder();
+  const sealed = new SpySealed();
+  const gate = new FakeGate();
+  const runFolder = tmpRunFolder();
+  folders.push(runFolder);
+  const projects = { list: [...initial] as Project[], down: false };
+  const held: { source?: Source } = {};
+  const impl = gitAccountsDaemon({
+    runFolder,
+    commonDirectory: folder =>
+      fakeCheckouts(projects.list as never, {
+        '/work-worktrees/app-3f2b8c1e/feature-x': '/work/app',
+        '/home/u-worktrees/renamed-3f2b8c1e/x': '/work/app',
+      })(folder),
+  });
+  const wrapped = {
+    ...impl,
+    build: (ctx: never) => {
+      const half = (impl.build as (ctx: never) => unknown)(ctx) as {
+        hooks: { 'launch.parts': () => readonly { item: Source }[] };
+      };
+      held.source = half.hooks['launch.parts']()[0]?.item;
+      return half;
+    },
+  } as unknown as ReturnType<typeof gitAccountsDaemon>;
+  const host = await testHost({
+    plugins: [wrapped],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: { sealed, gate },
+    uses: {
+      projects: {
+        list: async () => {
+          if (projects.down) throw new Error('projects is not answering');
+          return projects.list;
+        },
+      },
+    },
+    fetch: github.keyFetch,
+    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add']),
+    spawn: (program, args, options) => rec.fakeRun(baseName(program), args, options),
+    start: (program, args) => rec.fakeStart(baseName(program), args),
+    config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
+  });
+  const responses: string[] = [];
+  const request = async (method: string, path: string, body?: unknown) => {
+    const response = await host.request(method, path, body === undefined ? {} : { body });
+    responses.push(response.body);
+    return response;
+  };
+  const connect = async (user: { id: number; login: string }) => {
+    github.user = { ...user, name: user.login, avatar_url: `https://avatars.example/u/${String(user.id)}` };
+    github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user user:email write:public_key repo read:org' }];
+    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    await host.clock.advance(5000);
+    await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
+  };
+  const read = async (): Promise<GitProjectKeysAnswer> =>
+    GitProjectKeysAnswerSchema.parse((await request('GET', '/v1/git-accounts/project-keys')).json());
+  /** The reconcile after an event runs on its own; wait until `done` says it has landed. */
+  const until = async (done: (answer: GitProjectKeysAnswer) => boolean): Promise<GitProjectKeysAnswer> => {
+    for (let round = 0; round < 400; round += 1) {
+      await host.settle();
+      const answer = await read();
+      if (done(answer) && answer.keys.every(key => key.complete)) return answer;
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
+  };
+  responses.length = 0;
+  return { host, rec, sealed, gate, github, projects, request, connect, read, until, runFolder, held, responses };
+}
+
+const app = (extra: Partial<Project> = {}): Project => ({
+  id: P1,
+  name: 'App',
+  path: '/work/app',
+  source: 'existing-folder',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  ...extra,
+});
+
+describe('a key is made when a project gets an account', () => {
+  test('one ed25519 key for the project on its account, registered by its PUBLIC half for pushing and for signing, titled with the project', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const answer = await world.until(each => each.keys.length === 1);
+    const key = GitProjectKeySchema.parse(answer.keys[0]);
+    expect(key).toMatchObject({ projectId: P1, accountId: A, projectName: 'App', complete: true });
+    expect(key.title).toBe('Ferretry test-daemon · App');
+    expect(github.keys).toHaveLength(1);
+    expect(github.signing).toHaveLength(1);
+    expect(github.keys[0]?.title).toBe(key.title);
+    // What GitHub got is `type body`: the public half, no comment.
+    expect(github.keys[0]?.key).toBe(key.publicKey.split(' ').slice(0, 2).join(' '));
+    expect(github.signing[0]?.key).toBe(github.keys[0]?.key as string);
+    expect(key.authKeyId).toBe(String(github.keys[0]?.id));
+    expect(key.signingKeyId).toBe(String(github.signing[0]?.id));
+    // The private half is sealed under <project>:<account>.
+    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
+    expect(await world.sealed.keys?.get(projectKeyName(P1, A) as never)).toContain('BEGIN OPENSSH PRIVATE KEY');
+  });
+
+  test('a project with no account, or an account that is not connected, gets no key and nothing is sent to GitHub', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app(), app({ id: P2, name: 'Other', path: '/work/other', accounts: [B] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(() => true);
+    await world.host.settle();
+    expect((await world.read()).keys).toEqual([]);
+    expect(github.order).toEqual([]);
+  });
+
+  test('GitHub refusing the key leaves nothing behind: no record, no sealed key, and the screen is told why', async () => {
+    const github = new KeyGithub();
+    github.refuse.set('POST /user/keys', 422);
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const answer = await world.until(each => each.problems.length === 1);
+    expect(answer.keys).toEqual([]);
+    expect(answer.problems[0]).toMatchObject({ projectId: P1, accountId: A });
+    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(github.keys).toEqual([]);
+  });
+
+  test('the answer, the audit trail and the logs hold no private key; ssh-add gets it on stdin only', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    // Make the agent start, so ssh-add runs.
+    const port = world.host.provided(GitAccountsPort);
+    const socket = await port.agentSocket(A as never, P1);
+    expect(socket).toBeDefined();
+    const sealedText = (await world.sealed.keys?.get(projectKeyName(P1, A) as never)) ?? '';
+    const secretLines = (JSON.parse(sealedText) as { privateKey: string }).privateKey
+      .split('\n')
+      .filter(line => line.length > 20 && !line.startsWith('-----'));
+    const everything = [
+      ...world.responses,
+      ...world.host.logs.map(log => `${log.message} ${JSON.stringify(log.fields ?? {})}`),
+      JSON.stringify(world.gate.audits ?? []),
+      JSON.stringify(world.rec.starts),
+      JSON.stringify(world.rec.runs.map(run => ({ args: run.args, env: run.options?.env }))),
+    ].join('\n');
+    expect(everything).not.toContain('PRIVATE KEY');
+    expect(everything).not.toContain(FAKE_TOKEN);
+    for (const line of secretLines) expect(everything).not.toContain(line);
+    const add = world.rec.runs.find(run => run.program === 'ssh-add' && run.args[0] === '-');
+    expect(add?.options?.stdin).toContain('BEGIN OPENSSH PRIVATE KEY');
+    expect(add?.options?.sealed).toBe(true);
+    for (const name of readdirSync(world.runFolder.path).filter(entry => !entry.endsWith('.sock')))
+      expect(readFileSync(`${world.runFolder.path}/${name}`, 'utf8')).not.toContain('PRIVATE KEY');
+  });
+
+  test('no wire shape of a project key names a secret field', () => {
+    expect(Object.keys(GitProjectKeySchema.shape).filter(name => NO_SECRET_FIELDS.test(name))).toEqual([]);
+  });
+});
+
+describe('a project that changes account', () => {
+  test('the old key is deleted from the old account BEFORE the new one is made', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    await world.connect({ id: 77, login: 'hubot' });
+    github.order.length = 0;
+    world.projects.list = [app({ accounts: [B] })];
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    const answer = await world.until(each => each.keys.length === 1 && each.keys[0]?.accountId === B);
+    expect(answer.keys[0]?.accountId).toBe(B);
+    const firstPost = github.order.findIndex(entry => entry.startsWith('POST'));
+    const lastDelete = github.order.map(entry => entry.startsWith('DELETE')).lastIndexOf(true);
+    expect(lastDelete).toBeGreaterThanOrEqual(0);
+    expect(lastDelete).toBeLessThan(firstPost);
+    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, B)]);
+    expect(github.keys).toHaveLength(1);
+  });
+});
+
+describe('a project that goes', () => {
+  test('ProjectRemoved deletes the key at GitHub, then the sealed key, the record and the agent', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    await world.host.provided(GitAccountsPort).agentSocket(A as never, P1);
+    expect(world.rec.starts).toHaveLength(1);
+    world.projects.list = [];
+    world.host.emit(ProjectRemoved, { id: P1 as never });
+    const answer = await world.until(each => each.keys.length === 0);
+    expect(answer.pending).toEqual([]);
+    expect(github.keys).toEqual([]);
+    expect(github.signing).toEqual([]);
+    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(world.rec.killed).toHaveLength(1);
+    expect(world.gate.audits?.some(each => JSON.stringify(each).includes('project-key-removed'))).toBe(true);
+  });
+
+  test('a delete GitHub does not take is kept to retry, said on the screen, and retried on the next change', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const made = await world.until(each => each.keys.length === 1);
+    const authId = made.keys[0]?.authKeyId as string;
+    github.refuse.set(`DELETE /user/keys/${authId}`, 502);
+    world.projects.list = [];
+    world.host.emit(ProjectRemoved, { id: P1 as never });
+    const waiting = await world.until(each => each.keys.length === 0 && each.pending.length === 1);
+    expect(waiting.pending[0]).toMatchObject({ accountId: A, kind: 'auth', hostKeyId: authId, projectName: 'App' });
+    // The signing registration went; the private half is gone either way.
+    expect(github.signing).toEqual([]);
+    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(github.keys).toHaveLength(1);
+    // GitHub is back: any later change retries it.
+    github.refuse.clear();
+    world.host.emit(ProjectRemoved, { id: P2 as never });
+    await world.until(each => each.pending.length === 0);
+    expect(github.keys).toEqual([]);
+  });
+
+  test('a project list that cannot be read is NOT "no projects": nothing is removed', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    world.projects.down = true;
+    world.host.emit(ProjectRemoved, { id: P2 as never });
+    await world.host.settle();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect((await world.read()).keys).toHaveLength(1);
+    expect(github.keys).toHaveLength(1);
+  });
+
+  test('removing the account deletes every key made on it, with its token, and names any GitHub will not delete', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [
+      app({ accounts: [A] }),
+      app({ id: P2, name: 'Other', path: '/work/other', accounts: [A] }),
+    ]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const made = await world.until(each => each.keys.length === 2);
+    expect(github.keys).toHaveLength(2);
+    const stuck = made.keys.find(each => each.projectId === P2)?.signingKeyId as string;
+    github.refuse.set(`DELETE /user/ssh_signing_keys/${stuck}`, 403);
+    const removed = (await world.request('DELETE', `/v1/git-accounts/${A}`)).json<{ keysLeftOnProvider: string[] }>();
+    expect(removed.keysLeftOnProvider).toEqual([titleFor('test-daemon', 'Other')]);
+    expect(github.keys).toEqual([]);
+    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect((await world.read()).keys).toEqual([]);
+    expect(world.rec.killed.length).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('a launch gets the project’s key', () => {
+  const spec = (folder: string) => ({ folder }) as object;
+  const envOf = (parts: readonly LaunchPart[]) =>
+    (parts.find(part => part.kind === 'pane-env') as { env: Record<string, string> } | undefined)?.env;
+
+  test('the folder, a repository inside it and a work tree OUTSIDE it all resolve to the project key; nothing else does', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sock`;
+    for (const folder of [
+      '/work/app',
+      '/work/app/src',
+      '/work-worktrees/app-3f2b8c1e/feature-x',
+      '/home/u-worktrees/renamed-3f2b8c1e/x/y',
+    ]) {
+      const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
+      expect(env?.['SSH_AUTH_SOCK']).toBe(socket);
+      expect(Object.values(env ?? {}).some(value => value.includes(`IdentityAgent=${socket}`))).toBe(true);
+    }
+    expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
+    expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+  });
+
+  test('the environment is paths and words: no private key, no token, nothing in an argument', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const parts = (await world.held.source?.parts(spec('/work/app'))) ?? [];
+    const text = JSON.stringify(parts);
+    expect(text).not.toMatch(/PRIVATE KEY|gho_|GH_TOKEN/u);
+    for (const run of world.rec.runs) expect(run.args.join(' ')).not.toContain('PRIVATE KEY');
+    for (const start of world.rec.starts) expect(start.args.join(' ')).not.toContain('PRIVATE KEY');
+  });
+
+  test('a project with an account whose key cannot be made is handed no identity at all, never the machine’s own', async () => {
+    const github = new KeyGithub();
+    github.refuse.set('POST /user/keys', 502);
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.problems.length === 1);
+    const parts = (await world.held.source?.parts(spec('/work/app'))) ?? [];
+    expect(parts.some(part => part.kind === 'instruction' && part.id === 'git-accounts-key-unavailable')).toBe(true);
+    expect(envOf(parts)?.['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
+    expect(envOf(parts)?.['SSH_AUTH_SOCK']).toBeUndefined();
+  });
+
+  test('the same project key is what the port hands any other caller (the push check asks the same function)', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const port = world.host.provided(GitAccountsPort);
+    const socket = await port.agentSocket(A as never, P1);
+    expect(socket).toBe(`${world.runFolder.path}/${agentKey(P1, A)}.sock`);
+    expect(await port.agentSocket(A as never, P2)).toBeUndefined();
+  });
+});
+
+describe('the agent socket path', () => {
+  test('a key name is 19 bytes whatever the ids, and the longest plausible macOS folder still fits a unix socket (104 bytes)', () => {
+    const name = agentKey(P1, 'github-12345678901234567890');
+    expect(name).toMatch(/^pk-[0-9a-f]{16}$/u);
+    expect(name.length).toBe(19);
+    expect(agentKey(P1, A)).not.toBe(agentKey(P2, A));
+    expect(agentKey(P1, A)).not.toBe(agentKey(P1, B));
+    expect(agentKey(P1, A)).toBe(agentKey(P1, A));
+    const folder = `/Users/${'u'.repeat(32)}/.ferretry/state/git-accounts/downloads`;
+    expect(`${folder}/${name}.sock`.length).toBeLessThan(104);
+    // The project id alone (36 bytes) would not have: that is why the name is a digest.
+    expect(`${folder}/${P1}.sock`.length).toBeGreaterThan(`${folder}/${name}.sock`.length);
+  });
+});

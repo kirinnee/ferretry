@@ -7,8 +7,8 @@ import {
   pushLine,
 } from '../../../app/features/project-setup/github-model.ts';
 
-const octocat = { id: 'acc_1', login: 'octocat', keys: {} };
-const hubot = { id: 'acc_2', login: 'hubot', keys: {} };
+const octocat = { id: 'acc_1', login: 'octocat' };
+const hubot = { id: 'acc_2', login: 'hubot' };
 const github = (path: string, account?: string) => ({
   path,
   remote: `https://github.com/o/${path}`,

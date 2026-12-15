@@ -10,7 +10,7 @@ import { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
 import {
   type AgentProcess,
   type AgentProcessTable,
-  ownAgentAccount,
+  ownAgentKey,
   sweepLeftoverAgents,
 } from '../../daemon/features/ssh-keys/sweep.ts';
 import { bareNames, tmpRunFolder } from './run-folder.ts';
@@ -21,7 +21,7 @@ const SELF = 4000;
 const quiet = { warn: () => undefined };
 const instant: Pick<Clock, 'sleep'> = { sleep: async () => undefined };
 const agent = (pid: number, args: string, uid = ME): AgentProcess => ({ pid, uid, args });
-const OWN = `ssh-agent -D -a ${FOLDER}/github-77.sock`;
+const OWN = `ssh-agent -D -a ${FOLDER}/pk-0000000000000077.sock`;
 
 /** A process table over a made-up machine: `terminate` ends a process only when `signalable` says so. */
 function machine(initial: readonly AgentProcess[], signalable: (pid: number) => boolean = () => true) {
@@ -42,30 +42,27 @@ function machine(initial: readonly AgentProcess[], signalable: (pid: number) => 
 
 describe('which processes are this daemon’s own agents', () => {
   test.each([
-    [OWN, 'github-77'],
-    [`/usr/bin/ssh-agent -D -a ${FOLDER}/github-9007199254740991.sock`, 'github-9007199254740991'],
-  ])('%j is account %j', (args, account) => expect(ownAgentAccount(args, FOLDER)).toBe(account as GitAccountId));
+    [OWN, 'pk-0000000000000077'],
+    [`/usr/bin/ssh-agent -D -a ${FOLDER}/pk-1234567890abcdef.sock`, 'pk-1234567890abcdef'],
+  ])('%j is account %j', (args, account) => expect(ownAgentKey(args, FOLDER)).toBe(account as GitAccountId));
 
   test.each([
     ['the person’s own login agent (a temp folder of its own)', 'ssh-agent -l -a /tmp/ssh-AbCd/agent.1'],
     [
       'an agent of another folder (another install)',
-      'ssh-agent -D -a /other/state/git-accounts/downloads/github-77.sock',
+      'ssh-agent -D -a /other/state/git-accounts/downloads/pk-0000000000000077.sock',
     ],
-    ['an agent in a folder that only starts with ours', `ssh-agent -D -a ${FOLDER}-b/github-77.sock`],
+    ['an agent in a folder that only starts with ours', `ssh-agent -D -a ${FOLDER}-b/pk-0000000000000077.sock`],
     ['another prefix in our folder', `ssh-agent -D -a ${FOLDER}/other_77.sock`],
     ['a name that is not an account id', `ssh-agent -D -a ${FOLDER}/gha_x.sock`],
-    ['a provider no forge is registered for', `ssh-agent -D -a ${FOLDER}/personal-77.sock`],
-    ['a user id the registered forge cannot generate', `ssh-agent -D -a ${FOLDER}/github-abc.sock`],
-    ['a user id with a leading zero', `ssh-agent -D -a ${FOLDER}/github-077.sock`],
-    ['a path that climbs out', `ssh-agent -D -a ${FOLDER}/../github-77.sock`],
-    ['a path below a subfolder', `ssh-agent -D -a ${FOLDER}/sub/github-77.sock`],
-    ['another flag set', `ssh-agent -a ${FOLDER}/github-77.sock`],
+    ['a path that climbs out', `ssh-agent -D -a ${FOLDER}/../pk-0000000000000077.sock`],
+    ['a path below a subfolder', `ssh-agent -D -a ${FOLDER}/sub/pk-0000000000000077.sock`],
+    ['another flag set', `ssh-agent -a ${FOLDER}/pk-0000000000000077.sock`],
     ['extra words after the socket', `${OWN} -x`],
-    ['another program with the same words', `not-ssh-agent -D -a ${FOLDER}/github-77.sock`],
+    ['another program with the same words', `not-ssh-agent -D -a ${FOLDER}/pk-0000000000000077.sock`],
     ['a shell that merely mentions it', `sh -c ${OWN}`],
     ['an empty line', ''],
-  ])('%s is not', (_name, args) => expect(ownAgentAccount(args, FOLDER)).toBeUndefined());
+  ])('%s is not', (_name, args) => expect(ownAgentKey(args, FOLDER)).toBeUndefined());
 });
 
 describe('the boot sweep (fake processes)', () => {
@@ -102,26 +99,26 @@ describe('the boot sweep (fake processes)', () => {
     expect(await sweep(world.table, removed)).toBe(1);
     expect(world.signalled).toEqual([5001]);
     expect(world.alive()).toEqual([]);
-    expect(removed).toEqual(['github-77.sock']);
+    expect(removed).toEqual(['pk-0000000000000077.sock']);
   });
 
   test('only this folder, this prefix, this uid: every other process is untouched', async () => {
     const world = machine([
       agent(5001, OWN),
       agent(5002, OWN, ME + 1),
-      agent(5003, 'ssh-agent -D -a /other/state/git-accounts/downloads/github-77.sock'),
+      agent(5003, 'ssh-agent -D -a /other/state/git-accounts/downloads/pk-0000000000000077.sock'),
       agent(5004, `ssh-agent -D -a ${FOLDER}/other_1.sock`),
       agent(5005, 'ssh-agent -l -a /tmp/ssh-AbCd/agent.9'),
       agent(5006, 'sleep 300'),
       agent(1, OWN),
       agent(SELF, OWN),
-      agent(5007, `/usr/bin/ssh-agent -D -a ${FOLDER}/github-88.sock`),
+      agent(5007, `/usr/bin/ssh-agent -D -a ${FOLDER}/pk-0000000000000088.sock`),
     ]);
     const removed: string[] = [];
     expect(await sweep(world.table, removed)).toBe(2);
     expect(world.signalled.sort()).toEqual([5001, 5007]);
     expect(world.alive().sort()).toEqual([1, SELF, 5002, 5003, 5004, 5005, 5006]);
-    expect(removed.sort()).toEqual(['github-77.sock', 'github-88.sock']);
+    expect(removed.sort()).toEqual(['pk-0000000000000077.sock', 'pk-0000000000000088.sock']);
   });
 
   test('a daemon with no uid (-1) matches nobody', async () => {
@@ -187,7 +184,7 @@ describe('the boot sweep (fake processes)', () => {
       clock: { sleep: async () => void events.push('wait') },
       log: quiet,
     });
-    expect(events).toEqual(['terminate 5001', 'wait', 'remove github-77.sock']);
+    expect(events).toEqual(['terminate 5001', 'wait', 'remove pk-0000000000000077.sock']);
   });
 
   test('a process that refuses the signal is not claimed as ended', async () => {
@@ -199,7 +196,7 @@ describe('the boot sweep (fake processes)', () => {
 });
 
 describe('the supervisor ends leftovers BEFORE its first agent starts (boot)', () => {
-  const ID = 'github-77' as GitAccountId;
+  const ID = 'pk-0000000000000077' as GitAccountId;
   const result = (exitCode: number): SpawnResult => ({ exitCode, signal: null, stdout: '', stderr: '' });
 
   test('socketFor (what warm asks for) sweeps once, first; a second account does not sweep again', async () => {
@@ -251,8 +248,8 @@ describe('the supervisor ends leftovers BEFORE its first agent starts (boot)', (
         },
       );
       expect(await supervisor.socketFor(ID, async () => 'key')).toBe(`${folder.path}/${ID}.sock`);
-      expect(await supervisor.socketFor('github-78' as GitAccountId, async () => 'key')).toBe(
-        `${folder.path}/github-78.sock`,
+      expect(await supervisor.socketFor('pk-0000000000000078' as GitAccountId, async () => 'key')).toBe(
+        `${folder.path}/pk-0000000000000078.sock`,
       );
       // The stale agent was ended (while its socket was still there), then the new one started; the other folder's agent stays.
       expect(events).toEqual(['terminate 5001 stale-socket-present=true', 'start', 'start']);
@@ -289,7 +286,7 @@ describe('the pid is read again just before the signal (pid reuse)', () => {
   test.each([
     ['the pid is gone', undefined],
     ['the pid now runs another program', agent(5001, 'sleep 300')],
-    ['the pid now runs another agent line', agent(5001, `ssh-agent -D -a ${FOLDER}/github-99.sock`)],
+    ['the pid now runs another agent line', agent(5001, `ssh-agent -D -a ${FOLDER}/pk-0000000000000099.sock`)],
     ['the pid now belongs to another user', agent(5001, OWN, ME + 1)],
   ])('%s: it is NOT signalled', async (_name, now) => {
     const { table, signalled } = withRead(now);
@@ -328,14 +325,20 @@ describe('the table is read without running ps on Linux, and with an absolute sy
       writeFileSync(`${proc}/${pid}/cmdline`, cmdline);
       writeFileSync(`${proc}/${pid}/status`, `Name:\tx\nUid:\t${uids}\nGid:\t1\t1\t1\t1\n`);
     };
-    put('4242', 'ssh-agent\0-D\0-a\0/my folder/github-7.sock\0', '1000\t1000\t1000\t1000');
+    put('4242', 'ssh-agent\0-D\0-a\0/my folder/pk-0000000000000007.sock\0', '1000\t1000\t1000\t1000');
     put('4243', '', '1000\t1000\t1000\t1000');
     put('4244', 'su\0-c\0x\0', '1000\t0\t0\t0');
     mkdirSync(`${proc}/self`);
     const calls: string[] = [];
     const table = psAgentProcesses(neverRun(calls), { platform: 'linux', procRoot: proc });
-    expect(await table.list()).toEqual([{ pid: 4242, uid: 1000, args: 'ssh-agent -D -a /my folder/github-7.sock' }]);
-    expect(await table.read(4242)).toEqual({ pid: 4242, uid: 1000, args: 'ssh-agent -D -a /my folder/github-7.sock' });
+    expect(await table.list()).toEqual([
+      { pid: 4242, uid: 1000, args: 'ssh-agent -D -a /my folder/pk-0000000000000007.sock' },
+    ]);
+    expect(await table.read(4242)).toEqual({
+      pid: 4242,
+      uid: 1000,
+      args: 'ssh-agent -D -a /my folder/pk-0000000000000007.sock',
+    });
     expect(await table.read(4244)).toBeUndefined();
     expect(await table.read(9999)).toBeUndefined();
     expect(calls).toEqual([]);
@@ -357,13 +360,18 @@ describe('the table is read without running ps on Linux, and with an absolute sy
       {
         run: async program => {
           runs.push(program);
-          return { exitCode: 0, signal: null, stdout: ' 77 501 ssh-agent -D -a /x/github-1.sock\n', stderr: '' };
+          return {
+            exitCode: 0,
+            signal: null,
+            stdout: ' 77 501 ssh-agent -D -a /x/pk-0000000000000001.sock\n',
+            stderr: '',
+          };
         },
       },
       { platform: 'darwin', systemPs: [`${root}/missing-ps`, `${root}/ps`] },
     );
-    expect(await table.list()).toEqual([{ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' }]);
-    expect(await table.read(77)).toEqual({ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' });
+    expect(await table.list()).toEqual([{ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/pk-0000000000000001.sock' }]);
+    expect(await table.read(77)).toEqual({ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/pk-0000000000000001.sock' });
     expect(runs).toEqual([`${root}/ps`, `${root}/ps`]);
   });
 
@@ -401,7 +409,7 @@ describe('ps parsing', () => {
       parsePsListing(
         [
           '    1     0 /sbin/init splash',
-          ' 4242  1000 ssh-agent -D -a /my folder/github-7.sock  ',
+          ' 4242  1000 ssh-agent -D -a /my folder/pk-0000000000000007.sock  ',
           'garbage',
           '',
           '  77 1000',
@@ -409,7 +417,7 @@ describe('ps parsing', () => {
       ),
     ).toEqual([
       { pid: 1, uid: 0, args: '/sbin/init splash' },
-      { pid: 4242, uid: 1000, args: 'ssh-agent -D -a /my folder/github-7.sock' },
+      { pid: 4242, uid: 1000, args: 'ssh-agent -D -a /my folder/pk-0000000000000007.sock' },
     ]);
   });
 });
@@ -461,12 +469,12 @@ describe.skipIf(!HAVE || getuid === undefined || process.platform !== 'linux')(
       folders.push(folder);
       const strangers = mkdtempSync(`${tmpdir()}/e6-other-`);
       roots.push(strangers);
-      const ours = fakeAgent(`${folder.path}/github-77.sock`);
-      const theirs = fakeAgent(`${strangers}/github-77.sock`);
+      const ours = fakeAgent(`${folder.path}/pk-0000000000000077.sock`);
+      const theirs = fakeAgent(`${strangers}/pk-0000000000000077.sock`);
       // Files as the dead daemon left them: our socket, and a foreign one in the same folder.
-      closeSync(openSync(`${folder.path}/github-77.sock`, 'w'));
+      closeSync(openSync(`${folder.path}/pk-0000000000000077.sock`, 'w'));
       closeSync(openSync(`${folder.path}/stranger.sock`, 'w'));
-      closeSync(openSync(`${strangers}/github-77.sock`, 'w'));
+      closeSync(openSync(`${strangers}/pk-0000000000000077.sock`, 'w'));
       const table = psAgentProcesses(spawn());
       // The fake agents are listed under their command lines before the sweep…
       expect(
@@ -474,8 +482,8 @@ describe.skipIf(!HAVE || getuid === undefined || process.platform !== 'linux')(
           const listed = (await table.list()) ?? [];
           // By command line too: until `bash` has `exec`ed, its pid is listed under the `bash -c …` it started with.
           return [
-            [ours.pid, `${folder.path}/github-77.sock`],
-            [theirs.pid, `${strangers}/github-77.sock`],
+            [ours.pid, `${folder.path}/pk-0000000000000077.sock`],
+            [theirs.pid, `${strangers}/pk-0000000000000077.sock`],
           ].every(([pid, socket]) =>
             listed.some(entry => entry.pid === pid && entry.args === `ssh-agent -D -a ${socket as string}`),
           );
@@ -497,11 +505,11 @@ describe.skipIf(!HAVE || getuid === undefined || process.platform !== 'linux')(
       await swept.sweepLeftovers();
       // …and after it: ours ended and its socket gone; the other folder's process, its socket and ours-but-not-an-agent stay.
       expect(await waitFor(() => ours.exitCode !== null || ours.signalCode !== null)).toBe(true);
-      expect(existsSync(`${folder.path}/github-77.sock`)).toBe(false);
+      expect(existsSync(`${folder.path}/pk-0000000000000077.sock`)).toBe(false);
       expect(existsSync(`${folder.path}/stranger.sock`)).toBe(true);
       expect(theirs.exitCode).toBeNull();
       expect(theirs.signalCode).toBeNull();
-      expect(existsSync(`${strangers}/github-77.sock`)).toBe(true);
+      expect(existsSync(`${strangers}/pk-0000000000000077.sock`)).toBe(true);
       expect(((await table.list()) ?? []).some(entry => entry.pid === theirs.pid)).toBe(true);
     }, 30_000);
   },
@@ -534,7 +542,7 @@ describe.skipIf(!HAVE || getuid === undefined || process.platform !== 'linux')(
       // The fake `ps` records that it ran and claims the decoy is this plugin's own agent.
       writeFileSync(
         `${planted}/ps`,
-        `#!/bin/sh\n: > '${marker}'\nprintf '%s %s %s\\n' ${decoy.pid} ${getuid?.() ?? 0} 'ssh-agent -D -a ${folder.path}/github-77.sock'\n`,
+        `#!/bin/sh\n: > '${marker}'\nprintf '%s %s %s\\n' ${decoy.pid} ${getuid?.() ?? 0} 'ssh-agent -D -a ${folder.path}/pk-0000000000000077.sock'\n`,
       );
       chmodSync(`${planted}/ps`, 0o755);
       const path = `${planted}:${process.env.PATH ?? ''}`;

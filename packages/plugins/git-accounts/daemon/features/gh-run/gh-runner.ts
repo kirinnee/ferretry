@@ -27,7 +27,7 @@ import {
   type GitAccountsApi,
   type GitRunResult,
 } from '../../../contract/index.ts';
-import { accountForFolder } from '../../lib/account-for-folder.ts';
+import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
 
@@ -52,6 +52,7 @@ export interface GhCaller {
 }
 
 export interface GhRunnerDeps {
+  readonly commonDirectory: CommonDirectory;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
@@ -118,10 +119,10 @@ export class GhRunner {
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
     const exists = (id: string) => accounts.some(account => account.id === id);
-    const found = accountForFolder(cwd, projects, exists);
+    const found = await accountForFolder(cwd, projects, exists, this.deps.commonDirectory);
     if (own !== undefined) {
       // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another.
-      const mine = accountForFolder(plain(own), projects, exists);
+      const mine = await accountForFolder(plain(own), projects, exists, this.deps.commonDirectory);
       if (mine?.project !== found?.project || mine?.account !== found?.account)
         return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
     }

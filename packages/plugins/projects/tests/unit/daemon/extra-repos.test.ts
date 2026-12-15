@@ -9,12 +9,6 @@ import {
 } from '../../../contract/index.ts';
 import { addExtraRoute, extraEntries, removeExtraRoute } from '../../../daemon/features/repos/routes.ts';
 import { noteStartedFolder } from '../../../daemon/lib/discover.ts';
-
-/** A recorder for the folders a started ferret would put up as suggestions. */
-const seenRecorder = () => {
-  const marked: string[] = [];
-  return { marked, markSeen: async (root: string) => void marked.push(root) };
-};
 import { registerRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
@@ -299,17 +293,22 @@ describe('the routes', () => {
   });
 });
 
+/** A stand-in for the suggestions: it only writes down which folders were marked. */
+const marks = () => {
+  const marked: string[] = [];
+  return { marked, seen: { markSeen: async (root: string) => void marked.push(root) } };
+};
+
 describe('a ferret started inside an extra repository belongs to the project', () => {
-  test('it is not put up as a suggestion of its own', async () => {
+  test('it is not suggested as a project of its own', async () => {
     const { registry, app, machine: fake } = await setup();
-    // The fake knows `/srv/tools` is a checkout; without the extra it would be suggested.
-    const before = seenRecorder();
-    await noteStartedFolder({ folder: '/srv/tools' }, fake, registry, before);
-    expect(before.marked).toEqual(['/srv/tools']);
+    const into = marks();
+    // The fake knows `/srv/tools` is a checkout; without the extra it is marked as a repository to suggest (never registered).
+    await noteStartedFolder({ folder: '/srv/tools' }, fake, registry, into.seen);
+    expect(into.marked).toEqual(['/srv/tools']);
     await registry.addExtraRepo(app, '/srv/tools');
-    const after = seenRecorder();
-    await noteStartedFolder({ folder: '/srv/tools' }, fake, registry, after);
-    expect(after.marked).toEqual([]);
+    await noteStartedFolder({ folder: '/srv/tools' }, fake, registry, into.seen);
+    expect(into.marked).toEqual(['/srv/tools']);
   });
 });
 
@@ -421,11 +420,11 @@ describe('a repository has one owner across its linked checkouts', () => {
       '/srv/lib/.git',
     ]);
   });
-  test('a ferret started in a repository whose other checkout is held is not suggested', async () => {
+  test('a ferret started in a repository whose other checkout is held is not suggested as a project', async () => {
     const { registry, app, machine: fake } = await setup();
     await registry.addExtraRepo(app, '/srv/wt-lib');
-    const seen = seenRecorder();
-    await noteStartedFolder({ folder: '/srv/lib' }, fake, registry, seen);
-    expect(seen.marked).toEqual([]);
+    const into = marks();
+    await noteStartedFolder({ folder: '/srv/lib' }, fake, registry, into.seen);
+    expect(into.marked).toEqual([]);
   });
 });
