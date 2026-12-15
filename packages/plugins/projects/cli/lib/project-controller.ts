@@ -167,18 +167,21 @@ export class ProjectController {
     if (options.removeWorktrees === true && options.keepWorktrees === true)
       refuse('choose one: --remove-worktrees or --keep-worktrees');
 
-    const preview = await this.gateway.removalPreview(found.id);
-    const going = preview.worktrees.filter(worktree => worktree.fate === 'remove');
-    if (going.length > 0 && options.removeWorktrees !== true && options.keepWorktrees !== true) {
+    // Keeping reads nothing from Ferrets, so it works while Ferrets is away.
+    const preview = options.keepWorktrees === true ? undefined : await this.gateway.removalPreview(found.id);
+    const going = preview?.worktrees.filter(worktree => worktree.fate === 'remove') ?? [];
+    if (preview !== undefined && going.length > 0 && options.removeWorktrees !== true) {
       this.output.success(renderRemovalPreview(preview));
       refuse(
         `nothing was removed. Add --remove-worktrees to delete those worktrees with the project (and --accept-unpushed <folder> or --accept-dirty <folder> for each that would lose work), or --keep-worktrees to forget the project and leave them.`,
       );
     }
     const removing = options.removeWorktrees === true;
-    const acceptUnpushed = options.acceptUnpushed ?? [];
-    const acceptDirty = options.acceptDirty ?? [];
-    if (removing) {
+    // A typed folder is read against where the person stands, like every other path argument.
+    const folderOf = (typedFolder: string): string => resolve(this.cwd, typedFolder);
+    const acceptUnpushed = (options.acceptUnpushed ?? []).map(folderOf);
+    const acceptDirty = (options.acceptDirty ?? []).map(folderOf);
+    if (removing && preview !== undefined) {
       if (options.json !== true) this.output.success(renderRemovalPreview(preview));
       const unaccepted = going.flatMap(worktree => [
         ...(worktree.unpushed.state !== 'none' && !acceptUnpushed.includes(worktree.id)

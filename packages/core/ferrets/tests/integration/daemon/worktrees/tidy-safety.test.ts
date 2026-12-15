@@ -153,6 +153,40 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
   });
 
+  test('override-able blockers still yield a reviewed identity, and removal still needs each override', async () => {
+    const w = await fixture('override-able');
+    await setupGit(w.target, 'commit', '--allow-empty', '-m', 'feat: not pushed');
+    await Bun.write(path.join(w.target, 'notes.txt'), 'untracked\n');
+    const head = (await setupGit(w.target, 'rev-parse', 'HEAD')).trim();
+    const decision = await w.built.service.checkRemoval(w.target, undefined, true);
+    expect(decision.removable).toBe(false);
+    expect(decision.blockers.length).toBeGreaterThan(0);
+    expect(decision.blockers.every(blocker => blocker.override !== undefined)).toBe(true);
+    expect(decision.reviewedIdentity?.head).toBe(head);
+
+    const request = { ...w.request, expectedHead: head, expectedIdentity: decision.reviewedIdentity };
+    const refused = await w.built.service.remove(request).catch(error => error);
+    expect(refused.code).toBe('unsafe_remove');
+    expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
+
+    const gone = await w.built.service.remove({
+      ...request,
+      overrides: ['accept_unpushed_commits', 'discard_worktree_changes'],
+      deleteBranch: false,
+      confirmations: [],
+    });
+    expect(gone.branchRetained).toBe(true);
+    expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(false);
+  });
+
+  test('a blocker no override can clear yields no reviewed identity, whatever else is accepted', async () => {
+    const w = await fixture('no-override');
+    await Bun.write(path.join(w.target, 'notes.txt'), 'untracked\n');
+    const decision = await w.built.service.checkRemoval(w.target, w.target, true);
+    expect(decision.blockers.some(blocker => blocker.override === undefined)).toBe(true);
+    expect(decision.reviewedIdentity).toBeUndefined();
+  });
+
   test('an incomplete attached-branch read at the mutation boundary keeps the checkout', async () => {
     const w = await fixture('truncated-branch');
     const spawn = w.io.git.runBytes;

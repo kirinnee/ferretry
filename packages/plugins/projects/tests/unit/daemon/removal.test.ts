@@ -96,9 +96,20 @@ function world(
         })),
         ...(spec.stopped === undefined ? [] : [{ code: 'live_terminal' as const, message: spec.stopped }]),
       ];
+      // The real Ferrets rule (adapters/worktrees/service.ts): an identity only when every blocker can be cleared by an override.
+      const provable = blockers.every(blocker => blocker.override !== undefined);
       return {
         removable: blockers.length === 0,
-        reviewedIdentity: { recordId: 'r', branchRef: `refs/heads/${spec.branch ?? 'b'}`, checkout: '1:2', head: HEAD },
+        ...(provable
+          ? {
+              reviewedIdentity: {
+                recordId: 'r',
+                branchRef: `refs/heads/${spec.branch ?? 'b'}`,
+                checkout: '1:2',
+                head: HEAD,
+              },
+            }
+          : {}),
         path,
         branch: spec.branch ?? 'b',
         head: HEAD,
@@ -217,6 +228,69 @@ describe('the removal preview', () => {
   test('a project that is not there has no preview', async () => {
     const { removal } = await setup([]);
     expect(await removal.preview('00000000-0000-4000-8000-0000000000ff' as never)).toBeUndefined();
+  });
+});
+
+describe('another project’s worktrees are never this project’s to remove', () => {
+  /** A project at /work/alpha (a repository), and a parent project at /work that lists that repository among its own. */
+  const nested = async (specs: readonly Spec[]) => {
+    const machine = fakeMachine(['/work', MAIN_A], { [MAIN_A]: COMMON_A });
+    const { registry, store } = registryOver(machine);
+    const child = await registry.register({ kind: 'existing-folder', path: MAIN_A });
+    const parent = await registry.register({ kind: 'existing-folder', path: '/work' });
+    if (!child.ok || !parent.ok) throw new Error('setup');
+    await registry.recordRepos(parent.value.id, [{ path: 'alpha' }], true);
+    const fake = world(specs);
+    const removal = new ProjectRemoval({ registry, ferrets: () => fake.ferrets });
+    const under = (owner: ProjectInfo, tail: string) => `/work-worktrees/${projectGroup(owner)}/${tail}`;
+    return { removal, store, fake, child: child.value, parent: parent.value, under };
+  };
+
+  test('deleting the parent takes only what Ferretry filed under the parent’s own folder, never the nested project’s', async () => {
+    const probe = await nested([]);
+    const mine = probe.under(probe.parent, 'alpha-ab12/feat-mine-cd34');
+    const theirs = probe.under(probe.child, 'alpha-ab12/feat-theirs-cd34');
+    const loose = '/work/alpha-worktrees/loose';
+    const { removal, parent, fake } = await nested([
+      { path: mine, branch: 'mine' },
+      { path: theirs, branch: 'theirs' },
+      { path: loose, branch: 'loose' },
+    ]);
+    expect((await removal.preview(parent.id))?.worktrees.map(each => each.id)).toEqual([mine]);
+    const answer = await removal.remove(parent.id, { worktrees: 'remove' });
+    expect(answer.removed).toEqual([mine]);
+    expect(fake.removals.map(call => call.path)).toEqual([mine]);
+  });
+
+  test('deleting the nested project does not take the parent’s or an unfiled checkout of the shared repository', async () => {
+    const probe = await nested([]);
+    const mine = probe.under(probe.child, 'alpha-ab12/feat-mine-cd34');
+    const theirs = probe.under(probe.parent, 'alpha-ab12/feat-theirs-cd34');
+    const { removal, child, fake } = await nested([
+      { path: mine, branch: 'mine' },
+      { path: theirs, branch: 'theirs' },
+      { path: '/work/alpha-worktrees/loose', branch: 'loose' },
+    ]);
+    const answer = await removal.remove(child.id, { worktrees: 'remove' });
+    expect(answer.removed).toEqual([mine]);
+    expect(fake.removals.map(call => call.path)).toEqual([mine]);
+  });
+
+  test('a repository nobody else holds still gives up every checkout of it, except one filed under another project', async () => {
+    const machine = fakeMachine([MAIN_A, '/other'], { [MAIN_A]: COMMON_A, '/other': '/other/.git' });
+    const { registry } = registryOver(machine);
+    const first = await registry.register({ kind: 'existing-folder', path: MAIN_A });
+    const second = await registry.register({ kind: 'existing-folder', path: '/other' });
+    if (!first.ok || !second.ok) throw new Error('setup');
+    const filedUnderSecond = `/work/alpha-worktrees/${projectGroup(second.value)}/alpha-ab12/feat-cd34`;
+    const fake = world([
+      { path: WT1, branch: 'one' },
+      { path: filedUnderSecond, branch: 'second' },
+      // A checkout that is, or holds, another project's folder is never listed either.
+      { path: '/other', branch: 'home' },
+    ]);
+    const removal = new ProjectRemoval({ registry, ferrets: () => fake.ferrets });
+    expect((await removal.preview(first.value.id))?.worktrees.map(each => each.id)).toEqual([WT1]);
   });
 });
 

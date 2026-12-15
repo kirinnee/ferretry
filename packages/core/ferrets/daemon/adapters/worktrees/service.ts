@@ -585,9 +585,12 @@ export class ManagedWorktreeAdapter {
       undetermined,
     };
     // A missing directory identity is never usable by Tidy. Read it from the held directory, not a path stat.
+    // The identity is issued when nothing but consent-able losses (unpushed commits, uncommitted files) stands in the way:
+    // it only proves WHICH checkout was reviewed, and removing it still needs each override the person gave. A blocker
+    // no override can clear (a live terminal, another session, a mismatch, unreadable evidence) still yields no identity.
     if (
       input.reviewIdentity &&
-      decision.removable &&
+      decision.blockers.every(blocker => blocker.override !== undefined) &&
       live.head !== undefined &&
       live.branch === input.managed.branch &&
       !live.detached
@@ -648,7 +651,10 @@ export class ManagedWorktreeAdapter {
             if (
               head !== input.expectedHead ||
               branch !== `refs/heads/${input.managed.branch}` ||
-              Object.values(status).some(Boolean) ||
+              // Nothing new since the consent: the status must be exactly the one whose blockers were cleared (a clean one when none were), and complete.
+              status.truncated ||
+              fresh.live.status === undefined ||
+              JSON.stringify(status) !== JSON.stringify(fresh.live.status) ||
               (input.expectedIdentity !== undefined && checkoutIdentity !== input.expectedIdentity.checkout)
             )
               throw new WorktreeRemovalRefusal('the reviewed checkout changed at the mutation boundary', [
