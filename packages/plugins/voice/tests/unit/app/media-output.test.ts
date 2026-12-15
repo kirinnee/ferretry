@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { loopbackRig } from '../../support/app/loopback-env.ts';
 import { outputRig as rig } from '../../support/app/output-env.ts';
 import { NOMINAL_DELAY_S } from '../../../app/lib/stream/reply-loopback.ts';
+import { replyHeard } from '../../../app/lib/stream/pausable-player.ts';
+import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 import {
   createVoiceOutput,
   forgetVoiceOutput,
@@ -464,5 +466,104 @@ describe('the loopback keeps its deadline through playback, watches both ends an
     expect(r.element.srcObject).toBe(r.stream);
     await wait(80);
     expect(l.log.closed).toBe(6);
+  });
+});
+
+describe('a reply that arrives during the handoff is held, not rendered into nothing (fix round 2)', () => {
+  afterEach(() => forgetVoiceOutput());
+  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+  const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(1_600), close: () => undefined };
+
+  /** The element accepts Direct at once; the remote stream's `play()` answers only when the test says. */
+  const handoffRig = (deadlineMs: number) => {
+    const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
+    const l = loopbackRig();
+    const codes: string[] = [];
+    const output = createVoiceOutput(
+      { ...r.environment, route: () => 'loopback', createPeer: l.factory, connectDeadlineMs: deadlineMs },
+      code => codes.push(code),
+    );
+    const direct = r.element.play;
+    let answer: (() => void) | undefined;
+    r.element.play = () =>
+      r.element.srcObject === l.remote
+        ? new Promise<void>(resolve => {
+            answer = resolve;
+          })
+        : direct();
+    const player = createReplyPlayer(output?.context, async () => clip);
+    return { r, l, codes, output, player, answer: () => answer?.() };
+  };
+
+  test('remote play() pending, a reply queued after the swap, the deadline fires: the whole clip plays on Direct afterwards, and nothing was heard during the wait', async () => {
+    const { r, l, codes, output, player } = handoffRig(60);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote); // swapped; the remote play() is pending
+    player.play([Uint8Array.of(1)], 1_600, 0); // 100 ms of reply arrives now
+    await later();
+    // Held: nothing was rendered into the silent stream, nothing is "heard", and barge-in is not armed.
+    expect(player.scheduled?.()).toBe(0);
+    expect(r.log.connected).toEqual([]);
+    expect(replyHeard(player)).toBe(false);
+    r.setTime(4.2);
+    expect(replyHeard(player)).toBe(false);
+    await wait(80);
+    expect(codes).toEqual(['loopback-fallback']);
+    expect(r.element.srcObject).toBe(r.stream);
+    // The held clip is scheduled in full, onto the stream the element plays.
+    expect(player.scheduled?.()).toBe(1);
+    expect(r.log.connected).toEqual([r.node]);
+    expect(replyHeard(player)).toBe(true);
+    expect(player.remainingMs()).toBeGreaterThan(0);
+  });
+
+  test('remote play() resolves: the held clip plays on the remote, and is heard only from when it is audible there', async () => {
+    const { r, l, codes, output, player, answer } = handoffRig(500);
+    output?.start();
+    output?.reopen();
+    await later();
+    expect(r.element.srcObject).toBe(l.remote);
+    player.play([Uint8Array.of(1)], 1_600, 0);
+    await later();
+    expect(player.scheduled?.()).toBe(0);
+    expect(replyHeard(player)).toBe(false);
+    answer();
+    await later();
+    expect(codes).toEqual([]);
+    expect(r.element.srcObject).toBe(l.remote);
+    expect(player.scheduled?.()).toBe(1);
+    // Scheduled at 4.15; audible on the remote from 4.15 + the loopback's delay, so not before.
+    r.setTime(4.15);
+    expect(replyHeard(player)).toBe(false);
+    r.setTime(4.15 + NOMINAL_DELAY_S + 0.05);
+    expect(replyHeard(player)).toBe(true);
+  });
+
+  test('a stop during the wait drops the held reply', async () => {
+    const { r, output, player } = handoffRig(40);
+    output?.start();
+    output?.reopen();
+    await later();
+    player.play([Uint8Array.of(1)], 1_600, 0);
+    await later();
+    player.stop();
+    await wait(60);
+    expect(r.element.srcObject).toBe(r.stream);
+    expect(player.scheduled?.()).toBe(0);
+  });
+
+  test('Direct (the default) never holds: the reply is scheduled at once', async () => {
+    const r = rig();
+    const output = createVoiceOutput(r.environment);
+    output?.start();
+    output?.reopen();
+    const player = createReplyPlayer(output?.context, async () => clip);
+    player.play([Uint8Array.of(1)], 1_600, 0);
+    await later();
+    expect(output?.context.handoff?.()).toBeNull();
+    expect(player.scheduled?.()).toBe(1);
   });
 });

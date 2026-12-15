@@ -127,6 +127,16 @@ export function createVoiceOutput(
     /** The context time up to which sound is scheduled: the loopback is never switched in while any is queued. */
     let busyUntil = 0;
     const lag = (): number => (onRemote ? (loop?.delayS() ?? 0) : 0);
+    /**
+     * Set while the element is being handed to the remote stream and its `play()` has not answered: nothing is audible then, so the
+     * player holds a reply that arrives (its samples kept, not rendered) until this settles, and plays it on the route that won.
+     */
+    let handoff: { readonly promise: Promise<void>; readonly end: () => void } | null = null;
+    const endHandoff = (): void => {
+      const held = handoff;
+      handoff = null;
+      held?.end();
+    };
     /** The direct path again: the element plays the node's own stream. Says why when `code` is given (the voice log). */
     const goDirect = (code?: string): void => {
       generation += 1;
@@ -140,6 +150,7 @@ export function createVoiceOutput(
         element.srcObject = node.stream;
         play();
       }
+      endHandoff();
     };
     /**
      * Tries the loopback for this start. Until it is up AND playing the element keeps playing the direct stream, so no reply is ever
@@ -174,13 +185,17 @@ export function createVoiceOutput(
           quiet = setTimeout(() => switchIn(connection), 50);
           return;
         }
-        onRemote = true;
+        let end = (): void => undefined;
+        handoff = { promise: new Promise<void>(resolve => (end = resolve)), end };
         element.srcObject = connection.remote;
         element.play().then(
           () => {
             if (mine !== generation) return;
             settle();
+            // Only now is the sound heard `delayS()` later than the context's clock says, and a held reply is let go onto the remote.
+            onRemote = true;
             routed = node;
+            endHandoff();
           },
           () => {
             if (mine === generation) goDirect('loopback-fallback');
@@ -225,6 +240,8 @@ export function createVoiceOutput(
       get replyLagS() {
         return lag();
       },
+      // A reply that arrives while the element is being handed to the remote stream waits for it (see `handoff`).
+      handoff: () => handoff?.promise ?? null,
       // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
       ...(real.getOutputTimestamp === undefined
         ? {}
