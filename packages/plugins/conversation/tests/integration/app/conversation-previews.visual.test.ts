@@ -417,10 +417,16 @@ describe('Conversation tab previews', () => {
       // play lengths of real time AND until the play has ended: its end is the frame's own state, not the wall clock (a
       // pause holds the play where it is, so a loaded runner's play can outlast two lengths). A play that never ends
       // fails with what the frame last said: the deadline sits INSIDE the 60 s test timeout so it can fire.
+      // "Plays once" stays pause-proof: the wall time of samples whose state is `playing` (never `paused`) is summed,
+      // so a play that is held by a pause is not counted, while a play that runs twice (or loops) is. One play plus
+      // slack at most, and once the frame has been `still` it never plays again.
       const lowest: number[] = [];
       const started = Date.now();
       const deadline = started + 40_000;
       let state = 'playing';
+      let playingMs = 0;
+      let restedAt: number | null = null;
+      let last = started;
       while (Date.now() - started < LOOP_MS * 2 + 400 || state !== 'still') {
         const sample = await frame.evaluate(node => {
           const opacity = (kind: string): number => {
@@ -434,10 +440,18 @@ describe('Conversation tab previews', () => {
         });
         lowest.push(sample.shown);
         state = sample.state;
-        if (Date.now() > deadline) throw new Error(`the suggestions play never ended: ${state}`);
+        const now = Date.now();
+        if (state === 'playing') playingMs += now - last;
+        last = now;
+        if (state === 'still') restedAt ??= now;
+        expect(restedAt !== null && state === 'playing', 'once at rest the frame never plays again').toBe(false);
+        if (now > deadline) throw new Error(`the suggestions play never ended: ${state}`);
         if (state === 'paused') await inView();
       }
       expect(Math.min(...lowest)).toBe(1);
+      expect(playingMs, 'one play, not two: time spent playing (pauses not counted)').toBeLessThanOrEqual(
+        LOOP_MS * 1.5,
+      );
       // Beyond two preview durations: at rest, on the chosen value, and nothing in it is animating. It rests, it does
       // not loop: a further play and a half later it is still at rest.
       await tab.waitForTimeout(LOOP_MS * 1.5);
