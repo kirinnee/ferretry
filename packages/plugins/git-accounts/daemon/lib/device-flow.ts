@@ -10,21 +10,19 @@
 import { randomBytes } from 'node:crypto';
 import { ApiError } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { forgeFor, type Forge } from '../forges/index.ts';
 import {
   GIT_ACCOUNT_CODES,
-  githubScopes,
   type GitKeyFormat,
   type GitAccountId,
+  type GitProvider,
+  gitAccountIdOf,
   type GitDeviceFlow,
   type GitDeviceFlowStatus,
 } from '../../contract/index.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 
-const DEVICE_CODE_URL = 'https://github.com/login/device/code';
-const ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token';
-const USER_URL = 'https://api.github.com/user';
-const VERIFICATION_HOST = 'github.com';
 const SLOW_DOWN_SECONDS = 5;
 const MAX_LIVE_FLOWS = 8;
 const DONE_KEPT_MS = 10 * 60_000;
@@ -43,12 +41,6 @@ const TokenAnswer = z.object({
   error: z.string().max(100).optional(),
   interval: z.number().int().min(1).max(MAX_INTERVAL).optional(),
 });
-const UserAnswer = z.object({
-  id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  login: z.string().min(1).max(100),
-  name: z.string().max(200).nullish(),
-  avatar_url: z.url().max(500).nullish(),
-});
 
 type Final = Extract<GitDeviceFlowStatus, { status: 'done' | 'expired' | 'denied' | 'wrong_login' }>;
 
@@ -58,6 +50,7 @@ interface Flow {
   readonly expiresAtMs: number;
   /** The login this flow is for, when it names one: a different approval is refused and not stored. */
   readonly expectedLogin: string | undefined;
+  readonly forge: Forge;
   interval: number;
   nextPollMs: number;
   final?: Final;
@@ -71,43 +64,53 @@ interface Flow {
 export interface DeviceFlowDeps {
   readonly http: GithubHttp;
   readonly book: AccountBook;
-  readonly clientId: () => string;
+  /** The OAuth app's client id for a provider, from this machine's settings. */
+  readonly clientId: (provider: GitProvider) => string;
   readonly nowMs: () => number;
   readonly newId?: () => string;
   /** Runs `fn` after `ms`; returns how to cancel (the kernel clock's `after`). */
   readonly after: (ms: number, fn: () => void) => () => void;
 }
 
-export class GithubDeviceFlows {
+export class DeviceFlows {
   readonly #flows = new Map<string, Flow>();
   constructor(private readonly deps: DeviceFlowDeps) {}
 
-  async start(signingFormat: GitKeyFormat = 'ssh', expectedLogin?: string): Promise<GitDeviceFlow> {
-    const clientId = this.deps.clientId();
+  async start(
+    provider: GitProvider,
+    signingFormat: GitKeyFormat = 'ssh',
+    expectedLogin?: string,
+  ): Promise<GitDeviceFlow> {
+    const forge = forgeFor(provider);
+    const clientId = this.deps.clientId(provider);
     if (clientId === '')
       throw new ApiError(
         409,
-        'no GitHub OAuth app is set: put its client id in config/git-accounts.yaml (github.clientId)',
+        `no ${forge.label} OAuth app is set: put its client id in config/git-accounts.yaml (providers.${provider}.clientId)`,
         GIT_ACCOUNT_CODES.clientIdUnset,
       );
     this.#prune();
     if (this.#flows.size >= MAX_LIVE_FLOWS)
       throw new ApiError(
         429,
-        'too many GitHub sign-ins are open; finish or wait for one',
+        `too many ${forge.label} sign-ins are open; finish or wait for one`,
         GIT_ACCOUNT_CODES.tooManyFlows,
       );
     const response = await this.deps.http.request({
       method: 'POST',
-      url: DEVICE_CODE_URL,
-      form: { client_id: clientId, scope: githubScopes(signingFormat).join(' ') },
+      url: forge.deviceCodeUrl,
+      form: { client_id: clientId, scope: forge.scopes(signingFormat).join(' ') },
     });
     const parsed = DeviceCodeAnswer.safeParse(response.body);
     if (response.status !== 200 || !parsed.success)
-      throw new ApiError(502, 'GitHub did not start a device sign-in', GIT_ACCOUNT_CODES.providerRefused);
+      throw new ApiError(502, `${forge.label} did not start a device sign-in`, GIT_ACCOUNT_CODES.providerRefused);
     const verification = new URL(parsed.data.verification_uri);
-    if (verification.protocol !== 'https:' || verification.host !== VERIFICATION_HOST)
-      throw new ApiError(502, 'GitHub named an unexpected verification address', GIT_ACCOUNT_CODES.providerRefused);
+    if (verification.protocol !== 'https:' || verification.host !== forge.verificationHost)
+      throw new ApiError(
+        502,
+        `${forge.label} named an unexpected verification address`,
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
     const now = this.deps.nowMs();
     const flowId = (this.deps.newId ?? (() => randomBytes(18).toString('base64url')))();
     const expiresAtMs = now + parsed.data.expires_in * 1000;
@@ -115,6 +118,7 @@ export class GithubDeviceFlows {
       deviceCode: parsed.data.device_code,
       expiresAtMs,
       expectedLogin,
+      forge,
       interval: parsed.data.interval,
       nextPollMs: now + parsed.data.interval * 1000,
     };
@@ -124,7 +128,7 @@ export class GithubDeviceFlows {
     this.#flows.set(flowId, flow);
     return {
       flowId,
-      provider: 'github',
+      provider,
       userCode: parsed.data.user_code,
       verificationUri: verification.toString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
@@ -174,16 +178,20 @@ export class GithubDeviceFlows {
     flow.nextPollMs = this.deps.nowMs() + flow.interval * 1000;
     const response = await this.deps.http.request({
       method: 'POST',
-      url: ACCESS_TOKEN_URL,
+      url: flow.forge.accessTokenUrl,
       form: {
-        client_id: this.deps.clientId(),
+        client_id: this.deps.clientId(flow.forge.provider),
         device_code: flow.deviceCode,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
       },
     });
     const parsed = TokenAnswer.safeParse(response.body);
     if (!parsed.success)
-      throw new ApiError(502, 'GitHub answered a sign-in poll unexpectedly', GIT_ACCOUNT_CODES.providerRefused);
+      throw new ApiError(
+        502,
+        `${flow.forge.label} answered a sign-in poll unexpectedly`,
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
     const answer = parsed.data;
     if (answer.access_token !== undefined) return await this.#finish(flow, answer.access_token, answer.scope);
     switch (answer.error) {
@@ -199,23 +207,27 @@ export class GithubDeviceFlows {
       case 'access_denied':
         return this.#settle(flow, { status: 'denied' });
       default:
-        throw new ApiError(502, 'GitHub refused the sign-in', GIT_ACCOUNT_CODES.providerRefused);
+        throw new ApiError(502, `${flow.forge.label} refused the sign-in`, GIT_ACCOUNT_CODES.providerRefused);
     }
   }
 
   async #finish(flow: Flow, token: string, scope: string | undefined): Promise<GitDeviceFlowStatus> {
-    const who = await this.deps.http.request({ method: 'GET', url: USER_URL, bearer: token });
-    const user = UserAnswer.safeParse(who.body);
-    if (who.status !== 200 || !user.success)
-      throw new ApiError(502, 'GitHub did not say who signed in; nothing was saved', GIT_ACCOUNT_CODES.providerRefused);
+    const who = await this.deps.http.request({ method: 'GET', url: flow.forge.userUrl, bearer: token });
+    const user = who.status === 200 ? flow.forge.parseUser(who.body) : undefined;
+    if (user === undefined)
+      throw new ApiError(
+        502,
+        `${flow.forge.label} did not say who signed in; nothing was saved`,
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
     // The person approved as someone else than this step needs: the token is dropped here, never stored.
-    if (flow.expectedLogin !== undefined && flow.expectedLogin.toLowerCase() !== user.data.login.toLowerCase())
+    if (flow.expectedLogin !== undefined && flow.expectedLogin.toLowerCase() !== user.login.toLowerCase())
       return this.#settle(flow, {
         status: 'wrong_login',
         expectedLogin: flow.expectedLogin,
-        signedInAs: user.data.login,
+        signedInAs: user.login,
       });
-    const id = `gha_${String(user.data.id)}` as GitAccountId;
+    const id = gitAccountIdOf(flow.forge.provider, user.hostUserId);
     const scopes = (scope ?? '')
       .split(/[,\s]+/u)
       .map(item => item.trim())
@@ -223,16 +235,18 @@ export class GithubDeviceFlows {
     await this.deps.book.upsert(
       {
         id,
-        githubId: user.data.id,
-        login: user.data.login,
-        ...(user.data.name ? { name: user.data.name } : {}),
-        ...(user.data.avatar_url ? { avatarUrl: user.data.avatar_url } : {}),
+        provider: flow.forge.provider,
+        host: flow.forge.host,
+        hostUserId: user.hostUserId,
+        login: user.login,
+        ...(user.name === undefined ? {} : { name: user.name }),
+        ...(user.avatarUrl === undefined ? {} : { avatarUrl: user.avatarUrl }),
         scopes,
       },
       token,
     );
     flow.connected = id;
-    return this.#settle(flow, { status: 'done', accountId: id, login: user.data.login });
+    return this.#settle(flow, { status: 'done', accountId: id, login: user.login });
   }
 
   #prune(): void {

@@ -162,13 +162,13 @@ describe('GET /v1/pulls/:project/:repo/:number/files', () => {
     github.setPaged(FILES, [file('a.ts')], 100);
     const linked = project({
       repos: [{ path: '.', remote: 'https://github.com/octo/widgets', provider: 'github', account: FAKE_ACCOUNT }],
-      accounts: ['gha_1'],
+      accounts: ['github-1'],
     });
     expect((await get(await boot(github, linked))).status).toBe(200);
     const none = await get(await boot(github, project({ accounts: [] })));
     expect(none.status).toBe(409);
     expect(none.json()).toMatchObject({ code: 'pulls_no_account' });
-    expect((await get(await boot(github, project({ accounts: ['gha_99'] })))).status).toBe(409);
+    expect((await get(await boot(github, project({ accounts: ['github-99'] })))).status).toBe(409);
   });
 
   test('only a repository the project holds can be read: another repo, no project and a bad path are refused before any request', async () => {

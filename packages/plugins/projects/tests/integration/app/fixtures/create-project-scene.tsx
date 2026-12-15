@@ -88,8 +88,8 @@ const project = ProjectInfoSchema.parse({
   git: { commonDirectory: `${HOME}/work/clients/acme/.git` },
 });
 const ACCOUNTS = [
-  { id: 'gha_101', login: 'sam-dev', keys: {} },
-  { id: 'gha_202', login: 'sam-at-work', keys: { ssh: { githubKeyId: '1', title: 'Ferretry' } } },
+  { id: 'github-101', login: 'sam-dev', keys: {} },
+  { id: 'github-202', login: 'sam-at-work', keys: { ssh: { hostKeyId: '1', title: 'Ferretry' } } },
 ];
 
 /**
@@ -136,7 +136,7 @@ const PROPOSAL = {
   id: 'proposal-0000000001',
   status: 'done',
   checks: [{ alias: 'github-atomi', state: 'done', login: 'sam-at-work' }],
-  rows: [{ owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'gha_202', repos: 2, via: 'github-atomi' }],
+  rows: [{ owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'github-202', repos: 2, via: 'github-atomi' }],
 };
 /** Still asking: the first nickname has answered, the second is being asked. */
 const RUNNING = {
@@ -168,8 +168,8 @@ const MIXED = {
     },
   ],
   rows: [
-    { owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'gha_202', repos: 1, via: 'github-atomi' },
-    { owner: 'ProtoDurian', login: 'sam-dev', accountId: 'gha_101', repos: 1, via: 'github-durian' },
+    { owner: 'AtomiCloud', login: 'sam-at-work', accountId: 'github-202', repos: 1, via: 'github-atomi' },
+    { owner: 'ProtoDurian', login: 'sam-dev', accountId: 'github-101', repos: 1, via: 'github-durian' },
     { owner: 'AcmeCorp', login: 'adelphi-liong', repos: 1, via: 'github-acme' },
     {
       owner: 'Mystery-Org',
@@ -411,8 +411,8 @@ function Scene() {
   if (stage === 'links')
     return (
       <AccountLinksView
-        project={{ accounts: ['gha_101', 'gha_404'] }}
-        existing={[{ id: 'gha_101', login: 'sam-dev' }]}
+        project={{ accounts: ['github-101', 'github-404'] }}
+        existing={[{ id: 'github-101', login: 'sam-dev' }]}
         error={null}
       />
     );

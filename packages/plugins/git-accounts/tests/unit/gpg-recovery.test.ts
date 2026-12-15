@@ -5,13 +5,14 @@ import { GpgKeyService } from '../../daemon/features/gpg-keys/service.ts';
 import type { GpgSigners } from '../../daemon/features/gpg-keys/signer.ts';
 import { AccountLocks } from '../../daemon/lib/account-locks.ts';
 
-const ID = 'gha_4242';
+const ID = 'github-4242';
 const fingerprint = 'A'.repeat(40);
 function world() {
   let account: GitAccount = {
     id: ID,
     provider: 'github',
-    githubId: 4242,
+    host: 'github.com',
+    hostUserId: '4242',
     login: 'synthetic',
     scopes: ['admin:gpg_key'],
     createdAt: '2026-11-19T00:00:00.000Z',
@@ -107,7 +108,7 @@ test('vault deletion failure cannot restore signing after restart; durable revoc
   w.failVaultDelete(true);
   await expect(service.removeLocked(ID)).rejects.toThrow('synthetic vault');
   expect(w.disabled()).toBeGreaterThan(0);
-  expect(w.account().keys.signing).toMatchObject({ githubKeyId: '701', revoking: true });
+  expect(w.account().keys.signing).toMatchObject({ hostKeyId: '701', revoking: true });
   expect(w.values.has(`${ID}:gpg`)).toBe(true);
   const restarted = w.restart();
   await restarted.warm([ID], () => {});

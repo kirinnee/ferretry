@@ -1,7 +1,7 @@
 /**
  * The account book: who is connected (in the clear, `accounts.json`) and each account's token (sealed, `tokens.json`).
- * `token()` is the one place a token is read; it is handed to nothing but `GithubAccounts.api` and the device flow's
- * first look at `/user`, which put it on a request to `api.github.com` and let it go.
+ * `token()` is the one place a token is read; it is handed to nothing but `GitAccountsService.api` and the device flow's
+ * first look at "who am I", which put it on a request to the provider's API and let it go.
  */
 import type { StatePort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -12,12 +12,15 @@ import {
   type GitAccount,
   type GitAccountId,
   type GitAccountKeys,
+  type GitProvider,
 } from '../../contract/index.ts';
 import { AccountLocks } from './account-locks.ts';
 
 export interface AccountFacts {
   readonly id: GitAccountId;
-  readonly githubId: number;
+  readonly provider: GitProvider;
+  readonly host: string;
+  readonly hostUserId: string;
   readonly login: string;
   readonly name?: string;
   readonly avatarUrl?: string;
@@ -75,8 +78,9 @@ export class AccountBook {
       const before = accounts.find(account => account.id === facts.id);
       stored = {
         id: facts.id,
-        provider: 'github',
-        githubId: facts.githubId,
+        provider: facts.provider,
+        host: facts.host,
+        hostUserId: facts.hostUserId,
         login: facts.login,
         ...(facts.name === undefined ? {} : { name: facts.name }),
         ...(facts.avatarUrl === undefined ? {} : { avatarUrl: facts.avatarUrl }),
@@ -106,7 +110,7 @@ export class AccountBook {
     if (!found) throw new ApiError(404, 'no such Git account', GIT_ACCOUNT_CODES.unknownAccount);
   }
 
-  /** The token, for the one caller that puts it on an `api.github.com` request. Never returned from a route. */
+  /** The token, for the one caller that puts it on a request to the provider's API. Never returned from a route. */
   async token(id: GitAccountId): Promise<string | undefined> {
     return await this.tokens.get(id as SealedName);
   }

@@ -14,7 +14,7 @@ const project = (patch: Partial<ProjectInfo> = {}): ProjectInfo =>
     id: P1,
     path: '/work/demo',
     name: 'demo',
-    accounts: ['gha_4242'],
+    accounts: ['github-4242'],
     repos: [{ path: '.', remote: 'https://github.com/octo/demo', provider: 'github' }],
     ...patch,
   }) as ProjectInfo;
@@ -121,14 +121,14 @@ describe('GET …/threads', () => {
 
   test('a repository’s own account wins over the project’s first; a rate pause is a 503, never GitHub’s text', async () => {
     const fake = new FakeGithub();
-    fake.knownAccounts.add('gha_9' as never);
+    fake.knownAccounts.add('github-9' as never);
     serveThreads(fake, [thread('T1')]);
     const own = project({
-      repos: [{ path: '.', remote: 'https://github.com/OCTO/demo.git', provider: 'github', account: 'gha_9' }],
+      repos: [{ path: '.', remote: 'https://github.com/OCTO/demo.git', provider: 'github', account: 'github-9' }],
     });
     const host = await boot(fake, [own]);
     expect((await host.request('GET', URL)).status).toBe(200);
-    expect(fake.seen.at(-1)?.account).toBe('gha_9');
+    expect(fake.seen.at(-1)?.account).toBe('github-9');
 
     const limited = new FakeGithub();
     serveThreads(limited, [thread('T1')]);

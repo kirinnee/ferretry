@@ -57,7 +57,7 @@ export default definePlugin({
 
   actions: {
     routes: [
-      route('POST /v1/git-accounts/github/device', {
+      route('POST /v1/git-accounts/:provider/device', {
         minimum: 'operator',
         caller: 'person',
         capability: GIT_ACCOUNT_CAPS.configure,
@@ -65,7 +65,7 @@ export default definePlugin({
         audit: GIT_ACCOUNT_AUDIT_SKIP.startFlow,
         guard: GIT_ACCOUNT_GUARD,
       }),
-      route('GET /v1/git-accounts/github/device/:flowId', {
+      route('GET /v1/git-accounts/:provider/device/:flowId', {
         minimum: 'operator',
         caller: 'person',
         capability: GIT_ACCOUNT_CAPS.configure,
@@ -164,7 +164,7 @@ export default definePlugin({
       }),
       verb('git account rm', {
         summary: 'disconnect a Git account: deletes the keys Ferretry registered on it, then forgets its token',
-        args: [{ name: 'account', help: 'the account id (gha_…) or its GitHub name' }],
+        args: [{ name: 'account', help: 'the account id (github-…) or its GitHub name' }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
     ],

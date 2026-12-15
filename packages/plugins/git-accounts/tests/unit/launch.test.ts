@@ -6,12 +6,12 @@ import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
+import { forgeFor } from '../../daemon/forges/index.ts';
 import { accountForFolder } from '../../daemon/lib/account-for-folder.ts';
 import {
   type AccountKit,
   gitEnvironment,
   noIdentityEnvironment,
-  noreplyEmail,
   sshCommand,
 } from '../../daemon/features/launch/environment.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
@@ -20,9 +20,10 @@ import { SshKeyService } from '../../daemon/features/ssh-keys/service.ts';
 import { bareNames, tmpRunFolder } from './run-folder.ts';
 
 const account = (id: number, login: string, extra: Partial<GitAccount> = {}): GitAccount => ({
-  id: `gha_${String(id)}` as GitAccount['id'],
+  id: `github-${String(id)}` as GitAccount['id'],
   provider: 'github',
-  githubId: id,
+  host: 'github.com',
+  hostUserId: String(id),
   login,
   scopes: [],
   keys: {},
@@ -40,8 +41,8 @@ const project = (path: string, extra: Partial<ProjectInfo> = {}): ProjectInfo =>
   }) as ProjectInfo;
 
 const KIT: AccountKit = {
-  socket: '/run/fy/gha_1.sock',
-  publicKeyFile: '/run/fy/gha_1.pub',
+  socket: '/run/fy/github-1.sock',
+  publicKeyFile: '/run/fy/github-1.pub',
   knownHosts: '/run/fy/known_hosts',
   auth: true,
   signing: true,
@@ -51,7 +52,7 @@ const everyone = () => true;
 describe('which account a folder pushes as (one resolver)', () => {
   const a = account(1, 'alice');
   test('the folder is inside a project: the project’s FIRST linked account', () => {
-    const projects = [project('/work/app', { accounts: [a.id, 'gha_2'] })];
+    const projects = [project('/work/app', { accounts: [a.id, 'github-2'] })];
     expect(accountForFolder('/work/app', projects, everyone)?.account).toBe(a.id);
     expect(accountForFolder('/work/app/packages/x', projects, everyone)?.account).toBe(a.id);
     expect(accountForFolder('/work/app/', projects, everyone)?.account).toBe(a.id);
@@ -68,25 +69,25 @@ describe('which account a folder pushes as (one resolver)', () => {
   test('the repository the folder is in names its own account over the project’s', () => {
     const projects = [
       project('/work/app', {
-        accounts: ['gha_1'],
-        repos: [{ path: 'api', account: 'gha_2' }, { path: 'web' }, { path: 'api/vendor/lib', account: 'gha_3' }],
+        accounts: ['github-1'],
+        repos: [{ path: 'api', account: 'github-2' }, { path: 'web' }, { path: 'api/vendor/lib', account: 'github-3' }],
       }),
     ];
-    expect(accountForFolder('/work/app/api/src', projects, everyone)?.account).toBe('gha_2');
-    expect(accountForFolder('/work/app/api/vendor/lib/x', projects, everyone)?.account).toBe('gha_3');
-    expect(accountForFolder('/work/app/web', projects, everyone)?.account).toBe('gha_1');
-    expect(accountForFolder('/work/app', projects, everyone)?.account).toBe('gha_1');
+    expect(accountForFolder('/work/app/api/src', projects, everyone)?.account).toBe('github-2');
+    expect(accountForFolder('/work/app/api/vendor/lib/x', projects, everyone)?.account).toBe('github-3');
+    expect(accountForFolder('/work/app/web', projects, everyone)?.account).toBe('github-1');
+    expect(accountForFolder('/work/app', projects, everyone)?.account).toBe('github-1');
   });
   test('the longest project wins when projects nest', () => {
-    const projects = [project('/work', { accounts: ['gha_1'] }), project('/work/inner', { accounts: ['gha_2'] })];
-    expect(accountForFolder('/work/inner/x', projects, everyone)?.account).toBe('gha_2');
-    expect(accountForFolder('/work/other', projects, everyone)?.account).toBe('gha_1');
+    const projects = [project('/work', { accounts: ['github-1'] }), project('/work/inner', { accounts: ['github-2'] })];
+    expect(accountForFolder('/work/inner/x', projects, everyone)?.account).toBe('github-2');
+    expect(accountForFolder('/work/other', projects, everyone)?.account).toBe('github-1');
   });
   test('an account that no longer exists is never swapped for another', () => {
     const projects = [
-      project('/work/app', { accounts: ['gha_1', 'gha_2'], repos: [{ path: 'api', account: 'gha_9' }] }),
+      project('/work/app', { accounts: ['github-1', 'github-2'], repos: [{ path: 'api', account: 'github-9' }] }),
     ];
-    const exists = (id: string) => id !== 'gha_1' && id !== 'gha_9';
+    const exists = (id: string) => id !== 'github-1' && id !== 'github-9';
     expect(accountForFolder('/work/app', projects, exists)).toBeUndefined();
     expect(accountForFolder('/work/app/api', projects, exists)).toBeUndefined();
   });
@@ -102,17 +103,17 @@ describe('what the ferret is handed', () => {
 
   test('the noreply address, the signing settings, the agent socket and the pinned ssh command', () => {
     const env = gitEnvironment(a, KIT);
-    expect(env.SSH_AUTH_SOCK).toBe('/run/fy/gha_1.sock');
+    expect(env.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
     expect(config(env)).toEqual([
       ['user.name', 'Octo Fake'],
       ['user.email', '4242+octo-fake@users.noreply.github.com'],
       ['gpg.format', 'ssh'],
-      ['user.signingkey', '/run/fy/gha_1.pub'],
+      ['user.signingkey', '/run/fy/github-1.pub'],
       ['commit.gpgsign', 'true'],
       ['tag.gpgsign', 'true'],
       [
         'core.sshCommand',
-        'ssh -F none -o IdentitiesOnly=yes -o IdentityFile=/run/fy/gha_1.pub -o IdentityAgent=/run/fy/gha_1.sock -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/fy/known_hosts -o GlobalKnownHostsFile=none',
+        'ssh -F none -o IdentitiesOnly=yes -o IdentityFile=/run/fy/github-1.pub -o IdentityAgent=/run/fy/github-1.sock -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/fy/known_hosts -o GlobalKnownHostsFile=none',
       ],
       ['url.git@github.com:.insteadOf', 'https://github.com/'],
     ]);
@@ -142,7 +143,7 @@ describe('what the ferret is handed', () => {
       'Zed Evil=1',
     ]);
     expect(config(gitEnvironment(account(1, 'zed'), KIT))[0]).toEqual(['user.name', 'zed']);
-    expect(noreplyEmail(account(7, 'x'))).toBe('7+x@users.noreply.github.com');
+    expect(forgeFor('github').noreplyEmail(account(7, 'x'))).toBe('7+x@users.noreply.github.com');
   });
 
   test('a path with a space or a quote is one shell word', () => {
@@ -166,7 +167,10 @@ describe('the launch source', () => {
   const spec = (folder: string) => ({ folder }) as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
   function source(
     projects: readonly ProjectInfo[],
-    kits: Record<string, AccountKit | undefined> = { gha_1: KIT, gha_2: { ...KIT, socket: '/run/fy/gha_2.sock' } },
+    kits: Record<string, AccountKit | undefined> = {
+      'github-1': KIT,
+      'github-2': { ...KIT, socket: '/run/fy/github-2.sock' },
+    },
   ) {
     const asked: string[] = [];
     return {
@@ -184,37 +188,42 @@ describe('the launch source', () => {
   const envOf = (parts: readonly LaunchPart[]) => parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []));
 
   test('a launch inside a linked project gets the env, a launch outside gets none (and no agent is started for it)', async () => {
-    const world = source([project('/work/app', { accounts: ['gha_1'] })]);
+    const world = source([project('/work/app', { accounts: ['github-1'] })]);
     const inside = await world.source.parts(spec('/work/app/src'));
     expect(inside).toHaveLength(1);
     expect(inside[0]).toMatchObject({ kind: 'pane-env', plugin: 'git-accounts' });
-    expect(envOf(inside)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/gha_1.sock');
+    expect(envOf(inside)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
     expect(await world.source.parts(spec('/elsewhere'))).toEqual([]);
-    expect(world.asked).toEqual(['gha_1']);
+    expect(world.asked).toEqual(['github-1']);
   });
 
   test('two accounts on two projects get two sockets', async () => {
-    const world = source([project('/work/a', { accounts: ['gha_1'] }), project('/work/b', { accounts: ['gha_2'] })]);
+    const world = source([
+      project('/work/a', { accounts: ['github-1'] }),
+      project('/work/b', { accounts: ['github-2'] }),
+    ]);
     const one = envOf(await world.source.parts(spec('/work/a')))[0];
     const two = envOf(await world.source.parts(spec('/work/b')))[0];
-    expect([one?.SSH_AUTH_SOCK, two?.SSH_AUTH_SOCK]).toEqual(['/run/fy/gha_1.sock', '/run/fy/gha_2.sock']);
+    expect([one?.SSH_AUTH_SOCK, two?.SSH_AUTH_SOCK]).toEqual(['/run/fy/github-1.sock', '/run/fy/github-2.sock']);
     expect(one?.GIT_CONFIG_VALUE_1).toBe('1+alice@users.noreply.github.com');
     expect(two?.GIT_CONFIG_VALUE_1).toBe('2+bob@users.noreply.github.com');
   });
 
   test('an account with no key Ferretry made, or a project the registry does not know, gives nothing', async () => {
     expect(
-      await source([project('/work/app', { accounts: ['gha_1'] })], { gha_1: undefined }).source.parts(
+      await source([project('/work/app', { accounts: ['github-1'] })], { 'github-1': undefined }).source.parts(
         spec('/work/app'),
       ),
     ).toEqual([]);
     expect(
-      await source([project('/work/app', { accounts: ['gha_1'] })], {
-        gha_1: { ...KIT, auth: false, signing: false },
+      await source([project('/work/app', { accounts: ['github-1'] })], {
+        'github-1': { ...KIT, auth: false, signing: false },
       }).source.parts(spec('/work/app')),
     ).toEqual([]);
     expect(await source([]).source.parts(spec('/work/app'))).toEqual([]);
-    expect(await source([project('/work/app', { accounts: ['gha_77'] })]).source.parts(spec('/work/app'))).toEqual([]);
+    expect(await source([project('/work/app', { accounts: ['github-77'] })]).source.parts(spec('/work/app'))).toEqual(
+      [],
+    );
   });
 });
 
@@ -226,7 +235,7 @@ describe('a key that cannot be started says so in the pane, and runs with no ide
   });
   const launch = (who: GitAccount, kit: () => Promise<AccountKit | undefined>) =>
     accountLaunchParts({
-      projects: async () => [project('/work/app', { accounts: ['gha_1'] })],
+      projects: async () => [project('/work/app', { accounts: ['github-1'] })],
       accounts: async () => [who],
       kit,
     }).parts({ folder: '/work/app' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
@@ -513,10 +522,10 @@ describe('the key service hands a launch its kit, and brings the agents back at 
 
   test('a kit names the socket, a public key file and the pinned known_hosts, in one folder, and says what is registered', async () => {
     const w = world([account(1, 'a', { keys: generated() })]);
-    const kit = await w.service.launchKit('gha_1' as GitAccount['id']);
+    const kit = await w.service.launchKit('github-1' as GitAccount['id']);
     expect(kit).toEqual({
-      socket: `${w.folder.path}/gha_1.sock`,
-      publicKeyFile: `${w.folder.path}/gha_1.pub`,
+      socket: `${w.folder.path}/github-1.sock`,
+      publicKeyFile: `${w.folder.path}/github-1.pub`,
       knownHosts: `${w.folder.path}/known_hosts`,
       auth: true,
       signing: true,
@@ -530,9 +539,9 @@ describe('the key service hands a launch its kit, and brings the agents back at 
   test('a key the person already had (the host’s agent holds it), or no key, starts no agent and gives no kit', async () => {
     const own = account(1, 'a', { keys: { ssh: { title: 't', publicKey: PUBLIC, source: 'own' } } });
     const w = world([own, account(2, 'b')]);
-    expect(await w.service.launchKit('gha_1' as GitAccount['id'])).toBeUndefined();
-    expect(await w.service.launchKit('gha_2' as GitAccount['id'])).toBeUndefined();
-    expect(await w.service.launchKit('gha_3' as GitAccount['id'])).toBeUndefined();
+    expect(await w.service.launchKit('github-1' as GitAccount['id'])).toBeUndefined();
+    expect(await w.service.launchKit('github-2' as GitAccount['id'])).toBeUndefined();
+    expect(await w.service.launchKit('github-3' as GitAccount['id'])).toBeUndefined();
     expect(w.started).toEqual([]);
     w.folder.destroy();
   });
@@ -540,15 +549,15 @@ describe('the key service hands a launch its kit, and brings the agents back at 
   test('at boot every account with a key Ferretry made gets its agent back at its own path; one that fails is only logged', async () => {
     const w = world([account(1, 'a', { keys: generated() }), account(2, 'b', { keys: generated() })]);
     const failed: string[] = [];
-    await w.service.warm(['gha_1', 'gha_2'] as GitAccount['id'][], id => failed.push(id));
-    expect(w.started).toEqual([`${w.folder.path}/gha_1.sock`, `${w.folder.path}/gha_2.sock`]);
+    await w.service.warm(['github-1', 'github-2'] as GitAccount['id'][], id => failed.push(id));
+    expect(w.started).toEqual([`${w.folder.path}/github-1.sock`, `${w.folder.path}/github-2.sock`]);
     expect(failed).toEqual([]);
     // An account that is gone, and an agent folder that is not private: logged by id, never thrown, nothing started.
-    await w.service.warm(['gha_9'] as GitAccount['id'][], id => failed.push(id));
+    await w.service.warm(['github-9'] as GitAccount['id'][], id => failed.push(id));
     expect(failed).toEqual([]);
     const open = world([account(1, 'a', { keys: generated() })], { isPrivate: async () => false });
-    await open.service.warm(['gha_1'] as GitAccount['id'][], id => failed.push(id));
-    expect(failed).toEqual(['gha_1']);
+    await open.service.warm(['github-1'] as GitAccount['id'][], id => failed.push(id));
+    expect(failed).toEqual(['github-1']);
     expect(open.started).toEqual([]);
     open.folder.destroy();
     w.folder.destroy();

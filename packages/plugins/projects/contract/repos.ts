@@ -1,3 +1,4 @@
+import { GIT_PROVIDERS, type GitProvider } from '@ferretry/std';
 import { z } from 'zod';
 
 /**
@@ -12,9 +13,8 @@ import { z } from 'zod';
 export const MAX_PROJECT_ACCOUNTS = 32;
 export const MAX_PROJECT_REPOS = 50;
 
-/** The code hosts a repository can be recognised on. A closed union so another host is one more member. */
-export const GIT_PROVIDERS = ['github'] as const;
-export type GitProvider = (typeof GIT_PROVIDERS)[number];
+/** The code hosts a repository can be recognised on: the one list in `@ferretry/std`, shared with git-accounts (neither contract may import the other). */
+export type { GitProvider };
 
 /** Why a scan did not see everything: it hit its folder limit, its time ran out, it found more repositories than it keeps, or something was refused or unreadable. */
 export const REPO_TRUNCATIONS = ['folders', 'time', 'repos', 'refused'] as const;

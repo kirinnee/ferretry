@@ -6,7 +6,7 @@ import { GIT_ACCOUNT_CODES } from '../../contract/index.ts';
 
 const WORDS: Readonly<Record<string, string>> = {
   [GIT_ACCOUNT_CODES.clientIdUnset]:
-    'This machine has no GitHub app configured to ask. Set github.clientId in config/git-accounts.yaml.',
+    'This machine has no GitHub app configured to ask. Set providers.github.clientId in config/git-accounts.yaml.',
   [GIT_ACCOUNT_CODES.tooManyFlows]: 'Too many connections are waiting. Finish or let one expire, then try again.',
   [GIT_ACCOUNT_CODES.providerUnreachable]: 'This machine could not reach GitHub. Check its network and try again.',
   [GIT_ACCOUNT_CODES.providerRefused]: 'GitHub refused the request. Try again in a minute.',

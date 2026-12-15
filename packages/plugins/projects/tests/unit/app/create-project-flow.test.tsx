@@ -45,7 +45,7 @@ const proposed = (row: Record<string, unknown> = {}) => ({
   id: 'proposal-0000000001',
   status: 'done',
   checks: [{ alias: 'github-atomi', state: 'done', login: 'octocat' }],
-  rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi', ...row }],
+  rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'github-1', repos: 2, via: 'github-atomi', ...row }],
 });
 
 const listing = (path: string) => ({
@@ -55,7 +55,7 @@ const listing = (path: string) => ({
   truncated: false,
 });
 const account = (id: string, login: string, keys: Record<string, unknown> = {}) => ({ id, login, keys });
-const KEYED = { ssh: { githubKeyId: '1', title: 'Ferretry' } };
+const KEYED = { ssh: { hostKeyId: '1', title: 'Ferretry' } };
 
 const page = (client: ReturnType<typeof scripted>) => (
   <RouterProvider>
@@ -101,7 +101,7 @@ const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
       [REPOS]: scanned({ repos: [], truncated: false }),
       [READ]: { exists: false, text: '', etag: 'absent' },
       [WRITE]: { outcome: 'applied' },
-      [ACCOUNTS]: [account('gha_1', 'octocat'), account('gha_2', 'hubot', KEYED)],
+      [ACCOUNTS]: [account('github-1', 'octocat'), account('github-2', 'hubot', KEYED)],
       ...extra,
     },
     calls,
@@ -113,7 +113,7 @@ describe('Create a project', () => {
     const client = base(calls, {
       [REPOS]: scanned(NITROSO),
       [PROPOSE]: proposed(),
-      [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['gha_1'] },
+      [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['github-1'] },
     });
     const mounted = await mount(page(client));
     await createAt(mounted);
@@ -138,13 +138,13 @@ describe('Create a project', () => {
     expect(writes).toHaveLength(1);
     expect(writes[0]?.body).toEqual({
       path: 'git-owners.yaml',
-      text: 'owners:\n  "AtomiCloud": "gha_1"\n',
+      text: 'owners:\n  "AtomiCloud": "github-1"\n',
       etag: 'absent',
     });
     const puts = calls.filter(call => call.route === SET_ACCOUNTS);
     expect(puts).toHaveLength(1);
     expect(puts[0]?.params).toEqual({ id: ANSWERED.id });
-    expect(puts[0]?.body).toEqual({ accounts: ['gha_1'] });
+    expect(puts[0]?.body).toEqual({ accounts: ['github-1'] });
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');
     await press(button(mounted, 'Next'));

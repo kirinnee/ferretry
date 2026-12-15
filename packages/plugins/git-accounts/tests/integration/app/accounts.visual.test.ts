@@ -140,7 +140,7 @@ describe('the GitHub accounts screen', () => {
       try {
         await two.tab.waitForSelector('[data-account]');
         await shot(two.tab, variant, 'connected');
-        const hubot = two.tab.locator('[data-account="gha_777"]');
+        const hubot = two.tab.locator('[data-account="github-777"]');
         await hubot.getByRole('radio', { name: 'GPG', exact: true }).check();
         await shot(two.tab, variant, 'signing-choice');
         await hubot.getByRole('button', { name: 'Create GPG signing key' }).click();

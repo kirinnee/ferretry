@@ -67,8 +67,8 @@ describe('the connect card for one login (B5-19 S7)', () => {
     );
     await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
     await click(buttonNamed(mounted.container, 'Continue to GitHub'));
-    await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/github/device'), 400);
-    const start = calls.find(call => call.route === 'POST /v1/git-accounts/github/device');
+    await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/:provider/device'), 400);
+    const start = calls.find(call => call.route === 'POST /v1/git-accounts/:provider/device');
     expect(start?.init?.body).toEqual({ signingFormat: 'ssh', expectedLogin: 'adelphi-liong' });
     // The code card says it too, while the person signs in.
     expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toContain('@adelphi-liong');

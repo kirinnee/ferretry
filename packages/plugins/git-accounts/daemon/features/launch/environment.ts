@@ -5,6 +5,7 @@
  * can be asked to sign and to authenticate, never to hand the key over.
  */
 import { type GitAccount, keptHere } from '../../../contract/index.ts';
+import { forgeFor } from '../../forges/index.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -42,10 +43,6 @@ export const sshCommand = (kit: AccountKit): string =>
     '-o GlobalKnownHostsFile=none',
   ].join(' ');
 
-/** GitHub counts `<id>+<login>@users.noreply.github.com` as a verified address of the account. */
-export const noreplyEmail = (account: GitAccount): string =>
-  `${String(account.githubId)}+${account.login}@users.noreply.github.com`;
-
 /** ssh offering no identity at all: no agent, no default key file, no password. */
 const NO_IDENTITY_SSH =
   'ssh -F none -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o IdentityAgent=none -o PasswordAuthentication=no';
@@ -72,10 +69,14 @@ const SIGNING_SWITCHES: readonly string[] = ['commit.gpgsign', 'tag.gpgsign', 't
 export function noIdentityEnvironment(account: GitAccount): Readonly<Record<string, string>> {
   const { ssh, signing } = account.keys;
   if (!keptHere(ssh) && !keptHere(signing)) return {};
+  const forge = forgeFor(account.provider);
   const settings: [string, string][] = [];
   const env: Record<string, string> = {};
   if (ssh?.source !== 'own') {
-    settings.push(['core.sshCommand', NO_IDENTITY_SSH], ['url.git@github.com:.insteadOf', 'https://github.com/']);
+    settings.push(
+      ['core.sshCommand', NO_IDENTITY_SSH],
+      [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
+    );
     env['GIT_SSH_COMMAND'] = NO_IDENTITY_SSH;
   }
   if (signing?.source !== 'own') {
@@ -102,9 +103,10 @@ export function gitEnvironment(
   kit: AccountKit | undefined,
   gpg?: GpgKit,
 ): Readonly<Record<string, string>> {
+  const forge = forgeFor(account.provider);
   const settings: [string, string][] = [
     ['user.name', clean(account.name ?? '') || account.login],
-    ['user.email', noreplyEmail(account)],
+    ['user.email', forge.noreplyEmail(account)],
   ];
   if (kit?.signing)
     settings.push(
@@ -122,7 +124,10 @@ export function gitEnvironment(
       ['tag.gpgsign', 'true'],
     );
   if (kit?.auth)
-    settings.push(['core.sshCommand', sshCommand(kit)], ['url.git@github.com:.insteadOf', 'https://github.com/']);
+    settings.push(
+      ['core.sshCommand', sshCommand(kit)],
+      [`url.${forge.insteadOf.ssh}.insteadOf`, forge.insteadOf.https],
+    );
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
   if (kit !== undefined) env['SSH_AUTH_SOCK'] = kit.socket;
   if (gpg !== undefined) env['GNUPGHOME'] = gpg.home;

@@ -22,7 +22,7 @@ const project = (over: Record<string, unknown> = {}) => ({
   path: '/work/widgets',
   source: 'existing-folder',
   createdAt: '2026-01-01T00:00:00.000Z',
-  accounts: ['gha_4242'],
+  accounts: ['github-4242'],
   repos: [{ path: '.', provider: 'github', remote: 'https://github.com/octo/widgets' }],
   ...over,
 });
@@ -98,7 +98,7 @@ describe('r11 S7: watched by default when an account is linked', () => {
   test('a project that names an account that no longer exists is not read either', async () => {
     const github = new FakeGithub();
     servePull(github, running);
-    const host = await boot(github, { projects: [project({ accounts: ['gha_9999'] })] });
+    const host = await boot(github, { projects: [project({ accounts: ['github-9999'] })] });
     await host.runJob('pulls-watch');
     expect(github.seen).toEqual([]);
     expect(await status(host)).toMatchObject({ watch: false, watchedBy: 'default' });

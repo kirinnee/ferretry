@@ -40,7 +40,7 @@ test('shutdown waits for a held shim publish and never binds a late signer', asy
     return { stop: async () => {} };
   });
   const key = await makeGpg({ name: 'Synthetic', email: 'synthetic@example.test' });
-  const kit = signer.kit('gha_1', key.secretKey);
+  const kit = signer.kit('github-1', key.secretKey);
   await publishing.promise;
   let stopped = false;
   const stop = signer.stopAll().then(() => {
@@ -70,7 +70,7 @@ test('shutdown gates signing immediately even while listener startup is held, th
     };
   });
   const key = await makeGpg({ name: 'Synthetic', email: 'synthetic@example.test' });
-  const kit = signer.kit('gha_1', key.secretKey);
+  const kit = signer.kit('github-1', key.secretKey);
   await listening.promise;
   const stop = signer.stopAll();
   await expect(sign?.(new Uint8Array([1]))).rejects.toMatchObject({ status: 503 });

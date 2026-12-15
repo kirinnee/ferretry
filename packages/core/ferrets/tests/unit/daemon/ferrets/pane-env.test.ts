@@ -72,7 +72,7 @@ describe('a pane-env launch part', () => {
   test('its variables reach the ferret’s environment, and the ferret’s own identity still wins', async () => {
     const f = fixture([
       answering([
-        pane({ SSH_AUTH_SOCK: '/run/fy/gha_1.sock', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name' }),
+        pane({ SSH_AUTH_SOCK: '/run/fy/github-1.sock', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name' }),
         pane({ GIT_CONFIG_VALUE_0: 'Octo' }, 'other'),
       ]),
     ]);
@@ -82,7 +82,7 @@ describe('a pane-env launch part', () => {
     expect(started.ok).toBe(true);
     expect(f.asked).toHaveLength(1);
     expect(f.asked[0]).toMatchObject({
-      SSH_AUTH_SOCK: '/run/fy/gha_1.sock',
+      SSH_AUTH_SOCK: '/run/fy/github-1.sock',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'Octo',

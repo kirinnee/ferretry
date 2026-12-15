@@ -13,7 +13,7 @@ import { PULLS_CACHE } from '../../contract/index.ts';
 import { PullsCache } from '../../daemon/lib/cache/store.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
-const A1 = 'gha_1' as GitAccountId;
+const A1 = 'github-1' as GitAccountId;
 const quiet: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
 const parents: string[] = [];
 afterEach(async () => {

@@ -122,13 +122,13 @@ describe('elsewhere (macOS) the ABSOLUTE system ps is run through the real spawn
     const folder = scratch();
     mkdirSync(`${folder}/a-folder`);
     const notExecutable = script(folder, 'not-executable', '#!/bin/sh\necho 1 2 wrong\n', 0o644);
-    const good = script(folder, 'ps', "#!/bin/sh\nprintf ' 77 501 ssh-agent -D -a /x/gha_1.sock\\n'\n");
+    const good = script(folder, 'ps', "#!/bin/sh\nprintf ' 77 501 ssh-agent -D -a /x/github-1.sock\\n'\n");
     const table = psAgentProcesses(spawn, {
       platform: 'darwin',
       systemPs: [`${folder}/missing`, `${folder}/a-folder`, notExecutable, good],
     });
-    expect(await table.list()).toEqual([{ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/gha_1.sock' }]);
-    expect(await table.read(77)).toEqual({ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/gha_1.sock' });
+    expect(await table.list()).toEqual([{ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' }]);
+    expect(await table.read(77)).toEqual({ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' });
     expect(await table.read(78)).toBeUndefined();
   });
 

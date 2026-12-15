@@ -197,7 +197,7 @@ const huge = (): WatchOverview =>
       view({
         repos: Array.from({ length: 50 }, (_, r) => ({
           repo: { provider: 'github', owner: 'octo', name: `repo-${String(r).padStart(2, '0')}` },
-          account: 'gha_1',
+          account: 'github-1',
           login: 'me',
           checkedAt: '2026-02-03T11:59:00Z',
           pulls: Array.from({ length: 100 }, (_, n) =>
