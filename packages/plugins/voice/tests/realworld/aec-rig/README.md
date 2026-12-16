@@ -66,8 +66,9 @@ browser's canceller has not settled) and **5.5 s** (well into the reply) after t
 
 The **stop-words reply** is a story whose second and third sentences say "stop" and "wait" ("Mia told her dog to stop at the gate and wait.
 The dog would stop, then wait, …") and whose later sentences say neither, so at 5.5 s the reply is NOT saying a stop word. A stop word counts as
-the reply's own echo only if the reply is saying THAT word at THAT moment (the word clock's audible place, within 0.5 s either side of when the
-word was heard: `barge-wiring.ts`); a "stop" elsewhere in the reply's text decides nothing. Before that rule the page ignored a person's
+the reply's own echo only if the reply is saying THAT word at THAT moment: for a short turn (only stop words and fillers) the turn's whole captured
+speech must lie inside the reply's saying of the word, 0.5 s either side (the word clock's audible place, stamped at each microphone unit's
+capture: `barge-wiring.ts`); a longer turn is judged as 3423 judged it. A "stop" elsewhere in the reply's text decides nothing for a short turn. Before that rule the page ignored a person's
 "Stop." (2 of 3 runs) and "Wait." (1 of 3) over this reply.
 
 Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every

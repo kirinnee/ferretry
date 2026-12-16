@@ -477,7 +477,6 @@ function VoiceModeSession({
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
       stop: cutSpeech,
-      player,
       // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
       // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
       // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
@@ -670,7 +669,7 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture, echo, raw) => {
+        onMicUnit: (samples, local, heardAtCapture, echo, raw, place) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
@@ -678,7 +677,7 @@ function VoiceModeSession({
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
