@@ -32,15 +32,21 @@ export class StreamRegistry {
     return { ok: true, release: () => void this.devices.delete(device) };
   }
 
-  /** Whether this session is the one the ferret was last told voice mode is on in. Bounded by ferrets: one record each, swept once past its lease. */
-  announcedTo(ferret: string, session: string, nowMs: number): boolean {
+  /**
+   * A spoken turn of this session is about to be sent: `true` when it is the one to carry the ON marker (the ferret was not
+   * told this session), `false` when the ferret already knows it. Either way the session is now the one the ferret knows, and
+   * its lease starts over, so a session that keeps speaking is never forgotten. Bounded by ferrets: one record each, swept once past its lease.
+   */
+  claimAnnounced(ferret: string, session: string, nowMs: number): boolean {
     for (const [held, { until }] of this.announced) if (until <= nowMs) this.announced.delete(held);
-    return this.announced.get(ferret)?.session === session;
+    const told = this.announced.get(ferret)?.session === session;
+    this.announced.set(ferret, { session, until: nowMs + ANNOUNCED_LEASE_MS });
+    return !told;
   }
 
-  /** A spoken turn carrying the ON marker was handed over: this session is now the one the ferret knows. */
-  markAnnounced(ferret: string, session: string, nowMs: number): void {
-    this.announced.set(ferret, { session, until: nowMs + ANNOUNCED_LEASE_MS });
+  /** The turn that carried the marker was not handed over: the ferret was not told this session after all. */
+  releaseAnnounced(ferret: string, session: string): void {
+    if (this.announced.get(ferret)?.session === session) this.announced.delete(ferret);
   }
 
   /** The one voice chat a ferret may have; `undefined` while another stream holds it. */

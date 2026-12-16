@@ -29,6 +29,7 @@ export interface QueuedSend {
   readonly by?: QueueAuthor | undefined;
   readonly warden?: true;
   readonly agenda?: true;
+  readonly loops?: true;
   readonly notice?: true;
   /** The session monitor's wake: a notice that never revives a stopped ferret. */
   readonly monitor?: true;
@@ -142,7 +143,9 @@ export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
             ? { warden: true as const }
             : feature === 'Agenda'
               ? { agenda: true as const }
-              : { notice: true as const }),
+              : feature === 'Loops'
+                ? { loops: true as const }
+                : { notice: true as const }),
           ...(feature === 'Monitor' ? { monitor: true as const } : {}),
         }
       : {}),

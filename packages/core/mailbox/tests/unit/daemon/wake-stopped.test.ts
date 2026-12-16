@@ -140,3 +140,36 @@ describe('a Monitor wake never revives a stopped ferret', () => {
     should(typed).deepEqual([]);
   });
 });
+
+describe('a loops message never revives a stopped ferret, and says whose message it was', () => {
+  const LOOPS_STOPPED = 'the ferret is stopped and a loops message never revives it, so nothing was typed';
+
+  it('should refuse a loops message queued behind a gate and handed over after the ferret stopped, with no revive', async () => {
+    const { send, queued, revived, typed, stop } = world('auto');
+
+    await send.submit(ID, { sendId: 'loops:session-1:t', message: 'the round is over', origin: AGENT, loops: true });
+    should(queued().map(entry => entry.state)).deepEqual(['queued']);
+    should(queued()[0]?.by).deepEqual({ kind: 'ferretry', feature: 'Loops' });
+    stop();
+    await send.deliverer.changed(ID);
+
+    should(revived).deepEqual([]);
+    should(typed).deepEqual([]);
+    should(queued()[0]?.state).not.equal('queued');
+    should(JSON.stringify(queued())).containEql(LOOPS_STOPPED);
+  });
+
+  it('should refuse the same message on the direct (interactive) path, with no revive', async () => {
+    const { send, revived, typed, stopWhenOpened } = world('interactive');
+    let error: unknown;
+
+    stopWhenOpened();
+    await send
+      .submit(ID, { sendId: 'loops:session-1:u', message: 'the round is over', origin: AGENT, loops: true })
+      .catch((caught: unknown) => (error = caught));
+
+    should(String(error)).containEql(LOOPS_STOPPED);
+    should(revived).deepEqual([]);
+    should(typed).deepEqual([]);
+  });
+});

@@ -22,6 +22,7 @@ import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/sp
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { CaptureClock } from '../../../daemon/lib/stream/capture.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
+import { keptRoutes } from '../../../daemon/lib/stream/kept.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
@@ -150,8 +151,8 @@ async function rig(
       peek: ferretId => registry.kept.peek('device:d1', ferretId, clock.nowMs()),
     },
     announced: {
-      has: (ferret, session) => registry.announcedTo(ferret, session, clock.nowMs()),
-      mark: (ferret, session) => registry.markAnnounced(ferret, session, clock.nowMs()),
+      claim: (ferret, session) => registry.claimAnnounced(ferret, session, clock.nowMs()),
+      release: (ferret, session) => registry.releaseAnnounced(ferret, session),
     },
     onEnd: () => {
       ended += 1;
@@ -713,6 +714,86 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
+  test('with no stall the bound is the base: the 157th unit in 5 s trips, however the time before it was spent', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    for (let index = 0; index < 156; index += 1) r.stream.fromClient(unit);
+    expect(r.closes).toEqual([]);
+    r.stream.fromClient(unit);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+
+    // Real-time cadence earns nothing: a 156-unit burst after a normal run of 40 ms units still trips at 157 in the window.
+    const steady = await rig();
+    steady.start(test_);
+    for (let index = 0; index < 50; index += 1) {
+      await steady.clock.advance(40);
+      steady.stream.fromClient(unit);
+    }
+    for (let index = 0; index < 120; index += 1) steady.stream.fromClient(unit);
+    expect(steady.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
+
+  test('honest units bunched by a daemon stall do not trip the guard: the stall earns credit for what the phone really sent', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    // One unit arrives, then this process is blocked for 4 s and reads the 100 units the phone sent meanwhile all at once.
+    r.stream.fromClient(unit);
+    await r.clock.advance(4_000);
+    for (let index = 0; index < 100; index += 1) r.stream.fromClient(unit);
+    expect(r.closes).toEqual([]);
+    // After it, honest real-time units keep arriving without a close.
+    for (let index = 0; index < 100; index += 1) {
+      await r.clock.advance(40);
+      r.stream.fromClient(unit);
+    }
+    expect(r.closes).toEqual([]);
+  });
+
+  test('the credit is the measured stall, capped, and repeated gaps do not add up', async () => {
+    const unit = uplink('clean');
+    // A 4 s gap earns 99 units: the base 156 plus 99 is the most one window takes; one more trips.
+    const one = await rig();
+    one.start(test_);
+    one.stream.fromClient(unit);
+    await one.clock.advance(4_000);
+    for (let index = 0; index < 254; index += 1) one.stream.fromClient(unit);
+    expect(one.closes).toEqual([]);
+    one.stream.fromClient(unit);
+    expect(one.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+
+    // A smaller gap after it (1 s) does not stack on the 4 s one: the allowance stays base plus the largest gap.
+    const repeated = await rig();
+    repeated.start(test_);
+    repeated.stream.fromClient(unit);
+    await repeated.clock.advance(4_000);
+    for (let index = 0; index < 100; index += 1) repeated.stream.fromClient(unit);
+    await repeated.clock.advance(1_000);
+    for (let index = 0; index < 200; index += 1) repeated.stream.fromClient(unit);
+    expect(repeated.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+
+    // A gap earns at most one window's worth: a 4.9 s gap allows 156 + 122, not 156 + more.
+    const long = await rig();
+    long.start(test_);
+    long.stream.fromClient(unit);
+    await long.clock.advance(4_900);
+    for (let index = 0; index < 400; index += 1) long.stream.fromClient(unit);
+    expect(long.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
+
+  test('a sender that is only a little over real time still trips, stall or not', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    // A unit every 20 ms is 250 in 5 s against a limit of 156.
+    for (let index = 0; index < 600 && r.closes.length === 0; index += 1) {
+      await r.clock.advance(20);
+      r.stream.fromClient(unit);
+    }
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
+
   test('a stream that never says what it is for is closed after five seconds', async () => {
     const r = await rig();
     await r.clock.advance(5_400);
@@ -838,6 +919,16 @@ describe('the capture clock', () => {
     // Unit 4 at 1150 ms: its capture ended no later than then, so the capture began no later than 950 ms.
     expect(clock.arrive(1_150)).toBe(4);
     expect(clock.at(0)).toBe(950);
+  });
+
+  test('how far the phone has been heard: the end of its newest unit, never ahead of when it arrived', () => {
+    const clock = new CaptureClock();
+    expect(clock.through()).toBeUndefined();
+    clock.arrive(1_040);
+    expect(clock.through()).toBe(1_040);
+    // The page dropped 1.5 s of sound: the next unit arrives late, and the heard sound stays behind the machine's clock.
+    clock.arrive(2_580);
+    expect(clock.through()).toBe(1_080);
   });
 });
 
@@ -2153,10 +2244,10 @@ describe('mixed versions: `began` goes only to a device that declared the audio 
 });
 
 describe('voice mode on and off sends nothing; the first spoken turn carries the ON marker', () => {
-  const speakThenPause = async (r: Rig): Promise<void> => {
+  const speakThenPause = async (r: Rig, phone: { dead?: boolean } = {}): Promise<void> => {
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(3_000);
+    await r.talk(3_000, phone);
   };
   const ON = '(voice mode on) (voice) ';
 
@@ -2223,6 +2314,26 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     expect(again.sent[0]?.message).toStartWith('(voice) ');
   });
 
+  test('one open stream that stays quiet past the registry lease and then speaks again does not carry the marker again', async () => {
+    const registry = new StreamRegistry();
+    const r = await rig({ registry });
+    r.start(chat);
+    await speakThenPause(r);
+    expect(r.sent.map(each => each.message.startsWith(ON))).toEqual([true]);
+    // 3,601 s of silence on the same socket, the phone echoing every nonce: past the registry's one-hour lease.
+    for (let second = 0; second < 3_601; second += 1) {
+      await r.clock.advance(1_000);
+      const latest = r.frames.at(-1);
+      r.stream.fromClient(uplink('clean', { loud: false, control: 'none', echo: latest && snapshotOf(latest).nonce }));
+    }
+    await settle();
+    expect(r.closes).toEqual([]);
+    await speakThenPause(r);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toStartWith('(voice) ');
+    expect(r.sent[1]?.message.startsWith(ON)).toBe(false);
+  }, 60_000);
+
   test('a new session carries the marker again', async () => {
     const registry = new StreamRegistry();
     const first = await rig({ registry });
@@ -2256,6 +2367,93 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
     expect(messages.at(-1)?.startsWith(ON)).toBe(false);
+  });
+
+  test('a reconnect while the first turn is still unacknowledged does not carry the marker a second time', async () => {
+    const registry = new StreamRegistry();
+    const messages: string[] = [];
+    let acknowledge: (() => void) | undefined;
+    const slow = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        await new Promise<void>(resolve => (acknowledge = resolve));
+        return { ok: true };
+      },
+    });
+    slow.start(chat);
+    await speakThenPause(slow);
+    expect(messages).toHaveLength(1);
+    slow.stream.close();
+    const again = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        return { ok: true };
+      },
+    });
+    again.start(chat);
+    await speakThenPause(again);
+    acknowledge?.();
+    await settle();
+    expect(messages.map(message => message.startsWith(ON))).toEqual([true, false]);
+  });
+
+  test('a refused first turn gives the marker back even when a reconnect has taken a turn meanwhile', async () => {
+    const registry = new StreamRegistry();
+    const messages: string[] = [];
+    let refuse: (() => void) | undefined;
+    const slow = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        await new Promise<void>(resolve => (refuse = resolve));
+        return { ok: false, code: 'send_refused' };
+      },
+    });
+    slow.start(chat);
+    await speakThenPause(slow);
+    slow.stream.close();
+    refuse?.();
+    await settle();
+    const again = await rig({ registry });
+    again.start(chat);
+    await speakThenPause(again);
+    expect(again.sent[0]?.message).toStartWith(ON);
+  });
+
+  test('a first spoken turn recovered through Send carries the marker, and the next live turn does not', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await speakThenPause(first, { dead: true });
+    expect(first.sent).toEqual([]);
+    const entry = registry.kept.peek('device:d1', 'fer-1', first.clock.nowMs());
+    expect(entry?.session).toBe('vm-test-session');
+    first.stream.close();
+    const sent: string[] = [];
+    const routes = keptRoutes({
+      registry,
+      clock: first.clock,
+      send: () => async (_ferret, message) => {
+        sent.push(message);
+        return { ok: true };
+      },
+      resolveFerret: async reference => reference,
+      mayChat: () => true,
+      deviceOf: () => 'device:d1',
+      recordSent: () => undefined,
+      log: { info: () => undefined },
+    });
+    const body = JSON.stringify({ ferretId: 'fer-1', streamId: entry?.streamId });
+    const call = { params: new Map([['turn', String(entry?.turn)]]), request: { text: async () => body } };
+    await routes['POST /v1/voice/kept/:turn/send'](call as never);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toStartWith(ON);
+    const live = await rig({ registry });
+    live.start(chat);
+    await speakThenPause(live);
+    expect(live.sent[0]?.message).toStartWith('(voice) ');
   });
 
   test('a cut note comes first: [cut after: …] (voice mode on) (voice) words', async () => {
@@ -2320,6 +2518,54 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.sent[0]?.sendId).toBe('abc123:1');
     await r.talk(4_000);
     expect(r.sent).toHaveLength(1);
+  });
+
+  /** The page dropped `ms` of sound (a busy phone): every later unit is placed that much early on the capture clock. */
+  const fallBehind = async (r: Rig, ms: number): Promise<void> => {
+    await r.talk(1_000);
+    await r.clock.advance(ms);
+  };
+
+  test('RED→GREEN: a phone that fell behind still gets the whole hold: a 2 s pause, then the rest, is ONE message', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await fallBehind(r, 1_500);
+    await firstHalf(r, 2_000);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain('our budget for dinner is thirty dollars');
+  });
+
+  test('a phone that fell behind has its held words sent at the hold of its own sound, never sooner', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await fallBehind(r, 1_500);
+    await firstHalf(r, 2_800);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+  });
+
+  test('RED→GREEN: a phone whose sound only trickles in (one unit every 0.8 s) has its held words sent on the machine’s clock', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    const spokeMs = r.clock.nowMs();
+    await r.talk(1_200);
+    // A live connection that falls ever further behind: each unit advances the phone's sound by only 40 ms.
+    while (r.sent.length === 0 && r.clock.nowMs() - spokeMs < 30_000) {
+      await r.clock.advance(760);
+      await r.talk(40);
+    }
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+    // Base sends these words 4.4 s after the voice ends (45 s without the machine's bound); the bound allows 0.4 s more, then the
+    // proof waits for the next unit to echo a fresh nonce (one 0.8 s trickle gap).
+    expect(r.clock.nowMs() - spokeMs).toBeLessThanOrEqual(4_400 + 400 + 800);
   });
 
   test('a held turn and then Mute is sent at once', async () => {
@@ -2772,10 +3018,29 @@ describe('the voice stream: the final words of a finished turn go out at once', 
     await r.talk(3_000);
     const sentLine = lines.find(line => line.message === 'voice.stream.sent');
     expect(sentLine).toBeDefined();
-    for (const key of ['pauseLagMs', 'flushMs', 'proofMs', 'sendMs']) {
+    for (const key of ['pauseLagMs', 'behindMs', 'flushMs', 'proofMs', 'sendMs']) {
       const value = sentLine?.fields?.[key];
       expect(Number.isInteger(value)).toBe(true);
     }
+  });
+
+  test('RED→GREEN: sound the phone never sent is behindMs, not pause lag: the pause is read on the phone’s own clock', async () => {
+    const lines: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+      log: { info: (message, fields) => void lines.push({ message, ...(fields === undefined ? {} : { fields }) }) },
+    });
+    r.start(chat);
+    await r.talk(1_000);
+    await r.clock.advance(1_500); // the page dropped 1.5 s of sound
+    await r.talk(500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    const fields = lines.find(line => line.message === 'voice.stream.sent')?.fields;
+    // The quick pause (0.5 s) and at most one tick (0.2 s) and one unit past it; the lost 1.5 s is all in behindMs.
+    expect(fields?.pauseLagMs as number).toBeGreaterThanOrEqual(500);
+    expect(fields?.pauseLagMs as number).toBeLessThanOrEqual(800);
+    expect(fields?.behindMs as number).toBeGreaterThanOrEqual(1_500);
   });
 
   test('the sent log line carries how long the send itself took, and never the words', async () => {
