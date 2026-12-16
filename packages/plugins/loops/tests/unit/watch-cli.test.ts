@@ -3,7 +3,10 @@ import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
 
 function rig(answer: unknown = {}) {
-  const sent: { route: string; init: { params?: Record<string, string>; body?: unknown } }[] = [];
+  const sent: {
+    route: string;
+    init: { params?: Record<string, string>; body?: unknown; headers?: Record<string, string> };
+  }[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const client = {
@@ -137,5 +140,64 @@ describe('parseRuleFlag', () => {
   });
   test.each(['above:', 'above:x', 'contains:', 'whenever'])('%s is refused with a sentence', word => {
     expect(parseRuleFlag(word)).toHaveProperty('error');
+  });
+});
+
+describe('fy watch show, stop: the rest of the verbs', () => {
+  const row = {
+    task: 'F2',
+    state: 'active',
+    approval: 'approved',
+    digest: 'b'.repeat(64),
+    lead: 'fy-lead',
+    creator: 'fy-lead',
+    spec: {
+      probe: { kind: 'file', target: 'out.log', timeoutSec: 10 },
+      everySec: 60,
+      window: 'forever',
+      rules: [{ kind: 'changed' }],
+      wake: ':aniya',
+      decisionApi: false,
+      modelFilter: false,
+    },
+    stats: { checks: 2, wakes: 1, quietRun: 0, failuresInARow: 0, startedAt: '2027-01-01T17:00:00.000Z' },
+    brokenReported: false,
+    window: { state: 'running', canProve: false },
+    recent: [
+      { tickAt: '2027-01-01T17:01:00.000Z', at: '2027-01-01T17:01:01.000Z', outcome: 'wake', reason: 'ERROR seen' },
+      { tickAt: '2027-01-01T17:00:00.000Z', at: '2027-01-01T17:00:01.000Z', outcome: 'quiet', reason: 'nothing' },
+    ],
+  };
+
+  test('show lists the recent checks, one line each, newest first', async () => {
+    const r = rig(row);
+    expect(await r.run('watch show', ['F2'])).toBe(0);
+    expect(r.out.join('')).toContain('  2027-01-01T17:01:00.000Z  wake  ERROR seen');
+    expect(r.out.join('')).toContain('  2027-01-01T17:00:00.000Z  quiet  nothing');
+  });
+
+  test('show --json prints the row as one JSON line', async () => {
+    const r = rig(row);
+    expect(await r.run('watch show', ['&F2'], { json: true })).toBe(0);
+    expect(JSON.parse(r.out.join('')).task).toBe('F2');
+  });
+
+  test('stop sends the stop route for the task with a request id and prints the row', async () => {
+    const r = rig(row);
+    expect(await r.run('watch stop', ['&F2'])).toBe(0);
+    expect(r.sent[0]).toEqual({
+      route: 'POST /v1/watches/:task/stop',
+      init: { params: { task: 'F2' }, body: {}, headers: { 'x-fy-request-id': expect.any(String) } },
+    });
+    expect(r.out.join('')).toContain('F2  active  approved');
+  });
+
+  test('stop and show without a task are usage errors and send nothing', async () => {
+    const r = rig(row);
+    expect(await r.run('watch stop', [])).toBe(2);
+    expect(await r.run('watch show', [])).toBe(2);
+    expect(await r.run('watch show', ['&'])).toBe(2);
+    expect(r.sent).toEqual([]);
+    expect(r.err.join('')).toContain('name the task');
   });
 });

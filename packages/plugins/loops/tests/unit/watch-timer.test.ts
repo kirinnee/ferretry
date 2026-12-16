@@ -221,6 +221,22 @@ describe('the watch timer: waking (D4, D7)', () => {
     expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
   });
 
+  test('a send that throws is a send that did not happen: the wake is kept, a warning is raised, the probe runs once', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+    r.throwWake();
+    await r.fire();
+    expect(r.ran).toHaveLength(1);
+    expect(r.warnings).toContain('a watch wake could not be sent');
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+  });
+
   test('a quiet check wakes nobody and counts', async () => {
     const r = await timerRig();
     await r.start('F1', spec(), true);

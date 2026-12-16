@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { StartableWatchSpecSchema } from '../../contract/index.ts';
+import { StartableWatchSpecSchema, WATCH_CONFIG, WatchSettingsSchema } from '../../contract/index.ts';
 
 const base = (probe: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
   probe: { timeoutSec: 10, ...probe },
@@ -79,5 +79,17 @@ describe('a watch spec is checked when it is written (D6)', () => {
   test('Part D still refuses what it refused: a rule-less watch, exit-nonzero on a file probe', () => {
     expect(refusal(base({ kind: 'command', target: 'true' }, { rules: [] }))).toBeDefined();
     expect(refusal(base({ kind: 'file', target: 'a' }, { rules: [{ kind: 'exit-nonzero' }] }))).toBeDefined();
+  });
+});
+
+describe('config/watch.yaml: a raise of a limit waits for the owner, a cut does not', () => {
+  const settings = (over: Record<string, unknown>) => WatchSettingsSchema.parse(over);
+
+  test('a larger maxProbes or brokenAfter is held, with its sentence; a smaller one or the same is not', () => {
+    const base = settings({});
+    expect(WATCH_CONFIG.loosens(base, settings({ maxProbes: 8 }))).toEqual(['maxProbes goes up from 4 to 8']);
+    expect(WATCH_CONFIG.loosens(base, settings({ brokenAfter: 50 }))).toEqual(['brokenAfter goes up from 3 to 50']);
+    expect(WATCH_CONFIG.loosens(base, settings({ maxProbes: 2, brokenAfter: 1 }))).toEqual([]);
+    expect(WATCH_CONFIG.loosens(base, base)).toEqual([]);
   });
 });

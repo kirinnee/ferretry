@@ -175,3 +175,14 @@ describe('a spec that is not usable is a 400, never a 500', () => {
     await w.host.stop();
   });
 });
+
+describe('a body that is not JSON', () => {
+  test('is refused with its own sentence, before any spec is read', async () => {
+    const w = await world();
+    const refused = await w.call<{ error: string }>('POST', '/v1/watches/F1', '{"spec": not json');
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toBe('the request body is not JSON');
+    expect((await w.call('GET', '/v1/watches/F1')).status).toBe(404);
+    await w.host.stop();
+  });
+});

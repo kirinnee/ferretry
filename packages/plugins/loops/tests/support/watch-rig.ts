@@ -68,12 +68,14 @@ export async function timerRig(
   } as unknown as ProbeRunner;
   const woke: { lead: string; sendId: string; message: string }[] = [];
   let wakeOk = true;
+  let wakeThrows = false;
   let gate: Promise<void> | undefined;
   let entered: (() => void) | undefined;
   const wake: WakeSender = {
     send: async (lead, sendId, message) => {
       entered?.();
       await gate;
+      if (wakeThrows) throw new Error('the conversation is unreachable');
       if (!wakeOk) return false;
       woke.push({ lead, sendId, message });
       return true;
@@ -111,7 +113,12 @@ export async function timerRig(
     start,
     script: (fn: () => ProbeRun) => (next = fn),
     failWake: () => (wakeOk = false),
-    restoreWake: () => (wakeOk = true),
+    restoreWake: () => {
+      wakeOk = true;
+      wakeThrows = false;
+    },
+    /** Makes every wake send THROW (a port that fails, not one that answers no). */
+    throwWake: () => (wakeThrows = true),
     /** Holds every probe until `release()` (a probe still running when a stop arrives). */
     holdProbe: () => {
       const release = Promise.withResolvers<void>();

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import { approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
-import { httpArgv, lastNumber } from '../../daemon/lib/watch/probes.ts';
+import { type GithubReader, httpArgv, lastNumber } from '../../daemon/lib/watch/probes.ts';
 import { clipTail } from '../../daemon/lib/watch/clip.ts';
 import { MAX_OBSERVATION_TEXT, WatchSpecSchema } from '../../contract/index.ts';
 import { approve, commandSpec, folderRoot, LEAD, probeRunner } from '../support/watch-probe-rig.ts';
@@ -359,5 +359,126 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
     expect((await probeRunner({ spawn: recorder().port, folder: '/w' }).run(gh, signal)).observation.status).toBe(
       'error',
     );
+  });
+});
+
+describe('a child that misbehaves is still one bounded reading', () => {
+  test('a stdout that errors part way ends the reading: what was read is what there is', async () => {
+    let pulls = 0;
+    const stdout = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1;
+          if (pulls === 1) controller.enqueue(new TextEncoder().encode('half a line'));
+          else controller.error(new Error('pipe broke'));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const got = await probeRunner({ spawn: portOf(() => ({ ...finished({}), stdout })).port, folder: '/w' }).run(
+      approve(commandSpec('tail -f x')),
+      signal,
+    );
+    expect(got.observation.status).toBe('ok');
+    expect(got.observation.text).toBe('half a line');
+  });
+
+  test('a grandchild that holds the pipe open is given a second, then killed and the pipes are given up', async () => {
+    const killed: string[] = [];
+    let cancelled = 0;
+    const stdout = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('ERROR before the stall'));
+      },
+      cancel() {
+        cancelled += 1;
+      },
+    });
+    const handle: ChildHandle = {
+      ...finished({}),
+      stdout,
+      kill: name => {
+        killed.push(name ?? 'SIGTERM');
+      },
+    };
+    const time = handClock();
+    const pending = probeRunner({ spawn: portOf(() => handle).port, folder: '/w', clock: time.clock }).run(
+      approve(commandSpec('daemonize', 30)),
+      signal,
+    );
+    await Bun.sleep(5);
+    expect(killed).toEqual([]);
+    time.advance(1000);
+    const got = await pending;
+    expect(killed).toEqual(['SIGKILL']);
+    expect(cancelled).toBe(1);
+    expect(got.observation.status).toBe('ok');
+    expect(got.observation.text).toBe('ERROR before the stall');
+  });
+
+  test('a child that is already gone when it is killed (the kill throws) still ends the probe', async () => {
+    const ended = Promise.withResolvers<number>();
+    let close: () => void = () => undefined;
+    const handle: ChildHandle = {
+      ...finished({}),
+      stdout: new ReadableStream<Uint8Array>({
+        start: controller => {
+          close = () => controller.close();
+        },
+      }),
+      kill: () => {
+        close();
+        ended.resolve(137);
+        throw new Error('no such process');
+      },
+      exited: ended.promise,
+    };
+    const control = new AbortController();
+    const pending = probeRunner({ spawn: portOf(() => handle).port, folder: '/w' }).run(
+      approve(commandSpec('sleep 99', 50)),
+      control.signal,
+    );
+    await Bun.sleep(5);
+    control.abort();
+    expect((await pending).observation.status).toBe('error');
+  });
+});
+
+describe('a github probe reads through the reader E8 wires', () => {
+  const gh = approve(spec({ probe: { kind: 'github', target: 'a/b#1', timeoutSec: 5 } }));
+  const readerOf = (answer: Awaited<ReturnType<GithubReader['read']>>): { reader: GithubReader; seen: string[] } => {
+    const seen: string[] = [];
+    return {
+      seen,
+      reader: {
+        read: async target => {
+          seen.push(target);
+          return answer;
+        },
+      },
+    };
+  };
+
+  test('an answer is the reading: its text, and its number when it has one', async () => {
+    const withValue = readerOf(ok({ text: 'checks: 3 passing', value: 3 }));
+    const got = (await probeRunner({ spawn: recorder().port, folder: '/w', github: withValue.reader }).run(gh, signal))
+      .observation;
+    expect(withValue.seen).toEqual(['a/b#1']);
+    expect(got.status).toBe('ok');
+    expect(got.text).toBe('checks: 3 passing');
+    expect(got.value).toBe(3);
+    const plain = readerOf(ok({ text: 'open' }));
+    const none = (await probeRunner({ spawn: recorder().port, folder: '/w', github: plain.reader }).run(gh, signal))
+      .observation;
+    expect(none.status).toBe('ok');
+    expect(none.value).toBeUndefined();
+  });
+
+  test('a reader that refuses is a failed probe', async () => {
+    const refusing = readerOf(err('rate limited'));
+    expect(
+      (await probeRunner({ spawn: recorder().port, folder: '/w', github: refusing.reader }).run(gh, signal)).observation
+        .status,
+    ).toBe('error');
   });
 });
