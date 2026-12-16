@@ -28,6 +28,7 @@ import {
   LimitsService,
   parseSessionId,
   probeEnforcement,
+  TmuxServerPlacement,
   type ActivityLedger,
   type TmuxController,
 } from '../../src/lib/index.ts';
@@ -185,6 +186,7 @@ function createLimitsSubsystem(needs: CgroupsNeeds): LimitsService {
   });
   setInterval(limitsTick, LIMITS_TICK_MS).unref();
   limitsTick();
+  armTmuxServerPlacement(needs);
   // Asked once at boot, so the first status already says why nothing is enforced; never blocks the start.
   void limitsEnforcement
     .refresh()
@@ -232,6 +234,39 @@ function createLimitsSubsystem(needs: CgroupsNeeds): LimitsService {
     uid: process.getuid?.() ?? 0,
     clock: iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
   });
+}
+
+/**
+ * The daemon's terminal server, moved into a scope of its own so a daemon stop stops no pane
+ * (`lib/cgroups/tmux-server.ts`). On the limits cadence, whether or not limits are on: a pane killed by a
+ * daemon restart is lost work either way. Only where a user manager can be asked: Linux, cgroup v2, and a
+ * daemon that knows its own cgroup. Each different failure is said once in the daemon log.
+ */
+function armTmuxServerPlacement(needs: CgroupsNeeds): void {
+  const { host, launchTmux, activities } = needs;
+  if (host.platform !== 'linux' || !host.unifiedHierarchy || host.ownCgroup === undefined) return;
+  const placement = new TmuxServerPlacement({
+    ownCgroup: host.ownCgroup,
+    serverPid: async () => await launchTmux.serverPid(),
+    placement: new ProcCgroupPlacements(),
+    commands: new SpawnCgroupCommands(),
+    nonce: () => crypto.randomUUID().slice(0, 8),
+  });
+  let told: string | undefined;
+  const look = asActivity(activities, 'terminal server placement', async () => {
+    const outcome = await placement.ensure();
+    const said =
+      outcome.kind === 'placed'
+        ? `terminal server moved into ${outcome.scope}: a daemon stop no longer stops its panes`
+        : outcome.kind === 'failed'
+          ? `terminal server is still in the daemon's own unit, so a daemon stop would stop its panes: ${outcome.reason}`
+          : undefined;
+    if (said === undefined || said === told) return;
+    told = said;
+    process.stderr.write(`limits: ${said}\n`);
+  });
+  setInterval(look, LIMITS_TICK_MS).unref();
+  look();
 }
 
 export const cgroupsModule: DaemonModule<void, CgroupsNeeds, LimitsService> = {

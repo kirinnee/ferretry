@@ -19,6 +19,7 @@ import {
   remainOnExitArguments,
   sendKeyArguments,
   sendLiteralArguments,
+  serverPidArguments,
   sessionClientsArguments,
 } from './commands.ts';
 import type { PaneActivity, PaneState, TmuxCommandPort, TmuxCommandResult, TmuxLaunch } from './contracts.ts';
@@ -59,6 +60,14 @@ export class TmuxController {
       .split('\n')
       .map(value => value.trim())
       .filter(Boolean);
+  }
+
+  /** The server's pid, or `undefined` while no server (or no session) runs on this socket. */
+  async serverPid(): Promise<number | undefined> {
+    const result = await this.commands.execute(serverPidArguments());
+    if (result.code !== 0) return undefined;
+    const pid = Number(result.stdout.split('\n')[0]?.trim());
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
   }
 
   async capture(session: string, history = true): Promise<string> {
