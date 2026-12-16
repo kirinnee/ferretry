@@ -194,6 +194,48 @@ describe('arming the sweep timer', () => {
     should(runner.calls).deepEqual([false, false]);
   });
 
+  it('should queue at most one unattended sweep behind a slow one, however many ticks and events arrive', async () => {
+    // Arrange: the boot sweep runs until the test releases it — the 80-minute sweep of 2026-12-16.
+    let releaseFirst: (() => void) | undefined;
+    const runner = new RecordingRunner(300_000, async call =>
+      call === 0 ? await new Promise<string>(resolve => (releaseFirst = () => resolve('slow'))) : 'swept',
+    );
+    const scheduler = new ManualScheduler();
+    const loop = new WardenSweepLoop(runner, scheduler);
+    await loop.arm();
+    await settle();
+
+    // Act: sixteen intervals and an event sweep pass while it runs; an operator asks for one too.
+    for (let tick = 0; tick < 16; tick += 1) scheduler.fire();
+    loop.trigger();
+    scheduler.elapse();
+    const asked = loop.run(true);
+    releaseFirst?.();
+    await asked;
+    await settle();
+
+    // Assert: the slow sweep, ONE unattended sweep for everything that queued behind it, and the operator's own.
+    should(runner.calls).deepEqual([false, false, true]);
+  });
+
+  it('should queue a fresh unattended sweep once the queued one has started', async () => {
+    // Arrange
+    const runner = new RecordingRunner();
+    const scheduler = new ManualScheduler();
+    const loop = new WardenSweepLoop(runner, scheduler);
+    await loop.arm();
+    await settle();
+
+    // Act
+    scheduler.fire();
+    await settle();
+    scheduler.fire();
+    await settle();
+
+    // Assert: coalescing only drops a tick that would wait behind one not yet begun.
+    should(runner.calls).deepEqual([false, false, false]);
+  });
+
   it('should swallow a periodic failure rather than taking the daemon down', async () => {
     // Arrange
     const runner = new RecordingRunner(300_000, async () => {
