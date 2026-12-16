@@ -2079,6 +2079,48 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.sent).toEqual([]);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
   });
+
+  test.each(['S.', 'I.', 's s'])(
+    'a lone one-letter fragment (%p) over the reply is dropped as a fragment, never sent',
+    async said => {
+      const logged: { message: string; fields?: Record<string, unknown> }[] = [];
+      const r = await rig({
+        ...decoding(said),
+        reply: voice(),
+        log: { info: (message, fields) => void logged.push({ message, fields }) },
+      });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, ECHO_LINE);
+      await r.talk(1_000);
+      await talkThenPause(r);
+      expect(r.sent.filter(each => each.message.includes('(voice)'))).toEqual([]);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'fragment' });
+      // The log carries the reason and counts, never the words.
+      expect(logged.some(each => each.message === 'voice.stream.fragment_dropped')).toBe(true);
+      expect(JSON.stringify(logged)).not.toContain(said);
+    },
+  );
+
+  test('the very same "S." when no reply is playing is sent as always', async () => {
+    const r = await rig({ ...decoding('S.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
+      '(voice mode on) (voice) S.',
+    ]);
+  });
+
+  test('a real one-word answer over the reply is handled as before: "No." is sent, "Okay." and "Stop." are dropped as they were', async () => {
+    const no = await heardBack('No.');
+    expect(no.sent.filter(each => each.message.includes('(voice)'))).toHaveLength(1);
+    const okay = await heardBack('Okay.');
+    expect(okay.sent).toEqual([]);
+    expect(okay.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'backchannel' });
+    const stop = await heardBack('Stop.');
+    expect(stop.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+  });
 });
 
 describe('mixed versions: `began` goes only to a device that declared the audio timeline (review 3361, 1)', () => {

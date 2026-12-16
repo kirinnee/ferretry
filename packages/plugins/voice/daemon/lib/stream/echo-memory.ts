@@ -77,7 +77,7 @@ export class EchoMemory {
 }
 
 /** Why a turn said over the reply is not a message: the code its outcome carries, or `undefined` when it is sent. */
-export type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo';
+export type OverReplyDrop = 'backchannel' | 'stop_word' | 'echo' | 'fragment';
 
 export interface OverReplyInput {
   readonly text: string;
@@ -98,8 +98,17 @@ export interface OverReplyInput {
 }
 
 /**
- * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), or the
- * reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
+ * True when the words are only one-letter pieces (`S.`, `I.`, `s s`): a misheard "Stop." is not a message. A digit is kept
+ * (a lone "5" is an answer), and any word of two letters or more (`No.`, `Ok.`) is a real word, so is never this.
+ */
+function isFragment(text: string): boolean {
+  const words = wordsOf(text);
+  return words.length > 0 && words.every(word => /^\p{L}$/u.test(word));
+}
+
+/**
+ * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), a lone
+ * one-letter fragment (`S.`, said over the reply or in its tail, `fragment`), or the reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
  * The exact-word check (`isEchoOf`) decides. The newer matcher (`splitEcho`) only COUNTS, in `voice.stream.echo_checked`: what it
  * would have said and how many words it would have dropped; it never changes what is sent.
  */
@@ -107,6 +116,10 @@ export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined 
   if (!input.chat) return undefined;
   if (input.over && isBackchannel(input.text)) return 'backchannel';
   if (input.over && isStopWordOnly(input.text)) return 'stop_word';
+  if ((input.over || input.near) && isFragment(input.text)) {
+    input.log.info('voice.stream.fragment_dropped', { stream: input.stream, turn: input.turn });
+    return 'fragment';
+  }
   if (input.over || input.near) checkOnly(input);
   if ((input.over || input.near) && isEchoOf(input.text, input.recent)) {
     input.log.info('voice.stream.echo_dropped', {
