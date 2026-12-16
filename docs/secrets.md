@@ -2739,7 +2739,9 @@ REST `sha`): GitHub refuses it if the PR moved on, so what merges is what was ch
 reviews and checks, queue) still apply because `--admin` is never a ferret's.
 
 Every ferret merge is audited with the source of its consent (`session-grant` with the ferret, or `owner-yes` with the ask); a
-grant or revoke is audited as `git-account.merge.granted` / `git-account.merge.revoked` (ids only). **A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
+grant or revoke is audited as `git-account.merge.granted` / `git-account.merge.revoked` (ids only).
+
+**A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
 (person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
 to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
 says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").

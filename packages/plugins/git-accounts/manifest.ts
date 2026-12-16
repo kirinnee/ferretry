@@ -58,7 +58,7 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  // Asks: the owner's yes to one ferret merge. Without it only standing consent lets a ferret merge.
+  // Asks: the owner's yes to one ferret merge. Without it only a session grant lets a lead merge.
   uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 

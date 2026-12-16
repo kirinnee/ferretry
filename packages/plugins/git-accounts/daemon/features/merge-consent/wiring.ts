@@ -15,7 +15,7 @@ export interface MergeGrantPorts {
   /** The kernel's clock, as an ISO instant. */
   readonly now: () => string;
   /** Ferrets, when it is bound: `undefined` while it is off or not built yet. */
-  readonly ferrets: () => Pick<FerretsApi, 'get' | 'list' | 'resolve' | 'workFolder'> | undefined;
+  readonly ferrets: () => Pick<FerretsApi, 'get' | 'list' | 'rosterComplete' | 'resolve' | 'workFolder'> | undefined;
   readonly projects: () => Pick<ProjectsApi, 'list' | 'find'> | undefined;
   readonly commonDirectory: CommonDirectory;
 }
@@ -30,11 +30,15 @@ export function mergeGrantWiring(ports: MergeGrantPorts) {
     return { kind: 'helper', lead: lead?.name ?? found.parent };
   };
   // The roster leaves an archived ferret out and a removed one is not there at all; a Ferrets that is off or cannot
-  // answer is `unknown`, never "live".
+  // answer is `unknown`, never "live". `list()` never waits for the load, and every plugin's `beforeListen` runs at once,
+  // so at boot a live lead is missing from it: until `rosterComplete()` says the roster is whole (and a provider that
+  // cannot say counts as not whole), nobody is `gone`, so the boot sweep deletes nothing and a merge in that window
+  // falls back to the owner's ask.
   const session = async (ferret: string): Promise<SessionStanding> => {
     const api = ferrets();
     if (api === undefined) return 'unknown';
     try {
+      if ((await api.rosterComplete?.()) !== true) return 'unknown';
       const found = (await api.list()).find(each => each.id === ferret);
       return found === undefined ? 'gone' : found.state === 'stopped' ? 'stopped' : 'live';
     } catch {
