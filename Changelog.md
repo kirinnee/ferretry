@@ -1,3 +1,9 @@
+## [4.297.1](https://github.com/kirinnee/ferretry/compare/v4.297.0...v4.297.1) (2026-12-16)
+
+### Fixes
+
+* **daemon:** never press Enter at an open structured-question form ([#3446](https://github.com/kirinnee/ferretry/issues/3446)) ([707512d](https://github.com/kirinnee/ferretry/commit/707512d4317c5478c105532b0195d4202b9fb30c))
+
 ## [4.297.0](https://github.com/kirinnee/ferretry/compare/v4.296.4...v4.297.0) (2026-12-12)
 
 ### Features
