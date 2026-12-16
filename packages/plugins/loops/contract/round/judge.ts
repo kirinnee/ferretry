@@ -1,7 +1,9 @@
 /**
  * THE JUDGE (code, work-model.md). It passes a round only when ALL hold:
  *  1. no open need;
- *  2. the checks ON THE CURRENT HEAD are green (and there is at least one: a card with no checks proves nothing);
+ *  2. EVERY REQUIRED CHECK is reported on the current head and passes there (the engine hands the list of required check
+ *     names: a check that has not reported yet is not green, and a green check on an older commit proves nothing about
+ *     this one; a task with no required checks proves nothing, so the list is never empty). Other checks are ignored;
  *  3. every goal id is proved on the current head;
  *  4. every expected reviewer has a READY verdict on the CURRENT head commit, and nobody has a BLOCKED one there.
  * A VERDICT, A GOAL PROOF AND A CHECK RESULT ARE EACH ABOUT ONE COMMIT. A push after any of them voids it, so one on an
@@ -28,7 +30,20 @@ export const JudgeInputSchema = z
     /** The commit the work is on now. Everything below is only worth anything if it is about this commit. */
     headSha: ShaSchema,
     openNeeds: z.array(FindingSchema),
-    /** Each check result and the commit it ran on, as the pulls reader reports CI by head sha. Others' results are ignored. */
+    /**
+     * The checks the task needs green, by the name each reports under: the merge gate's required list, handed in by the
+     * engine. It is explicit because "every check that has reported is green" lets a check that has not reported YET
+     * (or never ran on this head) pass for free. At least one: a task with no required check proves nothing.
+     */
+    requiredChecks: z
+      .array(Name)
+      .min(1, 'a task needs at least one required check')
+      .refine(unique, 'required checks must be unique'),
+    /**
+     * Each check result and the commit it ran on, as the pulls reader reports CI by head sha. The LATEST result per
+     * name per commit: a re-run is the engine's to collapse, never the judge's to order. Results on other commits and
+     * checks nobody requires are ignored.
+     */
     checks: z.array(z.strictObject({ name: Name, sha: ShaSchema, status: z.enum(['pass', 'fail', 'pending']) })),
     /** Each goal id from the spec's `Done when` (at least one), and the commit it was proved on (null: not proved yet). */
     goals: z
@@ -45,6 +60,14 @@ export const JudgeInputSchema = z
   })
   .superRefine((input, ctx) => {
     // One authoritative verdict per reviewer on the head: a ready and a blocked on the same commit have no defined order.
+    const checksOnHead = input.checks.filter(c => c.sha === input.headSha).map(c => c.name);
+    if (!unique(checksOnHead)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['checks'],
+        message: 'a check has more than one result on the current head',
+      });
+    }
     const onHead = input.verdicts.filter(v => v.sha === input.headSha).map(v => v.reviewer);
     if (!unique(onHead)) {
       ctx.addIssue({
@@ -66,14 +89,16 @@ const gaps = (input: JudgeInput): readonly string[] => {
   const head = input.headSha;
   const unproved = input.goals.filter(g => g.provedOn !== head).map(g => g.id);
   const checks = input.checks.filter(c => c.sha === head);
+  const unreported = input.requiredChecks.filter(name => !checks.some(c => c.name === name));
+  const notGreen = input.requiredChecks.filter(name => checks.some(c => c.name === name && c.status !== 'pass'));
   const onHead = input.verdicts.filter(v => v.sha === head);
   const blocked = onHead.filter(v => v.verdict === 'blocked').map(v => v.reviewer);
   const missing = input.expectedReviewers.filter(r => !onHead.some(v => v.reviewer === r && v.verdict === 'ready'));
   const stale = missing.filter(r => input.verdicts.some(v => v.reviewer === r && v.sha !== head));
   return [
     ...(input.openNeeds.length > 0 ? [`${input.openNeeds.length} open need(s)`] : []),
-    ...(checks.length === 0 ? ['no checks have run on the current head'] : []),
-    ...(checks.some(c => c.status !== 'pass') ? ['checks on the current head are not green'] : []),
+    ...(unreported.length > 0 ? [`required checks not reported on the current head: ${unreported.join(', ')}`] : []),
+    ...(notGreen.length > 0 ? [`required checks on the current head are not green: ${notGreen.join(', ')}`] : []),
     ...(input.goals.length === 0 ? ['no goals to prove'] : []),
     ...(unproved.length > 0 ? [`goals not proved on the current head: ${unproved.join(', ')}`] : []),
     ...(blocked.length > 0 ? [`blocked verdict on the current head from: ${blocked.join(', ')}`] : []),

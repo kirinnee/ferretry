@@ -20,6 +20,7 @@ const OLD = sha('a');
 const ready = (over: Record<string, unknown> = {}): JudgeInput =>
   JudgeInputSchema.parse({
     headSha: HEAD,
+    requiredChecks: ['unit'],
     openNeeds: [],
     checks: [{ name: 'unit', sha: HEAD, status: 'pass' }],
     goals: [{ id: 'G1', provedOn: HEAD }],
@@ -292,5 +293,61 @@ describe('reviewPlan', () => {
   test('"speed" is not a tag any more: it is performance', () => {
     should(ReviewTagSchema.safeParse('speed').success).be.false();
     should(ReviewTagSchema.safeParse('performance').success).be.true();
+  });
+});
+
+describe('judge: every REQUIRED check must be reported on the head and pass (r2 blocker 1)', () => {
+  const two = (over: Record<string, unknown> = {}): JudgeInput => ready({ requiredChecks: ['lint', 'unit'], ...over });
+
+  test('partial CI cannot arm auto-merge: unit is green only on the old commit', () => {
+    const j = two({
+      checks: [
+        { name: 'lint', sha: HEAD, status: 'pass' },
+        { name: 'unit', sha: OLD, status: 'pass' },
+      ],
+    });
+    const out = judge(j);
+    should(out.outcome).equal('another-round');
+    if (out.outcome === 'another-round')
+      should(out.reasons.join(' ')).match(/required checks not reported on the current head: unit/u);
+    should(mayArmAutoMerge(j)).be.false();
+  });
+
+  test('a required check still pending or failing on the head blocks, a required one that is absent blocks', () => {
+    for (const status of ['pending', 'fail'] as const) {
+      const j = two({
+        checks: [
+          { name: 'lint', sha: HEAD, status: 'pass' },
+          { name: 'unit', sha: HEAD, status },
+        ],
+      });
+      should(judge(j).outcome).equal('another-round');
+      should(mayArmAutoMerge(j)).be.false();
+    }
+    should(judge(two({ checks: [{ name: 'lint', sha: HEAD, status: 'pass' }] })).outcome).equal('another-round');
+  });
+
+  test('every required check reported and green on the head passes; a check nobody requires is ignored', () => {
+    const checks = [
+      { name: 'lint', sha: HEAD, status: 'pass' },
+      { name: 'unit', sha: HEAD, status: 'pass' },
+      { name: 'coverage-report', sha: HEAD, status: 'fail' },
+    ];
+    should(judge(two({ checks }))).eql({ outcome: 'pass' });
+    should(mayArmAutoMerge(two({ checks }))).be.true();
+  });
+
+  test('the required list is never empty or repeated, and a check has one result per commit', () => {
+    should(JudgeInputSchema.safeParse({ ...ready(), requiredChecks: [] }).success).be.false();
+    should(JudgeInputSchema.safeParse({ ...ready(), requiredChecks: ['unit', 'unit'] }).success).be.false();
+    should(
+      JudgeInputSchema.safeParse({
+        ...ready(),
+        checks: [
+          { name: 'unit', sha: HEAD, status: 'fail' },
+          { name: 'unit', sha: HEAD, status: 'pass' },
+        ],
+      }).success,
+    ).be.false();
   });
 });
