@@ -1,0 +1,69 @@
+/**
+ * SPEAKER LOCK, WHAT THE PAGE SAYS (owner order 2026-12-15). Pure: a snapshot's `speaker` key becomes the words and the one
+ * question the page draws, and nothing here touches a stream, a store or a screen.
+ *
+ * Every sentence is short on purpose (the owner reads with ADHD and dyslexia). A snapshot with NO `speaker` key (a machine that
+ * does not know the lock, or a stream that did not ask) draws nothing at all: the page behaves as it did before the lock.
+ */
+import {
+  SPEAKER_ASK_SENTENCE,
+  SPEAKER_DROP_CODES,
+  type SpeakerAnswer,
+  type SpeakerDropCode,
+  type SpeakerSnapshot,
+} from '../../../contract/index.ts';
+
+export { SPEAKER_ASK_SENTENCE };
+
+/** The quiet status line: `learning` and `locked` only (`off` and a missing key say nothing; `unavailable` is a note, once). */
+const LOCK_SENTENCES = {
+  learning: 'Learning your voice…',
+  locked: 'Locked to your voice',
+} as const;
+
+/** The note for a machine that cannot run the lock: said once per voice-mode session (the machine logs why). */
+export const UNAVAILABLE_SENTENCE = "Speaker lock can't run on this machine, so every voice is heard.";
+
+/** The small label under a turn that was not sent. */
+export const NOT_SENT_LABELS: Readonly<Record<SpeakerDropCode, string>> = {
+  [SPEAKER_DROP_CODES.other]: 'Not sent — another voice',
+  [SPEAKER_DROP_CODES.unsure]: 'Not sent — too short to tell',
+};
+
+/** The three answers, in the order they are drawn, with their button words. */
+export const ASK_ANSWERS: readonly { readonly answer: SpeakerAnswer; readonly label: string }[] = [
+  { answer: 'me', label: "It's me" },
+  { answer: 'admit', label: 'Let them in' },
+  { answer: 'ignore', label: 'Ignore them' },
+];
+
+/** What the panel draws for one snapshot's `speaker` key. */
+export interface SpeakerView {
+  /** The status line's words, or `null` for none. */
+  readonly status: string | null;
+  /** The lock state the status stands for (a hook for the page's own markup). */
+  readonly lock: SpeakerSnapshot['lock'] | null;
+  /** The machine cannot run the lock. */
+  readonly unavailable: boolean;
+  /** The open question's id, unless the person has already answered it here. */
+  readonly ask: number | null;
+}
+
+export const HIDDEN: SpeakerView = { status: null, lock: null, unavailable: false, ask: null };
+
+/** `speaker` is the snapshot's key (or `undefined` when it has none); `answered` are the ask ids this stream was already answered. */
+export function speakerView(speaker: SpeakerSnapshot | undefined, answered: ReadonlySet<number>): SpeakerView {
+  if (speaker === undefined) return HIDDEN;
+  const status = speaker.lock === 'learning' || speaker.lock === 'locked' ? LOCK_SENTENCES[speaker.lock] : null;
+  // A lock that is off or cannot run has no one to ask about.
+  const asking = speaker.lock === 'learning' || speaker.lock === 'locked';
+  return {
+    status,
+    lock: speaker.lock,
+    unavailable: speaker.lock === 'unavailable',
+    ask: asking && speaker.ask !== undefined && !answered.has(speaker.ask) ? speaker.ask : null,
+  };
+}
+
+/** The label for a turn that was not sent, from the code the machine gave. */
+export const notSentLabel = (code: SpeakerDropCode): string => NOT_SENT_LABELS[code];

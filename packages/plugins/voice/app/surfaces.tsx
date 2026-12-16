@@ -17,6 +17,7 @@ import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
+import { registerSpeakerLock } from './features/speaker-lock/speaker-lock.tsx';
 import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
@@ -63,6 +64,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
   registerReplyRoute();
+  registerSpeakerLock(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {

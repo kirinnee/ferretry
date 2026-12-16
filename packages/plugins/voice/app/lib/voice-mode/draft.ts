@@ -8,11 +8,14 @@
  *     the `final` one is the text that will be sent;
  *   - the turn ending `sent` pins the draft to its send id (`<streamId>:<turn>`), and the chat row with that id replaces it; an earlier
  *     turn whose words were held at a pause and joined into that send ends no turn of its own, so its draft goes when the send does;
- *   - the turn ending any other way (`dropped`, `failed`, `cancelled`, `heard`) removes it: the outcome sentence says what happened.
+ *   - the turn ending any other way (`dropped`, `failed`, `cancelled`, `heard`) removes it: the outcome sentence says what happened;
+ *   - EXCEPT a turn the SPEAKER LOCK did not send (`dropped` with `other_speaker` or `speaker_unsure`): its words stay, marked
+ *     `notSent` and drawn greyed with the reason, never as the person's message. Only the last {@link MAX_NOT_SENT} stay, and the
+ *     next turn that sends takes them away (the call has moved on).
  * A turn that has ended never comes back from a late snapshot or revision, with one exception: a SENT turn still takes its final
  * words, because the `sent` ack can share a frame with the last final fragment and the final text must win over the interim one.
  */
-import type { StreamSnapshot } from '../../../contract/index.ts';
+import { SPEAKER_DROP_CODES, type SpeakerDropCode, type StreamSnapshot } from '../../../contract/index.ts';
 
 /** One turn's draft. */
 export interface LiveDraft {
@@ -23,6 +26,8 @@ export interface LiveDraft {
   readonly final: boolean;
   /** Once the turn was sent: the id the chat row that replaces this draft carries. */
   readonly sendId?: string;
+  /** Only a turn the speaker lock did not send: why. Its words are shown greyed and are never a message. */
+  readonly notSent?: SpeakerDropCode;
 }
 
 export interface DraftState {
@@ -36,9 +41,21 @@ export const NO_DRAFTS: DraftState = { drafts: [], ended: -1 };
 /** The most drafts held at once: a sent one waits for its row, and a person does not speak faster than the rows arrive. */
 const MAX_DRAFTS = 4;
 
+/** The most not-sent (other voice) drafts shown: the last few, not all of what a television said. */
+export const MAX_NOT_SENT = 2;
+
+const isSpeakerDrop = (code: string | undefined): code is SpeakerDropCode =>
+  code === SPEAKER_DROP_CODES.other || code === SPEAKER_DROP_CODES.unsure;
+
+/** Keeps only the newest {@link MAX_NOT_SENT} not-sent drafts. */
+const capNotSent = (drafts: readonly LiveDraft[]): readonly LiveDraft[] => {
+  const extra = drafts.filter(draft => draft.notSent !== undefined).slice(0, -MAX_NOT_SENT);
+  return extra.length === 0 ? drafts : drafts.filter(draft => !extra.includes(draft));
+};
+
 const withDraft = (drafts: readonly LiveDraft[], next: LiveDraft): readonly LiveDraft[] => {
   const rest = drafts.filter(draft => draft.turn !== next.turn);
-  return [...rest, next].sort((a, b) => a.turn - b.turn).slice(-MAX_DRAFTS);
+  return capNotSent([...rest, next].sort((a, b) => a.turn - b.turn).slice(-MAX_DRAFTS));
 };
 
 /** What a snapshot says: a turn is being heard, or the last turn ended. */
@@ -58,6 +75,16 @@ export function draftOnSnapshot(state: DraftState, snapshot: StreamSnapshot): Dr
       // the turn that sent has them in its text, so an earlier turn that never got its own outcome is joined in and its bubble goes.
       const joined = drafts.filter(draft => draft.turn < last.turn && draft.sendId === undefined);
       if (joined.length > 0) drafts = drafts.filter(draft => !joined.includes(draft));
+    } else if (last.outcome === 'dropped' && isSpeakerDrop(last.code)) {
+      // Another voice (or too little to tell): the words stay, greyed. Words still on their way are applied by `draftOnWords`.
+      const mine = drafts.find(draft => draft.turn === last.turn);
+      if (mine?.notSent !== last.code && (mine !== undefined || last.turn > ended))
+        drafts = withDraft(drafts, {
+          turn: last.turn,
+          text: mine?.text ?? '',
+          final: mine?.final ?? false,
+          notSent: last.code,
+        });
     } else {
       drafts = drafts.filter(draft => draft.turn !== last.turn);
     }
@@ -79,6 +106,11 @@ export function draftOnWords(
   words: { readonly turn: number; readonly text: string; readonly final: boolean },
 ): DraftState {
   const mine = state.drafts.find(draft => draft.turn === words.turn);
+  if (mine?.notSent !== undefined) {
+    // The machine makes the words final before it drops the turn, and the two can share a frame: the final text wins, once.
+    if (!words.final || (mine.final && mine.text === words.text)) return state;
+    return { ...state, drafts: withDraft(state.drafts, { ...mine, text: words.text, final: true }) };
+  }
   if (mine?.sendId !== undefined) {
     if (!words.final || (mine.final && mine.text === words.text)) return state;
     return { ...state, drafts: withDraft(state.drafts, { ...mine, text: words.text, final: true }) };

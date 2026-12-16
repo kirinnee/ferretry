@@ -92,6 +92,8 @@ export interface LiveVoiceSettings {
    * `direct` by default; applies the next time voice mode is turned on.
    */
   readonly replyRoute: 'direct' | 'loopback';
+  /** Speaker lock (`speaker.ts`): voice mode sends only the voice that started the call. ON by default; sent as the stream's `speaker`. */
+  readonly speakerLock: boolean;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -107,6 +109,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   replyOnPhone: false,
   pauseStyle: 'quick',
   replyRoute: 'direct',
+  speakerLock: true,
 });
 
 const fieldsSchema = z.object({
@@ -132,6 +135,7 @@ const fieldsSchema = z.object({
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
   replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
+  speakerLock: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakerLock),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

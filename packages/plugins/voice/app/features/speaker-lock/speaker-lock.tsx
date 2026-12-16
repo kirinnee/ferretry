@@ -1,0 +1,144 @@
+/**
+ * SPEAKER LOCK IN VOICE MODE (the page's half; the machine's is `daemon/lib/speaker/`). It fills V-0's `banner` slot beside the
+ * composer and Settings › Voice mode, and nothing else in voice mode knows it exists:
+ *
+ *   - a quiet line: "Learning your voice…", then "Locked to your voice" (nothing when the lock is off);
+ *   - ONE dismissable note, once per voice-mode session, when this machine cannot run the lock;
+ *   - the question, while the machine has one open: "Someone else is talking. Is that you?" with It's me / Let them in / Ignore
+ *     them. A tap sends the answer frame and hides the card at once; the snapshot without `ask` confirms it. The machine speaks
+ *     the question when its own voice is the reply voice; when the PHONE's voice is, this page speaks it, once per question.
+ *
+ * Words the lock did not send are drawn greyed by the live draft (`lib/voice-mode/draft.ts`), not here.
+ */
+import { Fingerprint, Lock, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReplyState, SpeakerAnswer, SpeakerSnapshot } from '../../../contract/index.ts';
+import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
+import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
+import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
+import { Button, SettingRow, SettingSwitch } from '../../shell-voice.ts';
+import './speaker-lock.css';
+import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
+
+/** "Speaker lock": this device's choice, kept in this browser. On by default; read when a voice-mode stream starts. */
+function SpeakerLockRow() {
+  const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+  return (
+    <SettingRow
+      settingId="voice-mode-speaker-lock"
+      name="Speaker lock"
+      hint="Only your voice is sent. Other voices, like a TV, are ignored."
+      explanation="Voice mode learns your voice from the first seconds you speak after you press Talk, and keeps it in the machine's memory for that call only. It applies the next time you turn voice mode on. This is this device's choice only."
+      control={labelId => (
+        <SettingSwitch
+          checked={settings.speakerLock}
+          labelledBy={labelId}
+          onChange={speakerLock => update({ speakerLock })}
+        />
+      )}
+    />
+  );
+}
+
+type NoteState = 'idle' | 'shown' | 'done';
+
+function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readonly store: VoiceModeStore }) {
+  const [speaker, setSpeaker] = useState<SpeakerSnapshot | undefined>(undefined);
+  /** The question ids answered on THIS stream (the machine counts its questions up from 0 on each stream). */
+  const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
+  /** The unavailable note: shown once for the whole voice-mode session, so a reopened stream does not say it again. */
+  const [note, setNote] = useState<NoteState>('idle');
+  const reply = useRef<ReplyState | undefined>(undefined);
+  const spoken = useRef(new Set<number>());
+  const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+  const { replyMuted } = useVoiceMode(store, ferretId);
+  const phoneVoice = useRef(false);
+  // The phone's own voice reads when the person chose it, or when the machine has no reply voice (never asked, or `absent`).
+  phoneVoice.current =
+    !replyMuted && (settings.replyOnPhone || reply.current === undefined || reply.current === 'absent');
+
+  useEffect(() => {
+    setSpeaker(undefined);
+    setAnswered(new Set());
+    reply.current = undefined;
+    spoken.current = new Set();
+    if (stream === null) return undefined;
+    return stream.onSnapshot(snapshot => {
+      if (snapshot.reply !== undefined) reply.current = snapshot.reply;
+      setSpeaker(snapshot.speaker);
+      if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
+    });
+  }, [stream]);
+
+  const view = speakerView(speaker, answered);
+  const ask = view.ask;
+  // The question is spoken ONCE per id, by the phone's voice only (the machine's voice speaks it itself).
+  useEffect(() => {
+    if (ask === null || spoken.current.has(ask)) return;
+    spoken.current.add(ask);
+    if (phoneVoice.current)
+      store
+        .live(ferretId)
+        ?.say({ id: `speaker-ask-${ask}`, text: SPEAKER_ASK_SENTENCE, kind: 'line' }, () => undefined);
+  }, [ask, store, ferretId]);
+
+  const answer = (id: number, choice: SpeakerAnswer): void => {
+    stream?.answerSpeaker(id, choice);
+    setAnswered(previous => new Set(previous).add(id));
+  };
+  const showNote = note === 'shown' && view.unavailable;
+  if (view.status === null && ask === null && !showNote) return null;
+  return (
+    <div className="fy-speaker" data-speaker-lock={view.lock ?? ''}>
+      {ask === null ? null : (
+        <section aria-labelledby="fy-speaker-ask-text" className="fy-speaker__ask" data-speaker-ask={ask}>
+          <p id="fy-speaker-ask-text">{SPEAKER_ASK_SENTENCE}</p>
+          <div className="fy-speaker__answers">
+            {ASK_ANSWERS.map(choice => (
+              <Button
+                data-speaker-answer={choice.answer}
+                key={choice.answer}
+                onClick={() => answer(ask, choice.answer)}
+                type="button"
+              >
+                {choice.label}
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+      {view.status === null ? null : (
+        <p className="fy-speaker__status" data-speaker-status={view.lock ?? ''} role="status">
+          {view.lock === 'locked' ? (
+            <Lock aria-hidden="true" size={14} />
+          ) : (
+            <Fingerprint aria-hidden="true" size={14} />
+          )}
+          <span>{view.status}</span>
+        </p>
+      )}
+      {showNote ? (
+        <p className="fy-speaker__note" data-speaker-note="" role="status">
+          <span>{UNAVAILABLE_SENTENCE}</span>
+          <button aria-label="Dismiss" data-speaker-note-dismiss="" onClick={() => setNote('done')} type="button">
+            <X aria-hidden="true" size={16} />
+          </button>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Puts the Speaker lock row in Settings and the status, note and question in the voice-mode panel. Returns the call that takes them out again. */
+export function registerSpeakerLock(store: VoiceModeStore): () => void {
+  const offRow = voiceModeSettingsRows.register('speaker-lock', () => <SpeakerLockRow />, 120);
+  const offPanel = voiceModeSlots.banner.register(
+    'speaker-lock',
+    props => <SpeakerLockPanel {...props} store={store} />,
+    120,
+  );
+  return () => {
+    offRow();
+    offPanel();
+  };
+}
