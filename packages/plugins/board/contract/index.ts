@@ -14,4 +14,5 @@ export * from './steps.ts';
 export * from './track-ask.ts';
 export * from './wire.ts';
 export * from './wire-keys.ts';
+export * from './work/index.ts';
 export * from './workflow.ts';
