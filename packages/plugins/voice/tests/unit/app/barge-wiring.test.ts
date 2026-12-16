@@ -550,7 +550,7 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
 // saying it. Every other word keeps the bar: two real words stop the reply, three interrupt the work.
 describe('one word acts only as a stop word the reply is not saying', () => {
   /** The reply is playing its line, the ferret works, and turn 3 opened over the reply with the person's voice units in. */
-  const over = (line = 'I looked at the login page and found the bug.', saidAtMs?: number) => {
+  const over = (line = 'I looked at the login page and found the bug.', saidAtMs?: number, speechMs = 400) => {
     const r = rig();
     r.speak(line);
     quietRoom(r);
@@ -561,7 +561,7 @@ describe('one word acts only as a stop word the reply is not saying', () => {
       r.feedAll(repeat(ROOM, lead / UNIT_MS), { working: true });
     }
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.feedAll(repeat(SPEECH, speechMs / UNIT_MS), { working: true });
     return r;
   };
   const escs = (r: ReturnType<typeof rig>): number => r.effects.filter(effect => effect === 'interruptWork').length;
@@ -595,16 +595,17 @@ describe('one word acts only as a stop word the reply is not saying', () => {
   });
 
   test.each([
-    ['“no” in the reply', 'No, the login page is fine.', 'No.', 0],
-    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.', 0],
+    ['“no” in the reply', 'No, the login page is fine.', 'No.', 0, 400],
+    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.', 0, 400],
     [
-      '“stop” in the reply, heard with its neighbours',
+      '“stop” in the reply, heard with its neighbours for as long as it says them',
       'I will stop the server and restart it.',
       'stop the server',
       800,
+      1_200,
     ],
-  ])('a stop word the reply is saying (%s) at that moment counts for nothing', (_name, line, text, atMs) => {
-    const r = over(line, atMs);
+  ])('a stop word the reply is saying (%s) at that moment counts for nothing', (_name, line, text, atMs, speechMs) => {
+    const r = over(line, atMs, speechMs);
     r.wiring.words({ turn: 3, text });
     expect(r.effects).toEqual(['pause']);
   });
@@ -649,13 +650,18 @@ describe('one word acts only as a stop word the reply is not saying', () => {
     expect(r.effects).toContain('stop');
   });
 
-  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
+  test('a turn that is not wholly the reply is the person’s, the reply’s own stop word in it included (3454 fix 2)', () => {
     const r = over('No, the login page is fine.', 0);
-    // Two real words of the person's own: the reply stops; three are needed for the work.
+    // "use staging" was never the reply's, so the whole turn is the person's: judged as any words are (a stop word in it).
     r.wiring.words({ turn: 3, text: 'No, use staging' });
+    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
+  });
+
+  test('two words of the person’s own with no stop word keep the bar: they stop the reply, three interrupt the work', () => {
+    const r = over('No, the login page is fine.', 0);
+    r.wiring.words({ turn: 3, text: 'use staging' });
     expect(r.effects).toEqual(['pause', 'stop']);
-    // A stop word the reply did NOT say still acts on one.
-    r.wiring.words({ turn: 3, text: 'No, use staging, wait' });
+    r.wiring.words({ turn: 3, text: 'use staging please' });
     expect(escs(r)).toBe(1);
   });
 
@@ -779,22 +785,30 @@ describe('a stop word is the reply’s own only at its moment (3454 fix 1)', () 
   test('an exact echo of a long line through its “stop” (240 ms a word, the same transcript) neither cuts nor interrupts', () => {
     const line = 'we can run the small check one more time then stop and look again';
     const starts = line.split(' ').map((_word, index) => index * 240);
-    const r = scene({ line, starts, lead: 120, speech: 2_900, text: line, working: true });
+    const text = 'we can run the small check one more time then stop';
+    const r = scene({ line, starts, lead: 120, speech: 2_680, text, working: true });
     expect(acted(r)).toBe(false);
   });
 
   test('a long echo whose stop word falls where the reply, said slowly, says it neither cuts nor interrupts (index drift)', () => {
     const line = 'we will look at the build and then stop and wait for you';
     const starts = line.split(' ').map((_word, index) => index * 600);
-    const r = scene({ line, starts, lead: 40, speech: 6_800, text: line, working: true });
+    const r = scene({ line, starts, lead: 40, speech: 0, working: true });
+    // Speech as it comes: each word loud, a short dip between words (the room's floor stays the room's).
+    for (const _word of starts) {
+      r.feedAll(repeat(SPEECH, 10), { working: true });
+      r.feedAll(repeat(ROOM, 5), { working: true });
+    }
+    r.wiring.words({ turn: 3, text: line });
     expect(acted(r)).toBe(false);
   });
 
-  test('a turn the machine has not placed hears a stop word of the reply as the reply, not as the person (no began)', () => {
+  test('a turn the machine has not placed has no moment to be the reply’s: its stop word counts (no began; fails toward stopping)', () => {
     const line = 'we can run the small check one more time then stop and look again';
     const starts = line.split(' ').map((_word, index) => index * 240);
-    const r = scene({ line, starts, lead: 120, speech: 2_900, text: line, working: true, placed: false });
-    expect(acted(r)).toBe(false);
+    const text = 'we can run the small check one more time then stop';
+    const r = scene({ line, starts, lead: 120, speech: 2_680, text, working: true, placed: false });
+    expect(r.effects).toContain('stop');
   });
 
   test('“um uh hmm stop”: a real “stop” 1 s after the reply’s own “stop” counts', () => {
@@ -806,5 +820,192 @@ describe('a stop word is the reply’s own only at its moment (3454 fix 1)', () 
       text: 'um uh hmm stop',
     });
     expect(r.effects).toContain('stop');
+  });
+});
+
+// 3454 fix 2: ONE text rule. A turn with a stop word is the reply's own only if every word of it but a hesitation is, in order,
+// among the words the reply was audibly saying from 0.2 s before the turn's start to its last loud unit. These are the replays of
+// review rounds 1 and 2 (`/tmp/ferretry-3454-r2-replay.ts`, unit for unit): each scene's effects, on base 997163a58d and here.
+describe('a stop-word turn is the reply’s only when the whole turn is what it was audibly saying (3454 fix 2)', () => {
+  type Span = readonly [from: number, to: number, rms?: number];
+  interface Scene {
+    readonly line: string;
+    readonly starts?: readonly number[];
+    readonly speech: readonly Span[];
+    readonly text: string;
+    readonly until?: number;
+    readonly paused?: readonly Span[];
+  }
+  /** Plays `scene` unit by unit from 3 s before the reply (the room learned), the turn placed at its first speech; its effects. */
+  const play = (scene: Scene): string[] => {
+    const effects: string[] = [];
+    let at = -3_000;
+    const note = (name: string) => () => effects.push(name);
+    const wiring = createBargeWiring({
+      pause: note('pause'),
+      resume: note('resume'),
+      stop: note('stop'),
+      interruptWork: note('interruptWork'),
+    });
+    const starts = scene.starts ?? scene.line.split(' ').map((_word, index) => index * 400);
+    wiring.spoken(scene.line, { id: 1, offset: 0, text: scene.line, wordsMs: [...starts] });
+    const inside = (spans: readonly Span[]) => spans.find(([from, to]) => at >= from && at < to);
+    const began = scene.speech[0]?.[0] ?? 0;
+    const end = scene.until ?? (scene.speech.at(-1)?.[1] ?? 0) + 200;
+    let replyMs = 0;
+    for (; at < end; at += UNIT_MS) {
+      if (at === began) wiring.snapshot({ state: 'hearing', turn: 3, began: (at + 3_000) / UNIT_MS });
+      const speech = inside(scene.speech);
+      const paused = inside(scene.paused ?? []) !== undefined;
+      const place = at < 0 || paused ? undefined : { id: 1, samples: (replyMs * 16_000) / 1_000 };
+      wiring.unit(level(speech === undefined ? 0.003 : (speech[2] ?? 0.1)), true, true, true, 0, undefined, place);
+      if (at >= 0 && !paused) replyMs += UNIT_MS;
+    }
+    wiring.words({ turn: 3, text: scene.text });
+    return effects;
+  };
+  const CUT = ['stop', 'interruptWork', 'stop'];
+  test.each<[string, Scene, readonly string[]]>([
+    // Review 1: a lone "Stop" 0.8 s before the reply says "stop" is the person (the reply's word is after the turn's end).
+    [
+      'r1: lone “Stop” at 1.4 s, the reply’s “stop” at 2.2 s',
+      {
+        line: 'one two three four five stop six',
+        starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
+        speech: [[1_400, 1_800]],
+        text: 'Stop.',
+        until: 2_440,
+      },
+      ['pause', ...CUT],
+    ],
+    [
+      'r1: the exact echo of a fast line through its “stop” is the reply',
+      {
+        line: 'we can run the small check one more time then stop and look again',
+        starts: Array.from({ length: 14 }, (_word, index) => index * 240),
+        speech: [[120, 2_800]],
+        text: 'we can run the small check one more time then stop',
+      },
+      ['pause'],
+    ],
+    [
+      'r1: “um uh hmm stop” (hmm is not a hesitation the reply said) is the person',
+      {
+        line: 'one two three stop five six seven eight nine',
+        starts: [0, 400, 800, 1_200, 1_600, 2_000, 2_400, 2_800, 3_200],
+        speech: [[200, 2_800]],
+        text: 'um uh hmm stop',
+      },
+      ['pause', ...CUT],
+    ],
+    // Review 2, finding 3: the reply says "stop" inside the turn's own time, so text cannot tell whose "stop" was heard. Base too.
+    [
+      'r2.3: “um” then “stop” 0.6 s after the reply’s “stop”, in one turn (a known limit, as base)',
+      {
+        line: 'one two three stop five six seven eight nine',
+        starts: [0, 400, 800, 1_200, 1_560, 1_960, 2_360, 2_760, 3_160],
+        speech: [
+          [1_280, 1_440],
+          [2_200, 2_440],
+        ],
+        text: 'um stop',
+      },
+      [],
+    ],
+    [
+      '“Stop” over the reply’s own “stop” is the reply',
+      {
+        line: 'one two three four five stop six',
+        starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
+        speech: [[2_280, 2_680]],
+        text: 'Stop.',
+      },
+      ['pause'],
+    ],
+    // Review 2, finding 1: a shared word never swallows a different command.
+    [
+      'r2.1: “Hold on.” over “carry on with”',
+      { line: 'we will carry on with the task', speech: [[1_240, 1_520]], text: 'Hold on.' },
+      CUT,
+    ],
+    [
+      'r2.1: “Shut up.” over “please look up”',
+      { line: 'please look up at the stars', speech: [[840, 1_120]], text: 'Shut up.' },
+      CUT,
+    ],
+    [
+      'r2.1: “Stop. Wait.” over a reply saying just “stop”',
+      { line: 'one two three stop four five', speech: [[1_240, 1_520]], text: 'Stop. Wait.' },
+      CUT,
+    ],
+    [
+      'a paused reply: “Stop” 0.1 s after the reply’s “stop” is in the window (as base)',
+      {
+        line: 'we should stop then stop again',
+        starts: [0, 160, 320, 600, 1_000, 1_400],
+        speech: [[720, 1_320]],
+        text: 'Stop.',
+        paused: [[600, 1_480]],
+        until: 1_880,
+      },
+      ['pause'],
+    ],
+    // Review 2, finding 2: a filler-led exact echo is the reply: no cut and no interrupt.
+    [
+      'r2.2: the exact short echo “Okay, stop.”',
+      {
+        line: 'Okay, stop. We can check another time',
+        starts: [0, 800, 1_160, 1_360, 1_560, 1_840, 2_180],
+        speech: [
+          [120, 360],
+          [840, 1_080],
+        ],
+        text: 'Okay, stop.',
+      },
+      [],
+    ],
+    [
+      '“Stop” at 1 s over a reply with no stop word',
+      { line: 'welcome to this example about an ordinary day', speech: [[1_000, 1_480]], text: 'Stop.' },
+      ['pause', ...CUT],
+    ],
+    [
+      'a soft “Stop” at 1 s (never loud on the page)',
+      { line: 'welcome to this example about an ordinary day', speech: [[1_000, 1_480, 0.005]], text: 'Stop.' },
+      CUT,
+    ],
+    // The regression this PR fixes: the reply's "stop" and "wait" a few seconds before never hide the person's.
+    [
+      'the reply’s “stop” 3 s before the person’s “Stop.”',
+      { line: 'go stop now and then walk to the gate and on', speech: [[3_400, 3_800]], text: 'Stop.' },
+      ['pause', ...CUT],
+    ],
+    // The rig's sw-wait cell: the person's "Wait." starts 0.3 s after the reply's own "wait," handed over to its next word.
+    [
+      'the reply’s “wait,” ended 0.3 s before the person’s “Wait.”',
+      {
+        line: 'then wait, and look back at her',
+        starts: [0, 260, 560, 760, 1_000, 1_240, 1_400],
+        speech: [[860, 1_260]],
+        text: 'Wait.',
+      },
+      ['pause', 'interruptWork', 'stop'],
+    ],
+  ])('%s', (_name, scene, effects) => {
+    expect(play(scene)).toEqual([...effects]);
+  });
+
+  test('a person whose “Stop” fell on the reply’s own is heard when they say it again while it is paused', () => {
+    const scene: Scene = {
+      line: 'one two three four five stop six seven',
+      starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700, 3_100],
+      speech: [[2_280, 2_680]],
+      text: 'Stop.',
+      paused: [[2_680, 5_000]],
+      until: 2_800,
+    };
+    expect(play(scene)).toEqual(['pause']);
+    // The re-said "Stop" is a new turn while the reply is paused: nothing audible in its window, so it counts.
+    expect(play({ ...scene, speech: [[3_400, 3_800]], until: undefined })).toEqual(['pause', ...CUT]);
   });
 });

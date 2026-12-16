@@ -180,8 +180,9 @@ export interface Cell {
 }
 
 /**
- * The reply of the STOP-WORDS cells: its text is full of "stop" and "wait" (said in its second sentence, a few seconds before the
- * person's 5.5 s cut-in), and a person's "Stop." or "Wait." over a later sentence must still stop it. A reply's own stop words must
+ * The reply of the STOP-WORDS cells: its text is full of "stop" and "wait" (its second and third sentences; through the loop the
+ * last "wait," hands over to its next word 0.22-0.35 s before the person's 5.5 s cut-in), and a person's "Stop." or "Wait." over it
+ * must still stop it. A reply's own stop words must
  * never pause or cut it either. Neutral text.
  */
 const STOP_WORDS_REPLY = [

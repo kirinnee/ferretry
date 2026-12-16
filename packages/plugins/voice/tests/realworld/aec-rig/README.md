@@ -65,11 +65,12 @@ browser's canceller has not settled) and **5.5 s** (well into the reply) after t
 | `sw-stop@5.5s`, `sw-wait@5.5s`              | N    | the same reply, a person's **Stop.** / **Wait.** at 5.5 s over a sentence that says neither: missed 0 |
 
 The **stop-words reply** is a story whose second and third sentences say "stop" and "wait" ("Mia told her dog to stop at the gate and wait.
-The dog would stop, then wait, …") and whose later sentences say neither, so at 5.5 s the reply is NOT saying a stop word. A stop word counts as
-the reply's own echo only if the reply is saying THAT word at THAT moment: for a short turn (only stop words and fillers) the turn's whole captured
-speech must lie inside the reply's saying of the word, 0.5 s either side (the word clock's audible place, stamped at each microphone unit's
-capture: `barge-wiring.ts`); a longer turn is judged as 3423 judged it. A "stop" elsewhere in the reply's text decides nothing for a short turn. Before that rule the page ignored a person's
-"Stop." (2 of 3 runs) and "Wait." (1 of 3) over this reply.
+The dog would stop, then wait, …"). At 5.5 s the reply is past them: through the loop its "wait," hands over to its next word 0.22-0.35 s
+before the person's first sound (three runs, two browsers), so this cell is also the closest a person's word comes to the reply's own. A turn
+with a stop word is the reply's own echo only if EVERY word of it but a hesitation is, in order, among the words the reply was audibly
+saying from 0.2 s before the turn's start to its last loud unit (the word clock's audible place, stamped at each microphone unit's capture:
+`barge-wiring.ts`). A "stop" anywhere else in the reply's text decides nothing. Before that rule the page ignored a person's "Stop."
+(2 of 3 runs) and "Wait." (1 of 3) over this reply.
 
 Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every
 cell alike. A `control` run (a person alone, no reply) is made once to read the rig's own constant.
