@@ -1,7 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
+import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
 import type { Said } from './said.ts';
 
@@ -79,8 +79,13 @@ export class Deliverer {
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
     const sending = host.said.carry();
-    const announce = host.announcer.pending();
-    const message = formatSpokenTurn(text, sending.note?.text, announce);
+    // A bare stop that reaches here (said while the ferret works with nothing playing, or over a reply its onset could not be
+    // placed in) is still the person stopping it: it goes as the instruction to stop and wait, never as the words "Stop.".
+    const bare = isStopWordOnly(text);
+    const announce = !bare && host.announcer.pending();
+    const message = bare
+      ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
+      : formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {

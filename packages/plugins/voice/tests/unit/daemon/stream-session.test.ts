@@ -1642,14 +1642,53 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test('a bare "Stop." with nothing playing is sent as always', async () => {
-    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+  test.each(['Stop.', 'Stop stop!', 'wait'])(
+    'a bare %p with nothing playing (the ferret is working) goes as the instruction to stop and wait, never as "(voice) Stop."',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      await talkThenPause(r);
+      expect(r.sent).toHaveLength(1);
+      const message = r.sent[0]?.message ?? '';
+      expect(
+        message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.'),
+      ).toBe(true);
+      expect(message).toContain('wait for them to speak');
+      expect(message).not.toContain('(voice');
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    },
+  );
+
+  test('the voice-mode announcement is not spent on a bare stop: the next words still carry it', async () => {
+    let text = 'Stop.';
+    const r = await rig({
+      engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
+      reply: voice(),
+    });
     r.start(chatWithVoice);
     await r.talk(600);
     await talkThenPause(r);
+    text = 'Carry on with the second file';
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toBe('(voice mode on) (voice) Carry on with the second file');
+  });
+
+  test('a bare "Stop." the phone cut the reply on, whose onset the machine did not place over the reply, still goes as stop and wait', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    // The person starts at once: inside the first sound's margin, so the machine does not count the onset as over the reply...
+    await r.talk(600, { loud: true });
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 4_000 })); // ...but the phone heard the stop word and cut the reply
+    await talkThenPause(r);
+    await r.talk(6_000);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Stop.');
-    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    const message = r.sent[0]?.message ?? '';
+    expect(message).toMatch(/^\[cut after: [^\]]*\] \[interrupted: the person stopped you and said nothing else\./u);
+    expect(message).not.toContain('(voice');
   });
 
   test('a "Yes" said while the reply is only being made (no sound has played yet) is an answer and is sent', async () => {
