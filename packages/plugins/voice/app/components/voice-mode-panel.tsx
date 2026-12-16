@@ -478,10 +478,10 @@ function VoiceModeSession({
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
       stop: cutSpeech,
-      // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
-      // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
-      // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
+      // The ferret's turn is stopped as speech wins (its unsaid rest dropped, the speech stopped too): Claude Code rewinds the cancelled
+      // words into the box, and only this stop's rewind is the daemon's to finish (a person's Interrupt leaves them as their draft).
       interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),
+      notActed: (turn, why) => console.info('[voice-mode] words not acted on', { turn, why }),
     });
     bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.

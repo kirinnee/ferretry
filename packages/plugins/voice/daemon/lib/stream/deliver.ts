@@ -121,9 +121,17 @@ export class Deliverer {
     host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
   }
 
-  /** The person's turn was a bare stop over the reply: the note waiting (if any) goes with the instruction to wait. */
+  /**
+   * The person's turn was a bare stop over the reply: the note for its cut goes with the instruction to wait, whether it is waiting
+   * already (the page cut on an interim word) or comes in a moment (the page cuts on the final words that go down with the drop).
+   */
   bareStopped(): void {
-    this.bareStop = this.host.said.note() !== undefined;
+    this.bareStop = true;
+  }
+
+  /** The person speaks again: a bare stop whose cut never came (the page took it for the reply's own "stop") tells a later note nothing. */
+  turnOpened(): void {
+    if (this.host.said.note() === undefined) this.bareStop = false;
   }
 
   /**

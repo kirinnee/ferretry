@@ -69,6 +69,11 @@ export interface BargeEffects {
   readonly resume: () => void;
   readonly stop: () => void;
   readonly interruptWork: () => void;
+  /**
+   * A turn's FINAL words, said over a playing reply, decided nothing, and why (a code, never a word): the reply's own words heard
+   * back (`echo`, `reply_stop_word`) or the confirm machine's reason (`BargeDecline`). The panel logs it on the page.
+   */
+  readonly notActed?: (turn: number, why: string) => void;
 }
 
 export interface BargeWiring {
@@ -118,13 +123,14 @@ export interface BargeWiring {
    * starts empty, so only its own words count. The old reply's words stay for a turn that was already in flight.
    */
   replyStarted(): void;
-  /** A whole revision of the open turn's words. */
-  words(words: { readonly turn: number; readonly text: string }): void;
+  /** A whole revision of the open turn's words (`final`: the machine's last word on the turn, the one a reason is logged for). */
+  words(words: { readonly turn: number; readonly text: string; readonly final?: boolean }): void;
   /** Gives a pause back (the stream or the microphone went away). */
   release(): void;
 }
 
 export function createBargeWiring(effects: BargeEffects): BargeWiring {
+  const notActed = effects.notActed ?? (() => undefined);
   /** The cleaned sound: only its judgement of each unit (loud or not) is used. */
   const detector = createBargeInDetector();
   /** The detector with no canceller: the raw microphone, no echo claimed, never reset from outside. */
@@ -190,8 +196,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       replies.spoken(text, units);
       if (timed !== undefined) clock.add(timed);
     },
-    words({ turn, text }) {
+    words({ turn, text, final = false }) {
       wins.observe({ working, openTurn });
+      const skip = (why: string): void => {
+        if (final) notActed(turn, why);
+      };
       if (hasStopWord(text)) {
         // A stop word never reaches the reply's own echo filter (`isEchoOf`): it is the reply's only if the WHOLE turn is what the
         // reply was audibly saying while it was heard. With no onset placed, nothing places it: it counts.
@@ -200,8 +209,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
           began !== undefined &&
           isHeardBack(text, recentWords(trail, began - lateMs / UNIT_MS, turnEnd(louds, began, units)))
         )
-          return;
-      } else if (isEchoOf(text, replies.of(turn))) return;
+          return skip('reply_stop_word');
+      } else if (isEchoOf(text, replies.of(turn))) return skip('echo');
+      const declined = confirm.declined(turn, text);
+      // Words with no reply playing are an ordinary turn, never a lost stop: only one over a reply says why it decided nothing.
+      if (declined !== undefined && declined !== 'no_reply') skip(declined);
       act(confirm.words(turn, text));
       wins.words(turn, text);
     },
