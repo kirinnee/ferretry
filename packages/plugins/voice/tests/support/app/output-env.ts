@@ -1,5 +1,12 @@
 import type { OutputElement, OutputEnvironment } from '../../../app/lib/stream/media-output.ts';
 
+interface GainFake {
+  readonly gain: Record<'setValueAtTime' | 'linearRampToValueAtTime' | 'exponentialRampToValueAtTime', () => void>;
+  target: unknown;
+  connect(destination: unknown): void;
+  disconnect(): void;
+}
+
 /** A fake browser output (context, stream node, one audio element) with a log of what was done to it. */
 export const outputRig = (
   over: {
@@ -23,9 +30,23 @@ export const outputRig = (
     /** Every `srcObject` the element was given, in order: each assignment is a new load, so a new output sink. */
     sources: [] as unknown[],
   };
-  const stream = { id: 'stream' };
+  const gains: GainFake[] = [];
+  /** Where sound written to `destination` is heard, following every gain node it passes through: the node, the hardware or nothing. */
+  const heardAt = (destination: unknown): unknown => {
+    let at = destination;
+    while (gains.includes(at as GainFake)) at = (at as GainFake).target;
+    return at;
+  };
+  const stream = { id: 'stream', getAudioTracks: () => [{ id: 'track' }] };
   const hardware = { id: 'hardware' };
-  const state = { paused: true, playFails: over.playFails === true };
+  const state = {
+    paused: true,
+    playFails: over.playFails === true,
+    /** The context's clock, moved by a test. */
+    time: 4,
+    /** What the element does when told to play the given source: `undefined` follows `playFails`; `'hang'` never answers. */
+    playPolicy: undefined as undefined | ((source: unknown) => 'ok' | 'fail' | 'hang'),
+  };
   const node = { stream };
   let source: unknown = null;
   const element: OutputElement & { attributes: Record<string, string> } = {
@@ -45,7 +66,10 @@ export const outputRig = (
     },
     play: async () => {
       log.plays += 1;
-      if (state.playFails) throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
+      const policy = state.playPolicy?.(source);
+      if (policy === 'hang') return new Promise<void>(() => undefined);
+      if (policy === 'fail' || (policy === undefined && state.playFails))
+        throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
       state.paused = false;
     },
     pause: () => {
@@ -58,7 +82,9 @@ export const outputRig = (
       log.contexts += 1;
       if (over.contextFails === true) throw new Error('no audio');
       return {
-        currentTime: 4,
+        get currentTime() {
+          return state.time;
+        },
         destination: hardware,
         outputLatency: 0.02,
         state: 'suspended',
@@ -87,14 +113,25 @@ export const outputRig = (
           start: () => undefined,
           stop: () => undefined,
         }),
-        createGain: () => ({
-          gain: {
-            setValueAtTime: () => undefined,
-            linearRampToValueAtTime: () => undefined,
-            exponentialRampToValueAtTime: () => undefined,
-          },
-          connect: destination => void log.connected.push(destination),
-        }),
+        createGain: () => {
+          const gain: GainFake = {
+            gain: {
+              setValueAtTime: () => undefined,
+              linearRampToValueAtTime: () => undefined,
+              exponentialRampToValueAtTime: () => undefined,
+            },
+            target: undefined,
+            connect: destination => {
+              gain.target = destination;
+              log.connected.push(destination);
+            },
+            disconnect: () => {
+              gain.target = undefined;
+            },
+          };
+          gains.push(gain);
+          return gain;
+        },
         createMediaStreamDestination: () => {
           log.destinations += 1;
           return node;
@@ -111,8 +148,18 @@ export const outputRig = (
     environment,
     element,
     node,
+    heardAt,
+    gains,
     stream,
     hardware,
+    /** Moves the context's clock to `seconds`. */
+    setTime: (seconds: number): void => {
+      state.time = seconds;
+    },
+    /** Decides, per played source, whether the element's `play()` answers, is refused or never answers. */
+    playPolicy: (policy: (source: unknown) => 'ok' | 'fail' | 'hang'): void => {
+      state.playPolicy = policy;
+    },
     failPlays: (on: boolean): void => {
       state.playFails = on;
     },

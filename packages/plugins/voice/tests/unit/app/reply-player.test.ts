@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { UNIT_SAMPLES, framesFor } from '../../../contract/index.ts';
 import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
+import { replyHeard } from '../../../app/lib/stream/pausable-player.ts';
 import { createReplyPlayer, PLAYBACK_LEAD_S, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
 
 /** A stand-in for the Opus decoder: a packet's first byte is the level of its 40 ms (/ 128), so the sound can be read off what is scheduled. */
@@ -462,5 +463,62 @@ describe('pausing the reply in place (noise plan N1)', () => {
     await flush();
     expect(plain.scheduled?.()).toBe(1);
     plain.stop();
+  });
+});
+
+describe('the reply is HEARD on the speaker’s clock (fix round 1, finding 4)', () => {
+  /** A context whose sound is heard `lag` later than the context says: the loopback's own delay, folded into `outputLatency` as the output publishes it. */
+  const lagged = (base: PlayerContext, lag: number): PlayerContext =>
+    Object.create(base, { replyLagS: { value: lag }, outputLatency: { value: lag } }) as PlayerContext;
+
+  test('through the loopback it arms when the reply is audible and disarms only once the receiver has played it out', async () => {
+    const { context, state } = fakeContext();
+    const decoder = fakeDecoder();
+    const player = createReplyPlayer(lagged(context, 0.1), decoder.open);
+    player.play(sound(1_600), 1_600, 0); // 100 ms of sound, scheduled to start at 10.15 on the context's clock
+    await flush();
+    const armed = (time: number): boolean => {
+      state.time = time;
+      return replyHeard(player);
+    };
+    // Scheduled at 10.0 but not audible before 10.25 (10.15 + the 100 ms the loopback adds): never armed early.
+    expect(armed(10)).toBe(false);
+    expect(armed(10.24)).toBe(false);
+    expect(armed(10.26)).toBe(true);
+    // The queue ended at 10.25 on the render clock, yet the last 70 ms are still in the receiver's buffer at 10.28: still heard.
+    expect(armed(10.28)).toBe(true);
+    expect(armed(10.34)).toBe(true);
+    expect(armed(10.36)).toBe(false);
+  });
+
+  test('a stop closes the window and a later reply opens its own', async () => {
+    const { context, state } = fakeContext();
+    const player = createReplyPlayer(lagged(context, 0.1), fakeDecoder().open);
+    player.play(sound(1_600), 1_600, 0);
+    await flush();
+    state.time = 10.3;
+    expect(replyHeard(player)).toBe(true);
+    player.stop();
+    expect(replyHeard(player)).toBe(false);
+    state.time = 20;
+    player.play(sound(1_600), 1_600, 1);
+    await flush();
+    expect(replyHeard(player)).toBe(false);
+    state.time = 20.26;
+    expect(replyHeard(player)).toBe(true);
+  });
+
+  test('Direct (no lag) keeps the clock it always had: armed from the moment the sound is scheduled, disarmed when the queue ends', async () => {
+    const { context, state } = fakeContext();
+    const player = createReplyPlayer(context, fakeDecoder().open);
+    player.play(sound(1_600), 1_600, 0);
+    await flush();
+    expect(replyHeard(player)).toBe(true);
+    expect(player.heardMs?.()).toBe(player.remainingMs());
+    state.time = 10.24;
+    expect(replyHeard(player)).toBe(true);
+    expect(player.heardMs?.()).toBe(player.remainingMs());
+    state.time = 10.26;
+    expect(replyHeard(player)).toBe(false);
   });
 });

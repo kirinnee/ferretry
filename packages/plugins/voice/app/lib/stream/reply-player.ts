@@ -12,6 +12,10 @@ export interface PlayerContext {
   readonly currentTime: number;
   /** Seconds between a sample being scheduled and the person hearing it; absent where the browser does not say. */
   readonly outputLatency?: number;
+  /** Seconds a reply's sound is heard later than `outputLatency` alone says, because it plays through the local loopback; absent or 0: the direct route. */
+  readonly replyLagS?: number;
+  /** Non-null from the tap that starts voice mode until the output's route has settled (only where the loopback was chosen). */
+  settling?(): Promise<void> | null;
   readonly state: string;
   /** The output clock paired with a `performance.now()` reading (`AudioContext.getOutputTimestamp`), where the browser has it. */
   getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
@@ -78,6 +82,8 @@ export function createReplyPlayer(
   /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
   let decoding: Promise<void> = Promise.resolve();
   let nextAt = 0;
+  /** Where the current run of sound begins (context seconds): the loopback's "heard" window opens there, not when the sound is scheduled. */
+  let runStart: number | undefined;
   /** The person's sound is paused: the context is suspended and nothing may wake it until `resume` or `stop`. */
   let paused = false;
   /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
@@ -109,6 +115,7 @@ export function createReplyPlayer(
     source.buffer = buffer;
     source.connect(context.destination);
     const at = Math.max(context.currentTime + PLAYBACK_LEAD_S, nextAt);
+    if (runStart === undefined || nextAt <= heardNow()) runStart = at;
     source.onended = () => playing.delete(source);
     playing.add(source);
     source.start(at);
@@ -174,9 +181,18 @@ export function createReplyPlayer(
       queue.length = 0;
       done = undefined;
       nextAt = 0;
+      runStart = undefined;
     },
     remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000,
+    heardMs: () => {
+      // Direct (no lag): the clock it has always had. Through the loopback the reply is audible only from `runStart` plus the lag and
+      // is wholly heard once the receiver has played out the queue's end, so arming starts late and disarming ends late by the same lag.
+      if ((context.replyLagS ?? 0) === 0) return Math.max(0, nextAt - context.currentTime) * 1000;
+      const now = heardNow();
+      return runStart === undefined || now < runStart ? 0 : Math.max(0, nextAt - now) * 1000;
+    },
     failed: () => broken,
+    ready: () => context.settling?.() ?? null,
     scheduled: () => scheduledPieces,
     close() {
       this.stop();

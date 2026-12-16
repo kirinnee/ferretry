@@ -23,4 +23,25 @@ export interface PausableReplyPlayer extends ReplyPlayer {
  * stop the reply (`barge-confirm.ts`), and the `heard` mark on each uplink unit that tells the machine a backchannel was said over it.
  */
 export const replyHeard = (player: PausableReplyPlayer | undefined): boolean =>
-  player !== undefined && (player.remainingMs() > 0 || player.paused?.() === true);
+  player !== undefined && ((player.heardMs?.() ?? player.remainingMs()) > 0 || player.paused?.() === true);
+
+/** What a player that chooses its route (direct or loopback) adds to the plain {@link ReplyPlayer}; a plain player has neither. */
+export interface ReplyRoute {
+  /**
+   * How much sound is still waiting to be HEARD by the person, in milliseconds: `remainingMs` on the direct route, and on the
+   * loopback the same window moved to when the sound is audible (what barge-in arming and the mic's `heard` mark read).
+   */
+  heardMs?(): number;
+  /**
+   * Non-null while the output is still choosing its route (voice mode is not ready yet): lines waiting for the stream are sent when
+   * it settles, so no reply can exist while the route changes. `null`/absent: ready now (the direct route, always).
+   */
+  ready?(): Promise<void> | null;
+}
+
+/** Runs `go` now when the route is settled, else once it settles. */
+export function whenRouteReady(route: ReplyRoute | undefined, go: () => void): void {
+  const routing = route?.ready?.() ?? null;
+  if (routing === null) go();
+  else void routing.then(go);
+}
