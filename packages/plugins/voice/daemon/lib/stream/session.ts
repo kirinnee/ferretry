@@ -375,13 +375,11 @@ export class VoiceStream implements SocketHandler {
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
         const holdMs = (this.holdSamples / SECOND) * 1000;
-        // The hold runs on the phone's sound, as its speech end does: a phone that fell behind never has it cut short, and one
-        // that keeps falling behind (a trickle) never has it stretched past the machine's clock (`HeldWords.clock`).
+        // The hold runs on the phone's sound: never cut short by a late phone, never stretched past the machine's clock by a trickle.
         const nowMs = this.parts.clock.nowMs();
         const heardMs = this.held.clock(this.capture.through() ?? nowMs, nowMs);
         if (this.held.due(heardMs, holdMs, this.uplink.muted)) {
-          // Audio here that began before the deadline (or mute) is the rest of the sentence: look at it first, with time to detect a
-          // voice begun just before it. Settled is read BEFORE the scan: audio arriving while it runs is seen on the next pass.
+          // Audio here that began before the deadline (or mute) is the rest of the sentence: scan it first. Settled is read BEFORE the scan.
           const settled = this.held.settled(heardMs, holdMs, this.uplink.muted);
           const late = this.samples.length > this.seenLength && (await this.scanIdle(this.held.deadline(holdMs)));
           if (this.phase === 'idle' && (late || settled)) await this.sendHeld();
