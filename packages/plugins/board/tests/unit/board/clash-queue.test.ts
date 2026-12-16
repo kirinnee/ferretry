@@ -222,10 +222,17 @@ describe('planClashes and a Work task', () => {
     should(waits(other({ stage: 'parked', resumeTo: 'built', milestones: BUILT }, 'F3'))).eql([]);
   });
 
-  it('should queue behind a make task shown as Built that nothing built, and behind one that ended unbuilt', () => {
+  it('should queue behind a make task shown as Built that nothing built', () => {
     should(waits(other({ stage: 'built' }, 'F2'))).eql(['F2']);
-    should(waits(other({ stage: 'failed', milestones: BUILT }, 'F3'))).eql(['F3']);
   });
+
+  it.each(['failed', 'dropped', 'superseded'] as const)(
+    'should not queue behind a make task that ended unbuilt (%s): it will never ship',
+    stage => {
+      should(waits(other({ stage }, 'F2'))).eql([]);
+      should(waits(other({ stage, milestones: BUILT }, 'F3'))).eql([]);
+    },
+  );
 
   it('should not queue behind a find-out that is done, and should behind one still working', () => {
     should(waits(other({ kind: 'find-out', stage: 'done' }, 'F2'))).eql([]);

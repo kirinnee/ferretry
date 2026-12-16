@@ -22,7 +22,7 @@ import { BoardError, BoardUnavailableError } from '../../lib/board/index.ts';
 import type { BoardDb } from './lazy-db.ts';
 
 /** Edges from a top task to its deepest task, at most: the ancestor walk of a read (`neighbourhood`). */
-export const MAX_TREE_DEPTH = 64;
+const MAX_TREE_DEPTH = 64;
 
 /** Nodes from a task up to its top, itself included; the walk is capped one past the limit, so a loop ends too. */
 const CHAIN_UP = `up(id, parent, n) AS (

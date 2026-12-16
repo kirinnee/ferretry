@@ -19,6 +19,7 @@ import {
   formatTaskRef,
   MAX_BOARD_DEPENDENCIES,
   type TaskRef,
+  endedUnbuilt,
 } from '../../../contract/index.ts';
 import { type BoardIndex, blockerDone, dependencyCycle, type LaneSets } from './graph.ts';
 import { ShippingUnits } from './shipping-unit.ts';
@@ -76,7 +77,8 @@ export interface ClashPlan {
  * that did ship is read as done wherever its lanes are known (`blockedBy`, the merge gate).
  */
 const inQueue = (task: Task, laneSets: LaneSets): boolean => {
-  if (task.dropped !== null) return false;
+  // A Work task that ended unbuilt (failed, dropped, superseded) will never ship, so it holds nothing.
+  if (task.dropped !== null || endedUnbuilt(task)) return false;
   return !blockerDone(task, 'shipped', laneSets);
 };
 

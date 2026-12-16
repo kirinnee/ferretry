@@ -72,9 +72,10 @@ import {
   type Locality,
 } from './card-rows.ts';
 import { COLUMN_LIST, INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
+import { gatherRows } from './gather-rows.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
-import { MAX_TREE_DEPTH, WorkTree } from './work-tree.ts';
+import { WorkTree } from './work-tree.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -86,6 +87,8 @@ const SCAN_PAGE = 25;
 const IN_CHUNK = 25;
 /** Cards a neighbourhood gathers at most: a card with more live descendants than this is not drawn whole. */
 const MAX_NEIGHBOURS = 5_000;
+/** Ancestors a read walks up from a task: one indexed read a level, and a chain longer than this has no readable top (no topic). */
+const MAX_ANCESTOR_WALK = 1000;
 /** Events one child page holds at most (it is also capped by bytes: a page that is too large is halved). */
 const MAX_EVENTS_PAGE = 100;
 /** The newest events of any kind a task read carries beside its structural ones, by default. */
@@ -299,9 +302,11 @@ export class SqliteTaskStore implements BoardStore {
     });
     if (card === undefined) return [];
     const seen = new Map<TaskId, Task>([[id, card]]);
-    // Ancestors: the parent chain on this machine.
+    // Ancestors: the parent chain on this machine, one indexed read per level. A tree stored before the depth cap can be
+    // deeper than a new one may be, so the walk reaches its top however deep it is (to a hard stop); a loop ends it, and a
+    // chain that never reaches a top has no topic (`effectiveTopicOf`).
     let parent = card.parent !== null && this.local(card.parent.machineId) ? card.parent.id : undefined;
-    for (let depth = 0; parent !== undefined && !seen.has(parent) && depth < MAX_TREE_DEPTH; depth += 1) {
+    for (let depth = 0; parent !== undefined && !seen.has(parent) && depth < MAX_ANCESTOR_WALK; depth += 1) {
       const up = (await this.many([parent]))[0];
       if (up === undefined) break;
       seen.set(up.id, up);
@@ -494,18 +499,25 @@ export class SqliteTaskStore implements BoardStore {
   ): Promise<TaskPage<LanePageCursor>> {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const after = page.after;
+    // The rows come in as many statements as the worker's read cap needs (halving on `too-large`), in the same order.
     const rows = this.unwrap(
-      await this.db.read<StoredCard & { ord_key: number }>(
-        lanePageSql(after !== undefined, limit + 1, lane.visibility),
-        [
-          lane.project,
-          lane.category,
-          lane.lane,
-          ...(after === undefined
-            ? []
-            : [after.ordKey, after.ordKey, after.updatedAt, after.ordKey, after.updatedAt, after.idk]),
-        ],
-      ),
+      await gatherRows<StoredCard & { ord_key: number }, LanePageCursor>({
+        wanted: limit + 1,
+        start: after,
+        read: async (from, count) =>
+          await this.db.read<StoredCard & { ord_key: number }>(
+            lanePageSql(from !== undefined, count, lane.visibility),
+            [
+              lane.project,
+              lane.category,
+              lane.lane,
+              ...(from === undefined
+                ? []
+                : [from.ordKey, from.ordKey, from.updatedAt, from.ordKey, from.updatedAt, from.idk]),
+            ],
+          ),
+        cursorOf: row => ({ ordKey: row.ord_key, updatedAt: row.updated_at, idk: row.idk }),
+      }),
     );
     const shown = rows.slice(0, limit);
     const { tasks } = await this.joinRows(shown, windowOf(page.tail));
@@ -526,10 +538,16 @@ export class SqliteTaskStore implements BoardStore {
   ): Promise<TaskPage<TaskId>> {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const rows = this.unwrap(
-      await this.db.read<StoredCard>(childPageSql(page.after !== undefined, limit + 1), [
-        parent,
-        ...(page.after === undefined ? [] : [page.after]),
-      ]),
+      await gatherRows<StoredCard, TaskId>({
+        wanted: limit + 1,
+        start: page.after,
+        read: async (from, count) =>
+          await this.db.read<StoredCard>(childPageSql(from !== undefined, count), [
+            parent,
+            ...(from === undefined ? [] : [from]),
+          ]),
+        cursorOf: row => row.id as TaskId,
+      }),
     );
     return await this.idPage(rows, limit, page.tail);
   }
@@ -546,12 +564,18 @@ export class SqliteTaskStore implements BoardStore {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const names = [...new Set(ferrets)].slice(0, 32);
     const rows = this.unwrap(
-      await this.db.read<StoredCard>(ferretPageSql(names.length, page.after !== undefined, limit + 1), [
-        ...names,
-        ...(page.after === undefined ? [] : [page.after]),
-        ...names,
-        ...(page.after === undefined ? [] : [page.after]),
-      ]),
+      await gatherRows<StoredCard, TaskId>({
+        wanted: limit + 1,
+        start: page.after,
+        read: async (from, count) =>
+          await this.db.read<StoredCard>(ferretPageSql(names.length, from !== undefined, count), [
+            ...names,
+            ...(from === undefined ? [] : [from]),
+            ...names,
+            ...(from === undefined ? [] : [from]),
+          ]),
+        cursorOf: row => row.id as TaskId,
+      }),
     );
     return await this.idPage(rows, limit, page.tail);
   }

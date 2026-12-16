@@ -918,7 +918,8 @@ export class BoardService {
    * so it is recorded as `by`'s move that says why: `reason`, else that the lane was removed. `by` is the
    * owner for their own edit or their Accept of a proposal; anyone else is the daemon, which never closes a
    * task here: a move into a closed lane is left undone and said in the diagnostics (the lane service already
-   * refused any gate it would pass). Returns the tasks it moved.
+   * refused any gate it would pass). A Work task is never moved: its lane is derived from its stage, so a project lane
+   * going away changes nothing about where it stands. Returns the tasks it moved.
    */
   async relocate(
     projectId: BoardProjectId,
@@ -929,7 +930,7 @@ export class BoardService {
     const refused =
       by.kind === 'owner' ? new Map<string, string>() : await this.refusedRelocations(projectId, moves, by);
     const pending = (await this.ports.store.read()).cards.filter(task => {
-      if (task.projectId !== projectId || moves[task.laneId] === undefined) return false;
+      if (task.projectId !== projectId || task.work !== undefined || moves[task.laneId] === undefined) return false;
       const why = refused.get(task.laneId);
       if (why === undefined) return true;
       this.ports.diagnostics.warn(
@@ -941,7 +942,9 @@ export class BoardService {
     for (const { id } of pending) {
       const task = await this.write(id, async current => {
         const to = current === undefined || current.projectId !== projectId ? undefined : moves[current.laneId];
-        if (current === undefined || to === undefined || to === current.laneId) return { task: null, result: null };
+        // Re-checked inside the serialized write: the task may have become a Work task since the scan.
+        if (current === undefined || current.work !== undefined || to === undefined || to === current.laneId)
+          return { task: null, result: null };
         const next = withEvent(
           current,
           {

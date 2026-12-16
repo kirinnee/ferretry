@@ -36,7 +36,7 @@ export const MAX_ASSUMPTIONS = 64;
 export const DISCOVERY_ROOM = MAX_ASSUMPTIONS - MAX_TRIAGE_ASSUMPTIONS;
 
 /**
- * The longest an assumption's text is. A task row has one byte maximum (`MAX_TASK_ROW_BYTES` in the store), and the
+ * The longest an assumption's text is. A task row has one byte maximum (`MAX_TASK_ROW_BYTES` in the store, 256 KiB), and the
  * assumptions are stored twice (triage's, and the tracked list), so each one is a sentence, not a paragraph.
  */
 export const MAX_ASSUMPTION_TEXT = 80;

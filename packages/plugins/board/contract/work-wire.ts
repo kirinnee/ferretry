@@ -43,6 +43,10 @@ export type WorkApproval = z.infer<typeof WorkApprovalSchema>;
 /** The bytes of a spec's text, as it is stored. */
 export const specBytes = (markdown: string): number => new TextEncoder().encode(markdown).length;
 
+/** The sentence for spec text with a lone surrogate: stored and read back it would change (to U+FFFD), so it is refused. */
+export const ILL_FORMED_SPEC =
+  'a spec is Markdown text with no unpaired surrogate characters (ill-formed Unicode): fix or remove them';
+
 /**
  * The current spec: its version number, its size and the yes it holds, if it has one. `markdown` is the TEXT, and only a
  * point read of one task carries it: the task row, a page, a lane, a ferret's tasks and a child read hold just this summary
@@ -57,6 +61,8 @@ export const WorkSpecSchema = z
     approved: WorkApprovalSchema.optional(),
   })
   .superRefine((spec, context) => {
+    if (spec.markdown !== undefined && !spec.markdown.isWellFormed())
+      context.addIssue({ code: 'custom', message: ILL_FORMED_SPEC, path: ['markdown'] });
     if (spec.markdown !== undefined && specBytes(spec.markdown) !== spec.bytes)
       context.addIssue({ code: 'custom', message: 'a spec names the size of its own text', path: ['bytes'] });
   });

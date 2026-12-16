@@ -15,11 +15,7 @@ import {
 } from '../../../contract/index.ts';
 import { DB_LIMITS } from '@ferretry/kernel/worker-db';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
-import {
-  LARGEST_PAGE_ROWS,
-  MAX_TASK_ROW_BYTES,
-  PAGE_HEADROOM_BYTES,
-} from '../../../daemon/adapters/store/row-budget.ts';
+import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { FakeLanes, PROJECT, world } from '../../support/board.ts';
@@ -79,9 +75,9 @@ const fullest = () =>
   }) as const;
 
 describe('a task row has one byte maximum, and no page of valid rows can fail to read', () => {
-  it('should keep the largest page of rows under the worker read limit with room to spare', () => {
-    should(LARGEST_PAGE_ROWS * MAX_TASK_ROW_BYTES).be.below(DB_LIMITS.pointCapBytes);
-    should(PAGE_HEADROOM_BYTES).be.above(DB_LIMITS.pointCapBytes / 10);
+  it('should keep one row under the worker read limit with room for its spec text and history', () => {
+    should(MAX_TASK_ROW_BYTES).equal(256 * 1024);
+    should(MAX_TASK_ROW_BYTES).be.below(DB_LIMITS.pointCapBytes / 2);
   });
 
   it('should refuse the assumption-heavy record of the review on the way in, through the real store', async () => {
@@ -117,7 +113,7 @@ describe('a task row has one byte maximum, and no page of valid rows can fail to
     // Arrange: a ranked-parameters list is the one unbounded field of a triage record
     const { rig, seed } = await open();
     await seed(workTask({ stage: 'spec' }, { id: 'F1', owner: 'lead' }));
-    const params = Array.from({ length: 100 }, (_, n) => `${String(n).padStart(3, '0')}${'p'.repeat(200)}`);
+    const params = Array.from({ length: 1500 }, (_, n) => `${String(n).padStart(4, '0')}${'p'.repeat(200)}`);
     const wide = triage({ performance: { params, mode: 'felt' } });
 
     // Act

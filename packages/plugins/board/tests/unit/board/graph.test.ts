@@ -311,6 +311,23 @@ describe('blocked by', () => {
       },
     );
 
+    it('should release a Work task by a linked release only, never by a lane it shares an id with', () => {
+      // Arrange: a project lane named "released" moves a legacy task in when a release publishes; the Work task only sits in a lane with that id
+      const waiting = dependent('released');
+      const sameLane = work({ stage: 'built', ...built }, { laneId: 'released' });
+      const linked = work(
+        { stage: 'built', ...built },
+        { laneId: 'released', links: { prs: [pr({ releasedIn: RELEASE })], branch: null, commits: [], docs: [] } },
+      );
+      const legacy = blocker({ laneId: 'released' });
+      const held = (found: Task) => blockedBy(waiting, new BoardIndex([waiting, found], MACHINE), laneSets).length > 0;
+
+      // Act / Assert: the legacy task is released by its lane (as before); the Work task is not, until a release is linked
+      should(held(legacy)).be.false();
+      should(held(sameLane)).be.true();
+      should(held(linked)).be.false();
+    });
+
     it('should block even when the legacy dropped field is empty, and free a legacy task that ships', () => {
       // Arrange
       const waiting = dependent('shipped');

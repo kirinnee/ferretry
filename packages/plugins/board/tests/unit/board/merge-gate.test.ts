@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema } from '../../../contract/index.ts';
 import should from 'should';
-import { workTask } from '../../support/work.ts';
+import { workBlock, workTask } from '../../support/work.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
@@ -354,6 +354,33 @@ describe('mergeGateOf', () => {
 
       // Act / Assert
       should(gateFor(42, tasks)?.waits).eql([{ card: { id: 'F1' }, on: { id: 'F9' }, until: 'shipped' }]);
+    });
+
+    it.each(['failed', 'dropped', 'superseded'] as const)(
+      'should not hold a PR on a Work task that ended unbuilt (%s), while a dependent of it still waits',
+      stage => {
+        // Arrange — F2 (PR 42) claimed x.ts first and will never ship; F3 (PR 43) claimed it next.
+        const ended = claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) });
+        const tasks = [ended, claiming('F3', [['x.ts', 2]], linking(prLink(43)))];
+
+        // Act / Assert
+        should(gateFor(43, tasks)?.waits).eql([]);
+        // what DEPENDS on the ended task is unchanged: it waits for work that never ships
+        const dependent = boardTask({ id: 'F4', ...linking(prLink(44)), ...waitsOn('F2') });
+        should(gateFor(44, [ended, dependent])?.waits).eql([
+          { card: { id: 'F4' }, on: { id: 'F2' }, until: 'shipped' },
+        ]);
+      },
+    );
+
+    it('should still hold a PR on a Work task that is working or shown as built with no build', () => {
+      for (const stage of ['work', 'built'] as const) {
+        const tasks = [
+          claiming('F2', [['x.ts', 1]], { work: workBlock({ stage }), ...linking(prLink(42)) }),
+          claiming('F3', [['x.ts', 2]], linking(prLink(43))),
+        ];
+        should(gateFor(43, tasks)?.waits).eql([{ card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' }]);
+      }
     });
 
     it('should not hold a PR on a unit that already shipped', () => {

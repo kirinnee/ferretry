@@ -88,9 +88,14 @@ export const shippedIn = (task: Task): ReleasedIn | null => {
   return earliest;
 };
 
-/** Whether a task is in a release: a PR shipped in one, or its lane is the one a release moves it into. */
+/**
+ * Whether a task is in a release: a PR shipped in one, or (a task with no `work` block) its lane is the one a release moves
+ * it into. A Work task is released by a linked release ONLY: its project's legacy lanes never decide it, so a lane that
+ * happens to share its id with a release lane frees nothing.
+ */
 const isReleased = (task: Task, laneSets: LaneSets): boolean => {
   if (shippedIn(task) !== null) return true;
+  if (task.work !== undefined) return false;
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return false;
   const lane = laneOf(laneSet, task.laneId);

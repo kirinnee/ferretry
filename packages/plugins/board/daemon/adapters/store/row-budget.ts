@@ -1,26 +1,20 @@
 /**
- * The one size a Work task's row may be (Work wiring E1). A page read (a lane, a child page, a ferret's tasks, a find) asks
- * the worker for up to 51 rows at once and the worker answers a read of at most 1 MiB, so a page of full rows must still
- * fit it. The budget is one encoded-byte maximum for the whole row (everything but the spec text, which has its own table):
- * `MAX_TASK_ROW_BYTES`, with `51 * MAX_TASK_ROW_BYTES` kept under the read limit with room to spare. A write over it is
- * refused with a sentence that names the largest part, so no valid-looking record can make a page unreadable.
+ * The one size a Work task's row may be (Work wiring E1). The budget guards a SINGLE row's point read: the worker answers a
+ * read of at most 1 MiB, and a task is read one row at a time (a point read adds its spec text and history window), so one
+ * row must stay well under it. `MAX_TASK_ROW_BYTES` is 256 KiB, encoded, which always holds a full triage (48 assumptions) and
+ * its tracked list (up to 64), whatever characters they use. It is NOT what keeps a page readable: a page of rows is read
+ * in as many statements as the worker's cap needs (`gatherRows`, halving on `too-large`), so legacy rows and Work rows can
+ * share a page whatever they weigh. A write over the budget is refused with a sentence that names the largest part.
  *
  * It applies to a task that carries a `work` block: those are the rows this wiring adds, and a task stored before the block
  * existed keeps the sizes it was written under.
  */
-import { DB_LIMITS } from '@ferretry/kernel/worker-db';
-import { formatTaskRef, MAX_FIND_PAGE, type Task } from '../../../contract/index.ts';
+import { formatTaskRef, type Task } from '../../../contract/index.ts';
 import { BoardError } from '../../lib/board/index.ts';
 import type { CardRow } from './card-rows.ts';
 
-/** Bytes one Work task row may encode to (the row as a page read carries it: every column, the body included). */
-export const MAX_TASK_ROW_BYTES = 16 * 1024;
-
-/** Rows the largest page asks for: one more than the page size, to learn whether another page follows. */
-export const LARGEST_PAGE_ROWS = MAX_FIND_PAGE + 1;
-
-/** The room a full page leaves under the worker's read limit, in bytes: the budget is sized to keep this positive. */
-export const PAGE_HEADROOM_BYTES = DB_LIMITS.pointCapBytes - LARGEST_PAGE_ROWS * MAX_TASK_ROW_BYTES;
+/** Bytes one Work task row may encode to (the row as a point read carries it: every column, the body included). */
+export const MAX_TASK_ROW_BYTES = 256 * 1024;
 
 const bytesOf = (text: string): number => Buffer.byteLength(text, 'utf8');
 

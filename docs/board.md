@@ -1468,15 +1468,25 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   read of one task adds `markdown`, read in the SAME statement as the row (one snapshot), and a task whose summary and text
   are not one spec (another version, another size) is quarantined, never served apart. A write that changes the spec carries
   the new text; a write that carries a summary alone must name the size of the stored text, or it is refused.
-- **A Work task's row has ONE byte maximum** (`MAX_TASK_ROW_BYTES`, 16 KiB, measured on the whole encoded row, everything but
-  the spec text). The largest page any reader asks for is 51 rows and the worker answers a read of at most 1 MiB, so a full
-  page must fit with room to spare (a test keeps the sum under it). A write over the maximum is refused with a sentence naming
-  the largest part. An assumption's text is at most 80 characters. A task with no block keeps the sizes it was written under.
+- **A Work task's row has ONE byte maximum** (`MAX_TASK_ROW_BYTES`, 256 KiB, measured on the whole encoded row, everything but
+  the spec text). It guards a single row's point read (the worker answers a read of at most 1 MiB) and always holds a full
+  triage with its tracked list, whatever characters they use. It is NOT what keeps a page readable: the lane, child, ferret and
+  find readers ask for their rows in as many statements as the worker's cap needs (`gatherRows`: on a `too-large` answer the
+  batch is halved, down to one row, and carries on from the last row it holds), so rows keep their order, cursors and the outer
+  page size however legacy and Work rows weigh together. A write over the maximum is refused with a sentence naming the
+  largest part. An assumption's text is at most 80 characters. A task with no block keeps the sizes it was written under. Spec
+  Markdown with an unpaired surrogate (ill-formed Unicode) is refused: stored, it would read back changed.
+- **An effective topic reads up the whole parent chain** (one indexed read per level, a hard stop at 1000 levels, a loop means
+  no topic), so a tree stored before the 64-level cap still gives its topic to its deepest task; the cap on NEW parents stays
+  the transactional one. A project-lane relocation never moves a Work task (its lane is derived from its stage).
 - **A Work task frees what waits on it from its Work facts, never from its display lane** (`workBlockerDone`, one decision
   for the dependency walk, the clash queue, the merge gate and the sweep's nudge). A **make** task is _shipped_ when a build
   is recorded (`milestones.builtAt`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
-  shipped and a release is linked to it. A **find-out, act or watch** task satisfies both at stage `done`. A task that ended
-  without shipping never frees anything. Tasks with no block keep the old lane rule.
+  shipped and a release is linked to it (a linked release ALONE: the project's own lanes never say a Work task was
+  released). A **find-out, act or watch** task satisfies both at stage `done`. A task that ended
+  without shipping never frees anything, and **holds nothing either**: in the merge gate and the clash queue a Work task at
+  `failed`, `dropped` or `superseded` will never ship, so it does not hold another PR or claim back (what depends on it
+  still waits). Tasks with no block keep the old lane rule.
 - **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
   response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
   good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.

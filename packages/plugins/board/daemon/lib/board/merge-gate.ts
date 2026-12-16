@@ -27,6 +27,7 @@ import {
   type PrLink,
   prUrlParts,
   type TaskRef,
+  endedUnbuilt,
 } from '../../../contract/index.ts';
 import { claimsClash } from './clash-queue.ts';
 import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
@@ -110,7 +111,9 @@ const clashWaits = (
   /** The unit's shipping task when that unit can still hold a merge: there, not dropped, and not shipped. */
   const holding = (key: string): Task | undefined => {
     const target = board.index.get({ id: key as Task['id'] });
-    if (target === undefined || target.dropped !== null) return undefined;
+    // A Work task that failed, was dropped or superseded will never ship, so like a dropped one it holds nothing
+    // (what DEPENDS on it still waits: `blockedBy` is unchanged).
+    if (target === undefined || target.dropped !== null || endedUnbuilt(target)) return undefined;
     return blockerDone(target, 'shipped', board.laneSets) ? undefined : target;
   };
   for (const [key, tasks] of others) {

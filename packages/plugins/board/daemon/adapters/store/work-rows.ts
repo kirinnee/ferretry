@@ -8,7 +8,7 @@
  * - **A topic is stored on a top task only.** A task that has a parent never keeps one: it reads its top task's. The body
  *   is written without it, so reparenting clears it at the storage boundary whatever the caller handed over.
  */
-import { specBytes, type Task, type WorkBlock, WorkSpecSchema } from '../../../contract/index.ts';
+import { ILL_FORMED_SPEC, specBytes, type Task, type WorkBlock, WorkSpecSchema } from '../../../contract/index.ts';
 import { BoardError, BoardUnavailableError } from '../../lib/board/index.ts';
 
 /**
@@ -73,6 +73,7 @@ export const specStatements = (
       );
     return [];
   }
+  if (!spec.markdown.isWellFormed()) throw new BoardError('invalid', `&${task.id}: ${ILL_FORMED_SPEC}`);
   if (was?.version === spec.version && was.markdown === spec.markdown) return [];
   return [{ sql: UPSERT_SPEC_SQL, params: [task.id, spec.version, spec.markdown] }];
 };
