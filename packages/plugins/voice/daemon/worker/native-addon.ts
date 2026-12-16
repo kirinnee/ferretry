@@ -24,6 +24,22 @@ export interface NativeAddon {
   acceptWaveformOffline(stream: Handle, wave: { sampleRate: number; samples: Float32Array }): void;
   decodeOfflineStream(recognizer: Handle, stream: Handle): void;
   getOfflineStreamResultAsJson(stream: Handle): string;
+  /** The speaker functions (the speaker worker's): a voiceprint of a stretch of speech. */
+  createSpeakerEmbeddingExtractor(config: {
+    model: string;
+    numThreads: number;
+    debug: number;
+    provider: string;
+  }): Handle;
+  speakerEmbeddingExtractorDim(extractor: Handle): number;
+  speakerEmbeddingExtractorCreateStream(extractor: Handle): Handle;
+  acceptWaveformOnline(stream: Handle, wave: { sampleRate: number; samples: Float32Array }): void;
+  inputFinished(stream: Handle): void;
+  speakerEmbeddingExtractorComputeEmbedding(
+    extractor: Handle,
+    stream: Handle,
+    enableExternalBuffer: boolean,
+  ): Float32Array;
 }
 
 const loaded = new Map<string, NativeAddon>();

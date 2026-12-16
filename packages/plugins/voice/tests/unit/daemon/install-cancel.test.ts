@@ -170,7 +170,14 @@ const texts = (list: readonly EngineFile[], prefix: string): Map<string, string>
 const roleOf = (url: string, list: readonly EngineFile[]): string | undefined =>
   list.find(file => file.url === url)?.role;
 
-function speech(options: { serve?: (url: string) => Serve; withNative?: boolean; held?: readonly EngineFile[] } = {}) {
+function speech(
+  options: {
+    serve?: (url: string) => Serve;
+    withNative?: boolean;
+    held?: readonly EngineFile[];
+    afterInstall?: () => void;
+  } = {},
+) {
   const files = new Files();
   for (const file of options.held ?? []) files.held.set(file.role, body(`speech ${file.role}`));
   const served = texts([...SPEECH, ...TARGET.files], 'speech');
@@ -193,6 +200,7 @@ function speech(options: { serve?: (url: string) => Serve; withNative?: boolean;
     log,
     catalog: SPEECH,
     ...(options.withNative === true ? { native } : {}),
+    ...(options.afterInstall === undefined ? {} : { afterInstall: options.afterInstall }),
   });
   return { engine, files, net };
 }
@@ -223,6 +231,32 @@ function reply(options: { serve?: (url: string) => Serve; withNative?: boolean; 
   });
   return { engine, files, net };
 }
+
+describe('the speech engine tells the speaker model to fetch once an Install has succeeded', () => {
+  test('after a finished Install, once; never after a Cancel; and a hook that throws never fails the Install', async () => {
+    let told = 0;
+    const done = speech({
+      afterInstall: () => {
+        told += 1;
+        throw new Error('the side fetch could not start');
+      },
+    });
+    await done.engine.install();
+    await done.engine.settled();
+    expect(told).toBe(1);
+    expect((await done.engine.view()).state).toBe('ready');
+    const cancelled = speech({
+      serve: () => 'goes-quiet',
+      afterInstall: () => {
+        told += 1;
+      },
+    });
+    await cancelled.engine.install();
+    await untilDownloading(() => cancelled.engine.view());
+    await within(cancelled.engine.cancelInstall());
+    expect(told).toBe(1);
+  });
+});
 
 describe('Cancel: the speech engine', () => {
   test('ends a download the server went quiet on, answers only once it stopped, and leaves no file behind', async () => {

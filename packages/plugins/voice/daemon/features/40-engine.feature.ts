@@ -32,6 +32,8 @@ export default {
       startGoogle: () => host.channel('google', 'speech engine') as GoogleThread,
       // Every engine, native or WebAssembly, is a channel of the one host: a fault in a native library ends the host and not this daemon.
       start: () => host.channel('speech', 'speech engine') as SpeechThread,
+      // The speaker model (speaker recognition, `45-speaker.feature.ts`) is fetched beside the engine once an Install has succeeded.
+      afterInstall: () => f.late.speaker?.prefetch(),
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),

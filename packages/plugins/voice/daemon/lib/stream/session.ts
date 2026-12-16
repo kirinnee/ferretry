@@ -9,6 +9,7 @@ import {
   STREAM_MAX_MS,
   StreamProtocolError,
   type ReplySpeakerApi,
+  type SpeakerEmbedder,
   type StreamSnapshot,
   type StreamStart,
   StreamStartSchema,
@@ -79,6 +80,8 @@ export interface StreamParts {
   readonly reply?: ReplySpeakerApi | undefined;
   /** The ferrets' Tail records (V-3): a machine-voice chat stream speaks its ferret's lines from them; `undefined` until Ferrets provides the feed. */
   readonly tail?: TailFeed | undefined;
+  /** The machine's speaker embedder (speaker lock); absent in a suite and on a machine without one. */
+  readonly speaker?: SpeakerEmbedder;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };

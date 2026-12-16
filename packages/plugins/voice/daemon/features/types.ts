@@ -4,7 +4,9 @@ import type manifest from '../../manifest.ts';
 import type { FileProofs } from '../adapters/file-proofs.ts';
 import type { OutboundProviderAuthorizer } from '../adapters/outbound-provider-authorizer.ts';
 import type { VoiceHost } from '../adapters/voice-host-client.ts';
+import type { SpeakerEmbedder } from '../../contract/speaker.ts';
 import type { SpeechEngine } from '../lib/engine/engine.ts';
+import type { SpeakerEmbedding } from '../lib/speaker/embedder.ts';
 import type { NativeParts } from '../lib/native/catalog.ts';
 import type { routeReplyVoice } from '../lib/reply/router.ts';
 import type { VoiceStreamDeps } from '../lib/stream/accept.ts';
@@ -39,6 +41,8 @@ interface LateBindings {
   native?: NativeParts;
   /** The speech engine (the `engine` feature). */
   engine?: SpeechEngine;
+  /** The machine's speaker embedder, which a voice stream may use to lock onto the caller's voice (the `speaker` feature). */
+  speaker?: SpeakerEmbedding & SpeakerEmbedder;
   /** The voice a stream speaks in, chosen per use by `voice.yaml` (the `reply-voice` feature). */
   replyVoice?: ReturnType<typeof routeReplyVoice>;
   /** What the stream, its kept words and the entry route share: the live registry and how a turn reaches a ferret (the `stream` feature). */

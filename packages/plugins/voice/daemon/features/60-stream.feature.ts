@@ -44,6 +44,7 @@ export default {
           engine: built(f.late.engine, 'speech engine'),
           codecs,
           reply: built(f.late.replyVoice, 'reply voice'),
+          speaker: f.late.speaker,
           clock: kernel.clock,
           registry,
           send,

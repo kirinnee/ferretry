@@ -24,6 +24,8 @@ export const REPLY_WORKER_URL = new URL('../worker/reply.worker.ts', import.meta
 /** The bulk lane's program (hashing and writing model files). */
 /** The sound codec's program (Opus, one thread per stream): held by the voice host. */
 export const OPUS_WORKER_URL = new URL('../worker/opus.worker.ts', import.meta.url);
+/** The speaker worker's program (voiceprints, on a thread of its own beside the speech worker): held by the voice host. */
+export const SPEAKER_WORKER_URL = new URL('../worker/speaker.worker.ts', import.meta.url);
 export const BULK_WORKER_URL = new URL('../worker/bulk.worker.ts', import.meta.url);
 /** The voice host's program: the same module a compiled `fyd` embeds beside its entry as `voice-host.js`. */
 export const VOICE_HOST_URL = new URL('../worker/voice-host.ts', import.meta.url);
@@ -63,6 +65,8 @@ const DEADLINES_MS: Readonly<Record<string, number>> = {
   finish: 30_000,
   reset: 30_000,
   detect: 120_000,
+  // A voiceprint of up to 30 s takes well under a second (15 ms per second of audio, measured); this only bounds a hang.
+  embed: 20_000,
   speak: 60_000,
   'host.open': 15_000,
   'host.close': 15_000,
