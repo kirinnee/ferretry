@@ -96,18 +96,24 @@ export function hasStopWord(text: string): boolean {
 }
 
 /**
- * True when the words are NOTHING BUT stop words (`Stop.`, `wait`, `hold on`, `stop stop`). A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
+ * True when the words are a stop word and NOTHING ELSE but hesitation (`Stop.`, `wait`, `hold on`, `stop stop`, `Stop, uh`, `uh, stop`).
+ * A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
  * the cut itself: the page has already stopped the reply on it, so it is not also a message. "Stop, use the other file" has
  * more in it, so it is not this.
  */
 export function isStopWordOnly(text: string): boolean {
   const words = wordsOf(text);
-  if (words.length === 0) return false;
+  let stopped = false;
   for (let at = 0; at < words.length; at += 1) {
-    if (startsPhrase(words, at, STOP_PHRASES)) at += 1;
-    else if (!CUT_ONLY_WORDS.has(words[at] ?? '')) return false;
+    const word = words[at] ?? '';
+    if (startsPhrase(words, at, STOP_PHRASES)) {
+      at += 1;
+      stopped = true;
+    } else if (startsPhrase(words, at, BACKCHANNEL_PHRASES)) at += 1;
+    else if (CUT_ONLY_WORDS.has(word)) stopped = true;
+    else if (!BACKCHANNEL_WORDS.has(word)) return false;
   }
-  return true;
+  return stopped;
 }
 
 /** Real words that stop the SPOKEN reply. */

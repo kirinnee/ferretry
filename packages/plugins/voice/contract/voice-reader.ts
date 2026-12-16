@@ -22,7 +22,8 @@
  *
  * THE PERSON CUTTING IN (`cut`): talking over the voice, typing, or Mute reply voice ends the turn for the voice. Every line still
  * waiting is dropped for good, no later line of that turn is said, and its end-of-turn reading says nothing. The next turn, which
- * starts with the person's next message, starts clean.
+ * starts with the person's next message, starts clean. A turn that begins with the person's bare stop (`silencesTurn`) starts as
+ * cut: its reply ("Waiting.") is shown, and neither a line nor the end-of-turn reading says it.
  */
 
 /**
@@ -106,7 +107,7 @@ const isWork = (row: LiveRow): boolean => row.kind === 'tool';
 
 type Said = 'pending' | 'played' | 'dropped';
 
-export function createReader(closedLines: ClosedLines): LiveReader {
+export function createReader(closedLines: ClosedLines, silencesTurn?: (message: string) => boolean): LiveReader {
   /** Per row: how many closed lines of it were already handled. */
   let consumed = new Map<string, number>();
   let seeded = false;
@@ -137,7 +138,8 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       if (live) seeded = true;
       if (key !== turnKey) {
         newTurn = wasSeeded && live && turnKey !== undefined;
-        cutTurn = false;
+        // A turn the person's bare stop began (its message is the instruction to wait) is shown and never spoken.
+        cutTurn = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
         turnKey = key;
         linesThisTurn = 0;
         said = new Map();

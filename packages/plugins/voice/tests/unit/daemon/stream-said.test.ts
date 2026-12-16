@@ -360,6 +360,20 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent).toHaveLength(1);
   });
 
+  test('a stop with words ("stop, tell me about the build") is delivered as their words with the cut, and no wait instruction', async () => {
+    const r = await rig({ heard: 'Stop, tell me about the build.' });
+    await r.talk(600);
+    r.speak(0, 'Almost there now.');
+    await r.talk(400);
+    r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
+    await r.say();
+    await r.talk(6_000);
+    expect(r.sent.map(each => each.message)).toEqual([
+      `${NOTE('"Almost"', 'there now.')} (voice mode on) (voice) Stop, tell me about the build.`,
+    ]);
+    expect(r.sent[0]?.message).not.toContain('interrupted');
+  });
+
   test('talking over it but with no words (a cough): the note goes alone, as soon as the turn is known to be empty', async () => {
     const r = await rig({ heard: '.' });
     await r.talk(600);
