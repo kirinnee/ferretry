@@ -22,6 +22,7 @@ import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/sp
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { CaptureClock } from '../../../daemon/lib/stream/capture.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
+import { keptRoutes } from '../../../daemon/lib/stream/kept.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { encodeHushFrame, encodeSpeakFrame } from '../../../contract/index.ts';
@@ -150,8 +151,8 @@ async function rig(
       peek: ferretId => registry.kept.peek('device:d1', ferretId, clock.nowMs()),
     },
     announced: {
-      has: (ferret, session) => registry.announcedTo(ferret, session, clock.nowMs()),
-      mark: (ferret, session) => registry.markAnnounced(ferret, session, clock.nowMs()),
+      claim: (ferret, session) => registry.claimAnnounced(ferret, session, clock.nowMs()),
+      release: (ferret, session) => registry.releaseAnnounced(ferret, session),
     },
     onEnd: () => {
       ended += 1;
@@ -2030,10 +2031,10 @@ describe('mixed versions: `began` goes only to a device that declared the audio 
 });
 
 describe('voice mode on and off sends nothing; the first spoken turn carries the ON marker', () => {
-  const speakThenPause = async (r: Rig): Promise<void> => {
+  const speakThenPause = async (r: Rig, phone: { dead?: boolean } = {}): Promise<void> => {
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(3_000);
+    await r.talk(3_000, phone);
   };
   const ON = '(voice mode on) (voice) ';
 
@@ -2100,6 +2101,26 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     expect(again.sent[0]?.message).toStartWith('(voice) ');
   });
 
+  test('one open stream that stays quiet past the registry lease and then speaks again does not carry the marker again', async () => {
+    const registry = new StreamRegistry();
+    const r = await rig({ registry });
+    r.start(chat);
+    await speakThenPause(r);
+    expect(r.sent.map(each => each.message.startsWith(ON))).toEqual([true]);
+    // 3,601 s of silence on the same socket, the phone echoing every nonce: past the registry's one-hour lease.
+    for (let second = 0; second < 3_601; second += 1) {
+      await r.clock.advance(1_000);
+      const latest = r.frames.at(-1);
+      r.stream.fromClient(uplink('clean', { loud: false, control: 'none', echo: latest && snapshotOf(latest).nonce }));
+    }
+    await settle();
+    expect(r.closes).toEqual([]);
+    await speakThenPause(r);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toStartWith('(voice) ');
+    expect(r.sent[1]?.message.startsWith(ON)).toBe(false);
+  }, 60_000);
+
   test('a new session carries the marker again', async () => {
     const registry = new StreamRegistry();
     const first = await rig({ registry });
@@ -2133,6 +2154,93 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
     expect(messages.at(-1)?.startsWith(ON)).toBe(false);
+  });
+
+  test('a reconnect while the first turn is still unacknowledged does not carry the marker a second time', async () => {
+    const registry = new StreamRegistry();
+    const messages: string[] = [];
+    let acknowledge: (() => void) | undefined;
+    const slow = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        await new Promise<void>(resolve => (acknowledge = resolve));
+        return { ok: true };
+      },
+    });
+    slow.start(chat);
+    await speakThenPause(slow);
+    expect(messages).toHaveLength(1);
+    slow.stream.close();
+    const again = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        return { ok: true };
+      },
+    });
+    again.start(chat);
+    await speakThenPause(again);
+    acknowledge?.();
+    await settle();
+    expect(messages.map(message => message.startsWith(ON))).toEqual([true, false]);
+  });
+
+  test('a refused first turn gives the marker back even when a reconnect has taken a turn meanwhile', async () => {
+    const registry = new StreamRegistry();
+    const messages: string[] = [];
+    let refuse: (() => void) | undefined;
+    const slow = await rig({
+      registry,
+      send: async (_ferret, message) => {
+        messages.push(message);
+        await new Promise<void>(resolve => (refuse = resolve));
+        return { ok: false, code: 'send_refused' };
+      },
+    });
+    slow.start(chat);
+    await speakThenPause(slow);
+    slow.stream.close();
+    refuse?.();
+    await settle();
+    const again = await rig({ registry });
+    again.start(chat);
+    await speakThenPause(again);
+    expect(again.sent[0]?.message).toStartWith(ON);
+  });
+
+  test('a first spoken turn recovered through Send carries the marker, and the next live turn does not', async () => {
+    const registry = new StreamRegistry();
+    const first = await rig({ registry });
+    first.start(chat);
+    await speakThenPause(first, { dead: true });
+    expect(first.sent).toEqual([]);
+    const entry = registry.kept.peek('device:d1', 'fer-1', first.clock.nowMs());
+    expect(entry?.session).toBe('vm-test-session');
+    first.stream.close();
+    const sent: string[] = [];
+    const routes = keptRoutes({
+      registry,
+      clock: first.clock,
+      send: () => async (_ferret, message) => {
+        sent.push(message);
+        return { ok: true };
+      },
+      resolveFerret: async reference => reference,
+      mayChat: () => true,
+      deviceOf: () => 'device:d1',
+      recordSent: () => undefined,
+      log: { info: () => undefined },
+    });
+    const body = JSON.stringify({ ferretId: 'fer-1', streamId: entry?.streamId });
+    const call = { params: new Map([['turn', String(entry?.turn)]]), request: { text: async () => body } };
+    await routes['POST /v1/voice/kept/:turn/send'](call as never);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toStartWith(ON);
+    const live = await rig({ registry });
+    live.start(chat);
+    await speakThenPause(live);
+    expect(live.sent[0]?.message).toStartWith('(voice) ');
   });
 
   test('a cut note comes first: [cut after: …] (voice mode on) (voice) words', async () => {

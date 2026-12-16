@@ -65,10 +65,7 @@ export interface StreamParts {
   readonly recordSent: (ferretId: string) => void;
   /** This device's kept words (V-5): keep a cancelled turn's, and read what is kept for a ferret. Without it (a suite) nothing is kept. */
   readonly kept?: {
-    readonly keep: (
-      ferretId: string,
-      kept: { readonly streamId: string; readonly turn: number; readonly words: string },
-    ) => boolean;
+    readonly keep: (ferretId: string, kept: Pick<KeptEntry, 'streamId' | 'turn' | 'words' | 'session'>) => boolean;
     readonly peek: (ferretId: string) => KeptEntry | undefined;
   };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
