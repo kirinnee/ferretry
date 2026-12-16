@@ -357,11 +357,12 @@ export function openVoiceStream(
    * A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. The
    * line the ears are in (or last were in) is wholly heard only once its LAST sound arrived and every sample of it was heard: a line
    * whose sound drained before the rest of it reached this device is half heard, and goes on from the word after the last heard.
+   * It is judged from that line's own samples only: a later line still decoding is the later line's business, never this one's.
    */
   const heardCut = (player: ReplyPlayer): HeardCut => {
     const at = player.position();
     if (at === undefined) return { through: -1 };
-    const whole = player.remainingMs() <= 0 && lastIn.has(at.id) && at.samples >= (handed.get(at.id) ?? 0);
+    const whole = lastIn.has(at.id) && at.samples >= (handed.get(at.id) ?? 0);
     return whole ? { through: at.id } : { through: at.id - 1, into: at };
   };
 

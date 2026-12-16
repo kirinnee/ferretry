@@ -188,9 +188,12 @@ describe('a reconnect inside the playback lead (the reading)', () => {
     r.tick();
     r.s.sound(0, {
       reply: 'ready',
-      audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true },
+      audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false },
       line: { id: 0, offset: 0, total: 14, text: 'One two three.', wordsMs: [0, 500, 1000] },
     });
+    // The rest of the line's 1.6 s of sound arrives too.
+    for (let unit = 1; unit < 8; unit += 1)
+      r.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: unit === 7 } });
     // 600 ms into the line: "two" is sounding.
     r.s.player.at = { id: 0, samples: 600 * 16 };
     r.s.player.remaining = 900;
@@ -432,5 +435,44 @@ describe('a one-unit live line whose sound is still decoding (the real player)',
       await p.decode();
       expect(told).toEqual([]);
     }
+  });
+});
+
+describe('a drop after a line was heard to its end while the next line is still decoding (the real player)', () => {
+  test('the heard line is told played and nothing of it is said again; only the next line is carried over', async () => {
+    const p = realPlayer();
+    const l = live(p.player);
+    l.s.open();
+    const told: Record<string, string[]> = { a: [], b: [] };
+    // The machine spells the number out, so its captions' places fall short of the end of the text as written.
+    const text = 'One two three. 00000000000000000042.';
+    l.holder.lines?.say({ id: 'a', text, kind: 'first' }, o => told.a?.push(o));
+    l.holder.lines?.say({ id: 'b', text: 'Next.', kind: 'first' }, o => told.b?.push(o));
+    expect(l.s.spoken(0)).toEqual([text, 'Next.']);
+    const caption = { id: 0, total: 25 };
+    l.s.sound(0, {
+      reply: 'ready',
+      audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false },
+      line: { ...caption, offset: 0, text: 'One two three.', wordsMs: [0, 60, 120] },
+    });
+    l.s.sound(0, {
+      reply: 'ready',
+      audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true },
+      line: { ...caption, offset: 15, text: 'forty two.', wordsMs: [200, 300] },
+    });
+    await p.decode();
+    // Every sample of the first line was heard; before the next drain check, the second line's one unit arrives and is still decoding.
+    p.at(((2 * REPLY_AUDIO_SAMPLES) / 16_000) * 1000 + 10);
+    expect(p.player.position()).toEqual({ id: 0, samples: 2 * REPLY_AUDIO_SAMPLES });
+    l.s.sound(0, { reply: 'ready', audio: { id: 1, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    l.s.drop(0);
+    expect(told).toEqual({ a: ['played'], b: [] });
+    const pending = l.holder.lines?.takePending() ?? [];
+    expect(pending.map(each => each.line.text)).toEqual(['Next.']);
+    l.holder.lines?.dispose();
+    l.s.open();
+    l.holder.lines = l.make();
+    l.holder.lines.adopt(pending);
+    expect(l.s.spoken(1)).toEqual(['Next.']);
   });
 });
