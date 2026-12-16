@@ -39,7 +39,13 @@
  * reader says it is progress), its id, the ids the stream gave it and a kind.
  */
 import { staleProgress, type LineKind, type LineOutcome, type ReplyState } from '../../../contract/index.ts';
-import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type {
+  HeardCut,
+  LineWordsEvent,
+  ReplyPlayer,
+  SpeechLineEvent,
+  VoiceStreamHandle,
+} from '../stream/voice-stream.ts';
 import { createLineTimings, type LineTimings } from './line-timings.ts';
 import { CATCHING_UP_MS } from './machine-speaker.ts';
 
@@ -100,6 +106,11 @@ export interface LiveLinesDeps {
 export interface LiveLines extends LiveSink {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
+  /**
+   * Feed the stream's `onHeardCut` event here: what was really heard when it ended. A line only handed to the player (still inside its
+   * playback lead) goes back to wait for the next stream, a half-heard one goes on from the word after the last heard, a heard one is played.
+   */
+  onStreamCut(heard: HeardCut): void;
   /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being said. */
   onWords(words: LineWordsEvent): void;
   /**
@@ -119,9 +130,10 @@ const DRAIN_CHECK_MS = 100;
 
 interface Entry {
   readonly id: string;
-  readonly text: string;
+  /** What is still to say: the whole line, or what was left of it when a stream ended before it was all heard. */
+  text: string;
   /** The word timings of the pieces of this line, as their captions arrive. */
-  readonly timed: LineTimings;
+  timed: LineTimings;
   readonly kind: LineKind;
   readonly ended: (outcome: LineOutcome) => void;
   /** Known to be progress (the ferret went on working after it). */
@@ -280,6 +292,19 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     }
   };
 
+  /** Where in the line the ears had not yet been when a stream ended; `undefined` when all of it was heard. */
+  const unheardFrom = (entry: Entry, heard: HeardCut): number | undefined => {
+    for (const id of entry.ids) {
+      if (id <= heard.through) continue;
+      const start = entry.starts.get(id) ?? 0;
+      if (heard.into?.id !== id || heard.into.samples <= 0) return start;
+      const sounding = entry.timed.at(id, heard.into.samples);
+      // Where the ears were in a piece is not known: a piece whose sound had begun counts as heard.
+      if (sounding !== undefined) return start + sounding.charEnd;
+    }
+    return undefined;
+  };
+
   return {
     say(line, ended) {
       // Gone is the voice being absent; no stream right now is a reopen, and the line waits for it.
@@ -352,6 +377,32 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
     },
     adopt(pending) {
       for (const each of pending) if (!this.say(each.line, each.ended)) each.ended('dropped');
+    },
+    onStreamCut(heard) {
+      const played: Entry[] = [];
+      for (const entry of entries) {
+        if (!entry.started || entry.failed) continue;
+        const from = unheardFrom(entry, heard);
+        const rest = from === undefined ? '' : entry.text.slice(from).trim();
+        unwait(entry);
+        if (marked?.entry === entry) unmark();
+        if (rest === '') {
+          played.push(entry);
+          continue;
+        }
+        // Its sound went with the stream: it waits for the next one, from where the ears were (`takePending` hands it over).
+        entry.text = rest;
+        entry.timed = createLineTimings();
+        entry.ids = [];
+        entry.starts = new Map();
+        entry.open = new Set();
+        entry.started = false;
+        entry.sent = false;
+        entry.done = false;
+      }
+      entries = entries.filter(each => !played.includes(each));
+      for (const entry of played) entry.ended('played');
+      settle();
     },
     onSpeech(event) {
       const entry = entries.find(each => each.ids.includes(event.id));
