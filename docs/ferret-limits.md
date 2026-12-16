@@ -106,6 +106,16 @@ semantics. The worker keeps its own stdio and PID too. A scope setup failure use
 unconfined fallback as a ferret (or refuses on Linux with explicit `enabled: true`). The owner's own browser
 is outside this allowance. Existing browser children join only when relaunched.
 
+**A daemon stop stops no pane.** tmux puts each pane it spawns in a `tmux-spawn-*.scope` that is
+`PartOf=` the unit the tmux server runs in, and the daemon's server is born inside the daemon's own unit. So
+`KillMode=process` alone did not keep panes alive: stopping `fyd.service` propagated to every pane scope, and
+any ferret still in one (no ferret scope because the manager timed out, the Warden, limits off) got SIGTERM and
+SIGHUP. On the limits tick (every 30 s, whether or not limits are on) the daemon asks the user manager to move
+the running server into `<product>-tmux-<nonce>.scope` in its own slice, so later panes are `PartOf=` that
+scope instead. The manager's answer is only a queued job, so the next tick reads the server's cgroup again: a
+server still in the daemon's unit is said as a failure and asked for again. The log says when it moved, or why it
+could not. Panes spawned before the move keep the `PartOf=` they were given.
+
 ### macOS (no cgroups)
 
 Ferrets launch as `taskpolicy -c utility nice -n 10 <cmd>`: the QoS is clamped to `utility` (still every core,
