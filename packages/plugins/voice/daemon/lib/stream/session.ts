@@ -597,6 +597,7 @@ export class VoiceStream implements SocketHandler {
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
+    this.deliverer.turnOver();
     if (outcome.outcome !== 'sent') this.deliverer.noteSoon(0);
   }
 
@@ -614,6 +615,7 @@ export class VoiceStream implements SocketHandler {
     this.seenLength = 0;
     this.last = { turn: this.turn, outcome: 'failed', code };
     this.phase = 'idle';
+    this.deliverer.turnOver();
     this.parts.log.info('voice.stream.turn_failed', { stream: this.parts.streamId, turn: this.turn, code });
     if (this.failures >= OVERLOAD_AFTER) this.refuse('engine_overloaded');
   }

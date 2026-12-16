@@ -1701,6 +1701,49 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(message).not.toContain('[cut after:');
   });
 
+  /** Turn 1: the page's speech wins stops the work on the person's voice (a hush), but the turn decodes to punctuation (no words). */
+  const hushInDroppedTurn = async (): Promise<{ r: Rig; decode: (said: string) => void }> => {
+    let text = '.';
+    const r = await rig({
+      engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
+      reply: voice(),
+    });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkStoppingWork(r);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
+    return { r, decode: said => (text = said) };
+  };
+
+  test('a hush in a turn that was dropped does not make a later idle "Cancel." answer a stop and wait (review 3472 r2, 1)', async () => {
+    const { r, decode } = await hushInDroppedTurn();
+    decode('Cancel.');
+    say(r, 'Should I cancel the order?');
+    await r.talk(12_000);
+    await talkThenPause(r);
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Cancel.');
+  });
+
+  test('a hush in a turn that was dropped does not make a later echo of the reply\'s own "Stop." a stop and wait (review 3472 r2, 1)', async () => {
+    const { r, decode } = await hushInDroppedTurn();
+    decode('Stop.');
+    say(r, 'Stop.');
+    await r.talk(400);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    const message = r.sent[0]?.message ?? '';
+    expect(message).not.toContain('[interrupted:');
+    expect(message).not.toContain('[cut after:');
+  });
+
+  // The daemon drops a bare stop over the reply before the final words reach the page, so a final-only "Stop, er." (no interim
+  // words) never lets the page cut the reply. Same root cause as the P0 stop-during-reply bug; fixed on fix/voice-stop-during-reply.
+  test.todo(
+    'a final-only "Stop, er." over a playing reply still reaches the page as words it can cut on (pending fix/voice-stop-during-reply)',
+  );
+
   test('the voice-mode announcement is not spent on a bare stop: the next words still carry it', async () => {
     let text = 'Stop.';
     const r = await rig({

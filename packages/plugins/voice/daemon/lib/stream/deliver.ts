@@ -142,6 +142,11 @@ export class Deliverer {
     host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
   }
 
+  /** The turn is over (sent, dropped, cancelled or failed): a hush in it never makes a LATER turn's bare stop word a stop. A held turn is not over. */
+  turnOver(): void {
+    this.stoppedInTurn = false;
+  }
+
   /** The person's turn was a bare stop over the reply: the note waiting (if any) goes with the instruction to wait. */
   bareStopped(): void {
     this.stoppedInTurn = false;
