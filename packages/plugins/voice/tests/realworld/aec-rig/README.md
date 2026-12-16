@@ -22,15 +22,17 @@ FY_VOICE_AEC_RIG=1 FY_VOICE_AEC_PULSE_DIR=/nix/store/…-pulseaudio-17.0/bin bun
 Without `FY_VOICE_AEC_RIG=1` only the pure scoring tests run (under a second). With it and no PulseAudio, Xvfb or Chrome the rig
 **skips and prints what is missing**. A full run is about 15 minutes (7 cells x 3 runs, real time, plus a control run).
 
-| Variable                                    | Default                                   | Meaning                                                                         |
-| ------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
-| `FY_VOICE_AEC_RIG`                          | unset                                     | `1` runs the rig                                                                |
-| `FY_VOICE_AEC_PULSE_DIR`                    | PATH                                      | Folder holding `pulseaudio`, `paplay` and `parec`                               |
-| `FY_VOICE_AEC_RUNS`                         | `3`                                       | Fresh-profile runs per cell                                                     |
-| `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                         |
-| `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)    |
-| `FY_VOICE_AEC_OUT`                          | `<tmp>/voice-aec-rig/<time>`              | Where `results.json`, `results.md` and `raw.json` (every stamp of every run) go |
-| `FY_VOICE_ENGINE_DIR`, `FY_REPLY_VOICE_DIR` | `/tmp/claude-1000/vc-native-bench/real/…` | Engine files, as the other realworld voice tests                                |
+| Variable                                    | Default                                   | Meaning                                                                            |
+| ------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `FY_VOICE_AEC_RIG`                          | unset                                     | `1` runs the rig                                                                   |
+| `FY_VOICE_AEC_PULSE_DIR`                    | PATH                                      | Folder holding `pulseaudio`, `paplay` and `parec`                                  |
+| `FY_VOICE_AEC_RUNS`                         | `3`                                       | Fresh-profile runs per cell                                                        |
+| `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                            |
+| `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)       |
+| `FY_VOICE_AEC_LOG`                          | unset                                     | A file: one JSON line per machine stream log and page `[voice-mode]` line, per run |
+| `FY_VOICE_AEC_LOAD`                         | half the CPUs                             | Busy-loop children a `load-*` cell runs for the whole run                          |
+| `FY_VOICE_AEC_OUT`                          | `<tmp>/voice-aec-rig/<time>`              | Where `results.json`, `results.md` and `raw.json` (every stamp of every run) go    |
+| `FY_VOICE_ENGINE_DIR`, `FY_REPLY_VOICE_DIR` | `/tmp/claude-1000/vc-native-bench/real/…` | Engine files, as the other realworld voice tests                                   |
 
 ## What runs
 
@@ -63,6 +65,9 @@ browser's canceller has not settled) and **5.5 s** (well into the reply) after t
 | `stop@1s`, `stop@5.5s`, `wait@…`, `multi@…` | N    | as above before the person speaks, then missed barge-ins and the times                                |
 | `sw-echo`                                   | N    | the **stop-words reply** on its own: its own "stop" and "wait" never pause or cut it                  |
 | `sw-stop@5.5s`, `sw-wait@5.5s`              | N    | the same reply, a person's **Stop.** / **Wait.** at 5.5 s over a sentence that says neither: missed 0 |
+| `line-stop@5.5s`, `line-sw-stop@9s`         | N    | **Stop.** over a ONE-line reply still playing (none / stop-words): missed 0 (**unjudged**, see below) |
+| `line-sw-echo`                              | N    | the one-line stop-words reply alone: its own "stop" never cuts it                                     |
+| `load-…`                                    | N    | the three `line-…` cells **under CPU load**                                                           |
 
 The **stop-words reply** is a story whose second and third sentences say "stop" and "wait" ("Mia told her dog to stop at the gate and wait.
 The dog would stop, then wait, …"). At 5.5 s the reply is past them: through the loop its "wait," hands over to its next word 0.22-0.35 s
@@ -71,6 +76,18 @@ with a stop word is the reply's own echo only if EVERY word of it but a hesitati
 saying from 0.2 s before the turn's start to its last loud unit (the word clock's audible place, stamped at each microphone unit's capture:
 `barge-wiring.ts`). A "stop" anywhere else in the reply's text decides nothing. Before that rule the page ignored a person's "Stop."
 (2 of 3 runs) and "Wait." (1 of 3) over this reply.
+
+**The reply voice is made before the runs.** On this box Kokoro makes sound about 2.7 times slower than real time, so the page used
+to play a reply's first piece ("Welcome!", or a one-line reply's first 12 words) and then wait in silence: at 5.5 s no reply was
+playing, and every `stop@…` cell's "Stop." went to the ferret as ordinary words. Every piece of every reply is now made once before
+the runs and served from memory, so the reply plays on as it would from a faster machine (each run prints `pieces made late`, 0 when
+it does). The `line-…` and `load-…` cells have no baseline entry yet: they are printed and never fail the gate (see the PR that added
+them for why).
+
+The **load** cells spin busy-loop children (half the CPUs, `FY_VOICE_AEC_LOAD`) for the whole run, each started and stopped by the rig
+through its own handle. On a busy machine the speech engine's interim decodes come late or not at all, so a bare **Stop.** must cut
+the reply on the turn's FINAL words. Before the stop-during-reply fix the machine dropped a bare stop over the reply without ever
+sending those words, so it was cut only when an interim "Stop" landed in time (the owner's preview: 9 of 10 missed).
 
 Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every
 cell alike. A `control` run (a person alone, no reply) is made once to read the rig's own constant.
