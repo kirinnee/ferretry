@@ -49,6 +49,8 @@ export interface LiveRow {
   readonly id: string;
   readonly kind: string;
   readonly text: string;
+  /** When the row was logged (ms): the voice compares it with the turn state's date. */
+  readonly at?: number;
   readonly sent?: unknown;
   readonly pack?: unknown;
   readonly peer?: unknown;

@@ -30,6 +30,12 @@ export interface LiveVoiceLinesInput {
   readonly speakProgress?: boolean;
   /** The ferret is working on a turn (the daemon's `working`). Only read while `speakProgress` is off. */
   readonly working?: boolean;
+  /**
+   * The daemon's `turnStateAt` (when the turn state last changed). Only read while `speakProgress` is off: the turn is over only
+   * when the state is not `working` AND was set at or after the person's last message. An earlier state is the PREVIOUS turn's
+   * (Chat draws the transcript before it applies the state), so it proves nothing about this one.
+   */
+  readonly turnAt?: string;
   /** The voice-mode panel's machine voice, or `undefined` while there is none (the panel is not up yet, or it went to the phone). */
   readonly sink: () => LiveSink | undefined;
   /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
@@ -48,7 +54,11 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const { active, rows, live, visible } = input;
   /** Speak progress is off: progress is never said, whatever the turn state the transcript is drawn against. */
   const quiet = input.speakProgress === false;
-  const holding = quiet && input.working === true;
+  const personAt = rows.findLast(row => row.kind === 'user' && row.peer === undefined)?.at;
+  const stateAt = input.turnAt === undefined ? Number.NaN : Date.parse(input.turnAt);
+  /** This turn's end is confirmed: the state is not `working` and is dated no earlier than the person's message. */
+  const ended = input.working !== true && personAt !== undefined && stateAt >= personAt;
+  const holding = quiet && !ended;
   /** Lines the reader has handed out that are held back until the turn ends (Speak progress off). */
   const held = useRef<{ id: string; text: string; kind: LineKind }[]>([]);
 
