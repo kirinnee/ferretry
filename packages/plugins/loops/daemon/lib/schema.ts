@@ -58,4 +58,27 @@ export const LOOPS_SCHEMA: readonly string[] = [
   'CREATE TABLE halt (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, by TEXT NOT NULL)',
   // §14 rule 2b: a project or the machine whose file has no last-good version starts nothing, and this row says why.
   'CREATE TABLE blocks (scope TEXT PRIMARY KEY, reason TEXT NOT NULL, since INTEGER NOT NULL) WITHOUT ROWID',
+  // E12 (appended, CORE-9a): THE WATCH STORE. One watch per task (`F12`). `spec_json` is the spec as started; `approved_digest` is the
+  // sha-256 of it that the OWNER approved (null: waiting), and a probe runs only when the two agree. `stats_json` is Part D's counter.
+  // `broken_reported` is 1 from the first "probe broken" wake of an episode until the next good check. Append more BELOW this line.
+  `CREATE TABLE watches (
+     task TEXT PRIMARY KEY,
+     state TEXT NOT NULL CHECK (state IN ('active','stopped','ended')),
+     spec_json TEXT NOT NULL,
+     stats_json TEXT NOT NULL,
+     broken_reported INTEGER NOT NULL DEFAULT 0 CHECK (broken_reported IN (0,1)),
+     lead TEXT NOT NULL,
+     creator TEXT NOT NULL,
+     approved_digest TEXT,
+     approved_by TEXT,
+     started_at INTEGER NOT NULL) WITHOUT ROWID`,
+  "CREATE INDEX watches_active ON watches (state) WHERE state = 'active'",
+  // The Log: one row per tick that was checked. The primary key is what makes a retried write a no-op.
+  `CREATE TABLE checks (
+     task TEXT NOT NULL,
+     tick_at INTEGER NOT NULL,
+     at INTEGER NOT NULL,
+     outcome TEXT NOT NULL CHECK (outcome IN ('quiet','wake')),
+     reason TEXT NOT NULL,
+     PRIMARY KEY (task, tick_at)) WITHOUT ROWID`,
 ];

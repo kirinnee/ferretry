@@ -1,0 +1,277 @@
+/**
+ * The watch store (E12): the `watches` row and its Log (`checks`) over the loops worker-db. Every write is ONE `mutate`:
+ * a request stamp, guarded statements. The compare-and-set that makes a retried check a no-op is here: a check is recorded
+ * only while the row is still `active` and its last tick is still the one the caller read (a stop, a restart or a duplicate
+ * changes one of the two, and the write then changes nothing).
+ */
+import { requestDigest, type DbFailure, type DbResult, SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
+import { epochMs, instantFromEpochMs, type Instant } from '@ferretry/std';
+import { z } from 'zod';
+import {
+  MAX_WATCH_LOG,
+  type WatchCheckRow,
+  type WatchSpec,
+  WatchSpecSchema,
+  type WatchState,
+  WatchStatsSchema,
+  type WatchStats,
+} from '../../../contract/index.ts';
+import { LoopsStoreError } from '../store.ts';
+
+export interface WatchRecord {
+  readonly task: string;
+  readonly state: WatchState;
+  readonly spec: WatchSpec;
+  readonly stats: WatchStats;
+  readonly brokenReported: boolean;
+  readonly lead: string;
+  readonly creator: string;
+  readonly approvedDigest: string | null;
+  readonly approvedBy: string | null;
+  readonly startedAt: number;
+}
+
+interface WatchRow {
+  readonly task: string;
+  readonly state: WatchState;
+  readonly spec: string;
+  readonly stats: string;
+  readonly brokenReported: number;
+  readonly lead: string;
+  readonly creator: string;
+  readonly approvedDigest: string | null;
+  readonly approvedBy: string | null;
+  readonly startedAt: number;
+}
+
+const COLUMNS = `task, state, spec_json AS spec, stats_json AS stats, broken_reported AS brokenReported, lead, creator,
+  approved_digest AS approvedDigest, approved_by AS approvedBy, started_at AS startedAt`;
+
+const unwrap = <T>(result: DbResult<T>): T => {
+  if (!result.ok) throw new LoopsStoreError(result.error);
+  return result.value;
+};
+
+/** A stored row, parsed again: what the database holds is read as untrusted as what a route is sent. */
+const recordOf = (row: WatchRow): WatchRecord => ({
+  task: row.task,
+  state: row.state,
+  spec: WatchSpecSchema.parse(JSON.parse(row.spec)),
+  stats: WatchStatsSchema.parse(JSON.parse(row.stats)),
+  brokenReported: row.brokenReported === 1,
+  lead: row.lead,
+  creator: row.creator,
+  approvedDigest: row.approvedDigest,
+  approvedBy: row.approvedBy,
+  startedAt: row.startedAt,
+});
+
+export interface NewWatch {
+  readonly task: string;
+  readonly spec: WatchSpec;
+  readonly stats: WatchStats;
+  readonly lead: string;
+  readonly creator: string;
+  readonly approvedDigest: string | null;
+  readonly approvedBy: string | null;
+  readonly startedAt: number;
+}
+
+/** What one check writes: the new counter and flag, and the Log line of the tick it answers. */
+export interface CheckWrite {
+  readonly stats: WatchStats;
+  readonly brokenReported: boolean;
+  readonly check: {
+    readonly tickAt: Instant;
+    readonly at: Instant;
+    readonly outcome: 'quiet' | 'wake';
+    readonly reason: string;
+  };
+}
+
+const CountSchema = z.object({ n: z.number().int() });
+
+/** The text a compare-and-set reads back from `stats_json`: an absent last tick is the empty text. */
+const lastTickText = (stats: WatchStats): string => stats.lastTickAt ?? '';
+
+export class WatchStore {
+  constructor(private readonly db: WorkerDb) {}
+
+  async get(task: string): Promise<WatchRecord | undefined> {
+    const rows = unwrap(await this.db.read<WatchRow>(`SELECT ${COLUMNS} FROM watches WHERE task = ? LIMIT 1`, [task]));
+    return rows[0] === undefined ? undefined : recordOf(rows[0]);
+  }
+
+  /** The watches the timer looks at: active ones, at most `limit`, oldest first. */
+  async active(limit: number): Promise<readonly WatchRecord[]> {
+    const rows = unwrap(
+      await this.db.page<WatchRow>(
+        `SELECT ${COLUMNS} FROM watches WHERE state = 'active' ORDER BY started_at, task LIMIT ?`,
+        [limit],
+      ),
+    );
+    return rows.map(recordOf);
+  }
+
+  /** Watches that are active (approved or waiting): what the cap counts. */
+  async countActive(): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<unknown>("SELECT count(*) AS n FROM watches WHERE state = 'active' LIMIT 1"),
+    );
+    return CountSchema.parse(rows[0]).n;
+  }
+
+  /** The newest checks of a watch, newest first. */
+  async recent(task: string, limit: number): Promise<readonly WatchCheckRow[]> {
+    const rows = unwrap(
+      await this.db.page<{ tickAt: number; at: number; outcome: 'quiet' | 'wake'; reason: string }>(
+        'SELECT tick_at AS tickAt, at, outcome, reason FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT ?',
+        [task, limit],
+      ),
+    );
+    return rows.map(row => ({
+      tickAt: instantFromEpochMs(row.tickAt),
+      at: instantFromEpochMs(row.at),
+      outcome: row.outcome,
+      reason: row.reason,
+    }));
+  }
+
+  /**
+   * Starts a watch. A watch that is `active` is refused (`exists`): it is stopped first. A stopped or ended one is replaced,
+   * with a clean Log. Replayed with the same request id, the first answer stands.
+   */
+  async start(caller: string, requestId: string, watch: NewWatch): Promise<'started' | 'exists'> {
+    const answer = await this.stamped(
+      caller,
+      requestId,
+      { op: 'start', ...watch },
+      [
+        {
+          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
+          params: [watch.task, watch.task],
+        },
+        {
+          sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at)
+                VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?)
+                ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
+                  broken_reported = 0, lead = excluded.lead, creator = excluded.creator, approved_digest = excluded.approved_digest,
+                  approved_by = excluded.approved_by, started_at = excluded.started_at
+                  WHERE watches.state <> 'active'`,
+          params: [
+            watch.task,
+            JSON.stringify(watch.spec),
+            JSON.stringify(watch.stats),
+            watch.lead,
+            watch.creator,
+            watch.approvedDigest,
+            watch.approvedBy,
+            watch.startedAt,
+          ],
+          expectChanges: 1,
+        },
+      ],
+      watch.task,
+    );
+    return answer === 'stale' ? 'exists' : 'started';
+  }
+
+  /** The owner's approval of exactly the spec whose digest is `digest`. `stale` when the watch is gone, stopped or another spec now. */
+  async approve(caller: string, requestId: string, task: string, digest: string): Promise<'approved' | 'stale'> {
+    const answer = await this.stamped(
+      caller,
+      requestId,
+      { op: 'approve', task, digest },
+      [
+        {
+          sql: `UPDATE watches SET approved_digest = ?, approved_by = ? WHERE task = ? AND state = 'active'`,
+          params: [digest, caller, task],
+          expectChanges: 1,
+        },
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'approved';
+  }
+
+  /**
+   * Records one finished check, only if the watch is still `active` and its last tick is still `before`'s. Answers
+   * `recorded`, or `stale` (a stop, a restart or a duplicate got there first: nothing was written, the check does not count).
+   */
+  async record(task: string, before: WatchStats, write: CheckWrite): Promise<'recorded' | 'stale'> {
+    const tick = epochMs(write.check.tickAt);
+    const answer = await this.stamped(
+      SELF_CALLER,
+      `check:${task}:${String(tick)}`,
+      { op: 'check', task, tick, stats: write.stats },
+      [
+        {
+          sql: `UPDATE watches SET stats_json = ?, broken_reported = ?
+                  WHERE task = ? AND state = 'active' AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
+          params: [JSON.stringify(write.stats), write.brokenReported ? 1 : 0, task, lastTickText(before)],
+          expectChanges: 1,
+        },
+        {
+          sql: `INSERT INTO checks (task, tick_at, at, outcome, reason) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task, tick_at) DO NOTHING`,
+          params: [task, tick, epochMs(write.check.at), write.check.outcome, write.check.reason],
+          expectChanges: 1,
+        },
+        {
+          sql: `DELETE FROM checks WHERE task = ? AND tick_at < coalesce(
+                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
+          params: [task, task, MAX_WATCH_LOG - 1],
+        },
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'recorded';
+  }
+
+  /** Moves an active watch to `stopped` or `ended` with the counter Part D computed, guarded like {@link record}. */
+  async finish(
+    task: string,
+    before: WatchStats,
+    state: 'stopped' | 'ended',
+    stats: WatchStats,
+  ): Promise<'done' | 'stale'> {
+    const answer = await this.stamped(
+      SELF_CALLER,
+      `finish:${task}:${state}:${stats.startedAt}:${lastTickText(before)}`,
+      { op: 'finish', task, state, stats },
+      [
+        {
+          sql: `UPDATE watches SET state = ?, stats_json = ?
+                  WHERE task = ? AND state = 'active' AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
+          params: [state, JSON.stringify(stats), task, lastTickText(before)],
+          expectChanges: 1,
+        },
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'done';
+  }
+
+  private async stamped(
+    caller: string,
+    requestId: string,
+    payload: unknown,
+    statements: readonly {
+      readonly sql: string;
+      readonly params?: readonly unknown[];
+      readonly expectChanges?: number;
+    }[],
+    task: string,
+  ): Promise<'ok' | 'stale'> {
+    const answer = await this.db.mutate({
+      request: { caller, requestId, digest: requestDigest(payload), result: '{"ok":true}' },
+      statements: [...statements],
+      changes: [{ entity: 'watch', id: task, tombstone: false }],
+    });
+    if (!answer.ok) {
+      // `conflict`: this request id was already answered for different words, so the tick is already recorded.
+      if (answer.error.kind === 'stale' || answer.error.kind === 'conflict') return 'stale';
+      throw new LoopsStoreError(answer.error satisfies DbFailure);
+    }
+    return 'ok';
+  }
+}
