@@ -75,8 +75,7 @@ export interface StreamParts {
   readonly claimFerret: (ferretId: string) => (() => void) | undefined;
   /** Which session each ferret was last told voice mode is on in. Without it (a suite) a reconnect carries the marker again. */
   readonly announced?: AnnouncedPart;
-  /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
-   */
+  /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it. */
   readonly reply?: ReplySpeakerApi | undefined;
   /** The ferrets' Tail records (V-3): a machine-voice chat stream speaks its ferret's lines from them; `undefined` until Ferrets provides the feed. */
   readonly tail?: TailFeed | undefined;
