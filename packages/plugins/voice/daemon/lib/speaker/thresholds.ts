@@ -56,12 +56,14 @@ export interface SpeakerThresholds {
   /**
    * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): a window counts (is learned, and its words may be
    * sent) when it is at least `relearnLoudAnyDb` above the median level of the windows that matched the voice thrown away (the TV
-   * that enrolled first) in the last `roomWindowMs`, WHATEVER its cosine to the thrown prints, or at least `relearnLoudDb` above
+   * that enrolled first) in the last `roomWindowMs`, WHATEVER its cosine to the thrown prints (but under `relearnThrownSame`: that is the thrown voice itself), or at least `relearnLoudDb` above
    * it AND under `thrownScore` to every thrown print. The `other` windows are never the reference. With none of that voice in
    * that span there is no loudness rule (a window counts unless it matches a thrown print).
    */
   readonly relearnLoudDb: number;
   readonly relearnLoudAnyDb: number;
+  /** A window at least this alike a thrown print is that voice again: it never counts, whatever its loudness. */
+  readonly relearnThrownSame: number;
   readonly roomWindowMs: number;
   /** After any answer the question is not asked again for this long. */
   readonly askCooldownMs: number;
@@ -71,6 +73,8 @@ export interface SpeakerThresholds {
 export const RELEARN_LOUD_DB = 3;
 /** A re-learned window this much over the room counts WHATEVER its cosine to the thrown prints: the owner and the TV voice can be lookalikes (measured: 30% of the owner's windows scored >= .40). */
 export const RELEARN_LOUD_ANY_DB = 6;
+/** A window this alike a thrown print IS the thrown voice (a loud ad or scene on the TV): never counted, however loud (owner p95 .53-.60, the TV's own windows p95 .69-.74). */
+export const RELEARN_THROWN_SAME = 0.65;
 /** No new question for this long after any answer. */
 export const ASK_COOLDOWN_MS = 120_000;
 
@@ -96,6 +100,7 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   stageTwoMaxSeconds: 6,
   relearnLoudDb: RELEARN_LOUD_DB,
   relearnLoudAnyDb: RELEARN_LOUD_ANY_DB,
+  relearnThrownSame: RELEARN_THROWN_SAME,
   roomWindowMs: 60_000,
   askCooldownMs: ASK_COOLDOWN_MS,
 };

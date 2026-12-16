@@ -35,7 +35,7 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  * RE-LEARNING. After the person answers `me`, the voiceprint is learned again from LOUD windows: a window counts (is learned, and its
  * words may be sent) when it is at least `relearnLoudAnyDb` (6 dB) above the median level of the windows that matched the voice
  * thrown away in the last `roomWindowMs` (the wrong voice the lock was on: the TV that enrolled first), WHATEVER its cosine to the
- * thrown prints (the person and the TV voice can be lookalikes), or at least `relearnLoudDb` (3 dB) above it AND under `thrownScore`
+ * thrown prints (the person and the TV voice can be lookalikes) short of `relearnThrownSame` (.65: that is the thrown voice itself, a loud ad), or at least `relearnLoudDb` (3 dB) above it AND under `thrownScore`
  * to every thrown print. There is no relaxation over time. The `other` windows are NOT the reference: in the TV-first case they are the
  * person's own, so a bar above them would never let the person in. With no window of the thrown voice in that span there is no
  * loudness rule (a window counts unless it matches a thrown print). Every other window is `other` and its words are dropped. (The
@@ -211,10 +211,12 @@ export class SpeakerLock {
   /** {@link label}, and whether the window was rejected ONLY for being too quiet (it is not the room: see {@link observe}). */
   private classify(unit: Float32Array, level?: WindowLevel): ObservedWindow & { readonly quiet: boolean } {
     if (this.state === 'learning') {
-      const matches = this.thrownScore(unit) >= this.t.thrownScore;
+      const thrown = this.thrownScore(unit);
+      const matches = thrown >= this.t.thrownScore;
       const over = this.relearning ? this.overRoom(level) : undefined;
-      // Loud enough over the room counts whatever it sounds like; a little over it counts only when it is not a thrown voice.
-      if (over !== undefined && over >= this.t.relearnLoudAnyDb) return { label: 'me', score: 1, quiet: false };
+      // Loud enough over the room counts whatever it sounds like (short of being the thrown voice itself); a little over it counts only when it is not a thrown voice.
+      if (over !== undefined && over >= this.t.relearnLoudAnyDb && thrown < this.t.relearnThrownSame)
+        return { label: 'me', score: 1, quiet: false };
       if (matches) return { label: 'other', score: 0, quiet: false };
       return over !== undefined && over < this.t.relearnLoudDb
         ? { label: 'other', score: 0, quiet: true }
