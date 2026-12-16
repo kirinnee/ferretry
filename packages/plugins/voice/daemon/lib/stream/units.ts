@@ -36,15 +36,35 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
   return out;
 };
 
-/** How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. */
+/**
+ * How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. The limit is the base's
+ * rolling bound, and it holds as it was during normal operation. Only a gap this process MEASURED between two receives (the
+ * phone sends a unit every 40 ms, so a longer gap is this process not reading, or the phone not sending) earns catch-up credit,
+ * for the honest backlog that then arrives at once: at most what the gap held, at most one window's worth, living one window
+ * after it was earned, and never added to another gap's credit, so repeated gaps cannot grow the allowance past the base plus
+ * the largest gap. A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.
+ */
 export class UplinkRate {
   private readonly arrivals: number[] = [];
+  private last: number | undefined;
+  private credit = 0;
+  private creditEnds = 0;
 
   /** Records one arrival; `false` when the stream is past its allowance. */
   admit(now: number): boolean {
+    if (this.last !== undefined) this.earn(now, Math.floor((now - this.last) / UNIT_MS) - 1);
+    this.last = now;
     this.arrivals.push(now);
     while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
-    return this.arrivals.length <= RATE_LIMIT;
+    return this.arrivals.length <= RATE_LIMIT + (now < this.creditEnds ? this.credit : 0);
+  }
+
+  /** `missed` units' worth of silence just ended: it replaces the live credit only when it is the larger. */
+  private earn(now: number, missed: number): void {
+    const units = Math.min(missed, RATE_LIMIT);
+    if (units <= (now < this.creditEnds ? this.credit : 0)) return;
+    this.credit = units;
+    this.creditEnds = now + RATE_WINDOW_MS;
   }
 }
 

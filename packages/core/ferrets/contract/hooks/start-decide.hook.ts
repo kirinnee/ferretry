@@ -21,7 +21,7 @@ export const StartDecideInputSchema = z.strictObject({
    */
   realFolder: z.string().min(1).optional(),
   /** Who asked for the start. */
-  by: z.enum(['owner', 'ferret', 'pack', 'board', 'warden', 'resume']),
+  by: z.enum(['owner', 'ferret', 'pack', 'board', 'warden', 'loop', 'resume']),
   /** The model the start NAMED (`options.model`); absent when it named none (the harness then picks its own). */
   model: z.string().min(1).optional(),
   /** The start asked for the harness's fast mode (`options.fast`); absent when it did not. */

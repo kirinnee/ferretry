@@ -373,18 +373,19 @@ test('KCB-S systemCallsign draws only the prefix of the consumer’s own kind', 
   expect(w.reached).toEqual([]);
 });
 
-test('KCB-S a start by warden, pack or board is accepted only from that plugin; owner and ferret from any', async () => {
+test('KCB-S a start by warden, pack, board or loop is accepted only from that plugin; owner and ferret from any', async () => {
   const w = spy();
-  const request = (by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden') => ({ folder: '/work', by });
+  const request = (by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden' | 'loop') => ({ folder: '/work', by });
 
   const bound = [
     ['warden', 'warden'],
     ['packs', 'pack'],
     ['board', 'board'],
+    ['loops', 'loop'],
   ] as const;
   for (const [plugin, by] of bound) {
     expect((await w.port(plugin).start(request(by), PERSON_ORIGIN)).ok).toBe(true);
-    for (const other of ['board', 'packs', 'warden', 'lessons'].filter(id => id !== plugin))
+    for (const other of ['board', 'packs', 'warden', 'lessons', 'loops'].filter(id => id !== plugin))
       expect(await w.port(other).start(request(by), PERSON_ORIGIN)).toMatchObject({
         ok: false,
         error: { code: 'refused' },
@@ -393,8 +394,8 @@ test('KCB-S a start by warden, pack or board is accepted only from that plugin; 
   expect(w.reached).toHaveLength(bound.length);
   w.reached.length = 0;
 
-  for (const consumer of ['board', 'lessons', 'warden'])
+  for (const consumer of ['board', 'lessons', 'warden', 'loops'])
     for (const by of ['owner', 'ferret'] as const)
       expect((await w.port(consumer).start(request(by), PERSON_ORIGIN)).ok).toBe(true);
-  expect(w.reached).toHaveLength(6);
+  expect(w.reached).toHaveLength(8);
 });

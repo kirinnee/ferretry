@@ -7,6 +7,8 @@ export interface SenderFlags {
   readonly warden?: true | undefined;
   /** Agenda's turn-end check is speaking. */
   readonly agenda?: true | undefined;
+  /** The loops runner is speaking. */
+  readonly loops?: true | undefined;
   /** The daemon's own failed-send notice. */
   readonly notice?: true | undefined;
   /** The session monitor is waking a ferret whose declared wait ended. */
@@ -16,15 +18,16 @@ export interface SenderFlags {
 }
 
 /**
- * THE SIX WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
- * chip (Ferretry · Warden, Agenda, Delivery, Monitor) and a message to a ferret the owner is chatting with keeps the direct
- * path it always took. The Warden, Agenda, the daemon's notices and the monitor's wake are the daemon's own; an owner's
+ * THE SEVEN WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
+ * chip (Ferretry · Warden, Agenda, Loops, Delivery, Monitor) and a message to a ferret the owner is chatting with keeps the direct
+ * path it always took. The Warden, Agenda, the loops runner, the daemon's notices and the monitor's wake are the daemon's own; an owner's
  * message is a person's.
  */
 export class Senders {
   private readonly owner: QueueingSends;
   private readonly warden: QueueingSends;
   private readonly agenda: QueueingSends;
+  private readonly loops: QueueingSends;
   private readonly notice: QueueingSends;
   private readonly monitor: QueueingSends;
   /**
@@ -37,6 +40,7 @@ export class Senders {
     this.owner = new QueueingSends(ports, 'human');
     this.warden = new QueueingSends(ports, 'daemon', 'Warden');
     this.agenda = new QueueingSends(ports, 'daemon', 'Agenda');
+    this.loops = new QueueingSends(ports, 'daemon', 'Loops');
     this.notice = new QueueingSends(ports, 'daemon', 'Delivery');
     this.monitor = new QueueingSends(ports, 'daemon', 'Monitor');
     this.unnamed = new QueueingSends(ports, 'daemon');
@@ -46,6 +50,7 @@ export class Senders {
   pick(flags: SenderFlags): { send(request: SendMessageRequest): ReturnType<QueueingSends['send']> } {
     if (flags.warden === true) return this.warden;
     if (flags.agenda === true) return this.agenda;
+    if (flags.loops === true) return this.loops;
     if (flags.monitor === true) return this.monitor;
     if (flags.notice === true) return this.notice;
     return flags.unnamedAgent ? this.unnamed : this.owner;
