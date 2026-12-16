@@ -6,7 +6,13 @@
  * bucket, so the route is a pure function of what was written down.
  */
 import { z } from 'zod';
-import { AssumptionSchema, InquiryKindSchema } from './discovery.ts';
+import {
+  AssumptionSchema,
+  discoveryDone,
+  InquiryKindSchema,
+  type TrackedAssumption,
+  trackAssumptions,
+} from './discovery.ts';
 import {
   RiskLevelSchema,
   RiskTagSchema,
@@ -15,6 +21,7 @@ import {
   type WorkSize,
   WorkSizeSchema,
 } from './kinds.ts';
+import type { CardPhase, TransitionContext } from './phases.ts';
 
 /** The six questions, in the model's order. Each is answered yes (`true`) or no (`false`). */
 export const CLARITY_QUESTIONS = {
@@ -60,7 +67,13 @@ export const clarityBucket = (clarity: Clarity): ClarityBucket => {
 
 /** Performance is optional: the parameters in rank order, and whether "good" is a number or how it feels. */
 export const PerformanceSchema = z.strictObject({
-  params: z.array(z.string().min(1)).min(1),
+  /** Ranked: the position IS the priority, so a parameter listed twice would rank itself against itself. */
+  params: z
+    .array(z.string().min(1))
+    .min(1)
+    .refine(params => new Set(params.map(param => param.trim().toLowerCase())).size === params.length, {
+      message: 'ranked parameters must be unique',
+    }),
   mode: z.enum(['absolute', 'felt']),
 });
 export type Performance = z.infer<typeof PerformanceSchema>;
@@ -71,17 +84,42 @@ export const TriageRiskSchema = z.strictObject({
 });
 export type TriageRisk = z.infer<typeof TriageRiskSchema>;
 
-export const TriageRecordSchema = z.strictObject({
+const TriageRecordShape = z.strictObject({
   kind: WorkKindSchema,
   size: WorkSizeSchema,
   clarity: ClaritySchema,
   assumptions: z.array(AssumptionSchema).default([]),
   /** `null`: no discovery asked for. Otherwise the inquiry kinds needed, at least one. */
-  discovery: z.array(InquiryKindSchema).min(1).nullable(),
+  discovery: z
+    .array(InquiryKindSchema)
+    .min(1)
+    .refine(kinds => new Set(kinds).size === kinds.length, { message: 'inquiry kinds must be unique' })
+    .nullable(),
   risk: TriageRiskSchema,
   performance: PerformanceSchema.optional(),
   /** Prod down, data loss in progress, a leak: mitigate first, then investigate, then the real fix. */
   emergency: z.boolean(),
+});
+
+/**
+ * The bucket and the discovery list must tell the same story: `partly` is "discovery then spec", so it names at least one
+ * inquiry kind; `clear` has nothing left to find out, so it names none. (`vague` goes to a scoping find-out with the
+ * owner, so its list is the caller's to give or leave.) Without this, a task could be sent to Discovery with nothing to run.
+ */
+export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null => {
+  const bucket = clarityBucket(record.clarity);
+  if (bucket === 'partly' && record.discovery === null) {
+    return 'a partly clear task needs discovery: name at least one inquiry kind';
+  }
+  if (bucket === 'clear' && record.discovery !== null) {
+    return 'a clear task has nothing left to find out: discovery must be null';
+  }
+  return null;
+};
+
+export const TriageRecordSchema = TriageRecordShape.superRefine((record, ctx) => {
+  const message = triageDisagreement(record);
+  if (message !== null) ctx.addIssue({ code: 'custom', path: ['discovery'], message });
 });
 export type TriageRecord = z.infer<typeof TriageRecordSchema>;
 
@@ -126,3 +164,29 @@ export const routeAfterTriage = (record: TriageRecord): TriageRoute => {
   if (bucket === 'vague') return 'scoping-with-owner';
   return bucket === 'partly' ? 'discovery' : 'spec';
 };
+
+/** What the spec and the task's history add to a triage record to make the context every phase move reads. */
+export interface PhaseFacts {
+  /** The spec says it splits, so work starts from plans. */
+  readonly splits: boolean;
+  /** The spec has a proof check. */
+  readonly hasProvenCheck: boolean;
+  /** The phase a parked or stalled task returns to. */
+  readonly resumeTo: CardPhase | null;
+  /** Discovery's assumptions as settled so far. Omitted: none are settled yet, so triage's own are all open. */
+  readonly assumptions?: readonly TrackedAssumption[];
+}
+
+/**
+ * The ONE place the phase context is derived from a triage record: discovery is needed exactly when the record names
+ * inquiry kinds, and it is cleared exactly when no blocking assumption is still open. Callers never set either by hand,
+ * so the route triage gives and the moves the phases allow cannot disagree.
+ */
+export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): TransitionContext => ({
+  kind: record.kind,
+  needsDiscovery: record.discovery !== null,
+  discoveryCleared: discoveryDone(facts.assumptions ?? trackAssumptions(record.assumptions)),
+  splits: facts.splits,
+  hasProvenCheck: facts.hasProvenCheck,
+  resumeTo: facts.resumeTo,
+});

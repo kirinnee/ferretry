@@ -9,7 +9,7 @@
  * unfinished spec can never disagree about a heading.
  *
  * WHY parse headings only: the validator's job is "is the section there and is it said", not "is it good". It reads
- * `## Section` lines (outside code fences, comments stripped), so it needs no Markdown library and cannot be fooled by
+ * `## Section` lines (outside code fences and comments), so it needs no Markdown library and cannot be fooled by
  * the template's own placeholder comments.
  */
 import type { WorkKind } from './kinds.ts';
@@ -32,7 +32,8 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     { name: 'Method', from: 'standard', hint: 'The inquiry kind and its steps.' },
     {
       name: 'Bound',
-      from: 'standard',
+      // Minimal too: without a stated bound a find-out is never "inside its bound", so it could not run without a yes.
+      from: 'minimal',
       hint: 'The most time, money and rounds it may use. Crossing it needs the owner.',
     },
     {
@@ -126,33 +127,84 @@ export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options:
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
 
-const COMMENT = /<!--[\s\S]*?-->/g;
-const FENCE = /^\s*(```|~~~)/;
-const HEADING = /^##[ \t]+(.+?)[ \t]*$/;
-const ANY_HEADING = /^#{1,2}[ \t]/;
+const COMMENT_OPEN = '<!--';
+const COMMENT_CLOSE = '-->';
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const HEADING = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
+const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
+const CLOSING_HASHES = /[ \t]+#+$/;
 
-/** The filled `## Sections` of a spec: name (lower-cased) -> whether it has any words under it. */
+interface Fence {
+  readonly char: string;
+  readonly length: number;
+}
+
+/** A line closes `fence` when it is only that fence character, at least as many, with no words after it. */
+const closesFence = (line: string, fence: Fence): boolean => {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return match?.[1] !== undefined && match[1].startsWith(fence.char) && match[1].length >= fence.length;
+};
+
+/**
+ * The text of `line` outside comments. `inComment` says whether a comment opened on an earlier line is still open; a
+ * comment that never closes swallows the rest of the document, so a heading hidden in it is not a heading.
+ */
+const stripComments = (line: string, inComment: boolean): { readonly text: string; readonly inComment: boolean } => {
+  let text = '';
+  let rest = line;
+  let open = inComment;
+  while (rest !== '') {
+    if (open) {
+      const close = rest.indexOf(COMMENT_CLOSE);
+      if (close === -1) return { text, inComment: true };
+      rest = rest.slice(close + COMMENT_CLOSE.length);
+      open = false;
+    } else {
+      const start = rest.indexOf(COMMENT_OPEN);
+      if (start === -1) return { text: text + rest, inComment: false };
+      text += rest.slice(0, start);
+      rest = rest.slice(start + COMMENT_OPEN.length);
+      open = true;
+    }
+  }
+  return { text, inComment: open };
+};
+
+/**
+ * The `## Sections` of a spec: name (lower-cased) -> whether it has any words under it. A line counts as words when it
+ * is not blank, not a comment and not a fence delimiter: an empty code block is not filling, and a code block that
+ * holds text is. A fence closes only on its own character at its own length or longer, and an unclosed one runs to the
+ * end, so a heading shown inside a code block is never read as a heading.
+ */
 const readSections = (markdown: string): ReadonlyMap<string, boolean> => {
   const sections = new Map<string, boolean>();
   let current: string | null = null;
-  let inFence = false;
-  for (const line of markdown.replace(COMMENT, '').split(/\r?\n/)) {
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      if (current !== null) sections.set(current, true);
+  let fence: Fence | null = null;
+  let inComment = false;
+  for (const raw of markdown.split(/\r?\n/)) {
+    if (fence !== null) {
+      if (closesFence(raw, fence)) fence = null;
+      else if (current !== null && raw.trim() !== '') sections.set(current, true);
       continue;
     }
-    if (!inFence) {
-      const heading = HEADING.exec(line);
-      if (heading?.[1] !== undefined) {
-        current = heading[1].trim().toLowerCase();
-        sections.set(current, sections.get(current) ?? false);
-        continue;
-      }
-      if (ANY_HEADING.test(line)) {
-        current = null;
-        continue;
-      }
+    const stripped = stripComments(raw, inComment);
+    inComment = stripped.inComment;
+    const line = stripped.text;
+    const opener = FENCE_OPEN.exec(line);
+    // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
+    if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
+      fence = { char: opener[1].slice(0, 1), length: opener[1].length };
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading?.[1] !== undefined) {
+      current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
+      sections.set(current, sections.get(current) ?? false);
+      continue;
+    }
+    if (ANY_HEADING.test(line)) {
+      current = null;
+      continue;
     }
     if (current !== null && line.trim() !== '') sections.set(current, true);
   }

@@ -10,6 +10,8 @@ const input = (overrides: Partial<ApprovalInput> = {}): ApprovalInput => ({
   crossedBound: false,
   steps: [],
   riskTags: [],
+  riskLevel: 'low',
+  boundStated: true,
   ...overrides,
 });
 
@@ -75,6 +77,44 @@ describe('whoApproves: no yes needed', () => {
     expect(whoApproves(input({ size: 'tiny', decisions: ['new'] })).approver).toBe('owner');
   });
 
+  test('risk outranks size: a tiny make with a risk level above low goes to the lead', () => {
+    for (const riskLevel of ['medium', 'high'] as const) {
+      expect(whoApproves(input({ size: 'tiny', riskLevel }))).toEqual({
+        approver: 'lead',
+        reasons: [expect.objectContaining({ code: 'risk-outranks-size' })],
+      });
+      expect(whoApproves(input({ size: 'tiny', riskLevel, topLevel: true })).approver).toBe('lead');
+    }
+  });
+
+  test.each(['security', 'contract', 'multi-repo'] as const)(
+    'risk outranks size: a tiny make tagged %s goes to the lead, not the owner',
+    tag => {
+      expect(whoApproves(input({ size: 'tiny', riskTags: [tag] }))).toEqual({
+        approver: 'lead',
+        reasons: [expect.objectContaining({ code: 'risk-outranks-size' })],
+      });
+    },
+  );
+
+  test('a tiny make that is low risk with no tags still runs without a yes', () => {
+    expect(whoApproves(input({ size: 'tiny', riskLevel: 'low', riskTags: [] })).approver).toBe('none');
+  });
+
+  test('a find-out with no stated bound is not in-bound: the lead approves, top-level or not', () => {
+    expect(whoApproves(input({ kind: 'find-out', boundStated: false }))).toEqual({
+      approver: 'lead',
+      reasons: [expect.objectContaining({ code: 'find-out-no-bound' })],
+    });
+    expect(whoApproves(input({ kind: 'find-out', size: 'tiny', boundStated: false, topLevel: true })).approver).toBe(
+      'lead',
+    );
+  });
+
+  test('a find-out with no stated bound that also crossed one needs the owner', () => {
+    expect(whoApproves(input({ kind: 'find-out', boundStated: false, crossedBound: true })).approver).toBe('owner');
+  });
+
   test('a find-out inside its bound, top-level or not', () => {
     expect(whoApproves(input({ kind: 'find-out' })).approver).toBe('none');
     expect(whoApproves(input({ kind: 'find-out', topLevel: true })).approver).toBe('none');
@@ -104,11 +144,24 @@ describe('whoApproves: plans', () => {
 
 describe('ApprovalInputSchema', () => {
   test('the optional lists default to empty', () => {
-    const parsed = ApprovalInputSchema.parse({ kind: 'make', size: 'small', subject: 'spec', topLevel: false });
+    const parsed = ApprovalInputSchema.parse({
+      kind: 'make',
+      size: 'small',
+      subject: 'spec',
+      topLevel: false,
+      riskLevel: 'low',
+    });
+    expect(parsed.boundStated).toBe(false);
     expect(parsed.decisions).toEqual([]);
     expect(parsed.steps).toEqual([]);
     expect(parsed.riskTags).toEqual([]);
     expect(parsed.crossedBound).toBe(false);
+  });
+
+  test('the risk level is required: leaving it out does not read as low', () => {
+    expect(
+      ApprovalInputSchema.safeParse({ kind: 'make', size: 'tiny', subject: 'spec', topLevel: false }).success,
+    ).toBe(false);
   });
 
   test('refuses an unknown decision mark', () => {
@@ -118,6 +171,7 @@ describe('ApprovalInputSchema', () => {
         size: 'small',
         subject: 'spec',
         topLevel: false,
+        riskLevel: 'low',
         decisions: ['maybe'],
       }).success,
     ).toBe(false);

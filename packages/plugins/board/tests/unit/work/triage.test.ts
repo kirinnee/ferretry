@@ -6,8 +6,11 @@ import {
   WorkKindSchema,
   clarityBucket,
   depthOf,
+  moveTo,
+  phaseContextOf,
   routeAfterTriage,
   triageDepth,
+  triageDisagreement,
 } from '../../../contract/index.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -123,7 +126,7 @@ describe('the triage record', () => {
   const valid = {
     kind: 'find-out',
     size: 'medium',
-    clarity: clarity(),
+    clarity: clarity({ approachKnown: false }),
     assumptions: [{ text: 'the API is stable', blocking: true }],
     discovery: ['survey', 'risk-review'],
     risk: { level: 'medium', tags: ['data', 'multi-repo'] },
@@ -159,7 +162,83 @@ describe('the triage record', () => {
     ['a missing emergency flag', { ...valid, emergency: undefined }],
     ['a checklist missing a question', { ...valid, clarity: { answers: { doneCheckable: true }, goalUnclear: false } }],
     ['an extra key', { ...valid, bucket: 'clear' }],
+    ['ranked parameters listed twice', { ...valid, performance: { params: ['latency', 'latency'], mode: 'felt' } }],
+    [
+      'ranked parameters that differ only in case',
+      { ...valid, performance: { params: ['Cost', 'cost '], mode: 'felt' } },
+    ],
+    ['an inquiry kind listed twice', { ...valid, discovery: ['survey', 'survey'] }],
   ])('refuses %s', (_name, input) => {
     expect(TriageRecordSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe('the bucket and the discovery list agree', () => {
+  const base = { kind: 'make', size: 'small', assumptions: [], risk: { level: 'low' }, emergency: false };
+
+  test('a partly clear task with no inquiry kinds is refused: it would go to Discovery with nothing to run', () => {
+    const refused = TriageRecordSchema.safeParse({ ...base, clarity: clarity({ placeKnown: false }), discovery: null });
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues[0]?.path).toEqual(['discovery']);
+    expect(triageDisagreement(triage({ clarity: clarity({ placeKnown: false }), discovery: null }))).not.toBeNull();
+  });
+
+  test('a clear task that names inquiry kinds is refused: there is nothing left to find out', () => {
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: clarity(), discovery: ['survey'] }).success).toBe(false);
+  });
+
+  test('partly with kinds, and clear with none, both parse', () => {
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: clarity({ placeKnown: false }), discovery: ['survey'] }).success,
+    ).toBe(true);
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: clarity(), discovery: null }).success).toBe(true);
+  });
+
+  test('a vague task may name kinds or none', () => {
+    const vague = clarity({ doneCheckable: false }, true);
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: null }).success).toBe(true);
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['scoping'] }).success).toBe(true);
+  });
+});
+
+describe('phaseContextOf: the one owner of the phase context', () => {
+  const facts = { splits: false, hasProvenCheck: false, resumeTo: null } as const;
+  const partly = triage({ clarity: clarity({ placeKnown: false }), discovery: ['survey'] });
+
+  test('discovery is needed exactly when the record names inquiry kinds', () => {
+    expect(phaseContextOf(partly, facts).needsDiscovery).toBe(true);
+    expect(phaseContextOf(triage(), facts).needsDiscovery).toBe(false);
+  });
+
+  test('it carries the kind and the spec facts', () => {
+    expect(phaseContextOf(triage({ kind: 'act' }), { splits: true, hasProvenCheck: true, resumeTo: 'work' })).toEqual({
+      kind: 'act',
+      needsDiscovery: false,
+      discoveryCleared: true,
+      splits: true,
+      hasProvenCheck: true,
+      resumeTo: 'work',
+    });
+  });
+
+  test('a blocking assumption keeps discovery open until it is settled; a non-blocking one does not', () => {
+    const blocked = triage({
+      clarity: clarity({ placeKnown: false }),
+      discovery: ['survey'],
+      assumptions: [{ text: 'Need access', blocking: true }],
+    });
+    expect(phaseContextOf(blocked, facts).discoveryCleared).toBe(false);
+    expect(
+      phaseContextOf(blocked, { ...facts, assumptions: [{ text: 'Need access', blocking: true, status: 'settled' }] })
+        .discoveryCleared,
+    ).toBe(true);
+    const soft = { ...partly, assumptions: [{ text: 'maybe', blocking: false }] };
+    expect(phaseContextOf(soft, facts).discoveryCleared).toBe(true);
+  });
+
+  test('the context it derives lets a triaged partly task enter discovery and not skip it', () => {
+    const context = phaseContextOf(partly, facts);
+    expect(moveTo('triage', 'discovery', context).ok).toBe(true);
+    expect(moveTo('triage', 'spec', context).ok).toBe(false);
   });
 });

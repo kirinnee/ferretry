@@ -28,6 +28,7 @@ export const triage = (overrides: Partial<TriageRecord> = {}): TriageRecord => (
 export const ctx = (overrides: Partial<TransitionContext> = {}): TransitionContext => ({
   kind: 'make',
   needsDiscovery: false,
+  discoveryCleared: true,
   splits: false,
   hasProvenCheck: false,
   resumeTo: null,

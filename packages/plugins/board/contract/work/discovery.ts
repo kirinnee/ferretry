@@ -49,8 +49,17 @@ export const DiscoveryOutcomeSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
     outcome: z.literal('inconclusive'),
     learned: z.string().min(1),
-    options: z.array(InconclusiveOptionSchema).min(1),
+    options: z
+      .array(InconclusiveOptionSchema)
+      .min(1)
+      .refine(options => new Set(options).size === options.length, { message: 'options must be unique' }),
   }),
-  z.strictObject({ outcome: z.literal('fanned-out'), children: z.array(WorkCardIdSchema).min(1) }),
+  z.strictObject({
+    outcome: z.literal('fanned-out'),
+    children: z
+      .array(WorkCardIdSchema)
+      .min(1)
+      .refine(children => new Set(children).size === children.length, { message: 'children must be unique' }),
+  }),
 ]);
 export type DiscoveryOutcome = z.infer<typeof DiscoveryOutcomeSchema>;

@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { WORK_KINDS, requiredSections, specTemplate, validateSpec } from '../../../contract/index.ts';
 
+/** A run of backticks: a code fence delimiter. */
+const bt = (count: number): string => '`'.repeat(count);
+
 describe('requiredSections', () => {
   test('a tiny make needs only Goal and Done when', () => {
     expect(requiredSections('make', 'minimal')).toEqual(['Goal', 'Done when']);
@@ -137,6 +140,44 @@ describe('validateSpec', () => {
 
   test('a fence alone counts as words under its section', () => {
     expect(validateSpec('make', 'minimal', '## Goal\n```\nmake ship\n```\n## Done when\nok')).toEqual([]);
+  });
+
+  test('a find-out needs a Bound at every depth, even minimal: with none it is never inside its bound', () => {
+    expect(requiredSections('find-out', 'minimal')).toEqual(['Question', 'Bound', 'Answer looks like']);
+    const spec = '## Question\nWhich build step is slow?\n## Answer looks like\nA named step and measured time.';
+    expect(validateSpec('find-out', 'minimal', spec)).toEqual(['Bound']);
+    expect(validateSpec('find-out', 'minimal', spec + '\n## Bound\n1 hour, no money')).toEqual([]);
+  });
+
+  test('a longer fence is not closed by a shorter one: sections shown as example code are not sections', () => {
+    const spec = ['## Goal', `${bt(4)}md`, bt(3), '## Done when', 'This is only example code.', bt(4)].join('\n');
+    expect(validateSpec('make', 'minimal', spec)).toEqual(['Done when']);
+  });
+
+  test('a fence closed by another fence character does not close', () => {
+    const spec = ['## Goal', bt(3), '~~~', '## Done when', bt(3), 'x'].join('\n');
+    expect(validateSpec('make', 'minimal', spec)).toEqual(['Done when']);
+  });
+
+  test('an empty code block is not words under its section', () => {
+    const spec = ['## Goal', bt(3), bt(3), '## Done when', 'Check.'].join('\n');
+    expect(validateSpec('make', 'minimal', spec)).toEqual(['Goal']);
+  });
+
+  test('a comment that never closes hides everything after it', () => {
+    expect(validateSpec('make', 'minimal', '<!--\n## Goal\nx\n## Done when\ny')).toEqual(['Goal', 'Done when']);
+    expect(validateSpec('make', 'minimal', '## Goal\nx\n## Done when <!-- never closed\ny')).toEqual(['Done when']);
+  });
+
+  test('a comment that closes on a later line ends there, and a comment opener inside a code block is code', () => {
+    expect(validateSpec('make', 'minimal', '## Goal\nsay <!-- aside\nmore aside -->\n## Done when\nG1')).toEqual([]);
+    const code = ['## Goal', bt(3), '<!--', bt(3), '## Done when', 'G1'].join('\n');
+    expect(validateSpec('make', 'minimal', code)).toEqual([]);
+  });
+
+  test('a heading may carry closing hashes or up to three leading spaces', () => {
+    expect(validateSpec('make', 'minimal', '## Goal ##\nx\n   ## Done when\ny')).toEqual([]);
+    expect(validateSpec('make', 'minimal', '    ## Goal\nx\n## Done when\ny')).toEqual(['Goal']);
   });
 
   test('a heading inside an HTML comment is not a section', () => {

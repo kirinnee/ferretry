@@ -33,6 +33,11 @@ export interface TransitionContext {
   readonly splits: boolean;
   /** The spec has a proof check, so a make task is `proven` after `built`. */
   readonly hasProvenCheck: boolean;
+  /**
+   * Discovery has nothing left that blocks: no blocking assumption is still open (`discoveryDone`). Read only for the
+   * move `discovery -> spec`; derive it with `phaseContextOf` so one owner decides it.
+   */
+  readonly discoveryCleared: boolean;
   /** The phase a parked or stalled task returns to; `null` when none was recorded. */
   readonly resumeTo: CardPhase | null;
 }
@@ -42,12 +47,14 @@ export type MoveRefusalCode =
   | 'terminal'
   | 'discovery-required'
   | 'discovery-not-needed'
+  | 'discovery-open'
   | 'plans-required'
   | 'plans-not-needed'
   | 'no-milestones-for-kind'
   | 'proof-required'
   | 'no-proof-check'
   | 'resume-target-mismatch'
+  | 'resume-target-invalid'
   | 'no-resume-target';
 
 export interface MoveRefusal {
@@ -64,6 +71,35 @@ export const isTerminalStage = (stage: CardStage): boolean => TERMINAL.includes(
 const ACTIVE_PHASES: readonly CardPhase[] = ['triage', 'discovery', 'spec', 'plans', 'work', 'built', 'proven'];
 /** Phases where a task is ready or running, so capacity can stall it. */
 const SCHEDULABLE_PHASES: readonly CardPhase[] = ['spec', 'plans', 'work'];
+
+/**
+ * Whether a task of this context can ever stand at `phase`: discovery only when triage asked for it, plans only when the
+ * spec splits, and the built / proven milestones only for a make task (proven only with a proof check).
+ */
+const reachable = (phase: CardPhase, ctx: TransitionContext): boolean => {
+  switch (phase) {
+    case 'discovery':
+      return ctx.needsDiscovery;
+    case 'plans':
+      return ctx.splits;
+    case 'built':
+      return ctx.kind === 'make';
+    case 'proven':
+      return ctx.kind === 'make' && ctx.hasProvenCheck;
+    default:
+      return true;
+  }
+};
+
+/**
+ * The only phase a parked or stalled task may return to: the one it left, and only when the side state could have been
+ * entered from it (parked from any unfinished phase, stalled from a schedulable one) on a task that has that phase.
+ */
+const resumeTarget = (from: 'parked' | 'stalled', ctx: TransitionContext): CardPhase | null => {
+  const enterableFrom = from === 'parked' ? ACTIVE_PHASES : SCHEDULABLE_PHASES;
+  const target = ctx.resumeTo;
+  return target !== null && enterableFrom.includes(target) && reachable(target, ctx) ? target : null;
+};
 
 const isPhase = (stage: CardStage): stage is CardPhase => (CARD_PHASES as readonly string[]).includes(stage);
 
@@ -95,7 +131,8 @@ export const nextPhase = (from: CardPhase, ctx: TransitionContext): CardPhase | 
 export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly CardStage[] => {
   if (isTerminalStage(from)) return [];
   if (isPhase(from)) {
-    const forward = nextPhase(from, ctx);
+    // Discovery ends only when no blocking assumption is left open; until then it cannot hand over to the spec.
+    const forward = from === 'discovery' && !ctx.discoveryCleared ? null : nextPhase(from, ctx);
     return [
       ...(forward === null ? [] : [forward]),
       ...(ACTIVE_PHASES.includes(from) ? (['parked'] as const) : []),
@@ -104,10 +141,12 @@ export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly 
     ];
   }
   if (from === 'parked') {
-    return [...(ctx.resumeTo === null ? [] : [ctx.resumeTo]), 'superseded', 'dropped'];
+    const back = resumeTarget(from, ctx);
+    return [...(back === null ? [] : [back]), 'superseded', 'dropped'];
   }
   if (from === 'stalled') {
-    return [...(ctx.resumeTo === null ? [] : [ctx.resumeTo]), 'parked', 'failed', 'superseded', 'dropped'];
+    const back = resumeTarget(from, ctx);
+    return [...(back === null ? [] : [back]), 'parked', 'failed', 'superseded', 'dropped'];
   }
   // failed: the deadline passed; the owner or lead decides whether to park, replace or drop it.
   return ['parked', 'superseded', 'dropped'];
@@ -116,6 +155,21 @@ export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly 
 const refuseFor = (from: CardStage, to: CardStage, ctx: TransitionContext): MoveRefusal => {
   if (isTerminalStage(from)) {
     return { code: 'terminal', reason: `a task that is ${from} does not move any more` };
+  }
+  if ((from === 'parked' || from === 'stalled') && isPhase(to)) {
+    if (ctx.resumeTo === null) {
+      return { code: 'no-resume-target', reason: `a ${from} task returns to the phase it left, and none was recorded` };
+    }
+    if (ctx.resumeTo !== to) {
+      return { code: 'resume-target-mismatch', reason: `a ${from} task returns to ${ctx.resumeTo}, not ${to}` };
+    }
+    return {
+      code: 'resume-target-invalid',
+      reason: `a task cannot be ${from} at ${to} on a ${ctx.kind} task: it could not have been ${from} there`,
+    };
+  }
+  if (from === 'discovery' && to === 'spec' && !ctx.discoveryCleared) {
+    return { code: 'discovery-open', reason: 'a blocking assumption is still open, so discovery is not done' };
   }
   if (from === 'triage' && to === 'spec' && ctx.needsDiscovery) {
     return {
@@ -148,12 +202,6 @@ const refuseFor = (from: CardStage, to: CardStage, ctx: TransitionContext): Move
   }
   if (from === 'built' && to === 'proven' && !ctx.hasProvenCheck) {
     return { code: 'no-proof-check', reason: 'the spec has no proof check to pass' };
-  }
-  if ((from === 'parked' || from === 'stalled') && isPhase(to) && ctx.resumeTo === null) {
-    return { code: 'no-resume-target', reason: `a ${from} task returns to the phase it left, and none was recorded` };
-  }
-  if ((from === 'parked' || from === 'stalled') && isPhase(to)) {
-    return { code: 'resume-target-mismatch', reason: `a ${from} task returns to ${ctx.resumeTo}, not ${to}` };
   }
   return { code: 'no-such-move', reason: `a task at ${from} cannot move to ${to}` };
 };

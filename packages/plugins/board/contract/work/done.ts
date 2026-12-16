@@ -36,16 +36,25 @@ export const makeMilestone = (progress: MakeProgress): MakeMilestone | null => {
   return progress.hasProvenCheck && progress.proven ? 'proven' : 'built';
 };
 
-type DoneRules = { readonly [K in WorkKind]: (state: ProgressByKind[K]) => boolean };
-
-const DONE: DoneRules = {
-  'find-out': state => state.outcome !== 'open',
-  make: state => (state.hasProvenCheck ? makeMilestone(state) === 'proven' : makeMilestone(state) !== null),
-  // An act with no steps is not done: there is nothing that was checked.
-  act: state => state.steps.length > 0 && state.steps.every(step => step.checked),
-  watch: state => state.window !== 'running',
-};
+/**
+ * The arguments of `isDone`: each kind paired with ITS progress shape, as a union of argument tuples. A broad kind
+ * (a `WorkKind` read from input) with a state of another kind is a type error, so the rule never reads a field the
+ * state does not have.
+ */
+export type DoneArgs = { readonly [K in WorkKind]: readonly [kind: K, state: ProgressByKind[K]] }[WorkKind];
 
 /** Whether the task is done, by the rule of its kind. */
-export const isDone = <K extends WorkKind>(kind: K, state: ProgressByKind[K]): boolean =>
-  (DONE[kind] as (state: ProgressByKind[K]) => boolean)(state);
+export const isDone = (...args: DoneArgs): boolean => {
+  const [kind, state] = args;
+  switch (kind) {
+    case 'find-out':
+      return state.outcome !== 'open';
+    case 'make':
+      return state.hasProvenCheck ? makeMilestone(state) === 'proven' : makeMilestone(state) !== null;
+    // An act with no steps is not done: there is nothing that was checked.
+    case 'act':
+      return state.steps.length > 0 && state.steps.every(step => step.checked);
+    case 'watch':
+      return state.window !== 'running';
+  }
+};

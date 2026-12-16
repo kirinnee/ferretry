@@ -2,14 +2,15 @@
  * WHO APPROVES a spec or a plan (`work-model.md` "Who approves").
  *
  * The OWNER says yes to: the spec of a top-level task he decided; any decision that is a NEW approach; a bound that was
- * crossed; anything hard to undo. The LEAD says yes to everything else. A tiny make task, and a find-out inside its
- * bound, runs with no yes at all (it is listed in the owner's FYI). A plan needs the owner only when it carries one of
+ * crossed; anything hard to undo. The LEAD says yes to everything else. A tiny make task of low risk, and a find-out
+ * inside a STATED bound, runs with no yes at all (it is listed in the owner's FYI). Risk outranks size: a tiny make task
+ * with a risk level above low, or any risk tag, goes to the lead; a find-out with no stated bound is not inside one. A plan needs the owner only when it carries one of
  * the owner triggers: that is the model's pick for the open question "do plans need his yes?".
  *
  * WHY reasons come back: "the owner has to approve this" is only useful when it says which rule fired.
  */
 import { z } from 'zod';
-import { hasHardToUndoTag, RiskTagSchema, WorkKindSchema, WorkSizeSchema } from './kinds.ts';
+import { hasHardToUndoTag, RiskLevelSchema, RiskTagSchema, WorkKindSchema, WorkSizeSchema } from './kinds.ts';
 
 /** Who a `Decisions` row was settled by. `new` is an approach nobody asked for and no rule gives. */
 export const DECISION_SOURCES = ['owner', 'lead', 'rule', 'new'] as const;
@@ -29,6 +30,10 @@ export const ApprovalInputSchema = z.strictObject({
   /** For an act spec: for each step, whether it has an undo. */
   steps: z.array(z.strictObject({ undo: z.boolean() })).default([]),
   riskTags: z.array(RiskTagSchema).default([]),
+  /** Triage's risk level. Required: leaving it out must not read as `low`. */
+  riskLevel: RiskLevelSchema,
+  /** The find-out spec states its bound (time, money or rounds). A find-out with none is not "inside its bound". */
+  boundStated: z.boolean().default(false),
 });
 export type ApprovalInput = z.infer<typeof ApprovalInputSchema>;
 
@@ -44,6 +49,8 @@ export interface ApprovalReason {
     | 'top-level-spec'
     | 'tiny-make'
     | 'find-out-in-bound'
+    | 'risk-outranks-size'
+    | 'find-out-no-bound'
     | 'lead-default';
   readonly text: string;
 }
@@ -87,9 +94,25 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
   const owner = [...topLevelSpec, ...triggers];
   if (owner.length > 0) return { approver: 'owner', reasons: owner };
   if (input.kind === 'make' && input.size === 'tiny') {
+    if (input.riskLevel !== 'low' || input.riskTags.length > 0) {
+      return {
+        approver: 'lead',
+        reasons: [
+          { code: 'risk-outranks-size', text: 'a tiny make task with risk above low or a risk tag needs the lead' },
+        ],
+      };
+    }
     return {
       approver: 'none',
       reasons: [{ code: 'tiny-make', text: 'a tiny make task runs without a yes and is listed in FYI' }],
+    };
+  }
+  if (input.kind === 'find-out' && !input.boundStated) {
+    return {
+      approver: 'lead',
+      reasons: [
+        { code: 'find-out-no-bound', text: 'a find-out with no stated bound is not inside one: the lead approves' },
+      ],
     };
   }
   if (input.kind === 'find-out') {

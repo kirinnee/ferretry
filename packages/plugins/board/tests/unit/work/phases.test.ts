@@ -57,6 +57,16 @@ describe('moveTo', () => {
     expect(extra.ok ? null : extra.error.code).toBe('discovery-not-needed');
   });
 
+  test('discovery does not hand over to the spec while a blocking assumption is open', () => {
+    const open = ctx({ needsDiscovery: true, discoveryCleared: false });
+    const refused = moveTo('discovery', 'spec', open);
+    expect(refused.ok ? null : refused.error.code).toBe('discovery-open');
+    expect(allowedMoves('discovery', open)).not.toContain('spec');
+    // it can still be parked or dropped while it waits
+    expect(moveTo('discovery', 'parked', open).ok).toBe(true);
+    expect(moveTo('discovery', 'spec', ctx({ needsDiscovery: true, discoveryCleared: true })).ok).toBe(true);
+  });
+
   test('plans may not be skipped when the spec splits, nor entered when it does not', () => {
     const skipped = moveTo('spec', 'work', ctx({ splits: true }));
     expect(skipped.ok ? null : skipped.error.code).toBe('plans-required');
@@ -121,6 +131,50 @@ describe('moveTo', () => {
     const none = moveTo('stalled', 'work', ctx());
     expect(none.ok ? null : none.error.code).toBe('no-resume-target');
     expect(moveTo('stalled', 'work', ctx({ resumeTo: 'work' })).ok).toBe(true);
+  });
+
+  test('a task parked from a phase can only come back to a phase the task can have been at', () => {
+    // done was never a phase a task could be parked from
+    const done = moveTo('parked', 'done', ctx({ resumeTo: 'done' }));
+    expect(done.ok ? null : done.error.code).toBe('resume-target-invalid');
+    expect(allowedMoves('parked', ctx({ resumeTo: 'done' }))).toEqual(['superseded', 'dropped']);
+    // the same task, with every optional phase on, still cannot skip to done
+    const rich = ctx({ needsDiscovery: true, splits: true, hasProvenCheck: true, resumeTo: 'done' });
+    expect(moveTo('parked', 'done', rich).ok).toBe(false);
+  });
+
+  test('a watch, act or find-out task cannot resume to a make milestone', () => {
+    for (const kind of ['watch', 'act', 'find-out'] as const) {
+      for (const resumeTo of ['built', 'proven'] as const) {
+        for (const from of ['parked', 'stalled'] as const) {
+          const refused = moveTo(from, resumeTo, ctx({ kind, hasProvenCheck: true, resumeTo }));
+          expect(refused.ok ? null : refused.error.code).toBe('resume-target-invalid');
+        }
+      }
+    }
+  });
+
+  test('a stalled task resumes only to a schedulable phase (spec, plans, work), never to one it could not stall from', () => {
+    for (const resumeTo of ['triage', 'discovery', 'built', 'proven', 'done'] as const) {
+      const rich = ctx({ needsDiscovery: true, hasProvenCheck: true, resumeTo });
+      const refused = moveTo('stalled', resumeTo, rich);
+      expect(refused.ok ? null : refused.error.code).toBe('resume-target-invalid');
+    }
+    expect(moveTo('stalled', 'spec', ctx({ resumeTo: 'spec' })).ok).toBe(true);
+    expect(moveTo('stalled', 'plans', ctx({ splits: true, resumeTo: 'plans' })).ok).toBe(true);
+  });
+
+  test('a parked task resumes to every unfinished phase its task has', () => {
+    const rich = ctx({ needsDiscovery: true, splits: true, hasProvenCheck: true });
+    for (const resumeTo of ['triage', 'discovery', 'spec', 'plans', 'work', 'built', 'proven'] as const) {
+      expect(moveTo('parked', resumeTo, { ...rich, resumeTo }).ok).toBe(true);
+    }
+  });
+
+  test('a parked task cannot resume to a phase its task skips (discovery, plans, proven)', () => {
+    for (const resumeTo of ['discovery', 'plans', 'proven'] as const) {
+      expect(moveTo('parked', resumeTo, ctx({ resumeTo })).ok).toBe(false);
+    }
   });
 
   test('a stalled task can fail when its deadline passes; a failed one is decided on, not resumed', () => {

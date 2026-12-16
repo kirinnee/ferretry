@@ -18,6 +18,10 @@ import { WorkCardIdSchema, type WorkCardId } from './kinds.ts';
 export const SpecVersionSchema = z.strictObject({ task: WorkCardIdSchema, version: z.number().int().positive() });
 export type SpecVersion = z.infer<typeof SpecVersionSchema>;
 
+/** The version being replaced, and whether it was ever approved: only an approved spec has anything to supersede. */
+export const OldSpecVersionSchema = SpecVersionSchema.extend({ approved: z.boolean() });
+export type OldSpecVersion = z.infer<typeof OldSpecVersionSchema>;
+
 /** One task as the planner sees it. `running` is whether a ferret is working on it right now. */
 export const TreeNodeSchema = z.strictObject({
   id: WorkCardIdSchema,
@@ -27,7 +31,12 @@ export const TreeNodeSchema = z.strictObject({
 });
 export type TreeNode = z.infer<typeof TreeNodeSchema>;
 
-export type SupersedeRefusalCode = 'no-new-words' | 'unknown-task' | 'already-finished';
+export type SupersedeRefusalCode =
+  | 'no-new-words'
+  | 'unknown-task'
+  | 'already-finished'
+  | 'never-approved'
+  | 'version-exhausted';
 export interface SupersedeRefusal {
   readonly code: SupersedeRefusalCode;
   readonly reason: string;
@@ -56,17 +65,26 @@ const descendants = (root: WorkCardId, tree: readonly TreeNode[]): readonly Tree
   let frontier: readonly WorkCardId[] = [root];
   while (frontier.length > 0) {
     const parents = new Set(frontier);
-    const next = tree.filter(node => node.parent !== null && parents.has(node.parent) && !seen.has(node.id));
-    for (const node of next) seen.add(node.id);
+    const next: TreeNode[] = [];
+    for (const node of tree) {
+      // Marked as seen at once: a row listed twice is still one task, and counts once.
+      if (node.parent !== null && parents.has(node.parent) && !seen.has(node.id)) {
+        seen.add(node.id);
+        next.push(node);
+      }
+    }
     found.push(...next.filter(node => !isTerminalStage(node.stage)));
     frontier = next.map(node => node.id);
   }
   return found;
 };
 
-/** Plan a supersede of `old` by `newWords` against a snapshot of the task tree. */
+/**
+ * Plan a supersede of `old` by `newWords` against a snapshot of the task tree. Only an APPROVED spec is superseded: a
+ * spec nobody approved has no approvals or rulings to void, so a change of mind there is just an edit.
+ */
 export const supersede = (
-  old: SpecVersion,
+  old: OldSpecVersion,
   newWords: string,
   tree: readonly TreeNode[],
 ): BoardResult<SupersedePlan, SupersedeRefusal> => {
@@ -75,6 +93,15 @@ export const supersede = (
       code: 'no-new-words',
       reason: 'a change of mind needs the new words that contradict the old spec',
     });
+  }
+  if (!old.approved) {
+    return boardErr({
+      code: 'never-approved',
+      reason: `version ${old.version} of ${old.task} was never approved: edit it instead of superseding it`,
+    });
+  }
+  if (old.version >= Number.MAX_SAFE_INTEGER) {
+    return boardErr({ code: 'version-exhausted', reason: `${old.task} has no version number left to supersede with` });
   }
   const task = tree.find(node => node.id === old.task);
   if (task === undefined) return boardErr({ code: 'unknown-task', reason: `task ${old.task} is not in the tree` });

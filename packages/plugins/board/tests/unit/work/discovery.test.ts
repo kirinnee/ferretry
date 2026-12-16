@@ -111,3 +111,13 @@ describe('inquiry templates', () => {
     expect(inquiryTemplate('risk-review')).not.toContain('Variant');
   });
 });
+
+describe('discovery outcome lists are unique', () => {
+  test('a repeated option or child is refused', () => {
+    expect(
+      DiscoveryOutcomeSchema.safeParse({ outcome: 'inconclusive', learned: 'x', options: ['park', 'park'] }).success,
+    ).toBe(false);
+    expect(DiscoveryOutcomeSchema.safeParse({ outcome: 'fanned-out', children: ['a', 'a'] }).success).toBe(false);
+    expect(DiscoveryOutcomeSchema.safeParse({ outcome: 'fanned-out', children: ['a', 'b'] }).success).toBe(true);
+  });
+});

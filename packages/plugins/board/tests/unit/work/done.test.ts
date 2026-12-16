@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isDone, makeMilestone } from '../../../contract/index.ts';
+import { WorkKindSchema, isDone, makeMilestone } from '../../../contract/index.ts';
 
 describe('isDone: find-out', () => {
   test.each(['answered', 'inconclusive', 'fanned-out'] as const)('%s is done', outcome => {
@@ -61,5 +61,29 @@ describe('isDone: watch', () => {
 
   test('a running window is not done', () => {
     expect(isDone('watch', { window: 'running' })).toBe(false);
+  });
+});
+
+describe('isDone: the kind and its state are tied together by the type', () => {
+  test("a kind read from input cannot be paired with another kind's state", () => {
+    const kind = WorkKindSchema.parse('act');
+    // @ts-expect-error a broad kind with a find-out state: the compiler refuses what used to throw (act) or finish (watch)
+    const call = () => isDone(kind, { outcome: 'open' });
+    expect(typeof call).toBe('function');
+  });
+
+  test('a state of the wrong kind does not compile, for every pair', () => {
+    // @ts-expect-error watch with an act state
+    const watchWithSteps = () => isDone('watch', { steps: [] });
+    // @ts-expect-error make with a watch state
+    const makeWithWindow = () => isDone('make', { window: 'passed' });
+    expect(typeof watchWithSteps).toBe('function');
+    expect(typeof makeWithWindow).toBe('function');
+  });
+
+  test('a state of its own kind compiles and answers, with the kind known or broad', () => {
+    const kind = WorkKindSchema.parse('watch');
+    if (kind === 'watch') expect(isDone(kind, { window: 'passed' })).toBe(true);
+    expect(isDone('act', { steps: [{ checked: true }] })).toBe(true);
   });
 });
