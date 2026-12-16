@@ -104,8 +104,11 @@ const sleepUntil = async (at: number): Promise<void> => {
   if (wait > 0) await Bun.sleep(wait);
 };
 
-/** How many busy-loop children a `load` cell runs (`FY_VOICE_AEC_LOAD`; default one per CPU). */
-const LOAD_CHILDREN = Math.max(1, Number(process.env.FY_VOICE_AEC_LOAD ?? String(availableParallelism())));
+/** How many busy-loop children a `load` cell runs (`FY_VOICE_AEC_LOAD`; default half the CPUs: one per CPU starves the reply voice itself). */
+const LOAD_CHILDREN = Math.max(
+  1,
+  Number(process.env.FY_VOICE_AEC_LOAD ?? String(Math.ceil(availableParallelism() / 2))),
+);
 
 /** Starts the CPU load of a `load` cell: busy-loop children this rig owns, each stopped by its own handle (never by name). */
 function startLoad(): () => void {

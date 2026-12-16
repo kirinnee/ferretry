@@ -29,6 +29,7 @@ Without `FY_VOICE_AEC_RIG=1` only the pure scoring tests run (under a second). W
 | `FY_VOICE_AEC_RUNS`                         | `3`                                       | Fresh-profile runs per cell                                                     |
 | `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                         |
 | `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)    |
+| `FY_VOICE_AEC_LOAD`                         | half the CPUs                             | Busy-loop children a `load-*` cell runs for the whole run                       |
 | `FY_VOICE_AEC_OUT`                          | `<tmp>/voice-aec-rig/<time>`              | Where `results.json`, `results.md` and `raw.json` (every stamp of every run) go |
 | `FY_VOICE_ENGINE_DIR`, `FY_REPLY_VOICE_DIR` | `/tmp/claude-1000/vc-native-bench/real/…` | Engine files, as the other realworld voice tests                                |
 
@@ -63,6 +64,8 @@ browser's canceller has not settled) and **5.5 s** (well into the reply) after t
 | `stop@1s`, `stop@5.5s`, `wait@…`, `multi@…` | N    | as above before the person speaks, then missed barge-ins and the times                                |
 | `sw-echo`                                   | N    | the **stop-words reply** on its own: its own "stop" and "wait" never pause or cut it                  |
 | `sw-stop@5.5s`, `sw-wait@5.5s`              | N    | the same reply, a person's **Stop.** / **Wait.** at 5.5 s over a sentence that says neither: missed 0 |
+| `load-stop@5.5s`, `load-sw-stop@5.5s`       | N    | **Stop.** at 5.5 s over each reply **under CPU load**: missed 0                                       |
+| `load-sw-echo`                              | N    | the stop-words reply alone under CPU load: its own "stop" never cuts it                               |
 
 The **stop-words reply** is a story whose second and third sentences say "stop" and "wait" ("Mia told her dog to stop at the gate and wait.
 The dog would stop, then wait, …"). At 5.5 s the reply is past them: through the loop its "wait," hands over to its next word 0.22-0.35 s
@@ -71,6 +74,11 @@ with a stop word is the reply's own echo only if EVERY word of it but a hesitati
 saying from 0.2 s before the turn's start to its last loud unit (the word clock's audible place, stamped at each microphone unit's capture:
 `barge-wiring.ts`). A "stop" anywhere else in the reply's text decides nothing. Before that rule the page ignored a person's "Stop."
 (2 of 3 runs) and "Wait." (1 of 3) over this reply.
+
+The **load** cells spin busy-loop children (half the CPUs, `FY_VOICE_AEC_LOAD`) for the whole run, each started and stopped by the rig
+through its own handle. On a busy machine the speech engine's interim decodes come late or not at all, so a bare **Stop.** must cut
+the reply on the turn's FINAL words. Before the stop-during-reply fix the machine dropped a bare stop over the reply without ever
+sending those words, and only a quiet box (an interim "Stop" landing in time) hid it: under load the cut was missed every time.
 
 Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every
 cell alike. A `control` run (a person alone, no reply) is made once to read the rig's own constant.
