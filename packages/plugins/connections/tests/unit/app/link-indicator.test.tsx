@@ -87,6 +87,22 @@ test('a tap opens the measured reason; a second tap closes it', async () => {
   expect(icon()?.getAttribute('aria-expanded')).toBe('false');
 });
 
+test('in the phone title bar the panel sits on the bar, so it never covers the page row under it', async () => {
+  const { store, slow } = newStore();
+  slow();
+  const Indicator = linkIndicatorView(() => ({ mode: store }));
+  view = await mount(
+    <div data-slot="phone-title">
+      <Indicator />
+    </div>,
+  );
+  const bar = document.querySelector<HTMLElement>('[data-slot="phone-title"]');
+  bar!.getBoundingClientRect = () => ({ top: 24, bottom: 68 }) as DOMRect;
+  icon()!.getBoundingClientRect = () => ({ top: 24, bottom: 68, right: 340 }) as DOMRect;
+  await act(async () => icon()?.click());
+  expect(panel()?.getAttribute('style')).toContain('top: 24px');
+});
+
 test('Escape closes it and puts focus back on the icon; a tap outside closes it too', async () => {
   const { store, slow } = newStore();
   slow();
