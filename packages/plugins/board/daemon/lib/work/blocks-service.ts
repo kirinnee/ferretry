@@ -21,6 +21,7 @@ import {
   type NonCardBlock,
   type Task,
   type TaskRef,
+  factsOf,
   formatTaskRef,
   isNonCardOpen,
   isStoredUntil,
@@ -65,6 +66,31 @@ const activeBlocks = (task: Task): readonly NonCardBlock[] => (task.worldBlocks 
 
 const ref = (task: Task): string => formatTaskRef(task);
 
+/** Whether the task waits on the world with a block of this kind (the old external wait reads as `someone-else`). THE uniqueness check, for the typed and the bare write alike. */
+const openOfKind = (task: Task, kind: string): boolean => openNonCardBlocks(task).some(block => block.kind === kind);
+
+/**
+ * The bare `block` (the old external wait, no kind): the one `someone-else` wait of the task. When a typed one is already open
+ * it is UPDATED (its words and its start), never a second entry beside it; the old `blocked` field is kept in step when an
+ * older record holds both. Otherwise the old field is set, as it always was.
+ */
+/** Whether the task has an open external wait: the old field, or an open typed `someone-else` block. */
+export const waitsOnExternal = (task: Task): boolean => openOfKind(task, EXTERNAL_WAIT_KIND);
+
+export const putExternalWait = (
+  task: Task,
+  reason: string,
+  now: string,
+): { readonly blocked: Task['blocked']; worldBlocks?: NonCardBlock[] } => {
+  const isTyped = (block: NonCardBlock): boolean => isNonCardOpen(block) && block.kind === EXTERNAL_WAIT_KIND;
+  const world = task.worldBlocks ?? [];
+  if (!world.some(isTyped)) return { blocked: { on: 'external', reason, since: now } };
+  return {
+    blocked: task.blocked === null ? null : { on: 'external', reason, since: now },
+    worldBlocks: world.map(block => (isTyped(block) ? { ...block, note: reason, since: now } : block)),
+  };
+};
+
 /**
  * A new block on the world. One OPEN block per kind: a second would make `unblock --kind` ambiguous. The active list is
  * bounded on its own (freed blocks are not in it), and `shipped` / `released` are the older spellings of two kinds of
@@ -76,8 +102,7 @@ export const putWorldBlock = (task: Task, input: WorldBlockInput, now: string): 
       'invalid',
       `${input.kind} is the older spelling of ${kindOfUntil(input.kind)}, which waits on a task: name it with --on`,
     );
-  const open = openNonCardBlocks(task);
-  if (open.some(block => block.kind === input.kind))
+  if (openOfKind(task, input.kind))
     throw new BoardError(
       'invalid',
       `${ref(task)} already has an open ${input.kind} block: free it before you add another`,
@@ -113,11 +138,13 @@ export const freeWorldBlock = (
   kind: string,
   reason: string | undefined,
 ): WorldBlockWrite<UnblockedEvent> => {
-  const target = activeBlocks(task).find(block => block.kind === kind);
-  const external = target === undefined && kind === EXTERNAL_WAIT_KIND && task.blocked !== null;
-  if (target === undefined && !external) throw new BoardError('invalid', `${ref(task)} has no open ${kind} block`);
+  const external = kind === EXTERNAL_WAIT_KIND && task.blocked !== null;
+  // EVERY open entry of the kind is freed: an older record may already hold two (the old field and a typed one).
+  const stays = activeBlocks(task).filter(block => block.kind !== kind);
+  if (stays.length === activeBlocks(task).length && !external)
+    throw new BoardError('invalid', `${ref(task)} has no open ${kind} block`);
   return {
-    worldBlocks: activeBlocks(task).filter(block => block !== target),
+    worldBlocks: stays,
     clearsExternal: external,
     event: { type: 'unblocked', kind, reason: reason ?? null },
   };
@@ -145,6 +172,13 @@ export const freeDependency = (
   );
   if (target === undefined)
     throw new BoardError('invalid', `${ref(task)} has no open ${kind} block on ${formatTaskRef(on)}`);
+  // A wait the daemon wrote when a claim landed is not this block's to free by hand: the merge gate still derives the same
+  // wait from the claims, so the row would go and the wait would stay. The waiver is `undepend`, which the gate honours.
+  if (factsOf(task).claimWaits.some(wait => sameTask(wait, on, machineId)))
+    throw new BoardError(
+      'invalid',
+      `${ref(task)}'s wait on ${formatTaskRef(on)} came from a file claim, so unblock cannot free it: waive it with undepend (\`fy task undepend ${ref(task)} ${formatTaskRef(on)}\`)`,
+    );
   return task.dependsOn.filter(dependency => dependency !== target);
 };
 

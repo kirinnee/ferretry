@@ -31,6 +31,7 @@ import {
   type TaskEvent,
   type TaskId,
   categoryOf,
+  EXTERNAL_WAIT_KIND,
   firstLaneOfCategory,
   formatTaskRef,
   gateOptions,
@@ -71,7 +72,14 @@ import {
 import { queueBehindClashes } from './clash-queue.ts';
 import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
-import { blockCycle, freeDependency, freeWorldBlock, putWorldBlock } from '../work/blocks-service.ts';
+import {
+  blockCycle,
+  freeDependency,
+  freeWorldBlock,
+  putExternalWait,
+  putWorldBlock,
+  waitsOnExternal,
+} from '../work/blocks-service.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
@@ -1159,15 +1167,21 @@ export const applyAction = (
       return {
         task: {
           ...withEvent(task, { type: 'blocked', reason: action.reason }, context),
-          blocked: { on: 'external', reason: action.reason, since: context.now },
+          ...putExternalWait(task, action.reason, context.now),
         },
       };
     case 'unblock':
       requireStanding('unblock', context.standing, task);
       if (action.kind !== undefined) return unblockOfKind(task, { ...action, kind: action.kind }, context);
-      if (task.blocked === null) throw new BoardError('invalid', `${ref} is not blocked`);
+      if (!waitsOnExternal(task)) throw new BoardError('invalid', `${ref} is not blocked`);
       return {
-        task: { ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context), blocked: null },
+        task: {
+          ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context),
+          blocked: null,
+          ...(task.worldBlocks === undefined
+            ? {}
+            : { worldBlocks: task.worldBlocks.filter(block => block.kind !== EXTERNAL_WAIT_KIND) }),
+        },
       };
     case 'depend':
       return depend(task, action, context);

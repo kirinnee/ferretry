@@ -15,6 +15,7 @@ import type {
   TaskActionRequest,
   TaskCreateRequest,
   TaskId,
+  TaskRef,
 } from '../../../contract/index.ts';
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardCaller } from './authority.ts';
@@ -67,24 +68,25 @@ export async function listedIndex(
   const machineId = ports.machineId() ?? '';
   if (open) return new BoardIndex(cards, machineId);
   const known = new Map<TaskId, Task>(cards.map(task => [task.id, task]));
-  const local = (ref: Task['parent']): ref is NonNullable<Task['parent']> =>
-    ref !== null && (ref.machineId === undefined || ref.machineId === machineId);
-  for (let wanted = missingParents(known.values(), known, local); wanted.length > 0; ) {
+  const local = (ref: TaskRef): boolean => ref.machineId === undefined || ref.machineId === machineId;
+  // A listed task's blocks read the tasks they name, and an archived target still resolves by id (the Open view and a
+  // point read answer the same): the dependency targets of the LISTED tasks join the index with the parent chains.
+  const parents = (tasks: Iterable<Task>): readonly TaskId[] => [
+    ...new Set([...tasks].flatMap(task => (task.parent !== null && local(task.parent) ? [task.parent.id] : []))),
+  ];
+  const targets = [...cards].flatMap(task =>
+    task.dependsOn.filter(dependency => local(dependency.task)).map(dependency => dependency.task.id),
+  );
+  for (
+    let wanted = [...new Set([...parents(known.values()), ...targets])].filter(id => !known.has(id));
+    wanted.length > 0;
+  ) {
     const fetched = await ports.store.many(wanted);
     for (const task of fetched) known.set(task.id, task);
-    wanted = missingParents(fetched, known, local);
+    wanted = parents(fetched).filter(id => !known.has(id));
   }
   return new BoardIndex([...known.values()], machineId);
 }
-
-const missingParents = (
-  tasks: Iterable<Task>,
-  known: ReadonlyMap<TaskId, Task>,
-  local: (ref: Task['parent']) => boolean,
-): readonly TaskId[] =>
-  [...new Set([...tasks].flatMap(task => (task.parent !== null && local(task.parent) ? [task.parent.id] : [])))].filter(
-    id => !known.has(id),
-  );
 
 export async function workingIndex(
   store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many'>,
@@ -96,18 +98,14 @@ export async function workingIndex(
   const cards = new Map<TaskId, Task>();
   if (openBoard) for (const task of (await store.read('open')).cards) cards.set(task.id, task);
   if (around !== undefined) for (const task of await store.neighbourhood(around)) cards.set(task.id, task);
-  for (let wanted = named.filter(id => !cards.has(id)); wanted.length > 0; ) {
-    const fetched = await store.many(wanted);
-    for (const task of fetched) cards.set(task.id, task);
-    // What the fetched cards point at: their parents and the cards they depend on (a cycle or a loop walks them).
-    wanted = [
-      ...new Set(
-        fetched.flatMap(task => [
-          ...(task.parent === null ? [] : [task.parent.id]),
-          ...task.dependsOn.map(dependency => dependency.task.id),
-        ]),
-      ),
-    ].filter(id => !cards.has(id));
+  // The walk follows the named cards' parents and dependency edges THROUGH cards already loaded (a loop closes through
+  // closed tasks the open board never held): a card is read once and its edges are followed once.
+  const walked = new Set<TaskId>();
+  for (let wanted = [...new Set(named)]; wanted.length > 0; ) {
+    const missing = wanted.filter(id => !cards.has(id));
+    if (missing.length > 0) for (const task of await store.many(missing)) cards.set(task.id, task);
+    for (const id of wanted) walked.add(id);
+    wanted = referencedBy(wanted.flatMap(id => cards.get(id) ?? [])).filter(id => !walked.has(id));
   }
   return new BoardIndex([...cards.values()], machineId);
 }

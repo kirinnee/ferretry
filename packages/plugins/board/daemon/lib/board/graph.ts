@@ -139,10 +139,8 @@ export const targetEvents = (
     return {
       approved: work.spec?.approved !== undefined,
       built,
-      // A make task that reached done passed its proof (or needed none); an act or a find-out proves nothing by finishing.
-      proven:
-        finished &&
-        (work.stage === 'proven' || work.milestones?.provenAt !== undefined || (built && work.stage === 'done')),
+      // Proven is a RECORDED proof only (the proven stage or the provenAt milestone): finishing, built or not, proves nothing.
+      proven: finished && (work.stage === 'proven' || work.milestones?.provenAt !== undefined),
       done: finished && work.stage === 'done',
       released: finished && released && (!make || work.milestones?.builtAt !== undefined),
       merged,
