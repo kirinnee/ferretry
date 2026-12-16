@@ -72,3 +72,18 @@ export const SpeakerFrameSchema = z.strictObject({
   answer: SpeakerAnswerSchema,
 });
 export type SpeakerFrame = z.infer<typeof SpeakerFrameSchema>;
+
+/** Whether this machine can make voiceprints, and if not, the one sentence voice mode says about it. */
+export type SpeakerAvailability = { readonly ok: true } | { readonly ok: false; readonly sentence: string };
+
+/**
+ * THE MACHINE'S SPEAKER EMBEDDER (TitaNet-small on the native sherpa-onnx engine, in a thread of its own beside speech-to-text):
+ * a stretch of 16 kHz mono samples in [-1, 1] becomes an L2-normalised vector, so the cosine of two is their dot product. It loads
+ * on first use and unloads when idle. An embedding is never written anywhere; an error never carries audio.
+ */
+export interface SpeakerEmbedder {
+  /** Loads if needed and says whether embedding works here (no native build, model missing or refused, load failed: not ok). */
+  available(): Promise<SpeakerAvailability>;
+  /** The voice in `samples`, as a unit vector. Rejects when {@link available} would say not ok. */
+  embed(samples: Float32Array): Promise<Float32Array>;
+}
