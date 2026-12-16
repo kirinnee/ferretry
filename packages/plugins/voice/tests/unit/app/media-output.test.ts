@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { loopbackRig } from '../../support/app/loopback-env.ts';
 import { outputRig as rig } from '../../support/app/output-env.ts';
 import { NOMINAL_DELAY_S } from '../../../app/lib/stream/reply-loopback.ts';
+import { SPEAK_FRAME_BYTES } from '../../../contract/index.ts';
+import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import type { PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 import {
   createVoiceOutput,
@@ -503,7 +506,7 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     expect(await settled(ready)).toBe(false); // the remote play() has not answered: not ready
     x.answers.remote?.();
     expect(await settled(ready)).toBe(true);
-    expect(x.output?.context.settling?.()).toBeNull();
+    expect(await settled(x.output?.context.settling?.() ?? undefined)).toBe(false); // the next stream waits for its own reopen
     expect(x.codes).toEqual([]);
     expect(x.output?.context.outputLatency).toBeCloseTo(0.02 + NOMINAL_DELAY_S, 6);
   });
@@ -517,7 +520,7 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     expect(await settled(ready)).toBe(true);
     expect(x.codes).toEqual(['loopback-timeout']);
     expect(x.r.element.srcObject).toBe(x.r.stream);
-    expect(x.output?.context.settling?.()).toBeNull();
+    expect(await settled(x.output?.context.settling?.() ?? undefined)).toBe(false); // the next stream waits for its own reopen
   });
 
   test('a remote play() refused or never answered: Direct is restored and ITS play() is awaited before the start is ready', async () => {
@@ -569,7 +572,7 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     expect(player.ready?.()).not.toBeNull();
     await wait(60); // the deadline passes: Direct again
     expect(await settled(ready)).toBe(true);
-    expect(player.ready?.()).toBeNull();
+    expect(await settled(player.ready?.() ?? undefined)).toBe(false); // the next stream waits for its own reopen
     // And a reply after that plays like any Direct reply: scheduled at once, no await in the player.
     player.play([Uint8Array.of(1)], 1_600, 0);
     await later();
@@ -598,7 +601,7 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     x.output?.release();
     expect(await settled(ready)).toBe(true);
     expect(x.l.log.closed).toBe(2);
-    expect(x.output?.context.settling?.()).toBeNull();
+    expect(await settled(x.output?.context.settling?.() ?? undefined)).toBe(false); // released: the next start waits for its own reopen
   });
 
   test('Direct (the default): no waiting at all — start makes no pending route, reopen returns nothing to wait for', () => {
@@ -641,5 +644,181 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     await later();
     expect(player.scheduled?.()).toBe(2);
     expect(x.output?.context.outputLatency).toBe(0.02);
+  });
+});
+
+describe('every route change is an attempt with its own readiness (fix round 4)', () => {
+  afterEach(() => forgetVoiceOutput());
+  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+  const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(640), close: () => undefined };
+  const settled = (promise: Promise<void> | undefined): Promise<boolean> =>
+    promise === undefined
+      ? Promise.resolve(true)
+      : Promise.race([promise.then(() => true), wait(15).then(() => false)]);
+
+  const startRig = (over: { deadlineMs?: number; restoreMs?: number } = {}) => {
+    const r = rig();
+    const l = loopbackRig();
+    const codes: string[] = [];
+    const output = createVoiceOutput(
+      {
+        ...r.environment,
+        route: () => 'loopback',
+        createPeer: l.factory,
+        connectDeadlineMs: over.deadlineMs ?? 500,
+        restoreDeadlineMs: over.restoreMs ?? 500,
+      },
+      code => codes.push(code),
+    );
+    const answers: { remote?: () => void; direct?: () => void } = {};
+    const direct = r.element.play;
+    let stallDirect = false;
+    let stallRemote = false;
+    r.element.play = () =>
+      r.element.srcObject === l.remote
+        ? stallRemote
+          ? new Promise<void>(resolve => {
+              answers.remote = resolve;
+            })
+          : direct()
+        : stallDirect
+          ? new Promise<void>(resolve => {
+              answers.direct = resolve;
+            })
+          : direct();
+    return {
+      r,
+      l,
+      codes,
+      output,
+      answers,
+      stallRemote: (on = true) => (stallRemote = on),
+      stallDirect: (on = true) => (stallDirect = on),
+    };
+  };
+
+  test('finding 1 (option b): a stream that opens after a settled route waits for ITS OWN reopen, so no line is sent into the pending remote play', async () => {
+    const x = startRig();
+    x.output?.start();
+    await x.output?.reopen(); // stream 1: settled on the loopback
+    const player = createReplyPlayer(x.output?.context, async () => clip);
+    // Stream 2 (a reconnect or a link-class switch in the same voice session) opens: the stream reads ready() BEFORE its mic reopens.
+    const routing = player.ready?.();
+    expect(routing).not.toBeNull();
+    expect(routing).not.toBeUndefined();
+    x.stallRemote();
+    // Its microphone is live: the reopen starts a new attempt, whose remote play() is pending.
+    const reopened = x.output?.reopen();
+    await later();
+    expect(await settled(routing ?? undefined)).toBe(false); // lines are still waiting
+    expect(await settled(reopened)).toBe(false);
+    x.answers.remote?.();
+    expect(await settled(routing ?? undefined)).toBe(true); // released by that attempt, and only then
+    expect(await settled(reopened)).toBe(true);
+  });
+
+  test('finding 1: through the real stream, lines wait for the reopen the new microphone makes, and are sent only once its route settled', async () => {
+    const x = startRig();
+    x.output?.start();
+    await x.output?.reopen();
+    x.stallRemote();
+    const player = createReplyPlayer(x.output?.context, async () => clip);
+    const sent: (string | Uint8Array)[] = [];
+    let listeners!: PluginSocketListeners;
+    const client = {
+      socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+        listeners = given;
+        return { send: (frame: string | Uint8Array) => void sent.push(frame), close: () => undefined };
+      },
+    };
+    let micRouting: Promise<void> | undefined;
+    const handle = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      {
+        start: async () => {
+          await later(); // getUserMedia
+          micRouting = x.output?.reopen();
+          await micRouting;
+        },
+        setMuted: () => undefined,
+        stop: () => undefined,
+      },
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      { player },
+    );
+    const speaks = (): number =>
+      sent.filter(frame => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES).length;
+    handle.speak('Adopted line.');
+    listeners.onOpen?.();
+    await wait(20); // the mic's reopen has run and its remote play() is pending
+    expect(micRouting).toBeDefined();
+    expect(speaks()).toBe(0);
+    x.answers.remote?.();
+    await wait(20);
+    expect(speaks()).toBe(1);
+  });
+
+  test('finding 2: an old attempt’s Direct restore can never resolve a newer attempt’s readiness', async () => {
+    const x = startRig({ restoreMs: 400 });
+    x.output?.start();
+    await x.output?.reopen(); // stream 1 settled on the loopback
+    x.stallDirect();
+    x.l.peers[1]?.state('failed'); // peer lost: Direct restore begins, its play() pending
+    await later();
+    expect(x.codes).toEqual(['loopback-lost']);
+    // Stream 2 opens and reopens within the same voice session, with its remote play() pending.
+    const routing = x.output?.context.settling?.();
+    x.stallRemote();
+    x.stallDirect(false);
+    const reopened = x.output?.reopen();
+    await later();
+    x.answers.direct?.(); // the OLD restore's Direct play() now resolves
+    await later();
+    expect(await settled(routing ?? undefined)).toBe(false);
+    expect(await settled(reopened)).toBe(false);
+    x.answers.remote?.();
+    expect(await settled(routing ?? undefined)).toBe(true);
+    expect(await settled(reopened)).toBe(true);
+  });
+
+  test('finding 3: a Direct restore that stalls past its deadline routes scheduled sound straight to the hardware, and logs it', async () => {
+    const x = startRig({ restoreMs: 40 });
+    x.output?.start();
+    await x.output?.reopen();
+    const player = createReplyPlayer(x.output?.context, async () => clip);
+    x.stallDirect();
+    x.l.peers[0]?.state('failed'); // peer lost mid-reply, Direct play() never answers
+    await later();
+    expect(x.output?.context.destination).toBe(x.r.node); // within the restore window: still the node
+    await wait(80);
+    expect(x.codes).toEqual(['loopback-lost', 'loopback-restore-stalled']);
+    expect(x.output?.context.destination).toBe(x.r.hardware);
+    x.r.log.connected.length = 0;
+    player.play([Uint8Array.of(1)], 640, 0);
+    await later();
+    expect(x.r.log.connected).toEqual([x.r.hardware]);
+    // Late, Direct's play() answers: the latch holds for the rest of the session.
+    x.answers.direct?.();
+    await later();
+    expect(x.output?.context.destination).toBe(x.r.hardware);
+    // A new voice-mode session starts clean.
+    x.output?.release();
+    x.output?.start();
+    await x.output?.reopen();
+    expect(x.output?.context.destination).toBe(x.r.node);
+  });
+
+  test('finding 3: Direct (OFF) is untouched: a stalled play never moves the sound off the node and nothing is logged', async () => {
+    const r = rig();
+    const codes: string[] = [];
+    const output = createVoiceOutput({ ...r.environment, restoreDeadlineMs: 10 }, code => codes.push(code));
+    r.playPolicy(() => 'hang');
+    output?.start();
+    output?.reopen();
+    await wait(40);
+    expect(codes).toEqual([]);
+    expect(output?.context.destination).toBe(r.node);
   });
 });

@@ -115,7 +115,7 @@ export function createVoiceOutput(
     const play = (): Promise<void> =>
       element.play().then(
         () => {
-          routed = node;
+          if (!hardware) routed = node;
         },
         (cause: unknown) => {
           routed = real.destination;
@@ -136,24 +136,42 @@ export function createVoiceOutput(
      * is playing, or Direct is again). Voice mode is not ready before then: the microphone does not start capturing and the lines
      * waiting for the stream are not sent, so no reply can exist while the element changes route and nothing is ever held.
      */
-    let starting: { readonly promise: Promise<void>; readonly end: () => void } | null = null;
-    const beginStarting = (): void => {
-      if (starting !== null) return;
+    type Starting = { readonly promise: Promise<void>; readonly end: () => void; owner: number | null };
+    let starting: Starting | null = null;
+    /** The window the attempt in progress (or its Direct restore) settles: only that attempt ends it. */
+    let attemptWindow: Starting | null = null;
+    /** True once a Direct restore stalled: sound goes straight to the hardware for the rest of the session. */
+    let hardware = false;
+    const newWindow = (): Starting => {
       let end = (): void => undefined;
-      starting = { promise: new Promise<void>(resolve => (end = resolve)), end };
+      const promise = new Promise<void>(resolve => (end = resolve));
+      return { promise, end, owner: null };
     };
-    const endStarting = (): void => {
-      const held = starting;
-      starting = null;
-      held?.end();
+    const endWindow = (window: Starting | null): void => {
+      if (window === null) return;
+      if (starting === window) starting = null;
+      if (attemptWindow === window) attemptWindow = null;
+      window.end();
     };
-    /** Resolves when `promise` does, or after `ms`, whichever is first. */
-    const within = (promise: Promise<void>, ms: number): Promise<void> =>
-      new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, ms);
+    /** Every stream that opens needs ITS OWN reopen's route settled: a window no attempt owns yet, or a fresh one. */
+    const awaitNextAttempt = (): Starting => {
+      if (starting === null || starting.owner !== null) starting = newWindow();
+      return starting;
+    };
+    /** The attempt `mine` takes the window that is waiting for one. */
+    const claimWindow = (mine: number): Starting => {
+      const window = awaitNextAttempt();
+      window.owner = mine;
+      attemptWindow = window;
+      return window;
+    };
+    /** Resolves `true` when `promise` does, `false` after `ms` if it has not. */
+    const within = (promise: Promise<void>, ms: number): Promise<boolean> =>
+      new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(false), ms);
         void promise.then(() => {
           clearTimeout(timer);
-          resolve();
+          resolve(true);
         });
       });
     const wantsLoopback = (): boolean => environment.route?.() === 'loopback' && environment.createPeer !== undefined;
@@ -169,12 +187,24 @@ export function createVoiceOutput(
       loop?.close();
       loop = null;
       onRemote = false;
-      if (code === undefined) return;
+      // Superseded or released: its window is let go now (a lost route keeps it until Direct plays).
+      if (code === undefined) {
+        endWindow(attemptWindow);
+        return;
+      }
       report(code);
       element.srcObject = node.stream;
-      const waiting = starting;
-      void within(play(), environment.restoreDeadlineMs ?? RESTORE_DEADLINE_MS).then(() => {
-        if (starting === waiting) endStarting();
+      // This restore settles only the attempt that began it: a newer attempt bumps `generation` and owns its own window.
+      const mine = generation;
+      const owned = attemptWindow;
+      void within(play(), environment.restoreDeadlineMs ?? RESTORE_DEADLINE_MS).then(played => {
+        if (!played && mine === generation) {
+          // Direct's play is stalled: scheduled sound would render into a silent element. It goes to the hardware instead.
+          hardware = true;
+          routed = real.destination;
+          report('loopback-restore-stalled');
+        }
+        if (mine === generation) endWindow(owned);
       });
     };
     /**
@@ -183,14 +213,14 @@ export function createVoiceOutput(
      * refused, or the deadline passes, the element goes back to the direct stream (the node it was fed all along), Direct's own
      * `play()` is awaited (bounded) and the log says so. Only then does {@link starting} end.
      */
-    const connectLoopback = (): void => {
+    const connectLoopback = (): Promise<void> | undefined => {
       const makePeer = environment.createPeer;
       if (!wantsLoopback() || makePeer === undefined) {
-        endStarting();
-        return;
+        endWindow(starting);
+        return undefined;
       }
-      beginStarting();
       const mine = generation;
+      const mineWindow = claimWindow(mine);
       const deadlineMs = environment.connectDeadlineMs ?? CONNECT_DEADLINE_MS;
       const attempt = openLoopback(node.stream as LoopbackStream, makePeer, deadlineMs);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -211,7 +241,7 @@ export function createVoiceOutput(
           clearTimeout(timer);
           abandon = null;
           report(typeof code === 'string' ? code : 'loopback-refused');
-          endStarting();
+          endWindow(mineWindow);
           return;
         }
         if (connection === 'expired') {
@@ -246,10 +276,11 @@ export function createVoiceOutput(
         abandon = null;
         // Only now is the sound heard `delayS()` later than the context's clock says.
         onRemote = true;
-        routed = node;
-        endStarting();
+        if (!hardware) routed = node;
+        endWindow(mineWindow);
       };
       void run();
+      return mineWindow.promise;
     };
     const context: SharedOutputContext = {
       get currentTime() {
@@ -270,7 +301,8 @@ export function createVoiceOutput(
         return lag();
       },
       // Non-null from the tap until the route has settled (loopback chosen only): voice mode is not ready before it.
-      settling: () => starting?.promise ?? null,
+      // A stream that opens on the loopback waits for the route attempt ITS microphone makes, never for an earlier, settled one.
+      settling: () => (wantsLoopback() ? awaitNextAttempt().promise : (starting?.promise ?? null)),
       // The echo canceller's clock (`echo-reference.ts`): read through, so its timeline is the output's own, not a main-thread read.
       ...(real.getOutputTimestamp === undefined
         ? {}
@@ -298,7 +330,7 @@ export function createVoiceOutput(
         void real.resume().catch(ignore);
         void play();
         // The route is settled before voice mode is ready, so from the tap until then the reply stream waits (Direct: never).
-        if (wantsLoopback()) beginStarting();
+        if (wantsLoopback()) awaitNextAttempt();
       },
       ensurePlaying: () => {
         if (!element.paused) return;
@@ -312,7 +344,8 @@ export function createVoiceOutput(
         const wasLooped = loop !== null;
         goDirect();
         if (wasLooped) element.srcObject = node.stream;
-        endStarting();
+        hardware = false;
+        endWindow(starting);
       },
       reopen: () => {
         // Same element (iOS lets only the one the tap played keep playing, and its Media Session wiring stays), same stream node:
@@ -323,8 +356,7 @@ export function createVoiceOutput(
         void play();
         // The loopback (when this device chose it) is made now, opened after the microphone like the sink above, and the caller
         // WAITS for it: the route has settled (loopback playing, or Direct again) before the first turn can be sent.
-        connectLoopback();
-        return starting?.promise;
+        return connectLoopback();
       },
     };
   } catch {
