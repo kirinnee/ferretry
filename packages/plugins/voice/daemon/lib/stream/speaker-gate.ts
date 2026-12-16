@@ -153,10 +153,13 @@ export class SpeakerGate {
    * Where the speech of the open turn ends, given where the voice detector says it ends (`end`) and where the turn began (both
    * sample offsets). Once the lock is locked (or learning again), a newest window that is another voice counts as silence: the speech ends where the
    * caller's last window did, so a TV cannot hold a turn open and a turn whose first windows are all another voice ends at once.
+   * NOT for a turn that began over the reply: the reply heard back through the microphone is another voice's windows too, and
+   * ending that turn early would restart the engine's stream under the owner's own "Stop." (its live words, which the page cuts
+   * the reply on, would come a whole interim tick later). The lock filters what is SENT: that turn is judged when it ends.
    */
   limit(end: number, turnStart: number): number {
     this.pulledBack = false;
-    if (this.current === undefined || this.lock?.judging !== true) return end;
+    if (this.current === undefined || this.overReply || this.lock?.judging !== true) return end;
     const caller = callerEndMs(this.windows);
     if (caller === undefined) return end;
     const limited = Math.min(end, turnStart + Math.round((caller / 1000) * SECOND));

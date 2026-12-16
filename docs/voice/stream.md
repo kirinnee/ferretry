@@ -23,7 +23,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   when the stream ends). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
   person talks, each labelled `me` (cosine >= 0.40), `other` (< 0.30) or `unsure` (between; it takes its neighbours' label), so
   a TV that never stops cannot merge with the person into one turn that passes. Once locked, an `other` window counts as
-  silence for the pause that ends a turn, and only the words (by the engine's word times) that fall in the caller's windows are
+  silence for the pause that ends a turn (except in a turn that began over the reply: the reply heard back is another voice too, and ending that turn early would delay the live words the page cuts the reply on — the lock filters only what is SENT, never the open turn's live words), and only the words (by the engine's word times) that fall in the caller's windows are
   sent; a lookalike voice that passes window by window is cut by **stage 2**: a locked turn's `me` windows are embedded as one
   stretch (the last 6 s at most, started beside the last window and the decode, so the verdict waits for one embed) and
   compared with the **current** print (the one the windows are judged against, as adapted; after `me` it is the one learned again): a stretch of 3 s or more must score at least 0.47, one of 1.5 s or
