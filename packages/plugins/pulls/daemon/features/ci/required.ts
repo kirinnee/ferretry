@@ -9,11 +9,17 @@ import {
 import type { GithubClient } from '../../adapters/github/client.ts';
 import type { ChecksScope } from './checks-on.ts';
 
-/** What branch protection answers: the older `contexts` names and the newer `checks` (a name and the app it comes from). */
-const RequiredPayload = z.object({
-  contexts: z.array(z.string()).optional(),
-  checks: z.array(z.object({ context: z.string() })).optional(),
-});
+/**
+ * What branch protection answers: the older `contexts` names and the newer `checks` (a name and the app it comes from).
+ * AT LEAST ONE of the two arrays must be there (an explicit empty array is an answer: nothing is required): a body with
+ * neither says nothing about what is required, so it is `unknown`, never an empty set.
+ */
+const RequiredPayload = z
+  .object({
+    contexts: z.array(z.string()).optional(),
+    checks: z.array(z.object({ context: z.string() })).optional(),
+  })
+  .refine(body => body.contexts !== undefined || body.checks !== undefined);
 
 const unknown = (why: string): RequiredChecks => ({ kind: 'unknown', why });
 
@@ -23,7 +29,7 @@ const unknown = (why: string): RequiredChecks => ({ kind: 'unknown', why });
  * - `unprotected`: ONLY GitHub's own 404 saying `Branch not protected` or `Required status checks not enabled`.
  * - `unreadable`: a 403, or a 404 that is not one of those (the token has no admin rights, or cannot see the branch):
  *   the caller falls back to the spec's `Built check` names and says so.
- * - `unknown`: anything else (a server error, a timeout, a paused rate budget, a 401, an odd body, a name that is empty or
+ * - `unknown`: anything else (a server error, a timeout, a paused rate budget, a 401, an odd body or one with neither a `contexts` nor a `checks` array, a name that is empty or
  *   too long, more names than {@link MAX_REQUIRED_CHECKS}). Names are NEVER truncated or dropped: a shrunken set would let a
  *   merge through, so a set that does not fit is `unknown`. The caller does not judge on `unknown`.
  * Rulesets are not read (a declared gap).

@@ -55,7 +55,13 @@ describe('the `pulls` port: checksOn and requiredChecks', () => {
       check_runs: [check(1, 'unit', 'completed', 'failure'), check(2, 'unit', 'completed', 'success')],
     });
     github.set(`/repos/octo/widgets/commits/${SHA}/status?per_page=100`, { statuses: [] });
-    expect(await port.checksOn(P1, REPO, SHA.toUpperCase())).toEqual([{ name: 'unit', sha: SHA, status: 'pass' }]);
+    github.set(`/repos/octo/widgets/commits/${SHA}/check-suites?per_page=100`, {
+      check_suites: [{ id: 1, status: 'completed', conclusion: 'success' }],
+    });
+    expect(await port.checksOn(P1, REPO, SHA.toUpperCase())).toEqual({
+      kind: 'read',
+      checks: [{ name: 'unit', sha: SHA, status: 'pass' }],
+    });
   });
 
   test('requiredChecks reads branch protection through the git-accounts seam', async () => {
@@ -77,22 +83,28 @@ describe('the `pulls` port: checksOn and requiredChecks', () => {
     expect((await port.requiredChecks(P1, REPO, 'blip')).kind).toBe('unknown');
   });
 
-  test('a project that cannot be resolved, a repository it does not hold or an unusable commit is [] and asks GitHub nothing', async () => {
+  test('a project that cannot be resolved, a repository it does not hold or an unusable commit is unknown and asks GitHub nothing', async () => {
     const { github, port } = await boot();
-    expect(await port.checksOn('22222222-2222-4222-8222-222222222222', REPO, SHA)).toEqual([]);
+    expect((await port.checksOn('22222222-2222-4222-8222-222222222222', REPO, SHA)).kind).toBe('unknown');
     expect((await port.requiredChecks('22222222-2222-4222-8222-222222222222', REPO, 'main')).kind).toBe('unknown');
-    expect(await port.checksOn(P1, { owner: 'octo', name: 'other' }, SHA)).toEqual([]);
+    expect((await port.checksOn(P1, { owner: 'octo', name: 'other' }, SHA)).kind).toBe('unknown');
     expect((await port.requiredChecks(P1, { owner: 'octo', name: 'other' }, 'main')).kind).toBe('unknown');
-    expect(await port.checksOn(P1, REPO, 'not a sha')).toEqual([]);
+    expect((await port.checksOn(P1, REPO, 'not a sha')).kind).toBe('unknown');
     // A short sha is not the head the judge reads.
-    expect(await port.checksOn(P1, REPO, SHA.slice(0, 7))).toEqual([]);
+    expect((await port.checksOn(P1, REPO, SHA.slice(0, 7))).kind).toBe('unknown');
     expect(github.seen).toEqual([]);
   });
 
-  test('a read that does not answer is [] for the judge, never a throw', async () => {
+  test('a read that does not answer is unknown for the judge, never a throw or a partial read', async () => {
     const { github, port } = await boot();
     github.set(`/repos/octo/widgets/commits/${SHA}/check-runs?per_page=100`, { check_runs: [] });
     github.fail(`/repos/octo/widgets/commits/${SHA}/status?per_page=100`, 500);
-    expect(await port.checksOn(P1, REPO, SHA)).toEqual([]);
+    expect((await port.checksOn(P1, REPO, SHA)).kind).toBe('unknown');
+  });
+
+  test('a protection body with neither list is unknown through the port too', async () => {
+    const { github, port } = await boot();
+    github.set('/repos/octo/widgets/branches/main/protection/required_status_checks', { strict: true });
+    expect((await port.requiredChecks(P1, REPO, 'main')).kind).toBe('unknown');
   });
 });

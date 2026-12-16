@@ -83,6 +83,16 @@ export type CheckOnSha = z.infer<typeof CheckOnShaSchema>;
  * it (403, or a 404 for what it cannot see). `unknown`: no answer (a server error, a timeout, a paused budget, an odd body,
  * or more names than {@link MAX_REQUIRED_CHECKS}; never truncated). The judge does not judge on `unknown`.
  */
+/**
+ * What one commit's checks are, said as what was known. `read`: every list (check runs, commit statuses, check suites) was
+ * read to its end and well formed, so `checks` is the latest result per name (a name that is not in it was not reported).
+ * `unknown`: a list failed, was malformed, or was cut at the page bound: NO check is certified from a partial read and the
+ * judge does not judge on it. A check run whose result cannot be read makes THAT name `pending`, never a pass.
+ */
+export type ChecksRead =
+  | { readonly kind: 'read'; readonly checks: readonly CheckOnSha[] }
+  | { readonly kind: 'unknown'; readonly why: string };
+
 export type RequiredChecks =
   | { readonly kind: 'unprotected' }
   | { readonly kind: 'unreadable'; readonly why: string }
@@ -100,17 +110,16 @@ export interface PullsApi {
     branches: readonly string[],
   ): Promise<readonly BranchPullResult[]>;
   /**
-   * Every check's latest result on one commit (check runs and commit statuses; a re-run is collapsed; `stale` and
-   * `action_required` are `pending`, a cancelled or unknown outcome is `fail`). This is what the judge reads; the
-   * PR list's one CI word (`ci`) folds `stale` as a pass and is for display only. Never throws: a commit it cannot
-   * read, or a project, repository or account it cannot resolve, answers `[]`, which the judge reads as "not reported"
-   * and never passes.
+   * Every check's latest result on one commit, as a tagged {@link ChecksRead} (check runs, commit statuses and check
+   * suites; a re-run is collapsed; `stale` and `action_required` are `pending`, a cancelled or unknown outcome is `fail`).
+   * PASS IS CERTIFIED ONLY ON COMPLETE, WELL-FORMED EVIDENCE: a failed, malformed or incomplete list from any source
+   * (a 404 or a bad body mid-list, a next page still there at the page bound) is `unknown`, never a partial read; a run
+   * whose result cannot be read makes its name `pending`; a name whose only runs were skipped is `pass` ONLY when every
+   * check suite on the commit has completed, else `pending`. This is what the judge reads; the PR list's one CI word
+   * (`ci`) folds `stale` as a pass and is for display only. Never throws: a project, repository, account or commit it
+   * cannot resolve is `unknown`.
    */
-  checksOn(
-    project: string,
-    repo: { readonly owner: string; readonly name: string },
-    sha: string,
-  ): Promise<readonly CheckOnSha[]>;
+  checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
   /**
    * What branch protection requires on `branch`, as a tagged {@link RequiredChecks} (never a bare list): `required`
    * (the names, sorted, each once; never truncated), `unprotected` (only GitHub's own "not protected" 404),
