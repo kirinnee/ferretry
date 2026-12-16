@@ -59,6 +59,24 @@ export const BranchPullsAnswerSchema = z.strictObject({
 });
 export type BranchPullsAnswer = z.infer<typeof BranchPullsAnswerSchema>;
 
+/** The longest check name kept (a longer one is dropped, never cut: a cut name would match nothing GitHub knows). */
+export const MAX_CHECK_NAME = 500;
+/** The most required checks one branch answers. */
+export const MAX_REQUIRED_CHECKS = 100;
+export const CHECK_STATUSES = ['pass', 'fail', 'pending'] as const;
+export type CheckStatus = (typeof CHECK_STATUSES)[number];
+
+/**
+ * One check's LATEST result on one commit (a re-run is collapsed, never listed twice). It has the exact shape the round
+ * judge reads (`name`, `sha`, `status`), so the engine hands it over as it is.
+ */
+export const CheckOnShaSchema = z.strictObject({
+  name: z.string().min(1).max(MAX_CHECK_NAME),
+  sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  status: z.enum(CHECK_STATUSES),
+});
+export type CheckOnSha = z.infer<typeof CheckOnShaSchema>;
+
 export interface PullsApi {
   /**
    * The latest PR of each branch (see the file's head). Never throws: a project, repository or account it cannot resolve
@@ -69,6 +87,28 @@ export interface PullsApi {
     repo: { readonly owner: string; readonly name: string },
     branches: readonly string[],
   ): Promise<readonly BranchPullResult[]>;
+  /**
+   * Every check's latest result on one commit (check runs and commit statuses; a re-run is collapsed; `stale` and
+   * `action_required` are `pending`, a cancelled or unknown outcome is `fail`). This is what the judge reads; the
+   * PR list's one CI word (`ci`) folds `stale` as a pass and is for display only. Never throws: a commit it cannot
+   * read, or a project, repository or account it cannot resolve, answers `[]`, which the judge reads as "not reported"
+   * and never passes.
+   */
+  checksOn(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    sha: string,
+  ): Promise<readonly CheckOnSha[]>;
+  /**
+   * The check names branch protection requires on `branch`, sorted and each once. `[]` when the branch is unprotected,
+   * protection has no required checks, or the read was refused or did not answer (a token without admin rights reads
+   * 403 or 404): the caller decides what no required check means. Never throws.
+   */
+  requiredChecks(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    branch: string,
+  ): Promise<readonly string[]>;
   /**
    * The edge (P10): Ferretry just acted on a repository (a push, a PR opened or merged, a comment), so look at it now
    * instead of at the next timer tick. Never throws and never waits for the look: it answers what it scheduled
