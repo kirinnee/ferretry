@@ -839,6 +839,16 @@ describe('the capture clock', () => {
     expect(clock.arrive(1_150)).toBe(4);
     expect(clock.at(0)).toBe(950);
   });
+
+  test('how far the phone has been heard: the end of its newest unit, never ahead of when it arrived', () => {
+    const clock = new CaptureClock();
+    expect(clock.through()).toBeUndefined();
+    clock.arrive(1_040);
+    expect(clock.through()).toBe(1_040);
+    // The page dropped 1.5 s of sound: the next unit arrives late, and the heard sound stays behind the machine's clock.
+    clock.arrive(2_580);
+    expect(clock.through()).toBe(1_080);
+  });
 });
 
 /** The final decode answers when the test says so: the moment between "the pause was heard" and "the words are known". */
@@ -2199,6 +2209,35 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.sent).toHaveLength(1);
   });
 
+  /** The page dropped `ms` of sound (a busy phone): every later unit is placed that much early on the capture clock. */
+  const fallBehind = async (r: Rig, ms: number): Promise<void> => {
+    await r.talk(1_000);
+    await r.clock.advance(ms);
+  };
+
+  test('RED→GREEN: a phone that fell behind still gets the whole hold: a 2 s pause, then the rest, is ONE message', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await fallBehind(r, 1_500);
+    await firstHalf(r, 2_000);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_500, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toContain('our budget for dinner is thirty dollars');
+  });
+
+  test('a phone that fell behind has its held words sent at the hold of its own sound, never sooner', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await fallBehind(r, 1_500);
+    await firstHalf(r, 2_800);
+    expect(r.sent).toEqual([]);
+    await r.talk(1_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+  });
+
   test('a held turn and then Mute is sent at once', async () => {
     const r = await rig({ engine: takes(budget) });
     r.start(chat);
@@ -2649,10 +2688,29 @@ describe('the voice stream: the final words of a finished turn go out at once', 
     await r.talk(3_000);
     const sentLine = lines.find(line => line.message === 'voice.stream.sent');
     expect(sentLine).toBeDefined();
-    for (const key of ['pauseLagMs', 'flushMs', 'proofMs', 'sendMs']) {
+    for (const key of ['pauseLagMs', 'behindMs', 'flushMs', 'proofMs', 'sendMs']) {
       const value = sentLine?.fields?.[key];
       expect(Number.isInteger(value)).toBe(true);
     }
+  });
+
+  test('RED→GREEN: sound the phone never sent is behindMs, not pause lag: the pause is read on the phone’s own clock', async () => {
+    const lines: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
+    const r = await rig({
+      engine: { transcribe: async () => ({ text: 'please check the build', decodeMs: 1, realTimeFactor: 0 }) },
+      log: { info: (message, fields) => void lines.push({ message, ...(fields === undefined ? {} : { fields }) }) },
+    });
+    r.start(chat);
+    await r.talk(1_000);
+    await r.clock.advance(1_500); // the page dropped 1.5 s of sound
+    await r.talk(500);
+    await r.talk(2_500, { loud: true });
+    await r.talk(3_000);
+    const fields = lines.find(line => line.message === 'voice.stream.sent')?.fields;
+    // The quick pause (0.5 s) and at most one tick (0.2 s) and one unit past it; the lost 1.5 s is all in behindMs.
+    expect(fields?.pauseLagMs as number).toBeGreaterThanOrEqual(500);
+    expect(fields?.pauseLagMs as number).toBeLessThanOrEqual(800);
+    expect(fields?.behindMs as number).toBeGreaterThanOrEqual(1_500);
   });
 
   test('the sent log line carries how long the send itself took, and never the words', async () => {
