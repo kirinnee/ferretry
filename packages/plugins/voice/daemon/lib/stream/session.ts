@@ -27,7 +27,6 @@ import {
   type VoiceTurn,
   decodeSpeakerFrame,
   decodeUplinkUnit,
-  type SpeakerEmbedder,
 } from '../../../contract/index.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
 import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
@@ -61,8 +60,6 @@ export interface StreamParts {
   readonly nonce: () => string;
   /** `undefined` when Conversation is not loaded: a chat stream is then refused. */
   readonly send: SendMessage | undefined;
-  /** Speaker lock: voiceprints for a chat stream. Without it every voice is heard, as before the lock. */
-  readonly speaker?: SpeakerEmbedder;
   /** Live `fleet.use`: checked at start, each grant generation, each tick and before every send. */
   readonly mayChat: () => boolean;
   /** The ferret a name or an id means (the same rule a typed send's path uses); `undefined` when none or several do. */
