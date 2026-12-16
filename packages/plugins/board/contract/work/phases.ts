@@ -34,7 +34,8 @@ export interface TransitionContext {
   /** The spec has a proof check, so a make task is `proven` after `built`. */
   readonly hasProvenCheck: boolean;
   /**
-   * Discovery has nothing left that blocks: no blocking assumption is still open (`discoveryDone`). The spec and every
+   * Discovery is over: it ended `clear` with no blocking assumption open (`discoveryDone`), or triage asked for none and
+   * none is open. The spec and every
    * phase after it need it, however the task gets there (forward, or back from parked or stalled): see
    * `pastDiscovery`. Derive it with `phaseContextOf` so one owner decides it.
    */
@@ -180,7 +181,7 @@ const refuseFor = (from: CardStage, to: CardStage, ctx: TransitionContext): Move
     if (isAfterDiscovery(to) && !pastDiscovery(ctx)) {
       return {
         code: 'discovery-open',
-        reason: `a blocking assumption is still open, so a ${from} task cannot resume at ${to}`,
+        reason: `discovery has not ended clear with every blocking assumption settled, so a ${from} task cannot resume at ${to}`,
       };
     }
     return {
@@ -195,7 +196,10 @@ const refuseFor = (from: CardStage, to: CardStage, ctx: TransitionContext): Move
     };
   }
   if (isPhase(from) && isAfterDiscovery(to) && !pastDiscovery(ctx)) {
-    return { code: 'discovery-open', reason: 'a blocking assumption is still open, so the spec cannot start' };
+    return {
+      code: 'discovery-open',
+      reason: 'discovery has not ended clear with every blocking assumption settled, so the task cannot move past it',
+    };
   }
   if (from === 'triage' && to === 'discovery') {
     return { code: 'discovery-not-needed', reason: 'triage did not ask for discovery' };

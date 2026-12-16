@@ -12,8 +12,15 @@ import {
   routeAfterTriage,
   triageDepth,
   triageDisagreement,
+  type DiscoveryOutcome,
+  type PhaseFacts,
+  type TrackedAssumption,
+  type TriageRecord,
 } from '../../../contract/index.ts';
 import { clarity, triage } from './fixtures.ts';
+
+const trackedSettled = (record: TriageRecord): readonly TrackedAssumption[] =>
+  record.assumptions.map(assumption => ({ ...assumption, status: 'settled' }));
 
 describe('the work kinds', () => {
   test('there are exactly four, and the old task kinds are not among them', () => {
@@ -176,6 +183,7 @@ describe('the triage record', () => {
 
 describe('the bucket and the discovery list agree', () => {
   const base = { kind: 'make', size: 'small', assumptions: [], risk: { level: 'low' }, emergency: false };
+  const goal = [{ text: 'the goal is not stated', blocking: true }];
 
   test('a partly clear task with no inquiry kinds is refused: it would go to Discovery with nothing to run', () => {
     const refused = TriageRecordSchema.safeParse({ ...base, clarity: clarity({ placeKnown: false }), discovery: null });
@@ -197,14 +205,19 @@ describe('the bucket and the discovery list agree', () => {
 
   test('a vague task must name scoping: it cannot go straight to its spec', () => {
     const vague = clarity({ doneCheckable: false }, true);
-    const none = TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: null });
+    const none = TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: null, assumptions: goal });
     expect(none.success).toBe(false);
     expect(none.error?.issues[0]?.path).toEqual(['discovery']);
-    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey'] }).success).toBe(false);
-    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['scoping'] }).success).toBe(true);
-    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey', 'scoping'] }).success).toBe(
-      true,
-    );
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey'], assumptions: goal }).success,
+    ).toBe(false);
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['scoping'], assumptions: goal }).success,
+    ).toBe(true);
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey', 'scoping'], assumptions: goal })
+        .success,
+    ).toBe(true);
   });
 
   test('a blocking assumption contradicts "no blocking unknowns: yes", in every bucket', () => {
@@ -236,7 +249,8 @@ describe('the bucket and the discovery list agree', () => {
 });
 
 describe('phaseContextOf: the one owner of the phase context', () => {
-  const facts = { splits: false, hasProvenCheck: false, resumeTo: null } as const;
+  const facts = { splits: false, hasProvenCheck: false, resumeTo: null, discoveryOutcome: null } as const;
+  const clear = { outcome: 'clear' } as const;
   const partly = triage({ clarity: clarity({ placeKnown: false }), discovery: ['survey'] });
 
   test('discovery is needed exactly when the record names inquiry kinds', () => {
@@ -245,7 +259,9 @@ describe('phaseContextOf: the one owner of the phase context', () => {
   });
 
   test('it carries the kind and the spec facts', () => {
-    expect(phaseContextOf(triage({ kind: 'act' }), { splits: true, hasProvenCheck: true, resumeTo: 'work' })).toEqual({
+    expect(
+      phaseContextOf(triage({ kind: 'act' }), { ...facts, splits: true, hasProvenCheck: true, resumeTo: 'work' }),
+    ).toEqual({
       kind: 'act',
       needsDiscovery: false,
       discoveryCleared: true,
@@ -261,13 +277,14 @@ describe('phaseContextOf: the one owner of the phase context', () => {
       discovery: ['survey'],
       assumptions: [{ text: 'Need access', blocking: true }],
     });
-    expect(phaseContextOf(blocked, facts).discoveryCleared).toBe(false);
+    const ended = { ...facts, discoveryOutcome: clear };
+    expect(phaseContextOf(blocked, ended).discoveryCleared).toBe(false);
     expect(
-      phaseContextOf(blocked, { ...facts, assumptions: [{ text: 'Need access', blocking: true, status: 'settled' }] })
+      phaseContextOf(blocked, { ...ended, assumptions: [{ text: 'Need access', blocking: true, status: 'settled' }] })
         .discoveryCleared,
     ).toBe(true);
     const soft = { ...partly, assumptions: [{ text: 'maybe', blocking: false }] };
-    expect(phaseContextOf(soft, facts).discoveryCleared).toBe(true);
+    expect(phaseContextOf(soft, ended).discoveryCleared).toBe(true);
   });
 
   test('the context it derives lets a triaged partly task enter discovery and not skip it', () => {
@@ -281,6 +298,7 @@ describe('phaseContextOf: the one owner of the phase context', () => {
       kind: 'make',
       size: 'small',
       clarity: clarity({ doneCheckable: false }, true),
+      assumptions: [{ text: 'the goal is not stated', blocking: true }],
       discovery: ['scoping'],
       risk: { level: 'low' },
       emergency: false,
@@ -290,6 +308,10 @@ describe('phaseContextOf: the one owner of the phase context', () => {
     expect(context.needsDiscovery).toBe(true);
     expect(moveTo('triage', 'spec', context).ok).toBe(false);
     expect(moveTo('triage', 'discovery', context).ok).toBe(true);
+    // the second hop: Discovery has not ended, so it cannot hand over to the spec
+    expect(context.discoveryCleared).toBe(false);
+    const second = moveTo('discovery', 'spec', context);
+    expect(second.ok ? null : second.error.code).toBe('discovery-open');
   });
 
   test('triage cannot move to the spec with a blocking assumption open, even with no discovery named', () => {
@@ -300,5 +322,134 @@ describe('phaseContextOf: the one owner of the phase context', () => {
     const refused = moveTo('triage', 'spec', context);
     expect(refused.ok ? null : refused.error.code).toBe('discovery-open');
     expect(allowedMoves('triage', context)).not.toContain('spec');
+  });
+});
+
+describe('Discovery must END before the spec: the gate is the outcome, not an empty assumption list', () => {
+  const facts = { splits: false, hasProvenCheck: false, resumeTo: null, discoveryOutcome: null } as const;
+  const base = { kind: 'make', size: 'small', risk: { level: 'low' }, emergency: false } as const;
+  const hop = (record: TriageRecord, over: Partial<PhaseFacts> = {}) =>
+    moveTo('discovery', 'spec', phaseContextOf(record, { ...facts, ...over }));
+  const refusedAs = (result: ReturnType<typeof hop>) => (result.ok ? null : result.error.code);
+
+  // P1: vague, scoping named, one blocking assumption for the unclear goal
+  const p1 = TriageRecordSchema.parse({
+    ...base,
+    clarity: clarity({ doneCheckable: false }, true),
+    discovery: ['scoping'],
+    assumptions: [{ text: 'what the owner wants is not stated', blocking: true }],
+  });
+  // P2: partly, only question 5 is no, one blocking assumption names it
+  const p2 = TriageRecordSchema.parse({
+    ...base,
+    clarity: clarity({ noBlockingUnknowns: false }),
+    discovery: ['investigation'],
+    assumptions: [{ text: 'the cause is unknown', blocking: true }],
+  });
+  // P3: vague through question 5 (goal unclear too)
+  const p3 = TriageRecordSchema.parse({
+    ...base,
+    clarity: clarity({ noBlockingUnknowns: false }, true),
+    discovery: ['scoping'],
+    assumptions: [{ text: 'the goal is unclear', blocking: true }],
+  });
+  // a partly task whose only "no" is on questions 2-4: it lists no assumption at all
+  const quiet = TriageRecordSchema.parse({
+    ...base,
+    clarity: clarity({ placeKnown: false }),
+    discovery: ['survey'],
+  });
+
+  test.each([
+    ['P1 (vague, doneCheckable no)', p1],
+    ['P2 (partly, question 5 no)', p2],
+    ['P3 (vague, question 5 no)', p3],
+    ['a partly task with only questions 2-4 no and no assumption', quiet],
+  ])('%s: discovery -> spec is refused until Discovery ends clear', (_name, record) => {
+    expect(refusedAs(hop(record))).toBe('discovery-open');
+    expect(refusedAs(hop(record, { discoveryOutcome: null }))).toBe('discovery-open');
+  });
+
+  test.each<[string, DiscoveryOutcome]>([
+    ['inconclusive', { outcome: 'inconclusive', learned: 'the log was rotated', options: ['park', 'drop'] }],
+    ['fanned-out', { outcome: 'fanned-out', children: ['child-1'] }],
+  ])('an %s outcome keeps the spec closed, even with every assumption settled', (_name, outcome) => {
+    for (const record of [p1, p2, p3, quiet]) {
+      const settled = trackedSettled(record);
+      expect(refusedAs(hop(record, { discoveryOutcome: outcome, assumptions: settled }))).toBe('discovery-open');
+    }
+  });
+
+  test('a clear outcome with a blocking assumption still open keeps the spec closed', () => {
+    for (const record of [p1, p2, p3]) {
+      expect(refusedAs(hop(record, { discoveryOutcome: { outcome: 'clear' } }))).toBe('discovery-open');
+    }
+  });
+
+  test('a clear outcome with every blocking assumption settled opens the spec', () => {
+    for (const record of [p1, p2, p3, quiet]) {
+      const result = hop(record, { discoveryOutcome: { outcome: 'clear' }, assumptions: trackedSettled(record) });
+      expect(result.ok).toBe(true);
+    }
+  });
+
+  test('the same gate holds on the way back: a parked task cannot resume at the spec before Discovery ends', () => {
+    for (const record of [p1, p2, p3, quiet]) {
+      const context = phaseContextOf(record, { ...facts, resumeTo: 'spec' });
+      expect(moveTo('parked', 'spec', context).ok).toBe(false);
+    }
+  });
+
+  test('a task triage sent straight to the spec is not held by an absent outcome', () => {
+    const context = phaseContextOf(triage(), facts);
+    expect(context.needsDiscovery).toBe(false);
+    expect(moveTo('triage', 'spec', context).ok).toBe(true);
+  });
+});
+
+describe('the record must name what Discovery settles (answer 5 and the assumption list agree both ways)', () => {
+  const base = { kind: 'make', size: 'small', risk: { level: 'low' }, emergency: false } as const;
+  const blocking = [{ text: 'x', blocking: true }];
+  const soft = [{ text: 'x', blocking: false }];
+
+  test('answer 5 = no with no blocking assumption is refused (partly, P2)', () => {
+    const answers = clarity({ noBlockingUnknowns: false });
+    for (const assumptions of [[], soft]) {
+      const refused = TriageRecordSchema.safeParse({
+        ...base,
+        clarity: answers,
+        discovery: ['investigation'],
+        assumptions,
+      });
+      expect(refused.success).toBe(false);
+    }
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['investigation'], assumptions: blocking })
+        .success,
+    ).toBe(true);
+  });
+
+  test('answer 5 = no with no blocking assumption is refused (vague through question 5, P3)', () => {
+    const answers = clarity({ noBlockingUnknowns: false }, true);
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['scoping'], assumptions: soft }).success,
+    ).toBe(false);
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['scoping'], assumptions: blocking })
+        .success,
+    ).toBe(true);
+  });
+
+  test('a vague record must carry a blocking assumption for the unclear goal (P1)', () => {
+    const answers = clarity({ doneCheckable: false }, true);
+    for (const assumptions of [[], soft]) {
+      expect(
+        TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['scoping'], assumptions }).success,
+      ).toBe(false);
+    }
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery: ['scoping'], assumptions: blocking })
+        .success,
+    ).toBe(true);
   });
 });

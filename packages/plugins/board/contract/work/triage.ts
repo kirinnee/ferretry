@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import {
   AssumptionSchema,
+  type DiscoveryOutcome,
   discoveryDone,
   InquiryKindSchema,
   type TrackedAssumption,
@@ -104,7 +105,11 @@ const TriageRecordShape = z.strictObject({
 /**
  * The bucket and the discovery list must tell the same story: `partly` is "discovery then spec", so it names at least one
  * inquiry kind; `clear` has nothing left to find out, so it names none. (`vague` goes to a scoping find-out with the
- * owner, so its list names `scoping`.) A blocking assumption also contradicts a yes to "no blocking unknowns". Without this, a task could be sent to Discovery with nothing to run.
+ * owner, so its list names `scoping`.) Without this, a task could be sent to Discovery with nothing to run.
+ *
+ * The assumption list and answer 5 ("no blocking unknowns") must tell the same story in BOTH directions: a blocking
+ * assumption contradicts a yes, and a no must name what is unknown (at least one blocking assumption), so Discovery has
+ * something to settle. A vague task's unclear goal is itself a blocking unknown, so it carries one too.
  */
 export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null => {
   const bucket = clarityBucket(record.clarity);
@@ -117,8 +122,16 @@ export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): s
   if (bucket === 'vague' && !(record.discovery ?? []).includes('scoping')) {
     return 'a vague task is scoped with the owner first: discovery must name scoping';
   }
-  if (record.clarity.answers.noBlockingUnknowns && record.assumptions.some(assumption => assumption.blocking)) {
+  const hasBlocking = record.assumptions.some(assumption => assumption.blocking);
+  // A vague task's blocking assumption IS its unclear goal, which question 5 need not cover: only the others contradict.
+  if (record.clarity.answers.noBlockingUnknowns && hasBlocking && bucket !== 'vague') {
     return 'a blocking assumption is open, so "no blocking unknowns" cannot be yes: answer no or clear the assumption';
+  }
+  if (!record.clarity.answers.noBlockingUnknowns && !hasBlocking) {
+    return 'a blocking unknown was declared (question 5 is no): list it as a blocking assumption so discovery has it to settle';
+  }
+  if (bucket === 'vague' && !hasBlocking) {
+    return 'a vague task has an unclear goal: list it as a blocking assumption so scoping has it to settle';
   }
   return null;
 };
@@ -181,19 +194,30 @@ export interface PhaseFacts {
   readonly resumeTo: CardPhase | null;
   /** Discovery's assumptions as settled so far. Omitted: none are settled yet, so triage's own are all open. */
   readonly assumptions?: readonly TrackedAssumption[];
+  /**
+   * How Discovery ended, or `null` while it has not ended. When triage asked for discovery, it is the END that clears
+   * it: only `clear` does, and `inconclusive`, `fanned-out` or no outcome at all keep it closed.
+   */
+  readonly discoveryOutcome: DiscoveryOutcome | null;
 }
 
 /**
  * The ONE place the phase context is derived from a triage record: discovery is needed exactly when the record names
- * inquiry kinds, and it is cleared exactly when no blocking assumption is still open. Callers never set either by hand,
+ * inquiry kinds. It is cleared when no blocking assumption is still open AND, when discovery was asked for, it has
+ * ENDED `clear`: an empty assumption list alone is vacuous (a partly task with only questions 2-4 "no" lists none), so
+ * it cannot stand in for the inquiries having run. Callers never set either by hand,
  * so the route triage gives and the moves the phases allow cannot disagree. (`mitigate-first` is the one route that
  * is not a phase: the mitigation is an `act` child task, and this task still reads its own phases as usual.)
  */
-export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): TransitionContext => ({
-  kind: record.kind,
-  needsDiscovery: record.discovery !== null,
-  discoveryCleared: discoveryDone(facts.assumptions ?? trackAssumptions(record.assumptions)),
-  splits: facts.splits,
-  hasProvenCheck: facts.hasProvenCheck,
-  resumeTo: facts.resumeTo,
-});
+export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): TransitionContext => {
+  const needsDiscovery = record.discovery !== null;
+  const assumptionsSettled = discoveryDone(facts.assumptions ?? trackAssumptions(record.assumptions));
+  return {
+    kind: record.kind,
+    needsDiscovery,
+    discoveryCleared: assumptionsSettled && (!needsDiscovery || facts.discoveryOutcome?.outcome === 'clear'),
+    splits: facts.splits,
+    hasProvenCheck: facts.hasProvenCheck,
+    resumeTo: facts.resumeTo,
+  };
+};
