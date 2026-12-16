@@ -119,7 +119,7 @@ export const LOOPS_SCHEMA: readonly string[] = [
      round INTEGER NOT NULL,
      ruled_by TEXT NOT NULL,
      reason TEXT NOT NULL,
-     finding TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
      evidence_seen TEXT NOT NULL)`,
   'CREATE INDEX rulings_task ON rulings (task, seq)',
 ];

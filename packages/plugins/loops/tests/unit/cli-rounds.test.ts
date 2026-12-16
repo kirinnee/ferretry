@@ -42,7 +42,7 @@ function rig(answer: unknown) {
 }
 
 describe('fy round finding', () => {
-  const answer: FindingsAnswer = { task: 'F12', round: 1, findings: [FINDING] };
+  const answer: FindingsAnswer = { task: 'F12', round: 1, findings: [{ id: 'fnd-1', issue: 'iss-1' }] };
 
   test('flags become one finding: place split from its line, evidence from its kind, the id never sent', async () => {
     const r = rig(answer);
@@ -77,7 +77,7 @@ describe('fy round finding', () => {
       ],
     });
     expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toBeTruthy();
-    expect(r.out.join('')).toContain('fnd-1  issue iss-1  high rules');
+    expect(r.out.join('')).toContain('fnd-1  issue iss-1');
   });
 
   test('a file with no line is a file alone, and a path that merely holds a colon keeps it', async () => {
@@ -119,6 +119,61 @@ describe('fy round finding', () => {
     expect(await r.run('round finding', args, options as VerbInvocation['options'])).toBe(2);
     expect(r.sent).toEqual([]);
     expect(r.err.join('')).not.toBe('');
+  });
+});
+
+describe('how an option is written decides nothing about whether a finding blocks', () => {
+  const answer: FindingsAnswer = { task: 'F12', round: 1, findings: [{ id: 'fnd-1', issue: 'iss-1' }] };
+  const base = { lens: 'rules', severity: 'high', text: 'outside the diff', evidence: ['test:no reach'] };
+  const sentOf = async (options: Record<string, unknown>) => {
+    const r = rig(answer);
+    const code = await r.run('round finding', ['F12'], options as VerbInvocation['options']);
+    return { code, sent: r.sent, err: r.err.join('') };
+  };
+
+  test('--outside-diff=true is on, =false and --no-outside-diff are off', async () => {
+    expect((await sentOf({ ...base, 'outside-diff': 'true' })).sent[0]?.init.body).toMatchObject({
+      findings: [{ outsideDiff: true }],
+    });
+    expect((await sentOf({ ...base, 'outside-diff': 'false' })).sent[0]?.init.body).toMatchObject({
+      findings: [{ outsideDiff: false }],
+    });
+    expect((await sentOf({ ...base, 'outside-diff': false })).sent[0]?.init.body).toMatchObject({
+      findings: [{ outsideDiff: false }],
+    });
+  });
+
+  test.each([
+    ['a switch given a word', { ...base, 'outside-diff': 'yes' }],
+    ['--evidence with no value (it read as a switch)', { ...base, evidence: true }],
+    ['--evidence negated', { ...base, evidence: false }],
+    ['--issue with no value', { ...base, issue: true }],
+    ['--text with no value', { ...base, text: true }],
+    ['--at with no value', { ...base, at: true }],
+    ['--reach with no value', { ...base, reach: true }],
+    ['--lens given twice', { ...base, lens: ['rules', 'data'] }],
+    ['--json with no value', { json: true }],
+  ])('%s is a usage error and sends nothing', async (_name, options) => {
+    const got = await sentOf(options);
+    expect(got.code).toBe(2);
+    expect(got.sent).toEqual([]);
+    expect(got.err).toMatch(/--/u);
+  });
+
+  test('a verdict switch written as =true / =false is read, and a bare --sha is refused before any write', async () => {
+    const r = rig({ task: 'F12', round: 1, verdict: { reviewer: 'a', sha: HEAD, verdict: 'blocked' } });
+    expect(await r.run('round verdict', ['F12'], { ready: 'false', blocked: 'true', sha: HEAD })).toBe(0);
+    expect(r.sent[0]?.init.body).toEqual({ verdict: 'blocked', sha: HEAD });
+    expect(await r.run('round verdict', ['F12'], { ready: true, sha: true })).toBe(2);
+    expect(await r.run('round verdict', ['F12'], { ready: 'maybe', sha: HEAD })).toBe(2);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('--round with no value is refused, not read as "the latest"', async () => {
+    const r = rig({ task: 'F12', rounds: [], round: null, issues: [], rulings: [] });
+    expect(await r.run('round show', ['F12'], { round: true })).toBe(2);
+    expect(await r.run('round show', ['F12'], { json: 'maybe' })).toBe(2);
+    expect(r.sent).toEqual([]);
   });
 });
 

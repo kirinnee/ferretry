@@ -68,9 +68,14 @@ describe('a reviewer sends findings', () => {
     expect(answer.status).toBe(200);
     const json = answer.json<FindingsAnswer>();
     expect(json.round).toBe(1);
-    expect(json.findings.map(f => f.id)).toEqual(['fnd-1', 'fnd-2']);
-    expect(json.findings.map(f => f.issue)).toEqual(['iss-1', 'iss-2']);
-    expect(json.findings.every(f => f.reviewer === 'fy-helper')).toBe(true);
+    // a receipt: the ids the engine minted, never the words
+    expect(json.findings).toEqual([
+      { id: 'fnd-1', issue: 'iss-1' },
+      { id: 'fnd-2', issue: 'iss-2' },
+    ]);
+    expect(
+      w.db.rows<{ reviewer: string }>('SELECT reviewer FROM findings').every(f => f.reviewer === 'fy-helper'),
+    ).toBe(true);
     await w.host.stop();
   });
 
@@ -383,15 +388,17 @@ describe('rulings keep the proof they weighed', () => {
       .findings[0];
     if (sent === undefined) throw new Error('no finding');
     const input = {
-      finding: sent,
+      findingId: sent.id,
       round: 1,
       ruledBy: 'fy-lead',
       reason: 'a test double, not a bug',
       given: [{ kind: 'input' as const, detail: 'the double' }],
     };
+    const canonical = await store.finding(TASK, sent.id);
+    if (canonical === undefined) throw new Error('no stored finding');
+    const ruling = buildRuling({ ...input, finding: canonical });
     const stored = await store.addRuling('rule-1', 'fy-lead', TASK, input);
-    expect(stored).toEqual({ ok: true, value: buildRuling(input) });
-    const ruling = buildRuling(input);
+    expect(stored).toEqual({ ok: true, value: ruling });
     expect(await store.rulings(TASK)).toEqual([ruling]);
     expect((await store.addRuling('rule-2', 'fy-lead', 'F13', input)).ok).toBe(false);
     expect(await store.rulings('F13')).toEqual([]);

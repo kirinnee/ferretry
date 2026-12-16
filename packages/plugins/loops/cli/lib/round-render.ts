@@ -4,7 +4,7 @@ import type { FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract
 export const renderFindings = (answer: FindingsAnswer): string =>
   `${[
     `${String(answer.findings.length)} finding${answer.findings.length === 1 ? '' : 's'} recorded on ${answer.task} round ${String(answer.round)}`,
-    ...answer.findings.map(finding => `  ${finding.id}  issue ${finding.issue}  ${finding.severity} ${finding.lens}`),
+    ...answer.findings.map(finding => `  ${finding.id}  issue ${finding.issue}`),
   ].join('\n')}\n`;
 
 export const renderVerdict = (answer: VerdictAnswer): string =>

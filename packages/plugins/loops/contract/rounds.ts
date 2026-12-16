@@ -65,6 +65,13 @@ export const VerdictRequestSchema = z.strictObject({
 });
 export type VerdictRequest = z.infer<typeof VerdictRequestSchema>;
 
+/** What a person ruling may say, bounded so a ruling row always fits one read of the store. */
+export const RulingWordsSchema = z.strictObject({
+  ruledBy: Words(200),
+  reason: Words(MAX_TEXT),
+  given: z.array(z.strictObject({ kind: EvidenceKindSchema, detail: Words(MAX_TEXT) })).max(MAX_EVIDENCE),
+});
+
 /** The round a reader asks for; absent means the latest. */
 export const RoundQuerySchema = z.strictObject({ round: z.number().int().min(1).max(100_000).optional() });
 export type RoundQuery = z.infer<typeof RoundQuerySchema>;
@@ -113,11 +120,16 @@ export const RoundsAnswerSchema = z.strictObject({
 });
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 
-/** What a submission did: the findings as stored, with the ids and issues the engine gave them. */
+/**
+ * What a submission did: the ids and issues the engine gave each finding, in the order sent. A receipt, never the words: a batch
+ * of maximal findings is far more than one answer of the store can carry, and the reviewer sent them and knows them.
+ */
+export const FindingReceiptSchema = z.strictObject({ id: z.string().min(1), issue: z.string().min(1) });
+export type FindingReceipt = z.infer<typeof FindingReceiptSchema>;
 export const FindingsAnswerSchema = z.strictObject({
   task: RoundTaskSchema,
   round: z.number().int().min(1),
-  findings: z.array(FindingSchema),
+  findings: z.array(FindingReceiptSchema),
 });
 export type FindingsAnswer = z.infer<typeof FindingsAnswerSchema>;
 

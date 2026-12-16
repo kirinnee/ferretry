@@ -91,6 +91,8 @@ export interface WriteStamp {
   readonly caller: string;
   readonly requestId: string;
   readonly payload: unknown;
+  /** What a retry answers (a JSON text, at most 256 KiB); the default says only that it was done. */
+  readonly result?: string;
 }
 
 export class LoopsStore {
@@ -189,7 +191,7 @@ export class LoopsStore {
         caller: stamp.caller,
         requestId: stamp.requestId,
         digest: requestDigest(stamp.payload),
-        result: '{"ok":true}',
+        result: stamp.result ?? '{"ok":true}',
       },
       statements,
       changes: [{ ...mark, tombstone: false }],

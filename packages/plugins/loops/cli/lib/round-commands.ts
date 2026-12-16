@@ -14,17 +14,35 @@ const USAGE = 2;
 
 type RoundVerb = 'round show' | 'round finding' | 'round verdict';
 
+/** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
+class Usage extends Error {}
+
+/**
+ * The words an option holds, read the way the shell's one rule reads them (`--name value`, `--name=value`, a repeat is a list).
+ * An option that wants a value but was written bare (`--evidence --issue` reads `--evidence` as a switch) or negated
+ * (`--no-text`) is refused here, so a flag is never dropped and the write is never made without it.
+ */
+const wordsOf = (invocation: VerbInvocation, name: string): readonly string[] => {
+  const value = invocation.options[name];
+  if (value === undefined) return [];
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return [...(value as readonly string[])];
+  throw new Usage(`--${name} needs a value (\`--${name} <value>\` or \`--${name}=<value>\`)`);
+};
+/** The one value of an option that is given at most once. */
 const textOf = (invocation: VerbInvocation, name: string): string | undefined => {
-  const value = invocation.options[name];
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value[value.length - 1] as string | undefined;
-  return undefined;
+  const given = wordsOf(invocation, name);
+  if (given.length > 1) throw new Usage(`--${name} is given once, not ${String(given.length)} times`);
+  return given[0];
 };
-const listOf = (invocation: VerbInvocation, name: string): readonly string[] => {
+const listOf = wordsOf;
+/** A switch: `--name` and `--name=true` are on; `--no-name` and `--name=false` are off; anything else is not a switch's value. */
+const has = (invocation: VerbInvocation, name: string): boolean => {
   const value = invocation.options[name];
-  return typeof value === 'string' ? [value] : Array.isArray(value) ? [...(value as readonly string[])] : [];
+  if (value === undefined || value === false || value === 'false') return false;
+  if (value === true || value === 'true') return true;
+  throw new Usage(`--${name} is a switch: write it alone, or --${name}=true or --${name}=false`);
 };
-const has = (invocation: VerbInvocation, name: string): boolean => invocation.options[name] === true;
 
 /** `src/a.ts:40` is a file and a line; a name with no `:<digits>` ending is a file alone. */
 const placeOf = (at: string): { file: string; line?: number } => {
@@ -104,19 +122,30 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
     const task = invocation.args[0];
     return task === undefined || task === '' ? undefined : task;
   };
-  return {
+  const guarded =
+    (handler: VerbHandler): VerbHandler =>
+    async invocation => {
+      try {
+        return await handler(invocation);
+      } catch (error) {
+        if (error instanceof Usage) return usage(error.message);
+        throw error;
+      }
+    };
+  const verbs: Record<RoundVerb, VerbHandler> = {
     'round show': async invocation => {
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
       const round = textOf(invocation, 'round');
       if (round !== undefined && !/^[1-9][0-9]{0,5}$/u.test(round)) return usage('--round is a whole number from 1');
+      const json = has(invocation, 'json');
       const answer = RoundsAnswerSchema.parse(
         await client.call('GET /v1/rounds/:task', {
           params: { task },
           ...(round === undefined ? {} : { query: { round } }),
         }),
       );
-      io.out(has(invocation, 'json') ? JSON.stringify(answer) : renderRound(answer));
+      io.out(json ? JSON.stringify(answer) : renderRound(answer));
       return OK;
     },
     'round finding': async invocation => {
@@ -146,5 +175,10 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       io.out(renderVerdict(answer));
       return OK;
     },
+  };
+  return {
+    'round show': guarded(verbs['round show']),
+    'round finding': guarded(verbs['round finding']),
+    'round verdict': guarded(verbs['round verdict']),
   };
 }

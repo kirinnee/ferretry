@@ -7,7 +7,6 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import {
   type Finding,
-  FindingSchema,
   type FindingsAnswer,
   type FindingsRequest,
   RoundTaskSchema,
@@ -17,7 +16,7 @@ import {
 } from '../../contract/index.ts';
 import { type LoopCaller, callerKey } from './caller.ts';
 import type { RoundAuthority } from './round-authority.ts';
-import type { RoundRecord, RoundStore } from './round-store.ts';
+import { type RoundRecord, type RoundStore, findingsPayload, verdictPayload } from './round-store.ts';
 import { LoopsStoreError } from './store.ts';
 
 export interface RoundsServiceDeps {
@@ -74,19 +73,13 @@ export class RoundsService {
     const task = this.task(rawTask);
     return await asConflict(async () => {
       const { store } = this.deps;
-      const round = await this.roundOf(caller, task);
       const reviewer = callerKey(caller);
-      // A retry of a request that already landed answers what it made, even if the round has moved on since.
-      const earlier = await store.findingsByRequest(reviewer, requestId);
-      if (earlier.findings.length > 0) {
-        const same =
-          earlier.findings.length === request.findings.length &&
-          earlier.findings.every(
-            (finding, at) => finding.text === request.findings[at]?.text && finding.lens === request.findings[at]?.lens,
-          );
-        if (!same) throw conflict('that request id was already used for different findings');
-        return { task, round: earlier.round, findings: [...earlier.findings] };
-      }
+      // A request this caller already made answers where it FIRST landed, whatever the round has done since; the same id with
+      // anything else (another task, another operation, another word) is a conflict. Both are settled before the round is looked at.
+      const landed = await store.replayOf(reviewer, requestId, findingsPayload(task, request.findings));
+      if (landed !== undefined)
+        return { task, round: landed.round, findings: [...(await store.receiptOf(reviewer, requestId, landed))] };
+      const round = await this.roundOf(caller, task);
       this.underReview(task, round);
       for (const finding of request.findings) {
         if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
@@ -98,13 +91,18 @@ export class RoundsService {
       }
       const written = await store.submitFindings(
         { caller: reviewer, requestId },
-        { task, round: round.n, reviewer, findings: request.findings },
+        { task, round: round.n, findings: request.findings },
       );
       if (!written.ok)
         throw conflict(
-          `${task} round ${String(round.n)} cannot take these findings: it is full, or an issue named is not its own`,
+          `${task} round ${String(round.n)} cannot take these findings: it is no longer under review, it is full, or an issue named is not its own`,
         );
-      return { task, round: round.n, findings: written.value.map(finding => FindingSchema.parse(finding)) };
+      // An exact retry that raced this one is answered by the first request's round.
+      const first = (await store.replayOf(reviewer, requestId, findingsPayload(task, request.findings))) ?? {
+        task,
+        round: round.n,
+      };
+      return { task, round: first.round, findings: [...(await store.receiptOf(reviewer, requestId, first))] };
     });
   }
 
@@ -117,9 +115,11 @@ export class RoundsService {
     const task = this.task(rawTask);
     return await asConflict(async () => {
       const { store } = this.deps;
-      const round = await this.roundOf(caller, task);
       const reviewer = callerKey(caller);
       const verdict = { reviewer, sha: request.sha, verdict: request.verdict };
+      const landed = await store.replayOf(reviewer, requestId, verdictPayload(task, verdict));
+      if (landed !== undefined) return { task, round: landed.round, verdict };
+      const round = await this.roundOf(caller, task);
       this.underReview(task, round);
       if (round.headSha !== request.sha)
         throw conflict(
