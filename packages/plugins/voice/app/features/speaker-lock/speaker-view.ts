@@ -21,6 +21,9 @@ const LOCK_SENTENCES = {
   locked: 'Locked to your voice',
 } as const;
 
+/** After "It's me" the voiceprint is learned again from the person's next turns: say so, and what to do. */
+const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
+
 /** The note for a machine that cannot run the lock: said once per voice-mode session (the machine logs why). */
 export const UNAVAILABLE_SENTENCE = "Speaker lock can't run on this machine, so every voice is heard.";
 
@@ -51,10 +54,22 @@ export interface SpeakerView {
 
 export const HIDDEN: SpeakerView = { status: null, lock: null, unavailable: false, ask: null };
 
-/** `speaker` is the snapshot's key (or `undefined` when it has none); `answered` are the ask ids this stream was already answered. */
-export function speakerView(speaker: SpeakerSnapshot | undefined, answered: ReadonlySet<number>): SpeakerView {
+/**
+ * `speaker` is the snapshot's key (or `undefined` when it has none); `answered` are the ask ids this stream was already answered.
+ * `relearning`: the person answered "It's me" and the lock has not locked again yet, so `learning` asks for a sentence.
+ */
+export function speakerView(
+  speaker: SpeakerSnapshot | undefined,
+  answered: ReadonlySet<number>,
+  relearning = false,
+): SpeakerView {
   if (speaker === undefined) return HIDDEN;
-  const status = speaker.lock === 'learning' || speaker.lock === 'locked' ? LOCK_SENTENCES[speaker.lock] : null;
+  const status =
+    speaker.lock === 'learning' && relearning
+      ? RELEARN_SENTENCE
+      : speaker.lock === 'learning' || speaker.lock === 'locked'
+        ? LOCK_SENTENCES[speaker.lock]
+        : null;
   // A lock that is off or cannot run has no one to ask about.
   const asking = speaker.lock === 'learning' || speaker.lock === 'locked';
   return {

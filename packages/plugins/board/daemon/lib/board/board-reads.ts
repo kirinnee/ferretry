@@ -8,7 +8,7 @@ import { gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
 import { BoardIndex, type LaneSets, taskCategory } from './graph.ts';
 import type { BoardScope, BoardStore } from './ports.ts';
 import { compareViews, isOpenOnBoard } from './query.ts';
-import { openWorking } from './working-index.ts';
+import { listedIndex, openWorking } from './working-index.ts';
 
 /** Stored tasks with the lanes of every board they are on. */
 export interface Snapshot {
@@ -37,6 +37,11 @@ export class BoardReads {
     return await this.withLanes(await this.ports.store.many(ids));
   }
 
+  /** The index a read of these listed tasks derives from: parents the list lacks (archived ones) are in it, never in the list. */
+  async indexOf(cards: readonly Task[], open: boolean): Promise<BoardIndex> {
+    return await listedIndex(this.ports, cards, open);
+  }
+
   /** A task with its ancestors, live descendants and dependency neighbours, and their lanes. */
   async snapshotAround(id: TaskId): Promise<Snapshot> {
     return await this.withLanes(await this.ports.store.neighbourhood(id));
@@ -52,7 +57,7 @@ export class BoardReads {
   ): Promise<{ readonly views: readonly TaskView[] } & Snapshot> {
     const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
-    const index = new BoardIndex(cards, this.ports.machineId() ?? '');
+    const index = await this.indexOf(cards, scope === 'open');
     return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets, cards };
   }
 
