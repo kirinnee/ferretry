@@ -8,7 +8,8 @@
  * It is read on every runtimes list, show and start and every config evaluation, so the adapter keeps the last good read
  * and trusts it only while the file's own version stamp (one `lstat`, no read) is unchanged and old enough that no later
  * write can share it. A write by this adapter, a file edited on disk or a missing file is never served from the copy, and
- * a file that cannot be read is never kept: it is read, and reported, again every time.
+ * a file that cannot be read is never kept: it is read, and reported, again every time. Reads that overlap while no stamp can
+ * be trusted (a missing file, a stamp too fresh to settle) still share the one read under way; nothing is kept after it.
  */
 import type { StatePort, StateVersion } from '@ferretry/kernel/contract';
 import { RUNTIMES_PINS } from '../../contract/index.ts';
@@ -22,6 +23,9 @@ export function statePins(
   /** The last good answer (or the read still under way) and the settled stamp of the file it was read under. */
   let kept: { readonly etag: string; readonly answer: Promise<PinsReading> } | undefined;
 
+  /** The read under way for a file with no trustworthy stamp: shared by overlapping reads, dropped the moment it ends. */
+  let loading: Promise<PinsReading> | undefined;
+
   const load = async (): Promise<PinsReading> => {
     const read = await state.read(RUNTIMES_PINS);
     if (!read.ok) {
@@ -31,6 +35,15 @@ export function statePins(
       return { state: 'unreadable', file: read.error.file };
     }
     return { state: 'read', pins: new Map(Object.entries(read.value?.models ?? {})) };
+  };
+
+  const loadShared = (): Promise<PinsReading> => {
+    if (loading !== undefined) return loading;
+    const started: Promise<PinsReading> = load().finally(() => {
+      if (loading === started) loading = undefined;
+    });
+    loading = started;
+    return started;
   };
 
   return {
@@ -44,7 +57,7 @@ export function statePins(
         stamp = undefined;
       }
       const etag = stamp?.settled === true ? stamp.etag : undefined;
-      if (etag === undefined) return await load();
+      if (etag === undefined) return await loadShared();
       if (kept?.etag === etag) return await kept.answer;
       const entry = { etag, answer: load() };
       kept = entry;
@@ -55,6 +68,7 @@ export function statePins(
     },
     record: async (firstSeen, present) => {
       kept = undefined;
+      loading = undefined;
       // Inside the file's own chain, so two reads that both saw a pair for the first time record ONE model for it (the
       // first writer's), and a login that is gone takes its pins with it: a later login of the same id starts fresh.
       const updated = await state.update(RUNTIMES_PINS, current => {
@@ -66,6 +80,7 @@ export function statePins(
         const fresh = [...firstSeen].filter(([key]) => held[key] === undefined);
         return { models: { ...held, ...Object.fromEntries(fresh) } };
       });
+      loading = undefined;
       if (!updated.ok) warn(`the model pins of the derived runtimes could not be recorded (${updated.error.reason})`);
     },
   };
