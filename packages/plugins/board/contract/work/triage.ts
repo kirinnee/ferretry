@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import {
   AssumptionSchema,
+  MAX_TRIAGE_ASSUMPTIONS,
   type DiscoveryOutcome,
   discoveryDone,
   InquiryKindSchema,
@@ -89,7 +90,7 @@ const TriageRecordShape = z.strictObject({
   kind: WorkKindSchema,
   size: WorkSizeSchema,
   clarity: ClaritySchema,
-  assumptions: z.array(AssumptionSchema).default([]),
+  assumptions: z.array(AssumptionSchema).max(MAX_TRIAGE_ASSUMPTIONS).default([]),
   /** `null`: no discovery asked for. Otherwise the inquiry kinds needed, at least one. */
   discovery: z
     .array(InquiryKindSchema)
@@ -211,7 +212,10 @@ export interface PhaseFacts {
  */
 export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): TransitionContext => {
   const needsDiscovery = record.discovery !== null;
-  const assumptionsSettled = discoveryDone(facts.assumptions ?? trackAssumptions(record.assumptions));
+  const started = trackAssumptions(record.assumptions);
+  const tracked = facts.assumptions ?? (started.ok ? started.value : undefined);
+  // A list the store would refuse is never taken as settled: no cut list stands in for the whole.
+  const assumptionsSettled = tracked !== undefined && discoveryDone(tracked);
   return {
     kind: record.kind,
     needsDiscovery,

@@ -11,6 +11,7 @@ import {
   PrLinkSchema,
 } from '../../../contract/index.ts';
 import should from 'should';
+import { workTask } from '../../support/work.ts';
 import {
   type BoardCaller,
   BoardError,
@@ -205,6 +206,37 @@ describe('planClashes', () => {
     // Assert
     should(result.waits).eql([]);
     should(result.unqueued[0]?.why).containEql('most dependencies');
+  });
+});
+
+describe('planClashes and a Work task', () => {
+  const BUILT = { builtAt: '2026-01-01T00:00:00Z' } as const;
+  const claimed = ['knip.json'];
+  const other = (block: Parameters<typeof workTask>[0], id: string) => workTask(block, { id, files: claimed });
+  const waits = (...tasks: Task[]) => plan(boardTask(), claimed, tasks).waits.map(wait => wait.card.id);
+
+  it('should not queue behind a make task whose build is recorded, whatever lane it is shown in', () => {
+    should(
+      waits(other({ stage: 'built', milestones: BUILT, proof: { via: 'watch', since: BUILT.builtAt } }, 'F2')),
+    ).eql([]);
+    should(waits(other({ stage: 'parked', resumeTo: 'built', milestones: BUILT }, 'F3'))).eql([]);
+  });
+
+  it('should queue behind a make task shown as Built that nothing built', () => {
+    should(waits(other({ stage: 'built' }, 'F2'))).eql(['F2']);
+  });
+
+  it.each(['failed', 'dropped', 'superseded'] as const)(
+    'should not queue behind a make task that ended unbuilt (%s): it will never ship',
+    stage => {
+      should(waits(other({ stage }, 'F2'))).eql([]);
+      should(waits(other({ stage, milestones: BUILT }, 'F3'))).eql([]);
+    },
+  );
+
+  it('should not queue behind a find-out that is done, and should behind one still working', () => {
+    should(waits(other({ kind: 'find-out', stage: 'done' }, 'F2'))).eql([]);
+    should(waits(other({ kind: 'find-out', stage: 'work' }, 'F3'))).eql(['F3']);
   });
 });
 
