@@ -15,6 +15,8 @@ import {
   laneOf,
   type ReleasedIn,
   type TaskRef,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 
 export type LaneSets = ReadonlyMap<BoardProjectId, LaneSet>;
@@ -66,6 +68,9 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 
 /** The category of the lane a task sits in, or `undefined` when its board has no lanes this build knows. */
 export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | undefined => {
+  // A Work task stands in a Work lane (derived from its stage), whatever lanes its project has.
+  const work = workLaneOfTask(task);
+  if (work !== undefined) return workLaneCategory(work);
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return undefined;
   const category = categoryOf(laneSet, task.laneId);

@@ -23,6 +23,7 @@ import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts }
 import type { ActivityDeriver, TaskAskLinkSource, TaskActivityFacts, TaskAsks, FerretParents } from './ports.ts';
 import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
+import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
   readonly index: BoardIndex;
@@ -111,6 +112,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
   const activity = inputs.activity.get(task.id) ?? UNOBSERVED;
   const asks = inputs.asks.get(task.id) ?? NO_ASKS;
   const origins = inputs.origins ?? OWNER_STARTED;
+  const blocked = [...blockedBy(task, inputs.index, inputs.laneSets)];
   return {
     ...task,
     lastTouchedAt: activity.lastTouchedAt,
@@ -119,7 +121,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     rollup: rollupOf(task, inputs),
     suggestedLane: suggestedLaneOf(task, inputs),
     openAsks: [...asks.open],
-    blockedBy: [...blockedBy(task, inputs.index, inputs.laneSets)],
+    blockedBy: blocked,
     blocks: inputs.index
       .dependents(task.id)
       .filter(dependent => dependent.dropped === null)
@@ -129,6 +131,12 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     askedBy: task.askedBy ?? taskAskedBy(task),
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
+    ...workViewFacts(task, {
+      category: taskCategory(task, inputs.laneSets),
+      index: inputs.index,
+      blockedBy: blocked,
+      openAsks: [...asks.open],
+    }),
   };
 };
 

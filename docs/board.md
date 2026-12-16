@@ -1445,6 +1445,26 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+## The `work` block: a task's stage, and the lane that follows it
+
+A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
+(`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
+`emergency`, `deadline`, `milestones` and `topic`. The old `kind` (and the `F…` id) does not change.
+
+- **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
+  category of the lane it sits in: backlog is New, active and review are Doing, shipped is Built, verify is Proving,
+  closed is Done, and a held snooze is Parked.
+- **The stage is the one fact; the lane is derived** (`workLaneOf`): triage is New, discovery is Discovery, spec and plans
+  are Spec, work is Ready (Doing while a ferret is assigned), built is Built (Proving while one is assigned), proven, done,
+  failed, dropped and superseded are Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage`
+  columns and the body's `laneId` are written from it in the same write, so a lane page stays one indexed read.
+- **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `failed`, `superseded`,
+  `dropped`) beside its `lane`.
+- **Topic** is the agenda item a task belongs to. It is stored on a top task only (indexed in the `topic` column); a child
+  reads its top task's as `effectiveTopic`, and a value stored on a child is ignored.
+- A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
+  triage, stage moves and the spec arrive in the next Work pieces.
+
 ## Dependencies
 
 A task waits on another with `dependsOn`, stored on the dependent. `blocks` is the inverse and is derived, never

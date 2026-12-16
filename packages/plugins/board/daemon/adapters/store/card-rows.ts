@@ -13,6 +13,9 @@ import {
   NO_FACTS,
   type Task,
   type TaskEvent,
+  topicKey,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 import { taskVisibility } from '../../lib/board/visibility.ts';
 
@@ -61,6 +64,10 @@ export interface CardRow {
   /** When the card entered a closed lane or was dropped; `null` while it is open. */
   readonly closed_at: string | null;
   readonly body: string;
+  /** A Work task's stage (the one fact its lane is derived from); `null` for a task with no `work` block. */
+  readonly stage: string | null;
+  /** The agenda item a TOP task belongs to (`<ferret>/<ask id>`); `null` for a child or a task with none. */
+  readonly topic: string | null;
 }
 
 export const CARD_COLUMNS = [
@@ -82,6 +89,8 @@ export const CARD_COLUMNS = [
   'updated_at',
   'closed_at',
   'body',
+  'stage',
+  'topic',
 ] as const satisfies readonly (keyof CardRow)[];
 
 /** What `localParent` needs to tell a parent on this machine from one on another. */
@@ -103,12 +112,16 @@ export function cardRow(
 ): CardRow {
   const { history: _history, facts, ...rest } = task;
   const { landed, sentBackAt, unfiledOnPurpose } = facts ?? NO_FACTS;
+  // A Work task's lane is derived from its stage and written with it, so the body and the index never disagree.
+  const workLane = workLaneOfTask(task);
+  const laneId = workLane ?? task.laneId;
+  const laneCategory = workLane === undefined ? category : workLaneCategory(workLane);
   return {
     id: task.id,
     idk: idKey(task.id),
     project: task.projectId,
-    category: category ?? null,
-    lane: task.laneId,
+    category: laneCategory ?? null,
+    lane: laneId,
     ord_key: task.order ?? UNORDERED,
     visibility: taskVisibility(task),
     owner: task.owner,
@@ -120,9 +133,11 @@ export function cardRow(
     summary: clipBytes(task.summary, SUMMARY_BYTES),
     created_at: task.createdAt,
     updated_at: instantOf(task),
-    closed_at: isClosed(task, category) ? (closedBefore ?? task.dropped?.at ?? instantOf(task)) : null,
+    closed_at: isClosed(task, laneCategory) ? (closedBefore ?? task.dropped?.at ?? instantOf(task)) : null,
     // The facts the body keeps; the rest of them are `card_links` rows (`linkRows`).
-    body: JSON.stringify({ ...rest, facts: { landed, sentBackAt, unfiledOnPurpose } }),
+    body: JSON.stringify({ ...rest, laneId, facts: { landed, sentBackAt, unfiledOnPurpose } }),
+    stage: task.work?.stage ?? null,
+    topic: task.parent === null && task.work?.topic !== undefined ? topicKey(task.work.topic) : null,
   };
 }
 

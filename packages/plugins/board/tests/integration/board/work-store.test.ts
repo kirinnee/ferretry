@@ -1,0 +1,147 @@
+/**
+ * Work wiring E1 on the real store: a task with a `work` block round-trips through `board.sqlite` with its stage, lane
+ * and topic indexed on the same write, and a file built before those columns existed takes the appended tail and keeps
+ * every task it held, unread-as-changed.
+ */
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, it } from 'bun:test';
+import should from 'should';
+import type { TaskId } from '../../../contract/index.ts';
+import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
+import { COLUMN_LIST } from '../../../daemon/adapters/store/board-db-sql.ts';
+import { boardTask } from '../../support/board.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { TOPIC, workTask } from '../../support/work.ts';
+
+const rigs: BoardDbRig[] = [];
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+});
+const open = async (): Promise<BoardDbRig> => {
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  return rig;
+};
+
+interface Indexed {
+  readonly stage: string | null;
+  readonly topic: string | null;
+  readonly lane: string;
+  readonly category: string | null;
+}
+const indexed = async (rig: BoardDbRig, id: string): Promise<Indexed | undefined> => {
+  const rows = await rig.db.read<Indexed>('SELECT stage, topic, lane, category FROM tasks WHERE id = ?', [id]);
+  if (!rows.ok) throw new Error(JSON.stringify(rows.error));
+  return rows.value[0];
+};
+
+describe('a Work task on board.sqlite', () => {
+  it('should store the stage, the derived lane and the topic with the row, and read the block back', async () => {
+    // Arrange
+    const rig = await open();
+    const task = workTask({ stage: 'spec', topic: TOPIC, priority: 'high' }, { laneId: 'todo' });
+
+    // Act
+    await rig.store.write('F1' as TaskId, async () => ({ task, result: null }));
+    const back = await rig.store.get('F1' as TaskId);
+
+    // Assert
+    should(await indexed(rig, 'F1')).deepEqual({ stage: 'spec', topic: 'lead/A7', lane: 'spec', category: 'active' });
+    should(back?.work).deepEqual(task.work);
+    should(back?.laneId).equal('spec');
+  });
+
+  it('should move the lane with the stage on the next write, from one write', async () => {
+    // Arrange
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({ task: workTask({ stage: 'work' }), result: null }));
+
+    // Act
+    await rig.store.write('F1' as TaskId, async current => {
+      if (current === undefined) throw new Error('F1 is stored');
+      return { task: { ...current, assignee: 'helper' }, result: null };
+    });
+
+    // Assert
+    should((await indexed(rig, 'F1'))?.lane).equal('doing');
+  });
+
+  it('should index a child with no topic of its own', async () => {
+    // Arrange
+    const rig = await open();
+    const child = workTask({ topic: TOPIC }, { id: 'F2', parent: { id: 'F1' } });
+
+    // Act
+    await rig.store.write('F2' as TaskId, async () => ({ task: child, result: null }));
+
+    // Assert
+    should((await indexed(rig, 'F2'))?.topic).equal(null);
+  });
+
+  it('should find a topic’s top tasks by the topic index', async () => {
+    // Arrange
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({ task: workTask({ topic: TOPIC }), result: null }));
+    await rig.store.write('F3' as TaskId, async () => ({
+      task: workTask({ topic: { ferret: 'lead', id: 'A8' } }, { id: 'F3' }),
+      result: null,
+    }));
+
+    // Act
+    const rows = await rig.db.read<{ id: string }>('SELECT id FROM tasks WHERE topic = ?', ['lead/A7']);
+
+    // Assert
+    should(rows.ok && rows.value.map(row => row.id)).deepEqual(['F1']);
+  });
+
+  it('should leave a task from before the block’s lane and body alone', async () => {
+    // Arrange
+    const rig = await open();
+
+    // Act
+    await rig.store.write('F1' as TaskId, async () => ({ task: boardTask({ laneId: 'plan' }), result: null }));
+    const back = await rig.store.get('F1' as TaskId);
+
+    // Assert
+    should(await indexed(rig, 'F1')).deepEqual({ stage: null, topic: null, lane: 'plan', category: 'active' });
+    should(back?.work).equal(undefined);
+    should(back?.laneId).equal('plan');
+  });
+});
+
+describe('the appended columns on a file that already holds tasks', () => {
+  const TAIL = 3;
+  const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
+
+  it('should apply to the existing rows without touching them, and index new ones', () => {
+    // Arrange: a file built by the schema as it stood before E1, holding one pre-block task
+    const db = new Database(':memory:');
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL)) db.run(statement);
+    const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), 'active', () => true));
+    const keep = (row: readonly unknown[]) =>
+      row.filter(
+        (_, position) => COLUMN_LIST.split(', ')[position] !== 'stage' && COLUMN_LIST.split(', ')[position] !== 'topic',
+      );
+    db.run(
+      `INSERT INTO tasks (${OLD_COLUMNS.join(', ')}, version) VALUES (${[...OLD_COLUMNS, 'version'].map(() => '?').join(', ')})`,
+      [...keep(unmarked), 1] as never,
+    );
+    const before = db.query('SELECT * FROM tasks WHERE id = ?').get('F1');
+
+    // Act: the kernel runs only the new tail
+    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL)) db.run(statement);
+
+    // Assert
+    const after = db.query('SELECT * FROM tasks WHERE id = ?').get('F1') as Record<string, unknown>;
+    should({ ...after, stage: undefined, topic: undefined }).deepEqual({
+      ...(before as object),
+      stage: undefined,
+      topic: undefined,
+    });
+    should([after.stage, after.topic]).deepEqual([null, null]);
+    const index = db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tasks_topic'").get();
+    should(index).not.equal(null);
+    db.close();
+  });
+});
