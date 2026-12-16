@@ -2122,6 +2122,19 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
     should(built.terminal.calls).not.containEql('submitComposer');
   });
 
+  it('does not mistake a failed read of the session for a refusal: the failure surfaces and nothing is pressed', async () => {
+    const built = typed();
+    const failure = new Error('the session store is unreadable');
+    built.repository.read = async () => {
+      throw failure;
+    };
+
+    const stuck = await built.service.resubmitStuck(ID, 'send-0').catch((error: unknown) => error);
+
+    should(stuck).equal(failure);
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
   it('keeps counting when the Enter does not take, and starts nothing', async () => {
     const built = typed({ submitNudges: 1 });
     built.terminal.submitOutcome = 'holding';

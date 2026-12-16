@@ -18,3 +18,35 @@ export function useInterruptTurn(): InterruptTurn | undefined {
   if (!CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_INTERRUPT_TURN_HOOK](provided)) return undefined;
   return provided.interruptTurn;
 }
+
+/**
+ * The stop of the ferret's work that speech-wins asked for, and what the panel says about it. Its answer, not the cut of our
+ * own sound, says "Stopped": a refused stop (a question form is open, so the machine withheld the key) leaves the ferret's
+ * turn as it was, and the panel keeps saying it works instead of telling the person it stopped.
+ */
+export interface WorkStop {
+  /** The stop just asked for (`undefined`: no work stop was offered). Read by the next {@link cut}. */
+  readonly asked: (stop: Promise<InterruptTurnResult> | undefined) => void;
+  /** Our own speech was cut: with no work stop asked, say stopped now; otherwise only once that stop is answered as done. */
+  readonly cut: () => void;
+}
+
+export function createWorkStop(onStopped: (stopped: true) => void, disposed: () => boolean): WorkStop {
+  let pending: Promise<InterruptTurnResult> | undefined;
+  return {
+    asked: stop => {
+      pending = stop;
+    },
+    cut: () => {
+      const stop = pending;
+      pending = undefined;
+      if (stop === undefined) return onStopped(true);
+      void stop.then(
+        result => {
+          if (!disposed() && 'interrupted' in result) onStopped(true);
+        },
+        () => undefined,
+      );
+    },
+  };
+}

@@ -111,7 +111,7 @@ import {
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
-import { type InterruptTurn, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
+import { createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
@@ -465,28 +465,14 @@ function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
-    /** The stop of the ferret's work speech-wins just asked for: its answer, not the cut of our own sound, says "Stopped". */
-    let workStop: ReturnType<InterruptTurn> | undefined;
+    const workStop = createWorkStop(setInterrupted, () => disposed);
     const cutSpeech = (): void => {
       reader.stop('person');
       lines?.hush();
       // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
       deviceLive.hush();
       store.cutLive(ferretId);
-      const asked = workStop;
-      workStop = undefined;
-      if (asked === undefined) {
-        setInterrupted(true);
-        return;
-      }
-      // A refused stop (a question form is open, so the machine withheld the key) leaves the ferret's turn as it was:
-      // the panel keeps saying it works instead of telling the person it stopped.
-      void asked.then(
-        result => {
-          if (!disposed && 'interrupted' in result) setInterrupted(true);
-        },
-        () => undefined,
-      );
+      workStop.cut();
     };
     const barge = createBargeWiring({
       pause: () => player?.pause?.(),
@@ -495,9 +481,7 @@ function VoiceModeSession({
       // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
       // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
       // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
-      interruptWork: () => {
-        workStop = interruptNow.current?.(ferretId, 'speech-wins');
-      },
+      interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),
     });
     bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
