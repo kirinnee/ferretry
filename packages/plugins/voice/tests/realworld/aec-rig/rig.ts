@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { type Engines, type StreamLog, buildScene, startBridge, startEngines } from '../voice-rig/world.ts';
+import type { StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { type Loop, type Tools, startLoop } from './audio-loop.ts';
 import {
   CELLS,
@@ -71,6 +72,8 @@ interface RunRecord {
 }
 
 export interface RigOptions {
+  /** Parts the rig's stream is given besides its own (the speaker lock's embedder, to measure the cells with the lock on). */
+  readonly streamParts?: Partial<StreamParts>;
   readonly tools: Tools;
   readonly runs: number;
   readonly cells: readonly string[] | undefined;
@@ -309,7 +312,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
   let bridge: ReturnType<typeof startBridge> | undefined;
   try {
     const scene = await buildScene(work, import.meta.dir);
-    bridge = startBridge(engines, scene, undefined, streamLog);
+    bridge = startBridge(engines, scene, undefined, streamLog, options.streamParts);
     loop = await startLoop(options.tools);
     // The reply's length (made piece by piece, as the stream will ask for it, and kept), and each person's clip, at their level.
     const replyMs = await prewarm(engines, [...new Set([STANDARD_REPLY, ...CELLS.map(replyOf)])]);

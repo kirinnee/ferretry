@@ -1,0 +1,418 @@
+// Realworld: the speaker lock measured on the real speech engine and the real voiceprint model, in real time. Opt-in: FY_SPEAKER_GATE=1.
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { cpus, loadavg, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { turnDetails } from './speaker-gate/score.ts';
+import { runCall } from './speaker-gate/call-run.ts';
+import { openLibrary } from './speaker-gate/clips.ts';
+import { callsCell, latencyCell, ownersOf, tvCell, tvFirstCell, type Env } from './speaker-gate/cells.ts';
+import { ENROL_S, renderDistributions, scoreOwner, type ScoreRow } from './speaker-gate/distributions.ts';
+import { renderLookalikes, renderWindows, scoreWindows, type WindowScore } from './speaker-gate/windows.ts';
+import type { ReplayTurn } from './speaker-gate/replay.ts';
+import { buildCall } from './speaker-gate/scenario.ts';
+import { realEmbedder } from './speaker-gate/embedder-real.ts';
+import { TARGETS, callsTables, latencyTable, turnDetailTable, tvFirstTable, tvTable } from './speaker-gate/report.ts';
+import { startEngines } from './voice-rig/world.ts';
+
+/**
+ * THE SPEAKER-LOCK GATE, STREAM TIER (opt-in: `FY_SPEAKER_GATE=1`). Real LibriSpeech voices (CC-BY-4.0; `speaker-gate/prepare-clips.sh`
+ * makes the folder `FY_SPEAKER_CLIPS` names), each through its own simulated room (reverb, a TV's small speaker, room hiss), streamed in
+ * real time through the daemon's real `VoiceStream` with the real speech engine and the real TitaNet speaker embedder. See
+ * `speaker-gate/README.md` for what each cell measures and what it does not.
+ *
+ *   FY_SPEAKER_GATE=1 FY_SPEAKER_CLIPS=<folder> FY_NATIVE_LD=<libstdc++ folder> FY_VOICE_ENGINE_DIR=<copy of the speech engine folder> \
+ *   FY_REPLY_VOICE_DIR=<copy of the reply voice folder> bun test --config=bunfig.realworld.toml packages/plugins/voice/tests/realworld/speaker-gate.realworld.test.ts
+ *
+ * Knobs: FY_SPEAKER_GATE_CELLS (comma list of scores, windows, replay, explain, stage2, drops, calls, tv, tvfirst, latency; default all), FY_SPEAKER_GATE_OWNERS (calls, default 6),
+ * FY_SPEAKER_GATE_PARALLEL (calls at once, default 3), FY_SPEAKER_GATE_TV_DB (how far below the person the TV plays, default 12),
+ * FY_SPEAKER_GATE_OUT (where `results.md` and `results.json` go). It prints, writes the tables, then asserts the targets.
+ */
+const ASKED = process.env.FY_SPEAKER_GATE === '1';
+const opened = ASKED ? openLibrary(process.env.FY_SPEAKER_CLIPS) : undefined;
+if (opened !== undefined && 'missing' in opened) console.log(`speaker-gate skipped: ${opened.missing}`);
+const library = opened !== undefined && 'library' in opened ? opened.library : undefined;
+const CELLS = (
+  process.env.FY_SPEAKER_GATE_CELLS ?? 'scores,windows,replay,explain,stage2,drops,calls,tv,tvfirst,latency'
+)
+  .split(',')
+  .filter(each => each !== '');
+const OWNERS = Math.max(5, Number(process.env.FY_SPEAKER_GATE_OWNERS ?? '6'));
+/** How many owners the TV-first cell is run for (each with a continuous and a podcast TV). */
+const TVFIRST_OWNERS = Math.max(1, Number(process.env.FY_SPEAKER_GATE_TVFIRST_OWNERS ?? '1'));
+const PARALLEL = Math.max(1, Number(process.env.FY_SPEAKER_GATE_PARALLEL ?? '3'));
+const TV_DB = Number(process.env.FY_SPEAKER_GATE_TV_DB ?? '12');
+const OUT =
+  process.env.FY_SPEAKER_GATE_OUT ?? join(tmpdir(), 'speaker-gate', new Date().toISOString().replaceAll(':', '-'));
+
+describe.skipIf(library === undefined)('the speaker lock on the stream tier', () => {
+  test('measures the lock and writes results.md', async () => {
+    const log = (line: string): void => console.log(`[gate] ${line}`);
+    await mkdir(OUT, { recursive: true });
+    const engines = await startEngines();
+    const embedder = await realEmbedder();
+    const sections: string[] = [
+      `# Speaker lock gate (stream tier)`,
+      '',
+      `Clips: LibriSpeech dev-clean-2 (CC-BY-4.0). ${new Date().toISOString()}.`,
+      '',
+    ];
+    const json: Record<string, unknown> = {};
+    let overloaded = 0;
+    const loadAtStart = loadavg()[0] ?? 0;
+    const validity = (): string =>
+      `Run validity: load average ${loadAtStart.toFixed(0)} at the start and ${(loadavg()[0] ?? 0).toFixed(0)} at the end on ${String(cpus().length)} cores; turns the engine could not keep up with (\`engine_*\`): **${String(overloaded)}**${overloaded > 0 ? ' — THIS RUN IS NOT EVIDENCE (the box was busy): run it again when it is quiet, or with fewer calls at once (FY_SPEAKER_GATE_PARALLEL).' : ' (none).'}`;
+    // What has been measured so far is written every half minute: a call that dies late must not take the earlier cells' numbers with it.
+    const flush = (): void => {
+      try {
+        mkdirSync(OUT, { recursive: true });
+        writeFileSync(
+          join(OUT, 'results.md'),
+          `${[...sections.slice(0, 3), validity(), '', ...sections.slice(3)].join('\n')}\n`,
+        );
+        writeFileSync(join(OUT, 'results.json'), JSON.stringify(json));
+      } catch {
+        // The final write below says it again.
+      }
+    };
+    const flusher = setInterval(flush, 30_000);
+    const failures: string[] = [];
+    try {
+      expect(await embedder.available()).toEqual({ ok: true });
+      const env: Env = {
+        library: library as NonNullable<typeof library>,
+        embedder,
+        log,
+        parallel: PARALLEL,
+        transcribe: async samples => (await engines.speech.transcribe(samples)).text,
+        run: async call => {
+          const result = await runCall({ ...call, engines, parts: { speaker: embedder }, log });
+          // A turn the engine could not keep up with (a box with other work on it) says nothing about the lock.
+          overloaded += result.turns.filter(turn => turn.code?.startsWith('engine_') === true).length;
+          return result;
+        },
+      };
+      const owners = ownersOf(env.library, OWNERS);
+      sections.push(`Owners (${String(owners.length)}): ${owners.join(', ')}.`, '');
+
+      if (CELLS.includes('scores')) {
+        log('scores: cosines by length');
+        const rows: ScoreRow[] = [];
+        for (const [index, owner] of owners.entries())
+          rows.push(...(await scoreOwner(env.library, embedder, owner, 10 + index, log)));
+        sections.push('## Score distributions (embedder only)', '', renderDistributions(rows), '');
+        json.scores = rows;
+      }
+      if (CELLS.includes('windows')) {
+        log('windows: 1.5 s window scores');
+        const rows: WindowScore[] = [];
+        for (const [index, owner] of owners.entries()) {
+          const music = index % 2 === 1;
+          rows.push(
+            ...(await scoreWindows(
+              buildCall(env.library, { owner, seed: 700 + index, ownerLong: 22, ownerShort: 10, otherLong: 12 }),
+              embedder,
+            )),
+          );
+          for (const gap of [undefined, [0.3, 1.4] as const])
+            rows.push(
+              ...(await scoreWindows(
+                buildCall(env.library, {
+                  owner,
+                  seed: 750 + index,
+                  ownerLong: 8,
+                  ownerShort: 3,
+                  otherLong: 0,
+                  gapS: [5, 9],
+                  tv: { startS: 11, seconds: 90, music, gapS: gap },
+                  levels: { ownerDb: -23, otherDb: -24, tvBelowDb: TV_DB, noiseDb: -52 },
+                }),
+                embedder,
+                { music },
+              )),
+            );
+          log(`windows ${owner}: ${String(rows.length)} so far`);
+        }
+        sections.push(
+          '## Window scores (1.5 s windows, hop 0.75 s, voiceprint from the first 3 s of the opening)',
+          '',
+          renderWindows(rows),
+          '',
+          '### The voices that sound most like an owner',
+          '',
+          renderLookalikes(rows),
+          '',
+        );
+        json.windows = rows;
+      }
+      if (CELLS.includes('explain')) {
+        log(
+          'explain: why each wrong verdict, and whether a longer enrolment or no adaptation separates the lookalikes',
+        );
+        const { embedTurns, explain, renderWrong } = await import('./speaker-gate/replay.ts');
+        const { SPEAKER_THRESHOLDS } = await import('../../daemon/lib/speaker/thresholds.ts');
+        const variants = [
+          { name: 'as shipped (enrol 3 s, adapts)', t: SPEAKER_THRESHOLDS },
+          { name: 'never adapts', t: { ...SPEAKER_THRESHOLDS, updateScore: 2 } },
+          { name: 'enrol 5 s', t: { ...SPEAKER_THRESHOLDS, enrolSeconds: 5 } },
+          { name: 'enrol 6 s, never adapts', t: { ...SPEAKER_THRESHOLDS, enrolSeconds: 6, updateScore: 2 } },
+        ] as const;
+        const tally = variants.map(() => ({ otherIn: 0, otherN: 0, ownerOut: 0, ownerN: 0 }));
+        sections.push(
+          "## Why the wrong verdicts (the product lock replayed on the calls' scenarios, same seeds as the calls cell)",
+          '',
+        );
+        for (const [index, owner] of owners.entries()) {
+          const turns = await embedTurns(
+            buildCall(env.library, { owner, seed: 100 + index, ownerLong: 22, ownerShort: 10, otherLong: 12 }),
+            embedder,
+          );
+          for (const [v, variant] of variants.entries()) {
+            const rows = explain(turns, variant.t);
+            const slot = tally[v] as (typeof tally)[number];
+            for (const row of rows) {
+              if (row.kind === 'other') {
+                slot.otherN += 1;
+                if (row.verdict === 'me') slot.otherIn += 1;
+              } else if (row.kind === 'owner' && row.lockBefore === 'locked' && !row.mixed) {
+                slot.ownerN += 1;
+                if (row.verdict !== 'me') slot.ownerOut += 1;
+              }
+            }
+            if (v === 0) sections.push(renderWrong('As shipped', owner, rows), '');
+          }
+        }
+        sections.push('| Variant | other voice let in | owner turns dropped |', '| --- | --- | --- |');
+        for (const [v, variant] of variants.entries()) {
+          const slot = tally[v] as (typeof tally)[number];
+          sections.push(
+            `| ${variant.name} | ${String(slot.otherIn)}/${String(slot.otherN)} | ${String(slot.ownerOut)}/${String(slot.ownerN)} |`,
+          );
+        }
+        sections.push('');
+      }
+      if (CELLS.includes('drops')) {
+        log('drops: which rule dropped each wrong turn, and the stage-2 variants');
+        const { embedTurns } = await import('./speaker-gate/replay.ts');
+        const { VARIANTS, countVariant, graceExposure, renderVariants, renderWrongTurns, runVariant } = await import(
+          './speaker-gate/variants.ts'
+        );
+        const scenarios = owners.flatMap((owner, index) => [
+          {
+            owner,
+            label: 'speech call',
+            scenario: buildCall(env.library, {
+              owner,
+              seed: 100 + index,
+              ownerLong: 22,
+              ownerShort: 10,
+              otherLong: 12,
+            }),
+          },
+          {
+            owner,
+            label: 'TV call',
+            scenario: buildCall(env.library, {
+              owner,
+              seed: 200 + index,
+              ownerLong: 6,
+              ownerShort: 3,
+              otherLong: 0,
+              gapS: [7, 13],
+              tv: { startS: 11, seconds: 80, music: index % 2 === 1, gapS: [0.15, 0.7] },
+              levels: { ownerDb: -23, otherDb: -24, tvBelowDb: TV_DB, noiseDb: -52 },
+            }),
+          },
+        ]);
+        const embedded = [] as { owner: string; label: string; turns: Awaited<ReturnType<typeof embedTurns>> }[];
+        for (const each of scenarios) {
+          embedded.push({ owner: each.owner, label: each.label, turns: await embedTurns(each.scenario, embedder) });
+          log(`drops: embedded ${each.owner} ${each.label}`);
+        }
+        sections.push(
+          "## The wrong verdicts, by rule (the product lock with stage 2, replayed on the calls' scenarios)",
+          '',
+        );
+        const results = [] as { name: string; counts: ReturnType<typeof countVariant> }[];
+        for (const [v, variant] of VARIANTS.entries()) {
+          const calls = [] as Awaited<ReturnType<typeof runVariant>>[];
+          for (const each of embedded) {
+            const rows = await runVariant(each.turns, embedder, variant);
+            calls.push(rows);
+            if (v === 0) sections.push(renderWrongTurns(each.label, each.owner, rows), '');
+          }
+          results.push({ name: variant.name, counts: countVariant(calls) });
+          log(`drops: ${variant.name} done`);
+        }
+        sections.push('## Stage-2 variants (turns after learning; same calls)', '', renderVariants(results), '');
+        const g0 = [] as Awaited<ReturnType<typeof runVariant>>[];
+        for (const each of embedded)
+          g0.push(await runVariant(each.turns, embedder, VARIANTS[0] as (typeof VARIANTS)[number]));
+        for (const seconds of [5, 8]) {
+          const exposure = graceExposure(g0, seconds);
+          sections.push(
+            `Other-voice turns that began within ${String(seconds)} s after an accepted owner turn: ${String(exposure.within)} of ${String(exposure.of)} (${exposure.of === 0 ? 'n/a' : `${((exposure.within / exposure.of) * 100).toFixed(0)}%`}); of those, 1-3 s long with no window scoring as other: ${String(exposure.shortNoOther)}.`,
+            '',
+          );
+        }
+      }
+      if (CELLS.includes('stage2')) {
+        log('stage2: a second stage on the caller windows of each turn');
+        const { embedTurns, renderStage2, stage2Counts, stage2Rows } = await import('./speaker-gate/replay.ts');
+        const calls: Awaited<ReturnType<typeof stage2Rows>>[] = [];
+        for (const [index, owner] of owners.entries()) {
+          calls.push(
+            await stage2Rows(
+              await embedTurns(
+                buildCall(env.library, { owner, seed: 100 + index, ownerLong: 22, ownerShort: 10, otherLong: 12 }),
+                embedder,
+              ),
+              embedder,
+            ),
+          );
+          calls.push(
+            await stage2Rows(
+              await embedTurns(
+                buildCall(env.library, {
+                  owner,
+                  seed: 200 + index,
+                  ownerLong: 6,
+                  ownerShort: 3,
+                  otherLong: 0,
+                  gapS: [7, 13],
+                  tv: { startS: 11, seconds: 80, music: index % 2 === 1, gapS: [0.15, 0.7] },
+                  levels: { ownerDb: -23, otherDb: -24, tvBelowDb: TV_DB, noiseDb: -52 },
+                }),
+                embedder,
+              ),
+              embedder,
+            ),
+          );
+          log(`stage2 ${owner} done`);
+        }
+        sections.push(
+          '## A second stage (the first stage is the product lock; replayed on the same scenarios as the calls and the TV runs)',
+          '',
+          renderStage2([
+            stage2Counts(calls, undefined),
+            ...(['me', 'non-other'] as const).flatMap(audio =>
+              [0.45, 0.47, 0.5].map(bar => stage2Counts(calls, bar, audio)),
+            ),
+          ]),
+          '',
+        );
+      }
+      if (CELLS.includes('replay')) {
+        log('replay: the matcher over the scenarios, thresholds swept');
+        // Loaded here: it reaches into the matcher's own modules, which only a build that has the speaker lock has.
+        const { embedTurns, renderSweep, sweep } = await import('./speaker-gate/replay.ts');
+        const calls: (readonly ReplayTurn[])[] = [];
+        for (const [index, owner] of owners.entries()) {
+          calls.push(
+            await embedTurns(
+              buildCall(env.library, { owner, seed: 500 + index, ownerLong: 22, ownerShort: 10, otherLong: 12 }),
+              embedder,
+            ),
+          );
+          calls.push(
+            await embedTurns(
+              buildCall(env.library, {
+                owner,
+                seed: 600 + index,
+                ownerLong: 6,
+                ownerShort: 3,
+                otherLong: 0,
+                gapS: [7, 13],
+                tv: { startS: 11, seconds: 80, music: index % 2 === 1 },
+                levels: { ownerDb: -23, otherDb: -24, tvBelowDb: TV_DB, noiseDb: -52 },
+              }),
+              embedder,
+            ),
+          );
+        }
+        const rows = sweep(calls);
+        sections.push(
+          '## Threshold sweep (the product matcher replayed on the scenarios; embedder real, no speech-to-text)',
+          '',
+          renderSweep(rows),
+          '',
+        );
+        json.sweep = rows;
+      }
+      if (CELLS.includes('calls')) {
+        log('calls: owners with a second person');
+        const cell = await callsCell(env, owners, 100);
+        const tables = callsTables(cell.scores);
+        sections.push('## 1 and 2. The owner and a second person', '', tables.markdown, '');
+        json.calls = cell.scores;
+        for (const call of cell.calls)
+          await writeFile(join(OUT, `turns-${call.label}.md`), `${turnDetailTable(call.label, turnDetails(call))}\n`);
+        if (!tables.verdicts.ownerLong.ok)
+          failures.push(
+            `owner wrongly dropped ${String(tables.verdicts.ownerLong.count)}/${String(tables.verdicts.ownerLong.of)}`,
+          );
+        if (!tables.verdicts.other.ok)
+          failures.push(
+            `other wrongly accepted ${String(tables.verdicts.other.count)}/${String(tables.verdicts.other.of)}`,
+          );
+      }
+      const PODCAST: readonly [number, number] = [0.3, 1.4];
+      if (CELLS.includes('tv')) {
+        for (const [name, gap, seed] of [
+          ['continuous TV, gaps 0.15-0.7 s (stress)', undefined, 200],
+          ['podcast TV, gaps 0.3-1.4 s', PODCAST, 250],
+        ] as const) {
+          log(`tv: ${name}`);
+          const runs = await tvCell(env, owners.slice(0, 3), seed, TV_DB, gap, gap === undefined ? 'tv' : 'pod');
+          const table = tvTable(runs);
+          sections.push(
+            `## 3. A TV in the room (-${String(TV_DB)} dB): ${name}`,
+            '',
+            table.markdown,
+            '',
+            ...runs.flatMap(run => [turnDetailTable(run.label, run.details), '']),
+          );
+          json[`tv-${gap === undefined ? 'continuous' : 'podcast'}`] = runs.map(run => ({ ...run, call: undefined }));
+          if (!table.ok) failures.push(`a TV turn was sent (${name})`);
+        }
+      }
+      if (CELLS.includes('tvfirst')) {
+        for (const [index, tvOwner] of owners.slice(0, TVFIRST_OWNERS).entries())
+          for (const [name, gap, seed] of [
+            ['continuous TV', undefined, 300 + index * 11],
+            ['podcast TV', PODCAST, 350 + index * 11],
+          ] as const) {
+            log(`tvfirst: ${name}, owner ${tvOwner}`);
+            const first = await tvFirstCell(env, tvOwner, seed, gap);
+            sections.push(
+              `## 4. The TV is talking when Talk is pressed: ${name} (owner ${tvOwner})`,
+              '',
+              tvFirstTable(first),
+              '',
+              turnDetailTable(`tvfirst (${name}, owner ${tvOwner})`, first.details),
+              '',
+            );
+            json[`tvfirst-${gap === undefined ? 'continuous' : 'podcast'}-${tvOwner}`] = { ...first, call: undefined };
+          }
+      }
+      if (CELLS.includes('latency')) {
+        log('latency: lock on against lock off');
+        const cell = await latencyCell(env, owners.slice(0, 3), 400, 2);
+        const table = latencyTable(cell);
+        sections.push('## 5. Added end-of-turn latency', '', table.markdown, '');
+        json.latency = { on: [...cell.on.entries()], off: [...cell.off.entries()] };
+        if (!(table.addedMedian < TARGETS.addedLatencyMs))
+          failures.push(`added latency ${table.addedMedian.toFixed(0)} ms`);
+      }
+    } finally {
+      clearInterval(flusher);
+      flush();
+      console.log(`[gate] results in ${OUT}\n${sections.join('\n')}`);
+      await embedder.unload();
+      await engines.stop();
+    }
+    void ENROL_S;
+    expect(failures).toEqual([]);
+  }, 5_400_000);
+});
