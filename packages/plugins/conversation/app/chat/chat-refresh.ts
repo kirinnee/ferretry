@@ -12,7 +12,7 @@ import {
 } from '../../contract/index.ts';
 import { cancelSend, retrySend, submitSend } from './chat-reads.ts';
 import type { ChatSession } from './chat-session.ts';
-import { projectDeliveries } from './peer-delivery.ts';
+import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import { parseSlashCommandText, type SlashCommand, withCommandOutput } from '../composer/slash-commands.ts';
 import { classifySystemText } from './system-blocks.ts';
@@ -35,7 +35,7 @@ import {
 import { LOG_HEADER, newestHeldTail } from './held-tail.ts';
 import { readUserMessage } from './user-message.ts';
 import { fieldHash } from './session-chat-model.ts';
-import { isTurnFileNarration, readsPointerFile } from './turn-file-narration.ts';
+import { isTurnFileNarration } from './turn-file-narration.ts';
 
 interface LogRecord {
   readonly clock?: string;
@@ -558,8 +558,8 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
    * objects their rows hold, so a pairing made after a row was written shows on that row.
    */
   const callsById = new Map<string, ToolRun['calls'][number]>();
-  /** The last row drawn was a turn-file / queued-file pointer, with at most that file's own read since. */
-  let afterPointer = false;
+  /** The file of the last row drawn when it was a turn-file / queued-file pointer, with at most a plain read of that file since. */
+  let pointerPath: string | undefined;
   let run: ToolRun | null = null;
   const flush = (): void => {
     if (run !== null) entries.push(toolEntry(run));
@@ -576,6 +576,9 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     return { calls: [], anchors: [], ...(offset === undefined ? {} : { offset }) };
   };
   records.forEach((record, index) => {
+    // A turn that ended closes the pointer's window, though a turn marker is bookkeeping and shows no row.
+    if (isTurnRecord(record) && /^(?:completed|aborted)\b/u.test(record.lines.join('\n').trim()))
+      pointerPath = undefined;
     // A copy is left out like bookkeeping: it is not a row, and it does not end a tool run.
     if (isHiddenRecord(record) || copies.has(index)) return;
     current = index;
@@ -585,12 +588,13 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       run.anchors.push(...anchorsOf(record));
       const key = idFor(`${record.clock ?? ''}|${record.kind}|${text}`);
       if (record.kind === 'tool-call') {
-        if (!readsPointerFile(text)) afterPointer = false;
         const at = instants[index];
         const named = splitCallMarker(text);
+        const use = toolUse(named.text);
+        if (pointerPath !== undefined && !isHandoffRead({ use }, pointerPath)) pointerPath = undefined;
         const made = {
           key,
-          use: toolUse(named.text),
+          use,
           ...(named.call === undefined ? {} : { callId: named.call }),
           ...(at === undefined ? {} : { ts: new Date(at).toISOString() }),
         };
@@ -626,7 +630,7 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       return;
     }
     if (showsImages(record)) {
-      afterPointer = false;
+      pointerPath = undefined;
       // Pictures read one after another are ONE `Read N images` call in the tool run, not a card each.
       if (run !== null || followedByImages(records, index, copies)) {
         run ??= open(record);
@@ -650,8 +654,8 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     // outright — and, like bookkeeping, it does not end a tool run.
     if (command?.kind === 'caveat') return;
     flush();
-    const announcing = afterPointer;
-    afterPointer = false;
+    const announcing = pointerPath !== undefined;
+    pointerPath = undefined;
     const id = idFor(`${record.clock ?? ''}|${record.role}|${record.kind}|${text}`);
     if (command?.kind === 'command') {
       push(commandEntry(id, command.command), record);
@@ -672,7 +676,7 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
     if (recordKind(record) === 'user') {
       for (const entry of userEntriesFor(record, id, at)) {
         push(entry, record);
-        afterPointer = entry.handoff !== undefined;
+        pointerPath = entry.handoff?.path;
       }
     } else if (announcing && recordKind(record) === 'assistant' && isTurnFileNarration(text)) {
       // The first words after a pointer only say the file is being read: the person never wrote them and they carry nothing.

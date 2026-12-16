@@ -15,6 +15,7 @@ import { seconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { ghVerbs } from './gh.ts';
 import { gitSshVerb } from './git-ssh.ts';
+import { mergeVerbs } from './merge.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -82,6 +83,7 @@ export default implementCli(manifest, {
     return {
       verbs: {
         ...ghVerbs(context),
+        ...mergeVerbs(context),
         'git-ssh': gitSshVerb(context),
         'git account add': async invocation => {
           if (switched(invocation, 'token')) return await connectWithToken(invocation);

@@ -4,4 +4,5 @@
 1 packages/plugins/git-accounts/contract/files.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/git-accounts/daemon/adapters/agent-processes.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/plugins/git-accounts/daemon/adapters/agent-processes.ts::whole-read  # today: whole file read
+1 packages/plugins/git-accounts/daemon/features/merge-consent/grants.ts::walk  # one small file per owner-granted lead ferret; read cut at 500, and the grants route answers at most 500
 3 packages/plugins/git-accounts/manifest/routes.ts::unmarked-write  # one-shot effects (GitHub device start, a token connect, gh run) can only be marked idempotent once their clients send a request id

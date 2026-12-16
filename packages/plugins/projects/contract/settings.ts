@@ -22,7 +22,7 @@ const RuntimeNameSetting = z
 
 /**
  * Whether a ferret may merge a pull request of this project (owner, Q4): `ask` (the default: the owner says yes each
- * time, unless the repository's own CLAUDE.md on its default branch says ferrets may), `always` (a standing yes), or
+ * time, or grants a lead the session), `always` (standing consent: it only suggests the session grant, a CLAUDE.md "may merge" line likewise), or
  * `never` (no ferret merges, whatever else says). Raising authority from never to ask also needs the owner.
  */
 export const MERGE_CONSENT_SETTINGS = ['ask', 'always', 'never'] as const;
@@ -45,8 +45,8 @@ export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeCons
 
 /**
  * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
- * nothing; a standing merge consent (`consent.merge: always`) lets every ferret of the project merge without asking, so
- * any rise in authority (never < ask < always), including removing never, waits for the owner.
+ * nothing; a standing merge consent (`consent.merge: always`) is the suggested default for granting a lead its session (it
+ * allows nothing by itself), so any rise in authority (never < ask < always), including removing never, waits for the owner.
  */
 export function projectSettingsLoosens(
   before: ProjectSettings | undefined,
