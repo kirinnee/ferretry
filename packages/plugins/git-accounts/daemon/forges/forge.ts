@@ -60,7 +60,7 @@ export interface Forge {
     grantedScopes(header: string | undefined): readonly string[] | undefined;
   };
   /** The scopes a sign-in asks for. */
-  scopes(signingFormat: GitKeyFormat): readonly string[];
+  scopes(signingFormat: GitKeyFormat, webhooks?: boolean): readonly string[];
   /** The "who am I" answer's body, or `undefined` when it is not one. */
   parseUser(body: unknown): ForgeUser | undefined;
   /** The text of a `known_hosts` file pinning this host's SSH keys. */

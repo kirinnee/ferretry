@@ -72,7 +72,14 @@ export function gitAccountRoutes(
       const parsed = GitConnectRequestSchema.safeParse(value);
       if (!parsed.success) throw new ApiError(400, 'a signing format is ssh or gpg', GIT_ACCOUNT_CODES.invalidRequest);
       return jsonResponse(
-        GitDeviceFlowSchema.parse(await flows.start(provider, parsed.data.signingFormat, parsed.data.expectedLogin)),
+        GitDeviceFlowSchema.parse(
+          await flows.start(
+            provider,
+            parsed.data.signingFormat,
+            parsed.data.expectedLogin,
+            parsed.data.webhooks === true,
+          ),
+        ),
       );
     },
     'GET /v1/git-accounts/:provider/device/:flowId': async (call: CallContext) => {

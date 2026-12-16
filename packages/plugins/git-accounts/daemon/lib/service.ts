@@ -30,6 +30,7 @@ import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -361,7 +362,7 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [...projectKeys],
+        keysLeftOnProvider: fitLeftOnProvider(projectKeys),
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
@@ -400,7 +401,7 @@ export class GitAccountsService {
     return {
       id,
       removed: true,
-      keysLeftOnProvider: left,
+      keysLeftOnProvider: fitLeftOnProvider(left),
       gpgUploadsToCheck,
       // A token has no revoke call Ferretry may make (and the OAuth app one is not it): point at the token list.
       revokeAt: account.connectedBy === 'token' ? GITHUB_TOKENS_URL : forge.revokeUrl,

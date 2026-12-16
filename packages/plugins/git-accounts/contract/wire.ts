@@ -144,8 +144,8 @@ export type GitDeviceFlowStatus = z.infer<typeof GitDeviceFlowStatusSchema>;
 export const GitAccountRemovedSchema = z.strictObject({
   id: GitAccountIdSchema,
   removed: z.literal(true),
-  /** Registered keys that could not be taken off the account at GitHub (the person deletes them there). */
-  keysLeftOnProvider: z.array(z.string().min(1).max(200)).max(8),
+  /** Registered keys and webhooks that could not be taken off the account at GitHub (the person deletes them there). */
+  keysLeftOnProvider: z.array(z.string().min(1).max(200)).max(64),
   /** Upload outcomes without a confirmed provider id: check identity and ownership, never advise deletion by title. */
   gpgUploadsToCheck: z.array(OpenpgpFingerprintSchema).max(8),
   /** Revoking an OAuth token needs the client secret, which Ferretry deliberately does not have. */
@@ -201,6 +201,8 @@ export const GitConnectRequestSchema = z.strictObject({
   signingFormat: GitKeyFormatSchema.default('ssh'),
   /** The login this sign-in is for (a project step needs one account). A different login is refused and nothing is stored. */
   expectedLogin: GitLoginSchema.optional(),
+  /** P16: also ask to manage repository webhooks (`admin:repo_hook`), for instant PR and CI updates. A wider consent. */
+  webhooks: z.boolean().optional(),
 });
 /** The most an armored secret key may be (a 4096-bit RSA key with a few subkeys is about 10 KiB). */
 export const GPG_KEY_BLOCK_MAX = 24 * 1024;

@@ -146,7 +146,7 @@ export default implementCli(manifest, {
             io.out(`Disconnected ${found.login}.`);
             if (removed.keysLeftOnProvider.length > 0)
               io.out(
-                `These keys could not be removed on GitHub; delete them at github.com/settings/keys: ${removed.keysLeftOnProvider.join(', ')}`,
+                `These keys or webhooks could not be removed on GitHub; delete them there (keys: github.com/settings/keys): ${removed.keysLeftOnProvider.join(', ')}`,
               );
             if (removed.gpgUploadsToCheck.length > 0)
               io.out(

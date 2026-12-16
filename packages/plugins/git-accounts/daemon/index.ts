@@ -4,6 +4,7 @@ import {
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GitAccountDisconnected,
+  GitAccountRetirers,
   GitAccountsConfigFile,
   GitAccountsConfigSchema,
   isGpgKey,
@@ -62,7 +63,7 @@ export interface GitAccountsOverrides {
 
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
-    build: ({ needs, uses, kernel }) => {
+    build: ({ needs, uses, kernel, hooks }) => {
       const { projects, ferrets, pulls, asks } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
@@ -165,7 +166,14 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           const failure = results.find(result => result.status === 'rejected');
           if (failure?.status === 'rejected') throw failure.reason;
           const detached = results[0];
-          return detached?.status === 'fulfilled' ? ((detached.value as readonly string[] | undefined) ?? []) : [];
+          const keysLeft =
+            detached?.status === 'fulfilled' ? ((detached.value as readonly string[] | undefined) ?? []) : [];
+          // P16: what other plugins made on GitHub with this token (webhooks) comes down NOW, while the token exists.
+          const takenDown = await Promise.allSettled(
+            hooks.contributions(GitAccountRetirers).map(async contribution => await contribution.item.retire(id)),
+          );
+          const hooksLeft = takenDown.flatMap(result => (result.status === 'fulfilled' ? result.value : []));
+          return [...keysLeft, ...hooksLeft];
         },
         // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
         ghLocator(locatorPorts),

@@ -13,6 +13,10 @@ import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
 import { JobLogCache } from './features/ci/index.ts';
 import { pullsRoutes } from './routes.ts';
+import { WebhookReceiver } from './features/webhook/receiver.ts';
+import { webhookRoutes } from './features/webhook/routes.ts';
+import { WebhookService } from './features/webhook/service.ts';
+import { WEBHOOK_SECRETS } from '../contract/index.ts';
 
 const RECONCILE_EVERY = milliseconds(10 * 60_000);
 
@@ -74,6 +78,48 @@ export default implementDaemon(manifest, {
       door: configDoorOf(kernel.config),
     });
 
+    // P16: instant updates. A delivery is only a poke; the sealed per-hook secret never leaves this feature.
+    const opened = () => uses.sealed.current()?.open(kernel.state, WEBHOOK_SECRETS);
+    const webhooks = new WebhookService({
+      state: kernel.state,
+      // Without the Vault there is nowhere to seal a secret, so no hook is made and every delivery is refused.
+      sealed: {
+        names: async () => (await opened()?.names()) ?? [],
+        put: async (name, value) => {
+          const handle = opened();
+          if (handle === undefined) throw new Error('no sealed store');
+          await handle.put(name, value);
+        },
+        get: async name => await opened()?.get(name),
+        getBytes: async name => await opened()?.getBytes(name),
+        delete: async name => (await opened()?.delete(name)) ?? false,
+      },
+      github,
+      projects: async () => await needs.projects.list(),
+      accounts: async () => await needs.gitAccounts.list(),
+      tunnelOrigin: () => {
+        const carrier = uses.connections
+          .current()
+          ?.carriers()
+          .find(published => published.kind === 'tunnel');
+        return carrier?.kind === 'tunnel' ? new URL(carrier.url).origin : undefined;
+      },
+      randomHex: bytes => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString('hex'),
+      log: kernel.log,
+    });
+    const receiver = new WebhookReceiver({
+      hookOf: async id => await webhooks.hookOf(id),
+      secretOf: async id => await webhooks.secretOf(id),
+      poke: request => void watch.service.poke(request),
+      nowMs: () => kernel.clock.nowMs(),
+    });
+    kernel.jobs.add({
+      id: 'webhook-reconcile',
+      schedule: { every: milliseconds(2 * 60_000) },
+      lane: 'worker',
+      run: async () => await webhooks.drain(),
+    });
+
     return {
       // G3 U5: Tidy asks which PR each worktree branch had. P10: the push helper, the `gh` shim and the in-app actions
       // call `poke` the moment they act, so a look at that repository is brought forward.
@@ -83,30 +129,37 @@ export default implementDaemon(manifest, {
           poke: async request => await watch.service.poke(request),
         },
       },
-      routes: pullsRoutes(
-        {
-          github,
-          cache,
-          logs: jobLogs,
-          projects: needs.projects,
-          accounts: needs.gitAccounts,
-          ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
-          nowMs: () => kernel.clock.nowMs(),
-          ferrets: () => uses.ferrets.current(),
-          // E7: a post is recorded through Gate, or it is not made.
-          post: {
-            record: () => {
-              const gate = uses.gate.current();
-              return gate === undefined ? undefined : async draft => await gate.audit(draft);
+      routes: {
+        ...webhookRoutes(webhooks, receiver),
+        ...pullsRoutes(
+          {
+            github,
+            cache,
+            logs: jobLogs,
+            projects: needs.projects,
+            accounts: needs.gitAccounts,
+            ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
+            nowMs: () => kernel.clock.nowMs(),
+            ferrets: () => uses.ferrets.current(),
+            // E7: a post is recorded through Gate, or it is not made.
+            post: {
+              record: () => {
+                const gate = uses.gate.current();
+                return gate === undefined ? undefined : async draft => await gate.audit(draft);
+              },
+              log: kernel.log,
+              // A comment just posted from the app: look at the repository now (it never throws and never waits).
+              poke: request => void watch.service.poke(request),
             },
-            log: kernel.log,
-            // A comment just posted from the app: look at the repository now (it never throws and never waits).
-            poke: request => void watch.service.poke(request),
           },
-        },
-        watch,
-      ),
+          watch,
+        ),
+      },
       hooks: {
+        // P16: a disconnect asks while the token still exists, so this account's hooks are deleted on GitHub then.
+        'git-accounts.retirers': () => [
+          { id: 'pulls-webhooks', item: { retire: async id => await webhooks.retireAccount(id) } },
+        ],
         // P12: ONE instruction, the push → PR → CI loop, for a ferret in a project with a linked GitHub account.
         'launch.parts': () => [
           {
@@ -121,6 +174,7 @@ export default implementDaemon(manifest, {
           jobLogs.clear();
           await cache.purgeProject(id);
           await watch.service.forgetProject(id);
+          await webhooks.retireWhere(hook => hook.project === id);
         },
         // A reconnect of the same GitHub user reuses the id, so the old cache must be gone before it can be read again.
         'git-accounts.removed': async payload => {
@@ -128,6 +182,7 @@ export default implementDaemon(manifest, {
           jobLogs.clear();
           await cache.purgeAccount(id);
           await watch.service.forgetAccount(id);
+          await webhooks.retireWhere(hook => hook.account === id);
         },
       },
     };
