@@ -9,6 +9,10 @@ import {
   PULLS_GUARD,
   PULLS_GUARD_MERGE,
   PULLS_GUARD_POST,
+  WEBHOOK_AUDIT,
+  WEBHOOK_GUARD,
+  WEBHOOK_READ_OPTIONS,
+  WEBHOOK_ROUTE,
 } from '../contract/index.ts';
 
 /** E7: the one shape of a post route. */
@@ -166,4 +170,26 @@ export const PULLS_ROUTES = [
     guard: { none: 'ferret ids and callsigns of a project, and one branch name; no ferret text, no token' },
   }),
   route(FERRET_PULL_ROUTE, FERRET_PULL_ROUTE_OPTIONS), // P12: a ferret's own PR and CI
+  // P16: instant updates; the last is the one public-door route
+  route('GET /v1/pulls/webhook', WEBHOOK_READ_OPTIONS),
+  route('PUT /v1/pulls/webhook/:project/:repo', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: PULLS_CAPS.configure,
+    noStore: true,
+    audit: audit(WEBHOOK_AUDIT.switched),
+    guard: WEBHOOK_GUARD,
+    naturallyIdempotent: 'turning it on when on, or off when off, changes nothing more',
+  }),
+  route(WEBHOOK_ROUTE, {
+    door: 'public',
+    minimum: 'none',
+    caller: 'any',
+    noStore: true,
+    audit: {
+      skip: 'a signed poke from GitHub: it records nothing and changes nothing but when the next look happens',
+    },
+    guard: { none: 'an empty answer (204, 401 or 413); no detail of any kind' },
+    naturallyIdempotent: 'a repeated delivery id is dropped, and any repeat only brings the same look forward',
+  }),
 ];

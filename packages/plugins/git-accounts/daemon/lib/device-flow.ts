@@ -80,6 +80,7 @@ export class DeviceFlows {
     provider: GitProvider,
     signingFormat: GitKeyFormat = 'ssh',
     expectedLogin?: string,
+    webhooks = false,
   ): Promise<GitDeviceFlow> {
     const forge = forgeFor(provider);
     const clientId = this.deps.clientId(provider);
@@ -99,7 +100,7 @@ export class DeviceFlows {
     const response = await this.deps.http.request({
       method: 'POST',
       url: forge.deviceCodeUrl,
-      form: { client_id: clientId, scope: forge.scopes(signingFormat).join(' ') },
+      form: { client_id: clientId, scope: forge.scopes(signingFormat, webhooks).join(' ') },
     });
     const parsed = DeviceCodeAnswer.safeParse(response.body);
     if (response.status !== 200 || !parsed.success)

@@ -56,6 +56,8 @@ const slow = (projects: unknown = [{ id: PROJECT, name: 'Demo project' }]) => {
   const client: ListClient = {
     call: (async (route: string, init?: { signal?: AbortSignal }) => {
       if (route === 'GET /v1/projects') return projects;
+      // P16: the webhook switches read their own route; this daemon has none, so they draw nothing.
+      if (route === 'GET /v1/pulls/webhook') throw new Error('no webhooks here');
       const answer = deferred<WatchOverview>();
       reads.push({ answer, signal: init?.signal });
       return await answer.promise;
