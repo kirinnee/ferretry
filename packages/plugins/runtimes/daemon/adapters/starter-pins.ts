@@ -9,7 +9,9 @@
  * and trusts it only while the file's own version stamp (one `lstat`, no read) is unchanged and old enough that no later
  * write can share it. A write by this adapter, a file edited on disk or a missing file is never served from the copy, and
  * a file that cannot be read is never kept: it is read, and reported, again every time. Reads that overlap while no stamp can
- * be trusted (a missing file, a stamp too fresh to settle) still share the one read under way; nothing is kept after it.
+ * be trusted (a missing file, a stamp too fresh to settle) share the one read under way ONLY while they saw the same stamp
+ * (or the same missing file): a read that sees another one, because the file was replaced since, reads for itself, so it never
+ * gets bytes older than a read that started at that moment would. Nothing is kept after the read.
  */
 import type { StatePort, StateVersion } from '@ferretry/kernel/contract';
 import { RUNTIMES_PINS } from '../../contract/index.ts';
@@ -23,8 +25,11 @@ export function statePins(
   /** The last good answer (or the read still under way) and the settled stamp of the file it was read under. */
   let kept: { readonly etag: string; readonly answer: Promise<PinsReading> } | undefined;
 
-  /** The read under way for a file with no trustworthy stamp: shared by overlapping reads, dropped the moment it ends. */
-  let loading: Promise<PinsReading> | undefined;
+  /**
+   * The read under way for a file with no trustworthy stamp, and the stamp it was started under: shared by overlapping
+   * reads that saw that same stamp, dropped the moment it ends.
+   */
+  let loading: { readonly stamp: string; readonly answer: Promise<PinsReading> } | undefined;
 
   const load = async (): Promise<PinsReading> => {
     const read = await state.read(RUNTIMES_PINS);
@@ -37,13 +42,16 @@ export function statePins(
     return { state: 'read', pins: new Map(Object.entries(read.value?.models ?? {})) };
   };
 
-  const loadShared = (): Promise<PinsReading> => {
-    if (loading !== undefined) return loading;
-    const started: Promise<PinsReading> = load().finally(() => {
-      if (loading === started) loading = undefined;
-    });
+  const loadShared = (stamp: string): Promise<PinsReading> => {
+    if (loading?.stamp === stamp) return loading.answer;
+    const started = {
+      stamp,
+      answer: load().finally(() => {
+        if (loading === started) loading = undefined;
+      }),
+    };
     loading = started;
-    return started;
+    return started.answer;
   };
 
   return {
@@ -54,10 +62,11 @@ export function statePins(
       try {
         stamp = await state.version(RUNTIMES_PINS);
       } catch {
-        stamp = undefined;
+        // A stamp that cannot be taken says nothing about which file a read would find: it joins no other read.
+        return await load();
       }
       const etag = stamp?.settled === true ? stamp.etag : undefined;
-      if (etag === undefined) return await loadShared();
+      if (etag === undefined) return await loadShared(stamp === undefined ? 'missing' : `unsettled:${stamp.etag}`);
       if (kept?.etag === etag) return await kept.answer;
       const entry = { etag, answer: load() };
       kept = entry;
