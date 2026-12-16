@@ -11,8 +11,12 @@ import { lazyDb } from './lib/lazy-db.ts';
 import { Reconciler } from './lib/reconcile.ts';
 import { LoopsService } from './lib/service.ts';
 import { LoopSettings } from './lib/settings.ts';
+import { RoundAuthority } from './lib/round-authority.ts';
+import { RoundStore } from './lib/round-store.ts';
+import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
+import { roundRoutes } from './routes-rounds.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
@@ -30,12 +34,21 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
-      const store = new LoopsStore(lazyDb(opening));
+      const db = lazyDb(opening);
+      const store = new LoopsStore(db);
+      const rounds = new RoundStore(store, db);
       const authority = new Authority({
         parentOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.parent,
         isLiveRunFerret: (loop, ferret) => store.isLiveRunFerret(loop, ferret),
       });
       const nowMs = (): number => kernel.clock.nowMs();
+      const roundsService = new RoundsService({
+        store: rounds,
+        authority: new RoundAuthority({
+          roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),
+          parentOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.parent,
+        }),
+      });
       const reconciler = new Reconciler(store, kernel.config, nowMs);
       const service = new LoopsService({ store, config: kernel.config, authority, reconciler });
       const settings = new LoopSettings(kernel.config, authority);
@@ -70,12 +83,15 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
 
       const api = createLoopsApi(service, store, nowMs);
       return {
-        routes: loopRoutes({
-          service,
-          settings,
-          brake,
-          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
-        }),
+        routes: {
+          ...loopRoutes({
+            service,
+            settings,
+            brake,
+            runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
+          }),
+          ...roundRoutes(roundsService),
+        },
         provides: { loops: api },
         beforeListen: async () => {
           await opening;
