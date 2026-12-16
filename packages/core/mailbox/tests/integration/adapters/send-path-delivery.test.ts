@@ -104,6 +104,16 @@ describe('SendPathQueueTransport', () => {
     should(agenda.requests[0]).not.have.property('notice');
   });
 
+  it('should hand the loops runner’s words over as its own, never as a notice', async () => {
+    const loops = transport(sent());
+
+    await loops.subject.handOver(ID, one(message({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Loops' } })));
+
+    should(loops.requests[0]).containEql({ loops: true });
+    should(loops.requests[0]).not.have.property('notice');
+    should(loops.requests[0]).not.have.property('agenda');
+  });
+
   it('should hand a daemon message with no author over as a plain notice', async () => {
     const { subject, requests } = transport(sent());
 

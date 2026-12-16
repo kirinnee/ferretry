@@ -21,19 +21,23 @@ export interface MailboxRefusal {
 
 /**
  * Who is calling a write: the owner, a ferret (named), or the Warden. Gate stamps the caller of a ROUTE; a caller of
- * THIS port is bound by the kernel instead: the provider binds each consumer from its own manifest id, and `warden` is accepted only from the Warden's plugin (`agenda`, only from Agenda's). Any
+ * THIS port is bound by the kernel instead: the provider binds each consumer from its own manifest id, and `warden` is accepted only from the Warden's plugin (`agenda`, only from Agenda's; `loops`, only from the loops plugin's). Any
  * other consumer naming it is refused `forbidden` before anything is read or typed.
  * `warden` (additive, D2 #19) is Ferretry's own watchdog speaking: its words are typed bare, recorded as the DAEMON's
  * (`senderKind: 'daemon'`, `by` Ferretry's Warden), never as the owner's own message and never as a ferret's:
  * a notice is not kept, retried or counted as the owner's.
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
+ * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
+ * from the loops plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Loops). Like
+ * Agenda's words, it never revives a stopped ferret.
  */
 export type MailboxCaller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
   | { readonly kind: 'warden' }
-  | { readonly kind: 'agenda' };
+  | { readonly kind: 'agenda' }
+  | { readonly kind: 'loops' };
 
 /**
  * What other plugins and the app ask of the Mailbox (§2.3): every message to a ferret, the queue it waits in, the send

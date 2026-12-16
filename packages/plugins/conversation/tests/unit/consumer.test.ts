@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { AGENDA_PLUGIN, conversationFor, WARDEN_PLUGIN } from '../../contract/index.ts';
+import { AGENDA_PLUGIN, conversationFor, LOOPS_PLUGIN, WARDEN_PLUGIN } from '../../contract/index.ts';
 import { conversationConformance, fakeConversation, fakeConversationFor } from '../../contract/testing/index.ts';
 
 const F1 = 'f1' as FerretId;
@@ -52,6 +52,32 @@ describe('a consumer’s view of Conversation (conversationFor)', () => {
     expect(
       (await conversationFor(AGENDA_PLUGIN, core).send(F1, { kind: 'warden' }, { message: 'y', sendId: 's-2' })).ok,
     ).toBe(false);
+  });
+
+  test('KCB-S the loops claim is the loops plugin’s alone: every other consumer, Agenda and the Warden included, is refused forbidden before the core is called', async () => {
+    const core = fakeConversation();
+    for (const consumer of ['board', 'lessons', 'usage', WARDEN_PLUGIN, AGENDA_PLUGIN, 'loops-impostor', 'Loops', '']) {
+      const view = conversationFor(consumer, core);
+      expect(await view.send(F1, { kind: 'loops' }, { message: 'x', sendId: 's-1' })).toEqual({
+        ok: false,
+        error: { code: 'forbidden', message: 'only the loops plugin may speak as the loops runner' },
+      });
+    }
+    expect((await core.sends(F1)).sends).toEqual([]);
+
+    const sent = await conversationFor(LOOPS_PLUGIN, core).send(F1, { kind: 'loops' }, { message: 'x', sendId: 's-1' });
+    expect(sent.ok).toBe(true);
+    expect((await core.sendRecord(F1, 's-1'))?.senderKind).toBe('daemon');
+    // And the loops plugin may not speak as the Warden or as Agenda.
+    for (const caller of [{ kind: 'warden' }, { kind: 'agenda' }] as const)
+      expect((await conversationFor(LOOPS_PLUGIN, core).send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(
+        false,
+      );
+    // The loops plugin gets no Warden-only members either.
+    expect(await conversationFor(LOOPS_PLUGIN, core).composer(F1, 'submit', 'd')).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
   });
 
   test('KCB-S the owner and a ferret may still be named by any consumer', async () => {
