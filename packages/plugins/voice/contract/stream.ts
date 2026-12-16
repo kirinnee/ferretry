@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SpeakerLockRequestSchema, SpeakerSnapshotSchema } from './speaker.ts';
 
 /**
  * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, v2 since V-2): the phone or browser sends
@@ -172,6 +173,11 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
     session: VoiceSessionSchema.optional(),
     style: PauseStyleSchema.optional(),
     reply: ReplyRequestSchema.optional(),
+    /**
+     * OPTIONAL (additive): speaker lock (`speaker.ts`), `on` or `off`. A page that sends it reads `speaker` in snapshots; one
+     * that does not gets none (the lock still runs, on).
+     */
+    speaker: SpeakerLockRequestSchema.optional(),
   }),
   /**
    * Dictation on the machine (V-6a): live words, then the final text once for the whole take, then the stream ends. Nothing is sent
@@ -427,6 +433,8 @@ export const StreamSnapshotSchema = z.strictObject({
   packets: DownlinkPacketsSchema.optional(),
   /** The line this unit's audio belongs to, with the next piece of its caption. */
   line: LineCaptionSchema.optional(),
+  /** Speaker lock (`speaker.ts`): only to a chat page that sent `speaker` in its start record. */
+  speaker: SpeakerSnapshotSchema.optional(),
   /** A fatal refusal: the stream closes right after this unit. Fixed sentences only; never a transcript. */
   error: z.strictObject({ code: z.string().min(1).max(64), message: z.string().min(1).max(200) }).optional(),
 });
