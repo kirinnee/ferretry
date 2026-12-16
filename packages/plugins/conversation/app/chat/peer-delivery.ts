@@ -348,9 +348,16 @@ export const isHandoffRead = (call: Pick<ToolCall, 'use'>, path: string): boolea
   const script = shellCommandOf(call);
   if (script === undefined || /[|;&<>]/u.test(script)) return false;
   const commands = simpleCommands(script);
-  const words = commands[0];
-  if (commands.length !== 1 || words === undefined) return false;
-  return READERS.has(words[0]?.text ?? '') && words.at(-1)?.text === path;
+  const all = commands[0];
+  if (commands.length !== 1 || all === undefined) return false;
+  // `direnv exec <dir>` only loads an environment: the reader is what follows it.
+  const words = all[0]?.text === 'direnv' && all[1]?.text === 'exec' ? all.slice(3) : all;
+  if (!READERS.has(words[0]?.text ?? '') || words.at(-1)?.text !== path) return false;
+  // The pointer must be the ONLY file read: what sits between the reader and it is an option, an option's number, or
+  // `sed`'s script — never a second file.
+  const between = words.slice(1, -1).map(word => word.text);
+  const scriptAt = words[0]?.text === 'sed' ? between.findIndex(text => !text.startsWith('-')) : -1;
+  return between.every((text, index) => index === scriptAt || text.startsWith('-') || /^[+-]?\d+$/u.test(text));
 };
 
 /** The calls of one tool row, without the hand-off read at `path` unless that read failed. */

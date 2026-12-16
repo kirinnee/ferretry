@@ -7,7 +7,7 @@ import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-ma
 import { type Mounted, mount } from '@ferretry/app/testing';
 import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
-import { isTurnFileNarration, readsPointerFile } from '../../../../app/chat/turn-file-narration.ts';
+import { isTurnFileNarration } from '../../../../app/chat/turn-file-narration.ts';
 
 const NOW = Date.UTC(2026, 9, 18, 12, 0, 0);
 const TURN = '/home/user/.ferretry/state/sessions/s1/turns/turn-001.md';
@@ -37,12 +37,6 @@ describe('isTurnFileNarration', () => {
     '',
   ])('shows %p', text => {
     expect(isTurnFileNarration(text)).toBe(false);
-  });
-
-  test('knows a read of the pointer file by its path', () => {
-    expect(readsPointerFile(`Read({"file_path":"${TURN}"})`)).toBe(true);
-    expect(readsPointerFile(`Read({"file_path":"${QUEUED}"})`)).toBe(true);
-    expect(readsPointerFile('Read({"file_path":"/work/src/turns/readme.md"})')).toBe(false);
   });
 });
 
@@ -108,6 +102,58 @@ describe('the first words after a turn-file pointer', () => {
       NOW,
     );
     expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
+  });
+
+  test('stay after a command that only starts with a read of the pointer file', () => {
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"cat ${TURN} && git status"})\n[10:00:02] assistant/message: Let me check the task file now.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
+  });
+
+  test('stay after a read that also reads another file', () => {
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"cat /work/README.md ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
+  });
+
+  test('stay hidden after a plain read of the pointer file run through direnv', () => {
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"direnv exec . cat ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user']);
+  });
+
+  test('stay after a read of some other handoff-shaped file', () => {
+    const other = '/home/user/.ferretry/state/sessions/s1/turns/turn-002.md';
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Read({"file_path":"${other}"})\n[10:00:02] assistant/message: Let me check the task file now.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
+  });
+
+  test('stay in the next turn, even right after a turn marker', () => {
+    const entries = transcriptEntriesFromLog(
+      [
+        pointer,
+        `[10:00:01] assistant/tool-call: Read({"file_path":"${TURN}"})`,
+        '[10:00:01] tool/tool-result: # Task',
+        '[10:00:02] system/turn: completed',
+        '[10:00:03] system/turn: started',
+        "[10:00:04] assistant/message: I'll read the instructions file.",
+      ].join('\n'),
+      NOW,
+    );
+    // The pointer's own read is never a row, so what is left is the user's pointer and the shown line.
+    expect(entries.map(entry => [entry.kind, entry.text])).toEqual([
+      ['user', turnFileInstruction(TURN)],
+      ['assistant', "I'll read the instructions file."],
+    ]);
   });
 
   test('are not drawn by the chat', async () => {
