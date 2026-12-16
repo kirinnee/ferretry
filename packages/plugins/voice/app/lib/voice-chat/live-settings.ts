@@ -84,7 +84,7 @@ export interface LiveVoiceSettings {
    * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
    */
   readonly replyOnPhone: boolean;
-  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (1 s) by default. */
+  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (0.5 s) by default. */
   readonly pauseStyle: PauseStyle;
 }
 
