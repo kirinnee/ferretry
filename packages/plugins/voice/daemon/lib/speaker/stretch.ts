@@ -3,7 +3,7 @@ import { resolved, type ScoredWindow } from './reading.ts';
 import { SPEAKER_THRESHOLDS } from './thresholds.ts';
 
 /**
- * STAGE 2's AUDIO. The turn's `me` windows as ONE stretch of audio, to be embedded once and compared with the enrolment print
+ * STAGE 2's AUDIO. The turn's `me` windows as ONE stretch of audio, to be embedded once and compared with the current print
  * (`SpeakerLock`, `stageTwoLongScore` and friends). Pure but for {@link TurnAudio}, which only holds the turn's samples.
  *
  * The stretch is cut at the END of the turn, beside the decode, so it is made from the windows embedded SO FAR plus the audio

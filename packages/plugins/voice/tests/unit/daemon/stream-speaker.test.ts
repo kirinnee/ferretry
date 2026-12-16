@@ -560,7 +560,7 @@ describe('speaker lock: answering "me" mid-call keeps the stream going', () => {
   });
 });
 
-describe('speaker lock: stage 2, the turn as one stretch against the enrolment', () => {
+describe('speaker lock: stage 2, the turn as one stretch against the current print', () => {
   /** A voice whose cosine to the caller is cos(degrees). */
   const lookalike = (degrees: number): Float32Array =>
     Float32Array.of(Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180), 0, 0);
@@ -678,9 +678,9 @@ describe('speaker lock: learning again after "me": the television does not get i
     const made = await tvFirst();
     const { r, fake } = made;
     await answerMe(made);
-    await turn(r, fake, THIRD, 4_000); // its first host: the voice thrown away, and what the room sounds like
-    await turn(r, fake, OTHER, 4_000); // another voice at the room's level: not louder than it, so not learned
-    await turn(r, fake, THIRD, 4_000);
+    await turn(r, fake, OTHER, 4_000); // its other host, at the level of its first: not louder than it, so not learned
+    await turn(r, fake, THIRD, 4_000); // its first host: the voice thrown away
+    await turn(r, fake, OTHER, 4_000);
     expect(r.sent).toHaveLength(1);
     expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
@@ -700,7 +700,9 @@ describe('speaker lock: learning again after "me": the television does not get i
     const { r, fake } = made;
     expect(r.sent).toHaveLength(1);
     await answerMe(made);
-    // OTHER is the person's own voice (it is what opened the question), at the level it was dropped at.
+    // OTHER is the person's own voice (it is what opened the question), at the level it was dropped at: the same as the
+    // television's. The television has been quiet for a minute, so nothing sets a bar and the person is learned.
+    await r.talk(61_000);
     await turn(r, fake, OTHER, 4_000);
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain('tv host two');

@@ -29,15 +29,15 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  * cannot keep itself in.
  *
  * STAGE 2. A turn with `me` windows is also judged as a whole: its `me` windows are embedded as ONE stretch and compared with the
- * ENROLMENT print (not the adapted one), at a bar that grows with the stretch's length (a lookalike voice passes window by window
+ * CURRENT print (the one the windows are judged against, as adapted), at a bar that grows with the stretch's length (a lookalike voice passes window by window
  * and fails here). A stretch under `stageTwoMidSeconds` is judged by the short-turn rules, as a turn that short is.
  *
  * RE-LEARNING. After the person answers `me`, the voiceprint is learned again from a window that is not the voice thrown away and
- * is LOUD: at least `relearnLoudDb` above the median level of the room, the windows heard SINCE the answer that were the thrown
- * voice or another voice (the `other` windows that opened the question were the person's own, so they are forgotten). Until some
- * room has been heard there is no bar, so a person at the level of the TV that enrolled first is learned. A window turned away
- * only for being quiet never counts as room; every other window is `other` and its words are dropped. (The first learning, at
- * Talk, takes whatever is spoken.)
+ * is LOUD: at least `relearnLoudDb` above the median level of the windows that matched the voice thrown away in the last
+ * `roomWindowMs` (the wrong voice the lock was on: the TV that enrolled first). The `other` windows are NOT the reference: in the
+ * TV-first case they are the person's own, so a bar above them would never let the person in, and a quiet window counted into it
+ * would renew the bar for ever. With no window of the thrown voice in that span there is no bar (a person at the TV's own level
+ * is learned). Every other window is `other` and its words are dropped. (The first learning, at Talk, takes whatever is spoken.)
  *
  * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
  * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
@@ -93,7 +93,7 @@ export interface TurnSummary {
 
 export interface Judgement {
   readonly verdict: SpeakerVerdict;
-  /** Stage 2's score (the stretch against the enrolment print), when it ran. */
+  /** Stage 2's score (the stretch against the current print), when it ran. */
   readonly stage?: number;
   /** Set when the turn is not let through. */
   readonly code?: SpeakerDropCode;
@@ -152,8 +152,12 @@ export class SpeakerLock {
   private openAsk: number | undefined;
   private nextAsk = 0;
   private ignored = false;
-  /** The levels of the `other` windows lately: what the room and the TV sound like, for the loudness rule of re-learning. */
-  private otherLevels: WindowLevel[] = [];
+  /**
+   * The levels of the windows of the voiceprint held (the `me` windows, while it is not being learned again), and then of the
+   * windows that match a voice thrown away: what the WRONG voice sounds like, for the loudness rule of re-learning. `other`
+   * windows are never added: they are not the wrong voice (the person's own, in the TV-first case).
+   */
+  private referenceLevels: WindowLevel[] = [];
   /** No question opens before this (stream clock): set by every answer. */
   private coolUntil: number | undefined;
 
@@ -214,11 +218,14 @@ export class SpeakerLock {
   observe(window: WindowObservation): ObservedWindow {
     const unit = normalised(window.embedding);
     const level = window.levelDb === undefined ? undefined : { db: window.levelDb, atMs: window.atMs };
+    const relearning = this.relearning;
     const { quiet, ...seen } = this.classify(unit, level);
-    // A window turned away only for being quiet is no evidence of the room (it may be the person's own voice at a low level), so it
-    // never joins the room's levels: counting it would make the loudness bar renew itself, and the person never be learned.
-    if (seen.label === 'other' && level !== undefined && !quiet)
-      this.otherLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
+    // The reference is the wrong voice: the voiceprint's own windows until it is thrown away, then the windows that match it.
+    // A window turned away only for being quiet is no evidence of it (it may be the person at a low level): counting it would
+    // make the loudness bar renew itself.
+    const wrong = relearning ? seen.label === 'other' && !quiet : seen.label === 'me';
+    if (wrong && level !== undefined)
+      this.referenceLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
     if (this.state === 'learning') {
       if (seen.label === 'me') {
         this.enrol(unit, window.seconds);
@@ -301,7 +308,6 @@ export class SpeakerLock {
         -this.t.voiceprintsMax,
       );
       this.voiceprints = [];
-      this.otherLevels = []; // the `other` windows that opened the question were the person's own voice: not a room to be louder than
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
     } else {
@@ -335,21 +341,16 @@ export class SpeakerLock {
     return this.openAsk;
   }
 
-  /** Stage 2: the stretch's voice against the enrolment print, at the bar for its length. No embedding (or no stretch): no verdict. */
+  /** Stage 2: the stretch's voice against the current print (the windows' own), at the bar for its length. No embedding (or no stretch): no verdict. */
   private stageTwo(stretch: TurnSummary['stretch']): { readonly passed?: boolean; readonly score?: number } {
     if (stretch?.embedding === undefined) return {};
     const t = this.t;
-    const score = this.enrolmentScore(stretch.embedding);
+    const score = this.best(normalised(stretch.embedding));
     const bar = stretch.seconds >= t.stageTwoLongSeconds ? t.stageTwoLongScore : t.stageTwoMidScore;
     return { passed: score >= bar, score };
   }
 
-  /** The cosine of a voice to the ENROLMENT of the nearest voiceprint (what was learned, not what was adapted in since). */
-  enrolmentScore(embedding: Float32Array): number {
-    return this.voiceprints.reduce((top, voiceprint) => Math.max(top, cosine(voiceprint.base, embedding)), -1);
-  }
-
-  /** Whether a window at this level is loud enough over the room to be learned again: no level, or no `other` window lately, no rule. */
+  /** Whether a window at this level is loud enough over the thrown-away voice to be learned again: no level, or none of it lately, no rule. */
   private loudEnough(level: WindowLevel | undefined): boolean {
     if (level === undefined) return true;
     const room = median(this.levelsSince(level.atMs).map(each => each.db));
@@ -357,7 +358,7 @@ export class SpeakerLock {
   }
 
   private levelsSince(nowMs: number): WindowLevel[] {
-    return this.otherLevels.filter(each => each.atMs >= nowMs - this.t.roomWindowMs);
+    return this.referenceLevels.filter(each => each.atMs >= nowMs - this.t.roomWindowMs);
   }
 
   /** Adds a window to the enrolment (a new voiceprint when none is held yet). Only while learning. */

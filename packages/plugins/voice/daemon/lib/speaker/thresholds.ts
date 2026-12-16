@@ -44,7 +44,7 @@ export interface SpeakerThresholds {
   readonly voiceprintsMax: number;
   /**
    * STAGE 2, once per locked turn (cuts lookalike voices that pass window by window): the turn's `me` windows are embedded as ONE
-   * stretch of audio and compared with the ENROLMENT print. A stretch of at least `stageTwoLongSeconds` must score
+   * stretch of audio and compared with the CURRENT print (the one the windows are judged against). A stretch of at least `stageTwoLongSeconds` must score
    * `stageTwoLongScore`; one of at least `stageTwoMidSeconds` must score `stageTwoMidScore`; a shorter one is judged by the
    * short-turn rules. The embed is of the last `stageTwoMaxSeconds` of the stretch at most (a TitaNet embed grows with length).
    */
@@ -55,8 +55,8 @@ export interface SpeakerThresholds {
   readonly stageTwoMaxSeconds: number;
   /**
    * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): the new print is learned only from windows at least
-   * `relearnLoudDb` above the median level of the room: the `other` windows heard since the answer in the last `roomWindowMs`
-   * (the room and the TV; a window turned away only for being quiet is not one), and not the voice thrown away. With none in
+   * `relearnLoudDb` above the median level of the windows that matched the voice thrown away (the TV that enrolled first) in the
+   * last `roomWindowMs`, and not the voice thrown away. The `other` windows are never the reference. With none of that voice in
    * that span there is no loudness rule.
    */
   readonly relearnLoudDb: number;
