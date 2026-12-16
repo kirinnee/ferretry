@@ -112,6 +112,7 @@ import {
   namedByCreate,
   openWorking,
   readsOpenBoard,
+  writesDependencyGraph,
   workingIndex,
   writeStamp,
 } from './working-index.ts';
@@ -820,12 +821,11 @@ export class BoardService {
         },
         stamp,
       );
-    const written =
-      request.action === 'depend' || (request.action === 'file' && request.release !== true)
-        ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
-        : request.action === 'adopt'
-          ? await this.holdingAdopters(id, caller, write)
-          : await write();
+    const written = writesDependencyGraph(request)
+      ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
+      : request.action === 'adopt'
+        ? await this.holdingAdopters(id, caller, write)
+        : await write();
     if (replayed) return await this.view(id);
     const { card: task, outcome } = written;
     if (request.action === 'focus') {

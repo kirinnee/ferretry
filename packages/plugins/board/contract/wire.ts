@@ -52,7 +52,13 @@ import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
 import { WorkBlockSchema } from './work-wire.ts';
-import { BlockExtrasShape, BlockKindSchema, BlockWordSchema, NonCardBlocksSchema } from './work-blocks.ts';
+import {
+  BlockExtrasShape,
+  BlockKindSchema,
+  BlockWordSchema,
+  MAX_BLOCK_NOTE_LENGTH,
+  NonCardBlocksSchema,
+} from './work-blocks.ts';
 import {
   TASK_KIND_PREFIX,
   type TaskKind,
@@ -405,6 +411,8 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     type: z.literal('unblocked'),
     reason: reason.nullable(),
     kind: BlockKindSchema.optional(),
+    /** The task a freed block waited on: a freed block leaves the task's lists, and this is where its history stays. */
+    on: CardRefSchema.optional(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('field-edited'), field: BoardEditableFieldSchema }),
   z.strictObject({ ...EventBase, type: z.literal('file-claimed'), path: z.string().min(1).max(MAX_BOARD_FILE_LENGTH) }),
@@ -984,14 +992,21 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
         value.kind !== undefined ||
         (value.on === undefined && value.freedBy === undefined && value.nudgeAt === undefined),
       'a block that names a task, an event or a nudge date names its kind',
+    )
+    // The note of a block is stored under its own limit: a longer reason is refused here, before anything is written.
+    .refine(
+      value => value.kind === undefined || value.reason.length <= MAX_BLOCK_NOTE_LENGTH,
+      `a block's reason is at most ${String(MAX_BLOCK_NOTE_LENGTH)} characters`,
     ),
   /** With a `kind`, frees that block (the one on `on` when it names a task); without, the old external wait. */
-  z.strictObject({
-    action: z.literal('unblock'),
-    reason: reason.optional(),
-    kind: BlockKindSchema.optional(),
-    on: CardRefSchema.optional(),
-  }),
+  z
+    .strictObject({
+      action: z.literal('unblock'),
+      reason: reason.optional(),
+      kind: BlockKindSchema.optional(),
+      on: CardRefSchema.optional(),
+    })
+    .refine(value => value.on === undefined || value.kind !== undefined, 'an unblock that names a task names its kind'),
   z.strictObject({
     action: z.literal('depend'),
     task: CardRefSchema,

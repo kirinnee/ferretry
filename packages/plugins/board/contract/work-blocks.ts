@@ -38,8 +38,19 @@ export const STORED_UNTIL: Readonly<Record<string, BlockKind>> = {
   released: 'release-after',
 };
 
-/** The block kind a stored `until` reads as. */
-export const kindOfUntil = (until: string): BlockKind => STORED_UNTIL[until] ?? until;
+/** The block kind a stored `until` reads as. OWN keys only: `constructor` is a kind of its own, not a method of an object. */
+export const kindOfUntil = (until: string): BlockKind =>
+  Object.hasOwn(STORED_UNTIL, until) ? (STORED_UNTIL[until] ?? until) : until;
+
+/**
+ * The event of a block that nothing on the board can see: a person frees it. It is no card event, so it can never collide
+ * with one, and it keeps the block's label (its kind) apart from what frees it.
+ */
+export const BY_HAND_EVENT = 'by-hand';
+
+/** The one kind and event the old external wait (`blocked: { on: 'external' }`) reads as. */
+export const EXTERNAL_WAIT_KIND = 'someone-else';
+export const EXTERNAL_WAIT_EVENT = 'outside-reply';
 
 export const MAX_BLOCK_NOTE_LENGTH = 500;
 export const MAX_NON_CARD_BLOCKS = 64;
@@ -72,14 +83,32 @@ export const NonCardBlocksSchema = z.array(NonCardBlockSchema).max(MAX_NON_CARD_
 /** Whether a non-card block is still in the way. */
 export const isNonCardOpen = (block: NonCardBlock): boolean => block.freedAt === undefined;
 
-/** The blocks of a task that wait on the world and are still open. */
+/** The old external wait as a typed block (a read map: nothing is rewritten until a write says so). */
+export const externalWaitBlock = (task: {
+  readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
+}): NonCardBlock | undefined =>
+  task.blocked === null || task.blocked === undefined
+    ? undefined
+    : {
+        kind: EXTERNAL_WAIT_KIND,
+        on: null,
+        freedBy: EXTERNAL_WAIT_EVENT,
+        since: task.blocked.since,
+        note: task.blocked.reason.slice(0, MAX_BLOCK_NOTE_LENGTH),
+      };
+
+/** The blocks of a task that wait on the world and are still open: the old external wait reads as `someone-else`. */
 export const openNonCardBlocks = (task: {
+  readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
   readonly worldBlocks?: readonly NonCardBlock[] | undefined;
-}): readonly NonCardBlock[] => (task.worldBlocks ?? []).filter(isNonCardOpen);
+}): readonly NonCardBlock[] => {
+  const external = externalWaitBlock(task);
+  return [...(external === undefined ? [] : [external]), ...(task.worldBlocks ?? []).filter(isNonCardOpen)];
+};
 
 /** Whether a task waits on the world: the old external wait, or any open non-card block. */
 export const waitsOnWorld = (task: {
-  readonly blocked?: unknown;
+  readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
   readonly worldBlocks?: readonly NonCardBlock[] | undefined;
 }): boolean => (task.blocked !== null && task.blocked !== undefined) || openNonCardBlocks(task).length > 0;
 

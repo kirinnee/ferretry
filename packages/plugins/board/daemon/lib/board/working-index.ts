@@ -159,15 +159,35 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
     case 'order':
     case 'snooze':
     case 'visibility':
-    case 'block':
     case 'unblock':
     case 'drop':
     case 'reopen':
     case 'clarify':
     case 'adopt':
       return false;
+    // A block on a task is a dependency of its kind: it walks the graph like `depend`; a block on the world judges the card.
+    case 'block':
+      return request.on !== undefined;
     default:
       return true;
+  }
+};
+
+/**
+ * Whether the write adds a wait on another card, so two such writes must not be judged at once (each would be read against a
+ * graph without the other and a loop could close). They run one at a time board-wide: a dependency, a block that names a
+ * task (the same rules as a dependency), and a file claim.
+ */
+export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
+  switch (request.action) {
+    case 'depend':
+      return true;
+    case 'block':
+      return request.on !== undefined;
+    case 'file':
+      return request.release !== true;
+    default:
+      return false;
   }
 };
 
@@ -176,6 +196,8 @@ export const namedByAction = (request: TaskActionRequest): readonly TaskId[] => 
   switch (request.action) {
     case 'depend':
       return [request.task.id];
+    case 'block':
+      return request.on === undefined ? [] : [request.on.id];
     case 'reparent':
       return request.parent === null ? [] : [request.parent.id];
     default:

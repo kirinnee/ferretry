@@ -161,27 +161,26 @@ describe('blocks on the world', () => {
     expect(() => putWorldBlock(once, { kind: 'access', note: 'again' }, NOW)).toThrow(
       'already has an open access block',
     );
-    const freed = { ...once, worldBlocks: [...freeWorldBlock(once, 'access', undefined, NOW).worldBlocks] };
-    expect(putWorldBlock(freed, { kind: 'access', note: 'again' }, NOW).worldBlocks).toHaveLength(2);
+    const freed = { ...once, worldBlocks: [...freeWorldBlock(once, 'access', undefined).worldBlocks] };
+    expect(putWorldBlock(freed, { kind: 'access', note: 'again' }, NOW).worldBlocks).toHaveLength(1);
   });
 
   test('a nudge in the past is refused', () => {
     expect(() => putWorldBlock(task, { kind: 'event', note: 'x', nudgeAt: NOW }, NOW)).toThrow('not in the future');
   });
 
-  test('freeing writes freedAt and keeps the block as history; an absent kind is refused', () => {
+  test('freeing moves the block to history (the event) and out of the list; an absent kind is refused', () => {
     const once = { ...task, worldBlocks: [...putWorldBlock(task, { kind: 'access', note: 'login' }, NOW).worldBlocks] };
-    const write = freeWorldBlock(once, 'access', 'granted', '2026-10-31T10:00:00.000Z');
-    expect(write.worldBlocks[0]).toMatchObject({ kind: 'access', freedAt: '2026-10-31T10:00:00.000Z' });
+    const write = freeWorldBlock(once, 'access', 'granted');
+    expect(write.worldBlocks).toEqual([]);
     expect(write.event).toEqual({ type: 'unblocked', kind: 'access', reason: 'granted' });
-    expect(() => freeWorldBlock(once, 'decision', undefined, NOW)).toThrow('no open decision block');
+    expect(() => freeWorldBlock(once, 'decision', undefined)).toThrow('no open decision block');
   });
 
-  test('freeing a block on a task keeps the dependency and writes freedAt', () => {
+  test('freeing a block on a task takes the dependency out of the list', () => {
     const task1 = waiter(dep('F2', 'build-after'));
-    const [freed] = freeDependency(task1, 'build-after', { id: 'F2' }, NOW);
-    expect(freed).toMatchObject({ until: 'build-after', freedAt: NOW });
-    expect(() => freeDependency(task1, 'done-after', { id: 'F2' }, NOW)).toThrow('no open done-after block on &F2');
+    expect(freeDependency(task1, 'build-after', { id: 'F2' }, MACHINE)).toEqual([]);
+    expect(() => freeDependency(task1, 'done-after', { id: 'F2' }, MACHINE)).toThrow('no open done-after block on &F2');
   });
 });
 
@@ -193,16 +192,16 @@ describe('a cycle of open blocks is refused at write', () => {
   ];
 
   test('F3 waiting on F1 closes the loop and the refusal shows it', () => {
-    expect(blockCycle(index(...chain()), sets, 'F3', { id: 'F1' })).toBe('&F3 -> &F1 -> &F2 -> &F3');
+    expect(blockCycle(index(...chain()), 'F3', { id: 'F1' })).toBe('&F3 -> &F1 -> &F2 -> &F3');
   });
 
   test('a block on itself is the shortest loop', () => {
-    expect(blockCycle(index(...chain()), sets, 'F1', { id: 'F1' })).toBe('&F1 -> &F1');
+    expect(blockCycle(index(...chain()), 'F1', { id: 'F1' })).toBe('&F1 -> &F1');
   });
 
   test('an edge that does not close a loop is fine, and so is one on another machine', () => {
-    expect(blockCycle(index(...chain()), sets, 'F1', { id: 'F3' })).toBeNull();
-    expect(blockCycle(index(...chain()), sets, 'F3', { id: 'F1', machineId: 'elsewhere' })).toBeNull();
+    expect(blockCycle(index(...chain()), 'F1', { id: 'F3' })).toBeNull();
+    expect(blockCycle(index(...chain()), 'F3', { id: 'F1', machineId: 'elsewhere' })).toBeNull();
   });
 
   test('a freed block is history, not an edge', () => {
@@ -210,7 +209,7 @@ describe('a cycle of open blocks is refused at write', () => {
       boardTask({ id: 'F1', dependsOn: [dep('F2', 'build-after', { freedAt: NOW })] }),
       boardTask({ id: 'F2' }),
     ];
-    expect(blockCycle(index(...tasks), sets, 'F2', { id: 'F1' })).toBeNull();
+    expect(blockCycle(index(...tasks), 'F2', { id: 'F1' })).toBeNull();
   });
 });
 
@@ -256,10 +255,12 @@ describe('the actions', () => {
   test('unblock --kind frees the world block, and --on frees the dependency', () => {
     const blocked = run(boardTask({ id: 'F1' }), { action: 'block', reason: 'owner picks', kind: 'decision' });
     const freed = run(blocked, { action: 'unblock', kind: 'decision', reason: 'picked' });
-    expect(freed.worldBlocks?.[0]?.freedAt).toBe(NOW);
+    expect(freed.worldBlocks).toEqual([]);
+    expect(freed.history.at(-1)).toMatchObject({ type: 'unblocked', kind: 'decision', reason: 'picked' });
     const waiting = run(boardTask({ id: 'F1' }), { action: 'depend', task: { id: 'F2' }, until: 'done-after' }, [f2()]);
     const released = run(waiting, { action: 'unblock', kind: 'done-after', on: { id: 'F2' } }, [f2()]);
-    expect(released.dependsOn[0]?.freedAt).toBe(NOW);
+    expect(released.dependsOn).toEqual([]);
+    expect(released.history.at(-1)).toMatchObject({ type: 'unblocked', kind: 'done-after', on: { id: 'F2' } });
   });
 
   test('unblock --kind of a block that is not there is refused', () => {

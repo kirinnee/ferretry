@@ -14,11 +14,13 @@ import {
   type LaneSet,
   laneOf,
   type ReleasedIn,
+  type StoredUntil,
   type DependencyUntil,
   type TaskRef,
   workBlockerDone,
   endedUnbuilt,
   isCardBlockEvent,
+  isStoredUntil,
   type BoardDependency,
   workLaneCategory,
   workLaneOfTask,
@@ -114,8 +116,9 @@ const hasMergedPr = (task: Task): boolean => task.links.prs.some(pr => pr.state 
  * What has happened to a task that others may wait for, one flag per event the board can see (`CARD_BLOCK_EVENTS`). ONE
  * answer for every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
  *
- * - a Work task answers from its Work facts (`workBlockerDone`, its approval, its stage): a build recorded, a release linked, a
- *   finished find-out; its display lane never decides, and a task that ended unbuilt never frees anything;
+ * - a Work task answers from its Work facts, one event at a time and never one for another: `built` is a recorded build of a
+ *   make task, `proven` a recorded proof, `released` a LINKED release, `done` its done stage (a completed act or find-out is
+ *   done, not built); its display lane never decides, and a task that ended unbuilt never frees anything;
  * - any other task answers from the category of the lane it sits in, as before (it has no spec: it counts as approved once it
  *   has left the backlog);
  * - a task on a board with no lanes this build knows has had nothing happen to it.
@@ -131,12 +134,17 @@ export const targetEvents = (
   const work = blocker.work;
   if (work !== undefined) {
     const finished = !endedUnbuilt(blocker);
+    const make = work.kind === 'make';
+    const built = make && finished && work.milestones?.builtAt !== undefined;
     return {
       approved: work.spec?.approved !== undefined,
-      built: workBlockerDone(blocker, 'shipped', released) === true,
-      proven: finished && (work.stage === 'proven' || work.stage === 'done' || work.milestones?.provenAt !== undefined),
-      done: work.stage === 'done',
-      released: workBlockerDone(blocker, 'released', released) === true,
+      built,
+      // A make task that reached done passed its proof (or needed none); an act or a find-out proves nothing by finishing.
+      proven:
+        finished &&
+        (work.stage === 'proven' || work.milestones?.provenAt !== undefined || (built && work.stage === 'done')),
+      done: finished && work.stage === 'done',
+      released: finished && released && (!make || work.milestones?.builtAt !== undefined),
       merged,
     };
   }
@@ -153,10 +161,33 @@ export const targetEvents = (
   };
 };
 
+/**
+ * What happened to the task, as THIS block's spelling reads it. A dependency written before block kinds (`until: shipped` or
+ * `released`, naming no event of its own) keeps the old answer for a Work task (`workBlockerDone`: a finished act or
+ * find-out is shipped); a block of a kind reads the real event only.
+ */
+const happenedFor = (
+  blocker: Task,
+  until: DependencyUntil,
+  freedBy: string | undefined,
+  laneSets: LaneSets,
+  released: boolean,
+): TargetEvents => {
+  const events = targetEvents(blocker, laneSets, released);
+  if (blocker.work === undefined || freedBy !== undefined || !isStoredUntil(until)) return events;
+  const older = workBlockerDone(blocker, until as StoredUntil, released) === true;
+  return until === 'shipped' ? { ...events, built: older } : { ...events, released: older };
+};
+
 /** The task as a block reads it: whether it ended without finishing (dropped, superseded, failed) and what happened to it. */
-const targetFactsOf = (blocker: Task, laneSets: LaneSets, released?: boolean): TargetFacts => ({
+const targetFactsOf = (
+  blocker: Task,
+  until: DependencyUntil,
+  freedBy: string | undefined,
+  laneSets: LaneSets,
+): TargetFacts => ({
   ended: blocker.dropped !== null || endedUnbuilt(blocker),
-  happened: targetEvents(blocker, laneSets, released),
+  happened: happenedFor(blocker, until, freedBy, laneSets, isReleased(blocker, laneSets)),
 });
 
 /**
@@ -171,14 +202,15 @@ export const blockerDone = (
   freedBy?: string,
 ): boolean => {
   const event = freedEventOf(until, freedBy);
-  return isCardBlockEvent(event) && targetEvents(blocker, laneSets, released)[event];
+  return isCardBlockEvent(event) && happenedFor(blocker, until, freedBy, laneSets, released)[event];
 };
 
 /** Where a dependency stands: `freed` (overridden, freed by a person, or its event happened), `open`, or `dangling`. */
 export const dependencyStatus = (dependency: BoardDependency, index: BoardIndex, laneSets: LaneSets): BlockStatus => {
   if (dependency.override !== undefined) return 'freed';
   const blocker = index.get(dependency.task);
-  const target = blocker === undefined ? undefined : targetFactsOf(blocker, laneSets);
+  const target =
+    blocker === undefined ? undefined : targetFactsOf(blocker, dependency.until, dependency.freedBy, laneSets);
   return blockStatus(
     {
       on: dependency.task.id,

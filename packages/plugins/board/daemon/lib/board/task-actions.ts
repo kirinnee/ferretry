@@ -36,6 +36,7 @@ import {
   gateOptions,
   isBackwardMove,
   isStoredUntil,
+  kindOfUntil,
   LANE_CATEGORIES,
   type Lane,
   type LaneSet,
@@ -606,16 +607,31 @@ const depend = (
       ? undefined
       : { by: 'owner' as const, reason: action.override.reason, at: context.now };
   const task = { id: blocker.id };
-  const existing = boardTask.dependsOn.find(dependency => sameRef(dependency.task, task));
-  if (existing !== undefined && override === undefined && existing.until === action.until) {
-    throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);
+  if (action.nudgeAt !== undefined && Date.parse(action.nudgeAt) <= Date.parse(context.now))
+    throw new BoardError('invalid', `the nudge date ${action.nudgeAt} is not in the future`);
+  // ONE block per (task, target). An entry an older build marked freed is history, so it is no wait here.
+  const existing = boardTask.dependsOn.find(
+    dependency => sameRef(dependency.task, task) && dependency.freedAt === undefined,
+  );
+  if (existing !== undefined) {
+    const sameKind = kindOfUntil(existing.until) === kindOfUntil(action.until);
+    if (sameKind && override === undefined) {
+      throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);
+    }
+    // The older spelling could always swap `shipped` for `released`; any other second kind is refused and the wait stays.
+    if (!sameKind && !(isStoredUntil(existing.until) && isStoredUntil(action.until))) {
+      throw new BoardError(
+        'invalid',
+        `${ref} already waits on ${formatTaskRef(task)} (${kindOfUntil(existing.until)}): unblock it first`,
+      );
+    }
   }
-  if (existing === undefined) {
-    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older `shipped`/`released` spelling keeps the
-    // walk over every dependency.
+  if (override === undefined) {
+    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older
+    // `shipped`/`released` spelling keeps the walk over every dependency. Every write whose entry is open is judged.
     const cycle = isStoredUntil(action.until)
       ? dependencyCycle(context.index, boardTask.id, task)
-      : blockCycle(context.index, context.laneSets, boardTask.id, task);
+      : blockCycle(context.index, boardTask.id, task);
     if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
   }
   const kept = override ?? existing?.override;
@@ -630,8 +646,8 @@ const depend = (
   };
   const dependsOn =
     existing === undefined
-      ? [...boardTask.dependsOn, entry]
-      : boardTask.dependsOn.map(dependency => (sameRef(dependency.task, task) ? entry : dependency));
+      ? [...boardTask.dependsOn.filter(dependency => !sameRef(dependency.task, task)), entry]
+      : boardTask.dependsOn.map(dependency => (dependency === existing ? entry : dependency));
   return {
     task: {
       ...withEvent(
@@ -679,16 +695,26 @@ const unblockOfKind = (
   context: TaskContext,
 ): TaskOutcome => {
   if (action.on !== undefined) {
-    const dependsOn = freeDependency(task, action.kind, action.on, context.now);
+    const dependsOn = freeDependency(task, action.kind, action.on, context.index.machineId);
     return {
       task: {
-        ...withEvent(task, { type: 'unblocked', kind: action.kind, reason: action.reason ?? null }, context),
+        ...withEvent(
+          task,
+          { type: 'unblocked', kind: kindOfUntil(action.kind), reason: action.reason ?? null, on: action.on },
+          context,
+        ),
         dependsOn: [...dependsOn],
       },
     };
   }
-  const write = freeWorldBlock(task, action.kind, action.reason, context.now);
-  return { task: { ...withEvent(task, write.event, context), worldBlocks: [...write.worldBlocks] } };
+  const write = freeWorldBlock(task, action.kind, action.reason);
+  return {
+    task: {
+      ...withEvent(task, write.event, context),
+      worldBlocks: [...write.worldBlocks],
+      ...(write.clearsExternal ? { blocked: null } : {}),
+    },
+  };
 };
 
 const undepend = (

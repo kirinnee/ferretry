@@ -78,8 +78,8 @@ describe('freedEventOf', () => {
     expect(freedEventOf('conflict', undefined)).toBe('merged');
   });
 
-  test('a named event beats the kind, and a kind with no default stands for itself', () => {
+  test('a named event beats the kind, and a kind with no default is freed by hand', () => {
     expect(freedEventOf('build-after', 'merged')).toBe('merged');
-    expect(freedEventOf('legal-review', undefined)).toBe('legal-review');
+    expect(freedEventOf('legal-review', undefined)).toBe('by-hand');
   });
 });

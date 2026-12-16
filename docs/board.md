@@ -1511,8 +1511,13 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`
 needs no release); the **event** in `freedBy` is what frees it, and it is one of a short closed list the board can see:
 `approved` (the target's spec is approved), `built` (a build recorded), `proven`, `done`, `released` (a linked release) or
-`merged` (a linked PR merged). A block on a task whose `freedBy` is not on that list, and every block on the world, is freed by a
-person (`freedAt`; the block stays as history).
+`merged` (a linked PR merged). Each is read from the target's REAL facts: `build-after` frees at a recorded build (a find-out or an act
+is never built, it is `done`), `proven-after` at a recorded proof, `release-after` at a linked release, `spec-after` at an approved spec.
+The older `shipped` / `released` (naming no event of their own) keep their old answer for a Work task (a finished act is shipped).
+A block whose `freedBy` is not on that list, and every block on the world, is freed BY HAND: a kind with no default event gets the
+event `by-hand`, so a custom kind called `done` is never freed by a done task. A person frees it with `unblock`: the block leaves the
+task's lists and its history keeps the `unblocked` event (kind and target), so freed waits never use up the room of the active list (64 open
+blocks on the world per task).
 
 | Kind            | Frees on   | Kind           | Frees on  |
 | --------------- | ---------- | -------------- | --------- |
@@ -1531,8 +1536,13 @@ its Work facts, any other from the category of its lane). A task with an open bl
 - **Dangling.** A block on a task that is gone, dropped, superseded or failed can never be freed by it. It keeps holding the
   waiter back (never silently open), the task wears a `dangling` badge, and its lead removes it on purpose (`fy task undepend`,
   or frees it with `fy task unblock --kind <k> --on <task>`).
-- **Cycles.** A new block on a task is refused when it would close a loop of open blocks, naming the loop
-  (`&F1 -> &F2 -> &F1`). A loop through `spec-after` is refused too, though it need not deadlock; say what is waited for with
+- **One block per (task, target).** A second kind on a target the task already waits on is refused (`&F1 already waits on &F2
+(spec-after): unblock it first`) and the existing wait stays; `shipped` may still swap for `released`.
+- **The old external wait** (`blocked`) reads as a `someone-else` block, and `unblock --kind someone-else` frees it; nothing is rewritten
+  until that write. `shipped` and `released` are the older spellings of kinds that wait on a task, so they are not kinds of the world.
+- **Cycles.** A block on a task is judged on every write that leaves it open, and a loop of open blocks is refused, naming the loop
+  (`&F1 -> &F2 -> &F1`). Only an edge a person or the owner freed (`freedAt`, an override) is history: one freed by a DERIVED event
+  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A loop through `spec-after` is refused too, though it need not deadlock; say what is waited for with
   another kind or `--freed-by`. The older `shipped`/`released` spelling keeps its walk over every dependency.
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.

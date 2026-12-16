@@ -8,7 +8,7 @@
  * A block on a task that is gone, dropped, superseded or failed can never be freed by it: it is DANGLING, which still
  * holds the waiter back (it is never silently open) and is reported so the lead can remove it on purpose.
  */
-import { type CardBlockEvent, isCardBlockEvent, kindOfUntil } from '../../../contract/index.ts';
+import { BY_HAND_EVENT, type CardBlockEvent, isCardBlockEvent, kindOfUntil } from '../../../contract/index.ts';
 import { defaultFreedBy } from './blocks.ts';
 
 /** What happened to the task a block waits for, one flag per event the board can see. */
@@ -46,7 +46,8 @@ export const isOpen = (block: BlockInput, target: TargetFacts | undefined): bool
 
 /**
  * The event that frees a dependency: the one it names, else what its kind frees by default (a stored `until` of `shipped` or
- * `released` reads as `build-after` or `release-after`). A kind with no default has no event: a person frees it.
+ * `released` reads as `build-after` or `release-after`). A kind with no default has the by-hand event, which is no card event
+ * and so never collides with one: a custom kind called `done` is freed by a person, not by a done target.
  */
 export const freedEventOf = (until: string, freedBy: string | undefined): string =>
-  freedBy ?? defaultFreedBy(kindOfUntil(until)) ?? kindOfUntil(until);
+  freedBy ?? defaultFreedBy(kindOfUntil(until)) ?? BY_HAND_EVENT;

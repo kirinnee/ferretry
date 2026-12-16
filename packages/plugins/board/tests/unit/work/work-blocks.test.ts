@@ -53,7 +53,7 @@ describe('block kinds on the wire', () => {
     expect(openNonCardBlocks({ worldBlocks: [world, freed] })).toEqual([world]);
     expect(waitsOnWorld({ blocked: null, worldBlocks: [freed] })).toBe(false);
     expect(waitsOnWorld({ blocked: null, worldBlocks: [world] })).toBe(true);
-    expect(waitsOnWorld({ blocked: { on: 'external' } })).toBe(true);
+    expect(waitsOnWorld({ blocked: { reason: 'waiting', since: AT } })).toBe(true);
     expect(waitsOnWorld({ blocked: null })).toBe(false);
   });
 
