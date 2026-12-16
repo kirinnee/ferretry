@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
+import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
 import type { EnginePathsPort, KeywordThread } from '../../../daemon/lib/engine/ports.ts';
 import type { KeywordCall } from '../../../daemon/lib/engine/protocol.ts';
@@ -79,6 +80,10 @@ class Timers {
 
 interface Script {
   loadFails?: boolean;
+  /** The load answers only when this resolves. */
+  loadGate?: Promise<void>;
+  /** The release and reset calls reject (the worker is gone). */
+  callsFail?: boolean;
   /** The next feed answers this hit. */
   hit?: { keyword: string; agoS: number };
   feedError?: Error;
@@ -94,6 +99,7 @@ class ThreadFake implements KeywordThread {
     if (this.terminated) throw new ChildStopped('stopped');
     switch (request.kind) {
       case 'kws-load':
+        await this.script.loadGate;
         if (this.script.loadFails) throw new Error('libstdc++.so.6: cannot open shared object file');
         return { id: 1, ok: true as const, kind: 'kws-load' as const, loadMs: 9 };
       case 'kws-feed': {
@@ -103,8 +109,10 @@ class ThreadFake implements KeywordThread {
         return { id: 1, ok: true as const, kind: 'kws-feed' as const, ...(hit === undefined ? {} : { hit }) };
       }
       case 'kws-reset':
+        if (this.script.callsFail) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'kws-reset' as const };
       case 'release':
+        if (this.script.callsFail) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
     }
   }
@@ -288,5 +296,33 @@ describe('with the library and the model', () => {
     expect(test.threads[0]?.terminated).toBe(true);
     expect(await test.engine.open()).toBeDefined();
     expect(test.threads).toHaveLength(2);
+  });
+
+  test('an unload while it loads ends that thread and hands the stream no port', async () => {
+    let release: () => void = () => undefined;
+    const test = rig({ model: true, script: { loadGate: new Promise<void>(resolve => (release = resolve)) } });
+    const opened = test.engine.open();
+    await Bun.sleep(0);
+    await test.engine.unload();
+    release();
+    expect(await opened).toBeUndefined();
+    expect(test.threads[0]?.terminated).toBe(true);
+  });
+
+  test('a worker that is gone when the handles are let go does not hold the unload or the reset', async () => {
+    const test = rig({ model: true, script: { callsFail: true } });
+    const port = await test.engine.open();
+    await port?.reset();
+    await test.engine.unload();
+    expect(test.threads[0]?.terminated).toBe(true);
+  });
+});
+
+describe('the speech engine hands out the spotter', () => {
+  test('its keyword engine’s port, or none when it has no keyword engine', async () => {
+    const port = { feed: async () => undefined, reset: async () => undefined, close: () => undefined };
+    const withOne = new SpeechEngine({ keywords: { open: async () => port } } as never);
+    expect(await withOne.spotter()).toBe(port);
+    expect(await new SpeechEngine({} as never).spotter()).toBeUndefined();
   });
 });
