@@ -1,5 +1,13 @@
 import { type Task, type WorkBlock } from '../../contract/index.ts';
-import { boardTask } from './board.ts';
+import {
+  actorOf,
+  BoardService,
+  type BoardServiceDependencies,
+  type HelperDirectory,
+  requireValidTask,
+} from '../../daemon/lib/board/index.ts';
+import { WorkService } from '../../daemon/lib/work/stage-service.ts';
+import { boardTask, type FakeLanes, MemoryBoardStore, world } from './board.ts';
 
 /** A stored `work` block: a make task at `work`, no extras. */
 export const workBlock = (overrides: Partial<WorkBlock> = {}): WorkBlock => ({
@@ -13,3 +21,36 @@ export const workTask = (work: Partial<WorkBlock> = {}, overrides: Partial<Task>
   boardTask({ work: workBlock(work), ...overrides });
 
 export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
+
+/** The Work service over the board's in-memory world: the tasks it holds, who is a helper, and the service it writes through. */
+export const workWorld = (
+  tasks: readonly Task[] = [],
+  options: {
+    readonly helpers?: HelperDirectory;
+    readonly lanes?: FakeLanes;
+    readonly moving?: BoardServiceDependencies['moving'];
+  } = {},
+) => {
+  const store = new MemoryBoardStore(tasks);
+  const ports = world({ store, ...(options.lanes === undefined ? {} : { lanes: options.lanes }) });
+  const board = new BoardService({
+    ...ports,
+    ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
+    ...(options.moving === undefined ? {} : { moving: options.moving }),
+  });
+  const work = new WorkService(
+    {
+      store,
+      lanes: ports.lanes,
+      clock: ports.clock,
+      names: ports.names,
+      machineId: ports.machineId,
+      ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
+      serial: ports.serial,
+      valid: requireValidTask,
+      actorOf: caller => actorOf(caller, ports.names),
+    },
+    board,
+  );
+  return { store, ports, board, work };
+};

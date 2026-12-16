@@ -1503,8 +1503,54 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
   tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
   triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
-- A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
-  triage, stage moves and the spec arrive in the next Work pieces.
+- A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
+  block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
+
+### Triage and stage moves
+
+Two writes give a task its Work shape and move it. Both call part A's rules and copy none of them
+(`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
+first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
+
+| Write                   | CLI                                        | Route                                 |
+| ----------------------- | ------------------------------------------ | ------------------------------------- |
+| write the triage record | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
+| move to another stage   | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+
+- **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
+  it. A helper never triages (that is its lead's call); it moves only a task it holds.
+- **Triage** (`TriageRecordSchema`) gives a task with no block its first one: `kind`, stage `triage`, the record, and discovery's
+  tracked assumption list started from triage's. It is written while the task stands at `triage` and refused past it (a change
+  of mind is a new spec version), for a dropped task, a task in a closed lane, and a task that is not a feature (a bug, infra or
+  chore keeps its lanes). The task **stays at `triage`**: the answer says where it goes next (`route`: `spec`, `discovery`,
+  `scoping-with-owner` or `mitigate-first`, from `routeAfterTriage`), and the move is its own call.
+  - **An emergency** (`mitigate-first`) makes an `act` child "Mitigate: …" marked emergency and urgent, and the parent waits
+    on it.
+  - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
+    by the same lead; the parent waits on it.
+  - The child is made BEFORE the parent is written and under a name of its own (`work:triage:<parent>:<purpose>`), so a crash
+    between the two leaves one child and a retry finds it again. A refused record makes nothing. The parent waits through an
+    ordinary dependency (`until: shipped`), which a Work task of kind `act` or `find-out` satisfies at `done`; the block kinds
+    arrive with their own piece.
+  - A task triaged once is triaged again only while it is at `triage` and nothing was made under it.
+- **A stage move** is `moveTo` over a context that `phaseContextOf` derives from the stored triage record and the stored
+  discovery facts, never from the caller (so the assumptions fed to it are always the full tracked list). It refuses what the
+  table refuses, with the table's code in the sentence (`discovery-required`, `discovery-open`, `plans-required`, …), and these
+  three by name: **`failed`** (written only by the scheduler when a deadline passes), **`superseded`** (a new spec version) and
+  **`dropped`** (`fy task drop`, which keeps the reason). `parked` and `stalled` remember the stage they left (`work.resumeTo`),
+  and a task returns only there. Entering `built` records `milestones.builtAt`, `proven` records `provenAt`, and a make task is
+  done only by `isDone`. A move into `work` or later is refused while a dependency of the task is not done (`blocked-by`).
+- **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
+--settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
+  it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
+  refused while any blocking assumption is open, **triage's included**. The same stage with a discovery record writes the
+  record and moves nothing, so a fanned-out discovery stays where it is until the lead records `clear` or `inconclusive`.
+- **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
+  `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
+  no lane, while two stages share a lane. Both set the task's landing fact like any move.
+- **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
+  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` says "merged green" and every pull request the task still
+  has (one closed without merging is let go) is merged with its checks passing. The old lane triggers never move a Work task.
 
 ## Dependencies
 

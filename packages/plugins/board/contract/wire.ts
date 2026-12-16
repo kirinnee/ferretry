@@ -51,6 +51,7 @@ import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
+import { STAGED_EVENT_FIELDS, TRIAGED_EVENT_FIELDS } from './work-events.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   TASK_KIND_PREFIX,
@@ -427,6 +428,10 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     reason: reason.nullable(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('dropped'), reason }),
+  /** A triage record was written (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('triaged'), ...TRIAGED_EVENT_FIELDS }),
+  /** A Work task moved from one stage to another (a stage can move while its lane stays). */
+  z.strictObject({ ...EventBase, type: z.literal('staged'), ...STAGED_EVENT_FIELDS }),
 ]);
 export type TaskEvent = z.infer<typeof CardEventSchema>;
 export type TaskEventType = TaskEvent['type'];

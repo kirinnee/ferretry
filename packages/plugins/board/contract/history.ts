@@ -95,5 +95,9 @@ export function describeTaskEvent(event: TaskEvent, lane: BoardNamer, names: Boa
     }
     case 'dropped':
       return `dropped: ${event.reason}`;
+    case 'triaged':
+      return `triaged as ${event.kind} (${event.size}, ${event.risk} risk) → ${event.route}${event.made.length === 0 ? '' : `, made ${event.made.map(id => `&${id}`).join(', ')}`}`;
+    case 'staged':
+      return `stage ${event.from ?? 'none'} → ${event.to}${event.reason === null ? '' : `: ${event.reason}`}`;
   }
 }

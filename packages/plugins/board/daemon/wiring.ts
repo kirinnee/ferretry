@@ -69,8 +69,10 @@ import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
+  actorOf,
   BoardService,
   BoardSweep,
+  requireValidTask,
   TaskAskLinks,
   type TaskObligations,
   TaskStartRefused,
@@ -104,6 +106,7 @@ import {
 } from './lib/board/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { WorkService } from './lib/work/stage-service.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -145,6 +148,8 @@ export interface BoardWiringNeeds {
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  /** Triage and stage moves of a Work task. */
+  readonly work: WorkService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -317,11 +322,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   let gateItems: GateItems | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  const names = new FerretsNames(ferrets);
   const service = new BoardService({
     store,
     lanes,
     parents,
-    names: new FerretsNames(ferrets),
+    names,
     focus,
     reopen,
     done,
@@ -348,6 +354,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moved: needs.moved,
   });
   board = service;
+  // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  const work = new WorkService(
+    {
+      store,
+      lanes,
+      clock,
+      names,
+      machineId,
+      helpers,
+      serial,
+      valid: requireValidTask,
+      actorOf: caller => actorOf(caller, names),
+    },
+    service,
+  );
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -784,6 +805,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     service,
+    work,
     find,
     counts,
     workSource: new BoardWorkSource(service),

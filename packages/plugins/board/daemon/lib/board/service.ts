@@ -96,6 +96,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
+import { githubMoved } from '../work/github-moves.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
@@ -272,7 +273,7 @@ export const actorOf = async (caller: BoardCaller, names: FerretNames): Promise<
 const ferretOf = (caller: BoardCaller): string | undefined => (caller.kind === 'owner' ? undefined : caller.ferret);
 
 /** Refuses to store a task the protocol would refuse to read back: sizes, counts, coherence. */
-const requireValidTask = (task: Task): Task => {
+export const requireValidTask = (task: Task): Task => {
   const parsed = CardSchema.safeParse(task);
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];
@@ -300,7 +301,7 @@ export class BoardService {
    * THE one write of a task: the store's read-decide-write, with `card.moving` asked of any lane change inside it (a
    * no refuses the write in words, nothing stored) and `board.card-moved` told once it landed.
    */
-  private async write<T>(
+  async write<T>(
     id: TaskId,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
@@ -903,7 +904,8 @@ export class BoardService {
       { task: null, nudges: [] },
       async current => {
         const boardTask = this.requireCard(current, id);
-        const applied = applyPrUpdate(boardTask, update, await this.context(boardTask, caller));
+        const context = await this.context(boardTask, caller);
+        const applied = githubMoved(boardTask, applyPrUpdate(boardTask, update, context), context);
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };
       },
@@ -1363,7 +1365,7 @@ export class BoardService {
    * The caller's standing on a task; the lineages of its owner and of its assignee are walked only for a ferret that
    * is neither.
    */
-  private async standing(caller: BoardCaller, task: Task) {
+  async standing(caller: BoardCaller, task: Task) {
     if (caller.kind === 'ferret' && caller.ferret === task.owner) return standingOf(caller, task, [], []);
     const [owners, assignees] = await this.lineages(caller, task);
     return standingOf(caller, task, owners, assignees);
@@ -1529,7 +1531,7 @@ export class BoardService {
     return new Map(found.filter((entry): entry is readonly [BoardProjectId, LaneSet] => entry[1] !== null));
   }
 
-  private async view(id: TaskId): Promise<TaskResponse> {
+  async view(id: TaskId): Promise<TaskResponse> {
     const around = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
@@ -1547,7 +1549,7 @@ export class BoardService {
    * fleet feed hears `board.changed`, journalled on the writer's session — the task's owner ferret's
    * when the owner or the daemon wrote it, because a feed event always belongs to a session.
    */
-  private async afterWrite(
+  async afterWrite(
     caller: BoardCaller,
     task: Task,
     projects: readonly BoardProjectId[],
