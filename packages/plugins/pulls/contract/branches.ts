@@ -59,6 +59,46 @@ export const BranchPullsAnswerSchema = z.strictObject({
 });
 export type BranchPullsAnswer = z.infer<typeof BranchPullsAnswerSchema>;
 
+/** The longest check name kept (a longer one is dropped, never cut: a cut name would match nothing GitHub knows). */
+export const MAX_CHECK_NAME = 500;
+/** The most required checks one branch answers. */
+export const MAX_REQUIRED_CHECKS = 100;
+export const CHECK_STATUSES = ['pass', 'fail', 'pending'] as const;
+export type CheckStatus = (typeof CHECK_STATUSES)[number];
+
+/**
+ * One check's LATEST result on one commit (a re-run is collapsed, never listed twice). It has the exact shape the round
+ * judge reads (`name`, `sha`, `status`), so the engine hands it over as it is.
+ */
+export const CheckOnShaSchema = z.strictObject({
+  name: z.string().min(1).max(MAX_CHECK_NAME),
+  sha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
+  status: z.enum(CHECK_STATUSES),
+});
+export type CheckOnSha = z.infer<typeof CheckOnShaSchema>;
+
+/**
+ * What a branch requires, said as what was known (a bare list could not tell "nothing is required" from "could not see").
+ * `unprotected`: GitHub said the branch has no protection or no required checks. `unreadable`: the account may not read
+ * it (403, or a 404 for what it cannot see). `unknown`: no answer (a server error, a timeout, a paused budget, an odd body,
+ * or more names than {@link MAX_REQUIRED_CHECKS}; never truncated). The judge does not judge on `unknown`.
+ */
+/**
+ * What one commit's checks are, said as what was known. `read`: every list (check runs, commit statuses, check suites) was
+ * read to its end and well formed, so `checks` is the latest result per name (a name that is not in it was not reported).
+ * `unknown`: a list failed, was malformed, or was cut at the page bound: NO check is certified from a partial read and the
+ * judge does not judge on it. A check run whose result cannot be read makes THAT name `pending`, never a pass.
+ */
+export type ChecksRead =
+  | { readonly kind: 'read'; readonly checks: readonly CheckOnSha[] }
+  | { readonly kind: 'unknown'; readonly why: string };
+
+export type RequiredChecks =
+  | { readonly kind: 'unprotected' }
+  | { readonly kind: 'unreadable'; readonly why: string }
+  | { readonly kind: 'unknown'; readonly why: string }
+  | { readonly kind: 'required'; readonly names: readonly string[] };
+
 export interface PullsApi {
   /**
    * The latest PR of each branch (see the file's head). Never throws: a project, repository or account it cannot resolve
@@ -69,6 +109,28 @@ export interface PullsApi {
     repo: { readonly owner: string; readonly name: string },
     branches: readonly string[],
   ): Promise<readonly BranchPullResult[]>;
+  /**
+   * Every check's latest result on one commit, as a tagged {@link ChecksRead} (check runs, commit statuses and check
+   * suites; a re-run is collapsed; `stale` and `action_required` are `pending`, a cancelled or unknown outcome is `fail`).
+   * PASS IS CERTIFIED ONLY ON COMPLETE, WELL-FORMED EVIDENCE: a failed, malformed or incomplete list from any source
+   * (a 404 or a bad body mid-list, a next page still there at the page bound) is `unknown`, never a partial read; a run
+   * whose result cannot be read makes its name `pending`; a name whose only runs were skipped is `pass` ONLY when every
+   * check suite on the commit has completed, else `pending`. This is what the judge reads; the PR list's one CI word
+   * (`ci`) folds `stale` as a pass and is for display only. Never throws: a project, repository, account or commit it
+   * cannot resolve is `unknown`.
+   */
+  checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
+  /**
+   * What branch protection requires on `branch`, as a tagged {@link RequiredChecks} (never a bare list): `required`
+   * (the names, sorted, each once; never truncated), `unprotected` (only GitHub's own "not protected" 404),
+   * `unreadable` (a 403 or a permission 404: use the spec's names and say so) or `unknown` (no answer: do not judge).
+   * A project, repository or account it cannot resolve is `unknown`. Never throws.
+   */
+  requiredChecks(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    branch: string,
+  ): Promise<RequiredChecks>;
   /**
    * The edge (P10): Ferretry just acted on a repository (a push, a PR opened or merged, a comment), so look at it now
    * instead of at the next timer tick. Never throws and never waits for the look: it answers what it scheduled

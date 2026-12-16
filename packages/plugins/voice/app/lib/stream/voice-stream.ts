@@ -51,7 +51,7 @@ export interface ReplyPlayer extends ReplyRoute {
   position(): SampleCut | undefined;
   /** Silences everything queued at once. */
   stop(): void;
-  /** How much sound is still waiting to be heard, in milliseconds. */
+  /** How much sound is still waiting to be heard, in milliseconds: sound handed over and still being decoded counts. */
   remainingMs(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
@@ -70,6 +70,14 @@ export interface SpeechLineEvent {
   readonly firstSoundMs?: number;
 }
 
+/** What the person had heard when a stream ended: read BEFORE its player is silenced, because a stopped player knows nothing. */
+export interface HeardCut {
+  /** Every line up to this id was wholly heard; `-1`: none was. */
+  readonly through: number;
+  /** The line the ears were in and how many of its samples were heard (a line sent to the player but still 150 ms from sounding is at 0). Every later line was not heard. */
+  readonly into?: SampleCut;
+}
+
 /** One piece of a line the machine speaks: what it says, where it starts in the line's text, and where each word starts in the line's sound. */
 export interface LineWordsEvent {
   readonly id: number;
@@ -85,6 +93,8 @@ export interface VoiceStreamEvents {
   readonly onReply?: (state: ReplyState) => void;
   /** One line's progress. Only a stream that asked for the reply voice. */
   readonly onSpeech?: (line: SpeechLineEvent) => void;
+  /** The stream is ending: what had really been heard, told before the owners of its lines learn it is over. Only a stream that asked for the reply voice. */
+  readonly onHeardCut?: (heard: HeardCut) => void;
   /** The estimated start of each word of a piece of a line the machine is speaking, with the piece's sound. Only a stream that asked for the reply voice. */
   readonly onLineWords?: (words: LineWordsEvent) => void;
   /** Every snapshot, as it arrives. */
@@ -171,6 +181,11 @@ export interface VoiceStreamHandle {
    * and the words it did not, and the machine builds the same note from them.
    */
   interrupt(said?: TextCut): void;
+  /**
+   * Runs `stop`, the person's stop made by the words of spoken turn `turn` (a "Stop." judged theirs): a person's hush it makes names
+   * that turn, so the machine tells the ferret to wait for THAT stop only. Hushes made after it returns name none (a tap, a mute).
+   */
+  voiced(turn: number, stop: () => void): void;
   /** The person's answer to the machine's speaker question `ask` (`speaker.ts`): "me", "admit" or "ignore". Sent only while the stream is open. */
   answerSpeaker(ask: number, answer: SpeakerAnswer): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
@@ -211,11 +226,16 @@ export function openVoiceStream(
   const assembler = new UnitAssembler(downlinkUnitBytesOf(linkClass));
   const sentAt = new Map<number, number>();
   const began = new Set<number>();
+  /** The samples of each line handed to the player so far, and the lines whose last sound has arrived: what "heard to its end" needs. */
+  const handed = new Map<number, number>();
+  const lastIn = new Set<number>();
   /** Lines taken back before any sound was heard: whatever of theirs still arrives is not played. */
   const droppedIds = new Set<number>();
   /** Sound of a line numbered below this is from before a hush and is never played. */
   let hushedBelow = 0;
   let nextLine = 0;
+  /** The spoken turn whose words are stopping the reply, only while {@link VoiceStreamHandle.voiced} runs its stop. */
+  let voicedTurn: number | undefined;
   /** Whether the start record has gone: a line spoken before then waits in `held`, since the transport drops it. */
   let opened = false;
   let held: { readonly id: number; readonly text: string }[] = [];
@@ -268,6 +288,7 @@ export function openVoiceStream(
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
     if (packets.length > 0) {
       options.player?.play(packets, audio.samples, audio.id);
+      handed.set(audio.id, (handed.get(audio.id) ?? 0) + audio.samples);
       if (!began.has(audio.id)) {
         began.add(audio.id);
         notify(firstLineListeners, audio.id);
@@ -281,7 +302,10 @@ export function openVoiceStream(
     }
     if (audio.failed !== undefined) events.onSpeech?.({ id: audio.id, event: 'failed', code: audio.failed });
     else if (audio.last) events.onSpeech?.({ id: audio.id, event: 'finished' });
-    if (audio.last) sentAt.delete(audio.id);
+    if (audio.last) {
+      sentAt.delete(audio.id);
+      lastIn.add(audio.id);
+    }
   };
 
   /** Sends one line to be spoken; its first sound is timed from now, when it really left. */
@@ -290,9 +314,23 @@ export function openVoiceStream(
     transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
+  /**
+   * A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. The
+   * line the ears are in (or last were in) is wholly heard only once its LAST sound arrived and every sample of it was heard: a line
+   * whose sound drained before the rest of it reached this device is half heard, and goes on from the word after the last heard.
+   * It is judged from that line's own samples only: a later line still decoding is the later line's business, never this one's.
+   */
+  const heardCut = (player: ReplyPlayer): HeardCut => {
+    const at = player.position();
+    if (at === undefined) return { through: -1 };
+    const whole = lastIn.has(at.id) && at.samples >= (handed.get(at.id) ?? 0);
+    return whole ? { through: at.id } : { through: at.id - 1, into: at };
+  };
+
   const finish = (code: number | undefined, reason: string): void => {
     if (ended) return;
     ended = true;
+    if (options.player !== undefined) events.onHeardCut?.(heardCut(options.player));
     options.player?.stop();
     mic.stop();
     events.onEnded({ code, reason, ...(sentence === undefined ? {} : { sentence }) });
@@ -394,7 +432,7 @@ export function openVoiceStream(
     began.clear();
     // Lines still held never reached the machine: dropping them is the whole hush.
     held = [];
-    if (wantsReply && opened) transmit(encodeHushFrame(cut));
+    if (wantsReply && opened) transmit(encodeHushFrame(cut, cut === undefined ? undefined : voicedTurn));
   };
 
   const handle: VoiceStreamHandle = {
@@ -435,6 +473,14 @@ export function openVoiceStream(
     unitsSent: () => unitsSent,
     hush: () => hush(false),
     interrupt: said => hush(true, said),
+    voiced: (turn, stop) => {
+      voicedTurn = turn;
+      try {
+        stop();
+      } finally {
+        voicedTurn = undefined;
+      }
+    },
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.

@@ -159,7 +159,7 @@ export interface StartRequest {
   /** Relocate stages a stopped record; the source must confirm its durable fence before the owner resumes it. */
   readonly relocated?: PackedConversation & { readonly pending?: true };
   readonly conversationSource?: ConversationSource;
-  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden';
+  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden' | 'loop';
   /**
    * `fy start --detach` (v4's meaning): answer as soon as the ferret is recorded (`starting`); the launch carries on in the
    * background and a launch that fails settles the ferret as a failed start, as any other does. A request-only fact: it is

@@ -117,12 +117,24 @@ export function speechCutOfWords(heard: readonly string[], notHeard: readonly st
  *
  * A hush that carries `cut` is the PERSON stopping the reply (talking over it, or "stop"): the machine then tells the ferret what
  * was heard and what was not (`daemon/lib/stream/said.ts`). Without `cut` it is only a reading being replaced, and nothing is told.
+ * `turn` names the person's spoken turn whose words cut it (a "Stop." the page judged theirs, not the reply's own heard back): only
+ * that cut, never a later tap's, tells the ferret to stop and wait.
  */
-export const HushFrameSchema = z.strictObject({ t: z.literal('hush'), cut: SpeechCutSchema.optional() });
+export const HushFrameSchema = z.strictObject({
+  t: z.literal('hush'),
+  cut: SpeechCutSchema.optional(),
+  turn: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+});
 export type HushFrame = z.infer<typeof HushFrameSchema>;
 
-export function encodeHushFrame(cut?: SpeechCut): string {
-  const json = JSON.stringify(HushFrameSchema.parse(cut === undefined ? { t: 'hush' } : { t: 'hush', cut }));
+export function encodeHushFrame(cut?: SpeechCut, turn?: number): string {
+  const json = JSON.stringify(
+    HushFrameSchema.parse({
+      t: 'hush',
+      ...(cut === undefined ? {} : { cut }),
+      ...(turn === undefined ? {} : { turn }),
+    }),
+  );
   const used = byteLength(json);
   if (used > SPEAK_FRAME_BYTES) throw new StreamProtocolError('a hush frame does not fit its size');
   return json + ' '.repeat(SPEAK_FRAME_BYTES - used);
