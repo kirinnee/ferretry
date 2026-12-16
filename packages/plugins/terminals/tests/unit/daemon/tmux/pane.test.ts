@@ -693,9 +693,9 @@ describe('an open structured-question form', () => {
     should(paneShowsQuestionForm('Question 1/2\n\ntab to add notes | enter to submit answer | esc to interrupt')).equal(
       QUESTION_FORM_SAYS,
     );
-    should(paneShowsQuestionForm('Ready to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel')).equal(
-      QUESTION_FORM_SAYS,
-    );
+    should(
+      paneShowsQuestionForm('Review your answers\n\n ● Which colour?\n   → Red\n\n❯ 1. Submit answers\n  2. Cancel'),
+    ).equal(QUESTION_FORM_SAYS);
   });
 
   it('should not be read on an idle composer, prose quoting a footer, or a footer that scrolled away', () => {
@@ -741,6 +741,12 @@ describe('an open structured-question form', () => {
       ['-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
       ['-- INSERT -- Enter to select · Tab/Arrow keys to navigate'],
       ['Enter to select · Tab/Arrow keys to navigate · Esc to', 'cancel'],
+      // 3449 fix4: Claude 2.1.327 with vim mode draws a middot after the mode label (recorded, r4).
+      ['-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano'],
+      ['-- INSERT -- · Enter to select · ↑/↓ (or Tab/Arrow keys) to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- · Enter', 'to select ·', 'Tab/Arrow keys to', 'navigate · ctrl+g to', 'edit in nano'],
+      ['-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano · Esc to cancel'],
     ];
 
     for (const footer of shapes) should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer[0]);
@@ -786,6 +792,46 @@ describe('an open structured-question form', () => {
       paneShowsQuestionForm(composer('❯ x', '  Enter to select · ↑/↓ to navigate · Esc to cancel')),
     ).be.undefined();
     should(paneShowsQuestionForm('› note\n  enter to submit answer\n\n  ? for shortcuts')).be.undefined();
+  });
+
+  it('3449 fix4: should read the review page by its heading and its Submit / Cancel choices ending the frame', () => {
+    const review = (...below: string[]) =>
+      [
+        '────────',
+        '←  ☒ Colour  ☒ Size  ✔ Submit  →',
+        '',
+        'Review your answers',
+        '',
+        ' ● Which colour?',
+        '   → Red',
+        ' ● Which size?',
+        '   → Small',
+        '',
+        ...below,
+      ].join('\n');
+
+    should(paneShowsQuestionForm(review('❯ 1. Submit answers', '  2. Cancel', ''))).equal(QUESTION_FORM_SAYS);
+    should(paneShowsQuestionForm(review('  1. Submit answers', '❯ 2. Cancel'))).equal(QUESTION_FORM_SAYS);
+    should(
+      paneShowsQuestionForm(review('Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel')),
+    ).equal(QUESTION_FORM_SAYS);
+    // The heading alone, or choices without it, are not the page.
+    should(paneShowsQuestionForm(review('Nothing else'))).be.undefined();
+    should(paneShowsQuestionForm('● ok\n\n❯ 1. Submit answers\n  2. Cancel')).be.undefined();
+  });
+
+  it('3449 fix4: should not read the review heading or its choices quoted in a transcript or typed into a composer', () => {
+    const quote = ['● The page said:', '  Review your answers', '  ❯ 1. Submit answers', '    2. Cancel'];
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(
+      paneShowsQuestionForm([...quote, '────────', '❯ ', '────────', '  ⏵⏵ bypass permissions on'].join('\n')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ Review your answers', '  ❯ 1. Submit answers', '  2. Cancel')),
+    ).be.undefined();
+    should(paneShowsQuestionForm(composer('❯ x', '  Review your answers'))).be.undefined();
   });
 
   it('3449 r3: should not be read on form words with anything drawn below them, whatever the harness', () => {

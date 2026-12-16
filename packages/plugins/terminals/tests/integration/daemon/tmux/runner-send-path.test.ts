@@ -303,6 +303,31 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     expect(keys(world)).toEqual([]);
   });
 
+  it('3449 fix4: no stop presses Escape at the real vim free-text footer or the review page with no "Ready to submit" line', async () => {
+    const queued = fixtureText('composer', 'claude-2.1.327-question-form-queued');
+    const vim = (footer: string[]) =>
+      queued.replace('Enter to select · Tab/Arrow keys to navigate · Esc to cancel', footer.join('\n'));
+    const frames = [
+      vim(['-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim']),
+      vim(['-- INSERT -- · Enter', 'to select ·', 'Tab/Arrow keys to', 'navigate · ctrl+g to', 'edit in nano']),
+      queued
+        .slice(0, queued.indexOf('←  ☐ Colour'))
+        .concat(
+          '←  ☒ Colour  ☒ Size  ✔ Submit  →\n\nReview your answers\n\n ● Which colour?\n   → Red\n ● Which size?\n   → Small\n\n❯ 1. Submit answers\n  2. Cancel\n',
+        ),
+    ];
+    for (const frame of frames) {
+      const world = subject();
+      world.server.modal = frame;
+      world.server.modalReplacesComposer = true;
+      expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+        pressed: false,
+        questionOpen: true,
+      });
+      expect(keys(world)).toEqual([]);
+    }
+  });
+
   it('a hold refuses the stop and presses nothing', async () => {
     const world = subject();
     world.server.working = true;

@@ -100,16 +100,43 @@ function askingInStartupWords(shown: Shown): Shown {
  * An ORDINARY composer (no form) whose draft's second line is `Ready to submit your answers?`: the queued line of the
  * recorded frame, now the person's draft, with that line under it, the composer's rule and its status row.
  */
-function draftQuotingTheReviewLine(shown: Shown): Shown {
+function draftQuotingTheReviewLine(shown: Shown, quote = 'Ready to submit your answers?'): Shown {
   const lines = shown.visible.split('\n');
   const queued = lines.findIndex(line => line.includes(QUEUED));
   const rule = lines.find((line, index) => index > queued && line.startsWith('──')) ?? '';
-  const second = '  Ready to submit your answers?';
+  const second = `  ${quote}`;
   return {
     visible: [...lines.slice(0, queued + 1), second, rule, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', ''].join(
       '\n',
     ),
     cursor: `${second.length}|${queued + 1}`,
+  };
+}
+
+/** The recorded form with the review page Claude 2.1.327 draws for a two-question form: no "Ready to submit" line. */
+function reviewPageDrawn(shown: Shown): Shown {
+  const lines = shown.visible.split('\n');
+  const rule = lines.findIndex(
+    (line, index) => index > lines.findIndex(row => row.includes(QUEUED)) && line.startsWith('──'),
+  );
+  should(rule).be.above(0);
+  return {
+    visible: [
+      ...lines.slice(0, rule + 1),
+      '←  ☒ Colour  ☒ Size  ✔ Submit  →',
+      '',
+      'Review your answers',
+      '',
+      ' ● Which colour?',
+      '   → Red',
+      ' ● Which size?',
+      '   → Small',
+      '',
+      '❯ 1. Submit answers',
+      '  2. Cancel',
+      '',
+    ].join('\n'),
+    cursor: shown.cursor,
   };
 }
 
@@ -217,8 +244,8 @@ describe('an open structured-question form holding a queued message', () => {
   it('3449 r1: should read the form, and press nothing, with its footer wrapped by a narrow pane or reshaped by vim mode', async () => {
     const shapes = [
       ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in', 'Nano · Esc to cancel'],
-      ['-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
-      ['-- INSERT -- Enter to select · Tab/Arrow keys to navigate'],
+      ['-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano'],
     ];
     for (const rows of shapes) {
       // Arrange
@@ -345,8 +372,12 @@ describe('an open structured-question form holding a queued message', () => {
   });
 });
 
-/** Claude 2.1.327's footer with vim mode on and the editor hint, as a 20-column pane (the narrowest the terminal allows) wraps it onto five rows. */
-const VIM_FOOTER = '-- INSERT -- Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Vim';
+/**
+ * Claude 2.1.327's footer with vim mode on, cursor on "Type something", as recorded in the r4 reviews: a middot after
+ * `-- INSERT --`. A 20-column pane (the narrowest the terminal allows) wraps it onto five rows.
+ */
+const VIM_FOOTER = '-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim';
+const VIM_FOOTER_NANO = '-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano';
 
 /** Claude's footer quoted in a message, as Codex wraps it onto two rows. */
 const QUOTED_FOOTER = ['Enter to select · Tab/Arrow keys to', 'navigate · Esc to cancel'];
@@ -437,10 +468,109 @@ class ScriptedPane implements TmuxCommandPort {
   }
 }
 
+describe('3449 fix4: the real Claude 2.1.327 layouts the r4 reviews recorded', () => {
+  it('should press nothing at the review page drawn with no "Ready to submit" line, queued message above', async () => {
+    // Arrange
+    const pane = new FramePane(reviewPageDrawn(recorded(FORM)));
+    const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+    const delivery = new TmuxPaneDelivery(new TmuxController(pane), sleeper(pane), { readinessAttempts: 3 });
+
+    // Act
+    const seen = await acts.observe();
+    const held = await acts.heldAt(QUEUED);
+    const submitted = await acts.submitComposer(QUEUED);
+    const cleared = await acts.clearComposer(QUEUED);
+    const sent = await delivery.deliver(SESSION, 'a fresh message').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert
+    should(seen.blockingPrompt).equal(QUESTION_FORM_SAYS);
+    should(held).equal('queue');
+    should(submitted).equal('absent');
+    should(cleared).equal('stuck');
+    should(sent).be.instanceOf(PaneNotReadyError);
+    should(pane.writes()).be.empty();
+  });
+
+  it('should press nothing at the vim free-text footer at 120 and 20 columns, with and without the editor hint', async () => {
+    for (const footer of [VIM_FOOTER, VIM_FOOTER_NANO]) {
+      for (const width of [120, 20]) {
+        // Arrange
+        const rows = wrapped(footer, width, 'words');
+        const pane = new FramePane(footerDrawnAs(recorded(FORM), ...rows));
+        const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+
+        // Act
+        const seen = await acts.observe();
+        const held = await acts.heldAt(QUEUED);
+        const submitted = await acts.submitComposer(QUEUED);
+
+        // Assert
+        should(seen.blockingPrompt).equal(QUESTION_FORM_SAYS, rows.join(' / '));
+        should(held).equal('queue');
+        should(submitted).equal('absent');
+        should(pane.writes()).be.empty();
+      }
+    }
+  });
+
+  it("should deliver, Enter included, a draft quoting the review heading or the vim footer, under the composer's own rule", async () => {
+    for (const quote of ['Review your answers', VIM_FOOTER]) {
+      // Arrange
+      const pane = new FramePane(draftQuotingTheReviewLine(recorded(FORM), quote));
+      const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane), {
+        clearMargin: 2,
+        submitPolls: 1,
+        pollMs: 1,
+      });
+      const draft = `${QUEUED}\n${quote}`;
+
+      // Act
+      const seen = await acts.observe();
+      const held = await acts.heldAt(draft);
+      await acts.submitComposer(draft);
+
+      // Assert
+      should(seen.blockingPrompt).be.undefined();
+      should(held).equal('composer');
+      should(pane.enters()).equal(1);
+    }
+  });
+
+  it('should read an idle composer under a transcript quoting the review page as ready, with no form', async () => {
+    // Arrange
+    const rule = '─'.repeat(120);
+    const visible = [
+      '● The page said:',
+      '',
+      '  Review your answers',
+      '  ❯ 1. Submit answers',
+      '    2. Cancel',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+      '',
+    ].join('\n');
+    const pane = new FramePane({ visible, cursor: '2|7' });
+    const acts = new ComposerActs(new TmuxController(pane), SESSION, sleeper(pane));
+
+    // Act
+    const seen = await acts.observe();
+
+    // Assert
+    should(seen.promptReady).be.true();
+    should(seen.blockingPrompt).be.undefined();
+  });
+});
+
 describe('3449 r3: a form is read by its structure and its harness, never by its words', () => {
   it('should read the form, and press nothing, with its footer wrapped at every width from 20 to 60 columns, vim footer included', async () => {
-    for (const footer of [FOOTER, VIM_FOOTER]) {
-      for (const width of [20, 30, 40, 50, 60]) {
+    for (const footer of [FOOTER, VIM_FOOTER, VIM_FOOTER_NANO]) {
+      for (const width of [20, 30, 40, 50, 60, 120]) {
         for (const mode of ['words', 'hard'] as const) {
           // Arrange — at 20 columns the vim footer takes five rows, its fifth the last letter of "Vim".
           const rows = wrapped(footer, width, mode);

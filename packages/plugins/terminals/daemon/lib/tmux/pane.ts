@@ -309,14 +309,14 @@ export function paneBlockingPrompt(pane: string): string | undefined {
 
 /**
  * Claude's question page footer (`Enter to select · Tab/Arrow keys to navigate · Esc to cancel`), and the other ways
- * Claude 2.1.327 draws it (4.x PR 3446): led by vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>`
+ * Claude 2.1.327 draws it (4.x PR 3446): led by vim's `-- INSERT -- ·` (the middot is drawn, and optional here), or lengthened by `ctrl+g to edit in <Editor>`
  * with no `Esc to cancel` left. Matched with every space taken out, against the footer READ ACROSS ITS PHYSICAL ROWS
  * ({@link claudeFooterEndsFrame}), so a narrow pane that wraps it anywhere — between words, or mid-word as a terminal
  * does — still reads as one footer. Each is matched whole, to its last character: nothing else may follow the hint.
  */
 const CLAUDE_FORM_FOOTERS = [
-  /^entertoselect·.+·esctocancel$/u,
-  /^(?:--insert--)?entertoselect·(?:(?:↑\/↓|tab\/arrowkeys)tonavigate(?:·ctrl\+gtoeditin[^·]+)?)?$/u,
+  /^(?:--insert--·?)?entertoselect·.+·esctocancel$/u,
+  /^(?:--insert--·?)?entertoselect·(?:(?:↑\/↓(?:\(ortab\/arrowkeys\))?|tab\/arrowkeys)tonavigate(?:·ctrl\+gtoeditin[^·]+)?)?$/u,
 ];
 
 /**
@@ -347,10 +347,34 @@ function claudeFooterEndsFrame(lines: readonly string[]): boolean {
   return false;
 }
 
-/** Claude's review page: this row, then its choices to the bottom of the frame, `❯ 1. Submit answers` first. */
-const CLAUDE_REVIEW_LINE = /^ready to submit your answers\?$/u;
-const FIRST_CHOICE = /^(?:❯\s*)?1\.\s/u;
+/**
+ * Claude's review page, drawn by 2.1.327 as `Review your answers`, the selected answers, then `❯ 1. Submit answers` and
+ * `2. Cancel` (older builds put `Ready to submit your answers?` before the choices; it is not required). The same
+ * heading Conversation's review binder reads.
+ */
+const CLAUDE_REVIEW_HEADING = /^review your answers$/u;
+const SUBMIT_CHOICE = /^(?:❯\s*)?1\.\s*submit answers$/u;
 const REVIEW_CHOICE = /^(?:❯\s*)?[1-9]\.\s/u;
+
+/**
+ * Whether the frame ENDS with Claude's review page: the `Submit answers` choice and the choices after it are the last
+ * drawn rows, and the heading sits above them with no composer rule between (the page's own rule is above its heading).
+ * Text quoted in a transcript or typed into a composer always has the composer's rule and status row drawn below.
+ */
+function claudeReviewEndsFrame(rows: readonly string[]): boolean {
+  const submit = rows.findLastIndex(row => SUBMIT_CHOICE.test(row));
+  if (
+    submit < 0 ||
+    !rows.slice(submit).every(row => REVIEW_CHOICE.test(row)) ||
+    !/^(?:❯\s*)?2\.\s*cancel$/u.test(rows[submit + 1] ?? '')
+  )
+    return false;
+  for (let row = submit - 1; row >= 0; row -= 1) {
+    if (RULE_ROW.test(rows[row] as string)) return false;
+    if (CLAUDE_REVIEW_HEADING.test(rows[row] as string)) return true;
+  }
+  return false;
+}
 
 /**
  * Codex's form footer (`tab to add notes | enter to submit answer | esc to interrupt`): the bottom row, or followed only
@@ -362,7 +386,7 @@ const CODEX_FOOTER_TAIL = /^(?:.+\|\s*)?(?:esc to interrupt|←\/→ to navigate
 /** A composer's horizontal rule. Claude draws one under its composer, so text inside a composer always has one below. */
 const RULE_ROW = /^[─━]{3,}/u;
 
-/** How many drawn rows from the bottom a question form's footer may sit in (the review page's choices follow it). */
+/** How many drawn rows from the bottom a Codex question form's footer may sit in (its wrapped tail follows it). */
 const QUESTION_FORM_WINDOW_LINES = 4;
 
 /** What a person is shown for an open structured-question form. */
@@ -378,9 +402,10 @@ export const QUESTION_FORM_SAYS = 'A structured question is open';
  * composer holding a draft — and a nudge that read it as its own unsent message pressed Enter into the form and
  * answered it for the owner (4.x, 2026-12-15).
  *
- * It reads the form's STRUCTURE, never its words alone: Claude's footer only where it ends the frame, the review line
- * only with nothing but its choices below it, and Codex's footer only at the bottom. So `Ready to submit your
- * answers?` typed into a composer stays an ordinary draft, and a footer quoted above a composer is conversation.
+ * It reads the form's STRUCTURE, never its words alone: Claude's footer only where it ends the frame, its review page
+ * only as the `Review your answers` heading with the `Submit answers` / `Cancel` choices ending the frame, and Codex's
+ * footer only at the bottom. So `Review your answers` typed into a composer stays an ordinary draft, and a footer quoted
+ * above a composer is conversation.
  *
  * `harness` is the REGISTERED key of the harness whose pane this is, where the caller knows it: each harness's form is
  * then read on its own panes only, so Claude's footer words in a Codex draft or transcript never hold that pane. Absent
@@ -392,20 +417,15 @@ export function paneShowsQuestionForm(pane: string, harness?: string): string | 
     .replaceAll('\r\n', '\n')
     .split('\n')
     .map(line => line.trim().toLowerCase());
-  if (family !== 'codex' && claudeFooterEndsFrame(lines)) return QUESTION_FORM_SAYS;
   const rows = lines.filter(line => line !== '');
+  if (family !== 'codex' && (claudeFooterEndsFrame(lines) || claudeReviewEndsFrame(rows))) return QUESTION_FORM_SAYS;
   const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
   for (let index = first; index < rows.length; index++) {
     const row = rows[index] as string;
     const below = rows.slice(index + 1);
     if (below.some(line => RULE_ROW.test(line))) continue;
-    const form =
-      (family !== 'codex' &&
-        CLAUDE_REVIEW_LINE.test(row) &&
-        FIRST_CHOICE.test(below[0] ?? '') &&
-        below.every(line => REVIEW_CHOICE.test(line))) ||
-      (family !== 'claude' && CODEX_FORM_FOOTER.test(row) && below.every(line => CODEX_FOOTER_TAIL.test(line)));
-    if (form) return QUESTION_FORM_SAYS;
+    if (family !== 'claude' && CODEX_FORM_FOOTER.test(row) && below.every(line => CODEX_FOOTER_TAIL.test(line)))
+      return QUESTION_FORM_SAYS;
   }
   return undefined;
 }
