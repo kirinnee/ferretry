@@ -1,8 +1,9 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import {
-  evaluateBreaker,
   BreakerInputSchema,
+  BreakerTripSchema,
+  evaluateBreaker,
   judge,
   JudgeInputSchema,
   mayArmAutoMerge,
@@ -10,17 +11,17 @@ import {
   reviewPlan,
   type JudgeInput,
 } from '../../../../contract/index.ts';
-import { finding } from './support.ts';
+import { finding, sha } from './support.ts';
 
-const HEAD = 'bbbb222';
-const OLD = 'aaaa111';
+const HEAD = sha('b');
+const OLD = sha('a');
 
 /** A round that should pass: tweak one field per test. */
-const ready = (over: Partial<JudgeInput> = {}): JudgeInput =>
+const ready = (over: Record<string, unknown> = {}): JudgeInput =>
   JudgeInputSchema.parse({
     headSha: HEAD,
     openNeeds: [],
-    checks: [{ name: 'unit', status: 'pass' }],
+    checks: [{ name: 'unit', sha: HEAD, status: 'pass' }],
     goals: [{ id: 'G1', provedOn: HEAD }],
     expectedReviewers: ['sol', 'opus'],
     verdicts: [
@@ -31,6 +32,9 @@ const ready = (over: Partial<JudgeInput> = {}): JudgeInput =>
     trip: null,
     ...over,
   });
+
+const tripOf = (over: Record<string, unknown>) =>
+  evaluateBreaker(BreakerInputSchema.parse({ rounds: [], missedRounds: 0, nowMs: 0, ...over }));
 
 describe('judge', () => {
   test('passes when nothing is open, checks are green, goals proved and verdicts are on the head', () => {
@@ -52,16 +56,32 @@ describe('judge', () => {
     });
     const out = judge(j);
     should(out.outcome).equal('another-round');
-    if (out.outcome === 'another-round') should(out.reasons.join(' ')).match(/older commit are void: opus/u);
+    if (out.outcome === 'another-round') should(out.reasons.join(' ')).match(/older commit and are void: opus/u);
     should(mayArmAutoMerge(j)).be.false();
   });
 
   test('a push after every verdict voids all of them', () => {
-    const j = ready({ headSha: 'cccc333' });
+    const j = ready({
+      headSha: sha('c'),
+      goals: [{ id: 'G1', provedOn: sha('c') }],
+      checks: [{ name: 'unit', sha: sha('c'), status: 'pass' }],
+    });
     should(judge(j).outcome).equal('another-round');
   });
 
-  test('a blocked verdict on the head does not pass', () => {
+  test('an old-sha BLOCKED verdict in the history does not block: it is void, not a standing veto', () => {
+    const j = ready({
+      verdicts: [
+        { reviewer: 'sol', sha: OLD, verdict: 'blocked' },
+        { reviewer: 'sol', sha: HEAD, verdict: 'ready' },
+        { reviewer: 'opus', sha: HEAD, verdict: 'ready' },
+      ],
+    });
+    should(judge(j)).eql({ outcome: 'pass' });
+    should(mayArmAutoMerge(j)).be.true();
+  });
+
+  test('a blocked verdict on the head does not pass, and a reviewer nobody expected can still block', () => {
     const j = ready({
       verdicts: [
         { reviewer: 'sol', sha: HEAD, verdict: 'ready' },
@@ -69,6 +89,31 @@ describe('judge', () => {
       ],
     });
     should(judge(j).outcome).equal('another-round');
+    const extra = ready({
+      verdicts: [
+        { reviewer: 'sol', sha: HEAD, verdict: 'ready' },
+        { reviewer: 'opus', sha: HEAD, verdict: 'ready' },
+        { reviewer: 'gpt', sha: HEAD, verdict: 'blocked' },
+      ],
+    });
+    const out = judge(extra);
+    should(out.outcome).equal('another-round');
+    if (out.outcome === 'another-round')
+      should(out.reasons.join(' ')).match(/blocked verdict on the current head from: gpt/u);
+  });
+
+  test('a ready and a blocked from one reviewer on the head are refused at the boundary, in either order', () => {
+    for (const order of [
+      ['ready', 'blocked'],
+      ['blocked', 'ready'],
+    ] as const) {
+      const parsed = JudgeInputSchema.safeParse({
+        ...ready(),
+        expectedReviewers: ['sol'],
+        verdicts: order.map(verdict => ({ reviewer: 'sol', sha: HEAD, verdict })),
+      });
+      should(parsed.success).be.false();
+    }
   });
 
   test('a missing verdict from an expected reviewer does not pass', () => {
@@ -82,10 +127,40 @@ describe('judge', () => {
     should(judge(ready({ goals: [{ id: 'G1', provedOn: null }] })).outcome).equal('another-round');
   });
 
-  test('red, pending or absent checks do not pass', () => {
-    should(judge(ready({ checks: [{ name: 'unit', status: 'fail' }] })).outcome).equal('another-round');
-    should(judge(ready({ checks: [{ name: 'unit', status: 'pending' }] })).outcome).equal('another-round');
+  test('no goals to prove is refused at the boundary, and judge() itself never passes it', () => {
+    should(JudgeInputSchema.safeParse({ ...ready(), goals: [] }).success).be.false();
+    should(judge({ ...ready(), goals: [] }).outcome).equal('another-round');
+  });
+
+  test('duplicate goal ids or expected reviewers are refused', () => {
+    const dupe = [
+      { id: 'G1', provedOn: HEAD },
+      { id: 'G1', provedOn: null },
+    ];
+    should(JudgeInputSchema.safeParse({ ...ready(), goals: dupe }).success).be.false();
+    should(JudgeInputSchema.safeParse({ ...ready(), expectedReviewers: ['sol', 'sol'] }).success).be.false();
+  });
+
+  test('red, pending or absent checks on the head do not pass', () => {
+    should(judge(ready({ checks: [{ name: 'unit', sha: HEAD, status: 'fail' }] })).outcome).equal('another-round');
+    should(judge(ready({ checks: [{ name: 'unit', sha: HEAD, status: 'pending' }] })).outcome).equal('another-round');
     should(judge(ready({ checks: [] })).outcome).equal('another-round');
+  });
+
+  test('green checks from an OLDER commit never arm the merge for the new head', () => {
+    const j = ready({ checks: [{ name: 'unit', sha: OLD, status: 'pass' }] });
+    should(judge(j).outcome).equal('another-round');
+    should(mayArmAutoMerge(j)).be.false();
+  });
+
+  test('a red check on an older commit does not block the head', () => {
+    const j = ready({
+      checks: [
+        { name: 'unit', sha: OLD, status: 'fail' },
+        { name: 'unit', sha: HEAD, status: 'pass' },
+      ],
+    });
+    should(judge(j)).eql({ outcome: 'pass' });
   });
 
   test('no expected reviewer means nothing was reviewed', () => {
@@ -97,20 +172,68 @@ describe('judge', () => {
   });
 
   test('a tripped breaker stops the loop when nothing passes', () => {
-    const trip = evaluateBreaker(BreakerInputSchema.parse({ rounds: [], missedRounds: 2, nowMs: 0 }));
-    const out = judge(ready({ openNeeds: [finding({ id: 'n' })], trip }));
+    const out = judge(ready({ openNeeds: [finding({ id: 'n' })], trip: tripOf({ missedRounds: 2 }) }));
     should(out.outcome).equal('stop');
     if (out.outcome === 'stop') should(out.reason.reason).equal('missed-rounds');
   });
 
-  test('a pass wins over a tripped breaker', () => {
-    const trip = evaluateBreaker(BreakerInputSchema.parse({ rounds: [], missedRounds: 2, nowMs: 0 }));
-    should(judge(ready({ trip })).outcome).equal('pass');
+  test('a pass wins over a tripped breaker that is only about being slow', () => {
+    should(judge(ready({ trip: tripOf({ missedRounds: 2 }) })).outcome).equal('pass');
+  });
+
+  test('an expired running card stops even when every gate is green: a late verdict does not un-fail it', () => {
+    const trip = tripOf({ deadlineMs: 100, nowMs: 101 });
+    should(trip?.reason).equal('deadline-passed');
+    const j = ready({ trip });
+    const out = judge(j);
+    should(out.outcome).equal('stop');
+    if (out.outcome === 'stop') should(out.reason.reason).equal('deadline-passed');
+    should(mayArmAutoMerge(j)).be.false();
   });
 
   test('bad input is refused at the boundary', () => {
     should(JudgeInputSchema.safeParse({ ...ready(), headSha: '' }).success).be.false();
-    should(JudgeInputSchema.safeParse({ ...ready(), checks: [{ name: 'u', status: 'maybe' }] }).success).be.false();
+    should(
+      JudgeInputSchema.safeParse({ ...ready(), checks: [{ name: 'u', sha: HEAD, status: 'maybe' }] }).success,
+    ).be.false();
+  });
+
+  test('"unknown" or an abbreviated sha is not a commit: it is refused for the head, a proof, a check and a verdict', () => {
+    should(JudgeInputSchema.safeParse({ ...ready(), headSha: 'unknown' }).success).be.false();
+    should(JudgeInputSchema.safeParse({ ...ready(), headSha: 'bbbb222' }).success).be.false();
+    should(JudgeInputSchema.safeParse({ ...ready(), headSha: HEAD.toUpperCase() }).success).be.false();
+    should(JudgeInputSchema.safeParse({ ...ready(), goals: [{ id: 'G1', provedOn: 'unknown' }] }).success).be.false();
+    should(
+      JudgeInputSchema.safeParse({ ...ready(), checks: [{ name: 'u', sha: 'unknown', status: 'pass' }] }).success,
+    ).be.false();
+    should(
+      JudgeInputSchema.safeParse({ ...ready(), verdicts: [{ reviewer: 'sol', sha: 'unknown', verdict: 'ready' }] })
+        .success,
+    ).be.false();
+  });
+
+  test('a trip must be a real breaker trip: false, a string and a hollow object are refused', () => {
+    for (const trip of [
+      false,
+      'garbage',
+      {},
+      { reason: 'round-cap' },
+      { ...tripOf({ missedRounds: 2 }), reasons: [] },
+    ]) {
+      should(JudgeInputSchema.safeParse({ ...ready(), trip }).success).be.false();
+    }
+    should(JudgeInputSchema.safeParse({ ...ready(), trip: tripOf({ missedRounds: 2 }) }).success).be.true();
+  });
+});
+
+describe('BreakerTripSchema', () => {
+  test('accepts what evaluateBreaker produces and nothing looser', () => {
+    const trip = tripOf({ missedRounds: 2, deadlineMs: 5 });
+    should(BreakerTripSchema.parse(trip)).eql(trip);
+    should(BreakerTripSchema.safeParse({ ...trip, reason: 'deadline-passed' }).success).be.false();
+    should(BreakerTripSchema.safeParse({ ...trip, reason: 'because' }).success).be.false();
+    should(BreakerTripSchema.safeParse({ ...trip, choices: ['drop'] }).success).be.false();
+    should(BreakerTripSchema.safeParse({ ...trip, message: ' ' }).success).be.false();
   });
 });
 
@@ -124,7 +247,7 @@ describe('mayArmAutoMerge', () => {
   });
 
   test('false when the judge does not pass', () => {
-    should(mayArmAutoMerge(ready({ checks: [{ name: 'unit', status: 'fail' }] }))).be.false();
+    should(mayArmAutoMerge(ready({ checks: [{ name: 'unit', sha: HEAD, status: 'fail' }] }))).be.false();
   });
 });
 
@@ -157,8 +280,13 @@ describe('reviewPlan', () => {
   test('tags add their lenses once each, in a fixed order', () => {
     const p = reviewPlan('large', 'high', ['performance', 'security', 'performance']);
     should(p.lenses).eql(['spec-fit', 'rules', 'edge-cases', 'security', 'performance']);
-    should(p.performanceCitesRankedParams).be.true();
-    should(reviewPlan('large', 'high', ['data']).performanceCitesRankedParams).be.false();
+  });
+
+  test("the performance lens carries the spec's ranked parameters and mode; other plans carry none", () => {
+    const spec = { ranked: ['latency', 'throughput', 'cost'], mode: 'absolute' } as const;
+    should(reviewPlan('large', 'high', ['performance'], spec).performance).eql(spec);
+    should(reviewPlan('large', 'high', ['performance']).performance).be.null();
+    should(reviewPlan('large', 'high', ['data'], spec).performance).be.null();
   });
 
   test('"speed" is not a tag any more: it is performance', () => {

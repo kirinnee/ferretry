@@ -38,7 +38,15 @@ export type Severity = z.infer<typeof SeveritySchema>;
 export const severityRank = (severity: Severity): number => SEVERITIES.indexOf(severity);
 
 export const FindingSchema = z.strictObject({
+  /** This raise of it: unique per finding. */
   id: z.string().trim().min(1),
+  /**
+   * THE ISSUE this finding is about, stable across rounds and reviewers. The engine hands each reviewer the open issues
+   * and a reviewer either reuses an issue id or the engine mints a new one. Everything that must know "the same problem
+   * again" (rulings, repeats, the severity lock, the breaker) compares this id and nothing else: file, line and wording
+   * move when code moves, so matching on them conflates two bugs or splits one.
+   */
+  issue: z.string().trim().min(1),
   /** Who raised it (a ferret or runtime name). */
   reviewer: z.string().trim().min(1),
   lens: LensSchema,

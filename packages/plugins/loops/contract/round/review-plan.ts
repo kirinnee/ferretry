@@ -21,6 +21,16 @@ export const REVIEW_TAGS = ['security', 'data', 'performance'] as const;
 export const ReviewTagSchema = z.enum(REVIEW_TAGS);
 export type ReviewTag = z.infer<typeof ReviewTagSchema>;
 
+/** The spec's `Performance` section: the parameters in rank order and whether the target is a number or a feel. */
+export const PerformanceSpecSchema = z.strictObject({
+  ranked: z.array(z.string().trim().min(1)).min(1),
+  mode: z.enum(['absolute', 'felt']),
+});
+export interface PerformanceSpec {
+  readonly ranked: readonly string[];
+  readonly mode: z.output<typeof PerformanceSpecSchema>['mode'];
+}
+
 const ALWAYS_ON: readonly Lens[] = ['spec-fit', 'rules', 'edge-cases'];
 
 export interface ReviewPlan {
@@ -29,12 +39,21 @@ export interface ReviewPlan {
   readonly differentMakers: boolean;
   /** Always-on lenses first, then the tagged ones in a fixed order, each once. */
   readonly lenses: readonly Lens[];
-  /** A performance finding must cite the spec's ranked parameters, or it is a note. */
-  readonly performanceCitesRankedParams: boolean;
+  /**
+   * The spec's ranked parameters and mode, carried to the reviewers so a performance brief can cite them; `null` when the
+   * performance lens is off or the spec ranked nothing. A performance finding must cite one of `ranked` (hand them to
+   * `dampen` as `rankedParams`), or it is a note.
+   */
+  readonly performance: PerformanceSpec | null;
 }
 
 /** Total: any size, risk and tag list gives a plan. A repeated tag counts once. */
-export const reviewPlan = (size: ChangeSize, risk: Risk, tags: readonly ReviewTag[]): ReviewPlan => {
+export const reviewPlan = (
+  size: ChangeSize,
+  risk: Risk,
+  tags: readonly ReviewTag[],
+  performance?: PerformanceSpec,
+): ReviewPlan => {
   const one = (size === 'tiny' || size === 'small') && risk === 'low';
   const tagged = REVIEW_TAGS.filter(t => tags.includes(t));
   const lenses = [...ALWAYS_ON, ...tagged];
@@ -42,6 +61,6 @@ export const reviewPlan = (size: ChangeSize, risk: Risk, tags: readonly ReviewTa
     reviewers: one ? 1 : 2,
     differentMakers: !one,
     lenses,
-    performanceCitesRankedParams: lenses.includes('performance'),
+    performance: lenses.includes('performance') && performance !== undefined ? performance : null,
   };
 };

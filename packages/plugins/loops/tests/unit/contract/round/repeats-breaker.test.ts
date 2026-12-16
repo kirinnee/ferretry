@@ -11,8 +11,10 @@ import {
 import { finding } from './support.ts';
 
 const a = finding({ id: 'a', line: 1 });
-const aAgain = finding({ id: 'a2', line: 2, text: 'problem a' });
+const aMoved = finding({ id: 'a2', issue: 'I-a', line: 2 });
 const b = finding({ id: 'b', file: 'src/b.ts' });
+const a2 = finding({ id: 'a2x', file: 'src/a2.ts' });
+const c = finding({ id: 'c', file: 'src/c.ts' });
 
 describe('trackRepeats', () => {
   test('a new need has no repeats and starts in the current round', () => {
@@ -20,19 +22,19 @@ describe('trackRepeats', () => {
   });
 
   test('a need matching an earlier round is a repeat; each round counts once', () => {
-    const sameLine = finding({ id: 'a3', line: 1 });
-    const t = trackRepeats([[a, sameLine], [sameLine]], [a]);
+    const sameIssue = finding({ id: 'a3', issue: 'I-a', line: 1 });
+    const t = trackRepeats([[a, sameIssue], [sameIssue]], [a]);
     should(t[0]?.repeatCount).equal(2);
     should(t[0]?.firstRound).equal(1);
   });
 
-  test('the next case in the same file and lens, same wording, is the same need', () => {
-    should(trackRepeats([[a]], [{ ...aAgain, text: a.text }])[0]?.repeatCount).equal(1);
+  test('the same issue moved to another line, in other words, is the same need', () => {
+    should(trackRepeats([[a]], [{ ...aMoved, text: 'quite different words' }])[0]?.repeatCount).equal(1);
   });
 
-  test('a different lens or file is not a repeat', () => {
-    should(trackRepeats([[a]], [finding({ id: 'x', lens: 'rules', line: 1 })])[0]?.repeatCount).equal(0);
-    should(trackRepeats([[a]], [finding({ id: 'y', file: 'src/z.ts', line: 1 })])[0]?.repeatCount).equal(0);
+  test('a different issue at the same file, line, lens and wording is NOT a repeat', () => {
+    const lookalike = finding({ id: 'look', line: 1, text: a.text });
+    should(trackRepeats([[a]], [lookalike])[0]?.repeatCount).equal(0);
   });
 
   test('round one has nothing earlier', () => {
@@ -49,31 +51,59 @@ describe('evaluateBreaker', () => {
     should(evaluateBreaker(input([]))).be.null();
   });
 
-  test('the same needs open two rounds trip it', () => {
-    const trip = evaluateBreaker(input([[a], [a]]));
+  test('the same open needs across THREE rounds trip it (two fixes failed)', () => {
+    const trip = evaluateBreaker(input([[a], [a], [a]]));
     should(trip?.reason).equal('same-needs-open');
+    should(trip?.reasons).eql(['same-needs-open', 'repeat-need']);
   });
 
-  test('two rounds with no needs are not "the same needs open"', () => {
-    should(evaluateBreaker(input([[], []]))).be.null();
+  test('one need open two rounds does not trip it: one failed fix is not yet "the same needs"', () => {
+    should(evaluateBreaker(input([[a], [a]]))).be.null();
+  });
+
+  test('only the LAST three rounds count', () => {
+    should(evaluateBreaker(input([[a], [b], [a], [a]]))?.reason).equal('repeat-need');
+    should(evaluateBreaker(input([[b], [a], [a], [a]]))?.reason).equal('same-needs-open');
+  });
+
+  test('empty rounds are not "the same needs open"', () => {
+    should(evaluateBreaker(input([[], [], []]))).be.null();
   });
 
   test('one need gone and another added is progress, not the same needs', () => {
-    should(evaluateBreaker(input([[a], [a, b]]))).be.null();
+    should(
+      evaluateBreaker(
+        input([
+          [a, b],
+          [b, a2],
+          [a2, c],
+        ]),
+      ),
+    ).be.null();
+  });
+
+  test('needs are the same set by ISSUE: a moved need is the same, two lookalikes at a reused line are not', () => {
+    should(evaluateBreaker(input([[a], [aMoved], [a]]))?.reason).equal('same-needs-open');
+    // Round 2 fixes Y and X moves to Y's old line: one issue left, a different set from {X, Y}.
+    const x1 = finding({ id: 'x1', issue: 'X', line: 17, text: 'quoted requirement' });
+    const y1 = finding({ id: 'y1', issue: 'Y', line: 18, text: 'other requirement' });
+    const x2 = finding({ id: 'x2', issue: 'X', line: 18, text: 'quoted requirement' });
+    should(evaluateBreaker(input([[x1, y1], [x2], [x2]]))?.reasons).eql(['repeat-need']);
+    // A brand-new issue reusing X's old line and wording is a different set from {X}.
+    const fresh = finding({ id: 'fresh', issue: 'Z', line: 17, text: 'quoted requirement' });
+    should(evaluateBreaker(input([[x1], [x1], [fresh]]))).be.null();
   });
 
   test('2 repeats of one need asks "is the approach wrong?"', () => {
     const trip = evaluateBreaker(input([[a], [b], [a], [a, b]]));
     should(trip?.reasons).containEql('repeat-need');
-    should(trip?.message.length).be.above(0);
-    const only = evaluateBreaker(input([[a], [b], [a], [a]]));
-    should(only?.reason).equal('same-needs-open');
-    should(only?.reasons).eql(['same-needs-open', 'repeat-need']);
-    should(evaluateBreaker(input([[a], [b], [a], [a, b]]))?.message).match(/approach wrong/u);
+    should(trip?.message).match(/approach wrong/u);
+    should(evaluateBreaker(input([[a], [b], [a]]))).be.null();
   });
 
   test('a single repeat does not trip the repeat rule', () => {
     should(evaluateBreaker(input([[a], [b], [a]]))).be.null();
+    should(evaluateBreaker(input([[a], [a]]))).be.null();
   });
 
   test('the round cap defaults to 5 and can be set', () => {

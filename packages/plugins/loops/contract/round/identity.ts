@@ -1,41 +1,45 @@
 /**
- * WHEN TWO FINDINGS ARE THE SAME. Three rules need an answer, and they need different strictness, so they are two
- * functions here and nothing else decides it:
- *  - `dedupeKey`: the SAME place, seen twice in one round (file + line + lens). Strict, because merging two different
- *    bugs would silently drop one.
- *  - `sameNeed`: the same PROBLEM across rounds (a repeat, or a re-raise of a ruled dispute). Looser: a repeat is "the
- *    fix covered the cases named and the reviewer found the next case" (C64: 61 of 94 round-2+ findings), so the next
- *    case is usually the same file and lens on another line.
+ * WHEN TWO FINDINGS ARE THE SAME. Two questions, two answers, and nothing else decides either:
+ *  - ACROSS rounds (a repeat, a re-raise of a ruled dispute, the severity lock, the breaker): the same ISSUE. An issue
+ *    is an explicit id (`Finding.issue`) the engine keeps stable, because place and wording both drift (code moves, a
+ *    reviewer rephrases) and matching on them either splits one bug in two or merges two bugs into one.
+ *  - WITHIN a round (`dedupeKey`): the same issue seen at the same place by more than one reviewer.
+ * PROOF is compared exactly (after the schema's trim). Case and spacing can be the whole bug, so `"admin"` and
+ * `"ADMIN"` are different inputs; only a free-text DESCRIPTION is normalised, and only to dedupe an unplaced finding.
  */
 import type { Evidence, Finding } from './finding.ts';
 import { proofOf } from './classify.ts';
 
-/** Lower-case and collapse white space, so wording that differs only in spacing or case is the same text. */
+/** Lower-case and collapse white space, so a DESCRIPTION that differs only in spacing or case is the same text. */
 export const normalizeText = (text: string): string => text.toLowerCase().replace(/\s+/gu, ' ').trim();
 
 /**
- * One place in one lens. A finding with no file or no line has no place to compare, so its text stands in: two
- * different unplaced findings must never merge.
+ * The same issue at the same place in one lens. The key is a tagged tuple, so a placed finding and an unplaced one can
+ * never collide: a finding on `ci.ts:404` and a file-level finding whose text is "404" are different keys. An unplaced
+ * finding has no place to compare, so its description stands in.
  */
 export const dedupeKey = (f: Finding): string =>
-  f.file !== undefined && f.line !== undefined
-    ? `${f.lens}|${f.file}|${f.line}`
-    : `${f.lens}|${f.file ?? '-'}|${normalizeText(f.text)}`;
+  JSON.stringify(
+    f.file !== undefined && f.line !== undefined
+      ? ['placed', f.issue, f.lens, f.file, f.line]
+      : ['unplaced', f.issue, f.lens, f.file ?? null, f.line ?? null, normalizeText(f.text)],
+  );
 
-/** The same problem seen again: same lens and file, and the same line or the same wording. */
-export const sameNeed = (a: Finding, b: Finding): boolean => {
-  if (a.lens !== b.lens || a.file !== b.file) return false;
-  if (a.file !== undefined && a.line !== undefined && a.line === b.line) return true;
-  return normalizeText(a.text) === normalizeText(b.text);
-};
+/** The same problem across rounds: the same issue id. */
+export const sameNeed = (a: Pick<Finding, 'issue'>, b: Pick<Finding, 'issue'>): boolean => a.issue === b.issue;
 
-const evidenceKey = (e: Evidence): string => `${e.kind}|${normalizeText(e.detail)}`;
+/** Exact proof identity: the kind and the detail as written. */
+export const evidenceKey = (e: Evidence): string => JSON.stringify([e.kind, e.detail]);
+
+/** The exact-proof set of several evidence lists, for "has this been seen" checks. */
+export const evidenceKeys = (...lists: readonly (readonly Evidence[])[]): ReadonlySet<string> =>
+  new Set(lists.flatMap(list => list.map(evidenceKey)));
 
 /**
  * True when `finding` brings PROOF that `seen` did not hold. Only proof counts: a re-raise that only re-reads the code
  * differently is not new evidence, and that is what stops a settled dispute from being reopened by persistence.
  */
 export const bringsNewProof = (finding: Finding, seen: readonly Evidence[]): boolean => {
-  const known = new Set(seen.map(evidenceKey));
+  const known = evidenceKeys(seen);
   return proofOf(finding).some(e => !known.has(evidenceKey(e)));
 };

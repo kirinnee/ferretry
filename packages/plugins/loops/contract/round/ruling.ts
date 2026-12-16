@@ -7,14 +7,14 @@ import { z } from 'zod';
 import { EvidenceSchema, FindingSchema } from './finding.ts';
 
 export const RulingSchema = z.strictObject({
-  /** The finding as it was when it was ruled on: place, lens and wording are what a re-raise is matched against. */
+  /** The finding as it was when it was ruled on. A re-raise is matched on its `issue` id alone. */
   finding: FindingSchema,
   /** The round it was ruled in. */
   round: z.number().int().min(1),
   /** Who ruled and why, kept so a dropped re-raise can say what it ran into. */
   ruledBy: z.string().trim().min(1),
   reason: z.string().trim().min(1),
-  /** The proof the ruling already weighed. A re-raise reopens it only with proof outside this list. */
+  /** The proof this ruling weighed. A re-raise reopens the issue only with proof no ruling on that issue has weighed. */
   evidenceSeen: z.array(EvidenceSchema),
 });
 export type Ruling = z.infer<typeof RulingSchema>;

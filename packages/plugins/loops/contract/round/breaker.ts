@@ -1,7 +1,8 @@
 /**
  * THE BREAKER (work-model.md). The loop stops asking for rounds and asks the OWNER when it is not converging. C64 found
  * no automatic breaker at all: caps were sentences in briefs, and the worst PR took 16 repeats. It trips on:
- *  - `same-needs-open`: the same needs open two rounds running (a round changed nothing that mattered);
+ *  - `same-needs-open`: the SAME SET of open issues across 3 rounds running (two fix rounds changed nothing that mattered;
+ *    this is the "two repeats" rule read over the whole open set, so a lone need that needed one retry does not trip it);
  *  - `repeat-need`: one need came back twice (2 repeats): "is the approach wrong?";
  *  - `round-cap`: the round limit (default 5) is used up;
  *  - `missed-rounds`: 2 rounds that did not finish (a build or review never came back);
@@ -11,11 +12,10 @@
  */
 import { z } from 'zod';
 import { FindingSchema, type Finding } from './finding.ts';
-import { sameNeed } from './identity.ts';
 import { trackRepeats } from './repeats.ts';
 
 export const DEFAULT_ROUND_CAP = 5;
-export const SAME_NEEDS_ROUNDS = 2;
+export const SAME_NEEDS_ROUNDS = 3;
 export const REPEAT_LIMIT = 2;
 export const MISSED_ROUNDS_LIMIT = 2;
 
@@ -48,18 +48,33 @@ export const BreakerInputSchema = z.strictObject({
 /** The parsed shape (the cap defaulted). Parse at the boundary with `BreakerInputSchema`; the rule itself is total. */
 export type BreakerInput = z.output<typeof BreakerInputSchema>;
 
-export interface BreakerTrip {
-  /** The first reason in the list above that applies. */
-  readonly reason: BreakerReason;
-  /** Every reason that applies. */
-  readonly reasons: readonly BreakerReason[];
-  /** One sentence for the owner. */
-  readonly message: string;
-  readonly choices: readonly OwnerChoice[];
-}
+export const BreakerReasonSchema = z.enum(BREAKER_REASONS);
+
+/**
+ * A trip, as a schema, so the judge parses what the breaker produced instead of trusting a cast: a trip from anywhere
+ * else (a stored row, a wire message) must have a known reason, a non-empty reason list that starts with it, a message,
+ * and exactly the owner's four choices.
+ */
+export const BreakerTripSchema = z
+  .strictObject({
+    /** The first reason in the list above that applies. */
+    reason: BreakerReasonSchema,
+    /** Every reason that applies. */
+    reasons: z.array(BreakerReasonSchema).min(1),
+    /** One sentence for the owner. */
+    message: z.string().trim().min(1),
+    choices: z.array(z.enum(OWNER_CHOICES)),
+  })
+  .refine(t => t.reasons[0] === t.reason, { message: 'reason must be the first of reasons', path: ['reason'] })
+  .refine(t => t.choices.length === OWNER_CHOICES.length && OWNER_CHOICES.every((c, i) => t.choices[i] === c), {
+    message: 'a trip offers the owner exactly the four choices, in order',
+    path: ['choices'],
+  });
+export type BreakerTrip = z.output<typeof BreakerTripSchema>;
 
 const MESSAGES: Readonly<Record<BreakerReason, string>> = {
-  'same-needs-open': 'The same needs were still open after two rounds: the last round changed nothing that mattered.',
+  'same-needs-open':
+    'The same needs stayed open through three rounds: two fixes in a row changed nothing that mattered.',
   'repeat-need': 'One need came back twice. Is the approach wrong?',
   'round-cap': 'The round limit is used up.',
   'missed-rounds': 'Two rounds did not finish.',
@@ -67,20 +82,24 @@ const MESSAGES: Readonly<Record<BreakerReason, string>> = {
   'deadline-passed': 'The deadline has passed.',
 };
 
-const sameSet = (a: readonly Finding[], b: readonly Finding[]): boolean =>
-  a.length > 0 &&
-  b.length > 0 &&
-  a.every(x => b.some(y => sameNeed(x, y))) &&
-  b.every(y => a.some(x => sameNeed(x, y)));
+const issuesOf = (round: readonly Finding[]): ReadonlySet<string> => new Set(round.map(f => f.issue));
+
+/** The open issues of every round in `rounds` are one and the same non-empty set. Compared by issue id, never by place. */
+const sameIssues = (rounds: readonly (readonly Finding[])[]): boolean => {
+  const sets = rounds.map(issuesOf);
+  const [first] = sets;
+  return (
+    first !== undefined && first.size > 0 && sets.every(s => s.size === first.size && [...s].every(id => first.has(id)))
+  );
+};
 
 /** Every reason that applies, in the fixed order of `BREAKER_REASONS`. */
 const reasonsFor = (input: BreakerInput): readonly BreakerReason[] => {
   const { rounds } = input;
   const last = rounds.at(-1) ?? [];
-  const before = rounds.at(-2) ?? [];
   const repeated = trackRepeats(rounds.slice(0, -1), last).some(t => t.repeatCount >= REPEAT_LIMIT);
   const checks: readonly [BreakerReason, boolean][] = [
-    ['same-needs-open', rounds.length >= SAME_NEEDS_ROUNDS && sameSet(last, before)],
+    ['same-needs-open', rounds.length >= SAME_NEEDS_ROUNDS && sameIssues(rounds.slice(-SAME_NEEDS_ROUNDS))],
     ['repeat-need', repeated],
     ['round-cap', rounds.length >= input.roundCap],
     ['missed-rounds', input.missedRounds >= MISSED_ROUNDS_LIMIT],
@@ -94,5 +113,7 @@ const reasonsFor = (input: BreakerInput): readonly BreakerReason[] => {
 export const evaluateBreaker = (input: BreakerInput): BreakerTrip | null => {
   const reasons = reasonsFor(input);
   const [reason] = reasons;
-  return reason === undefined ? null : { reason, reasons, message: MESSAGES[reason], choices: OWNER_CHOICES };
+  return reason === undefined
+    ? null
+    : { reason, reasons: [...reasons], message: MESSAGES[reason], choices: [...OWNER_CHOICES] };
 };

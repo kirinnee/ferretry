@@ -1,7 +1,8 @@
 /**
  * REPEAT TRACKING. A need that matches a need from an earlier round is a REPEAT, and C64 shows repeats are incomplete
  * fixes (61 of 94 round-2+ findings): the fixer covered the cases named, and the reviewer found the next one. Counting
- * them is what lets the breaker ask "is the approach wrong?" after the same need comes back twice.
+ * them is what lets the breaker ask "is the approach wrong?" after the same need comes back twice. "Matches" is the same
+ * ISSUE (`Finding.issue`), never the same place or wording.
  */
 import type { Finding } from './finding.ts';
 import { sameNeed } from './identity.ts';
