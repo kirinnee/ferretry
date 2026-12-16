@@ -34,7 +34,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   who keeps talking (2 dropped turns, or 4 s of `other` windows, within a minute) opens **one question**, ids counting up from 0
   and spoken once in the machine reply voice; the page answers with a `{t:'speaker', ask, answer}` text frame (`me`: learn again,
   skipping the voice thrown away, `admit`: let that voice in too, `ignore`: never ask again), accepted whatever the reply
-  setting. After any answer the question is not asked again for 120 s. After `me` the voice is learned again from a window that is not the voice thrown away and is **6 dB louder than that voice**: the
+  setting. `me` while the lock is still learning restarts the learning and throws nothing (only a LOCKED print is ever thrown); `admit` while learning is a no-op that closes the question and starts the cool-down; an answer to a question opened under another print (the lock has locked, thrown or learned again since) or with an id that is not the open one is stale: ignored, and the question closes. When learning completes into `locked`, any open question closes. After any answer the question is not asked again for 120 s. After `me` the voice is learned again from a window that is not the voice thrown away and is **6 dB louder than that voice**: the
   median level of the windows that matched it in the last 60 s (the TV that enrolled first). The `other` windows are never the
   reference (in the TV-first case they are the person's own, so a bar over them would never let the person in), and a window
   turned away only for being quiet never counts. With none of the thrown voice in that span there is no bar, so a person at

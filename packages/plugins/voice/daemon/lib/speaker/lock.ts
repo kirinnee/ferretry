@@ -150,6 +150,10 @@ export class SpeakerLock {
   private rejectedWindows: RejectedWindow[] = [];
   private droppedTurns: number[] = [];
   private openAsk: number | undefined;
+  /** The print epoch the open question was asked under: an answer applies only while the lock is still in it. */
+  private askEpoch = 0;
+  /** Counts every change of WHICH print is held: locked, thrown, discarded, learned again, a voice let in. */
+  private epoch = 0;
   private nextAsk = 0;
   private ignored = false;
   /**
@@ -230,6 +234,11 @@ export class SpeakerLock {
       if (seen.label === 'me') {
         this.enrol(unit, window.seconds);
         this.learned += window.seconds;
+        // Learning completed: a new print is held, so a question opened while it was learned is about another one: close it.
+        if (this.learned >= this.t.enrolSeconds) {
+          this.epoch += 1;
+          this.openAsk = undefined;
+        }
         this.learnedThisTurn = true;
         return { label: 'me', score: this.voiceprints.length > 1 ? this.best(unit) : 1 };
       }
@@ -292,7 +301,8 @@ export class SpeakerLock {
   }
 
   /**
-   * The person's answer to the open question. A stale id (not the open one) changes nothing and returns `false`.
+   * The person's answer to the open question. A stale id (not the open one) changes nothing and returns `false`;
+   * so does a question asked under another print (the lock has locked, thrown or learned again since): it is closed too.
    * `me` starts learning again from the NEXT windows; `admit` accepts the voice of the last minute's `other` windows as well;
    * `ignore` keeps dropping it and never asks again.
    * While the voiceprint is still being learned (again), `admit` lets nothing in: an admitted voice would become the print the next windows
@@ -301,6 +311,9 @@ export class SpeakerLock {
   answer(ask: number, answer: SpeakerAnswer, nowMs: number): boolean {
     if (this.openAsk === undefined || ask !== this.openAsk) return false;
     this.openAsk = undefined;
+    // Asked under another print (it locked, was thrown or learned again since): nothing it says is about the print held now.
+    if (this.askEpoch !== this.epoch) return false;
+    this.epoch += 1;
     this.coolUntil = nowMs + this.t.askCooldownMs;
     if (answer === 'ignore') this.ignored = true;
     else if (answer === 'me') {
@@ -342,6 +355,7 @@ export class SpeakerLock {
     if (this.coolUntil !== undefined && atMs < this.coolUntil) return undefined;
     if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
     this.openAsk = this.nextAsk;
+    this.askEpoch = this.epoch;
     this.nextAsk += 1;
     return this.openAsk;
   }
