@@ -40,7 +40,7 @@ interface OutputAudioContext {
   createBuffer: PlayerContext['createBuffer'];
   createBufferSource: PlayerContext['createBufferSource'];
   createOscillator: EarconContext['createOscillator'];
-  createGain: EarconContext['createGain'];
+  createGain(): ReturnType<EarconContext['createGain']> & { disconnect(): void };
   /** Where sound goes instead of the hardware: its `stream` is what the element plays. */
   createMediaStreamDestination(): { readonly stream: unknown };
 }
@@ -112,13 +112,31 @@ export function createVoiceOutput(
     element.setAttribute('playsinline', '');
     /** Where sound goes now: the stream the element plays, or (while the element cannot play) the real destination, so sound is never lost. */
     let routed: unknown = node;
+    /**
+     * Where the loopback is chosen, EVERY source and earcon writes to this one gain node (made on first use, so Direct's graph is
+     * unchanged), and a route change moves the node, not the sources: sound already scheduled moves with it.
+     */
+    let output: ReturnType<OutputAudioContext['createGain']> | null = null;
+    const steer = (target: unknown): void => {
+      routed = target;
+      if (output === null) return;
+      output.disconnect();
+      output.connect(target);
+    };
+    const destination = (): unknown => {
+      if (output === null && wantsLoopback()) {
+        output = real.createGain();
+        output.connect(routed);
+      }
+      return output ?? routed;
+    };
     const play = (): Promise<void> =>
       element.play().then(
         () => {
-          if (!hardware) routed = node;
+          if (!hardware) steer(node);
         },
         (cause: unknown) => {
-          routed = real.destination;
+          steer(real.destination);
           report(codeOf(cause));
         },
       );
@@ -130,7 +148,8 @@ export function createVoiceOutput(
     let generation = 0;
     /** Gives up the attempt in progress at once: closes a pair still negotiating, and stops its deadline. */
     let abandon: (() => void) | null = null;
-    const lag = (): number => (onRemote ? (loop?.delayS() ?? 0) : 0);
+    // The delay follows where the sound really goes: after a hardware fallback a reconnect's loopback is not what is heard.
+    const lag = (): number => (onRemote && !hardware ? (loop?.delayS() ?? 0) : 0);
     /**
      * Set from the tap that starts voice mode, only when this device chose the loopback, until the route has SETTLED (the loopback
      * is playing, or Direct is again). Voice mode is not ready before then: the microphone does not start capturing and the lines
@@ -201,7 +220,7 @@ export function createVoiceOutput(
         if (!played && mine === generation) {
           // Direct's play is stalled: scheduled sound would render into a silent element. It goes to the hardware instead.
           hardware = true;
-          routed = real.destination;
+          steer(real.destination);
           report('loopback-restore-stalled');
         }
         if (mine === generation) endWindow(owned);
@@ -276,7 +295,7 @@ export function createVoiceOutput(
         abandon = null;
         // Only now is the sound heard `delayS()` later than the context's clock says.
         onRemote = true;
-        if (!hardware) routed = node;
+        if (!hardware) steer(node);
         endWindow(mineWindow);
       };
       void run();
@@ -294,7 +313,7 @@ export function createVoiceOutput(
         return real.state;
       },
       get destination() {
-        return routed;
+        return destination();
       },
       // The loopback's own delay, apart from the platform's: the player's "heard" window moves by it, never by the platform's alone.
       get replyLagS() {

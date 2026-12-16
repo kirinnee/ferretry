@@ -264,7 +264,7 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
     await later();
     expect(l.log.created).toBe(2);
     expect(r.element.srcObject).toBe(l.remote);
-    expect(output?.context.destination).toBe(r.node);
+    expect(r.heardAt(output?.context.destination)).toBe(r.node);
     // Direct first (the tap's unlock and the reopen), the loopback behind it; each a new load, so a new sink.
     expect(r.log.sources).toEqual([r.stream, r.stream, l.remote]);
   });
@@ -276,7 +276,7 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
     output?.reopen();
     await later();
     expect(r.element.srcObject).toBe(r.stream);
-    expect(output?.context.destination).toBe(r.node);
+    expect(r.heardAt(output?.context.destination)).toBe(r.node);
   });
 
   test('fallback: a pair that does not connect by the deadline leaves the start direct and says so by code', async () => {
@@ -393,7 +393,7 @@ describe('the loopback keeps its deadline through playback, watches both ends an
     expect(r.element.srcObject).toBe(r.stream);
     expect(r.element.paused).toBe(false);
     // Nothing is left wired to a dead stream: new sound goes to the node, which the direct stream plays.
-    expect(output?.context.destination).toBe(r.node);
+    expect(r.heardAt(output?.context.destination)).toBe(r.node);
     expect(output?.context.outputLatency).toBe(0.02);
     expect(l.log.closed).toBe(2);
   });
@@ -628,7 +628,8 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     await later();
     expect(player.scheduled?.()).toBe(1);
     const wired = [...x.r.log.connected];
-    expect(wired).toEqual([x.r.node]);
+    // One output gain on the way to the node: the source feeds the gain, the gain feeds the node.
+    expect(wired).toEqual([x.r.node, x.r.gains[0]]);
     const plays = x.r.log.plays;
     x.l.peers[1]?.state('failed'); // the receiving end alone
     await later();
@@ -636,8 +637,8 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
     expect(x.r.element.srcObject).toBe(x.r.stream);
     expect(x.r.log.plays).toBe(plays + 1);
     // Nothing was re-wired, so nothing is left on a dead node: the queued source still feeds the node the element plays again.
-    expect(x.r.log.connected).toEqual(wired);
-    expect(x.output?.context.destination).toBe(x.r.node);
+    expect(x.r.log.connected.filter(to => to === x.r.gains[0])).toEqual([x.r.gains[0]]); // the source was wired once, never again
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.node);
     expect(player.remainingMs()).toBeGreaterThan(0);
     // A reply after the loss plays as on Direct.
     player.play([Uint8Array.of(1)], 1_600, 1);
@@ -791,23 +792,69 @@ describe('every route change is an attempt with its own readiness (fix round 4)'
     x.stallDirect();
     x.l.peers[0]?.state('failed'); // peer lost mid-reply, Direct play() never answers
     await later();
-    expect(x.output?.context.destination).toBe(x.r.node); // within the restore window: still the node
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.node); // within the restore window: still the node
     await wait(80);
     expect(x.codes).toEqual(['loopback-lost', 'loopback-restore-stalled']);
-    expect(x.output?.context.destination).toBe(x.r.hardware);
-    x.r.log.connected.length = 0;
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.hardware);
     player.play([Uint8Array.of(1)], 640, 0);
     await later();
-    expect(x.r.log.connected).toEqual([x.r.hardware]);
+    expect(x.r.heardAt(x.r.log.connected.at(-1))).toBe(x.r.hardware);
     // Late, Direct's play() answers: the latch holds for the rest of the session.
     x.answers.direct?.();
     await later();
-    expect(x.output?.context.destination).toBe(x.r.hardware);
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.hardware);
     // A new voice-mode session starts clean.
     x.output?.release();
     x.output?.start();
     await x.output?.reopen();
-    expect(x.output?.context.destination).toBe(x.r.node);
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.node);
+  });
+
+  test.each([0, 1])(
+    'round 5: audio already scheduled when peer %i fails moves to the hardware with the node at the stalled-restore deadline',
+    async peer => {
+      const x = startRig({ restoreMs: 40 });
+      x.output?.start();
+      await x.output?.reopen();
+      const player = createReplyPlayer(x.output?.context, async () => clip);
+      player.play([Uint8Array.of(1)], 640, 0); // scheduled on the established loopback route
+      await later();
+      const source = x.r.log.connected.at(-1);
+      expect(x.r.heardAt(source)).toBe(x.r.node);
+      x.stallDirect();
+      x.l.peers[peer]?.state('failed');
+      await later();
+      expect(x.r.heardAt(source)).toBe(x.r.node); // inside the restore window: still the element's stream
+      await wait(80);
+      expect(x.codes).toEqual(['loopback-lost', 'loopback-restore-stalled']);
+      expect(x.r.heardAt(source)).toBe(x.r.hardware); // the SAME source, no re-wiring: its remaining audio is heard
+      expect(x.r.log.connected.filter(to => to === source)).toEqual([source]); // the source was wired once, never again
+    },
+  );
+
+  test('round 5: a reconnect after the hardware fallback adds no loopback delay while replies still go to the hardware', async () => {
+    const x = startRig({ restoreMs: 20 });
+    x.output?.start();
+    await x.output?.reopen();
+    expect(x.output?.context.outputLatency).toBeCloseTo(0.02 + NOMINAL_DELAY_S, 6);
+    x.stallDirect();
+    x.l.peers[0]?.state('failed');
+    await wait(60);
+    expect(x.codes).toEqual(['loopback-lost', 'loopback-restore-stalled']);
+    expect(x.output?.context.outputLatency).toBe(0.02);
+    // The same voice session reconnects: the loopback comes up and plays, but the reply sound is still on the hardware.
+    x.stallDirect(false);
+    await x.output?.reopen();
+    expect(x.r.element.srcObject).toBe(x.l.remote);
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.hardware);
+    expect(x.output?.context.outputLatency).toBe(0.02);
+    expect(x.output?.context.replyLagS).toBe(0);
+    // A new voice-mode session starts clean: the loopback and its delay are back together.
+    x.output?.release();
+    x.output?.start();
+    await x.output?.reopen();
+    expect(x.r.heardAt(x.output?.context.destination)).toBe(x.r.node);
+    expect(x.output?.context.outputLatency).toBeCloseTo(0.02 + NOMINAL_DELAY_S, 6);
   });
 
   test('finding 3: Direct (OFF) is untouched: a stalled play never moves the sound off the node and nothing is logged', async () => {
@@ -820,5 +867,7 @@ describe('every route change is an attempt with its own readiness (fix round 4)'
     await wait(40);
     expect(codes).toEqual([]);
     expect(output?.context.destination).toBe(r.node);
+    // Direct keeps the graph it always had: no output gain is made.
+    expect(r.gains).toEqual([]);
   });
 });
