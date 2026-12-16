@@ -67,7 +67,7 @@ export type WriteRefusal = 'stale' | 'exists';
 const LOOP_COLUMNS = `id, seq, slug, project, state, next_at AS nextAt, fail_class AS failClass,
   fail_streak AS failStreak, config_etag AS configEtag, creator`;
 
-const unwrap = <T>(result: DbResult<T>): T => {
+export const unwrap = <T>(result: DbResult<T>): T => {
   if (!result.ok) throw new LoopsStoreError(result.error);
   return result.value;
 };
@@ -82,7 +82,7 @@ const asRecord = (row: unknown): LoopRecord => {
  * by its run id.
  */
 export interface ChangeKey {
-  readonly entity: 'loop' | 'run';
+  readonly entity: 'loop' | 'run' | 'round';
   readonly id: string;
 }
 
@@ -91,6 +91,8 @@ export interface WriteStamp {
   readonly caller: string;
   readonly requestId: string;
   readonly payload: unknown;
+  /** What a retry answers (a JSON text, at most 256 KiB); the default says only that it was done. */
+  readonly result?: string;
 }
 
 export class LoopsStore {
@@ -183,13 +185,18 @@ export class LoopsStore {
     stamp: WriteStamp,
     statements: readonly Statement[],
     mark: ChangeKey,
-  ): Promise<Result<{ readonly replayed: boolean; readonly rows: readonly (readonly unknown[])[] }, WriteRefusal>> {
+  ): Promise<
+    Result<
+      { readonly replayed: boolean; readonly result: string; readonly rows: readonly (readonly unknown[])[] },
+      WriteRefusal
+    >
+  > {
     const answer = await this.db.mutate({
       request: {
         caller: stamp.caller,
         requestId: stamp.requestId,
         digest: requestDigest(stamp.payload),
-        result: '{"ok":true}',
+        result: stamp.result ?? '{"ok":true}',
       },
       statements,
       changes: [{ ...mark, tombstone: false }],
@@ -200,6 +207,7 @@ export class LoopsStore {
     }
     return ok({
       replayed: answer.value.replayed,
+      result: answer.value.result,
       rows: answer.value.statements.map(each => (each.rows ?? []) as readonly unknown[]),
     });
   }

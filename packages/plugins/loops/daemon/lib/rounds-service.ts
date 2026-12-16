@@ -1,0 +1,229 @@
+/**
+ * THE ROUND VERBS (E9): what a reviewer ferret says in a round, and what anyone may read of it. Each act checks WHO is speaking
+ * here (`round-authority.ts`), then WHAT the round allows (words are taken only while it is under review, and a verdict only on the
+ * commit that is the head now). The rules about what a finding MEANS are the round rules' (`contract/round`) and are not here: this
+ * stores what a reviewer said, with the engine's own ids, so the runner (E10) can hand it to those rules.
+ */
+import { ApiError } from '@ferretry/kernel/contract';
+import {
+  type FindingsAnswer,
+  type FindingsRequest,
+  type RoundQuery,
+  RoundTaskSchema,
+  type RoundsAnswer,
+  type VerdictAnswer,
+  type VerdictRequest,
+} from '../../contract/index.ts';
+import { type LoopCaller, callerKey } from './caller.ts';
+import type { RoundAuthority } from './round-authority.ts';
+import { type Landed, type RoundMeta, type RoundStore, findingsPayload, verdictPayload } from './round-store.ts';
+import { LoopsStoreError } from './store.ts';
+
+export interface RoundsServiceDeps {
+  readonly store: RoundStore;
+  readonly authority: RoundAuthority;
+}
+
+const forbidden = (reason: string): ApiError => new ApiError(403, reason, 'forbidden');
+const conflict = (reason: string): ApiError => new ApiError(409, reason, 'conflict');
+
+/** A request id used again for something else is the caller's mistake (a 409), not a database failure. */
+const asConflict = async <T>(work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof LoopsStoreError && error.failure.kind === 'conflict')
+      throw conflict('that request id was already used for a different request');
+    throw error;
+  }
+};
+
+/**
+ * What a refusal means after the first lookup of a request found nothing. The same request may have landed in between (a retry that
+ * raced it), and then the round has moved on BECAUSE of it: its answer is the stored one, not an authorization, state or head
+ * refusal. So a refusal looks the request up again; one that landed answers (or is a conflict if its words changed), and one that
+ * did not is refused as it was.
+ */
+const orLanded = async <T>(
+  landedNow: () => Promise<Landed | undefined>,
+  answer: (landed: Landed) => Promise<T> | T,
+  work: () => Promise<T>,
+): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const landed = await landedNow();
+    if (landed === undefined) throw error;
+    return await answer(landed);
+  }
+};
+
+export class RoundsService {
+  constructor(private readonly deps: RoundsServiceDeps) {}
+
+  private task(raw: string): string {
+    const parsed = RoundTaskSchema.safeParse(raw.startsWith('&') ? raw.slice(1) : raw);
+    if (!parsed.success) throw new ApiError(400, `${raw} is not a task id (for example F12)`, 'invalid');
+    return parsed.data;
+  }
+
+  /**
+   * The round a reviewer is speaking in: the latest one, and the reviewer must be one of its own. Read WITHOUT its checkpoint, so
+   * no checkpoint can stop a reviewer from speaking.
+   */
+  private async roundOf(caller: LoopCaller, task: string): Promise<RoundMeta> {
+    const round = await this.deps.store.latestRoundMeta(task);
+    if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
+    const verdict = await this.deps.authority.mayReview(caller, task, round.n);
+    if (!verdict.allowed) throw forbidden(verdict.reason);
+    return round;
+  }
+
+  /** Words are taken only while the round is under review. */
+  private underReview(task: string, round: RoundMeta): void {
+    if (round.state !== 'reviewing')
+      throw conflict(
+        `${task} round ${String(round.n)} is ${round.state}: words are taken only while it is under review`,
+      );
+  }
+
+  /** The receipt of a findings request that landed: where it landed (the request record's word) and the ids its own write gave. */
+  private async receipt(landed: Landed): Promise<FindingsAnswer> {
+    return { task: landed.task, round: landed.round, findings: [...(await this.deps.store.receiptOf(landed))] };
+  }
+
+  async submitFindings(
+    caller: LoopCaller,
+    requestId: string,
+    rawTask: string,
+    request: FindingsRequest,
+  ): Promise<FindingsAnswer> {
+    const task = this.task(rawTask);
+    return await asConflict(async () => {
+      const { store } = this.deps;
+      const reviewer = callerKey(caller);
+      // A request this caller already made answers where it FIRST landed, whatever the round has done since; the same id with
+      // anything else (another task, another operation, another word) is a conflict. Both are settled before the round is looked at.
+      const payload = findingsPayload(task, request.findings);
+      const landed = await store.replayOf(reviewer, requestId, payload);
+      if (landed !== undefined) return await this.receipt(landed);
+      return await orLanded(
+        async () => await store.replayOf(reviewer, requestId, payload),
+        async late => await this.receipt(late),
+        async () => {
+          const round = await this.roundOf(caller, task);
+          this.underReview(task, round);
+          for (const finding of request.findings) {
+            if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
+              throw new ApiError(
+                422,
+                `${finding.issue} is not an issue of ${task}: leave --issue out to raise a new one`,
+                'invalid',
+              );
+          }
+          const written = await store.submitFindings(
+            { caller: reviewer, requestId },
+            { task, round: round.n, findings: request.findings },
+          );
+          if (!written.ok)
+            throw conflict(
+              `${task} round ${String(round.n)} cannot take these findings: it is no longer under review, it is full, or an issue named is not its own`,
+            );
+          // The answer is the request record's own: a call that raced the same request answers the first call's write.
+          return await this.receipt(written.value);
+        },
+      );
+    });
+  }
+
+  async submitVerdict(
+    caller: LoopCaller,
+    requestId: string,
+    rawTask: string,
+    request: VerdictRequest,
+  ): Promise<VerdictAnswer> {
+    const task = this.task(rawTask);
+    return await asConflict(async () => {
+      const { store } = this.deps;
+      const reviewer = callerKey(caller);
+      const verdict = { reviewer, sha: request.sha, verdict: request.verdict };
+      const answer = (landed: Landed): VerdictAnswer => ({ task: landed.task, round: landed.round, verdict });
+      const payload = verdictPayload(task, verdict);
+      const landed = await store.replayOf(reviewer, requestId, payload);
+      if (landed !== undefined) return answer(landed);
+      return await orLanded(
+        async () => await store.replayOf(reviewer, requestId, payload),
+        answer,
+        async () => {
+          const round = await this.roundOf(caller, task);
+          this.underReview(task, round);
+          if (round.headSha !== request.sha)
+            throw conflict(
+              `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send that`,
+            );
+          // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
+          // the commit, or a round that moved on, is refused whole.
+          const written = await store.recordVerdict({ caller: reviewer, requestId }, { task, round: round.n, verdict });
+          if (written.ok) return answer(written.value);
+          const given = await store.verdictOf(task, round.n, reviewer, request.sha);
+          if (given !== undefined && given.verdict !== request.verdict)
+            throw conflict(`you already gave ${given.verdict} on ${request.sha}: a verdict on a commit is final`);
+          throw conflict(`${task} round ${String(round.n)} cannot take that verdict now: the head or the round moved`);
+        },
+      );
+    });
+  }
+
+  /**
+   * The asked round (the latest by default) with its roles and verdicts, every round's number and every issue, and ONE PAGE each of
+   * the round's findings and the task's rulings (cut to what a session carries); `more` says where each goes on.
+   */
+  async show(rawTask: string, query: RoundQuery = {}): Promise<RoundsAnswer> {
+    const task = this.task(rawTask);
+    const { store } = this.deps;
+    const wanted = query.round === undefined ? undefined : Number(query.round);
+    const rounds = await store.roundNumbers(task);
+    const record = wanted === undefined ? await store.latestRound(task) : await store.round(task, wanted);
+    if (wanted !== undefined && record === undefined)
+      throw new ApiError(404, `${task} has no round ${String(wanted)}`, 'not-found');
+    // `end` is a list the reader has already read to its end: none of it again.
+    const after = (cursor: string | undefined): number | 'end' =>
+      cursor === 'end' ? 'end' : cursor === undefined ? 0 : Number(cursor);
+    const findingsAfter = after(query.findingsAfter);
+    const rulingsAfter = after(query.rulingsAfter);
+    const findings =
+      record === undefined || findingsAfter === 'end'
+        ? { rows: [], next: null }
+        : await store.findingsPage(task, record.n, findingsAfter);
+    const rulings = rulingsAfter === 'end' ? { rows: [], next: null } : await store.rulingsPage(task, rulingsAfter);
+    const round =
+      record === undefined
+        ? null
+        : {
+            n: record.n,
+            headSha: record.headSha,
+            state: record.state,
+            startedAt: record.startedAt,
+            endedAt: record.endedAt,
+            missed: record.missed,
+            checkpoint: record.checkpoint,
+            roles: (await store.roles(task, record.n)).map(({ role, ferret, lead, startedAt }) => ({
+              role,
+              ferret,
+              lead,
+              startedAt,
+            })),
+            findings: [...findings.rows],
+            verdicts: [...(await store.verdicts(task, record.n))],
+          };
+    return {
+      task,
+      rounds: [...rounds],
+      round,
+      issues: [...(await store.issues(task))],
+      rulings: [...rulings.rows],
+      more: { findings: findings.next, rulings: rulings.next },
+    };
+  }
+}
