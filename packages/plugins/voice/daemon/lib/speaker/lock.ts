@@ -32,9 +32,12 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  * ENROLMENT print (not the adapted one), at a bar that grows with the stretch's length (a lookalike voice passes window by window
  * and fails here). A stretch under `stageTwoMidSeconds` is judged by the short-turn rules, as a turn that short is.
  *
- * RE-LEARNING. After the person answers `me`, the voiceprint is learned again, but only from a window that is LOUD (at least
- * `relearnLoudDb` above the median level of the `other` windows of the last `roomWindowMs`: the room and the TV) and not the voice
- * thrown away; every other window is `other` and its words are dropped. (The first learning, at Talk, takes whatever is spoken.)
+ * RE-LEARNING. After the person answers `me`, the voiceprint is learned again from a window that is not the voice thrown away and
+ * is LOUD: at least `relearnLoudDb` above the median level of the room, the windows heard SINCE the answer that were the thrown
+ * voice or another voice (the `other` windows that opened the question were the person's own, so they are forgotten). Until some
+ * room has been heard there is no bar, so a person at the level of the TV that enrolled first is learned. A window turned away
+ * only for being quiet never counts as room; every other window is `other` and its words are dropped. (The first learning, at
+ * Talk, takes whatever is spoken.)
  *
  * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
  * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
@@ -191,21 +194,30 @@ export class SpeakerLock {
    * caller, and a strong score against a print thrown away must never read as the caller's.
    */
   label(embedding: Float32Array, level?: WindowLevel): ObservedWindow {
-    const unit = normalised(embedding);
+    const { quiet: _quiet, ...window } = this.classify(normalised(embedding), level);
+    return window;
+  }
+
+  /** {@link label}, and whether the window was rejected ONLY for being too quiet (it is not the room: see {@link observe}). */
+  private classify(unit: Float32Array, level?: WindowLevel): ObservedWindow & { readonly quiet: boolean } {
     if (this.state === 'learning') {
-      if (this.thrownScore(unit) >= this.t.thrownScore) return { label: 'other', score: 0 };
-      return this.relearning && !this.loudEnough(level) ? { label: 'other', score: 0 } : { label: 'me', score: 1 };
+      if (this.thrownScore(unit) >= this.t.thrownScore) return { label: 'other', score: 0, quiet: false };
+      return this.relearning && !this.loudEnough(level)
+        ? { label: 'other', score: 0, quiet: true }
+        : { label: 'me', score: 1, quiet: false };
     }
     const score = this.best(unit);
-    return { label: labelOf(score, this.t), score };
+    return { label: labelOf(score, this.t), score, quiet: false };
   }
 
   /** A window of the open turn has been embedded: label it, and learn from it or remember it as another voice. */
   observe(window: WindowObservation): ObservedWindow {
     const unit = normalised(window.embedding);
     const level = window.levelDb === undefined ? undefined : { db: window.levelDb, atMs: window.atMs };
-    const seen = this.label(unit, level);
-    if (seen.label === 'other' && level !== undefined)
+    const { quiet, ...seen } = this.classify(unit, level);
+    // A window turned away only for being quiet is no evidence of the room (it may be the person's own voice at a low level), so it
+    // never joins the room's levels: counting it would make the loudness bar renew itself, and the person never be learned.
+    if (seen.label === 'other' && level !== undefined && !quiet)
       this.otherLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
     if (this.state === 'learning') {
       if (seen.label === 'me') {
@@ -289,6 +301,7 @@ export class SpeakerLock {
         -this.t.voiceprintsMax,
       );
       this.voiceprints = [];
+      this.otherLevels = []; // the `other` windows that opened the question were the person's own voice: not a room to be louder than
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
     } else {

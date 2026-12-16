@@ -604,6 +604,18 @@ describe('speaker lock: stage 2, the turn as one stretch against the enrolment',
     expect(longest).toBeLessThanOrEqual(6.001);
   });
 
+  test("a stretch that cannot be embedded is not the turn failing: the windows' verdict stands, stage 2 is skipped and a code is logged", async () => {
+    const { r, fake } = await lockedOnCaller();
+    fake.failStretch = true;
+    const before = r.sent.length;
+    await turn(r, fake, CALLER, 4_000);
+    expect(r.sent).toHaveLength(before + 1);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', verdict: 'me' });
+    expect(r.logs.some(line => line.fields?.code === 'stretch_embed_failed')).toBe(true);
+    expect(r.logs.some(line => line.fields?.code === 'embed_failed')).toBe(false);
+    expect(r.logs.some(line => typeof line.fields?.stage === 'number')).toBe(false);
+  });
+
   test('a turn that was not embedded as a stretch (the caller was only learned) asks for none', async () => {
     const { r, fake } = await started();
     await turn(r, fake, CALLER, 4_000);
@@ -666,9 +678,9 @@ describe('speaker lock: learning again after "me": the television does not get i
     const made = await tvFirst();
     const { r, fake } = made;
     await answerMe(made);
-    await turn(r, fake, OTHER, 4_000); // its other host, at the room's level
-    await turn(r, fake, THIRD, 4_000); // its first host: the voice thrown away
-    await turn(r, fake, OTHER, 4_000);
+    await turn(r, fake, THIRD, 4_000); // its first host: the voice thrown away, and what the room sounds like
+    await turn(r, fake, OTHER, 4_000); // another voice at the room's level: not louder than it, so not learned
+    await turn(r, fake, THIRD, 4_000);
     expect(r.sent).toHaveLength(1);
     expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
@@ -681,6 +693,23 @@ describe('speaker lock: learning again after "me": the television does not get i
     await turn(r, fake, OTHER, 4_000);
     await turn(r, fake, THIRD, 4_000);
     expect(r.sent).toHaveLength(2);
+  });
+
+  test('the person was the dropped voice and talks at the same level after `me`: learned, locked, and the turn is sent', async () => {
+    const made = await tvFirst();
+    const { r, fake } = made;
+    expect(r.sent).toHaveLength(1);
+    await answerMe(made);
+    // OTHER is the person's own voice (it is what opened the question), at the level it was dropped at.
+    await turn(r, fake, OTHER, 4_000);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('tv host two');
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', verdict: 'me' });
+    // Locked on them; the thrown-away voice stays out.
+    await turn(r, fake, THIRD, 4_000);
+    expect(r.sent).toHaveLength(2);
+    await turn(r, fake, OTHER, 4_000);
+    expect(r.sent).toHaveLength(3);
   });
 
   test("a sentence of the television run on after the person's: only the person's words are sent", async () => {

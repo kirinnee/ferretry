@@ -55,8 +55,9 @@ export interface SpeakerThresholds {
   readonly stageTwoMaxSeconds: number;
   /**
    * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): the new print is learned only from windows at least
-   * `relearnLoudDb` above the median level of the `other` windows of the last `roomWindowMs` (the room and the TV), and not the
-   * voice thrown away. With no `other` window in that span there is no loudness rule.
+   * `relearnLoudDb` above the median level of the room: the `other` windows heard since the answer in the last `roomWindowMs`
+   * (the room and the TV; a window turned away only for being quiet is not one), and not the voice thrown away. With none in
+   * that span there is no loudness rule.
    */
   readonly relearnLoudDb: number;
   readonly roomWindowMs: number;

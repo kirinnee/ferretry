@@ -51,6 +51,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
   onEmbed: () => void = () => undefined;
   delayMs = 0;
   fail = false;
+  /** An embed longer than one window (stage 2's stretch) throws; the windows embed as usual. */
+  failStretch = false;
   async available(): Promise<SpeakerAvailability> {
     return this.availability;
   }
@@ -59,6 +61,7 @@ export class FakeEmbedder implements SpeakerEmbedder {
     this.onEmbed();
     if (this.delayMs > 0) await new Promise(resolve => setTimeout(resolve, this.delayMs));
     if (this.fail) throw new Error('embedder broke');
+    if (this.failStretch && samples.length > 24_000) throw new Error('stretch broke');
     // A window is 1.5 s (24 000 samples) at the longest; anything longer is stage 2's stretch.
     return samples.length > 24_000 && this.stretchVoice !== undefined ? this.stretchVoice : this.voice;
   }

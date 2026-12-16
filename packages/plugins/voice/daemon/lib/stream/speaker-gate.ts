@@ -63,6 +63,8 @@ export class SpeakerGate {
   private verdict: { readonly turn: number; readonly verdict: SpeakerVerdict } | undefined;
   /** The open turn: its number, whether it began while the reply was playing, its scored windows and its audio's length. */
   private turn = 0;
+  /** Counts every turn opened: a slow `embedRest` of an earlier turn must not write into the turn that replaced it. */
+  private opened = 0;
   private overReply = false;
   /** When the last turn ended because of another voice (see `dropPoint`); the next turn may carry on its utterance. */
   private cutAt: number | undefined;
@@ -124,6 +126,7 @@ export class SpeakerGate {
     this.cutAt = undefined;
     this.pulledBack = false;
     this.verdict = undefined;
+    this.opened += 1;
     this.turn = turn;
     this.overReply = overReply;
     this.windows = [];
@@ -193,6 +196,7 @@ export class SpeakerGate {
     this.current = undefined;
     if (current === undefined) return;
     const began = this.parts.clock.nowMs();
+    const opened = this.opened;
     this.audio.push(rest);
     // The caller's stretch of this turn (stage 2) is cut from the windows in and embedded NOW, beside the last window and the
     // decode: both start at the end of speech, so the verdict waits for one embed, not two.
@@ -200,8 +204,15 @@ export class SpeakerGate {
       this.lock?.wantsStretch === true
         ? this.stretchOf((current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
         : undefined;
-    const stretchEmbed = stretch?.samples === undefined ? undefined : this.embedNow(stretch.samples);
-    stretchEmbed?.catch(() => undefined);
+    // A stretch that fails to embed is not the turn failing: the windows' verdict stands and stage 2 is skipped (logged below).
+    let stretchFailed = false;
+    const stretchEmbed =
+      stretch?.samples === undefined
+        ? undefined
+        : this.embedNow(stretch.samples).catch(() => {
+            stretchFailed = true;
+            return undefined;
+          });
     // The windows still to embed get a budget: a stuck embed or a model load that never ends must not hold the stream in
     // `working`. Past it the turn is given up here (a late window is ignored: `cancel`) and heard as unlocked.
     const work = Promise.all([current.finish(rest), stretchEmbed]).then(([, embedding]) => embedding);
@@ -212,6 +223,9 @@ export class SpeakerGate {
     });
     try {
       const embedding = await Promise.race([work, late]);
+      if (opened !== this.opened) return;
+      if (stretchFailed)
+        this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'stretch_embed_failed' });
       if (stretch !== undefined)
         this.stretch = { seconds: stretch.seconds, ...(embedding === undefined ? {} : { embedding }) };
       this.failures = 0;
@@ -219,6 +233,7 @@ export class SpeakerGate {
       this.audioMs = current.seconds * 1000;
     } catch {
       current.cancel();
+      if (opened !== this.opened) return;
       this.windows = [];
       this.stretch = undefined;
       if (this.mode !== 'active') return;

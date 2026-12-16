@@ -468,6 +468,10 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.answer(0, 'me', clock)).toBe(true);
     return lock;
   };
+  /** The television goes on talking after the answer: the thrown-away voice is the room, and its windows are the room's level. */
+  const roomHeard = (lock: SpeakerLock): void => {
+    for (let index = 0; index < 4; index += 1) expect(heard(lock, tv, QUIET).label).toBe('other');
+  };
 
   test('after `me` the lock is learning again, with the loudness rule on', () => {
     const lock = thrownAway();
@@ -484,6 +488,7 @@ describe('speaker lock: learning again after "me"', () => {
 
   test("the television's other host, quieter than the person, is not learned; the person, 6 dB over the room, is", () => {
     const lock = thrownAway();
+    roomHeard(lock);
     for (let index = 0; index < 8; index += 1) expect(heard(lock, tvHostTwo, QUIET).label).toBe('other');
     expect(lock.voices).toBe(0);
     expect(lock.state).toBe('learning');
@@ -507,6 +512,7 @@ describe('speaker lock: learning again after "me"', () => {
 
   test("a turn of the television's windows alone has no caller in it: dropped, never learned from", () => {
     const lock = thrownAway();
+    roomHeard(lock);
     lock.beginTurn();
     for (let index = 0; index < 4; index += 1) heard(lock, tvHostTwo, QUIET);
     expect(lock.judge(turn({ hasMe: false, best: 0 }))).toMatchObject({ verdict: 'other', code: 'other_speaker' });
@@ -515,7 +521,48 @@ describe('speaker lock: learning again after "me"', () => {
 
   test('with no other window in the last minute there is no loudness rule', () => {
     const lock = thrownAway();
+    roomHeard(lock);
     clock += SPEAKER_THRESHOLDS.roomWindowMs + 1_000;
+    expect(heard(lock, tvHostTwo, QUIET).label).toBe('me');
+  });
+
+  test("the windows that opened the question were the person's own: after `me` they are no room to be louder than", () => {
+    // The TV enrolled first; the person's own voice (ME) is the dropped one, at -22 dB.
+    const ME = voice(90);
+    clock = 0;
+    const lock = new SpeakerLock();
+    for (let index = 0; index < 5; index += 1) heard(lock, tv, -30);
+    lock.judge(turn());
+    for (let index = 0; index < 8; index += 1) expect(heard(lock, ME, -22).label).toBe('other');
+    expect(lock.judge(turn()).asked).toBe(0);
+    expect(lock.answer(0, 'me', clock)).toBe(true);
+    // 90 s of the same voice at the same level: learned, and locked on them.
+    let me = 0;
+    for (let index = 0; index < 120; index += 1) if (heard(lock, ME, -22).label === 'me') me += 1;
+    expect(me).toBeGreaterThan(0);
+    expect(lock.state).toBe('locked');
+    expect(lock.judge(turn())).toEqual({ verdict: 'me' });
+  });
+
+  test('a window turned away only for being quiet is not the room: the bar does not renew itself', () => {
+    const lock = thrownAway();
+    roomHeard(lock); // the room: -30 dB
+    // The person at -27 dB is under the bar (-24 dB), and however long they go on (30 s, inside the room window) the bar stays
+    // where the room put it: their quiet windows are not added to the room.
+    for (let index = 0; index < 40; index += 1) expect(heard(lock, A, -27).label).toBe('other');
+    expect(lock.state).toBe('learning');
+    expect(heard(lock, A, QUIET + RELEARN_LOUD_DB).label).toBe('me');
+  });
+
+  test('a second `me` also forgets the room heard before it', () => {
+    const lock = thrownAway();
+    roomHeard(lock);
+    for (let index = 0; index < 4; index += 1) heard(lock, A, LOUD);
+    lock.judge(turn());
+    clock += ASK_COOLDOWN_MS;
+    for (let index = 0; index < 6; index += 1) heard(lock, tvHostTwo, QUIET);
+    expect(lock.judge(turn()).asked).toBe(1);
+    expect(lock.answer(1, 'me', clock)).toBe(true);
     expect(heard(lock, tvHostTwo, QUIET).label).toBe('me');
   });
 
