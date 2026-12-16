@@ -66,7 +66,13 @@ export interface StreamParts {
   readonly kept?: {
     readonly keep: (
       ferretId: string,
-      kept: { readonly streamId: string; readonly turn: number; readonly words: string },
+      kept: {
+        readonly streamId: string;
+        readonly turn: number;
+        readonly words: string;
+        /** The voice-mode session of the stream, so a later Send can still carry the ON marker. */
+        readonly session?: string | undefined;
+      },
     ) => boolean;
     readonly peek: (ferretId: string) => KeptEntry | undefined;
   };
