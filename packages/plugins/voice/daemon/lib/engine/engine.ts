@@ -70,6 +70,8 @@ export interface EngineParts {
   readonly google?: GoogleParts;
   /** Starts Google's speech child (a process of its own, so a fault in its library ends it and not the daemon). */
   readonly startGoogle?: () => GoogleThread;
+  /** Called after an Install that ended without a failure (best effort: it never delays or fails the Install). Used to fetch the speaker model beside the engine. */
+  readonly afterInstall?: () => void;
   /** Which Google model the person picked, read at each use (a pick in Settings is heard from the next load). Absent or `google`: the larger one, today's. */
   readonly choice?: () => GoogleChoice | undefined;
 }
@@ -472,6 +474,14 @@ export class SpeechEngine implements VoiceEngineApi {
           // (the reason said beside it); otherwise the Install ends failed, with the real code of the step that failed.
           if (await this.carries()) this.installFailure = failed.sentence;
           else await this.settleUnproven(failed, error);
+        })
+        .then(() => {
+          if (this.failure !== undefined) return;
+          try {
+            this.parts.afterInstall?.();
+          } catch {
+            // A side fetch that cannot start is never the Install's failure.
+          }
         })
         .finally(() => {
           this.installing = undefined;

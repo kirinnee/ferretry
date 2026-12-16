@@ -124,7 +124,7 @@ export function isEchoOf(heard: string, spoken: readonly string[]): boolean {
 }
 
 /** What recognition writes for a hesitation; it is neither echo nor not-echo. */
-const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
+export const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
 /** Joining words: left over beside the reply's words they carry no meaning of their own, so they need no evidence of echo. */
 const JOINING: ReadonlySet<string> = new Set('a an the and or of to in on at for with so it is are'.split(' '));
 /** Words that turn the meaning round: locked, never matched by sound and never passed over in the reply. */
