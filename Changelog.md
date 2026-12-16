@@ -1,3 +1,10 @@
+## [4.297.2](https://github.com/kirinnee/ferretry/compare/v4.297.1...v4.297.2) (2026-12-16)
+
+### Fixes
+
+* **daemon:** move the terminal server out of the daemon unit so a stop stops no pane ([#3501](https://github.com/kirinnee/ferretry/issues/3501)) ([ef75de5](https://github.com/kirinnee/ferretry/commit/ef75de571cbbcd880f8203902b372cdd79d8485d))
+* **daemon:** stop the quadratic send-ledger look that starved fyd's event loop ([#3500](https://github.com/kirinnee/ferretry/issues/3500)) ([1fd1ef5](https://github.com/kirinnee/ferretry/commit/1fd1ef593508765079a60ec56ed1e5db88ab42a6))
+
 ## [4.297.1](https://github.com/kirinnee/ferretry/compare/v4.297.0...v4.297.1) (2026-12-16)
 
 ### Fixes
