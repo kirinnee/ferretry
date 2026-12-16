@@ -23,6 +23,19 @@ Every piece of work from the agenda becomes a spec and runs through the same loo
 - Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop.
 - Which one: never guess from tone. Triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
 - Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked.
+
+## Writing
+
+One writing guide, owned by the owner, sets how every title, spec and agenda item reads. Follow it and add no style of your own. Until it exists: titles of 2 to 6 words, the answer first, one idea per line, plain words.
+
+## Agenda items
+
+- Every update rewrites and reorganizes the whole item. Never append.
+- The item has no type. Use its five pages (Now, the work list, Decisions, Watches, Log) and never add a page.
+- Now says what is true today: old premises move to the Log; show only the current options.
+- The to-do list comes from the work itself; never write one by hand.
+- Open asks and the owner's decisions are fields; never leave them only in prose.
+- Every ask carries options and a recommendation; redo them when the situation changes.
 `);
   });
 
