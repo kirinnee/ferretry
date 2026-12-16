@@ -66,7 +66,11 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
         message: request.message,
         attachmentIds: request.attachmentIds ?? [],
         senderKind:
-          caller.kind === 'owner' ? 'human' : caller.kind === 'warden' || caller.kind === 'agenda' ? 'daemon' : 'agent',
+          caller.kind === 'owner'
+            ? 'human'
+            : caller.kind === 'warden' || caller.kind === 'agenda' || caller.kind === 'loops'
+              ? 'daemon'
+              : 'agent',
         fate: busy ? 'queued' : 'delivered',
       });
       if (busy)
@@ -76,7 +80,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
           sender:
             caller.kind === 'owner'
               ? 'human'
-              : caller.kind === 'warden' || caller.kind === 'agenda'
+              : caller.kind === 'warden' || caller.kind === 'agenda' || caller.kind === 'loops'
                 ? 'daemon'
                 : 'agent',
           text: request.message,
