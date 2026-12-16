@@ -1,0 +1,225 @@
+import { describe, expect, test } from 'bun:test';
+import { type SpeakerSnapshot, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
+import { createSpeakerBarge, gateWords } from '../../../app/lib/voice-mode/barge-speaker.ts';
+
+/**
+ * SPEAKER LOCK, BARGE-IN (`barge-speaker.ts`, wired in `barge-wiring.ts`). The decision is pure (a snapshot or words in, a gate out);
+ * the wiring tests drive the REAL detector with the machine's snapshots built here. Outside lock `locked` nothing changes: the
+ * existing barge tests (`barge-wiring.test.ts`, `barge-confirm.test.ts`) are that proof, and the cases below repeat the owner's
+ * sentences under every other lock state.
+ */
+
+const level = (rms: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(rms * 32768));
+const ROOM = level(0.003);
+const SPEECH = level(0.1);
+
+type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
+
+function rig() {
+  const effects: Effect[] = [];
+  const wiring = createBargeWiring({
+    pause: () => effects.push('pause'),
+    resume: () => effects.push('resume'),
+    stop: () => effects.push('stop'),
+    interruptWork: () => effects.push('interruptWork'),
+  });
+  let units = 0;
+  const feed = (samples: Int16Array, count: number): void => {
+    for (let at = 0; at < count; at += 1) {
+      units += 1;
+      wiring.unit(samples, true, false);
+    }
+  };
+  const hearing = (speaker?: SpeakerSnapshot, turn = 3): void =>
+    wiring.snapshot({ state: 'hearing', turn, began: units, ...(speaker === undefined ? {} : { speaker }) });
+  const update = (speaker?: SpeakerSnapshot, turn = 3): void =>
+    wiring.snapshot({ state: 'hearing', turn, ...(speaker === undefined ? {} : { speaker }) });
+  feed(ROOM, 75); // a quiet room learned, the reply playing
+  return { effects, wiring, feed, hearing, update, ms: () => units * UNIT_MS };
+}
+
+const locked = (verdict?: SpeakerSnapshot['verdict']): SpeakerSnapshot =>
+  verdict === undefined ? { lock: 'locked' } : { lock: 'locked', verdict };
+
+describe('gateWords: the pure rule', () => {
+  test.each([
+    // [verdict, text, gate]
+    [undefined, 'please change', 'wait'],
+    ['unsure', 'please change', 'wait'],
+    ['me', 'please change', 'go'],
+    ['other', 'please change', 'drop'],
+    [undefined, 'Stop.', 'go'],
+    ['unsure', 'Stop.', 'go'],
+    ['me', 'Stop.', 'go'],
+    ['other', 'Stop.', 'drop'],
+    ['other', 'hold on', 'drop'],
+    [undefined, 'hold on', 'go'],
+    ['other', 'mm-hm', 'go'], // not words that would stop anything: today's rule, nothing to gate
+    [undefined, 'yeah', 'go'],
+  ] as const)('verdict %s, "%s" is %s', (verdict, text, gate) => {
+    expect(gateWords(verdict, text)).toBe(gate);
+  });
+});
+
+describe('createSpeakerBarge: the lock states', () => {
+  test.each([
+    ['learning', { lock: 'learning', verdict: 'other' }],
+    ['off', { lock: 'off' }],
+    ['unavailable', { lock: 'unavailable' }],
+    ['no speaker key', undefined],
+  ] as const)('%s: everything goes, nothing resumes, no pause is held', (_name, speaker) => {
+    const s = createSpeakerBarge();
+    expect(s.snapshot({ state: 'hearing', turn: 1, speaker })).toEqual({ resume: false, release: [] });
+    expect(s.words(1, 'please change')).toBe('go');
+    expect(s.words(1, 'Stop.')).toBe('go');
+    expect(s.holdsPause).toBe(false);
+  });
+
+  test('leaving the lock forgets every verdict', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 1, speaker: locked('other') });
+    expect(s.holdsPause).toBe(true);
+    s.snapshot({ state: 'hearing', turn: 1, speaker: { lock: 'learning' } });
+    expect(s.holdsPause).toBe(false);
+    s.snapshot({ state: 'hearing', turn: 1, speaker: locked() });
+    expect(s.words(1, 'please change')).toBe('wait');
+  });
+
+  test('waiting words are released when the verdict is me, and dropped when it is other', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 4, speaker: locked() });
+    expect(s.words(4, 'please')).toBe('go');
+    expect(s.words(4, 'please change')).toBe('wait');
+    expect(s.snapshot({ state: 'hearing', turn: 4, speaker: locked('unsure') })).toEqual({
+      resume: false,
+      release: [],
+    });
+    expect(s.snapshot({ state: 'hearing', turn: 4, speaker: locked('me') })).toEqual({
+      resume: false,
+      release: [{ turn: 4, text: 'please change' }],
+    });
+    s.snapshot({ state: 'hearing', turn: 5, speaker: locked() });
+    expect(s.words(5, 'please change')).toBe('wait');
+    expect(s.snapshot({ state: 'hearing', turn: 5, speaker: locked('other') })).toEqual({ resume: true, release: [] });
+    expect(s.snapshot({ state: 'hearing', turn: 5, speaker: locked('me') }).release).toEqual([]);
+  });
+
+  test('a final verdict on the turn just over still decides its late words', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 6, speaker: locked('other') });
+    s.snapshot({ state: 'listening', turn: 6, speaker: locked('other') });
+    expect(s.holdsPause).toBe(false); // the turn is over: the next sound is a new turn
+    expect(s.words(6, 'please change')).toBe('drop');
+  });
+});
+
+describe('barge-in while locked', () => {
+  test('another voice talks over the reply: it pauses, then resumes at once on the verdict, and never stops', () => {
+    const r = rig();
+    r.hearing(locked());
+    r.feed(SPEECH, 10);
+    expect(r.effects).toEqual(['pause']);
+    r.update(locked('other'));
+    expect(r.effects).toEqual(['pause', 'resume']);
+    r.wiring.words({ turn: 3, text: 'please change the colour' });
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.feed(SPEECH, 100); // it keeps talking: no new pause either
+    r.feed(ROOM, 100);
+    expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('a turn judged other before the sound is 300 ms long makes no pause at all', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 25);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.wiring.words({ turn: 3, text: 'please change the colour' });
+    r.feed(ROOM, 100);
+    expect(r.effects).toEqual([]);
+  });
+
+  test('the person’s two words: paused, they wait, and stop once the verdict is me', () => {
+    const r = rig();
+    r.hearing(locked());
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please change' });
+    expect(r.effects).toEqual(['pause']);
+    r.update(locked('unsure'));
+    expect(r.effects).toEqual(['pause']);
+    r.update(locked('me'));
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('two words with the verdict already me stop at once', () => {
+    const r = rig();
+    r.hearing(locked('me'));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please change' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('two words never judged stay paused until the pause’s own bound (the reply is given back)', () => {
+    const r = rig();
+    r.hearing(locked());
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please change' });
+    r.feed(ROOM, 100);
+    expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test.each([[undefined], ['unsure'], ['me']] as const)('the person’s "stop" with verdict %s stops', verdict => {
+    const r = rig();
+    r.hearing(locked(verdict));
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a stop word said by a voice judged other afterwards does not stop (the verdict came first)', () => {
+    const r = rig();
+    r.hearing(locked());
+    r.feed(SPEECH, 10);
+    r.update(locked('other'));
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('another voice does not interrupt the ferret’s work either', () => {
+    const effects: Effect[] = [];
+    const wiring = createBargeWiring({
+      pause: () => effects.push('pause'),
+      resume: () => effects.push('resume'),
+      stop: () => effects.push('stop'),
+      interruptWork: () => effects.push('interruptWork'),
+    });
+    for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);
+    wiring.snapshot({ state: 'hearing', turn: 3, began: 75, speaker: { lock: 'locked', verdict: 'other' } });
+    wiring.words({ turn: 3, text: 'please change the colour now' });
+    wiring.words({ turn: 3, text: 'Stop.' });
+    expect(effects).toEqual([]);
+  });
+});
+
+describe('every other lock state is today’s behaviour', () => {
+  test.each([
+    ['learning', { lock: 'learning', verdict: 'other' }],
+    ['off', { lock: 'off' }],
+    ['unavailable', { lock: 'unavailable' }],
+    ['no speaker key', undefined],
+  ] as const)('%s: a verdict never matters: pause, then two words stop', (_name, speaker) => {
+    const r = rig();
+    r.hearing(speaker);
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please change' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('"stop" alone stops under a learning lock, whatever the verdict', () => {
+    const r = rig();
+    r.hearing({ lock: 'learning', verdict: 'other' });
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+});

@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { createBargeInDetector, createSpeechCount } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
+import { createSpeakerBarge } from './barge-speaker.ts';
 import { createSpeechWins } from './speech-wins.ts';
 import { createWordClock, type SoundingWords } from './word-clock.ts';
 import type { LineWordsEvent } from '../stream/voice-stream.ts';
@@ -105,9 +106,9 @@ export interface BargeWiring {
   ): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
-   * words count as talking over the reply, `barge-confirm.ts`).
+   * words count as talking over the reply, `barge-confirm.ts`), and the speaker lock's verdict on it (`barge-speaker.ts`).
    */
-  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began'>): void;
+  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began' | 'speaker'>): void;
   /**
    * The text of a piece of the reply that is being played: its words are what an echo is compared with. `timed` (the same piece
    * with where each word starts in its sound) feeds the word clock: what makes a stop word the reply's own, and only then.
@@ -132,6 +133,8 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** Speech counted on units both judge loud; reset whenever the baseline fires, so it never runs ahead of it. */
   const count = createSpeechCount();
   const confirm = createBargeConfirm();
+  /** Speaker lock (`barge-speaker.ts`): while locked, whose words may stop the reply. Silent in every other lock state. */
+  const speaker = createSpeakerBarge();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
   const replies = createHeardReplies();
   const wins = createSpeechWins(() => {
@@ -155,6 +158,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
   };
+  /** Words that may count (not the reply's echo, and, while the lock is on, the person's or too short to tell apart): decide. */
+  const deliver = (turn: number, text: string): void => {
+    act(confirm.words(turn, text));
+    wins.words(turn, text);
+  };
   return {
     unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
       const unit = units;
@@ -175,15 +183,20 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       if (loud) louds.push(unit);
       const counted = count.push(loud, armed);
       if (baseFired) count.reset();
-      const fired = baseFired && (passed || counted);
+      // A turn already judged another voice makes no pause (a pause that was made for it is given back at once, `snapshot`).
+      const fired = baseFired && (passed || counted) && !speaker.holdsPause;
       act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
-    snapshot({ state, turn, began }) {
+    snapshot({ state, turn, began, speaker: lock }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
       if (began !== undefined) {
         confirm.began(turn, began);
         replies.began(turn, began);
       }
+      // Speaker lock: a turn judged another voice gives a paused reply back at once; one judged the person's lets its waiting words count.
+      const effect = speaker.snapshot({ state, turn, speaker: lock });
+      if (effect.resume) act(confirm.release());
+      for (const held of effect.release) deliver(held.turn, held.text);
     },
     replyStarted: () => replies.startReply(units),
     spoken(text, timed) {
@@ -202,8 +215,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
         )
           return;
       } else if (isEchoOf(text, replies.of(turn))) return;
-      act(confirm.words(turn, text));
-      wins.words(turn, text);
+      if (speaker.words(turn, text) === 'go') deliver(turn, text);
     },
     release: () => act(confirm.release()),
   };
