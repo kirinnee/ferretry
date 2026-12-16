@@ -36,6 +36,7 @@ describe('merging model (owner, Q4)', () => {
       standing: { kind: 'claude-md', path: 'CLAUDE.md', line: 12, text: 'Ferrets may merge pull requests.', sha: SHA },
     });
     expect(line).toContain('CLAUDE.md line 12');
+    expect(line).toContain('still needs your grant');
     expect(line).toContain('“Ferrets may merge pull requests.”');
     expect(line).toContain('ffffffff'.slice(0, 7));
     expect(line).toContain('default branch');
