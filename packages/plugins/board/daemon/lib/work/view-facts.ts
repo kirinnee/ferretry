@@ -36,10 +36,16 @@ export interface WorkViewInputs {
   /** The derived blocks: unfinished dependencies (`blockedBy`). */
   readonly blockedBy: TaskView['blockedBy'];
   readonly openAsks: TaskView['openAsks'];
+  /** The injected clock's instant: a snooze past it no longer parks the task. */
+  readonly now: string;
 }
 
-/** The snooze holds only while the task is still in the lane it was snoozed in. */
-const isParked = (task: Task): boolean => task.snoozed != null && task.snoozed.laneId === task.laneId;
+/**
+ * The snooze holds while the task is still in the lane it was snoozed in AND its deadline has not come: at the deadline
+ * (`until <= now`, the same line `snooze` refuses a past time on) the task is woken, and reads as its lane says.
+ */
+const isParked = (task: Task, now: string): boolean =>
+  task.snoozed != null && task.snoozed.laneId === task.laneId && Date.parse(task.snoozed.until) > Date.parse(now);
 
 export const workViewFacts = (
   task: Task,
@@ -47,7 +53,7 @@ export const workViewFacts = (
 ): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
   const dropped = task.dropped !== null;
   return {
-    lane: workLaneOfTask(task) ?? workLaneOfOldLane(inputs.category, { parked: isParked(task), dropped }),
+    lane: workLaneOfTask(task) ?? workLaneOfOldLane(inputs.category, { parked: isParked(task, inputs.now), dropped }),
     badges: [
       ...workBadges({
         stage: task.work?.stage ?? null,

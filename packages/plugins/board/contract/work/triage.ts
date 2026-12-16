@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import {
   AssumptionSchema,
+  MAX_ASSUMPTIONS,
   type DiscoveryOutcome,
   discoveryDone,
   InquiryKindSchema,
@@ -89,7 +90,7 @@ const TriageRecordShape = z.strictObject({
   kind: WorkKindSchema,
   size: WorkSizeSchema,
   clarity: ClaritySchema,
-  assumptions: z.array(AssumptionSchema).default([]),
+  assumptions: z.array(AssumptionSchema).max(MAX_ASSUMPTIONS).default([]),
   /** `null`: no discovery asked for. Otherwise the inquiry kinds needed, at least one. */
   discovery: z
     .array(InquiryKindSchema)

@@ -20,7 +20,14 @@ import {
 } from '../../../contract/index.ts';
 import { type BoardIndex, blockedBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
-import type { ActivityDeriver, TaskAskLinkSource, TaskActivityFacts, TaskAsks, FerretParents } from './ports.ts';
+import type {
+  ActivityDeriver,
+  BoardClock,
+  TaskAskLinkSource,
+  TaskActivityFacts,
+  TaskAsks,
+  FerretParents,
+} from './ports.ts';
 import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
 import { workViewFacts } from '../work/view-facts.ts';
@@ -30,6 +37,8 @@ export interface DerivationInputs {
   readonly laneSets: LaneSets;
   readonly activity: ReadonlyMap<TaskId, TaskActivityFacts>;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
+  /** The instant the views are read at (the injected clock): a snooze that has run out no longer parks a task. */
+  readonly now: string;
   /** Which sessions a ferret started; absent, every session reads as the owner's. */
   readonly origins?: OriginFacts;
 }
@@ -136,6 +145,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
       index: inputs.index,
       blockedBy: blocked,
       openAsks: [...asks.open],
+      now: inputs.now,
     }),
   };
 };
@@ -174,13 +184,15 @@ export const gatherDerivation = async (
     readonly activity: ActivityDeriver;
     readonly asks: TaskAskLinkSource;
     readonly parents?: FerretParents;
+    readonly clock: BoardClock;
   },
   signal?: AbortSignal,
 ): Promise<DerivationInputs> => {
   const asks = await ports.asks.asksFor(tasks, signal);
   const activity = await ports.activity.derive({ cards: tasks, index, laneSets, asks });
-  if (ports.parents === undefined) return { index, laneSets, activity, asks };
-  return { index, laneSets, activity, asks, origins: await originFacts(tasks, ports.parents) };
+  const now = ports.clock.now();
+  if (ports.parents === undefined) return { index, laneSets, activity, asks, now };
+  return { index, laneSets, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
 };
 
 /**

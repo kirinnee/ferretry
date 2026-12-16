@@ -3,6 +3,7 @@ import { CardSchema, type Task } from '../../../contract/index.ts';
 import { cardParams, cardRow, CARD_COLUMNS, joinTask } from '../../../daemon/adapters/store/card-rows.ts';
 import { boardTask } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
+import { workSpecOf } from '../../../contract/index.ts';
 
 const local = () => true;
 const row = (task: Task, category: Parameters<typeof cardRow>[1] = 'backlog') => cardRow(task, category, local);
@@ -70,16 +71,37 @@ describe('joining a stored body', () => {
 
   test('a Work task survives the round trip through its row', () => {
     const task = CardSchema.parse(
-      workTask({ stage: 'spec', topic: TOPIC, spec: { version: 1, markdown: '## Goal\nx' } }, { laneId: 'todo' }),
+      workTask(
+        { stage: 'spec', topic: TOPIC, spec: workSpecOf({ version: 1, markdown: '## Goal\nx' }) },
+        { laneId: 'todo' },
+      ),
     );
     const joined = joinTask(task.id, row(task).body, eventsOf(task));
     expect(joined.ok).toBe(true);
-    if (joined.ok) expect(joined.task.work).toEqual(task.work);
+    // The row keeps the spec's summary: its text lives in its own table and comes back on a point read.
+    const { markdown: _text, ...summary } = task.work?.spec ?? { version: 1, bytes: 0 };
+    if (joined.ok) expect(joined.task.work as unknown).toEqual({ ...(task.work as object), spec: summary });
   });
 
   test('a body whose block is damaged is reported, not half-read', () => {
     const task = boardTask();
     const body = JSON.stringify({ ...JSON.parse(row(task).body), work: { kind: 'make', stage: 'nowhere' } });
     expect(joinTask(task.id, body, eventsOf(task)).ok).toBe(false);
+  });
+});
+
+describe('what the row keeps of the block', () => {
+  test('the body holds the spec summary and never its text', () => {
+    const task = workTask({ stage: 'spec', spec: workSpecOf({ version: 3, markdown: 'the words' }) });
+    const stored = JSON.parse(row(task).body) as { work: { spec: Record<string, unknown> } };
+    expect(stored.work.spec).toEqual({ version: 3, bytes: 9 });
+    expect(row(task).body).not.toContain('the words');
+  });
+
+  test('a task with a parent keeps no topic in its body or its column, a top task keeps both', () => {
+    const child = row(workTask({ topic: TOPIC }, { id: 'F2', parent: { id: 'F1' } }));
+    const top = row(workTask({ topic: TOPIC }));
+    expect([child.topic, 'topic' in (JSON.parse(child.body) as { work: object }).work]).toEqual([null, false]);
+    expect([top.topic, 'topic' in (JSON.parse(top.body) as { work: object }).work]).toEqual(['lead/A7', true]);
   });
 });

@@ -566,7 +566,7 @@ const TaskShape = {
 
 type TaskCoherence = Pick<
   z.infer<z.ZodObject<typeof TaskShape>>,
-  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history'
+  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history' | 'work'
 >;
 
 /** Names this task, on its own machine or with the machine spelled out. */
@@ -578,6 +578,11 @@ const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   if (!value.id.startsWith(taskIdPrefix(value.kind))) {
     context.addIssue({ code: 'custom', message: 'task id prefix must match its kind', path: ['id'] });
+  }
+  // A Work task keeps the old kind `feature` and its `F` id (the prefix check above ties the two); a bug or a chore with a
+  // block is another task model's id, so it is refused rather than stored half one thing, half another.
+  if (value.work !== undefined && value.kind !== 'feature') {
+    context.addIssue({ code: 'custom', message: 'a task with a work block is a feature (an F id)', path: ['work'] });
   }
   if (value.parent !== null && namesSelf(value, value.parent)) {
     context.addIssue({ code: 'custom', message: 'a task is not its own parent', path: ['parent'] });

@@ -72,4 +72,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'ALTER TABLE tasks ADD COLUMN stage TEXT',
   'ALTER TABLE tasks ADD COLUMN topic TEXT',
   'CREATE INDEX tasks_topic ON tasks (topic) WHERE topic IS NOT NULL',
+  // Work wiring E1 (appended): a spec's TEXT, one row per task, so a page of tasks never reads it (the row holds its summary).
+  'CREATE TABLE work_specs (task_id TEXT PRIMARY KEY, version INTEGER NOT NULL, markdown TEXT NOT NULL) WITHOUT ROWID',
 ];

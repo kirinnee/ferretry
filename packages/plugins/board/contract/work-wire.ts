@@ -10,15 +10,14 @@
  */
 import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
-import { DiscoveryOutcomeSchema, TrackedAssumptionSchema } from './work/discovery.ts';
+import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
-import { PositiveIntegerSchema } from '@ferretry/std';
+import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
 export const MAX_WORK_SPEC_BYTES = 32 * 1024;
-export const MAX_WORK_ASSUMPTIONS = 64;
 
 export const WORK_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export const WorkPrioritySchema = z.enum(WORK_PRIORITIES);
@@ -41,22 +40,47 @@ export const WorkApprovalSchema = z
   });
 export type WorkApproval = z.infer<typeof WorkApprovalSchema>;
 
-const specBytes = (markdown: string): number => new TextEncoder().encode(markdown).length;
+/** The bytes of a spec's text, as it is stored. */
+export const specBytes = (markdown: string): number => new TextEncoder().encode(markdown).length;
 
-/** The current spec: its version number, its Markdown, and the yes it holds, if it has one. */
-export const WorkSpecSchema = z.strictObject({
-  version: PositiveIntegerSchema,
-  markdown: z.string().refine(markdown => specBytes(markdown) <= MAX_WORK_SPEC_BYTES, {
-    message: `a spec is at most ${MAX_WORK_SPEC_BYTES} bytes`,
-  }),
-  approved: WorkApprovalSchema.optional(),
-});
+/**
+ * The current spec: its version number, its size and the yes it holds, if it has one. `markdown` is the TEXT, and only a
+ * point read of one task carries it: the task row, a page, a lane, a ferret's tasks and a child read hold just this summary
+ * (the text lives in its own table keyed by the task id), so a page of tasks never grows with their specs. A write that
+ * changes the spec carries the new text; `bytes` is then its size.
+ */
+export const WorkSpecSchema = z
+  .strictObject({
+    version: PositiveIntegerSchema,
+    bytes: NonNegativeIntegerSchema.max(MAX_WORK_SPEC_BYTES),
+    markdown: z.string().optional(),
+    approved: WorkApprovalSchema.optional(),
+  })
+  .superRefine((spec, context) => {
+    if (spec.markdown !== undefined && specBytes(spec.markdown) !== spec.bytes)
+      context.addIssue({ code: 'custom', message: 'a spec names the size of its own text', path: ['bytes'] });
+  });
 export type WorkSpec = z.infer<typeof WorkSpecSchema>;
+
+/** A spec with its text, `bytes` filled in: what a writer hands the store. */
+export const workSpecOf = (spec: {
+  readonly version: number;
+  readonly markdown: string;
+  readonly approved?: WorkApproval | undefined;
+}): WorkSpec => ({
+  version: spec.version,
+  bytes: specBytes(spec.markdown),
+  markdown: spec.markdown,
+  ...(spec.approved === undefined ? {} : { approved: spec.approved }),
+});
+
+/** What a task shows of its spec without the text. */
+export type WorkSpecSummary = Omit<WorkSpec, 'markdown'>;
 
 /** Where discovery stands: how it ended (`null` while it runs) and the FULL tracked assumption list, triage's included. */
 export const WorkDiscoverySchema = z.strictObject({
   outcome: DiscoveryOutcomeSchema.nullable(),
-  assumptions: z.array(TrackedAssumptionSchema).max(MAX_WORK_ASSUMPTIONS),
+  assumptions: TrackedAssumptionsSchema,
 });
 export type WorkDiscovery = z.infer<typeof WorkDiscoverySchema>;
 
@@ -66,25 +90,40 @@ export const WorkMilestonesSchema = z.strictObject({
 });
 export type WorkMilestones = z.infer<typeof WorkMilestonesSchema>;
 
-export const WorkBlockSchema = z.strictObject({
-  kind: WorkKindSchema,
-  stage: CardStageSchema,
-  /** The stage a parked or stalled task returns to. */
-  resumeTo: CardPhaseSchema.optional(),
-  triage: TriageRecordSchema.optional(),
-  discovery: WorkDiscoverySchema.optional(),
-  spec: WorkSpecSchema.optional(),
-  priority: WorkPrioritySchema.optional(),
-  /** Marks the task an emergency: it may pause one lower running task to take its slot. */
-  emergency: z.boolean().optional(),
-  deadline: BoardInstantSchema.optional(),
-  /**
-   * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),
-   * so moving a topic is one write and a child can never name a different one. A value on a child is ignored.
-   */
-  topic: AskRefSchema.optional(),
-  milestones: WorkMilestonesSchema.optional(),
-});
+/**
+ * A live proof: the watch window or stage run that is proving a built task right now. Present from the instant proof starts
+ * to the instant it ends. It is the ONE fact that puts a task in Proving; an assignee (who built it) never does.
+ */
+export const WorkProofSchema = z.strictObject({ via: z.enum(['watch', 'stage-run']), since: BoardInstantSchema });
+export type WorkProof = z.infer<typeof WorkProofSchema>;
+
+export const WorkBlockSchema = z
+  .strictObject({
+    kind: WorkKindSchema,
+    stage: CardStageSchema,
+    /** The stage a parked or stalled task returns to. */
+    resumeTo: CardPhaseSchema.optional(),
+    triage: TriageRecordSchema.optional(),
+    discovery: WorkDiscoverySchema.optional(),
+    spec: WorkSpecSchema.optional(),
+    priority: WorkPrioritySchema.optional(),
+    /** Marks the task an emergency: it may pause one lower running task to take its slot. */
+    emergency: z.boolean().optional(),
+    deadline: BoardInstantSchema.optional(),
+    /**
+     * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),
+     * so moving a topic is one write and a child can never name a different one. The store clears a value written on a child
+     * (and when a task is put under another), so it never reads back.
+     */
+    topic: AskRefSchema.optional(),
+    milestones: WorkMilestonesSchema.optional(),
+    /** The live proof of a built task; absent while none runs (and on every task not yet built). */
+    proof: WorkProofSchema.optional(),
+  })
+  .superRefine((work, context) => {
+    if (work.proof !== undefined && work.stage !== 'built')
+      context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
+  });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 
 /** The text a topic is indexed under (the `topic` column): `<ferret>/<ask id>`, the ask's own key. */

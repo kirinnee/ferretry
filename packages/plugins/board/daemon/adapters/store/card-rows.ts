@@ -18,6 +18,7 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import { taskVisibility } from '../../lib/board/visibility.ts';
+import { storedWork } from './work-rows.ts';
 
 /** The most bytes of an event's text kept in its `text` column (the exact event is in `data`). */
 const EVENT_TEXT_BYTES = 4096;
@@ -110,7 +111,8 @@ export function cardRow(
   local: Locality,
   closedBefore: string | null = null,
 ): CardRow {
-  const { history: _history, facts, ...rest } = task;
+  const { history: _history, facts, work: _work, ...rest } = task;
+  const work = storedWork(task);
   const { landed, sentBackAt, unfiledOnPurpose } = facts ?? NO_FACTS;
   // A Work task's lane is derived from its stage and written with it, so the body and the index never disagree.
   const workLane = workLaneOfTask(task);
@@ -135,7 +137,12 @@ export function cardRow(
     updated_at: instantOf(task),
     closed_at: isClosed(task, laneCategory) ? (closedBefore ?? task.dropped?.at ?? instantOf(task)) : null,
     // The facts the body keeps; the rest of them are `card_links` rows (`linkRows`).
-    body: JSON.stringify({ ...rest, laneId, facts: { landed, sentBackAt, unfiledOnPurpose } }),
+    body: JSON.stringify({
+      ...rest,
+      ...(work === undefined ? {} : { work }),
+      laneId,
+      facts: { landed, sentBackAt, unfiledOnPurpose },
+    }),
     stage: task.work?.stage ?? null,
     topic: task.parent === null && task.work?.topic !== undefined ? topicKey(task.work.topic) : null,
   };

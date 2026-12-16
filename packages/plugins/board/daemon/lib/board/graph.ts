@@ -13,6 +13,7 @@ import {
   type LaneCategory,
   type LaneSet,
   laneOf,
+  endedUnbuilt,
   type ReleasedIn,
   type TaskRef,
   workLaneCategory,
@@ -99,14 +100,16 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
  * The dependencies still holding a task back: not overridden, and the blocker not done per
  * `isBlockerDone`. A blocker this machine cannot read — on another machine, quarantined, or on a board
  * with no lanes — still blocks, and so does a dropped one: its work will never ship, and the dependent's
- * ferret has to remove the dependency on purpose.
+ * ferret has to remove the dependency on purpose. A Work task that failed, was dropped or was superseded never shipped
+ * either: its stage reads as the finished `closed` category, which must not free what waits on it, whatever the
+ * dependency waits for.
  */
 export const blockedBy = (task: Task, index: BoardIndex, laneSets: LaneSets): readonly TaskRef[] =>
   task.dependsOn
     .filter(dependency => {
       if (dependency.override !== undefined) return false;
       const blocker = index.get(dependency.task);
-      if (blocker === undefined || blocker.dropped !== null) return true;
+      if (blocker === undefined || blocker.dropped !== null || endedUnbuilt(blocker)) return true;
       const category = taskCategory(blocker, laneSets);
       return category === undefined || !isBlockerDone(category, dependency.until, isReleased(blocker, laneSets));
     })

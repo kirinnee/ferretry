@@ -8,6 +8,8 @@ import {
   workLaneCategory,
   workLaneOf,
   workLaneOfTask,
+  IDLE,
+  endedUnbuilt,
 } from '../../../contract/index.ts';
 import { workBlock } from '../../support/work.ts';
 
@@ -20,7 +22,6 @@ describe('workLaneOf', () => {
     ['work', false, 'ready'],
     ['work', true, 'doing'],
     ['built', false, 'built'],
-    ['built', true, 'proving'],
     ['proven', false, 'done'],
     ['done', false, 'done'],
     ['stalled', false, 'ready'],
@@ -31,14 +32,21 @@ describe('workLaneOf', () => {
     ['superseded', false, 'done'],
   ] as const;
 
-  test.each(table)('%s (running %p) is in %s', (stage, running, lane) => {
-    expect(workLaneOf(stage, running)).toBe(lane);
+  test.each(table)('%s (running %p) is in %s', (stage, working, lane) => {
+    expect(workLaneOf(stage, { working, proving: false })).toBe(lane);
+  });
+
+  test('a built task is Proving on a live proof, and a builder who stays assigned does not make it so', () => {
+    expect(workLaneOf('built', { working: false, proving: true })).toBe('proving');
+    expect(workLaneOf('built', { working: true, proving: false })).toBe('built');
+    expect(workLaneOf('built', IDLE)).toBe('built');
   });
 
   test('every stage has a lane, and every lane is one of the nine', () => {
     const lanes = new Set(WORK_LANES.map(lane => lane.id));
     for (const stage of CardStageSchema.options) {
-      for (const running of [false, true]) expect(lanes.has(workLaneOf(stage, running))).toBe(true);
+      for (const working of [false, true])
+        for (const proving of [false, true]) expect(lanes.has(workLaneOf(stage, { working, proving }))).toBe(true);
     }
     expect(WORK_LANES).toHaveLength(9);
   });
@@ -58,6 +66,31 @@ describe('workLaneOfTask', () => {
   test('an assignee means running: work is Doing, no assignee is Ready', () => {
     expect(workLaneOfTask({ work: workBlock(), assignee: 'helper' })).toBe('doing');
     expect(workLaneOfTask({ work: workBlock(), assignee: null })).toBe('ready');
+  });
+
+  test('a built task keeps its builder in Built; only a live proof puts it in Proving', () => {
+    const built = { stage: 'built', milestones: { builtAt: '2026-01-01T00:00:00Z' } } as const;
+    expect(workLaneOfTask({ work: workBlock(built), assignee: 'helper' })).toBe('built');
+    const proof = { via: 'watch', since: '2026-01-02T00:00:00Z' } as const;
+    expect(workLaneOfTask({ work: workBlock({ ...built, proof }), assignee: null })).toBe('proving');
+  });
+});
+
+describe('endedUnbuilt', () => {
+  test.each([
+    ['failed', true],
+    ['dropped', true],
+    ['superseded', true],
+    ['done', false],
+    ['proven', false],
+    ['built', false],
+    ['work', false],
+  ] as const)('stage %s: %p', (stage, ended) => {
+    expect(endedUnbuilt({ work: workBlock({ stage }) })).toBe(ended);
+  });
+
+  test('a task with no block never ended unbuilt', () => {
+    expect(endedUnbuilt({})).toBe(false);
   });
 });
 

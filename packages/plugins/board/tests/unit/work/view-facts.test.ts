@@ -6,6 +6,8 @@ import { MACHINE, NOW, boardTask } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
 const OTHER = { ferret: 'lead', id: 'A9' } as const;
+const LATER = '2026-10-30T10:00:01.000Z';
+const EARLIER = '2026-10-30T09:59:59.000Z';
 const index = (...tasks: Task[]) => new BoardIndex(tasks, MACHINE);
 
 describe('effectiveTopicOf', () => {
@@ -51,6 +53,7 @@ describe('workViewFacts', () => {
     index: index(task),
     blockedBy: [],
     openAsks: [],
+    now: NOW,
     ...extra,
   });
 
@@ -67,10 +70,23 @@ describe('workViewFacts', () => {
   });
 
   test('a task from before the block snoozed in its lane is Parked; once moved on the snooze no longer holds', () => {
-    const held = boardTask({ snoozed: { until: NOW, laneId: 'todo' } });
-    const moved = boardTask({ laneId: 'plan', snoozed: { until: NOW, laneId: 'todo' } });
+    const held = boardTask({ snoozed: { until: LATER, laneId: 'todo' } });
+    const moved = boardTask({ laneId: 'plan', snoozed: { until: LATER, laneId: 'todo' } });
     expect(workViewFacts(held, inputs(held, { category: 'backlog' })).lane).toBe('parked');
     expect(workViewFacts(moved, inputs(moved, { category: 'active' })).lane).toBe('doing');
+  });
+
+  test('a snooze that has run out no longer parks the task: before, at and after its deadline', () => {
+    const snoozed = (until: string) => boardTask({ snoozed: { until, laneId: 'todo' } });
+    const lane = (until: string) => workViewFacts(snoozed(until), inputs(snoozed(until), { category: 'backlog' })).lane;
+    expect([lane(LATER), lane(NOW), lane(EARLIER)]).toEqual(['parked', 'new', 'new']);
+  });
+
+  test('the same task reads Parked again at an earlier clock: the stored task is never touched', () => {
+    const task = boardTask({ snoozed: { until: NOW, laneId: 'todo' } });
+    const at = (now: string) => workViewFacts(task, inputs(task, { category: 'backlog', now })).lane;
+    expect([at(EARLIER), at(NOW)]).toEqual(['parked', 'new']);
+    expect(task.snoozed).toEqual({ until: NOW, laneId: 'todo' });
   });
 
   test('a dropped pre-block task is Done and wears dropped', () => {

@@ -1449,19 +1449,36 @@ boot migrations) moves its tasks on the first tick after boot, with no call to G
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
 (`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
-`emergency`, `deadline`, `milestones` and `topic`. The old `kind` (and the `F…` id) does not change.
+`emergency`, `deadline`, `milestones`, a live `proof` and `topic`. A task with a block is a feature: it keeps the old kind
+`feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
   category of the lane it sits in: backlog is New, active and review are Doing, shipped is Built, verify is Proving,
-  closed is Done, and a held snooze is Parked.
+  closed is Done, and a snooze that has not run out is Parked (the view takes the injected clock: at `until` the task is
+  woken and reads as its lane says).
 - **The stage is the one fact; the lane is derived** (`workLaneOf`): triage is New, discovery is Discovery, spec and plans
-  are Spec, work is Ready (Doing while a ferret is assigned), built is Built (Proving while one is assigned), proven, done,
-  failed, dropped and superseded are Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage`
-  columns and the body's `laneId` are written from it in the same write, so a lane page stays one indexed read.
+  are Spec, work is Ready (Doing while a ferret is assigned), built is Built (**Proving only while a live `proof` is on the
+  block**: a built task that keeps the ferret that built it stays Built), proven, done, failed, dropped and superseded are
+  Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage` columns and the body's `laneId` are
+  written from it in the same write, so a lane page stays one indexed read.
 - **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `failed`, `superseded`,
   `dropped`) beside its `lane`.
+- **The spec's text has its own table** (`work_specs`, keyed by the task id, written in the same mutation as the row). The
+  row, a page, a lane, a ferret's tasks and a child read carry only the summary (`version`, `bytes`, `approved`); a point
+  read of one task adds `markdown`. A write that changes the spec carries the new text.
+- **A task that ended without shipping never frees what waits on it.** A Work task at stage `failed`, `dropped` or
+  `superseded` still blocks a dependency of either kind (`shipped`, `released`); a stage of `built`, `proven` or `done` is
+  judged by its lane's category as any other task. Tasks with no block keep the old rule.
+- **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
+  response, the row and every listing agree. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
 - **Topic** is the agenda item a task belongs to. It is stored on a top task only (indexed in the `topic` column); a child
-  reads its top task's as `effectiveTopic`, and a value stored on a child is ignored.
+  reads its top task's as `effectiveTopic`. A task that has a parent never stores one: the store clears it, so putting a task
+  under another drops its own topic and lifting it out again does not bring it back. A change of topic or parent marks every
+  task below it changed in the same write, so delta readers fetch their new view (more than a delta carries is a `reset`).
+- **A task tree is at most 64 levels deep** (the walk every read of a task's ancestors makes). A write that puts a task, and
+  what hangs below it, deeper is refused with a sentence saying so; it is checked when the parent changes.
+- **Assumptions are capped once** (`MAX_ASSUMPTIONS`, 64) for triage, for tracking and for the stored discovery list, so a
+  valid triage always round-trips.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
   triage, stage moves and the spec arrive in the next Work pieces.
 

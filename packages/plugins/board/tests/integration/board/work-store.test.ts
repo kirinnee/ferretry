@@ -111,7 +111,7 @@ describe('a Work task on board.sqlite', () => {
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
-  const TAIL = 3;
+  const TAIL = 4;
   const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
 
   it('should apply to the existing rows without touching them, and index new ones', () => {
@@ -142,6 +142,7 @@ describe('the appended columns on a file that already holds tasks', () => {
     should([after.stage, after.topic]).deepEqual([null, null]);
     const index = db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tasks_topic'").get();
     should(index).not.equal(null);
+    should(db.query("SELECT name FROM sqlite_master WHERE name = 'work_specs'").get()).not.equal(null);
     db.close();
   });
 });

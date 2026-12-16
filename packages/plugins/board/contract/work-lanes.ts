@@ -1,7 +1,7 @@
 /**
  * THE NINE WORK LANES and the one place a task's lane is decided (`work-model.md` "Board and scheduling").
  *
- * WHY derived: the stage is the one fact a Work task keeps. Its lane is `workLaneOf(stage, running)`, written beside it as
+ * WHY derived: the stage is the one fact a Work task keeps. Its lane is `workLaneOf(stage, facts)`, written beside it as
  * an index (the `lane` column) so a lane page stays one indexed read, and never edited on its own. A task stored before
  * the `work` block existed reads through {@link workLaneOfOldLane} (its old lane's category), and writes nothing.
  *
@@ -56,12 +56,22 @@ const CATEGORY_BY_LANE: Readonly<Record<WorkLaneId, LaneCategory>> = Object.from
 /** The category a Work lane is read as. */
 export const workLaneCategory = (lane: WorkLaneId): LaneCategory => CATEGORY_BY_LANE[lane];
 
+/** What beside its stage decides a lane: a ferret is on the task, and its proof is live. Two facts, never one for both. */
+export interface LaneFacts {
+  /** A ferret is assigned now (`assignee`): it splits Ready from Doing. A built task keeps its builder, so this never decides Proving. */
+  readonly working: boolean;
+  /** A proof is live (`work.proof`: a watch window or a stage run): it splits Built from Proving. */
+  readonly proving: boolean;
+}
+
+/** No ferret on it and no proof running. */
+export const IDLE: LaneFacts = { working: false, proving: false };
+
 /**
- * The lane of a stage. `running` is "a ferret is on it now": it splits Ready from Doing, and Built from Proving (a built
- * task whose proof is live). Total over every stage: stalled waits in Ready, and a task that failed, was dropped or was
+ * The lane of a stage. Total over every stage: stalled waits in Ready, and a task that failed, was dropped or was
  * superseded is finished (Done) with a badge that says how.
  */
-export const workLaneOf = (stage: CardStage, running: boolean): WorkLaneId => {
+export const workLaneOf = (stage: CardStage, facts: LaneFacts): WorkLaneId => {
   switch (stage) {
     case 'triage':
       return 'new';
@@ -71,9 +81,9 @@ export const workLaneOf = (stage: CardStage, running: boolean): WorkLaneId => {
     case 'plans':
       return 'spec';
     case 'work':
-      return running ? 'doing' : 'ready';
+      return facts.working ? 'doing' : 'ready';
     case 'built':
-      return running ? 'proving' : 'built';
+      return facts.proving ? 'proving' : 'built';
     case 'proven':
     case 'done':
     case 'failed':
@@ -86,6 +96,13 @@ export const workLaneOf = (stage: CardStage, running: boolean): WorkLaneId => {
       return 'parked';
   }
 };
+
+/** The stages that end a task WITHOUT it having shipped: whatever waits on it is never freed by it. */
+export const UNBUILT_ENDS: ReadonlySet<CardStage> = new Set<CardStage>(['failed', 'dropped', 'superseded']);
+
+/** Whether a task ended without shipping: a Work task whose stage is failed, dropped or superseded. */
+export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): boolean =>
+  task.work !== undefined && UNBUILT_ENDS.has(task.work.stage);
 
 /**
  * The lane of a task with no `work` block, from the category of the lane it sits in. It is a pure read: nothing is
@@ -131,7 +148,7 @@ export interface BadgeFacts {
 
 /** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline, blocked or needs-you badge. */
 export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
-  const finished = facts.dropped || (facts.stage !== null && workLaneOf(facts.stage, false) === 'done');
+  const finished = facts.dropped || (facts.stage !== null && workLaneOf(facts.stage, IDLE) === 'done');
   const wanted: Readonly<Record<WorkBadge, boolean>> = {
     blocked: !finished && facts.blocked,
     stalled: facts.stage === 'stalled',
@@ -145,11 +162,13 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
 };
 
 /**
- * A Work task's lane, or `undefined` for a task with no `work` block. `running` is "a ferret is assigned" (`assignee`): the
- * dispatch sets it when it starts the task's ferret and clears it when it stops, so the lane follows with the same row write.
+ * A Work task's lane, or `undefined` for a task with no `work` block. "Working" is "a ferret is assigned" (`assignee`), "proving"
+ * is a live proof on the block (`work.proof`): the lane follows them with the same row write.
  */
 export const workLaneOfTask = (task: {
   readonly work?: WorkBlock | undefined;
   readonly assignee: string | null;
 }): WorkLaneId | undefined =>
-  task.work === undefined ? undefined : workLaneOf(task.work.stage, task.assignee !== null);
+  task.work === undefined
+    ? undefined
+    : workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });

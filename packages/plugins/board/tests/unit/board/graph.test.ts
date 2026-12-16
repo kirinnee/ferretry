@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
-import type { Task, PrLink } from '../../../contract/index.ts';
+import type { Task, PrLink, WorkBlock } from '../../../contract/index.ts';
+import { workTask } from '../../support/work.ts';
 import should from 'should';
 import {
   type ActivityDeriver,
@@ -42,6 +43,7 @@ const inputs = (tasks: readonly Task[], overrides: Partial<DerivationInputs> = {
   laneSets,
   activity: new Map(),
   asks: new Map(),
+  now: NOW,
   ...overrides,
 });
 
@@ -182,6 +184,49 @@ describe('blocked by', () => {
 
     // Assert
     should(refs.length > 0).equal(blocks);
+  });
+
+  describe('a Work task that ended without shipping', () => {
+    const work = (stage: WorkBlock['stage'], extra: Partial<Task> = {}) => workTask({ stage }, { id: 'F2', ...extra });
+
+    it.each([
+      { stage: 'failed', until: 'shipped', blocks: true },
+      { stage: 'failed', until: 'released', blocks: true },
+      { stage: 'dropped', until: 'shipped', blocks: true },
+      { stage: 'dropped', until: 'released', blocks: true },
+      { stage: 'superseded', until: 'shipped', blocks: true },
+      { stage: 'superseded', until: 'released', blocks: true },
+      { stage: 'work', until: 'shipped', blocks: true },
+      { stage: 'parked', until: 'shipped', blocks: true },
+      { stage: 'built', until: 'shipped', blocks: false },
+      { stage: 'built', until: 'released', blocks: true },
+      { stage: 'proven', until: 'released', blocks: false },
+      { stage: 'done', until: 'shipped', blocks: false },
+    ] as const)('should decide stage $stage awaited until $until: blocks $blocks', ({ stage, until, blocks }) => {
+      // Arrange
+      const waiting = dependent(until);
+
+      // Act
+      const refs = blockedBy(waiting, new BoardIndex([waiting, work(stage)], MACHINE), laneSets);
+
+      // Assert
+      should(refs.length > 0).equal(blocks);
+    });
+
+    it('should block even when the legacy dropped field is empty, and free a legacy task that ships', () => {
+      // Arrange
+      const waiting = dependent('shipped');
+      const failed = work('failed', { dropped: null });
+      const merged = blocker({ laneId: 'merged' });
+
+      // Act
+      const byFailed = blockedBy(waiting, new BoardIndex([waiting, failed], MACHINE), laneSets);
+      const byMerged = blockedBy(waiting, new BoardIndex([waiting, merged], MACHINE), laneSets);
+
+      // Assert
+      should(byFailed).eql([{ id: 'F2' }]);
+      should(byMerged).eql([]);
+    });
   });
 
   it('should still count a blocker this machine cannot read', () => {
@@ -417,6 +462,7 @@ describe('the derived view', () => {
     const gathered = await gatherDerivation(tasks, new BoardIndex(tasks, MACHINE), laneSets, {
       activity,
       asks: { asksFor: async () => asks },
+      clock: { now: () => NOW },
     });
 
     // Assert
@@ -463,6 +509,7 @@ describe('who a card is for, in its view', () => {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents,
+      clock: { now: () => NOW },
     });
     const views = tasks.map(subject => deriveView(subject, gathered));
 
@@ -481,11 +528,16 @@ describe('who a card is for, in its view', () => {
     const failing = { parentOf: async () => Promise.reject(new Error('config unreadable')) };
 
     // Act
-    const without = await gatherDerivation(tasks, index, laneSets, { activity: NO_ACTIVITY, asks: NO_AGENDA });
+    const without = await gatherDerivation(tasks, index, laneSets, {
+      activity: NO_ACTIVITY,
+      asks: NO_AGENDA,
+      clock: { now: () => NOW },
+    });
     const broken = await gatherDerivation(tasks, index, laneSets, {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents: failing,
+      clock: { now: () => NOW },
     });
 
     // Assert

@@ -22,6 +22,12 @@ export const INQUIRY_VARIANTS = {
   'risk-review': null,
 } as const satisfies Record<InquiryKind, string | null>;
 
+/**
+ * The most assumptions one task tracks: the ONE limit triage, `trackAssumptions` and the stored discovery list all use, so
+ * whatever a valid triage raises is tracked and stored whole, and nothing is ever cut to fit.
+ */
+export const MAX_ASSUMPTIONS = 64;
+
 /** What triage raises and discovery settles: a thing assumed true, and whether the work cannot go on if it is wrong. */
 export const AssumptionSchema = z.strictObject({ text: z.string().min(1), blocking: z.boolean() });
 export type Assumption = z.infer<typeof AssumptionSchema>;
@@ -30,9 +36,18 @@ export type Assumption = z.infer<typeof AssumptionSchema>;
 export const TrackedAssumptionSchema = AssumptionSchema.extend({ status: z.enum(['open', 'settled']).default('open') });
 export type TrackedAssumption = z.infer<typeof TrackedAssumptionSchema>;
 
-/** Start tracking triage's assumptions: all open. */
-export const trackAssumptions = (assumptions: readonly Assumption[]): readonly TrackedAssumption[] =>
-  assumptions.map(assumption => ({ ...assumption, status: 'open' }));
+/** The tracked list: triage's assumptions and the ones discovery adds, at most {@link MAX_ASSUMPTIONS}. */
+export const TrackedAssumptionsSchema = z.array(TrackedAssumptionSchema).max(MAX_ASSUMPTIONS);
+
+/**
+ * Start tracking triage's assumptions: all open. A triage record holds at most {@link MAX_ASSUMPTIONS} (its schema says
+ * so), so a longer list is a caller that skipped parsing: refused, never cut.
+ */
+export const trackAssumptions = (assumptions: readonly Assumption[]): readonly TrackedAssumption[] => {
+  if (assumptions.length > MAX_ASSUMPTIONS)
+    throw new RangeError(`a task tracks at most ${MAX_ASSUMPTIONS} assumptions, not ${assumptions.length}`);
+  return assumptions.map(assumption => ({ ...assumption, status: 'open' }));
+};
 
 /** Discovery is done when no BLOCKING assumption is still open; a non-blocking one may be carried into the spec. */
 export const discoveryDone = (assumptions: readonly TrackedAssumption[]): boolean =>

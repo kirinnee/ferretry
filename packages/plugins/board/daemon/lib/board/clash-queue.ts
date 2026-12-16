@@ -12,6 +12,7 @@
  */
 import {
   applyEvent,
+  endedUnbuilt,
   factsOf,
   type TaskActor,
   type Task,
@@ -112,7 +113,7 @@ const unitWaits = (index: BoardIndex, laneSets: LaneSets, units: ShippingUnits):
       const blocker = index.get(dependency.task);
       if (dependency.override !== undefined || blocker === undefined) continue;
       const category = taskCategory(blocker, laneSets);
-      if (category !== undefined && isBlockerDone(category, dependency.until)) continue;
+      if (category !== undefined && isBlockerDone(category, dependency.until) && !endedUnbuilt(blocker)) continue;
       for (const from of units.rides(task)) addEdge(edges, from, units.key(blocker));
     }
   }
