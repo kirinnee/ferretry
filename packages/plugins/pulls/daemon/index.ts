@@ -8,6 +8,7 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
+import { checksPort } from './features/ci/port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
@@ -126,6 +127,8 @@ export default implementDaemon(manifest, {
       provides: {
         pulls: {
           ...branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
+          // E8: the round judge's required checks and per-check results, read by commit.
+          ...checksPort({ github, projects: needs.projects }),
           poke: async request => await watch.service.poke(request),
         },
       },
