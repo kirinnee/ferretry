@@ -115,7 +115,8 @@ export class MergeConsent {
     repos: readonly { readonly repo: string; readonly account: GitAccountId | undefined }[],
   ): Promise<MergeConsentStatus> {
     const setting = await this.deps.setting(project);
-    const grants = [...(await this.deps.grants.list(project))];
+    // `never` outranks a grant, so a saved grant is not "in force" there: none is listed.
+    const grants = setting === 'never' ? [] : [...(await this.deps.grants.list(project))];
     if (setting === 'never' || setting === 'always')
       return {
         setting,
@@ -141,7 +142,11 @@ export class MergeConsent {
 
   /** Whether this ferret may merge this pull request now. May raise (and wait a moment on) the owner's question. */
   async decide(target: MergeTarget, options: { readonly standingOnly?: boolean } = {}): Promise<MergeVerdict> {
-    const refused = await this.#refusal(target);
+    const refused = await this.refusal({
+      ferret: target.ferret,
+      project: target.project,
+      where: `${target.repo}#${target.number}`,
+    });
     if (refused !== undefined) return refused;
     const grant = await this.deps.grants.find(target.ferret, target.project);
     if (grant !== undefined)
@@ -159,21 +164,30 @@ export class MergeConsent {
     return answer;
   }
 
-  /** The two refusals nothing outranks: the project says never, or this ferret is a helper (or cannot be placed). */
-  async #refusal(target: MergeTarget): Promise<MergeVerdict | undefined> {
-    if ((await this.deps.setting(target.project)) === 'never')
+  /**
+   * The two refusals nothing outranks: the project says never, or this ferret is a helper (or cannot be placed). Needs no
+   * GitHub read, so the merge gate asks it FIRST, before anything about the pull request is looked up. `project` is
+   * `undefined` for a ferret that works in none: only the lineage rule applies then. `where` names the pull request in the
+   * hand-over sentence, when the caller knows it yet.
+   */
+  async refusal(subject: {
+    readonly ferret: string;
+    readonly project: string | undefined;
+    readonly where?: string;
+  }): Promise<MergeVerdict | undefined> {
+    if (subject.project !== undefined && (await this.deps.setting(subject.project)) === 'never')
       return {
         allowed: false,
         reason: 'never',
         sentence:
           'This project is set to never let ferrets merge. The owner can change it under Merging in the project settings, or merge it themselves.',
       };
-    const lineage = await this.deps.lineage(target.ferret).catch((): Lineage => ({ kind: 'unknown' }));
+    const lineage = await this.deps.lineage(subject.ferret).catch((): Lineage => ({ kind: 'unknown' }));
     if (lineage.kind === 'helper')
       return {
         allowed: false,
         reason: 'helper',
-        sentence: `A helper ferret never merges. Hand this pull request to your lead, ${lineage.lead}: \`fy send ${lineage.lead} "PR ${target.repo}#${target.number} is ready to merge"\`. Only a lead the owner granted merging for this session can merge it.`,
+        sentence: `A helper ferret never merges. Hand this pull request to your lead, ${lineage.lead}: \`fy send ${lineage.lead} "${subject.where === undefined ? 'my pull request' : `PR ${subject.where}`} is ready to merge"\`. Only a lead the owner granted merging for this session can merge it.`,
       };
     if (lineage.kind === 'unknown')
       return {

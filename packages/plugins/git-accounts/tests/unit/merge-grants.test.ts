@@ -23,7 +23,7 @@ function setup(options: { lineage?: Record<string, Lineage>; live?: string[]; fo
   const grants = new MergeGrants({
     state: disk.port([MergeGrantsState]),
     lineage: async ferret => lineage[ferret] ?? { kind: 'unknown' },
-    live: async ferret => live.has(ferret),
+    session: async ferret => (live.has(ferret) ? 'live' : 'gone'),
     now: () => '2026-12-16T12:00:00.000Z',
   });
   const routes = mergeGrantRoutes({
@@ -31,11 +31,13 @@ function setup(options: { lineage?: Record<string, Lineage>; live?: string[]; fo
     resolve: async reference =>
       reference === 'jonas' || reference === LEAD
         ? { kind: 'ferret', id: LEAD }
-        : reference === 'helper-1'
-          ? { kind: 'ferret', id: 'helper-1' }
-          : reference === 'twin'
-            ? { kind: 'ambiguous', message: 'two ferrets hold that name' }
-            : { kind: 'unknown' },
+        : reference === 'Lead_A1'
+          ? { kind: 'ferret', id: 'Lead_A1' }
+          : reference === 'helper-1'
+            ? { kind: 'ferret', id: 'helper-1' }
+            : reference === 'twin'
+              ? { kind: 'ambiguous', message: 'two ferrets hold that name' }
+              : { kind: 'unknown' },
     projectOf: async () => options.folderProject,
     projectExists: async id => id === PROJECT,
   });
@@ -149,6 +151,49 @@ describe('only the owner grants or takes back leave to merge', () => {
   });
 });
 
+describe('a grant and a revoke repeat harmlessly, through the kernel’s request receipts', () => {
+  test('both routes declare the kernel receipt (a request id), not a bare "naturally idempotent"', () => {
+    const declared = new Map(manifest.actions.routes.map(route => [route.key, route]));
+    for (const key of [PUT, DELETE]) {
+      expect(declared.get(key)?.idempotent).toEqual({ via: 'kernel', reconcile: LIST });
+      expect(declared.get(key)?.naturallyIdempotent).toBeUndefined();
+    }
+  });
+
+  test('the same grant asked twice, a second apart, answers the first giver and time and writes nothing new', async () => {
+    const disk = new MemoryStateFolder();
+    let clock = '2026-12-16T12:00:00.000Z';
+    const grants = new MergeGrants({
+      state: disk.port([MergeGrantsState]),
+      lineage: async () => ({ kind: 'lead' }),
+      session: async () => 'live',
+      now: () => clock,
+    });
+    const first = await grants.grant(LEAD, PROJECT, 'host');
+    clock = '2026-12-16T12:00:01.000Z';
+    const again = await grants.grant(LEAD, PROJECT, 'device:phone');
+    expect(again).toEqual(first);
+    expect(again).toMatchObject({ ok: true, grant: { by: 'host', at: '2026-12-16T12:00:00.000Z' } });
+  });
+});
+
+describe('a grant names a ferret by the id rule Ferrets owns', () => {
+  test('an id with capitals, which Ferrets accepts, can be granted, listed and taken back', async () => {
+    const w = setup({ lineage: { Lead_A1: { kind: 'lead' } }, live: ['Lead_A1'] });
+    expect(await grantsOf(await w.routes[PUT](w.call(ownerStanding(), 'Lead_A1', { project: PROJECT })))).toEqual([
+      { ferret: 'Lead_A1', project: PROJECT, by: 'host', at: expect.any(String) },
+    ]);
+    expect(await w.grants.find('Lead_A1', PROJECT)).toBeDefined();
+    expect(await grantsOf(await w.routes[DELETE](w.call(ownerStanding(), 'Lead_A1')))).toEqual([]);
+  });
+
+  test('an id Ferrets would refuse is refused here too', async () => {
+    const w = setup();
+    expect((await w.grants.grant('../escape', PROJECT, 'host')).ok).toBe(false);
+    expect((await w.grants.grant('a b', PROJECT, 'host')).ok).toBe(false);
+  });
+});
+
 describe('fy merge grant | revoke | grants', () => {
   const run = async (verb: string, args: string[], options: Record<string, string | boolean> = {}) => {
     const calls: { route: string; options: unknown }[] = [];
@@ -172,7 +217,16 @@ describe('fy merge grant | revoke | grants', () => {
   test('grant sends the ferret and the project, and says what the owner now allowed', async () => {
     const answer = await run('merge grant', [LEAD], { project: PROJECT });
     expect(answer.code).toBe(0);
-    expect(answer.calls).toEqual([{ route: PUT, options: { params: { ferret: LEAD }, body: { project: PROJECT } } }]);
+    expect(answer.calls).toEqual([
+      {
+        route: PUT,
+        options: {
+          params: { ferret: LEAD },
+          body: { project: PROJECT },
+          headers: { 'x-fy-request-id': expect.any(String) },
+        },
+      },
+    ]);
     expect(answer.out).toContain(`${LEAD} may now merge`);
   });
 
@@ -182,7 +236,10 @@ describe('fy merge grant | revoke | grants', () => {
   });
 
   test('revoke and grants call the matching routes, and naming no ferret is a usage error', async () => {
-    expect((await run('merge revoke', [LEAD])).calls[0]?.route).toBe(DELETE);
+    expect((await run('merge revoke', [LEAD])).calls[0]).toMatchObject({
+      route: DELETE,
+      options: { headers: { 'x-fy-request-id': expect.any(String) } },
+    });
     expect((await run('merge grants', [], { json: true })).out).toContain('"grants"');
     expect((await run('merge grant', [])).code).toBe(2);
     expect((await run('merge revoke', [])).code).toBe(2);

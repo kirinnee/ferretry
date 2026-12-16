@@ -2688,7 +2688,10 @@ repository fence runs first; ambiguous merge writes and raw GraphQL merge mutati
 the dispatched command from the checked repository, PR number, method and full SHA. Consent is checked in one place
 (`GhRunner` asking `MergeConsent`), on the PR as GitHub has it right now, in this order, and the first answer wins:
 
-1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read. Raising it
+1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read. This and the helper
+   rule (2) are the FIRST checks of the `gh pr merge` gate, before any flag is judged and before GitHub is asked anything about the
+   pull request, so a helper whose PR GitHub cannot find is still told to hand it to its lead. Taking an auto-merge back
+   (`--disable-auto`, strict argv) is its own path and needs no consent. Raising it
    (never < ask < always), including deleting `never`, is a **loosening** held for the owner's confirm (`docs/config-files.md`).
 2. **A helper refuses.** A ferret that has a lead (Ferrets' lineage: it has a parent) is refused before anything is read or
    asked, with a sentence telling it to hand the PR to its lead (`fy send <lead> …`). Nothing outranks it: not `always`, not a
@@ -2699,18 +2702,25 @@ the dispatched command from the checked repository, PR number, method and full S
    with `fy merge revoke <ferret>`. One small durable record per granted ferret (`state/git-accounts/merge-grants/<ferret>.json`:
    ferret, project, who, when; private to the daemon, so it survives a restart). Routes: `GET|PUT|DELETE
 /v1/git-accounts/merge-grants[/:ferret]`, person only, writes are `secrets.configure` (the same authority and passkey
-   step-up as the person's merge); a ferret is refused again in the handler. It can only be given to a **lead**. It is for ONE
-   project, and applies only while the session is **live**: an archived ferret (or one Ferrets cannot place) has no grant in force,
-   and when Ferrets says the ferret left memory for good the record is deleted. It keeps the head the caller named as a
-   precondition, allows `--auto` and the API merge route, and is rechecked, with the lineage and the setting, as the LAST step
-   before the send.
+   step-up as the person's merge, with the kernel's request receipt: the CLI sends one request id per call, so a retry changes nothing,
+   and asking again for the grant already held keeps who gave it and when); a ferret is refused again in the handler. The ferret id is
+   the one Ferrets accepts. It can only be given to a **lead**. It is for ONE project, and applies only while the session is **live**,
+   asked of Ferrets' roster at every read (so at dispatch), never remembered from an event: an archived or removed ferret has no
+   grant in force, the read that sees it gone deletes the record (so a revival under the same id does not bring it back), the
+   daemon sweeps such records at boot and on the first read, and the `ferrets.changed` event is only the fast path to the same
+   end. A session Ferrets cannot answer for has no grant in force and loses none. **Residual:** a revival that happens while
+   git-accounts is off, with the archive event also lost, is not seen. A grant keeps the head the caller named as a
+   precondition and goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto` (GitHub would
+   finish it after the grant is revoked), never a queue (a queue-required branch answers "Use GitHub to queue it" and the merge
+   is the owner's), and the API merge route; it is rechecked, with the lineage and the setting, as the LAST step before the send.
+   A `never` project lists no grant as in force.
 4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
    requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
    are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
    ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
    even when delivery fails or is uncertain, and survives a daemon restart. A new head asks again. The ferret's call waits for the answer and
    otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
-   counts. `--auto` and raw API merge commands need the session grant. Cancellation is exempt only with strict cancellation-only argv.
+   counts. `--auto` is never a ferret's. Raw API merge commands need the session grant. Cancellation is exempt only with strict cancellation-only argv.
 
 **Standing consent no longer allows by itself.** `consent.merge: always` and a plain "may merge" line in `CLAUDE.md` or
 `AGENTS.md` on the repository's DEFAULT BRANCH (read through the account seam, pinned to the branch head's commit, cached for a

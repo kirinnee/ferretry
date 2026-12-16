@@ -2,6 +2,7 @@
  * Merging a pull request (owner, Q4: "ferrets CAN run the merge tool, provided they have consent"). What consent a
  * project holds, where it came from, and the one merge call the seam makes. No shape carries a token.
  */
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { defineState } from '@ferretry/kernel/contract';
 
@@ -76,8 +77,10 @@ export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type MergeConsentSource = z.infer<typeof MergeConsentSourceSchema>;
 
-/** The ferret ids a grant may name: a session id, lowercase and path-safe (it is also the record's file name). */
-export const MergeGrantFerretSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u);
+/** The ferret ids a grant may name: exactly what Ferrets accepts as an id (one rule, owned by Ferrets; it is also the record's file name). */
+export const MergeGrantFerretSchema = z
+  .string()
+  .refine(value => FerretIdSchema.safeParse(value).success, 'That is not a ferret id.');
 
 /**
  * One owner grant: "this ferret may merge in this project" (owner, point 21). One small durable record per granted ferret.

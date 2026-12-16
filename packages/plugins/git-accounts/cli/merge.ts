@@ -55,6 +55,7 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
         client.call<unknown>('PUT /v1/git-accounts/merge-grants/:ferret', {
           params: { ferret },
           body: typeof project === 'string' && project !== '' ? { project } : {},
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
         }),
       );
       return answer === undefined
@@ -68,7 +69,10 @@ export function mergeVerbs(context: CliContext<typeof manifest>): {
         return USAGE;
       }
       const answer = await call(() =>
-        client.call<unknown>('DELETE /v1/git-accounts/merge-grants/:ferret', { params: { ferret } }),
+        client.call<unknown>('DELETE /v1/git-accounts/merge-grants/:ferret', {
+          params: { ferret },
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
+        }),
       );
       return answer === undefined ? FAILED : show(invocation, answer, `${ferret} may not merge.`);
     },

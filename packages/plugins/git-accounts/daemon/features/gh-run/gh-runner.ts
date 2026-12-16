@@ -63,7 +63,7 @@ export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
-  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify'>;
+  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
@@ -254,13 +254,9 @@ export class GhRunner {
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });
-        if (
-          consent?.kind === 'owner-yes' &&
-          result.exitCode !== 0 &&
-          /merge queue/iu.test(result.stderr + result.stdout)
-        )
+        if (consent !== undefined && result.exitCode !== 0 && /merge[ -]queue/iu.test(result.stderr + result.stdout))
           return refused(
-            'This branch requires a merge queue. Use GitHub to queue it; one-time consent only allows an immediate merge.',
+            'This branch requires a merge queue. Use GitHub to queue it; a ferret only merges immediately, so queueing is the owner’s.',
             { account: account.id, ...consentDetail(consent) },
           );
         if (merged !== undefined) await this.#pokeMerged(merged);
@@ -292,7 +288,13 @@ export class GhRunner {
    * Decides a ferret's merge on the pull request as GitHub has it right now. A refusal is a sentence that says how to get
    * consent. A yes from the owner is bound to the head commit: the run is pinned to it with `--match-head-commit`, so what
    * merges is what the owner was shown. `--admin` (skip the repository's rules) is never a ferret's; `--auto` (merge
-   * later, at some other commit) needs the owner's session grant.
+   * later, at some other commit) is never a ferret's either, whatever consent it holds: GitHub would finish it after the
+   * owner took the consent back. Every ferret merge, under a session grant or the owner's one yes, goes out as the same
+   * immediate, head-checked REST merge.
+   *
+   * The project's `never` and the helper rule come FIRST, before any flag is judged and before GitHub is asked anything,
+   * so a helper is told to hand the pull request to its lead whatever else is wrong with the command. Taking an auto-merge
+   * back (`--disable-auto`) is its own path and is never refused for lack of consent.
    */
   async #mergeGate(
     ferret: string,
@@ -308,6 +310,19 @@ export class GhRunner {
       sentence,
       ...(reason === undefined ? {} : { reason }),
     });
+    if (!(act.kind === 'pr' && act.cancel)) {
+      try {
+        const where = act.kind === 'api' ? `${act.repo}#${act.number}` : act.kind === 'pr' ? act.selector : undefined;
+        const early = await this.deps.consent.refusal({
+          ferret,
+          project: context.project,
+          ...(where === undefined ? {} : { where }),
+        });
+        if (early !== undefined && !early.allowed) return no(early.sentence, early.reason);
+      } catch {
+        return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+      }
+    }
     if (context.project === undefined) return no(NO_PROJECT);
     if (act.kind === 'invalid')
       return no(
@@ -363,6 +378,12 @@ export class GhRunner {
         return no('The PR head changed; check it and try again.');
       if (act.kind === 'pr' && act.cancel)
         return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
+      // A ferret never arms auto-merge, and a queue is the owner's: GitHub would complete either one on its own, after the
+      // session grant is revoked or the session is gone. The merge goes out now or not at all.
+      if (act.kind === 'pr' && act.auto)
+        return no(
+          '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
+        );
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
       // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
@@ -374,24 +395,9 @@ export class GhRunner {
         act.matchHead.toLowerCase() !== sha
       )
         return no('The PR head changed from the commit you named with --match-head-commit; check it and try again.');
-      if (act.kind === 'pr' && act.auto && verdict.source.kind === 'owner-yes')
-        return no('--auto would merge a later commit than the one the owner said yes to. Run it without --auto.');
       return {
         ok: true,
-        argv:
-          act.kind === 'pr' && verdict.source.kind !== 'owner-yes'
-            ? [
-                'pr',
-                'merge',
-                String(number),
-                '-R',
-                repo,
-                `--${act.method}`,
-                '--match-head-commit',
-                sha,
-                ...(act.auto ? ['--auto'] : []),
-              ]
-            : immediateMergeArgs(repo, number as number, act.method, sha),
+        argv: immediateMergeArgs(repo, number as number, act.method, sha),
         source: verdict.source,
         target,
       };

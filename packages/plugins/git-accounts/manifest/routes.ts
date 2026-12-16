@@ -136,8 +136,9 @@ export const GIT_ACCOUNT_ROUTES = [
     noStore: true,
     audit: audit(GIT_ACCOUNT_AUDIT.mergeGranted),
     guard: GIT_ACCOUNT_GRANT_GUARD,
-    naturallyIdempotent:
-      'a ferret holds one grant; asking again replaces it with an identical one and changes nothing else',
+    // One grant per request id (CORE-6b): a retry after a lost answer, or after a revoke, never grants again. A fresh id for
+    // the grant already held changes nothing either: it keeps who gave it and when.
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/git-accounts/merge-grants' },
   }),
   route('DELETE /v1/git-accounts/merge-grants/:ferret', {
     minimum: 'operator',
@@ -146,7 +147,7 @@ export const GIT_ACCOUNT_ROUTES = [
     noStore: true,
     audit: audit(GIT_ACCOUNT_AUDIT.mergeRevoked),
     guard: GIT_ACCOUNT_GRANT_GUARD,
-    naturallyIdempotent: GONE,
+    idempotent: { via: 'kernel', reconcile: 'GET /v1/git-accounts/merge-grants' },
   }),
   // The optional project-settings backup (owner Q6). A person's switch and restore are `fleet.configure` (the passkey
   // step-up from a paired device); the two reads are `secrets.use`.

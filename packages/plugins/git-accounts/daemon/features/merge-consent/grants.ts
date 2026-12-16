@@ -6,10 +6,13 @@
  * What makes it narrow:
  * - only the owner writes it (the route's authority, not this file's), and only for a LEAD: a ferret with a lead is refused
  *   here too, so the rule holds whichever door a grant comes through;
- * - it applies only while the session is live: a ferret that was archived (or is not known to Ferrets just now) is no
- *   grant, and a grant a missing ferret leaves behind is swept when Ferrets says the ferret is gone;
+ * - it applies only while the session is live, and that is asked of Ferrets' own roster every time a grant is read (so the
+ *   dispatch of a merge looks at the session as it is NOW), never remembered from an event: a ferret that was archived or
+ *   removed is no grant, and the record it leaves behind is swept the moment any read sees the session gone and again at
+ *   boot. The `ferrets.changed` event is only the fast path that removes it sooner; an event lost in a crash changes nothing;
  * - it names one project, so a grant in one project is nothing in another;
- * - a damaged or missing record reads as "no grant": every doubt falls back to the owner's own question.
+ * - a damaged or missing record reads as "no grant": every doubt falls back to the owner's own question;
+ * - asking again for the same grant changes nothing and keeps who gave it and when.
  */
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
@@ -26,11 +29,19 @@ export type Lineage =
   | { readonly kind: 'helper'; readonly lead: string }
   | { readonly kind: 'unknown' };
 
+/**
+ * Where a session stands, read from Ferrets' roster as it is now.
+ * `live`: known and not stopped; `stopped`: known and not running (a grant waits, and applies to nothing meanwhile);
+ * `gone`: archived or removed, which ends the grant for good; `unknown`: Ferrets cannot say, which is never a yes and
+ * never grounds to delete a record.
+ */
+export type SessionStanding = 'live' | 'stopped' | 'gone' | 'unknown';
+
 export interface MergeGrantsDeps {
   readonly state: StatePort;
   readonly lineage: (ferret: string) => Promise<Lineage>;
-  /** Whether the session is live: known to Ferrets and not archived. `false` when Ferrets cannot say. */
-  readonly live: (ferret: string) => Promise<boolean>;
+  /** The session as it stands now. A Ferrets that is off or cannot answer is `unknown`. */
+  readonly session: (ferret: string) => Promise<SessionStanding>;
   /** The kernel's clock, as an ISO instant. */
   readonly now: () => string;
 }
@@ -39,14 +50,21 @@ export type GrantAnswer =
   | { readonly ok: true; readonly grant: MergeGrant }
   | { readonly ok: false; readonly status: 400 | 404 | 409; readonly sentence: string };
 
-/** Grants read at most: one per granted lead ferret, a handful in practice; the wire answer holds 500. */
+/** Grants shown at most (the wire answer holds 500); the scan looks at more records than that, so a long list never hides one. */
 const MAX_GRANTS = 500;
+const MAX_SCAN = 5_000;
 const recordName = (ferret: string): string => ferret;
 
 export class MergeGrants {
+  /** Whether a full sweep has seen every session answer since this process started. */
+  #swept = false;
+
   constructor(private readonly deps: MergeGrantsDeps) {}
 
-  /** Gives a lead ferret leave to merge in `project` for this session. A helper, an unknown or an ended ferret is refused. */
+  /**
+   * Gives a lead ferret leave to merge in `project` for this session. A helper, an unknown or an ended ferret is refused.
+   * A repeat of the grant that is already there changes nothing: the record, its giver and its time stay as they were.
+   */
   async grant(ferret: string, project: string, by: string): Promise<GrantAnswer> {
     if (!MergeGrantFerretSchema.safeParse(ferret).success)
       return { ok: false, status: 400, sentence: 'That is not a ferret id.' };
@@ -59,8 +77,11 @@ export class MergeGrants {
         status: 409,
         sentence: `Only a lead ferret can be given leave to merge; this one is a helper of ${lineage.lead}. Grant ${lineage.lead} instead, and it merges what its helpers build.`,
       };
-    if (!(await this.deps.live(ferret)))
+    const standing = await this.deps.session(ferret);
+    if (standing === 'gone' || standing === 'unknown')
       return { ok: false, status: 409, sentence: 'That ferret’s session has ended, so there is nothing to grant.' };
+    const held = await this.#read(ferret);
+    if (held !== undefined && held.project === project) return { ok: true, grant: held };
     const grant: MergeGrant = { ferret, project, by, at: this.deps.now() };
     const written = await this.deps.state.update(
       MergeGrantsState,
@@ -80,31 +101,62 @@ export class MergeGrants {
     return had;
   }
 
-  /** The grant in force for this ferret in this project: it exists, names this project, and the session is live. */
+  /** The grant in force for this ferret in this project: it exists, names this project, and the session is live now. */
   async find(ferret: string, project: string): Promise<MergeGrant | undefined> {
     const grant = await this.#read(ferret);
     if (grant === undefined || grant.project !== project) return undefined;
-    return (await this.deps.live(ferret)) ? grant : undefined;
+    const standing = await this.deps.session(ferret);
+    if (standing === 'gone') {
+      await this.forget(ferret).catch(() => undefined);
+      return undefined;
+    }
+    if (standing !== 'live') return undefined;
+    await this.#sweepOnce();
+    return grant;
   }
 
-  /** The grants in force, oldest first, optionally of one project. A grant of an ended session is not listed. */
+  /** The grants in force, oldest first, optionally of one project. A grant of an ended session is not listed (and is swept). */
   async list(project?: string): Promise<readonly MergeGrant[]> {
-    const listed = await this.deps.state.list(MergeGrantsState).catch((): readonly string[] => []);
-    const names = listed.slice(0, MAX_GRANTS);
     const out: MergeGrant[] = [];
-    for (const name of names) {
-      const ferret = name.replace(/\.json$/u, '');
+    for (const ferret of await this.#recorded()) {
       const grant = await this.#read(ferret);
       if (grant === undefined || (project !== undefined && grant.project !== project)) continue;
-      if (await this.deps.live(ferret)) out.push(grant);
+      const standing = await this.deps.session(ferret);
+      if (standing === 'gone') await this.forget(ferret).catch(() => undefined);
+      else if (standing === 'live') out.push(grant);
     }
-    return out.toSorted((a, b) => a.at.localeCompare(b.at) || a.ferret.localeCompare(b.ferret));
+    return out.toSorted((a, b) => a.at.localeCompare(b.at) || a.ferret.localeCompare(b.ferret)).slice(0, MAX_GRANTS);
   }
 
   /** The session is gone for good (archived, removed): its grant goes with it. */
   async forget(ferret: string): Promise<void> {
     if (MergeGrantFerretSchema.safeParse(ferret).success)
       await this.deps.state.remove(MergeGrantsState, recordName(ferret));
+  }
+
+  /**
+   * Removes every grant whose session Ferrets says is gone (archived or removed). It is the durable counterpart of the
+   * `ferrets.changed` event: run at boot and once on the first read, so a cleanup an event lost in a crash is still done.
+   * A session Ferrets cannot answer for keeps its record, and the sweep is tried again on the next read.
+   */
+  async sweep(): Promise<void> {
+    let complete = true;
+    for (const ferret of await this.#recorded()) {
+      const standing = await this.deps.session(ferret);
+      if (standing === 'gone') await this.forget(ferret).catch(() => (complete = false));
+      else if (standing === 'unknown') complete = false;
+    }
+    this.#swept = complete;
+  }
+
+  async #sweepOnce(): Promise<void> {
+    if (!this.#swept) await this.sweep().catch(() => undefined);
+  }
+
+  /** The ferret ids with a record, as many as the scan holds. */
+  async #recorded(): Promise<readonly string[]> {
+    const listed = await this.deps.state.list(MergeGrantsState).catch((): readonly string[] => []);
+    return listed.slice(0, MAX_SCAN).map(name => name.replace(/\.json$/u, ''));
   }
 
   async #read(ferret: string): Promise<MergeGrant | undefined> {
