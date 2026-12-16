@@ -207,6 +207,20 @@ describe('speaker lock: where it does not run', () => {
     expect(fake.calls).toEqual([]);
     expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
     expect(r.logs.filter(line => line.fields?.lock === 'unavailable')).toHaveLength(1);
+    // The log carries a fixed code, never the probe's sentence (a native error's text can ride in it).
+    expect(r.logs.find(line => line.fields?.lock === 'unavailable')?.fields?.reason).toBe('not_available');
+  });
+
+  test('a probe that throws is the same: unavailable, with a fixed reason code, never the sentence', async () => {
+    const fake = new FakeEmbedder();
+    fake.available = async () => {
+      throw new Error('native boom at /secret/path');
+    };
+    const { r } = await started({ speaker: fake });
+    await heardLikeBefore(r, fake);
+    expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
+    const line = r.logs.find(entry => entry.fields?.lock === 'unavailable');
+    expect(line?.fields?.reason).toBe('probe_failed');
   });
 
   test('turned off: nothing is embedded and every voice is heard', async () => {
