@@ -116,12 +116,24 @@ describe('a clipped reading', () => {
     should(decideWatch(spec({ rules: [has] }), seen(tail), FRESH).outcome).equal('wake');
     should(evaluateRule(has, seen(clipObservationText('ERROR\n' + healthy)), FRESH).kind).equal('hit');
   });
-  test('not-contains: every outcome on a clipped reading is doubt', () => {
-    should(evaluateRule(lacks, seen(clipObservationText(healthy + 'ERROR')), FRESH)).eql({ kind: 'doubt' });
+  test('not-contains: found in the kept text is a settled pass; not found is doubt, never a hit', () => {
+    should(evaluateRule(lacks, seen(clipObservationText(healthy + 'ERROR')), FRESH)).eql({ kind: 'pass' });
     should(evaluateRule(lacks, seen(clipObservationText('x'.repeat(20000))), FRESH)).eql({ kind: 'doubt' });
-    should(decideWatch(spec({ rules: [lacks] }), seen(clipObservationText(healthy + '!')), FRESH).outcome).equal(
+    should(decideWatch(spec({ rules: [lacks] }), seen(clipObservationText('x'.repeat(20000))), FRESH).outcome).equal(
       'wake',
     );
+  });
+  test('a big healthy page that still says OK is quiet, check after check (the 16 KiB false-wake)', () => {
+    const body = clipObservationText('{"status":"ok",' + '"x":1,'.repeat(5000) + '}');
+    should(body.truncated).be.true();
+    const ok = rule({ kind: 'not-contains', text: '"status":"ok"', ignoreCase: false });
+    should(evaluateRule(ok, seen(body), FRESH)).eql({ kind: 'pass' });
+    const w = spec({ rules: [ok], decisionApi: false, modelFilter: false });
+    const d = decideWatch(w, seen(body), FRESH);
+    should(d.outcome).equal('quiet');
+    // The same phrase beyond the cut is doubt, never a quiet read of text nobody saw.
+    const gone = clipObservationText('x'.repeat(20000) + '"status":"ok"');
+    should(decideWatch(w, seen(gone), FRESH).outcome).equal('wake');
   });
   test('a whole reading under the cap is not clipped', () => {
     should(clipObservationText('short')).eql({ text: 'short', truncated: false });

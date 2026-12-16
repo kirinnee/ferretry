@@ -1,13 +1,13 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import { decide, emptyStats, recordCheck, wakeLine, type Observation } from '../../../../contract/index.ts';
-import { seen, spec } from './support.ts';
+import { seen, spec, T0 } from './support.ts';
 
 const clock = (iso: string) => (iso === '2026-12-16T09:02:00.000Z' ? '9:02 AM' : `<${iso}>`);
 const rules = spec().rules;
 
 const quietRun = (times: number) => {
-  let s = emptyStats();
+  let s = emptyStats(T0);
   for (let i = 0; i < times; i += 1) {
     s = recordCheck(s, seen({ at: i === 0 ? '2026-12-16T09:02:00Z' : '2026-12-16T09:03:00Z', value: 100 }), 'quiet');
   }
@@ -29,13 +29,13 @@ describe('wakeLine', () => {
   });
 
   test('the first check ever, and a check right after a wake, have no quiet count to report', () => {
-    should(line(emptyStats(), seen({ value: 900 }))).startWith('This is the first check.');
+    should(line(emptyStats(T0), seen({ value: 900 }))).startWith('This is the first check.');
     const woke = recordCheck(quietRun(3), seen({ value: 900 }), 'wake');
     should(line(woke, seen({ value: 900 }))).startWith('No quiet checks since the last wake.');
   });
 
   test('the times come from the passed formatter, nothing else', () => {
-    const s = recordCheck(emptyStats(), seen({ at: '2026-12-16T01:00:00Z' }), 'quiet');
+    const s = recordCheck(emptyStats(T0), seen({ at: '2026-12-16T01:00:00Z' }), 'quiet');
     should(line(s, seen({ value: 900 }))).containEql('<2026-12-16T01:00:00.000Z>');
   });
 

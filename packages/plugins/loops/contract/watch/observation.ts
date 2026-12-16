@@ -11,7 +11,8 @@ export const MAX_OBSERVATION_TEXT = 16 * 1024;
 /**
  * Clips probe output to what an observation may carry and SAYS SO. A clipped reading is not the whole reading: a rule
  * that depends on the missing tail (an `ERROR` line at the very end) cannot call it clear, so the flag travels with the
- * text and the rules send an unproven answer down the doubt path instead of reading the prefix as the whole.
+ * text. A phrase FOUND in the kept text is settled either way (it is in the whole text too); only a phrase NOT found is
+ * doubt, sent down the doubt path instead of read as absent from the whole.
  */
 export const clipObservationText = (raw: string): { readonly text: string; readonly truncated: boolean } =>
   raw.length <= MAX_OBSERVATION_TEXT

@@ -4,7 +4,7 @@
  * card proven, or anything else on a card, is the board's decision, not the watch's.
  */
 import { epochMs, type Instant } from '@ferretry/std';
-import { tickCount } from './schedule.ts';
+import { type Schedule, tickCount } from './schedule.ts';
 import type { WatchSpec } from './spec.ts';
 import type { WatchStats } from './stats.ts';
 
@@ -25,10 +25,9 @@ export const MIN_COVERAGE_PERCENT = 80;
 
 /**
  * The ticks the schedule holds for this window (see `tickCount`: the start counts, the end does not), which the timer
- * and this proof share. A window with no start to count from, or one that holds no tick, expects none to be covered.
+ * and this proof share (from the same `startedAt`). A window that holds no tick expects none to be covered.
  */
-export const expectedChecks = (watch: WatchSpec, stats: WatchStats): number =>
-  stats.startedAt === undefined ? 0 : (tickCount(watch, stats.startedAt) ?? 0);
+export const expectedChecks = (watch: WatchSpec, stats: Schedule): number => tickCount(watch, stats.startedAt) ?? 0;
 
 export const windowState = (watch: WatchSpec, now: Instant, stats: WatchStats): WindowReport => {
   const until = watch.window === 'forever' ? undefined : epochMs(watch.window.until);

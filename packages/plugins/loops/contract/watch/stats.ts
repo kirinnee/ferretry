@@ -27,15 +27,17 @@ export interface WatchStats extends Previous {
   /** The SCHEDULED start of the last tick that ran: the watch's place on its grid (see `Schedule`). */
   readonly lastTickAt?: Instant | undefined;
   /**
-   * When the watch began: the first tick of its grid. The daemon should pass it to {@link emptyStats} so a long outage at
-   * the start is visible to the window's coverage check; otherwise it is the first tick's time.
+   * When the watch began: the first tick of its grid. REQUIRED, and the ONE home of this fact: the timer (`nextRunAt`,
+   * `dueTick`) and the window's proof (`expectedChecks`) both read it from here, so they cannot count from different
+   * starts. It is set once by {@link emptyStats} and never filled in from a check, because a first check that runs late
+   * (a daemon that was down) would otherwise hide the missed ticks from the coverage proof.
    */
-  readonly startedAt?: Instant | undefined;
+  readonly startedAt: Instant;
   /** Set when the lead or the owner stopped the watch. */
   readonly stoppedAt?: Instant | undefined;
 }
 
-export const emptyStats = (startedAt?: Instant): WatchStats => ({
+export const emptyStats = (startedAt: Instant): WatchStats => ({
   checks: 0,
   wakes: 0,
   quietRun: 0,
@@ -69,7 +71,6 @@ export const recordCheck = (
     lastFingerprint: good && observation.fingerprint !== undefined ? observation.fingerprint : stats.lastFingerprint,
     lastRunAt: observation.at,
     lastTickAt: tickAt,
-    startedAt: stats.startedAt ?? tickAt,
   };
 };
 

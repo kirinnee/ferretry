@@ -10,13 +10,14 @@
  */
 import { epochMs, instantFromEpochMs, type Instant } from '@ferretry/std';
 import type { WatchSpec } from './spec.ts';
+import type { WatchStats } from './stats.ts';
 
-/** Where a watch is on its grid: when it began, and the scheduled start of the last tick it ran. */
-export interface Schedule {
-  readonly startedAt: Instant;
-  /** The SCHEDULED start of the last tick that ran (not when its probe finished). Absent before the first. */
-  readonly lastTickAt?: Instant | undefined;
-}
+/**
+ * Where a watch is on its grid: when it began, and the scheduled start of the last tick it ran (not when its probe
+ * finished; absent before the first). It is a slice of {@link WatchStats} ON PURPOSE, not a second record: the timer and
+ * the window proof read the same `startedAt`, so a caller passes the stored stats and the two cannot disagree.
+ */
+export type Schedule = Pick<WatchStats, 'startedAt' | 'lastTickAt'>;
 
 const stepMs = (watch: WatchSpec): number => watch.everySec * 1000;
 

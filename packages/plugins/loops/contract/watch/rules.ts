@@ -37,10 +37,10 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
       if (observation.text === undefined) return DOUBT;
       const found = includes(observation.text, rule.text, rule.ignoreCase);
       if (rule.kind === 'contains' && found) return hit('the text held a watched phrase');
-      // A clipped reading settles only a phrase that was found where the rule wakes on it. Everything else about it is
-      // doubt: the missing tail may hold the phrase (so no phrase can be called absent, and a
-      // phrase found is only proof for the rule that wakes on finding it), and this file does not argue about tails.
-      if (observation.truncated === true) return DOUBT;
+      // A clipped reading settles a phrase that was FOUND, whichever rule it is: a literal substring of the kept text is
+      // in the whole text too, and no missing tail can take it out (`contains` hit above; `not-contains` a pass below).
+      // Only a phrase NOT found is doubt: the missing tail may hold it, so it can be neither called absent nor present.
+      if (!found && observation.truncated === true) return DOUBT;
       if (rule.kind === 'contains') return PASS;
       return found ? PASS : hit('the text lacked a watched phrase');
     }
