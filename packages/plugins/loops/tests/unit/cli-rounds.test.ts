@@ -272,6 +272,20 @@ describe('fy round show', () => {
     expect(JSON.parse(json.out.join(''))).toEqual(round);
   });
 
+  test('a finding with a file and no line shows the file alone', async () => {
+    const { line: _line, ...noLine } = FINDING;
+    const r = rig({ ...round, round: { ...round.round, findings: [noLine] } });
+    expect(await r.run('round show', ['F12'])).toBe(0);
+    expect(r.out.join('')).toContain('fnd-1  iss-1  high rules src/a.ts  by fy-helper');
+  });
+
+  test('a finding with no file shows no place at all', async () => {
+    const { file: _file, line: _line, ...noPlace } = FINDING;
+    const r = rig({ ...round, round: { ...round.round, findings: [noPlace] } });
+    expect(await r.run('round show', ['F12'])).toBe(0);
+    expect(r.out.join('')).toContain('fnd-1  iss-1  high rules  by fy-helper');
+  });
+
   test('a task is needed, and a round is a whole number', async () => {
     const r = rig(empty);
     expect(await r.run('round show', [])).toBe(2);
@@ -448,6 +462,26 @@ describe('fy round show follows the cursors to the end (review round 2)', () => 
     expect(await r.show()).toBe(0);
     expect(r.out.join('')).toContain('finding 1');
     expect(r.out.join('')).toContain('finding 2');
+  });
+
+  test('a later page that names no round adds no findings and keeps the first page’s', async () => {
+    const later: RoundsAnswer = { ...page([], [2], { findings: null, rulings: null }), round: null };
+    const r = rigPages([page([1], [1], { findings: '1', rulings: '1' }), later]);
+    expect(await r.show({ json: true })).toBe(0);
+    const whole = JSON.parse(r.out.join('')) as RoundsAnswer;
+    expect(whole.round?.findings.map(each => each.id)).toEqual(['fnd-1']);
+    expect(whole.rulings.map(each => each.finding.id)).toEqual(['fnd-1', 'fnd-2']);
+  });
+
+  test('rulings alone can run past the first page when the task has no round yet', async () => {
+    const first: RoundsAnswer = { ...page([], [1], { findings: null, rulings: '1' }), round: null };
+    const last: RoundsAnswer = { ...page([], [2], { findings: null, rulings: null }), round: null };
+    const r = rigPages([first, last]);
+    expect(await r.show({ json: true })).toBe(0);
+    const whole = JSON.parse(r.out.join('')) as RoundsAnswer;
+    expect(whole.round).toBeNull();
+    expect(whole.rulings.map(each => each.finding.id)).toEqual(['fnd-1', 'fnd-2']);
+    expect(r.sent.map(each => each.query)).toEqual([undefined, { findingsAfter: 'end', rulingsAfter: '1' }]);
   });
 
   test('a daemon that answers the same cursor again is an error, not an endless loop', async () => {

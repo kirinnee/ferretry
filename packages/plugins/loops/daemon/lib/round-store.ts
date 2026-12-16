@@ -459,16 +459,6 @@ export class RoundStore {
     );
   }
 
-  async findingCount(task: string, round: number): Promise<number> {
-    const rows = unwrap(
-      await this.db.read<{ n: number }>('SELECT count(*) AS n FROM findings WHERE task = ? AND round = ? LIMIT 1', [
-        task,
-        round,
-      ]),
-    );
-    return rows[0]?.n ?? 0;
-  }
-
   /**
    * The request a caller already made under this id, if any. The request row's digest is the identity: the same id with the same
    * payload is a RETRY (answered with where it first landed, however the round has moved since) and the same id with anything
