@@ -54,7 +54,10 @@ export class FakeGithub {
   readonly knownAccounts = new Set<GitAccountId>([FAKE_ACCOUNT]);
   readonly #resources = new Map<string, Resource>();
   readonly #handlers = new Map<string, FakeHandler>();
-  readonly #failures = new Map<string, { status: number; headers: Readonly<Record<string, string>> }>();
+  readonly #failures = new Map<
+    string,
+    { status: number; headers: Readonly<Record<string, string>>; message: string }
+  >();
   #version = 0;
 
   /** Serves `value` at `path` (query keys other than `page` and `per_page` are part of the identity). */
@@ -73,8 +76,8 @@ export class FakeGithub {
   }
 
   /** Every call to `path` answers `status` with no body, until `clearFailure`; `headers` use the seam's names (`retryAfter`). */
-  fail(path: string, status: number, headers: Readonly<Record<string, string>> = {}): void {
-    this.#failures.set(this.#key(path), { status, headers });
+  fail(path: string, status: number, headers: Readonly<Record<string, string>> = {}, message = 'fake failure'): void {
+    this.#failures.set(this.#key(path), { status, headers, message });
   }
   clearFailure(path: string): void {
     this.#failures.delete(this.#key(path));
@@ -173,7 +176,7 @@ export class FakeGithub {
     if (failure !== undefined)
       return {
         status: failure.status,
-        body: { message: 'fake failure' },
+        body: { message: failure.message },
         headers: { ...rate(true), ...failure.headers },
       };
     const handler = this.#handlers.get(`${call.method} ${url.pathname}`);

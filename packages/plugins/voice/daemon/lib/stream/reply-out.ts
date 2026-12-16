@@ -117,8 +117,8 @@ export interface ReplyOutHost {
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly ended: () => boolean;
-  /** The person cut the reply off: tell the ferret what was heard once nobody is speaking, `ms` from now. */
-  readonly noteSoon: (ms: number) => void;
+  /** The person cut the reply off (`voiced`: by the words of that spoken turn): tell the ferret what was heard once nobody is speaking, `ms` from now. */
+  readonly noteSoon: (ms: number, voiced?: number) => void;
   /** The pause that ends a turn, in milliseconds (the cut-off note waits for it). */
   readonly pauseMs: () => number;
   /** Samples (any number: the last frame is zero padded) to Opus packets, one per 40 ms frame, in order. Rejects when the codec is gone. */
@@ -310,7 +310,7 @@ export class ReplyOut {
   onFrame(text: string): void {
     const frame = decodeLineFrame(text);
     if (frame.t === 'hush') {
-      this.hush(frame.cut);
+      this.hush(frame.cut, frame.turn);
       return;
     }
     if (frame.t === 'drop') {
@@ -368,10 +368,10 @@ export class ReplyOut {
    * ignores any sound of a line it sent before it hushed. With `cut` the PERSON stopped it, and the ferret is told what was heard
    * (the note rides the next message, or goes alone once nobody is speaking); without, a reading was replaced.
    */
-  private hush(cut?: SpeechCut): void {
+  private hush(cut?: SpeechCut, voiced?: number): void {
     if (cut === undefined) this.said.clear();
     else {
-      if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs());
+      if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs(), voiced);
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;
