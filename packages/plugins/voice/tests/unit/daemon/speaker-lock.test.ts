@@ -641,6 +641,49 @@ describe('speaker lock: learning again after "me"', () => {
     expect(heard(lock, tv, LOUD).label).toBe('other');
     expect(heard(lock, A, LOUD).label).toBe('other');
   });
+  /** The TV enrolled first and was thrown away; the person is half learned (1.5 s, loud), then the TV alone opens a second question. */
+  const askedWhileHalfLearned = (lock: SpeakerLock = new SpeakerLock()): SpeakerLock => {
+    clock = 0;
+    for (let index = 0; index < 5; index += 1) heard(lock, tv, QUIET);
+    lock.judge(turn());
+    for (let index = 0; index < 8; index += 1) heard(lock, A, QUIET);
+    expect(lock.judge(turn()).asked).toBe(0);
+    expect(lock.answer(0, 'me', clock)).toBe(true);
+    for (let index = 0; index < 4; index += 1) heard(lock, tv, QUIET);
+    lock.beginTurn();
+    for (let index = 0; index < 2; index += 1) expect(heard(lock, A, LOUD).label).toBe('me');
+    lock.judge(turn());
+    expect(lock.state).toBe('learning');
+    clock += ASK_COOLDOWN_MS;
+    lock.beginTurn();
+    for (let index = 0; index < 6; index += 1) heard(lock, tv, QUIET);
+    expect(lock.judge(turn({ hasMe: false, best: 0 })).asked).toBe(1);
+    return lock;
+  };
+  const learnedAgain = (lock: SpeakerLock): void => {
+    clock += 61_000;
+    for (let index = 0; index < 8; index += 1) expect(heard(lock, A, -5).label).toBe('me');
+    expect(lock.state).toBe('locked');
+    expect(lock.voices).toBe(1);
+  };
+
+  test('a second `me` while the person is only half learned discards that print without throwing it: they are learned again', () => {
+    const lock = askedWhileHalfLearned();
+    expect(lock.answer(1, 'me', clock)).toBe(true);
+    expect(lock.voices).toBe(0);
+    expect(heard(lock, tv, LOUD).label).toBe('other');
+    learnedAgain(lock);
+  });
+
+  test('`admit` while the person is only half learned lets nothing in: the question closes and they are learned as before', () => {
+    const lock = askedWhileHalfLearned();
+    const before = lock.voices;
+    expect(lock.answer(1, 'admit', clock)).toBe(true);
+    expect(lock.ask).toBeUndefined();
+    expect(lock.voices).toBe(before);
+    expect(heard(lock, tv, LOUD).label).toBe('other');
+    learnedAgain(lock);
+  });
 });
 
 describe('speaker lock: no new question for a while after an answer', () => {

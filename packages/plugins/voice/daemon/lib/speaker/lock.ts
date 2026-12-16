@@ -295,6 +295,8 @@ export class SpeakerLock {
    * The person's answer to the open question. A stale id (not the open one) changes nothing and returns `false`.
    * `me` starts learning again from the NEXT windows; `admit` accepts the voice of the last minute's `other` windows as well;
    * `ignore` keeps dropping it and never asks again.
+   * While the voiceprint is still being learned (again), `admit` lets nothing in: an admitted voice would become the print the next windows
+   * are enrolled into, a blend of the other voice and the person; the question closes and the learning goes on.
    */
   answer(ask: number, answer: SpeakerAnswer, nowMs: number): boolean {
     if (this.openAsk === undefined || ask !== this.openAsk) return false;
@@ -303,14 +305,17 @@ export class SpeakerLock {
     if (answer === 'ignore') this.ignored = true;
     else if (answer === 'me') {
       // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
-      // (Every voice thrown away stays recognised: a second `me` in one call must not let the first one back in.)
-      this.thrown = [...this.thrown, ...this.voiceprints.map(voiceprint => voiceprint.unit)].slice(
-        -this.t.voiceprintsMax,
-      );
+      // (Every LOCKED voice thrown away stays recognised: a second `me` in one call must not let the first one back in.) A print
+      // that never locked is the person's own half-learned voice (only loud windows that are not a thrown voice are learned while
+      // learning again): it is discarded WITHOUT being thrown, or every window of theirs would match it and they could never be learned.
+      if (this.state === 'locked')
+        this.thrown = [...this.thrown, ...this.voiceprints.map(voiceprint => voiceprint.unit)].slice(
+          -this.t.voiceprintsMax,
+        );
       this.voiceprints = [];
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
-    } else {
+    } else if (this.state === 'locked') {
       const recent = this.rejectedSince(nowMs);
       const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
       if (unit !== undefined && this.voiceprints.length < this.t.voiceprintsMax)
