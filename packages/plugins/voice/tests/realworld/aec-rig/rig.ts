@@ -36,6 +36,32 @@ const STANDARD_REPLY = [
   'I moved the write before the redirect, and the tests pass now.',
 ] as const;
 const RATE = 16_000;
+
+/** KWS spike: 6 s of music with no speech (chords on a beat, a noise hi-hat), about as loud as a voice clip. */
+function musicClip(): Float32Array {
+  const out = new Float32Array(RATE * 6);
+  const chords = [
+    [261.6, 329.6, 392],
+    [220, 261.6, 329.6],
+    [174.6, 220, 261.6],
+    [196, 246.9, 293.7],
+  ];
+  let seed = 7;
+  for (let i = 0; i < out.length; i += 1) {
+    const t = i / RATE;
+    const chord = chords[Math.floor(t / 1.5) % chords.length] ?? [];
+    const beat = t % 0.5;
+    let v = 0;
+    for (const f of chord) v += Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(4 * Math.PI * f * t);
+    v *= 0.12 * (0.6 + 0.4 * Math.exp(-beat * 6));
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const noise = (seed / 0x7fffffff) * 2 - 1;
+    v += 0.15 * noise * Math.exp(-((t + 0.25) % 0.5) * 40);
+    v += 0.4 * Math.sin(2 * Math.PI * 55 * t) * Math.exp(-beat * 10);
+    out[i] = Math.max(-1, Math.min(1, v * 0.6));
+  }
+  return out;
+}
 /** The lines the cell's reply is spoken in. */
 const replyOf = (cell: Cell): readonly string[] => cell.reply ?? STANDARD_REPLY;
 const replyMsOf = (shared: { readonly replyMs: ReadonlyMap<string, number> }, cell: Cell): number =>
@@ -316,7 +342,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
     const clips = new Map<string, { samples: Float32Array; onsetMs: number }>();
     for (const cell of [...CELLS, CONTROL]) {
       if (cell.words === undefined || clips.has(cell.words)) continue;
-      const heard = (await engines.reply.speak(cell.words)).samples;
+      const heard = cell.words === '#music' ? musicClip() : (await engines.reply.speak(cell.words)).samples;
       const samples = Float32Array.from(heard, sample => sample * PERSON_GAIN);
       clips.set(cell.words, { samples, onsetMs: onsetMs(samples) });
     }

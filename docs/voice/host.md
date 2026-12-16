@@ -68,6 +68,24 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   both: creator, both licences with links, the weights' address (https://huggingface.co/csukuangfj/speaker-embedding-models) and the sherpa-onnx ONNX
   export it comes from, and that the export was converted from NeMo to ONNX by that project. `fyd --check` probes the program like the others; a
   loaded-model probe is not added (it would read 40 MB and start an extractor to say what the `voice` line's addon load already says).
+- **The keyword spotter (a stop word over a playing reply).** While a reply plays, a small streaming model hears EVERY uplink sample for
+  "stop", "wait", "hold on", "pause", "cancel" and "no", independent of the turn machine, so a word the speech detector never opened a turn for
+  still cuts the reply. It is the **speech worker program run as a second thread** (`daemon/worker/speech.worker.ts`, loaded with the spotter instead
+  of an engine), so its decoding runs beside Parakeet and never on the daemon's event loop; the daemon's end is `daemon/lib/engine/keyword-engine.ts`
+  and the stream's is `daemon/lib/stream/keyword-spotter.ts`. It needs the native sherpa-onnx library (the same addon the speaker program uses), so a
+  machine on the WebAssembly engine has no spotter. **The model** (the k2-fsa `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`: int8 encoder and joiner,
+  fp32 decoder, vocabulary and its sample keyword file, 6,038,918 bytes in all, each pinned by size and SHA-256 in `KWS_FILES`) lives in
+  `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit) in the background right
+  after a speech Install, or at the first use on a machine that has the native library and not the files, and is re-proved against its pins at every
+  load. **The hit rule**: inside an open or finishing turn a hit becomes that turn's words now and its final words; with no turn open it is a bare-stop
+  turn of its own, and only when the uplink was LOUD (RMS ≥ 0.05) where the keyword began (the reply's own echo, after the page's canceller, is far
+  quieter than a voice). Every hit is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as
+  on the page, which still decides every cut). **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
+  off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's.
+  **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (the model’s page, https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01;
+  source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), which an AGPL-3.0-only product may redistribute with attribution. They were
+  trained on GigaSpeech XL, whose AUDIO is gated to "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech);
+  whether a data term reaches trained weights is unsettled. **It must not ship in a release until the owner rules on that.**
 - **Priority, and the slice.** On Linux and macOS the host lowers its own priority (`nice +10`). Placing it in
   `<product>_voice.slice` the way ferrets are placed in the fleet slice needs `systemd-run` (a kernel `SpawnOptions.slice`
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for

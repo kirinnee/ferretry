@@ -1,0 +1,292 @@
+import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
+import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
+import type { EnginePathsPort, KeywordThread } from '../../../daemon/lib/engine/ports.ts';
+import type { KeywordCall } from '../../../daemon/lib/engine/protocol.ts';
+import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
+import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
+
+/**
+ * The machine's keyword engine against a fake thread: the DECISIONS (when it hands a stream a port and when it says "none", when
+ * the model is fetched, when the thread is loaded, ended and given up on), never the spotter itself (the AEC rig's keyword cells).
+ */
+
+const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
+const pin = (role: string, text: string): EngineFile => ({
+  role,
+  label: role,
+  url: `https://www.modelscope.cn/x/${role}`,
+  bytes: bytesOf(text).byteLength,
+  sha256: createHash('sha256').update(bytesOf(text)).digest('hex'),
+});
+
+const TARGET: NativeTarget = {
+  key: 'test-x64',
+  files: [pin(NATIVE_ADDON_ROLE, 'addon'), pin('libsherpa-onnx-c-api.so', 'c api')],
+};
+const NATIVE: NativeParts = { target: TARGET, threads: () => 4, platform: 'test-x64' };
+const MODEL_TEXTS: Record<string, string> = {
+  'kws-encoder': 'encoder',
+  'kws-decoder': 'decoder',
+  'kws-joiner': 'joiner',
+  'kws-tokens': 'tokens',
+  'kws-keywords': 'keywords',
+};
+const MODEL: readonly EngineFile[] = Object.entries(MODEL_TEXTS).map(([role, text]) => pin(role, text));
+const NATIVE_TEXTS: Record<string, string> = { [NATIVE_ADDON_ROLE]: 'addon', 'libsherpa-onnx-c-api.so': 'c api' };
+
+class Files implements EnginePathsPort {
+  readonly held = new Map<string, Uint8Array>();
+  constructor(private readonly dir: string) {}
+  pathOf(file: { role: string }) {
+    return `/state/voice/models/${this.dir}/${file.role}`;
+  }
+  async freeBytes() {
+    return undefined;
+  }
+  async size(file: { role: string }) {
+    return this.held.get(file.role)?.byteLength;
+  }
+  async write(file: { role: string }, bytes: Uint8Array) {
+    this.held.set(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
+  }
+  async remove(file: { role: string }) {
+    this.held.delete(file.role);
+  }
+}
+
+class Timers {
+  readonly pending: { readonly run: () => void; live: boolean }[] = [];
+  after = (_duration: unknown, run: () => void): (() => void) => {
+    const timer = { run, live: true };
+    this.pending.push(timer);
+    return () => {
+      timer.live = false;
+    };
+  };
+  fire(): void {
+    for (const timer of this.pending.splice(0)) if (timer.live) timer.run();
+  }
+}
+
+interface Script {
+  loadFails?: boolean;
+  /** The next feed answers this hit. */
+  hit?: { keyword: string; agoS: number };
+  feedError?: Error;
+}
+
+class ThreadFake implements KeywordThread {
+  readonly requests: KeywordCall[] = [];
+  terminated = false;
+  private listeners: ((stopped?: string) => void)[] = [];
+  constructor(private readonly script: Script) {}
+  async call(request: KeywordCall) {
+    this.requests.push(request);
+    if (this.terminated) throw new ChildStopped('stopped');
+    switch (request.kind) {
+      case 'kws-load':
+        if (this.script.loadFails) throw new Error('libstdc++.so.6: cannot open shared object file');
+        return { id: 1, ok: true as const, kind: 'kws-load' as const, loadMs: 9 };
+      case 'kws-feed': {
+        if (this.script.feedError !== undefined) throw this.script.feedError;
+        const hit = this.script.hit;
+        this.script.hit = undefined;
+        return { id: 1, ok: true as const, kind: 'kws-feed' as const, ...(hit === undefined ? {} : { hit }) };
+      }
+      case 'kws-reset':
+        return { id: 1, ok: true as const, kind: 'kws-reset' as const };
+      case 'release':
+        return { id: 1, ok: true as const, kind: 'release' as const };
+    }
+  }
+  async terminate() {
+    this.terminated = true;
+  }
+  onEnd(listener: (stopped?: string) => void) {
+    this.listeners.push(listener);
+  }
+  end(stopped?: string) {
+    this.terminated = true;
+    for (const listener of this.listeners) listener(stopped);
+  }
+}
+
+function rig(options: { native?: NativeParts | undefined; engine?: boolean; model?: boolean; script?: Script } = {}) {
+  const engineFiles = new Files('parakeet');
+  const files = new Files('kws');
+  if (options.engine !== false)
+    for (const file of TARGET.files) engineFiles.held.set(file.role, bytesOf(NATIVE_TEXTS[file.role] ?? ''));
+  if (options.model === true)
+    for (const file of MODEL) files.held.set(file.role, bytesOf(MODEL_TEXTS[file.role] ?? ''));
+  const threads: ThreadFake[] = [];
+  const timers = new Timers();
+  const requested: string[] = [];
+  const logged: string[] = [];
+  const script = options.script ?? {};
+  const engine = new KeywordEngine({
+    http: {
+      request: async url => {
+        requested.push(url);
+        const role = url.split('/').at(-1) ?? '';
+        return new Response(bytesOf(MODEL_TEXTS[role] ?? '') as BodyInit);
+      },
+    },
+    clock: { after: timers.after as never },
+    engineFiles,
+    files,
+    native: 'native' in options ? options.native : NATIVE,
+    model: MODEL,
+    keywords: '▁ST O P @STOP\n',
+    start: () => {
+      const thread = new ThreadFake(script);
+      threads.push(thread);
+      return thread;
+    },
+    log: { info: message => logged.push(message), warn: message => logged.push(message) },
+  });
+  return { engine, engineFiles, files, threads, timers, requested, logged, script };
+}
+
+const SECOND = new Float32Array(16_000);
+
+describe('when this machine has no spotter', () => {
+  test('no native build: no port, nothing fetched or started', async () => {
+    const test = rig({ native: { target: undefined, threads: () => 1, platform: 'test-x64' } });
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.threads).toHaveLength(0);
+    expect(test.requested).toHaveLength(0);
+  });
+
+  test('the native library is not installed: no port, and the model is not fetched for a machine that cannot use it', async () => {
+    const test = rig({ engine: false });
+    expect(await test.engine.open()).toBeUndefined();
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(0);
+    expect(test.threads).toHaveLength(0);
+  });
+
+  test('the model is not on disk: no port now, and it is fetched in the background for the next stream', async () => {
+    const test = rig();
+    expect(await test.engine.open()).toBeUndefined();
+    await test.engine.settled();
+    expect(test.requested.map(url => url.split('/').at(-1))).toEqual(MODEL.map(file => file.role));
+    expect(await test.engine.open()).toBeDefined();
+  });
+
+  test('a download that fails leaves the machine without a spotter, tries again only after the hold, and throws at nobody', async () => {
+    const test = rig();
+    (test.files as { put: Files['put'] }).put = async () => {
+      throw new Error('no network');
+    };
+    expect(await test.engine.open()).toBeUndefined();
+    await test.engine.settled();
+    const asked = test.requested.length;
+    expect(test.logged).toContain('voice.keywords.fetch_failed');
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(asked);
+    test.timers.fire();
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested.length).toBeGreaterThan(asked);
+  });
+});
+
+describe('with the library and the model', () => {
+  test('a port feeds the thread the stream’s audio and answers its hit', async () => {
+    const test = rig({ model: true });
+    const port = await test.engine.open();
+    expect(test.threads).toHaveLength(1);
+    expect(test.threads[0]?.requests[0]).toMatchObject({
+      kind: 'kws-load',
+      keywords: '▁ST O P @STOP\n',
+      paths: { encoder: '/state/voice/models/kws/kws-encoder', keywords: '/state/voice/models/kws/kws-keywords' },
+    });
+    expect(await port?.feed(SECOND)).toBeUndefined();
+    test.script.hit = { keyword: 'STOP', agoS: 0.3 };
+    expect(await port?.feed(SECOND)).toEqual({ keyword: 'STOP', agoS: 0.3 });
+  });
+
+  test('two streams are two keys on one thread', async () => {
+    const test = rig({ model: true });
+    const first = await test.engine.open();
+    const second = await test.engine.open();
+    await first?.feed(SECOND);
+    await second?.feed(SECOND);
+    expect(test.threads).toHaveLength(1);
+    const keys = test.threads[0]?.requests.flatMap(request => (request.kind === 'kws-feed' ? [request.key] : []));
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  test('a reset and a close let go of the stream’s handle on the thread', async () => {
+    const test = rig({ model: true });
+    const port = await test.engine.open();
+    await port?.reset();
+    port?.close();
+    expect(test.threads[0]?.requests.filter(request => request.kind === 'kws-reset')).toHaveLength(2);
+    // a closed port hears nothing more
+    expect(await port?.feed(SECOND)).toBeUndefined();
+  });
+
+  test('a feed that fails hears nothing and never throws', async () => {
+    const test = rig({ model: true, script: { feedError: new ChildStopped('the host stopped') } });
+    const port = await test.engine.open();
+    expect(await port?.feed(SECOND)).toBeUndefined();
+  });
+
+  test('a model file that is not its pin is deleted and the stream runs without a spotter', async () => {
+    const test = rig({ model: true });
+    test.files.held.set('kws-encoder', bytesOf('encodex'));
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.files.held.has('kws-encoder')).toBe(false);
+    expect(test.threads).toHaveLength(0);
+  });
+
+  test('a library that is not its pin is left alone (the speech engine says and fixes its own) and there is no port', async () => {
+    const test = rig({ model: true });
+    test.engineFiles.held.set(NATIVE_ADDON_ROLE, bytesOf('addox'));
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.engineFiles.held.has(NATIVE_ADDON_ROLE)).toBe(true);
+  });
+
+  test('a thread that will not load is not tried again until a restart', async () => {
+    const test = rig({ model: true, script: { loadFails: true } });
+    expect(await test.engine.open()).toBeUndefined();
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.threads).toHaveLength(1);
+    expect(test.logged).toContain('voice.keywords.load_error');
+  });
+
+  test('a host that stops is started again at the next open, until it has stopped three times in a row', async () => {
+    const test = rig({ model: true });
+    for (let stops = 1; stops <= 3; stops += 1) {
+      expect(await test.engine.open()).toBeDefined();
+      test.threads.at(-1)?.end(`it stopped ${String(stops)}`);
+    }
+    expect(await test.engine.open()).toBeUndefined();
+    expect(test.threads).toHaveLength(3);
+    expect(test.logged).toContain('voice.keywords.given_up');
+  });
+
+  test('the idle timer ends the thread after releasing its handles; a later open loads again', async () => {
+    const test = rig({ model: true });
+    await test.engine.open();
+    test.timers.fire();
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+    expect(test.threads[0]?.requests.map(request => request.kind)).toContain('release');
+    expect(test.threads[0]?.terminated).toBe(true);
+    expect(await test.engine.open()).toBeDefined();
+    expect(test.threads).toHaveLength(2);
+  });
+});
