@@ -9,21 +9,60 @@
  *   - `interruptWork`  three real words, or a stop word, while the ferret works (the spoken reply is stopped with it).
  *
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
- * nor interrupt the ferret's work, and the machine does not send them. A STOP WORD THE REPLY ITSELF IS SAYING (review 3423 fix 4:
- * "no" heard while the reply says "no") never counts either, but only while reply sound can still be heard (some played within
- * {@link ECHO_TAIL_MS}; review 3423 r3): it is taken out of the words first, and what is left is judged as any words are
- * (`isEchoOf`, then two real words stop the reply and three interrupt the work), so the reply's own "Hold on" or "No, that is
- * fine" coming back acts on nothing a person's words would not. A pause they started is given back by the confirm
- * machine's own timer, so an echo costs a moment of the reply, never the reply.
+ * nor interrupt the ferret's work, and the machine does not send them. A turn that holds a STOP WORD (review 3423 fix 4: "no"
+ * heard while the reply says "no") is the reply's own only by ONE text rule against the moment it was heard: every word of it but
+ * a hesitation ("um") is, in order, among the words the reply was AUDIBLY saying from {@link RECENT_MS} (and the playback delay the
+ * player's clock does not hold, {@link UNKNOWN_LATE_MS}) before the turn's start to its end (the word clock's audible place,
+ * `word-clock.ts`, stamped as each microphone unit was captured; the start is where the machine placed the turn, the end the last
+ * unit the person's sound was loud in), and a stop PHRASE ("hold on") is there only as the reply said it, word for word next to
+ * each other. Then it decides nothing. Anything else counts
+ * as any words do (a stop word stops the reply; two real words stop it and three interrupt the work, unchanged), so a person's
+ * "Stop." is never lost to a story that said "stop" seconds before, and "Hold on." over a reply saying "carry on" is the person.
+ * No word's time is guessed, and no single word is matched on its own: the whole turn is, or nothing is. A pause they started
+ * is given back by the confirm machine's own timer, so an echo costs a moment of the reply, never the reply.
  *
  * TIME is counted in the 40 ms microphone units it is fed (they arrive in real time), so a paused or muted microphone never
  * makes a pause run out by itself; the panel releases a pause when the microphone goes away.
  */
-import type { StreamSnapshot } from '../../../contract/index.ts';
-import { ECHO_TAIL_MS, ECHO_WORDS_KEPT, UNIT_MS, hasStopWord, isEchoOf, wordsOf } from '../../../contract/index.ts';
+import type { SampleCut, StreamSnapshot } from '../../../contract/index.ts';
+import {
+  ECHO_TAIL_MS,
+  ECHO_WORDS_KEPT,
+  FILLERS,
+  UNIT_MS,
+  hasStopWord,
+  isEchoOf,
+  wordsOf,
+} from '../../../contract/index.ts';
 import { createBargeInDetector, createSpeechCount } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeechWins } from './speech-wins.ts';
+import { createWordClock, type SoundingWords } from './word-clock.ts';
+import type { LineWordsEvent } from '../stream/voice-stream.ts';
+
+/**
+ * How long before a turn's start the reply's audible words still count as what the turn may be hearing back (ms). An echo's
+ * start lands INSIDE the word it is hearing: the trail stamps each microphone unit with where the person's ears were in the reply
+ * when it was captured, and the rig's loop (a person alone) puts the first loud unit 96-120 ms after the sound. So the window
+ * needs only that loop's slack before the start. It must stay short: in the rig's `sw-wait` cell (three runs, two browsers) the
+ * person's "Wait." starts 0.22-0.35 s after the reply's own "wait," hands over to its next word, and 1.5 s (or anything over
+ * about 0.25 s) took the person's word for the reply's. What this leaves out: a word recognition takes from the machine's
+ * 0.3 s lead-in before the start it placed (`LEAD_IN`, `session.ts`) is not in the window, so an echo whose first word was
+ * only in that lead-in counts as the person (it stops the reply; the rig sends no echo turn in any cell).
+ */
+const RECENT_MS = 200;
+/**
+ * How much later than the real audible place a unit's `place` may be when nothing says (ms): the output delay the player's clock
+ * (`currentTime - outputLatency`) does not hold, while the page's echo canceller has measured no delay: whether or not the browser
+ * reports a latency, since a reported one says nothing of the element's own buffering (review 3454 r4: 150 ms reported, 250 ms
+ * buffered). It is the delay the canceller is built to find (its search reaches 0-500 ms, `echo-canceller.ts`), so the window
+ * reaches as far back as any echo the page expects can lie: a Bluetooth A2DP speaker adds about 100-300 ms and the review's
+ * replay 300 ms unreported plus a 96 ms capture loop. The cost: a person's own stop word said within this of the reply saying the SAME stop word is taken for the reply's
+ * (as base did for any such word); a re-said one, during the pause their voice made, counts.
+ */
+export const UNKNOWN_LATE_MS = 500;
+/** How long the reply's audible words are kept (ms): a turn's words arrive up to a few seconds after it began. */
+const TRAIL_MS = 12_000;
 
 export interface BargeEffects {
   readonly pause: () => void;
@@ -39,6 +78,12 @@ export interface BargeWiring {
    * `working`: the ferret is. `sounding`: the reply's sound is actually in the player (left out, the same as `armed`).
    * `echo`: the echo the page's canceller expects is left in this unit (`MicUnit.echo`): while armed, sound under twice it never counts.
    * `raw`: the unit before the canceller, given only where the canceller changed it (`MicUnit.raw`).
+   * `place`: where the person's ears were in the reply's sound WHEN THE UNIT WAS CAPTURED (`MicUnit.place`, stamped before the
+   * encode and carried through it): never read from the player here, since a unit can be delivered long after it was heard.
+   * Left out, nothing was said then.
+   * `late`: how much later than the real audible place `place` may be (ms): the output delay the player's clock does not hold,
+   * as the page's echo canceller has MEASURED it (`playback-late.ts`). Left out (nothing measured yet, a reported latency or
+   * not), it is not known: {@link UNKNOWN_LATE_MS}.
    *
    * NEVER WORSE THAN NO CANCELLER. A baseline detector hears every unit exactly as it would with no canceller (`raw`, or the unit
    * itself; no echo claimed) and is never reset from outside. Barge-in fires only on a unit where it fires, so a path that makes no
@@ -55,14 +100,19 @@ export interface BargeWiring {
     sounding?: boolean,
     echo?: number,
     raw?: Int16Array,
+    place?: SampleCut,
+    late?: number,
   ): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
    * words count as talking over the reply, `barge-confirm.ts`).
    */
   snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began'>): void;
-  /** The text of a piece of the reply that is being played: its words are what an echo is compared with. */
-  spoken(text: string): void;
+  /**
+   * The text of a piece of the reply that is being played: its words are what an echo is compared with. `timed` (the same piece
+   * with where each word starts in its sound) feeds the word clock: what makes a stop word the reply's own, and only then.
+   */
+  spoken(text: string, timed?: LineWordsEvent): void;
   /**
    * A new reply begins now (the machine's voice switched to another reading, which no microphone unit need see): its echo memory
    * starts empty, so only its own words count. The old reply's words stay for a turn that was already in flight.
@@ -92,27 +142,37 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   });
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
-  /** The last unit that carried the reply's sound: its stop words count only while it can still be heard. */
-  let heardAt = Number.NEGATIVE_INFINITY;
+  /** The word clock of the lines the machine speaks, and the word it was saying at each unit its sound was heard, oldest first. */
+  const clock = createWordClock();
+  const trail: { readonly unit: number; readonly said: SoundingWords }[] = [];
+  /** The units the person's sound was loud in (after the canceller: what the machine hears), oldest first: where a turn ends. */
+  const louds: number[] = [];
   let openTurn = 0;
   let working = false;
+  /** The playback delay the clock does not hold, as of the newest unit (ms). */
+  let lateMs = UNKNOWN_LATE_MS;
   const act = (action: BargeAction | undefined): void => {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw) {
+    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
       const unit = units;
+      lateMs = late ?? UNKNOWN_LATE_MS;
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
-      if (sounding) heardAt = units;
+      const said = sounding ? clock.at(place) : undefined;
+      if (said !== undefined) trail.push({ unit, said });
+      while ((trail[0]?.unit ?? units) < units - TRAIL_MS / UNIT_MS) trail.shift();
+      while ((louds[0] ?? units) < units - TRAIL_MS / UNIT_MS) louds.shift();
       replies.unit(armed);
       wins.observe({ working, openTurn });
       const baseFired = baseline.push(raw ?? samples, armed);
       detector.push(samples, armed, echo);
       const passed = raw === undefined;
       const loud = baseline.loud() && (passed || detector.loud());
+      if (loud) louds.push(unit);
       const counted = count.push(loud, armed);
       if (baseFired) count.reset();
       const fired = baseFired && (passed || counted);
@@ -126,43 +186,105 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       }
     },
     replyStarted: () => replies.startReply(units),
-    spoken: text => replies.spoken(text, units),
+    spoken(text, timed) {
+      replies.spoken(text, units);
+      if (timed !== undefined) clock.add(timed);
+    },
     words({ turn, text }) {
       wins.observe({ working, openTurn });
-      const said = replies.of(turn);
-      // Only a reply the person can be hearing now (its sound, or the tail after it) can be saying a stop word: a reader that
-      // is active but silent (a queued live line with no sound yet) keeps the old line's words, and they must not hide a stop.
-      const hearing = (units - heardAt) * UNIT_MS <= ECHO_TAIL_MS;
-      const judged = hearing ? withoutSaidStops(text, said) : text;
-      // A stop word never reaches this filter as an echo (`isEchoOf`): one the reply is not saying always goes on to stop it.
-      if (isEchoOf(judged, said)) return;
-      act(confirm.words(turn, judged));
-      wins.words(turn, judged);
+      if (hasStopWord(text)) {
+        // A stop word never reaches the reply's own echo filter (`isEchoOf`): it is the reply's only if the WHOLE turn is what the
+        // reply was audibly saying while it was heard. With no onset placed, nothing places it: it counts.
+        const began = replies.onsetOf(turn);
+        if (
+          began !== undefined &&
+          isHeardBack(text, recentWords(trail, began - lateMs / UNIT_MS, turnEnd(louds, began, units)))
+        )
+          return;
+      } else if (isEchoOf(text, replies.of(turn))) return;
+      act(confirm.words(turn, text));
+      wins.words(turn, text);
     },
     release: () => act(confirm.release()),
   };
 }
 
 /**
- * The words with every stop word or stop phrase the reply itself is saying taken out (`said`, the words of the reply the turn is
- * compared with): the text unchanged when there is none.
+ * The last unit of the turn that began at `began`: the last its sound was loud in (on the page's own capture count, never an
+ * estimate). A turn the page never heard loud (a soft voice, or an echo the canceller quietened) ends now.
  */
-function withoutSaidStops(text: string, said: readonly string[]): string {
-  if (!hasStopWord(text)) return text;
-  const words = wordsOf(text);
-  const kept: string[] = [];
-  let dropped = false;
-  for (let at = 0; at < words.length; at += 1) {
-    const word = words[at] ?? '';
-    const next = words[at + 1];
-    const phrase = next !== undefined && !hasStopWord(word) && !hasStopWord(next) && hasStopWord(`${word} ${next}`);
-    if (phrase && said.some((each, index) => each === word && said[index + 1] === next)) {
-      dropped = true;
-      at += 1;
-    } else if (hasStopWord(word) && said.includes(word)) dropped = true;
-    else kept.push(word);
+function turnEnd(louds: readonly number[], began: number, now: number): number {
+  const last = louds.at(-1);
+  return last !== undefined && last >= began ? last : now;
+}
+
+/** One word the reply was audibly saying, and where it is in the reply's own word order (`SoundingWords.first`). */
+interface RecentWord {
+  readonly word: string;
+  readonly order: number;
+}
+
+/**
+ * The words the reply was AUDIBLY saying from {@link RECENT_MS} before unit `began` (already moved back by the playback delay the
+ * clock does not hold) to unit `end`, in order, each word of the reply once (the trail holds it at every unit it sounded in).
+ */
+function recentWords(
+  trail: readonly { readonly unit: number; readonly said: SoundingWords }[],
+  began: number,
+  end: number,
+): readonly RecentWord[] {
+  const from = began - RECENT_MS / UNIT_MS;
+  const words: RecentWord[] = [];
+  let last: string | undefined;
+  for (const { unit, said } of trail) {
+    if (unit < from || unit > end || said.key === last) continue;
+    last = said.key;
+    words.push(...said.words.map((word, k) => ({ word, order: said.first + k })));
   }
-  return dropped ? kept.join(' ') : text;
+  return words;
+}
+
+/**
+ * Whether every word of `text` but a hesitation is, in order, in `recent`: the whole turn is the reply heard back. A stop PHRASE
+ * ("hold on", "shut up") counts only where the reply said it as one, its words next to each other IN THE REPLY (the word clock's
+ * own order, as base matched it), never merely next to each other among the moments sampled: "Hold on" over "I can hold it on the
+ * edge" is the person, even where a 128 ms capture block stepped over the 80 ms "it" (review 3454 r4).
+ */
+function isHeardBack(text: string, recent: readonly RecentWord[]): boolean {
+  const heard = wordsOf(text).filter(word => !FILLERS.has(word));
+  let from = 0;
+  for (let at = 0; at < heard.length; ) {
+    const [first = '', second] = isStopPhraseAt(heard, at) ? heard.slice(at, at + 2) : [heard[at]];
+    const found = findHeard(recent, from, first, second);
+    if (found === undefined) return false;
+    from = found + 1;
+    at += second === undefined ? 1 : 2;
+  }
+  return heard.length > 0;
+}
+
+/**
+ * Where in `recent`, from `from` on, the reply said `first` (and, for a phrase, `second` as its very next word): the index of the
+ * phrase's last word, or `undefined`.
+ */
+function findHeard(recent: readonly RecentWord[], from: number, first: string, second?: string): number | undefined {
+  for (let found = from; found < recent.length; found += 1) {
+    const one = recent[found];
+    if (one?.word !== first) continue;
+    if (second === undefined) return found;
+    const next = recent.findIndex(
+      (each, index) => index > found && each.word === second && each.order === one.order + 1,
+    );
+    if (next >= 0) return next;
+  }
+  return undefined;
+}
+
+/** Two words that stop the reply together and neither alone ("hold on", "shut up"). */
+function isStopPhraseAt(words: readonly string[], at: number): boolean {
+  const word = words[at] ?? '';
+  const next = words[at + 1];
+  return next !== undefined && !hasStopWord(word) && !hasStopWord(next) && hasStopWord(`${word} ${next}`);
 }
 
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
@@ -212,6 +334,8 @@ function createHeardReplies() {
       const newest = replies.at(-1);
       if (newest !== undefined) newest.words = [...newest.words, ...wordsOf(text)].slice(-ECHO_WORDS_KEPT);
     },
+    /** The unit the machine placed `turn`'s speech at, if it has. */
+    onsetOf: (turn: number): number | undefined => onsets.get(turn),
     /** The words of the reply being read when `turn`'s speech began (the newest, when the machine has not placed it). */
     of(turn: number): readonly string[] {
       const onset = onsets.get(turn);
