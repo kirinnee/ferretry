@@ -290,6 +290,34 @@ describe('FileNotificationDeliveryLedger', () => {
     }
   });
 
+  it('should read only what was appended since, and the same as a fresh read would — or the whole file once it is rewritten', async () => {
+    // Arrange: a first read folds two lines, one of them unreadable.
+    const world = await fixture('notification-ledger-incremental');
+    await writeLines(world, ['not json', requested('direct:req-1')]);
+    await world.ledger.find('direct:req-1');
+
+    // Act: lines appended after it — an outcome, a second request, an out-of-phase one, and a torn fragment.
+    await world.ledger.append(outcome('direct:req-1'));
+    await world.ledger.append(requested('direct:req-2'));
+    await world.files.appendLineDurable(world.ledger.path, JSON.stringify(outcome('direct:req-1')));
+    await Bun.write(world.ledger.path, `${await Bun.file(world.ledger.path).text()}{"torn`);
+    const continued = await world.ledger.inspect();
+    const fresh = await new FileNotificationDeliveryLedger(world.paths, world.files).inspect();
+    const found = await world.ledger.find('direct:req-1');
+    const second = await world.ledger.find('direct:req-2');
+    // A rewrite that is not an extension of what was read is read from its first line again.
+    await writeLines(world, [requested('direct:req-3')]);
+    const rewritten = await world.ledger.entries();
+
+    // Assert: line numbers carry on past the first read, and nothing differs from reading it all at once.
+    should(continued).deepEqual(fresh);
+    should(continued).containDeep({ readable: true, skipped: 2 });
+    should(found?.outcome).containDeep({ key: 'direct:req-1', phase: 'outcome' });
+    should(second).containDeep({ requested: { key: 'direct:req-2' } });
+    should(world.warnings.at(-2)).containEql('2 unreadable lines skipped (first: line 1, malformed JSON)');
+    should(rewritten.map(entry => entry.requested.key)).deepEqual(['direct:req-3']);
+  });
+
   it('should say the skipped count only when it changes, and say when the ledger reads cleanly again', async () => {
     // Arrange
     const world = await fixture('notification-ledger-skip-told');

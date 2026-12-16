@@ -28,13 +28,21 @@ export interface NotificationLedgerDiagnostics {
  * fragment is a crash artefact and is ignored without being counted.
  *
  * This file is decision state, not only evidence. Truncating or rotating it forgets delivered
- * identities and can cause one duplicate per retry then in flight. It has no admission cap; `find`
- * linearly scans a human-paced file, and bounded rotation remains a follow-up.
+ * identities and can cause one duplicate per retry then in flight. It has no admission cap, and bounded
+ * rotation remains a follow-up.
+ *
+ * READS FOLD ONLY WHAT WAS APPENDED. Every push decision looks its identity up, and a busy machine's file
+ * reached 25,000 lines (8 MB): parsing and schema-checking all of it per lookup was a recurring event-loop
+ * stall on 2026-12-16. The file is still read whole every time — it stays the truth — but when the complete
+ * lines read before are still its exact prefix, only the lines after them are parsed. Anything else (a
+ * truncation, a rewrite, a rotation) is read from the start.
  */
 export class FileNotificationDeliveryLedger implements NotificationDeliveryLedger {
   readonly path: string;
   /** The skipped-line count last said in the log, so a lookup says it only when it changes. */
   #toldSkipped = 0;
+  /** The last reading, and the complete lines it was folded from. */
+  #folded: LedgerFold | undefined;
 
   constructor(
     paths: FoundationPaths,
@@ -67,7 +75,8 @@ export class FileNotificationDeliveryLedger implements NotificationDeliveryLedge
   }
 
   private async read(): Promise<LedgerReading> {
-    const reading = readLedger((await this.files.readText(this.path)) ?? '');
+    const reading = readLedger((await this.files.readText(this.path)) ?? '', this.#folded);
+    this.#folded = reading;
     if (reading.skipped !== this.#toldSkipped) {
       this.#toldSkipped = reading.skipped;
       this.warn(
@@ -96,12 +105,29 @@ interface LedgerReading {
   readonly latestOutcome?: NotificationOutcomeRecord;
 }
 
-function readLedger(text: string): LedgerReading {
-  const entries = new Map<string, NotificationLedgerEntry>();
-  let skipped = 0;
-  let firstSkippedLine: number | undefined;
-  let firstSkippedReason: string | undefined;
-  let latestOutcome: NotificationOutcomeRecord | undefined;
+/** A reading together with what it was folded from, so the next read can go on from it. */
+interface LedgerFold extends LedgerReading {
+  /** The complete lines read, newline included. */
+  readonly complete: string;
+  /** How many lines that was. */
+  readonly lines: number;
+}
+
+/**
+ * The ledger as `text` has it. When `previous` was folded from an exact prefix of its complete lines, only
+ * the lines after that prefix are parsed, onto a copy of what `previous` found — the same reading a fold
+ * from the start would give, because the fold is line by line in order.
+ */
+function readLedger(text: string, previous?: LedgerFold): LedgerFold {
+  const complete = completeLines(text);
+  const continues = previous !== undefined && complete.startsWith(previous.complete);
+  if (continues && complete.length === previous.complete.length) return previous;
+  const entries = new Map<string, NotificationLedgerEntry>(continues ? previous.entries : []);
+  let skipped = continues ? previous.skipped : 0;
+  let firstSkippedLine = continues ? previous.firstSkippedLine : undefined;
+  let firstSkippedReason = continues ? previous.firstSkippedReason : undefined;
+  let latestOutcome = continues ? previous.latestOutcome : undefined;
+  const before = continues ? previous.lines : 0;
   const skip = (line: number, reason: string) => {
     skipped += 1;
     if (firstSkippedLine === undefined) {
@@ -109,9 +135,10 @@ function readLedger(text: string): LedgerReading {
       firstSkippedReason = reason;
     }
   };
-  const complete = completeLines(text);
-  if (complete === '') return { entries, skipped };
-  for (const [index, line] of complete.slice(0, -1).split('\n').entries()) {
+  const appended = complete.slice(continues ? previous.complete.length : 0);
+  const lines = appended === '' ? [] : appended.slice(0, -1).split('\n');
+  for (const [offset, line] of lines.entries()) {
+    const index = before + offset;
     const parsed = parseLine(line);
     if (!parsed.ok) {
       skip(index + 1, parsed.reason);
@@ -132,6 +159,8 @@ function readLedger(text: string): LedgerReading {
     }
   }
   return {
+    complete,
+    lines: before + lines.length,
     entries,
     skipped,
     ...(firstSkippedLine === undefined ? {} : { firstSkippedLine, firstSkippedReason }),
