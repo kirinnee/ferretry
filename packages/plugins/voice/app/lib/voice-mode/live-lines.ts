@@ -109,7 +109,10 @@ export interface LiveLines extends LiveSink {
   takePending(): readonly PendingLine[];
   /** The lines a stream before this one was still holding, said in order as if they had just arrived. */
   adopt(pending: readonly PendingLine[]): void;
-  /** The person talked over it (barge-in): everything waiting and playing is dropped for good (told `dropped`, never read again). */
+  /**
+   * The person stopped (barge-in, or speech won over the work): everything waiting and playing is dropped for good (told `dropped`,
+   * never read again), and the machine is told it was the person, even when nothing was sounding.
+   */
   hush(): void;
   /** The panel is going away: nothing is watched any more, and whatever was not played is told as such. */
   dispose(): void;
@@ -376,9 +379,11 @@ export function createLiveLines(deps: LiveLinesDeps): LiveLines {
       }
     },
     hush() {
+      // The person stopped: the machine is told so even with nothing sounding (speech won over the ferret's work), because only a
+      // stop the page made turns a bare "Stop." into the instruction to stop and wait (`daemon/lib/stream/deliver.ts`).
+      deps.stream()?.interrupt();
       // A line already handed to the player (its entry is gone, its sound is not) is still the line in progress: it stops too.
       if (entries.length === 0 && !active && deps.player.remainingMs() <= 0) return;
-      deps.stream()?.interrupt();
       abandon('dropped');
     },
     quiet() {

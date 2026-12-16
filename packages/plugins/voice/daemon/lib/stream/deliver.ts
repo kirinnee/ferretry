@@ -3,6 +3,7 @@ import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversati
 import { milliseconds } from '@ferretry/std';
 import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
+import type { ReplyOut } from './reply-out.ts';
 import type { Said } from './said.ts';
 
 /**
@@ -40,7 +41,8 @@ export interface DeliverHost {
   readonly parts: DeliverParts;
   /** Carries the ON marker on the session's first spoken turn. */
   readonly announcer: Announcer;
-  readonly said: Said;
+  /** The reply voice: what the person heard of it, and when they cut it off. */
+  readonly out: Pick<ReplyOut, 'said' | 'onCut'>;
   readonly ended: () => boolean;
   readonly ferretId: () => string | undefined;
   /** No turn is being heard or decoded: a note may go on its own now. */
@@ -65,7 +67,19 @@ export class Deliverer {
   /** The person's spoken bare stop is why the waiting note goes alone: it carries the instruction to wait (a mute or a tap does not). */
   private bareStop = false;
 
-  constructor(private readonly host: DeliverHost) {}
+  /**
+   * The page stopped the reply or the ferret's work for the person while this turn was being heard (a person's hush): it took the
+   * turn for the person's, never the reply's own echo. Only then is a bare stop the instruction to stop and wait.
+   */
+  private stoppedInTurn = false;
+  private readonly said: Said;
+
+  constructor(private readonly host: DeliverHost) {
+    this.said = host.out.said;
+    host.out.onCut(() => {
+      if (!host.idle()) this.stoppedInTurn = true;
+    });
+  }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
     const arrivedMs = this.host.parts.clock.nowMs();
@@ -78,10 +92,12 @@ export class Deliverer {
     this.sentTurns.add(turn);
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
-    const sending = host.said.carry();
-    // A bare stop that reaches here (said while the ferret works with nothing playing, or over a reply its onset could not be
-    // placed in) is still the person stopping it: it goes as the instruction to stop and wait, never as the words "Stop.".
-    const bare = isStopWordOnly(text);
+    const sending = this.said.carry();
+    // A bare stop the page acted on (it cut the reply or stopped the work during this turn, or a cut of the reply waits to be told)
+    // is the person stopping the ferret: it goes as the instruction to stop and wait, never as the words "Stop.". One the page did
+    // not act on (the reply's own "Stop." coming back, or "Cancel." answering a question once the reply is over) is their words.
+    const bare = isStopWordOnly(text) && (this.stoppedInTurn || sending.note !== undefined);
+    this.stoppedInTurn = false;
     const announce = !bare && host.announcer.pending();
     const message = bare
       ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
@@ -95,10 +111,10 @@ export class Deliverer {
     }
     const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
-      host.said.failed(sending);
+      this.said.failed(sending);
       return host.settle({ turn, outcome: 'failed', code: result.code });
     }
-    host.said.delivered(sending);
+    this.said.delivered(sending);
     // Words went out after the stop: a note sent again later must not tell the ferret they said nothing else.
     this.bareStop = false;
     if (announce) host.announcer.announced();
@@ -128,7 +144,8 @@ export class Deliverer {
 
   /** The person's turn was a bare stop over the reply: the note waiting (if any) goes with the instruction to wait. */
   bareStopped(): void {
-    this.bareStop = this.host.said.note() !== undefined;
+    this.stoppedInTurn = false;
+    this.bareStop = this.said.note() !== undefined;
   }
 
   /**
@@ -137,13 +154,13 @@ export class Deliverer {
    */
   noteSoon(ms: number, attempt = 0): void {
     const { host } = this;
-    if (host.said.note() === undefined) return;
+    if (this.said.note() === undefined) return;
     host.parts.clock.after(milliseconds(ms), () => {
       const { parts } = host;
       const ferretId = host.ferretId();
       if (host.ended() || !host.idle() || ferretId === undefined || parts.send === undefined || !parts.mayChat())
         return;
-      const sending = host.said.alone();
+      const sending = this.said.alone();
       if (sending === undefined) return;
       const { text, n } = sending.note;
       const waits = this.bareStop;
@@ -152,11 +169,11 @@ export class Deliverer {
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {
-            host.said.delivered(sending);
+            this.said.delivered(sending);
             this.bareStop = false;
             parts.recordSent(ferretId);
           } else {
-            host.said.failed(sending);
+            this.said.failed(sending);
             this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
           }
         });

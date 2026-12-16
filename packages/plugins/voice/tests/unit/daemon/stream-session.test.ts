@@ -1606,7 +1606,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       const message = r.sent[0]?.message ?? '';
       expect(message).toContain('[cut after: "');
       expect(message).toContain(
-        '[interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply',
+        '[interrupted: the person stopped you and said nothing else. They said stop on purpose and want you to wait',
       );
       expect(message).toContain('wait for them to speak');
       expect(message).not.toContain('(voice)');
@@ -1642,23 +1642,64 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test.each(['Stop.', 'Stop stop!', 'wait'])(
-    'a bare %p with nothing playing (the ferret is working) goes as the instruction to stop and wait, never as "(voice) Stop."',
+  /** The person talks; on their words the page's speech wins stops the ferret's work (a person's hush, nothing playing); they pause. */
+  const talkStoppingWork = async (r: Rig): Promise<void> => {
+    await r.talk(1_000, { loud: true });
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 0 }));
+    await r.talk(1_500, { loud: true });
+    await r.talk(3_000);
+  };
+
+  test.each(['Stop.', 'Stop stop!', 'wait', 'Stop, er.'])(
+    'a bare %p with nothing playing that the page stopped the work on goes as the instruction to stop and wait, never as "(voice) Stop."',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
       r.start(chatWithVoice);
       await r.talk(600);
-      await talkThenPause(r);
+      await talkStoppingWork(r);
+      await r.talk(6_000); // "Stop, er." sounds unfinished: it is held, then goes once the hold expires
       expect(r.sent).toHaveLength(1);
       const message = r.sent[0]?.message ?? '';
       expect(
         message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.'),
       ).toBe(true);
       expect(message).toContain('wait for them to speak');
+      // The work stop came to the ferret as a cut-short tool call: the note says it was the person, never a tool guard.
+      expect(message).toContain('a tool call cut short just now was them, not a tool guard or an error');
+      expect(message).toContain('run no more tools');
       expect(message).not.toContain('(voice');
       expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     },
   );
+
+  test.each(['Cancel.', 'Okay, cancel.', 'Pause.', 'Yes, wait.', 'Stop.', 'Stop, er.'])(
+    'a bare %p once the reply played out, with nothing stopped by the page (an answer), is sent as their words',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, 'Should I cancel the order?');
+      await r.talk(12_000);
+      await talkThenPause(r);
+      await r.talk(6_000);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
+    },
+  );
+
+  test('the reply\'s own "Stop." coming back in its tail, which the page did not act on (echo), is never a stop and wait', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Stop.');
+    // The line is 0.5 s of sound: the echo starts as it ends, inside the machine's echo tail but not over the reply.
+    await r.talk(400);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    const message = r.sent[0]?.message ?? '';
+    expect(message).not.toContain('[interrupted:');
+    expect(message).not.toContain('[cut after:');
+  });
 
   test('the voice-mode announcement is not spent on a bare stop: the next words still carry it', async () => {
     let text = 'Stop.';
@@ -1668,7 +1709,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     });
     r.start(chatWithVoice);
     await r.talk(600);
-    await talkThenPause(r);
+    await talkStoppingWork(r);
     text = 'Carry on with the second file';
     await talkThenPause(r);
     expect(r.sent).toHaveLength(2);

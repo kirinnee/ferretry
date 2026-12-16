@@ -188,7 +188,7 @@ export class VoiceStream implements SocketHandler {
     this.deliverer = new Deliverer({
       parts,
       announcer: this.announcer,
-      said: this.replyOut.said,
+      out: this.replyOut,
       ended: () => this.ended,
       ferretId: () => this.ferretId,
       idle: () => this.phase === 'idle' && !this.held.active,
