@@ -4,6 +4,8 @@ import { alignSpan, alignUnits, unitLoudness } from './speaker-gate/align.ts';
 import type { CallResult } from './speaker-gate/call-run.ts';
 import { type Clip, type Library, shortSegments } from './speaker-gate/clips.ts';
 import { RATE, activeDb, atLevel, concat, convolve, dbToGain, peak, rng, roomImpulse } from './speaker-gate/mix.ts';
+import type { TvFirst } from './speaker-gate/cells.ts';
+import { tvFirstFailures } from './speaker-gate/report.ts';
 import { buildCall, cutAtValley } from './speaker-gate/scenario.ts';
 import { fateOf, scoreCall } from './speaker-gate/score.ts';
 import { equalErrorRate, median, percentile, thresholdForFar } from './speaker-gate/stats.ts';
@@ -216,5 +218,23 @@ describe('alignment and statistics', () => {
     const bar = thresholdForFar(owner, impostor, 0);
     expect(bar?.far).toBe(0);
     expect(bar?.threshold).toBeGreaterThan(0.45);
+  });
+
+  test("gate 4's sequence check names every step that did not happen", () => {
+    const good = {
+      askAtS: 30,
+      answeredAtS: 32,
+      afterAnswerLockTimeline: [
+        { atS: 32, lock: 'learning' },
+        { atS: 40, lock: 'locked' },
+      ],
+      ownerAfterAnswer: { sent: 3 },
+    } as unknown as TvFirst;
+    expect(tvFirstFailures(good)).toEqual([]);
+    expect(tvFirstFailures({ ...good, askAtS: undefined }).length).toBe(1);
+    expect(tvFirstFailures({ ...good, answeredAtS: undefined }).length).toBe(1);
+    expect(tvFirstFailures({ ...good, afterAnswerLockTimeline: [{ atS: 32, lock: 'locked' }] }).length).toBe(1);
+    expect(tvFirstFailures({ ...good, afterAnswerLockTimeline: [{ atS: 32, lock: 'learning' }] }).length).toBe(1);
+    expect(tvFirstFailures({ ...good, ownerAfterAnswer: { ...good.ownerAfterAnswer, sent: 0 } }).length).toBe(1);
   });
 });

@@ -13,7 +13,15 @@ import { renderLookalikes, renderWindows, scoreWindows, type WindowScore } from 
 import type { ReplayTurn } from './speaker-gate/replay.ts';
 import { buildCall } from './speaker-gate/scenario.ts';
 import { realEmbedder } from './speaker-gate/embedder-real.ts';
-import { TARGETS, callsTables, latencyTable, turnDetailTable, tvFirstTable, tvTable } from './speaker-gate/report.ts';
+import {
+  TARGETS,
+  callsTables,
+  latencyTable,
+  turnDetailTable,
+  tvFirstFailures,
+  tvFirstTable,
+  tvTable,
+} from './speaker-gate/report.ts';
 import { startEngines } from './voice-rig/world.ts';
 
 /**
@@ -394,6 +402,8 @@ describe.skipIf(library === undefined)('the speaker lock on the stream tier', ()
               '',
             );
             json[`tvfirst-${gap === undefined ? 'continuous' : 'podcast'}-${tvOwner}`] = { ...first, call: undefined };
+            for (const failure of tvFirstFailures(first))
+              failures.push(`tvfirst (${name}, owner ${tvOwner}): ${failure}`);
           }
       }
       if (CELLS.includes('latency')) {

@@ -36,6 +36,8 @@ const PARTS = (process.env.FY_SPEAKER_GATE_CELLS ?? 'aec,other').split(',');
 const KINDS = (process.env.FY_SPEAKER_BARGE_KINDS ?? '').split(',').filter(each => each !== '');
 /** The "Stop." latency cell: this many ON/OFF pairs, interleaved (OFF first in every second pair). */
 const PAIRS = Math.max(1, Number(process.env.FY_SPEAKER_STOP_PAIRS ?? '10'));
+/** Gate 6d: the lock may add less than this to the median time to cut on the owner's "Stop.". */
+const STOP_DELTA_LIMIT_MS = 50;
 const OUT =
   process.env.FY_SPEAKER_GATE_OUT ??
   join(tmpdir(), 'speaker-gate-barge', new Date().toISOString().replaceAll(':', '-'));
@@ -144,6 +146,7 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
     const runs: { lock: 'on' | 'off'; pair: number; result: BargeResult }[] = [];
     const load = (): string => readFileSync('/proc/loadavg', 'utf8').split(' ')[0] as string;
     const loads: string[] = [];
+    const problems: string[] = [];
     try {
       const scene = await buildScene(work, join(import.meta.dir, 'speaker-gate'));
       const bridge = startGateBridge(engines, scene, embedder);
@@ -197,6 +200,18 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
       const onCut = runs.filter(each => each.lock === 'on').map(each => each.result.stopTimes.cutMs);
       const offCut = runs.filter(each => each.lock === 'off').map(each => each.result.stopTimes.cutMs);
       const delta = Number(med(onCut)) - Number(med(offCut));
+      const onRuns = runs.filter(each => each.lock === 'on');
+      if (onRuns.length !== PAIRS)
+        problems.push(`only ${String(onRuns.length)} of ${String(PAIRS)} lock-ON runs completed`);
+      if (onRuns.some(each => !each.result.cut))
+        problems.push(
+          `the owner's Stop did not cut the reply in ${String(onRuns.filter(each => !each.result.cut).length)} lock-ON run(s)`,
+        );
+      if (!Number.isFinite(delta)) problems.push('ON minus OFF median ms to cut is not a number (a side never cut)');
+      else if (delta >= STOP_DELTA_LIMIT_MS)
+        problems.push(
+          `lock ON cut ${String(delta)} ms later than OFF at the median (limit ${String(STOP_DELTA_LIMIT_MS)} ms)`,
+        );
       const detail = [
         '| pair | lock | live "stop" ms | last words ms | turn outcome ms | cut ms | cut on | words pieces (ms after the stop\'s onset: text) |',
         '| --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -213,5 +228,6 @@ describe.skipIf(library === undefined || tools === undefined)('barge-in with the
       await engines.stop();
       await rm(work, { recursive: true, force: true });
     }
+    expect(problems).toEqual([]);
   }, 3_600_000);
 });

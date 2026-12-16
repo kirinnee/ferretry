@@ -7,7 +7,14 @@ import { findTools, startLoop } from './aec-rig/audio-loop.ts';
 import { openLibrary } from './speaker-gate/clips.ts';
 import { latencyCell, ownersOf, tvCell, tvFirstCell, type Env } from './speaker-gate/cells.ts';
 import { realEmbedder } from './speaker-gate/embedder-real.ts';
-import { TARGETS, latencyTable, tvFirstTable, tvTable, turnDetailTable } from './speaker-gate/report.ts';
+import {
+  TARGETS,
+  latencyTable,
+  tvFirstFailures,
+  tvFirstTable,
+  tvTable,
+  turnDetailTable,
+} from './speaker-gate/report.ts';
 import { runRigCall, startRigWorld } from './speaker-gate/rig-run.ts';
 import { startEngines } from './voice-rig/world.ts';
 
@@ -76,13 +83,16 @@ describe.skipIf(library === undefined || tools === undefined)('the speaker lock 
           turnDetailTable('tvfirst (through Chrome)', first.details),
           '',
         );
+        for (const failure of tvFirstFailures(first)) failures.push(`tvfirst (through Chrome): ${failure}`);
       }
       if (CELLS.includes('latency')) {
         const cell = await latencyCell(env, owners.slice(0, 3), 400, 1);
         const table = latencyTable(cell);
         sections.push('## 5. Added end-of-turn latency (through Chrome)', '', table.markdown, '');
-        if (!(table.addedMedian < TARGETS.addedLatencyMs))
-          failures.push(`added latency ${table.addedMedian.toFixed(0)} ms`);
+        // Report-only here: through Chrome the paired difference is not trustworthy (README); read the unpaired medians in the table.
+        console.log(
+          `[rig] added latency, paired (report-only): ${table.addedMedian.toFixed(0)} ms (target < ${String(TARGETS.addedLatencyMs)} ms on the stream tier)`,
+        );
       }
       world.stop();
     } finally {

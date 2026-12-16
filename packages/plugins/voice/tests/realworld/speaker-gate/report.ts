@@ -77,7 +77,8 @@ export function tvTable(runs: readonly TvRun[]): { markdown: string; ok: boolean
       `| ${run.label} | -${String(run.tvBelowDb)} dB | ${run.music ? 'yes' : 'no'} | ${String(tv.n)} | **${String(tv.sent)}** | ${String(tv.mixedSent)} | ${String(tv.dropped)} | ${String(tv.notSent)} | ${String(owner.n)} | ${String(owner.sent)} | ${String(owner.droppedOther + owner.droppedUnsure)} | ${String(run.score.asks)} |`,
     );
   }
-  const ok = runs.length > 0 && runs.every(run => run.score.tvTurns.sent === TARGETS.tvSentMax);
+  const ok =
+    runs.length > 0 && runs.every(run => run.score.tvTurns.n > 0 && run.score.tvTurns.sent === TARGETS.tvSentMax);
   const leaked = runs.flatMap(run => run.leaks);
   const leakedWords = leaked.reduce((sum, leak) => sum + leak.tvWords, 0);
   const allWords = leaked.reduce((sum, leak) => sum + leak.words, 0);
@@ -90,6 +91,23 @@ export function tvTable(runs: readonly TvRun[]): { markdown: string; ok: boolean
     `Target 0 TV turns sent in every run: **${mark(ok)}** (${String(runs.reduce((sum, run) => sum + run.score.tvTurns.sent, 0))} sent over ${String(runs.length)} runs).`,
   );
   return { markdown: lines.join('\n'), ok };
+}
+
+/**
+ * Gate 4's pass/fail: the question was asked, `me` was answered, the lock went back to `learning` and then `locked` again after the
+ * answer, and the owner's words after it were sent. The TV turns after the answer stay report-only (table row 6).
+ */
+export function tvFirstFailures(first: TvFirst): string[] {
+  const failures: string[] = [];
+  if (first.askAtS === undefined) failures.push('the lock never asked who was speaking');
+  if (first.answeredAtS === undefined) failures.push('the answer `me` was never sent');
+  const locks = first.afterAnswerLockTimeline.map(item => item.lock);
+  const learning = locks.indexOf('learning');
+  if (learning < 0) failures.push('the lock did not go back to learning after the answer');
+  else if (!locks.slice(learning + 1).includes('locked'))
+    failures.push('the lock did not lock again after re-learning');
+  if (!(first.ownerAfterAnswer.sent > 0)) failures.push('no owner utterance was sent after the answer');
+  return failures;
 }
 
 export function tvFirstTable(first: TvFirst): string {
