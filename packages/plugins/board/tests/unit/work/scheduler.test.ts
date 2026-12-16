@@ -1,0 +1,290 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { plan, type ScheduleInput } from '../../../daemon/lib/work/index.ts';
+import { at, cap, card, decision, input, NOW, waitsOn } from './support.ts';
+
+const assigned = (p: ReturnType<typeof plan>): string[] => p.assign.map(a => a.card);
+
+describe('plan: what may start', () => {
+  it('assigns leaves to helpers and parents to the lead', () => {
+    const p = plan(input([card('leaf'), card('parent', { leaf: false })]), NOW);
+    should(p.assign).containDeep([
+      { card: 'leaf', to: 'helper' },
+      { card: 'parent', to: 'lead' },
+    ]);
+    should(p.stalled).eql([]);
+    should(p.failed).eql([]);
+  });
+
+  it('never assigns a card with an open block, of any kind', () => {
+    const cards = [
+      card('waits', { blocks: [waitsOn('x')] }),
+      card('decide', { blocks: [decision()] }),
+      card('custom', { blocks: [{ kind: 'legal-review', on: null, freedBy: 'ok', open: true }] }),
+      card('freed', { blocks: [waitsOn('x', 'build-after', false)] }),
+      card('x', { state: 'running' }),
+    ];
+    const p = plan(input(cards, { running: [{ card: 'x', as: 'helper' }] }), NOW);
+    should(assigned(p)).eql(['freed']);
+    should(p.stalled).eql([]);
+  });
+
+  it('only assigns ready and stalled cards that are not already running', () => {
+    const cards = ['new', 'spec', 'blocked', 'parked', 'done', 'dropped', 'built', 'failed'].map(state =>
+      card(state, { state: state as never }),
+    );
+    const all = [
+      ...cards,
+      card('r', { state: 'ready' }),
+      card('s', { state: 'stalled' }),
+      card('run', { state: 'running' }),
+    ];
+    const p = plan(input(all, { running: [{ card: 'run', as: 'helper' }] }), NOW);
+    should(assigned(p)).eql(['r', 's']);
+  });
+
+  it('takes a chain one link at a time because a later link is blocked until the earlier is built', () => {
+    const cards = [card('a'), card('b', { blocks: [waitsOn('a')] }), card('c', { blocks: [waitsOn('b')] })];
+    should(assigned(plan(input(cards), NOW))).eql(['a']);
+  });
+});
+
+describe('plan: next card ordering', () => {
+  it('prefers higher priority, then more cards unblocked, then older', () => {
+    const cards = [
+      card('old-normal', { age: 10 }),
+      card('new-normal', { age: 1 }),
+      card('unblocker', { age: 1 }),
+      card('behind1', { blocks: [waitsOn('unblocker')] }),
+      card('behind2', { blocks: [waitsOn('behind1')] }),
+      card('high', { priority: 'high', age: 0 }),
+      card('urgent', { priority: 'urgent', age: 0 }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1) }), NOW);
+    should(assigned(p)).eql(['urgent']);
+    const wide = plan(input(cards), NOW);
+    should(assigned(wide)).eql(['urgent', 'high', 'unblocker', 'old-normal', 'new-normal']);
+  });
+
+  it('inherits priority from the parent when ordering', () => {
+    const cards = [
+      card('top', { priority: 'urgent', leaf: false, state: 'running' }),
+      card('child', { parent: 'top' }),
+      card('other'),
+    ];
+    const p = plan(
+      input(cards, { projects: { p: cap(2) }, machine: cap(2), running: [{ card: 'top', as: 'lead' }] }),
+      NOW,
+    );
+    should(assigned(p)).eql(['child']);
+    should(p.stalled.map(s => s.card)).eql(['other']);
+  });
+
+  it('is the same on every run and does not depend on input order', () => {
+    const cards = [card('b'), card('a'), card('c')];
+    should(plan(input(cards), NOW)).eql(plan(input([...cards].reverse()), NOW));
+    should(assigned(plan(input(cards), NOW))).eql(['a', 'b', 'c']);
+  });
+});
+
+describe('plan: capacity', () => {
+  const three = [card('a', { age: 3 }), card('b', { age: 2 }), card('c', { age: 1 })];
+
+  it('capacity 0 stalls everything, and stalled is not failed', () => {
+    const p = plan(input(three, { projects: { p: cap(0) } }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['a', 'b', 'c']);
+    should(p.stalled[0]!.why).match(/project is at capacity/);
+    should(p.failed).eql([]);
+  });
+
+  it('capacity 1 assigns the best one and stalls the rest', () => {
+    const p = plan(input(three, { projects: { p: cap(1) } }), NOW);
+    should(assigned(p)).eql(['a']);
+    should(p.stalled.map(s => s.card)).eql(['b', 'c']);
+  });
+
+  it('capacity n assigns n', () => {
+    const p = plan(input(three, { projects: { p: cap(2) } }), NOW);
+    should(assigned(p)).eql(['a', 'b']);
+  });
+
+  it('counts running ferrets, helpers and leads alike, against the project', () => {
+    const cards = [card('r1', { state: 'running' }), card('r2', { state: 'running', leaf: false }), card('n')];
+    const running = [
+      { card: 'r1', as: 'helper' as const },
+      { card: 'r2', as: 'lead' as const },
+    ];
+    should(plan(input(cards, { projects: { p: cap(2) }, running }), NOW).stalled.map(s => s.card)).eql(['n']);
+    should(assigned(plan(input(cards, { projects: { p: cap(3) }, running }), NOW))).eql(['n']);
+  });
+
+  it('applies the machine ceiling across projects', () => {
+    const cards = [card('a', { project: 'p', age: 2 }), card('b', { project: 'q', age: 1 })];
+    const p = plan(input(cards, { projects: { p: cap(5), q: cap(5) }, machine: cap(1) }), NOW);
+    should(assigned(p)).eql(['a']);
+    should(p.stalled[0]!.why).match(/machine is at capacity/);
+  });
+
+  it('keeps projects separate: a full project does not stall another', () => {
+    const cards = [
+      card('busy', { state: 'running', project: 'q' }),
+      card('x', { project: 'q' }),
+      card('y', { project: 'p' }),
+    ];
+    const p = plan(
+      input(cards, { projects: { p: cap(1), q: cap(1) }, running: [{ card: 'busy', as: 'helper' }] }),
+      NOW,
+    );
+    should(assigned(p)).eql(['y']);
+    should(p.stalled.map(s => s.card)).eql(['x']);
+  });
+
+  it('stalls a card whose project has no capacity entry, failing closed', () => {
+    const p = plan(input([card('a', { project: 'unknown' })]), NOW);
+    should(p.stalled[0]!.why).match(/no capacity is set/);
+  });
+
+  it('stalls a card that would pass the day’s money, but a cheaper one still fits', () => {
+    const cards = [card('big', { costUsd: 8, age: 2 }), card('small', { costUsd: 1, age: 1 })];
+    const p = plan(input(cards, { projects: { p: cap(5, { usdPerDay: 5, spentUsdToday: 3 }) } }), NOW);
+    should(assigned(p)).eql(['small']);
+    should(p.stalled[0]).containEql({ card: 'big' });
+    should(p.stalled[0]!.why).match(/daily budget/);
+  });
+
+  it('reserves money for cards assigned earlier in the same plan', () => {
+    const cards = [card('a', { costUsd: 3, age: 2 }), card('b', { costUsd: 3, age: 1 })];
+    const p = plan(input(cards, { machine: cap(5, { usdPerDay: 5 }) }), NOW);
+    should(assigned(p)).eql(['a']);
+    should(p.stalled[0]!.why).match(/machine daily budget/);
+  });
+});
+
+describe('plan: deadlines', () => {
+  it('fails a stalled card whose deadline passed, and says why', () => {
+    const p = plan(input([card('late', { deadline: at(-1) })], { projects: { p: cap(0) } }), NOW);
+    should(p.failed).eql([{ card: 'late', why: 'deadline passed' }]);
+    should(p.stalled).eql([]);
+    should(p.assign).eql([]);
+  });
+
+  it('fails a ready card even when a slot is free: it is not started late', () => {
+    const p = plan(input([card('late', { deadline: at(-1) })]), NOW);
+    should(p.failed.map(f => f.card)).eql(['late']);
+    should(p.assign).eql([]);
+  });
+
+  it('fails a running card past its deadline and keeps its slot this round', () => {
+    const cards = [card('late', { state: 'running', deadline: at(-1) }), card('next')];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: [{ card: 'late', as: 'helper' }] }), NOW);
+    should(p.failed.map(f => f.card)).eql(['late']);
+    should(p.stalled.map(s => s.card)).eql(['next']);
+  });
+
+  it('does not fail a card exactly at its deadline, or one with time left', () => {
+    const p = plan(
+      input([card('edge', { deadline: NOW }), card('later', { deadline: at(2) })], { projects: { p: cap(0) } }),
+      NOW,
+    );
+    should(p.failed).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['edge', 'later']);
+  });
+
+  it('leaves blocked, parked and finished cards alone even past a deadline', () => {
+    const cards = [
+      card('blocked', { deadline: at(-1), blocks: [decision()] }),
+      card('state-blocked', { deadline: at(-1), state: 'blocked' }),
+      card('parked', { deadline: at(-1), state: 'parked' }),
+      card('done', { deadline: at(-1), state: 'done' }),
+    ];
+    should(plan(input(cards), NOW).failed.map(f => f.card)).eql([]);
+  });
+});
+
+describe('plan: emergencies', () => {
+  const running = (...ids: string[]): ScheduleInput['running'] => ids.map(card => ({ card, as: 'helper' as const }));
+
+  it('pauses the lowest-priority running card when no slot is free, never kills', () => {
+    const cards = [
+      card('hi', { state: 'running', priority: 'high' }),
+      card('lo', { state: 'running', priority: 'low' }),
+      card('fire', { emergency: true }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(2) }, running: running('hi', 'lo') }), NOW);
+    should(p.preempt).eql([{ pause: 'lo', for: 'fire' }]);
+    should(p.assign).eql([{ card: 'fire', to: 'helper' }]);
+    should(p.stalled).eql([]);
+    should(p.failed).eql([]);
+  });
+
+  it('does not pause anything when a slot is free', () => {
+    const cards = [card('lo', { state: 'running', priority: 'low' }), card('fire', { emergency: true })];
+    const p = plan(input(cards, { running: running('lo') }), NOW);
+    should(p.preempt).eql([]);
+    should(assigned(p)).eql(['fire']);
+  });
+
+  it('pauses only one card per emergency and each card at most once', () => {
+    const cards = [
+      card('a', { state: 'running', priority: 'low' }),
+      card('b', { state: 'running', priority: 'low', age: 5 }),
+      card('f1', { emergency: true, age: 2 }),
+      card('f2', { emergency: true, age: 1 }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(2) }, running: running('a', 'b') }), NOW);
+    should(p.preempt).have.length(2);
+    should(new Set(p.preempt.map(x => x.pause)).size).equal(2);
+    should(assigned(p)).eql(['f1', 'f2']);
+  });
+
+  it('never pauses another emergency, and stalls when there is no lower card', () => {
+    const cards = [card('f1', { state: 'running', emergency: true }), card('f2', { emergency: true })];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: running('f1') }), NOW);
+    should(p.preempt).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['f2']);
+  });
+
+  it('pauses within the same project when the project is what is full', () => {
+    const cards = [
+      card('other-lo', { state: 'running', priority: 'low', project: 'q' }),
+      card('mine', { state: 'running', priority: 'normal', project: 'p' }),
+      card('fire', { emergency: true, project: 'p' }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1), q: cap(1) }, running: running('other-lo', 'mine') }), NOW);
+    should(p.preempt).eql([{ pause: 'mine', for: 'fire' }]);
+  });
+
+  it('may pause in another project when only the machine ceiling is full', () => {
+    const cards = [
+      card('other-lo', { state: 'running', priority: 'low', project: 'q' }),
+      card('fire', { emergency: true, project: 'p' }),
+    ];
+    const p = plan(
+      input(cards, { projects: { p: cap(3), q: cap(3) }, machine: cap(1), running: running('other-lo') }),
+      NOW,
+    );
+    should(p.preempt).eql([{ pause: 'other-lo', for: 'fire' }]);
+    should(assigned(p)).eql(['fire']);
+  });
+
+  it('does not pause for a spent budget: a pause would not free money', () => {
+    const cards = [card('lo', { state: 'running', priority: 'low' }), card('fire', { emergency: true, costUsd: 9 })];
+    const p = plan(input(cards, { projects: { p: cap(1, { usdPerDay: 5 }) }, running: running('lo') }), NOW);
+    should(p.preempt).eql([]);
+    should(p.stalled).have.length(1);
+  });
+
+  it('puts an emergency ahead of urgent work for the one free slot', () => {
+    const cards = [card('u', { priority: 'urgent', age: 9 }), card('fire', { emergency: true })];
+    const p = plan(input(cards, { projects: { p: cap(1) } }), NOW);
+    should(assigned(p)).eql(['fire']);
+  });
+
+  it('does not preempt for a blocked emergency', () => {
+    const cards = [card('lo', { state: 'running' }), card('fire', { emergency: true, blocks: [decision()] })];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: running('lo') }), NOW);
+    should(p.preempt).eql([]);
+    should(p.assign).eql([]);
+  });
+});
