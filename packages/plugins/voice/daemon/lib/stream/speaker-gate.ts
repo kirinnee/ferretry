@@ -1,8 +1,10 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { HeardWord, StreamStart } from '../../../contract/index.ts';
+import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   SPEAKER_ASK_SENTENCE,
+  SPEAKER_RELEARN_SENTENCE,
   type SpeakerDropCode,
   type SpeakerEmbedder,
   type SpeakerFrame,
@@ -12,6 +14,7 @@ import {
 } from '../../../contract/speaker.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
+import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { SECOND } from './samples.ts';
@@ -20,7 +23,8 @@ import { SECOND } from './samples.ts';
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (the matcher in
  * `../speaker/`), the one embed queue of the stream and the open turn's windows, and answers the session's questions: "feed this
  * audio" (while a turn is open), "where does the caller's voice end" (so another voice cannot hold a turn open), "embed the rest"
- * (beside the decode), "which of these words are the caller's", "is this turn the caller's" and "what does the snapshot say".
+ * (beside the decode, together with the turn's stretch of the caller's voice for stage 2), "which of these words are the caller's",
+ * "is this turn the caller's" and "what does the snapshot say".
  * Chat streams only. Off, or not available on this machine: every call is a no-op and every turn is heard.
  *
  * Nothing here logs a word or a vector: counts and codes only. The voiceprint dies with this object.
@@ -70,6 +74,9 @@ export class SpeakerGate {
   private audioMs = 0;
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
+  /** The open turn's audio (stage 2 cuts the caller's stretch from it), and that stretch once `embedRest` has made it. */
+  private readonly audio = new TurnAudio();
+  private stretch: { readonly seconds: number; readonly embedding?: Float32Array } | undefined;
   private failures = 0;
   private embedMs = 0;
 
@@ -122,26 +129,31 @@ export class SpeakerGate {
     this.windows = [];
     this.reading = undefined;
     this.audioMs = 0;
+    this.audio.clear();
+    this.stretch = undefined;
     this.current = new WindowEmbedder(
       samples => this.embed(samples),
       window => this.windowDone(turn, window),
+      undefined,
+      samples => this.embedNow(samples),
     );
   }
 
   /** More of the open turn's audio (handed back, so the caller passes it on). */
   feed(samples: Float32Array): Float32Array {
+    if (this.current !== undefined) this.audio.push(samples);
     this.current?.push(samples);
     return samples;
   }
 
   /**
    * Where the speech of the open turn ends, given where the voice detector says it ends (`end`) and where the turn began (both
-   * sample offsets). Once the lock is locked, a newest window that is another voice counts as silence: the speech ends where the
+   * sample offsets). Once the lock is locked (or learning again), a newest window that is another voice counts as silence: the speech ends where the
    * caller's last window did, so a TV cannot hold a turn open and a turn whose first windows are all another voice ends at once.
    */
   limit(end: number, turnStart: number): number {
     this.pulledBack = false;
-    if (this.current === undefined || this.lock?.state !== 'locked') return end;
+    if (this.current === undefined || this.lock?.judging !== true) return end;
     const caller = callerEndMs(this.windows);
     if (caller === undefined) return end;
     const limited = Math.min(end, turnStart + Math.round((caller / 1000) * SECOND));
@@ -162,6 +174,7 @@ export class SpeakerGate {
   cancelTurn(): void {
     this.current?.cancel();
     this.current = undefined;
+    this.audio.clear();
     this.lock?.beginTurn();
   }
 
@@ -180,22 +193,34 @@ export class SpeakerGate {
     this.current = undefined;
     if (current === undefined) return;
     const began = this.parts.clock.nowMs();
+    this.audio.push(rest);
+    // The caller's stretch of this turn (stage 2) is cut from the windows in and embedded NOW, beside the last window and the
+    // decode: both start at the end of speech, so the verdict waits for one embed, not two.
+    const stretch =
+      this.lock?.wantsStretch === true
+        ? this.stretchOf((current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
+        : undefined;
+    const stretchEmbed = stretch?.samples === undefined ? undefined : this.embedNow(stretch.samples);
+    stretchEmbed?.catch(() => undefined);
     // The windows still to embed get a budget: a stuck embed or a model load that never ends must not hold the stream in
     // `working`. Past it the turn is given up here (a late window is ignored: `cancel`) and heard as unlocked.
-    const work = current.finish(rest);
+    const work = Promise.all([current.finish(rest), stretchEmbed]).then(([, embedding]) => embedding);
     work.catch(() => undefined);
     let stop: (() => void) | undefined;
     const late = new Promise<never>((_, reject) => {
       stop = this.parts.clock.after(milliseconds(EMBED_REST_BUDGET_MS), () => reject(new Error('embed budget')));
     });
     try {
-      await Promise.race([work, late]);
+      const embedding = await Promise.race([work, late]);
+      if (stretch !== undefined)
+        this.stretch = { seconds: stretch.seconds, ...(embedding === undefined ? {} : { embedding }) };
       this.failures = 0;
       this.embedMs = this.parts.clock.nowMs() - began;
       this.audioMs = current.seconds * 1000;
     } catch {
       current.cancel();
       this.windows = [];
+      this.stretch = undefined;
       if (this.mode !== 'active') return;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'embed_failed' });
       this.failures += 1;
@@ -238,6 +263,7 @@ export class SpeakerGate {
       overReply: this.overReply,
       words,
       continues: this.continues,
+      ...(this.stretch === undefined ? {} : { stretch: this.stretch }),
     });
     this.verdict = { turn: this.turn, verdict: judgement.verdict };
     this.parts.log.info('voice.stream.speaker', {
@@ -249,6 +275,7 @@ export class SpeakerGate {
       windows: this.windows.length,
       other: this.windows.filter(window => window.label === 'other').length,
       ...(this.continues ? { continued: true } : {}),
+      ...(judgement.stage === undefined ? {} : { stage: Math.round(judgement.stage * 100) / 100 }),
       ms: this.embedMs,
     });
     if (judgement.asked !== undefined) {
@@ -263,6 +290,8 @@ export class SpeakerGate {
     if (this.mode !== 'active' || this.lock === undefined) return;
     const applied = this.lock.answer(frame.ask, frame.answer, this.parts.clock.nowMs());
     this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, answer: frame.answer, applied });
+    // The voiceprint is gone: the machine says to give it a sentence (the page shows it, and speaks it when the voice is the phone's).
+    if (applied && frame.answer === 'me' && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
   }
 
   /** `snapshot` as the key of a snapshot: nothing for a stream whose page did not ask for it. */
@@ -291,6 +320,7 @@ export class SpeakerGate {
       embedding: window.embedding,
       seconds: window.seconds,
       atMs: this.parts.clock.nowMs(),
+      levelDb: window.levelDb,
     });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     // The early verdict, for barge-in: the label of the first full window (an `unsure` one is decided at the lone bar).
@@ -310,6 +340,28 @@ export class SpeakerGate {
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * An embed that does NOT wait behind the queue: the end of a turn (its last window, the stretch of stage 2) is the one place a
+   * wait is felt, and the embedder's own thread takes them in the order they arrive.
+   */
+  private async embedNow(samples: Float32Array): Promise<Float32Array> {
+    await this.ready;
+    const embedder = this.parts.speaker;
+    if (this.mode !== 'active' || embedder === undefined) throw new Error('speaker lock is not running');
+    return await embedder.embed(samples);
+  }
+
+  /**
+   * Stage 2's audio from the windows in so far: the caller's windows as one stretch, the last `stageTwoMaxSeconds` of it. No
+   * samples when it is too short to compare (the short-turn rules judge it), and nothing when there is no caller window at all.
+   */
+  private stretchOf(totalMs: number): { readonly seconds: number; readonly samples?: Float32Array } | undefined {
+    const ranges = lastRanges(meRanges(this.windows, totalMs), SPEAKER_THRESHOLDS.stageTwoMaxSeconds);
+    if (ranges.length === 0) return undefined;
+    const seconds = rangesSeconds(ranges);
+    return seconds < SPEAKER_THRESHOLDS.stageTwoMidSeconds ? { seconds } : { seconds, samples: this.audio.cut(ranges) };
   }
 
   /** The lock cannot run here: every turn is heard as before, and the reason is logged once. */

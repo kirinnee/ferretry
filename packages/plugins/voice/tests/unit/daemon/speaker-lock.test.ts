@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { SpeakerLock, type TurnSummary } from '../../../daemon/lib/speaker/lock.ts';
-import { SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
+import { ASK_COOLDOWN_MS, RELEARN_LOUD_DB, SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
 import { cosine, normalised, weightedMean } from '../../../daemon/lib/speaker/vectors.ts';
 
 /** A voice is a point on a circle: the cosine of two voices is the cosine of the angle between them. */
@@ -270,6 +270,7 @@ describe('speaker lock: asking who it is', () => {
     windows(lock, B, 6);
     lock.judge(turn());
     lock.answer(0, 'admit', clock);
+    clock += ASK_COOLDOWN_MS;
     windows(lock, voice(180), 6);
     expect(lock.judge(turn()).asked).toBe(1);
   });
@@ -366,5 +367,213 @@ describe('speaker lock: a continuation is not a second dropped turn', () => {
     dropped(lock, false);
     dropped(lock, true);
     expect(dropped(lock, true).asked).toBe(0);
+  });
+});
+
+describe('speaker lock: stage 2, the turn as one stretch against the enrolment', () => {
+  const stretched = (score: number, seconds: number) => ({ stretch: { seconds, embedding: scoring(score) } });
+
+  test('a stretch of 3 s or more must score 0.47: a lookalike that passed window by window is dropped', () => {
+    const lock = locked();
+    expect(lock.judge(turn(stretched(0.46, 3)))).toEqual({
+      verdict: 'other',
+      code: 'other_speaker',
+      stage: expect.any(Number),
+    });
+    expect(lock.judge(turn(stretched(0.48, 3)))).toMatchObject({ verdict: 'me' });
+    expect(lock.judge(turn(stretched(0.48, 6)))).toMatchObject({ verdict: 'me' });
+  });
+
+  test('a stretch of 1.5 to 3 s must score 0.40', () => {
+    const lock = locked();
+    expect(lock.judge(turn(stretched(0.45, 2.9)))).toMatchObject({ verdict: 'me' });
+    expect(lock.judge(turn(stretched(0.45, 3)))).toMatchObject({ verdict: 'other' });
+    expect(lock.judge(turn(stretched(0.39, 1.5)))).toMatchObject({ verdict: 'other', code: 'other_speaker' });
+    expect(lock.judge(turn(stretched(0.41, 1.5)))).toMatchObject({ verdict: 'me' });
+  });
+
+  test('the bars are the thresholds file, in one place', () => {
+    expect(SPEAKER_THRESHOLDS).toMatchObject({
+      stageTwoLongSeconds: 3,
+      stageTwoLongScore: 0.47,
+      stageTwoMidSeconds: 1.5,
+      stageTwoMidScore: 0.4,
+      stageTwoMaxSeconds: 6,
+    });
+  });
+
+  test('under 1.5 s the short-turn rule decides: a strong window score is accepted, a weak one is unsure, never asked about', () => {
+    const lock = locked();
+    const short = { stretch: { seconds: 1.2 } };
+    expect(lock.judge(turn({ ...short, best: 0.5 }))).toEqual({ verdict: 'me' });
+    expect(lock.judge(turn({ ...short, best: 0.42, atMs: 1_000_000 }))).toEqual({
+      verdict: 'unsure',
+      code: 'speaker_unsure',
+    });
+  });
+
+  test("a stretch that was not embedded leaves the windows' verdict standing", () => {
+    const lock = locked();
+    expect(lock.judge(turn({ stretch: { seconds: 4 } }))).toEqual({ verdict: 'me' });
+  });
+
+  test('the score is taken against the ENROLMENT, not the voiceprint as adapted since', () => {
+    const lock = locked();
+    const drifted = scoring(0.6);
+    for (let index = 0; index < 20; index += 1) {
+      windows(lock, drifted, 3);
+      lock.judge(turn());
+    }
+    // The adapted print has moved toward the drifted voice; the enrolment has not.
+    expect(lock.enrolmentScore(drifted)).toBeCloseTo(0.6, 3);
+    expect(lock.label(drifted).score).toBeGreaterThan(0.6);
+  });
+
+  test('a turn dropped at stage 2 is a dropped turn: two of them open the question, and nothing is adapted from it', () => {
+    const lock = locked();
+    const lookalike = stretched(0.4, 4);
+    expect(lock.judge(turn(lookalike)).asked).toBeUndefined();
+    expect(lock.judge(turn(lookalike))).toMatchObject({ verdict: 'other', asked: 0 });
+  });
+
+  test('a turn that learned the voice skips it (there was no enrolment to compare with), and the lock only asks for one once locked', () => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    expect(lock.wantsStretch).toBe(false);
+    windows(lock, A, 4);
+    expect(lock.wantsStretch).toBe(false); // the turn that locked it learned it
+    expect(lock.judge(turn(stretched(0.1, 4)))).toEqual({ verdict: 'me' });
+    expect(lock.wantsStretch).toBe(true);
+  });
+});
+
+describe('speaker lock: learning again after "me"', () => {
+  const tv = voice(180);
+  const tvHostTwo = voice(90);
+  const QUIET = -30;
+  const LOUD = -20;
+  /** One window at a level. */
+  const heard = (lock: SpeakerLock, embedding: Float32Array, levelDb: number, seconds = HOP) => {
+    clock += seconds * 1_000;
+    return lock.observe({ embedding, seconds, atMs: clock, levelDb });
+  };
+  /** The television talked first (and is the print), its other host is dropped, the question opens, and the person says `me`. */
+  const thrownAway = (): SpeakerLock => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    for (let index = 0; index < 4; index += 1) heard(lock, tv, QUIET);
+    lock.judge(turn());
+    for (let index = 0; index < 6; index += 1) heard(lock, tvHostTwo, QUIET);
+    expect(lock.judge(turn()).asked).toBe(0);
+    expect(lock.answer(0, 'me', clock)).toBe(true);
+    return lock;
+  };
+
+  test('after `me` the lock is learning again, with the loudness rule on', () => {
+    const lock = thrownAway();
+    expect(lock.state).toBe('learning');
+    expect(lock.relearning).toBe(true);
+    expect(lock.judging).toBe(true);
+  });
+
+  test('the voice thrown away is never learned, and its windows score nothing', () => {
+    const lock = thrownAway();
+    expect(heard(lock, tv, LOUD)).toEqual({ label: 'other', score: 0 });
+    expect(lock.voices).toBe(0);
+  });
+
+  test("the television's other host, quieter than the person, is not learned; the person, 6 dB over the room, is", () => {
+    const lock = thrownAway();
+    for (let index = 0; index < 8; index += 1) expect(heard(lock, tvHostTwo, QUIET).label).toBe('other');
+    expect(lock.voices).toBe(0);
+    expect(lock.state).toBe('learning');
+    // 5 dB over the room is not enough; 6 is.
+    expect(heard(lock, A, QUIET + 5.9).label).toBe('other');
+    expect(heard(lock, A, QUIET + RELEARN_LOUD_DB).label).toBe('me');
+    for (let index = 0; index < 3; index += 1) heard(lock, A, LOUD);
+    expect(lock.state).toBe('locked');
+    expect(heard(lock, tvHostTwo, QUIET).label).toBe('other');
+    expect(heard(lock, A, LOUD).label).toBe('me');
+  });
+
+  test('3 s of loud windows are needed before the lock locks again', () => {
+    const lock = thrownAway();
+    heard(lock, A, LOUD, 1.5);
+    heard(lock, A, LOUD, 1.4);
+    expect(lock.state).toBe('learning');
+    heard(lock, A, LOUD, 0.2);
+    expect(lock.state).toBe('locked');
+  });
+
+  test("a turn of the television's windows alone has no caller in it: dropped, never learned from", () => {
+    const lock = thrownAway();
+    lock.beginTurn();
+    for (let index = 0; index < 4; index += 1) heard(lock, tvHostTwo, QUIET);
+    expect(lock.judge(turn({ hasMe: false, best: 0 }))).toMatchObject({ verdict: 'other', code: 'other_speaker' });
+    expect(lock.voices).toBe(0);
+  });
+
+  test('with no other window in the last minute there is no loudness rule', () => {
+    const lock = thrownAway();
+    clock += SPEAKER_THRESHOLDS.roomWindowMs + 1_000;
+    expect(heard(lock, tvHostTwo, QUIET).label).toBe('me');
+  });
+
+  test('without a level (an embedder with none) there is no loudness rule either', () => {
+    const lock = thrownAway();
+    expect(window_(lock, tvHostTwo).label).toBe('me');
+  });
+
+  test('the first learning, at Talk, takes whatever is spoken: no loudness rule', () => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    expect(lock.relearning).toBe(false);
+    expect(heard(lock, tv, QUIET).label).toBe('me');
+  });
+
+  test('a second `me` in one call throws that voice away too: the first one stays out', () => {
+    const lock = thrownAway();
+    for (let index = 0; index < 4; index += 1) heard(lock, A, LOUD);
+    lock.judge(turn());
+    expect(lock.state).toBe('locked');
+    clock += ASK_COOLDOWN_MS;
+    for (let index = 0; index < 6; index += 1) heard(lock, tvHostTwo, QUIET);
+    expect(lock.judge(turn()).asked).toBe(1);
+    expect(lock.answer(1, 'me', clock)).toBe(true);
+    expect(lock.state).toBe('learning');
+    expect(heard(lock, tv, LOUD).label).toBe('other');
+    expect(heard(lock, A, LOUD).label).toBe('other');
+  });
+});
+
+describe('speaker lock: no new question for a while after an answer', () => {
+  const asked = (lock: SpeakerLock, embedding: Float32Array) => {
+    windows(lock, embedding, 6);
+    return lock.judge(turn()).asked;
+  };
+
+  test('after any answer a new question waits 120 s, then opens', () => {
+    expect(ASK_COOLDOWN_MS).toBe(120_000);
+    const lock = locked();
+    expect(asked(lock, B)).toBe(0);
+    lock.answer(0, 'admit', clock);
+    const answeredAt = clock;
+    expect(asked(lock, voice(180))).toBeUndefined();
+    clock = answeredAt + ASK_COOLDOWN_MS - 7_000;
+    expect(asked(lock, voice(180))).toBeUndefined();
+    clock = answeredAt + ASK_COOLDOWN_MS + 1_000;
+    expect(asked(lock, voice(180))).toBe(1);
+  });
+
+  test('the voice is still dropped meanwhile', () => {
+    const lock = locked();
+    expect(asked(lock, B)).toBe(0);
+    lock.answer(0, 'me', clock);
+    expect(lock.state).toBe('learning');
+    windows(lock, voice(270), 4); // the person was the other voice all along
+    lock.judge(turn());
+    windows(lock, voice(180), 6);
+    expect(lock.judge(turn({ hasMe: false, best: 0 }))).toMatchObject({ verdict: 'other', code: 'other_speaker' });
+    expect(lock.ask).toBeUndefined();
   });
 });

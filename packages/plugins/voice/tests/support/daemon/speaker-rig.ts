@@ -43,6 +43,8 @@ export const NEAR = unit(70);
 export class FakeEmbedder implements SpeakerEmbedder {
   voice: Float32Array = CALLER;
   availability: SpeakerAvailability = { ok: true };
+  /** The voice of an embed longer than one window (stage 2's stretch), when it is not `voice`: a lookalike passes window by window. */
+  stretchVoice: Float32Array | undefined;
   /** Every embed: how many seconds it was given. */
   readonly calls: number[] = [];
   /** Called as each embed begins. */
@@ -57,7 +59,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
     this.onEmbed();
     if (this.delayMs > 0) await new Promise(resolve => setTimeout(resolve, this.delayMs));
     if (this.fail) throw new Error('embedder broke');
-    return this.voice;
+    // A window is 1.5 s (24 000 samples) at the longest; anything longer is stage 2's stretch.
+    return samples.length > 24_000 && this.stretchVoice !== undefined ? this.stretchVoice : this.voice;
   }
 }
 
@@ -142,7 +145,7 @@ export async function rig(
     snapshots,
     snapshot: () => snapshots().at(-1) as StreamSnapshot,
     start: (record: object) => stream.fromClient(JSON.stringify(record)),
-    async talk(ms: number, loud = false): Promise<void> {
+    async talk(ms: number, loud: boolean | 'strong' = false): Promise<void> {
       for (let at = 0; at < ms; at += 40) {
         await clock.advance(40);
         const latest = frames.at(-1);
@@ -168,9 +171,15 @@ export const chat = {
 } as const;
 
 /** One turn: `voice` talks for `ms`, then the pause that ends the turn. */
-export async function turn(r: Rig, fake: FakeEmbedder, voice: Float32Array, ms = 4_000): Promise<void> {
+export async function turn(
+  r: Rig,
+  fake: FakeEmbedder,
+  voice: Float32Array,
+  ms = 4_000,
+  level: boolean | 'strong' = true,
+): Promise<void> {
   fake.voice = voice;
-  await r.talk(ms, true);
+  await r.talk(ms, level);
   await r.talk(1_500);
 }
 

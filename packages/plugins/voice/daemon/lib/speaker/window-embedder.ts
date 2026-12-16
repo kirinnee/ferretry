@@ -1,4 +1,5 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
+import { levelDb } from './stretch.ts';
 import { EMBEDDING_WINDOWS, type EmbeddingWindows } from './thresholds.ts';
 
 /**
@@ -6,9 +7,11 @@ import { EMBEDDING_WINDOWS, type EmbeddingWindows } from './thresholds.ts';
  * here too ({@link push}); a window of `windowSeconds` is cut every `hopSeconds` as soon as its audio is heard and embedded in the
  * background: one at a time, never blocking the hearing loop, and in order (so the lock sees the turn as it was spoken).
  *
- * At the end of the turn {@link finish} embeds whatever is left: the windows that were waiting, then (when audio no window covered
- * is `tailSeconds` or more) the last `windowSeconds` of the turn, overlapping. A turn shorter than one window is one window of
- * all it has.
+ * At the end of the turn {@link finish} embeds the LAST window (the last `windowSeconds` of the turn, overlapping; a turn shorter
+ * than one window is one window of all it has) AT ONCE, through `embedNow`, not behind the embed in flight: the end of the turn is
+ * the one place where waiting is felt. A window waiting its turn that the last one covers (it starts within a hop of it) is
+ * dropped as redundant; an earlier one still runs, in order, beside it. The last window is reported after those, so the windows
+ * always come back in order.
  *
  * `embed` is the stream's single embed queue, which makes the one in flight one across turns too.
  */
@@ -20,6 +23,8 @@ export interface EmbeddedWindow {
   readonly embedding: Float32Array;
   /** Seconds of audio this window is the first to cover. */
   readonly seconds: number;
+  /** The window's audio level (dB RMS, full scale 0): re-learning only learns a voice clearly louder than the room. */
+  readonly levelDb: number;
 }
 
 export class WindowEmbedder {
@@ -33,6 +38,7 @@ export class WindowEmbedder {
   private inflight: Promise<void> | undefined;
   private failure: unknown;
   private cancelled = false;
+  private finishing = false;
   private readonly rate = STREAM_SAMPLE_RATE;
   private readonly size: number;
   private readonly hop: number;
@@ -42,6 +48,8 @@ export class WindowEmbedder {
     /** Called as each window comes back, in order, while the turn is open (and for the last ones at its end). */
     private readonly onWindow: (window: EmbeddedWindow) => void,
     private readonly windows: EmbeddingWindows = EMBEDDING_WINDOWS,
+    /** Embeds without waiting behind `embed`'s queue: the last window of a turn. Defaults to `embed`. */
+    private readonly embedNow: (samples: Float32Array) => Promise<Float32Array> = embed,
   ) {
     this.size = Math.round(windows.windowSeconds * this.rate);
     this.hop = Math.round(windows.hopSeconds * this.rate);
@@ -65,19 +73,48 @@ export class WindowEmbedder {
   }
 
   /**
-   * The audio the stream had not handed over yet, then the end of the turn: every window is embedded and reported. Rejects with
-   * the embedder's failure (which never carries audio).
+   * The audio the stream had not handed over yet, then the end of the turn: the last window starts NOW, beside the window in
+   * flight, and every window is reported in order. Rejects with the embedder's failure (which never carries audio).
    */
   async finish(rest: Float32Array): Promise<void> {
     if (rest.length > 0) this.append(rest);
-    while (this.inflight !== undefined) await this.inflight;
+    this.finishing = true;
+    if (this.cancelled) return;
     if (this.failure !== undefined) throw this.failure;
-    while (!this.cancelled && this.next + this.size <= this.total) await this.run(this.next, this.next + this.size);
-    if (this.total < this.windows.minSeconds * this.rate) return;
-    const tail = this.total - this.covered;
-    if (this.cancelled || tail <= 0) return;
-    if (this.covered === 0 || tail >= this.windows.tailSeconds * this.rate)
-      await this.run(Math.max(0, this.total - this.size), this.total);
+    const size = this.size;
+    const lastStart = Math.max(0, this.total - size);
+    // The windows still waiting: those the last one covers are dropped, the rest still run (a long backlog keeps its coverage).
+    const early: number[] = [];
+    let waiting = 0;
+    for (let at = this.next; at + size <= this.total; at += this.hop) {
+      waiting += 1;
+      if (lastStart - at > this.hop) early.push(at);
+    }
+    const reach = early.length > 0 ? (early.at(-1) ?? 0) + size : this.covered;
+    const tail = this.total - reach;
+    const last =
+      this.total >= this.windows.minSeconds * this.rate &&
+      (waiting > 0 || reach === 0 || (tail > 0 && tail >= this.windows.tailSeconds * this.rate));
+    const lastSamples = last ? this.audio.slice(lastStart - this.base, this.total - this.base) : undefined;
+    const lastSeconds = (this.total - Math.max(lastStart, reach)) / this.rate;
+    // Started before anything is awaited: the end of the turn does not queue behind a window in flight.
+    const lastEmbed = lastSamples === undefined ? undefined : this.embedNow(lastSamples);
+    lastEmbed?.catch(() => undefined);
+    const inflight = this.inflight;
+    await inflight;
+    if (this.failure !== undefined) throw this.failure;
+    for (const at of early) if (!this.cancelled) await this.run(at, at + size);
+    if (lastEmbed === undefined || lastSamples === undefined) return;
+    const embedding = await lastEmbed;
+    if (this.cancelled) return;
+    this.covered = this.total;
+    this.onWindow({
+      startMs: Math.round((lastStart / this.rate) * 1000),
+      endMs: Math.round((this.total / this.rate) * 1000),
+      embedding,
+      seconds: lastSeconds,
+      levelDb: levelDb(lastSamples),
+    });
   }
 
   private append(samples: Float32Array): void {
@@ -90,7 +127,7 @@ export class WindowEmbedder {
 
   /** Starts the next window when its audio is here and none is in flight. */
   private pump(): void {
-    if (this.inflight !== undefined || this.cancelled || this.failure !== undefined) return;
+    if (this.inflight !== undefined || this.cancelled || this.finishing || this.failure !== undefined) return;
     if (this.next + this.size > this.total) return;
     const start = this.next;
     this.inflight = this.run(start, start + this.size)
@@ -126,6 +163,7 @@ export class WindowEmbedder {
       endMs: Math.round((end / this.rate) * 1000),
       embedding,
       seconds,
+      levelDb: levelDb(samples),
     });
   }
 }

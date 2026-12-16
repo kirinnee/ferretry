@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   CLASS_UNIT_SIZES,
   SPEAKER_ASK_SENTENCE,
+  SPEAKER_RELEARN_SENTENCE,
   STREAM_CLOSES,
   type LinkClass,
   type StreamSnapshot,
@@ -173,7 +174,7 @@ describe('speaker lock: asking who it is', () => {
     const before = r.sent.length;
     await turn(r, fake, THIRD, 3_000);
     expect(r.sent).toHaveLength(before);
-    await turn(r, fake, CALLER, 4_000);
+    await turn(r, fake, CALLER, 4_000, 'strong'); // the person is closer to the microphone than the room
     expect(r.sent).toHaveLength(before + 1);
     expect(r.snapshot().speaker?.lock).toBe('locked');
   });
@@ -373,6 +374,7 @@ describe('speaker lock: one turn with two voices in it', () => {
     await turn(r, fake, CALLER); // the lock is on the caller
     expect(r.sent).toHaveLength(1);
     fake.voice = CALLER;
+    fake.stretchVoice = CALLER; // stage 2 hears the caller's windows as one stretch: still the caller
     await r.talk(3_800, true);
     fake.voice = OTHER; // the video starts talking and never stops
     await r.talk(4_000, true);
@@ -550,10 +552,194 @@ describe('speaker lock: answering "me" mid-call keeps the stream going', () => {
     r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
     await r.talk(200);
     expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
-    await turn(r, fake, OTHER, 4_000);
+    await turn(r, fake, OTHER, 4_000, 'strong');
     expect(r.snapshots().length).toBeGreaterThan(before + 20);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.snapshot().speaker?.lock).toBe('locked');
     expect(r.closes).toEqual([]);
+  });
+});
+
+describe('speaker lock: stage 2, the turn as one stretch against the enrolment', () => {
+  /** A voice whose cosine to the caller is cos(degrees). */
+  const lookalike = (degrees: number): Float32Array =>
+    Float32Array.of(Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180), 0, 0);
+  const lockedOnCaller = async () => {
+    const made = await started({ words: () => 'please check the build' });
+    await turn(made.r, made.fake, CALLER);
+    expect(made.r.sent).toHaveLength(1);
+    return made;
+  };
+
+  test('a lookalike that passes window by window (0.45 as a whole) is dropped when it spoke for 3 s or more', async () => {
+    const { r, fake } = await lockedOnCaller();
+    fake.stretchVoice = lookalike(63); // cosine 0.454: under the 0.47 bar of a long stretch
+    await turn(r, fake, CALLER, 4_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    expect(r.snapshots().some(snapshot => snapshot.speaker?.verdict === 'other')).toBe(true);
+    fake.stretchVoice = lookalike(55); // 0.57: the person on a bad line
+    await turn(r, fake, CALLER, 4_000);
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test('a stretch of 1.5 to 3 s needs only 0.40: the same 0.454 passes at 2 s, and 0.375 does not', async () => {
+    const { r, fake } = await lockedOnCaller();
+    fake.stretchVoice = lookalike(63);
+    await turn(r, fake, CALLER, 2_000);
+    expect(r.sent).toHaveLength(2);
+    fake.stretchVoice = lookalike(68); // 0.375
+    await turn(r, fake, CALLER, 2_000);
+    expect(r.sent).toHaveLength(2);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+  });
+
+  test("the stretch is the caller's windows only, and a long turn embeds the last 6 s of it at most", async () => {
+    const { r, fake } = await lockedOnCaller();
+    const before = fake.calls.length;
+    await turn(r, fake, CALLER, 10_000);
+    expect(r.sent).toHaveLength(2);
+    const longest = Math.max(...fake.calls.slice(before));
+    expect(longest).toBeGreaterThan(5.9);
+    expect(longest).toBeLessThanOrEqual(6.001);
+  });
+
+  test('a turn that was not embedded as a stretch (the caller was only learned) asks for none', async () => {
+    const { r, fake } = await started();
+    await turn(r, fake, CALLER, 4_000);
+    // Every embed of the learning turn is a window (1.5 s at most): nothing was embedded as a stretch.
+    expect(Math.max(...fake.calls)).toBeLessThanOrEqual(1.501);
+  });
+
+  test('the log says the stretch score, and nothing else of it', async () => {
+    const { r, fake } = await lockedOnCaller();
+    await turn(r, fake, CALLER, 4_000);
+    const line = r.logs.filter(entry => typeof entry.fields?.stage === 'number').at(-1);
+    expect(line?.fields?.stage).toBeCloseTo(1, 2);
+    expect(JSON.stringify(r.logs)).not.toMatch(/\[\s*-?\d+\.\d+/u);
+  });
+});
+
+describe('speaker lock: learning again after "me": the television does not get in', () => {
+  /** The television's first host enrolled (the caller by default), its other host is dropped, and the person answers `me`. */
+  const tvFirst = async () => {
+    const voice = spoken();
+    const made = await started(
+      {
+        reply: voice.reply,
+        words: who => (who === THIRD ? 'tv host one' : who === OTHER ? 'tv host two' : 'owner words here'),
+      },
+      { ...chat, reply: 'machine' },
+    );
+    await turn(made.r, made.fake, THIRD); // the television talked first
+    await turn(made.r, made.fake, OTHER, 3_000);
+    await turn(made.r, made.fake, OTHER, 3_000);
+    expect(made.r.snapshot().speaker).toMatchObject({ lock: 'locked', ask: 0 });
+    await made.r.talk(1_000); // the question is said
+    return { ...made, voice };
+  };
+  const answerMe = async (made: Awaited<ReturnType<typeof tvFirst>>) => {
+    made.r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    await made.r.talk(1_000);
+  };
+
+  test('the machine says it, the snapshot shows learning, and the question is gone', async () => {
+    const made = await tvFirst();
+    await answerMe(made);
+    expect(made.voice.lines.join(' ')).toContain(SPEAKER_RELEARN_SENTENCE);
+    expect(made.r.snapshot().speaker).toMatchObject({ lock: 'learning' });
+    expect(made.r.snapshot().speaker?.ask).toBeUndefined();
+  });
+
+  test('a stream without the machine voice says nothing (the page speaks it)', async () => {
+    const fake = new FakeEmbedder();
+    const { r } = await started({ speaker: fake });
+    await turn(r, fake, THIRD);
+    await turn(r, fake, OTHER, 3_000);
+    await turn(r, fake, OTHER, 3_000);
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    await r.talk(1_000);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
+  });
+
+  test("the television's windows are not learned and its words not sent; the person, louder than the room, is learned and heard", async () => {
+    const made = await tvFirst();
+    const { r, fake } = made;
+    await answerMe(made);
+    await turn(r, fake, OTHER, 4_000); // its other host, at the room's level
+    await turn(r, fake, THIRD, 4_000); // its first host: the voice thrown away
+    await turn(r, fake, OTHER, 4_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
+    await turn(r, fake, CALLER, 4_000, 'strong'); // the person, close to the microphone
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('owner words here');
+    expect(r.sent.join('\n')).not.toContain('tv host two');
+    expect(r.snapshot().speaker?.lock).toBe('locked');
+    // Locked on the person: the television's hosts stay out, at any time after.
+    await turn(r, fake, OTHER, 4_000);
+    await turn(r, fake, THIRD, 4_000);
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test("a sentence of the television run on after the person's: only the person's words are sent", async () => {
+    // What the engine heard: the person's three words in the first 3 s, then two of the television's other host.
+    const timed: [string, number][] = [
+      ['owner', 200],
+      ['words', 1_000],
+      ['here', 2_000],
+      ['tv', 4_200],
+      ['host', 4_800],
+    ];
+    const { r, fake } = await started({ timed });
+    await turn(r, fake, THIRD);
+    await turn(r, fake, OTHER, 3_000);
+    await turn(r, fake, OTHER, 3_000);
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    await r.talk(1_000);
+    const before = r.sent.length;
+    fake.voice = CALLER;
+    await r.talk(3_800, 'strong');
+    fake.voice = OTHER;
+    await r.talk(4_000, true);
+    expect(r.sent).toHaveLength(before + 1);
+    expect(r.sent.at(-1)).toContain('owner words here');
+    expect(r.sent.at(-1)).not.toContain('host');
+  });
+
+  test('after an answer the question is not asked again for 120 s, however much of the television is heard', async () => {
+    const made = await tvFirst();
+    const { r, fake, voice } = made;
+    await answerMe(made);
+    for (let count = 0; count < 5; count += 1) {
+      await turn(r, fake, count % 2 === 0 ? OTHER : THIRD, 3_000);
+      expect(r.snapshot().speaker?.ask).toBeUndefined();
+    }
+    expect(voice.lines.join(' ').split('Someone else is talking')).toHaveLength(2); // asked once, before the answer
+  });
+});
+
+describe('speaker lock: the end of a turn waits for one embed at most', () => {
+  test('the last window and the stretch both start while the decode is still going', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const fake = new FakeEmbedder();
+    let hold = false;
+    const { r } = await started({ speaker: fake, decode: () => (hold ? held : Promise.resolve()) });
+    await turn(r, fake, CALLER);
+    hold = true;
+    fake.voice = CALLER;
+    await r.talk(4_000, true);
+    const before = fake.calls.length;
+    await r.talk(1_500); // the turn ends and its decode begins; it does not answer
+    expect(r.snapshot().state).toBe('working');
+    const started_ = fake.calls.slice(before);
+    // The turn's stretch (longer than any window) is embedded already, not after the decode.
+    expect(started_.some(seconds => seconds > 1.6)).toBe(true);
+    expect(r.sent).toHaveLength(1);
+    release();
+    await r.talk(400);
+    expect(r.sent).toHaveLength(2);
   });
 });

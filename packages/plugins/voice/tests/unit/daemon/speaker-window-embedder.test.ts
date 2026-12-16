@@ -180,3 +180,62 @@ describe('a turn too short to embed', () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe('the end of a turn does not wait behind the window in flight', () => {
+  test('the last window starts at once, beside the one in flight, and the windows still come back in order', async () => {
+    const queued = fake({ manual: true });
+    const now = fake({ manual: true });
+    const seen: EmbeddedWindow[] = [];
+    const turn = new WindowEmbedder(queued.embed, window => seen.push(window), undefined, now.embed);
+    turn.push(clip(1.6)); // the first window is in flight and never answers until released
+    await flush();
+    expect(queued.calls).toHaveLength(1);
+    const finished = turn.finish(clip(1.4, 1.6)); // 3.0 s: two more windows are waiting
+    await flush();
+    // The last window (1.5 s to 3.0 s) is already being embedded, through the immediate path, not queued behind the first.
+    expect(now.calls).toHaveLength(1);
+    expect(now.calls[0]?.first).toBeCloseTo(1.5, 3);
+    // The window waiting at 0.75 s starts within a hop of the last one: the last covers it, so it is never embedded.
+    now.release();
+    await flush();
+    expect(seen).toEqual([]); // reported in order: after the one in flight
+    queued.release();
+    await flush();
+    await finished;
+    expect(queued.calls).toHaveLength(1);
+    expect(seen.map(window => [window.startMs, window.endMs])).toEqual([
+      [0, 1_500],
+      [1_500, 3_000],
+    ]);
+    expect(seen.reduce((sum, window) => sum + window.seconds, 0)).toBeCloseTo(3, 3);
+  });
+
+  test('a long backlog keeps its coverage: waiting windows far from the last one still run, in order, beside it', async () => {
+    const queued = fake();
+    const now = fake();
+    const seen: EmbeddedWindow[] = [];
+    const turn = new WindowEmbedder(queued.embed, window => seen.push(window), undefined, now.embed);
+    turn.push(clip(1.6));
+    await turn.finish(clip(3.4, 1.6)); // 5.0 s
+    expect(seen.map(window => window.startMs)).toEqual([0, 750, 1_500, 2_250, 3_500]);
+    expect(now.calls).toHaveLength(1);
+    expect(seen.reduce((sum, window) => sum + window.seconds, 0)).toBeCloseTo(5, 3);
+  });
+
+  test('a turn whose audio is all covered embeds nothing more at its end', async () => {
+    const embedder = fake();
+    const turn = new WindowEmbedder(embedder.embed, () => undefined);
+    turn.push(clip(2.25));
+    await flush();
+    await turn.finish(new Float32Array(0));
+    expect(embedder.calls).toHaveLength(2);
+  });
+
+  test('every window carries its level in dB, full scale 0', async () => {
+    const embedder = fake();
+    const seen: EmbeddedWindow[] = [];
+    const turn = new WindowEmbedder(embedder.embed, window => seen.push(window));
+    await turn.finish(new Float32Array(24_000).fill(0.1));
+    expect(seen[0]?.levelDb).toBeCloseTo(-20, 3);
+  });
+});

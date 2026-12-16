@@ -7,7 +7,7 @@ import {
 import { stopsSpeech } from '../../../contract/backchannel.ts';
 import { labelOf, type WindowLabel } from './reading.ts';
 import { SPEAKER_THRESHOLDS, type SpeakerThresholds } from './thresholds.ts';
-import { cosine, normalised, weightedMean } from './vectors.ts';
+import { cosine, median, normalised, weightedMean } from './vectors.ts';
 
 /**
  * THE SPEAKER LOCK: whose voice a stretch of speech is. PURE: no I/O, no clock (the caller passes the time), no logging. The
@@ -28,15 +28,31 @@ import { cosine, normalised, weightedMean } from './vectors.ts';
  * reply; otherwise `unsure`. Only a turn accepted on its VOICE moves the "just after" clock, so a video's run of short blips
  * cannot keep itself in.
  *
+ * STAGE 2. A turn with `me` windows is also judged as a whole: its `me` windows are embedded as ONE stretch and compared with the
+ * ENROLMENT print (not the adapted one), at a bar that grows with the stretch's length (a lookalike voice passes window by window
+ * and fails here). A stretch under `stageTwoMidSeconds` is judged by the short-turn rules, as a turn that short is.
+ *
+ * RE-LEARNING. After the person answers `me`, the voiceprint is learned again, but only from a window that is LOUD (at least
+ * `relearnLoudDb` above the median level of the `other` windows of the last `roomWindowMs`: the room and the TV) and not the voice
+ * thrown away; every other window is `other` and its words are dropped. (The first learning, at Talk, takes whatever is spoken.)
+ *
  * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
  * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
- * person's own turns are still matched as usual) and no second question opens.
+ * person's own turns are still matched as usual) and no second question opens. After any answer none opens for `askCooldownMs`.
  */
 
 /** A window of an open turn, embedded: its voice, the seconds of NEW audio it stands for, and when (stream clock). */
 export interface WindowObservation {
   readonly embedding: Float32Array;
   readonly seconds: number;
+  readonly atMs: number;
+  /** The window's audio level (dB RMS), when known: re-learning is loudness-gated. */
+  readonly levelDb?: number;
+}
+
+/** A window's level and when it was heard (stream clock). */
+export interface WindowLevel {
+  readonly db: number;
   readonly atMs: number;
 }
 
@@ -65,10 +81,17 @@ export interface TurnSummary {
    * turn. Its seconds of `other` windows still count: they are new audio.
    */
   readonly continues?: boolean;
+  /**
+   * The turn's `me` windows as one stretch (stage 2): its seconds of audio, and its voice. Absent when the turn had no stretch to
+   * compare; `embedding` is absent when the stretch was not embedded (too short, or the embed failed): the windows' verdict stands.
+   */
+  readonly stretch?: { readonly seconds: number; readonly embedding?: Float32Array };
 }
 
 export interface Judgement {
   readonly verdict: SpeakerVerdict;
+  /** Stage 2's score (the stretch against the enrolment print), when it ran. */
+  readonly stage?: number;
   /** Set when the turn is not let through. */
   readonly code?: SpeakerDropCode;
   /** The id of the question THIS turn opened. */
@@ -98,6 +121,8 @@ const MIN_WEIGHT = 0.1;
 const REJECTED_KEPT = 120;
 /** The most dropped turns remembered. */
 const TURNS_KEPT = 32;
+/** The most window levels remembered (two minutes of 0.75 s hops). */
+const LEVELS_KEPT = 160;
 
 const voiceprintOf = (embedding: Float32Array, weight: number): Voiceprint => ({
   base: embedding.map(value => value * weight),
@@ -124,11 +149,30 @@ export class SpeakerLock {
   private openAsk: number | undefined;
   private nextAsk = 0;
   private ignored = false;
+  /** The levels of the `other` windows lately: what the room and the TV sound like, for the loudness rule of re-learning. */
+  private otherLevels: WindowLevel[] = [];
+  /** No question opens before this (stream clock): set by every answer. */
+  private coolUntil: number | undefined;
 
   constructor(private readonly t: SpeakerThresholds = SPEAKER_THRESHOLDS) {}
 
   get state(): 'learning' | 'locked' {
     return this.voiceprints.length > 0 && this.learned >= this.t.enrolSeconds ? 'locked' : 'learning';
+  }
+
+  /** The person said `me` and the voiceprint is being learned again (so the loudness rule applies). */
+  get relearning(): boolean {
+    return this.state === 'learning' && this.thrown.length > 0;
+  }
+
+  /** Windows are judged against a voiceprint (and another voice counts as silence): locked, or learning again. */
+  get judging(): boolean {
+    return this.state === 'locked' || this.relearning;
+  }
+
+  /** Whether a turn ending now is judged as a whole (stage 2): the voiceprint is held and this turn did not learn it. */
+  get wantsStretch(): boolean {
+    return this.state === 'locked' && !this.learnedThisTurn;
   }
 
   /** The id of the open question, if any. */
@@ -141,12 +185,16 @@ export class SpeakerLock {
     return this.voiceprints.length;
   }
 
-  /** What a window with this voice would be, changing nothing. While learning the caller is whoever talks (but not the thrown-away voice). */
-  label(embedding: Float32Array): ObservedWindow {
+  /**
+   * What a window with this voice would be, changing nothing. While learning the caller is whoever talks, but not the thrown-away
+   * voice; and when learning AGAIN, only a window loud enough over the room. A voice that is not learned scores 0: it is not the
+   * caller, and a strong score against a print thrown away must never read as the caller's.
+   */
+  label(embedding: Float32Array, level?: WindowLevel): ObservedWindow {
     const unit = normalised(embedding);
     if (this.state === 'learning') {
-      const thrown = this.thrownScore(unit);
-      return thrown >= this.t.thrownScore ? { label: 'other', score: thrown } : { label: 'me', score: 1 };
+      if (this.thrownScore(unit) >= this.t.thrownScore) return { label: 'other', score: 0 };
+      return this.relearning && !this.loudEnough(level) ? { label: 'other', score: 0 } : { label: 'me', score: 1 };
     }
     const score = this.best(unit);
     return { label: labelOf(score, this.t), score };
@@ -155,7 +203,10 @@ export class SpeakerLock {
   /** A window of the open turn has been embedded: label it, and learn from it or remember it as another voice. */
   observe(window: WindowObservation): ObservedWindow {
     const unit = normalised(window.embedding);
-    const seen = this.label(unit);
+    const level = window.levelDb === undefined ? undefined : { db: window.levelDb, atMs: window.atMs };
+    const seen = this.label(unit, level);
+    if (seen.label === 'other' && level !== undefined)
+      this.otherLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
     if (this.state === 'learning') {
       if (seen.label === 'me') {
         this.enrol(unit, window.seconds);
@@ -190,7 +241,11 @@ export class SpeakerLock {
     const adaptable = this.mixedTurn ? [] : this.adaptable;
     this.adaptable = [];
     this.mixedTurn = false;
-    let accepted = learning || (turn.seconds >= t.longSeconds ? turn.hasMe : turn.best >= t.shortStrongScore);
+    // A stretch of `me` windows too short to compare is judged as a short turn is.
+    const short =
+      turn.seconds < t.longSeconds || (turn.stretch !== undefined && turn.stretch.seconds < t.stageTwoMidSeconds);
+    const stage = learning || short || !turn.hasMe ? undefined : this.stageTwo(turn.stretch);
+    let accepted = learning || (short ? turn.best >= t.shortStrongScore : turn.hasMe && stage?.passed !== false);
     if (accepted) {
       this.lastAcceptedEnd = turn.atMs;
       // Only a turn that was the caller's clear voice from end to end adapts the print: a mixed turn is how a TV got in.
@@ -198,7 +253,7 @@ export class SpeakerLock {
         const nearest = this.nearest(each.unit);
         if (nearest !== undefined) this.adapt(nearest, each.unit, each.seconds);
       }
-    } else if (turn.seconds < t.longSeconds) {
+    } else if (short) {
       // Too short to judge: let through just after the caller, or as a stop word said over the reply; never a reason to ask.
       // (A short turn that scores as another voice is not let through by the clock: the end of a cut-off TV is a short turn too.)
       const justAfter =
@@ -211,6 +266,7 @@ export class SpeakerLock {
     const asked = this.asking(turn.atMs, !accepted && turn.continues !== true);
     return {
       verdict: accepted ? 'me' : 'other',
+      ...(stage?.score === undefined ? {} : { stage: stage.score }),
       ...(accepted ? {} : { code: SPEAKER_DROP_CODES.other }),
       ...(asked === undefined ? {} : { asked }),
     };
@@ -224,10 +280,14 @@ export class SpeakerLock {
   answer(ask: number, answer: SpeakerAnswer, nowMs: number): boolean {
     if (this.openAsk === undefined || ask !== this.openAsk) return false;
     this.openAsk = undefined;
+    this.coolUntil = nowMs + this.t.askCooldownMs;
     if (answer === 'ignore') this.ignored = true;
     else if (answer === 'me') {
       // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
-      this.thrown = this.voiceprints.map(voiceprint => voiceprint.unit);
+      // (Every voice thrown away stays recognised: a second `me` in one call must not let the first one back in.)
+      this.thrown = [...this.thrown, ...this.voiceprints.map(voiceprint => voiceprint.unit)].slice(
+        -this.t.voiceprintsMax,
+      );
       this.voiceprints = [];
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
@@ -255,10 +315,36 @@ export class SpeakerLock {
     const turns = this.droppedTurns.filter(at => at >= atMs - t.askWindowMs).length;
     const seconds = this.rejectedSince(atMs).reduce((sum, each) => sum + each.seconds, 0);
     if (this.ignored || this.openAsk !== undefined || this.voiceprints.length >= t.voiceprintsMax) return undefined;
+    if (this.coolUntil !== undefined && atMs < this.coolUntil) return undefined;
     if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
     this.openAsk = this.nextAsk;
     this.nextAsk += 1;
     return this.openAsk;
+  }
+
+  /** Stage 2: the stretch's voice against the enrolment print, at the bar for its length. No embedding (or no stretch): no verdict. */
+  private stageTwo(stretch: TurnSummary['stretch']): { readonly passed?: boolean; readonly score?: number } {
+    if (stretch?.embedding === undefined) return {};
+    const t = this.t;
+    const score = this.enrolmentScore(stretch.embedding);
+    const bar = stretch.seconds >= t.stageTwoLongSeconds ? t.stageTwoLongScore : t.stageTwoMidScore;
+    return { passed: score >= bar, score };
+  }
+
+  /** The cosine of a voice to the ENROLMENT of the nearest voiceprint (what was learned, not what was adapted in since). */
+  enrolmentScore(embedding: Float32Array): number {
+    return this.voiceprints.reduce((top, voiceprint) => Math.max(top, cosine(voiceprint.base, embedding)), -1);
+  }
+
+  /** Whether a window at this level is loud enough over the room to be learned again: no level, or no `other` window lately, no rule. */
+  private loudEnough(level: WindowLevel | undefined): boolean {
+    if (level === undefined) return true;
+    const room = median(this.levelsSince(level.atMs).map(each => each.db));
+    return room === undefined || level.db >= room + this.t.relearnLoudDb;
+  }
+
+  private levelsSince(nowMs: number): WindowLevel[] {
+    return this.otherLevels.filter(each => each.atMs >= nowMs - this.t.roomWindowMs);
   }
 
   /** Adds a window to the enrolment (a new voiceprint when none is held yet). Only while learning. */

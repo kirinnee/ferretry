@@ -42,7 +42,32 @@ export interface SpeakerThresholds {
   readonly thrownScore: number;
   /** The most voiceprints held (the caller's and the voices let in); the question is not asked when they are full. */
   readonly voiceprintsMax: number;
+  /**
+   * STAGE 2, once per locked turn (cuts lookalike voices that pass window by window): the turn's `me` windows are embedded as ONE
+   * stretch of audio and compared with the ENROLMENT print. A stretch of at least `stageTwoLongSeconds` must score
+   * `stageTwoLongScore`; one of at least `stageTwoMidSeconds` must score `stageTwoMidScore`; a shorter one is judged by the
+   * short-turn rules. The embed is of the last `stageTwoMaxSeconds` of the stretch at most (a TitaNet embed grows with length).
+   */
+  readonly stageTwoLongSeconds: number;
+  readonly stageTwoLongScore: number;
+  readonly stageTwoMidSeconds: number;
+  readonly stageTwoMidScore: number;
+  readonly stageTwoMaxSeconds: number;
+  /**
+   * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): the new print is learned only from windows at least
+   * `relearnLoudDb` above the median level of the `other` windows of the last `roomWindowMs` (the room and the TV), and not the
+   * voice thrown away. With no `other` window in that span there is no loudness rule.
+   */
+  readonly relearnLoudDb: number;
+  readonly roomWindowMs: number;
+  /** After any answer the question is not asked again for this long. */
+  readonly askCooldownMs: number;
 }
+
+/** A re-learned voice must be this much louder than the room (dB of window RMS). */
+export const RELEARN_LOUD_DB = 6;
+/** No new question for this long after any answer. */
+export const ASK_COOLDOWN_MS = 120_000;
 
 export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   enrolSeconds: 3,
@@ -59,6 +84,14 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   askSeconds: 4,
   thrownScore: 0.4,
   voiceprintsMax: 4,
+  stageTwoLongSeconds: 3,
+  stageTwoLongScore: 0.47,
+  stageTwoMidSeconds: 1.5,
+  stageTwoMidScore: 0.4,
+  stageTwoMaxSeconds: 6,
+  relearnLoudDb: RELEARN_LOUD_DB,
+  roomWindowMs: 60_000,
+  askCooldownMs: ASK_COOLDOWN_MS,
 };
 
 /**
