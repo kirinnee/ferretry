@@ -144,8 +144,8 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
           peek: ferretId => registry.kept.peek(device, ferretId, deps.clock.nowMs()),
         },
         announced: {
-          has: (ferret, session) => registry.announcedTo(ferret, session, deps.clock.nowMs()),
-          mark: (ferret, session) => registry.markAnnounced(ferret, session, deps.clock.nowMs()),
+          claim: (ferret, session) => registry.claimAnnounced(ferret, session, deps.clock.nowMs()),
+          release: (ferret, session) => registry.releaseAnnounced(ferret, session),
         },
         onEnd: () => {
           try {
