@@ -214,14 +214,18 @@ export class ReplyOut {
    * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
    * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.
    */
-  dropOver(turn: {
-    readonly text: string;
-    readonly purpose: string | undefined;
-    readonly over: boolean;
-    readonly onset: number | undefined;
-    readonly turn: number;
-  }): OverReplyDrop | undefined {
-    return overReplyDrop({
+  dropOver(
+    turn: {
+      readonly text: string;
+      readonly purpose: string | undefined;
+      readonly over: boolean;
+      readonly onset: number | undefined;
+      readonly turn: number;
+    },
+    /** Every word the engine heard, before the speaker lock kept only the caller's: the lock may remove words, never let an echo through. */
+    whole?: string,
+  ): OverReplyDrop | undefined {
+    const input = {
       text: turn.text,
       chat: turn.purpose === 'chat',
       over: turn.over,
@@ -231,7 +235,11 @@ export class ReplyOut {
       log: this.host.log,
       stream: this.host.streamId,
       turn: turn.turn,
-    });
+    };
+    const drop = overReplyDrop(input);
+    if (drop !== undefined || whole === undefined || whole === turn.text) return drop;
+    // Trimmed to the caller's words, an echo can shrink below what the check recognises ("Cedar Hall" -> "Hall"): the whole is read too.
+    return overReplyDrop({ ...input, text: whole }) === 'echo' ? 'echo' : undefined;
   }
 
   private extendRun(samples: number): void {

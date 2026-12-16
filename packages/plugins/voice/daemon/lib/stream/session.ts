@@ -435,7 +435,7 @@ export class VoiceStream implements SocketHandler {
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;
-    this.speaker.openTurn(this.turn, this.overReply, first.start);
+    this.speaker.openTurn(this.turn, this.overReply, first.start, this.replyOut.nearReply(onsetMs));
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
@@ -490,8 +490,7 @@ export class VoiceStream implements SocketHandler {
 
   private async finishTurn(cut: number, ending: { readonly muted: boolean; readonly capped: boolean }): Promise<void> {
     this.phase = 'working';
-    // The end of speech on the phone's capture clock (before the cut moves the buffer): the hold is measured from when the person
-    // stopped, whatever the scan or a mute that followed did to the buffer's own offsets.
+    // The end of speech on the phone's capture clock (before the cut moves the buffer): the hold is measured from when they stopped.
     const endedUnit = this.samples.unitAt(Math.max(0, this.lastSpeechEnd - 1));
     const speechEndMs = (endedUnit === undefined ? undefined : this.capture.at(endedUnit)) ?? this.parts.clock.nowMs();
     const turn = this.turn;
@@ -518,10 +517,12 @@ export class VoiceStream implements SocketHandler {
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const text = applyGlossary(this.speaker.mine(heard).trim()).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
-    // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
-    // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
+    // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
-    const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
+    const drop = this.replyOut.dropOver(
+      { text, purpose: this.start?.purpose, over: this.overReply, onset, turn },
+      heard.text,
+    );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
     if (drop === 'stop_word') this.deliverer.bareStopped(turn);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
