@@ -67,7 +67,8 @@ const TRAIL_MS = 12_000;
 export interface BargeEffects {
   readonly pause: () => void;
   readonly resume: () => void;
-  readonly stop: () => void;
+  /** The reply is stopped; `turn`: the spoken turn whose words stopped it (none when sound alone did). */
+  readonly stop: (turn?: number) => void;
   readonly interruptWork: () => void;
   /**
    * A turn's FINAL words, said over a playing reply, decided nothing, and why (a code, never a word): the reply's own words heard
@@ -140,11 +141,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   const confirm = createBargeConfirm();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
   const replies = createHeardReplies();
-  const wins = createSpeechWins(() => {
+  const wins = createSpeechWins(turn => {
     effects.interruptWork();
     // The turn is being stopped: whatever it still had to say is dropped with it.
     replies.cut();
-    effects.stop();
+    effects.stop(turn);
   });
   /** How many microphone units have been fed: the next one's number on the count the machine's `began` is in. */
   let units = 0;
@@ -157,9 +158,10 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   let working = false;
   /** The playback delay the clock does not hold, as of the newest unit (ms). */
   let lateMs = UNKNOWN_LATE_MS;
-  const act = (action: BargeAction | undefined): void => {
+  const act = (action: BargeAction | undefined, turn?: number): void => {
     if (action === 'stop') replies.cut();
-    if (action !== undefined) effects[action]();
+    if (action === 'stop') effects.stop(turn);
+    else if (action !== undefined) effects[action]();
   };
   return {
     unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
@@ -214,7 +216,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const declined = confirm.declined(turn, text);
       // Words with no reply playing are an ordinary turn, never a lost stop: only one over a reply says why it decided nothing.
       if (declined !== undefined && declined !== 'no_reply') skip(declined);
-      act(confirm.words(turn, text));
+      act(confirm.words(turn, text), turn);
       wins.words(turn, text);
     },
     release: () => act(confirm.release()),

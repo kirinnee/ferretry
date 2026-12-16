@@ -1641,7 +1641,8 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await talkThenPause(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     expect(logs.find(each => each.message === 'voice.stream.dropped')?.fields).toMatchObject({ code: 'stop_word' });
-    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // the page cut on the final "Stop." it was just sent
+    // The page cut on the final "Stop." it was just sent, and its hush names that turn.
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, r.snapshot().last?.turn));
     await r.talk(6_000);
     expect(r.sent).toHaveLength(1);
     const message = r.sent[0]?.message ?? '';
@@ -1664,6 +1665,35 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     said = 'Mm-hm.';
     await talkThenPause(r); // the person speaks again (a backchannel, dropped)
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // then a tap cuts the reply
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
+  });
+
+  test(`the reply's own "Stop." heard back (the page never cut on it), then a tap with NO turn between: the plain cut note, no wait`, async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Stop. That is what the build printed before it hung on the last step of the run.');
+    await r.talk(1_000);
+    await talkThenPause(r); // the reply's "Stop." comes back through the microphone: dropped, and the page judged it the reply's own
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // a tap cuts the reply: its hush names no turn
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
+  });
+
+  test('a hush naming a turn that was not dropped as a bare stop is a plain cut too', async () => {
+    const r = await rig({ ...decoding('Mm-hm.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkThenPause(r);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
+    expect(r.snapshot().last?.code).not.toBe('stop_word');
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, r.snapshot().last?.turn));
     await r.talk(6_000);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
