@@ -84,3 +84,97 @@ describe('speaker lock: it never lets an echo through that the echo rules would 
     expect(on.sent).toHaveLength(1); // only the enrolment turn went to the ferret
   });
 });
+
+describe('speaker lock: the whole heard text is read for an echo too', () => {
+  const LINE = '…from Cedar Hall, which hosts the chess club every Thursday evening.';
+  /**
+   * The caller's voice holds the first seconds of the turn and another voice the rest: the engine heard "Hall" in the caller's
+   * stretch and "which hosts" in the other's, so the lock keeps ONE word, below the two the echo check needs. Heard whole, the
+   * words are a run of the reply that just played.
+   */
+  const timed: [string, number][] = [
+    ['Hall', 200],
+    ['which', 4_200],
+    ['hosts', 4_800],
+  ];
+  const trimmed = async (lock: 'on' | 'off') => {
+    const fake = new FakeEmbedder();
+    const r = await rig({ speaker: fake, reply: spoken().reply, timed });
+    r.start({ ...chat, reply: 'machine', speaker: lock });
+    await r.talk(1_500);
+    if (lock === 'on') await turn(r, fake, CALLER);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LINE }));
+    await r.talk(1_000);
+    fake.voice = CALLER;
+    fake.stretchVoice = CALLER;
+    await r.talk(3_800, true);
+    fake.voice = OTHER;
+    await r.talk(4_000, true);
+    await r.talk(2_500);
+    return r;
+  };
+  const checked = (r: Awaited<ReturnType<typeof trimmed>>): number[] =>
+    r.logs.filter(entry => entry.message === 'voice.stream.echo_checked').map(entry => Number(entry.fields?.words));
+
+  test('words the lock trims below the echo minimum are dropped as the echo the whole text is, and never sent', async () => {
+    const r = await trimmed('on');
+    // The lock really cut the turn to its first word: the matcher read "Hall" and then the three words heard.
+    expect(checked(r)).toEqual([1, 3]);
+    expect(r.snapshots().some(snapshot => snapshot.last?.outcome === 'dropped' && snapshot.last.code === 'echo')).toBe(
+      true,
+    );
+    expect(r.logs.filter(entry => entry.message === 'voice.stream.echo_dropped')).toHaveLength(1);
+    expect(r.sent).toHaveLength(1); // only the enrolment turn went to the ferret
+  });
+
+  test('with the lock off nothing is trimmed: the turn is read once and dropped as the same echo', async () => {
+    const r = await trimmed('off');
+    expect(checked(r)).toEqual([3]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'echo' });
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test('a word of the caller that the reply never said is not an echo, whole or trimmed', async () => {
+    const fake = new FakeEmbedder();
+    const r = await rig({
+      speaker: fake,
+      reply: spoken().reply,
+      timed: [
+        ['Parking', 200],
+        ['which', 4_200],
+        ['hosts', 4_800],
+      ],
+    });
+    r.start({ ...chat, reply: 'machine', speaker: 'on' });
+    await r.talk(1_500);
+    await turn(r, fake, CALLER);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LINE }));
+    await r.talk(1_000);
+    fake.voice = CALLER;
+    fake.stretchVoice = CALLER;
+    await r.talk(3_800, true);
+    fake.voice = OTHER;
+    await r.talk(4_000, true);
+    await r.talk(2_500);
+    expect(r.snapshot().last?.code).not.toBe('echo');
+  });
+});
+
+describe('speaker lock off: the over-reply check reads the turn once', () => {
+  test('the heard text is normalised as the turn text is, so the matcher is counted once', async () => {
+    const fake = new FakeEmbedder();
+    // Padded as an engine may write it: the turn text is trimmed, the whole must be trimmed the same way.
+    const r = await rig({ speaker: fake, reply: spoken().reply, words: () => '  Hall parking is free  ' });
+    r.start({ ...chat, reply: 'machine', speaker: 'off' });
+    await r.talk(1_500);
+    r.stream.fromClient(
+      encodeSpeakFrame({ t: 'speak', id: 0, text: 'The talk is at Cedar Hall, which hosts the chess club.' }),
+    );
+    await r.talk(1_000);
+    await r.talk(1_500, true);
+    await r.talk(2_500);
+    const checked = r.logs.filter(entry => entry.message === 'voice.stream.echo_checked');
+    expect(checked).toHaveLength(1);
+    expect(checked[0]?.fields).toMatchObject({ words: 4 });
+  });
+});

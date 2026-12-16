@@ -521,7 +521,7 @@ export class VoiceStream implements SocketHandler {
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver(
       { text, purpose: this.start?.purpose, over: this.overReply, onset, turn },
-      heard.text,
+      applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
     if (drop === 'stop_word') this.deliverer.bareStopped(turn);
