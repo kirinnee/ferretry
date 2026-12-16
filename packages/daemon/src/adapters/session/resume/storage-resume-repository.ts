@@ -22,6 +22,12 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
+/** The transitions that put a new agent in the session's pane. */
+const RELAUNCH_EVENTS: ReadonlySet<ResumeTransition['event']> = new Set(['session.resuming', 'session.resumed']);
+
+/** The health an ended pane is recorded with (`exitedSessionTransition`): a verdict on THAT agent, not the next. */
+const ENDED_PANE_HEALTH: ReadonlySet<string> = new Set(['crashed', 'unknown']);
+
 function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
@@ -76,6 +82,16 @@ export class StorageResumeRepository implements ResumeRepository {
       if (change.clearNeedsHuman) {
         delete next.needsHuman;
         delete next.needsHumanKind;
+      }
+      // A RELAUNCH ENDS THE OLD PANE'S VERDICT. The exit observer wrote why the last agent ended — its
+      // reason, health, exit status and end time — and a revive put a new agent in its place, so those
+      // fields describe a pane that no longer exists. Left behind, `fy status` told the owner a revived,
+      // working ferret "exited on its own (exit status 143)" (2026-12-16). Absent, not `null`, as above.
+      if (RELAUNCH_EVENTS.has(change.event)) {
+        if (change.reason === undefined) delete next.reason;
+        delete next.finishedAt;
+        delete next.exitCode;
+        if (typeof next.health === 'string' && ENDED_PANE_HEALTH.has(next.health)) delete next.health;
       }
       return next;
     });

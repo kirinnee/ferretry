@@ -299,6 +299,49 @@ describe('storage resume repository', () => {
     await opened.storage.close();
   });
 
+  it('should drop the ended pane’s verdict when a revive relaunches it, and keep it through a transition that launched nothing', async () => {
+    // Arrange: what the exit observer writes when a daemon stop's SIGTERM ends the agent (2026-12-16).
+    const { opened } = await openStorage();
+    await opened.storage.writeConfig(ID, config());
+    const exited = {
+      id: 'session-1',
+      status: 'failed',
+      health: 'crashed',
+      reason: 'the agent exited on its own (exit status 143)',
+      finishedAt: NOW,
+      exitCode: 143,
+    };
+    await opened.storage.writeState(ID, exited);
+    const repository = new StorageResumeRepository(opened.storage);
+
+    // Act
+    await repository.transition(ID, { event: 'session.composer_discarded', reason: 'pane replaced by a revive' });
+    const discarded = (await opened.storage.readState(ID)) as Record<string, unknown>;
+    await repository.transition(ID, { event: 'session.resuming', status: 'starting' });
+    await repository.transition(ID, { event: 'session.resumed', status: 'running' });
+    const revived = (await opened.storage.readState(ID)) as Record<string, unknown>;
+
+    // Assert: nothing about the new agent says it exited, crashed or finished.
+    should(discarded).containDeep({ health: 'crashed', exitCode: 143, finishedAt: NOW });
+    should(revived.status).equal('running');
+    for (const field of ['reason', 'health', 'exitCode', 'finishedAt']) should(revived).not.have.property(field);
+    await opened.storage.close();
+  });
+
+  it('should keep a health the relaunch did not come from: a stalled ferret stays stalled until it moves', async () => {
+    // Arrange
+    const { opened } = await openStorage();
+    await opened.storage.writeConfig(ID, config());
+    await opened.storage.writeState(ID, { id: 'session-1', status: 'stopped', health: 'stalled' });
+
+    // Act
+    await new StorageResumeRepository(opened.storage).transition(ID, { event: 'session.resuming', status: 'starting' });
+
+    // Assert
+    should(await opened.storage.readState(ID)).containDeep({ health: 'stalled' });
+    await opened.storage.close();
+  });
+
   it('should clear a pending question on the transition that abandons it', async () => {
     // Arrange
     const { opened } = await openStorage();

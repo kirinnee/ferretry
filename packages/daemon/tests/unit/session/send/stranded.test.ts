@@ -284,3 +284,74 @@ describe('&B153: a taken-back pointer is claimed only whole (review round 4)', (
     should(strandedSend(clipped, [record()])?.sendId).equal('send-1');
   });
 });
+
+describe('a long-lived lead’s ledger: the taken-back rule stays linear in its size', () => {
+  /** The rule as it was first written — every candidate scanning the whole ledger for anything newer — as the oracle. */
+  function retractedByScan(candidate: SendRecord, records: readonly SendRecord[]): string | undefined {
+    if (candidate.fate !== 'delivered' || candidate.held === true || candidate.untyped === true) return undefined;
+    if (candidate.path !== 'turn-file' && candidate.path !== 'native-file') return undefined;
+    if (strandablePointer({ ...candidate, fate: 'accepted' }) === undefined) return undefined;
+    const typed = (send: SendRecord) => Date.parse(send.attemptAt ?? send.acceptedAt);
+    const newer = records.some(
+      other =>
+        other.sendId !== candidate.sendId &&
+        other.held !== true &&
+        other.untyped !== true &&
+        other.fate !== 'withdrawn' &&
+        typed(other) >= typed(candidate),
+    );
+    return newer ? undefined : candidate.matchText;
+  }
+
+  /** A small deterministic generator, so a failure names a ledger anyone can rebuild. */
+  function ledger(seed: number, size: number): SendRecord[] {
+    let state = seed;
+    const next = (range: number) => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return state % range;
+    };
+    const fates = ['delivered', 'delivered', 'delivered', 'accepted', 'withdrawn', 'unaccounted'] as const;
+    // Few distinct minutes, so ties between sends are common — the case the fold must get exactly right.
+    const at = () => new Date(Date.parse('2026-10-22T09:00:00.000Z') + next(6) * 60_000).toISOString();
+    return Array.from({ length: size }, (_, index) =>
+      record({
+        sendId: `send-${String(index)}`,
+        fate: fates[next(fates.length)],
+        path: next(3) === 0 ? 'direct' : 'turn-file',
+        acceptedAt: at(),
+        ...(next(3) === 0 ? { attemptAt: next(8) === 0 ? 'not a date' : at() } : {}),
+        ...(next(9) === 0 ? { held: true } : {}),
+        ...(next(9) === 0 ? { untyped: true } : {}),
+      }),
+    );
+  }
+
+  it('names exactly the send the whole-ledger scan names, ties and undated sends included', () => {
+    for (let seed = 1; seed <= 400; seed += 1) {
+      const records = ledger(seed, 1 + (seed % 9));
+      for (const candidate of records)
+        should(retractedPointer(candidate, records)).equal(retractedByScan(candidate, records));
+      // A caller's own copy of a send may be older than the ledger's: it is judged by its own typing, never its twin's.
+      const stale = { ...records[0], attemptAt: '2026-10-22T10:00:00.000Z' } as SendRecord;
+      should(retractedPointer(stale, records)).equal(retractedByScan(stale, records));
+    }
+  });
+
+  it('looks at a 20,000-send box in well under a second (it took 97 s, holding the event loop, on 2026-12-16)', () => {
+    const size = 20_154;
+    const start = Date.parse('2026-11-07T00:00:00.000Z');
+    const records = Array.from({ length: size }, (_, index) =>
+      record({
+        sendId: `send-${String(index)}`,
+        fate: 'delivered',
+        acceptedAt: new Date(start + index * 60_000).toISOString(),
+        matchText: turnFileInstruction(`${HOME}/mvgrhw4h-8d1d074e/turns/turn-${String(index + 1)}.md`),
+      }),
+    );
+    const newest = records[size - 1];
+    const began = performance.now();
+    should(records.filter(candidate => retractedPointer(candidate, records) !== undefined)).eql([newest]);
+    should(strandedSend(newest?.matchText ?? '', records)?.sendId).equal(newest?.sendId);
+    should(performance.now() - began).be.below(1_000);
+  });
+});
