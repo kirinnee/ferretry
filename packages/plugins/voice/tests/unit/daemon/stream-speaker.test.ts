@@ -523,3 +523,23 @@ describe('speaker lock: one other-voice utterance is one dropped turn', () => {
     expect(r.sent[1]).toContain('caller words');
   });
 });
+
+describe('speaker lock: answering "me" mid-call keeps the stream going', () => {
+  test('snapshots continue, the lock goes learning then locked, and the next turns settle', async () => {
+    const { r, fake } = await started({ words: v => (v === CALLER ? 'tv words here' : 'owner words here') });
+    // The TV is heard first and locked onto; the owner (OTHER here) is dropped until the question is answered.
+    await turn(r, fake, CALLER, 4_000);
+    await turn(r, fake, OTHER, 3_000);
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().speaker?.ask).toBe(0);
+    const before = r.snapshots().length;
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    await r.talk(200);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
+    await turn(r, fake, OTHER, 4_000);
+    expect(r.snapshots().length).toBeGreaterThan(before + 20);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    expect(r.snapshot().speaker?.lock).toBe('locked');
+    expect(r.closes).toEqual([]);
+  });
+});
