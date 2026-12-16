@@ -477,6 +477,7 @@ function VoiceModeSession({
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
       stop: cutSpeech,
+      player,
       // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
       // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
       // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
@@ -561,7 +562,7 @@ function VoiceModeSession({
         },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
-          barge.spoken(words.text);
+          barge.spoken(words.text, words);
           speaker?.onWords(words);
           lines?.onWords(words);
         },

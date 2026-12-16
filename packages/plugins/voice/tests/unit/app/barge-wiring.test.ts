@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { type SampleCut, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 /**
@@ -18,6 +18,9 @@ function rig() {
   const effects: Effect[] = [];
   const at: number[] = [];
   let units = 0;
+  /** Where the person's ears are in the reply (the player's audible place): moves one unit on with every unit fed, once placed. */
+  let cut: SampleCut | undefined;
+  let paused = false;
   const note = (effect: Effect): void => {
     effects.push(effect);
     at.push(units);
@@ -27,18 +30,45 @@ function rig() {
     resume: () => note('resume'),
     stop: () => note('stop'),
     interruptWork: () => note('interruptWork'),
+    player: { position: () => cut, paused: () => paused },
   });
   /** One unit of the microphone. */
   const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
     const armed = options.armed ?? true;
     wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed, 0, options.raw);
+    if (cut !== undefined) cut = { id: cut.id, samples: cut.samples + UNIT_SAMPLES };
+  };
+  /** The reply's line `id` is said word by word, 400 ms a word (each word of `text` starts at 400 ms times its place). */
+  const speak = (text: string, id = 1): void =>
+    wiring.spoken(text, {
+      id,
+      offset: 0,
+      text,
+      wordsMs: (text.match(/\S+/gu) ?? []).map((_word, index) => index * 400),
+    });
+  /** The ears are `ms` into line `id` from the next unit on. */
+  const place = (ms: number, id = 1): void => {
+    cut = { id, samples: Math.round(ms * 16) };
   };
   const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
   };
   // `units` is also the number of the next microphone unit: the count the machine places a turn's `began` on.
-  return { effects, at, wiring, feed, feedAll, ms: () => units * UNIT_MS, unit: () => units };
+  return {
+    effects,
+    at,
+    wiring,
+    feed,
+    feedAll,
+    speak,
+    place,
+    setPaused: (on: boolean) => {
+      paused = on;
+    },
+    ms: () => units * UNIT_MS,
+    unit: () => units,
+  };
 }
 
 const level = (rms: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(rms * 32768));
@@ -235,10 +265,11 @@ describe('the reply heard back decides nothing', () => {
 
   test('a stop phrase the reply also said does not count (review 3423 fix 4; was review 3378, 2); two words of the person’s own do', () => {
     const r = rig();
-    r.wiring.spoken('Hold on while I check the build.');
+    r.speak('Hold on while I check the build.');
     quietRoom(r);
+    r.place(0);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10));
+    r.feedAll(repeat(SPEECH, 20));
     r.wiring.words({ turn: 3, text: 'Hold on' });
     expect(r.effects).toEqual(['pause']);
     r.wiring.words({ turn: 3, text: 'Hold on, use staging' });
@@ -518,10 +549,16 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
 // saying it. Every other word keeps the bar: two real words stop the reply, three interrupt the work.
 describe('one word acts only as a stop word the reply is not saying', () => {
   /** The reply is playing its line, the ferret works, and turn 3 opened over the reply with the person's voice units in. */
-  const over = (line = 'I looked at the login page and found the bug.') => {
+  const over = (line = 'I looked at the login page and found the bug.', saidAtMs?: number) => {
     const r = rig();
-    r.wiring.spoken(line);
+    r.speak(line);
     quietRoom(r);
+    if (saidAtMs !== undefined) {
+      // The ears were up to a second into the line before the turn began, so what was audible just before it is known too.
+      const lead = Math.min(saidAtMs, 1_000);
+      r.place(saidAtMs - lead);
+      r.feedAll(repeat(ROOM, lead / UNIT_MS), { working: true });
+    }
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
     r.feedAll(repeat(SPEECH, 10), { working: true });
     return r;
@@ -557,17 +594,62 @@ describe('one word acts only as a stop word the reply is not saying', () => {
   });
 
   test.each([
-    ['“no” in the reply', 'No, the login page is fine.', 'No.'],
-    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.'],
-    ['“stop” in the reply, heard with its neighbours', 'I will stop the server and restart it.', 'stop the server'],
-  ])('a stop word the reply is saying (%s) counts for nothing', (_name, line, text) => {
-    const r = over(line);
+    ['“no” in the reply', 'No, the login page is fine.', 'No.', 0],
+    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.', 0],
+    [
+      '“stop” in the reply, heard with its neighbours',
+      'I will stop the server and restart it.',
+      'stop the server',
+      800,
+    ],
+  ])('a stop word the reply is saying (%s) at that moment counts for nothing', (_name, line, text, atMs) => {
+    const r = over(line, atMs);
     r.wiring.words({ turn: 3, text });
     expect(r.effects).toEqual(['pause']);
   });
 
-  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
+  // The window (3423's rule was "anywhere in the reply's text", which lost a person's "Stop." to a story full of stop and wait).
+  const STORY = 'go stop now and then walk to the gate and wait here';
+  test.each([
+    ['said as the turn began', 400, false],
+    ['said just before the turn began (0.2 s: the loop and the start’s estimate)', 1_000, false],
+    ['said 1 s before the turn began', 1_800, true],
+    ['said 2.8 s earlier', 3_200, true],
+  ])('"Stop." over a reply that says "stop" in its text, %s', (_name, atMs, counts) => {
+    const r = over(STORY, Math.max(0, atMs));
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects.includes('stop')).toBe(counts);
+  });
+
+  test('"Wait." counts when the reply says "wait" 3 s from the moment it was spoken, and not when it says it then', () => {
+    const later = over('walk to the gate and then go on and wait here', 0);
+    later.wiring.words({ turn: 3, text: 'Wait.' });
+    expect(later.effects).toContain('stop');
+    const now = over('walk to the gate and then go on and wait here', 3_600);
+    now.wiring.words({ turn: 3, text: 'Wait.' });
+    expect(now.effects).toEqual(['pause']);
+  });
+
+  test('a reply that is not placed (no timings or no player position) hides no stop word', () => {
     const r = over('No, the login page is fine.');
+    r.wiring.words({ turn: 3, text: 'No.' });
+    expect(r.effects).toContain('stop');
+  });
+
+  test('a paused reply says nothing: its frozen word hides no stop word', () => {
+    const r = rig();
+    r.speak('No, the login page is fine.');
+    quietRoom(r);
+    r.place(0);
+    r.setPaused(true);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
+    r.wiring.words({ turn: 3, text: 'No.' });
+    expect(r.effects).toContain('stop');
+  });
+
+  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
+    const r = over('No, the login page is fine.', 0);
     // Two real words of the person's own: the reply stops; three are needed for the work.
     r.wiring.words({ turn: 3, text: 'No, use staging' });
     expect(r.effects).toEqual(['pause', 'stop']);
@@ -620,7 +702,8 @@ describe('the reply’s stop words count only while its sound is heard (review 3
   test('a finished live line’s "Wait" does not hide a real "Wait" 3 s later while the next line is queued and silent', () => {
     const r = rig();
     // A live line says "Wait. I am checking." and finishes; one unit with no reader.
-    r.wiring.spoken('Wait. I am checking.');
+    r.speak('Wait. I am checking.');
+    r.place(0);
     r.feedAll(repeat(ROOM, 5), { working: true });
     r.feed(ROOM, { working: true, armed: false });
     // The next live line is queued: the reader is active, but no sound or caption of it has arrived for 3 s.
@@ -632,7 +715,8 @@ describe('the reply’s stop words count only while its sound is heard (review 3
 
   test('the reply saying "wait" right now still hides the person’s "Wait"', () => {
     const r = rig();
-    r.wiring.spoken('Wait. I am checking.');
+    r.speak('Wait. I am checking.');
+    r.place(0);
     r.feedAll(repeat(ROOM, 5), { working: true });
     r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
     r.feedAll(repeat(ROOM, 10), { working: true });

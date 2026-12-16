@@ -175,7 +175,25 @@ export interface Cell {
   readonly words?: string;
   /** Seconds after the reply's first sound that the person's first sound arrives. */
   readonly atS?: number;
+  /** The reply's `<voice>` lines, when the cell has its own (default: the rig's standard reply). */
+  readonly reply?: readonly string[];
 }
+
+/**
+ * The reply of the STOP-WORDS cells: its text is full of "stop" and "wait" (said in its second sentence, a few seconds before the
+ * person's 5.5 s cut-in), and a person's "Stop." or "Wait." over a later sentence must still stop it. A reply's own stop words must
+ * never pause or cut it either. Neutral text.
+ */
+const STOP_WORDS_REPLY = [
+  'Welcome!',
+  'Mia told her dog to stop at the gate and wait.',
+  'The dog would stop, then wait, and look back at her.',
+  'Then it sat down, and the sun came up over the hill.',
+  'She took it for a long walk by the river, and they were home before dark.',
+] as const;
+
+/** A cell that has no person: the reply on its own (its pauses and cuts are all false). */
+const isEchoCell = (id: string): boolean => id === 'echo' || id.endsWith('-echo');
 
 /** The person's lines: two stop words and one interrupt of several words, none of them a word the reply says. */
 const PEOPLE = [
@@ -192,6 +210,10 @@ const cellId = (name: string, atS: number): string => `${name}@${String(atS)}s`;
 export const CELLS: readonly Cell[] = [
   { id: 'echo' },
   ...PEOPLE.flatMap(person => CUT_INS_S.map(atS => ({ id: cellId(person.name, atS), words: person.text, atS }))),
+  // The reply says stop and wait itself; a person's "Stop." and "Wait." at 5.5 s (over a sentence that says neither) must be heard.
+  { id: 'sw-echo', reply: STOP_WORDS_REPLY },
+  { id: 'sw-stop@5.5s', words: 'Stop.', atS: 5.5, reply: STOP_WORDS_REPLY },
+  { id: 'sw-wait@5.5s', words: 'Wait.', atS: 5.5, reply: STOP_WORDS_REPLY },
 ];
 
 /** The numbers of one cell over its runs. */
@@ -270,8 +292,8 @@ export function renderTable(cells: readonly CellSummary[]): string {
       String(sum(cell.falseSends)),
       cell.echoDb.length === 0 ? '—' : (sum(cell.echoDb) / cell.echoDb.length).toFixed(1),
       cell.replyHeard.length === 0 ? '—' : cell.replyHeard.map(share => share.toFixed(2)).join(' / '),
-      cell.id === 'echo' ? '—' : `${String(cell.missedPause)}/${String(cell.runs)}`,
-      cell.id === 'echo' ? '—' : `${String(cell.missedStop)}/${String(cell.runs)}`,
+      isEchoCell(cell.id) ? '—' : `${String(cell.missedPause)}/${String(cell.runs)}`,
+      isEchoCell(cell.id) ? '—' : `${String(cell.missedStop)}/${String(cell.runs)}`,
       list(cell.pauseMs),
       ms(median(cell.pauseMs)),
       list(cell.stopMs),
@@ -354,16 +376,16 @@ export function echoFailures(cells: readonly CellSummary[]): string[] {
     if (cell.falsePauses.some(count => count > 0)) out.push(`${cell.id}: false pauses ${cell.falsePauses.join(', ')}`);
     if (cell.falseStops.some(count => count > 0)) out.push(`${cell.id}: false cuts ${cell.falseStops.join(', ')}`);
     if (cell.falseSends.some(count => count > 0)) out.push(`${cell.id}: echo turns ${cell.falseSends.join(', ')}`);
-    if (cell.id !== 'echo') continue;
+    if (!isEchoCell(cell.id)) continue;
     // The proof the zeros above mean something: a reply nobody heard cannot echo. Every run needs it, and it needs to be real.
     if (cell.replyHeard.length < cell.runs)
       out.push(
-        `echo: the private speaker's monitor has no proof of the reply in ${String(cell.runs - cell.replyHeard.length)} run(s)`,
+        `${cell.id}: the private speaker's monitor has no proof of the reply in ${String(cell.runs - cell.replyHeard.length)} run(s)`,
       );
     const quiet = cell.replyHeard.filter(share => share < MIN_HEARD_SHARE);
     if (quiet.length > 0)
       out.push(
-        `echo: the reply was audible on the speaker for only ${quiet.map(share => share.toFixed(2)).join(', ')} of the reply it scheduled (needs ${String(MIN_HEARD_SHARE)}): a muted or silent reply cannot be echo-tested`,
+        `${cell.id}: the reply was audible on the speaker for only ${quiet.map(share => share.toFixed(2)).join(', ')} of the reply it scheduled (needs ${String(MIN_HEARD_SHARE)}): a muted or silent reply cannot be echo-tested`,
       );
   }
   return out;
@@ -373,7 +395,7 @@ export function echoFailures(cells: readonly CellSummary[]): string[] {
 export const baselineOf = (cells: readonly CellSummary[]): Baseline => ({
   cells: Object.fromEntries(
     cells
-      .filter(cell => cell.id !== 'echo')
+      .filter(cell => !isEchoCell(cell.id))
       .map(cell => {
         const pause = median(cell.pauseMs);
         const stop = median(cell.stopMs);
