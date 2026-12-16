@@ -46,6 +46,11 @@ export interface WorkSources {
   readonly counts: ReadonlyMap<string, number> | undefined;
   /** Whether the lane the daemon pages by that id has another page. */
   readonly hasMore: (sourceLane: string) => boolean;
+  /**
+   * Whether the read asked for that lane at all. A lane it did not ask for (a phone reads the one lane under its strip)
+   * holds tasks the page never saw, so its whole count belongs to the lane it feeds. Absent: every lane was read.
+   */
+  readonly read?: (sourceLane: string) => boolean;
 }
 
 const isWorkLaneId = (id: string): id is WorkLaneId => (WORK_LANE_IDS as readonly string[]).includes(id);
@@ -62,6 +67,14 @@ export const workLaneFed = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> 
 };
 
 /**
+ * Whether a page the daemon reads by `sourceLane` is what a reader means by `named`: that very lane, or, when `named` is a
+ * Work lane, any lane that feeds it. A Work lane is a column of several stored lanes (its own id and every old lane of
+ * its category), so a phone's chip and a column's "Show more" must reach all of them.
+ */
+export const laneNamed = (named: string, sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): boolean =>
+  sourceLane === named || workLaneFed(sourceLane, laneSet) === named;
+
+/**
  * The nine lanes of a Work board with its tasks. A lane's `total` is what was read plus what the daemon says is still
  * unread in the pages that feed it; a lane the page filtered down (`mine`, a date range) is never counted above what it
  * shows once every page was read. Every lane is returned, empty or not, so the board always shows the same nine.
@@ -76,9 +89,15 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | '
   const unread = new Map<WorkLaneId, number>();
   const unreadMore = new Set<WorkLaneId>();
   for (const [sourceLane, count] of sources.counts ?? []) {
-    if (!sources.hasMore(sourceLane)) continue;
     const fed = workLaneFed(sourceLane, sources.laneSet);
     if (fed === null) continue;
+    if (sources.read !== undefined && !sources.read(sourceLane)) {
+      // Never read: nothing of it is among the cards, so all of it is still to come.
+      unread.set(fed, (unread.get(fed) ?? 0) + count);
+      continue;
+    }
+    // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
+    if (!sources.hasMore(sourceLane)) continue;
     unreadMore.add(fed);
     unread.set(fed, (unread.get(fed) ?? 0) + Math.max(0, count - (readFrom.get(sourceLane) ?? 0)));
   }

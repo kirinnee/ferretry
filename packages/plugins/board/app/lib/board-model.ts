@@ -438,7 +438,10 @@ export const taskMatchesQuery = (task: TaskView, laneSet: LaneSet | null, query:
     return false;
   // A lane view reads public tasks, and private ones only when asked: a private task that arrives otherwise is not this view's.
   if (query.parent === null && query.ferrets === null && !query.agents && isPrivateTask(task)) return false;
-  if (query.laneIds !== null && !query.laneIds.includes(task.laneId)) return false;
+  // A Work lane id names every stored lane that feeds it, so a task is in it by the lane it is stored under or the Work lane the daemon says.
+  if (query.laneIds !== null && !query.laneIds.includes(task.laneId) && !query.laneIds.includes(task.lane ?? '')) {
+    return false;
+  }
   if (query.ferret !== null && task.owner !== query.ferret && task.assignee !== query.ferret) return false;
   if (query.kind !== null && task.kind !== query.kind) return false;
   if (category !== null && !isInBoardState(query.state, category, task.dropped !== null)) return false;
@@ -504,6 +507,11 @@ export interface BoardMachineData {
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
+  /**
+   * The lanes (`project\u0000lane`) the machine read at all, a lane with no task on this page included. Absent, a lane
+   * counts as read when it holds a task here or has another page; a counted lane that was not read adds its full count.
+   */
+  readonly readLanes?: ReadonlySet<string>;
 }
 
 /** The key a lane is named by in `moreLanes`. */
@@ -660,7 +668,16 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
         lanes: work
           ? workColumns(
               members,
-              { laneSet, counts, hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)) },
+              {
+                laneSet,
+                counts,
+                hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
+                read: sourceLane =>
+                  data.readLanes === undefined
+                    ? data.moreLanes.has(laneKeyOf(projectId, sourceLane)) ||
+                      members.some(member => member.task.laneId === sourceLane)
+                    : data.readLanes.has(laneKeyOf(projectId, sourceLane)),
+              },
               compareTasks,
             )
           : (laneSet?.lanes ?? []).map(lane => {

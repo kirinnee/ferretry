@@ -42,6 +42,18 @@ const data = (
 const laneOf = (model: ReturnType<typeof mergeBoardAt>, id: string) =>
   model.groups[0]?.lanes.find(lane => lane.id === id);
 
+describe('taskMatchesQuery on a Work lane id', () => {
+  const query = (laneIds: readonly string[]) => ({ ...toServerQuery(NO_BOARD_FILTERS), laneIds });
+
+  it('keeps a legacy task under the Work lane the daemon says it stands in, and still the lane it is stored under', () => {
+    const legacy = laned('F1', 'doing', { laneId: 'implement' });
+    expect(taskMatchesQuery(legacy, laneSetFor(), query(['doing']))).toBe(true);
+    expect(taskMatchesQuery(legacy, laneSetFor(), query(['implement']))).toBe(true);
+    expect(taskMatchesQuery(legacy, laneSetFor(), query(['new']))).toBe(false);
+    expect(taskMatchesQuery(laned('F2', 'doing', { laneId: 'doing' }), laneSetFor(), query(['doing']))).toBe(true);
+  });
+});
+
 describe('a Work board', () => {
   it('draws the nine fixed lanes in board order, empty ones too', () => {
     const model = mergeBoardAt([data([laned('F1', 'doing')])], NO_BOARD_FILTERS);
@@ -135,15 +147,68 @@ describe('a Work board', () => {
             ],
           ]),
           moreLanes: new Set([laneKeyOf(PROJECT, 'implement')]),
+          // Both lanes were read; Todo came back empty (the page's filters left nothing) and has no more pages.
+          readLanes: new Set([laneKeyOf(PROJECT, 'implement'), laneKeyOf(PROJECT, 'todo')]),
         }),
       ],
       NO_BOARD_FILTERS,
     );
-    // 2 read + 5 unread in the page that feeds Doing; Todo has no more pages, so New is what it was read as.
+    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so New is what it shows.
     expect(laneOf(paged, 'doing')?.total).toBe(7);
     expect(laneOf(paged, 'doing')?.more).toBe(true);
     expect(laneOf(paged, 'new')?.total).toBe(0);
     expect(laneOf(paged, 'new')?.more).toBe(false);
+  });
+
+  it('counts a lane nothing read at its full daemon count (a phone reading one lane)', () => {
+    const phone = (readLanes: ReadonlySet<string> | undefined) =>
+      mergeBoardAt(
+        [
+          data([laned('F1', 'doing', { laneId: 'implement' })], {
+            laneCounts: new Map([
+              [
+                PROJECT,
+                new Map([
+                  ['implement', 1],
+                  ['todo', 3],
+                ]),
+              ],
+            ]),
+            ...(readLanes === undefined ? {} : { readLanes }),
+          }),
+        ],
+        NO_BOARD_FILTERS,
+      );
+    // Only the Doing page was read: the New chip still says what the daemon holds, with or without the read set.
+    for (const model of [phone(new Set([laneKeyOf(PROJECT, 'implement')])), phone(undefined)]) {
+      const chips = phoneLanes(model.groups[0] as never, true);
+      expect(chips.find(chip => chip.id === 'new')?.count).toBe(3);
+      expect(chips.find(chip => chip.id === 'doing')?.count).toBe(1);
+      expect(laneOf(model, 'new')?.more).toBe(false);
+    }
+    // A lane that WAS read and came back empty adds nothing above what it shows.
+    const read = phone(new Set([laneKeyOf(PROJECT, 'implement'), laneKeyOf(PROJECT, 'todo')]));
+    expect(laneOf(read, 'new')?.total).toBe(0);
+  });
+
+  it('counts an unread old lane into the lane its category feeds, and a lane the build does not know into nothing', () => {
+    const columns = workColumns(
+      [],
+      {
+        laneSet: laneSetFor(),
+        counts: new Map([
+          ['todo', 2],
+          ['closed', 4],
+          ['nowhere', 9],
+        ]),
+        hasMore: () => false,
+        read: () => false,
+      },
+      () => 0,
+    );
+    expect(columns.find(lane => lane.id === 'new')?.total).toBe(2);
+    expect(columns.find(lane => lane.id === 'done')?.total).toBe(4);
+    expect(columns.reduce((sum, lane) => sum + lane.total, 0)).toBe(6);
   });
 
   it('feeds a Work lane id into itself and an unknown lane into nothing', () => {

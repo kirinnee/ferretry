@@ -147,6 +147,7 @@ export const useBoard = (
         quarantined: slice.quarantined,
         laneCounts: slice.laneCounts,
         moreLanes: slice.moreLanes,
+        readLanes: slice.readLanes,
       });
     }
     const model = mergeBoard(data, filters, now);

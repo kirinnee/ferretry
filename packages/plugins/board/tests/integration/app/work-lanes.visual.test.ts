@@ -90,13 +90,29 @@ describe('the Work lanes', () => {
             }
             const ready = await tab.locator('.fy-board-phone__panel[data-lane="parked"] [data-task]').count();
             expect(ready).toBe(1);
+            // A legacy task (stored under an old lane) shows under the chip of the Work lane it stands in, and each chip counts it.
+            await tab.locator('.fy-board-phone__chip[data-lane="doing"]').click();
+            const doingPanel = tab.locator('.fy-board-phone__panel[data-lane="doing"]');
+            await doingPanel.locator('[data-task]').nth(2).waitFor({ timeout: 5_000 });
+            expect(await doingPanel.locator('[data-task]').count()).toBe(3);
+            expect(await doingPanel.textContent()).toContain('Port the old importer');
+            await tab.locator('.fy-board-phone__chip[data-lane="done"]').click();
+            const donePanel = tab.locator('.fy-board-phone__panel[data-lane="done"]');
+            await donePanel.locator('[data-task]').first().waitFor({ timeout: 5_000 });
+            expect(await donePanel.textContent()).toContain('Ship the changelog');
+            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-done.png`) });
+            expect(await tab.locator('.fy-board-phone__chip[data-lane="new"]').textContent()).toContain('2');
           } else {
             const names = await tab.locator('.fy-board-lane__name').allTextContents();
             expect(names).toEqual(LANES);
             // Each task stands in the lane its stage says, with its kind chip and stage.
             const doing = tab.locator('.fy-board-lane', { hasText: 'Doing' });
-            expect(await doing.locator('[data-task]').count()).toBe(2);
+            expect(await doing.locator('[data-task]').count()).toBe(3);
             expect(await doing.locator('[data-seg="kind"]').allTextContents()).toEqual(['make', 'act']);
+            // The legacy tasks are drawn where the daemon says they stand: Doing and Done.
+            expect(await doing.textContent()).toContain('Port the old importer');
+            const done = tab.locator('.fy-board-lane', { hasText: 'Done' });
+            expect(await done.textContent()).toContain('Ship the changelog');
             const ready = tab.locator('.fy-board-lane', { hasText: 'Ready' });
             expect(await ready.locator('[data-seg="badge-stalled"]').textContent()).toBe('waiting for a slot');
             expect(await ready.locator('[data-seg="blocked"]').count()).toBe(1);

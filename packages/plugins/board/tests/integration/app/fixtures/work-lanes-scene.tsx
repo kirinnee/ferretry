@@ -1,7 +1,7 @@
 /**
  * The browser entry for "the Work lanes": the REAL `BoardPage` over a scripted daemon that serves tasks the way a Work
  * daemon does: each one says its `lane`, its `badges`, and (a Work task) a `work` block, and a Work task is stored under
- * its Work lane. One legacy task (no `work`) stands in New, read from its old lane.
+ * its Work lane. Legacy tasks (no `work`) stand in New, Doing and Done, read from their old lanes.
  *
  *   ?style=<style>&palette=<palette>&mode=light|dark   ?search=<the page's own query string, e.g. state=all or at=ready>
  */
@@ -14,6 +14,7 @@ import { THIS_MACHINE } from '../../../../app/lib/machine.ts';
 import {
   boardAnswer,
   boardTask,
+  COUNTS,
   fakeEnvironment,
   fakePort,
   laneSetFor,
@@ -72,12 +73,23 @@ const tasks = [
   work('F8', 'Watch weekend errors', 'proving', 'watch', 'built', { activity: 'idle' }),
   work('F9', 'Retire inbox route', 'parked', 'make', 'parked', { activity: 'idle' }),
   boardTask('F11', { title: 'Tidy scratch folder', owner: LEAD, laneId: 'todo', lane: 'new', badges: [] }),
+  // Legacy tasks: stored under an old lane (never marked, no `work`), the way every task is on a machine that wrote none.
+  boardTask('F13', { title: 'Port the old importer', owner: LEAD, laneId: 'implement', lane: 'doing', badges: [] }),
+  boardTask('F14', { title: 'Ship the changelog', owner: LEAD, laneId: 'closed', lane: 'done', badges: [] }),
 ];
 
 const env = fakeEnvironment();
+const served = servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null }));
+// The daemon's counts name each lane by the id its tasks are STORED under (an old lane for a legacy task).
+const stored: Record<string, number> = {};
+for (const task of tasks) stored[task.laneId] = (stored[task.laneId] ?? 0) + 1;
 const store = new DaemonBoardStore(
   fakePort({
-    ...servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null })),
+    ...served,
+    counts: async (daemon, query) => ({
+      ...((await served.counts?.(daemon, query)) ?? { counts: COUNTS, version: 1, quarantined: [] }),
+      lanes: { [PROJECT]: stored },
+    }),
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
   }),
   env,
