@@ -71,10 +71,20 @@ export interface EmbeddingWindows {
   readonly hopSeconds: number;
   /** At the end of a turn, audio no window has covered yet is given a last window (the end of the turn) when it is this long. */
   readonly tailSeconds: number;
+  /** A turn with less audio than this is not embedded at all (the embedder refuses so little): it is heard as unlocked, not failed. */
+  readonly minSeconds: number;
 }
 
 export const EMBEDDING_WINDOWS: EmbeddingWindows = {
   windowSeconds: 1.5,
   hopSeconds: 0.75,
   tailSeconds: 0.3,
+  minSeconds: 0.3,
 };
+
+/**
+ * How long the end of a turn waits for the windows still to embed (the stream's own deadline style, like the decode's). Past it the
+ * turn is heard as unlocked and counts as an embed failure: a stuck embed or a model load that never ends cannot hold the stream in
+ * `working`. Measured embeds take about 21 ms a window, so this is two orders of magnitude of room.
+ */
+export const EMBED_REST_BUDGET_MS = 1_500;

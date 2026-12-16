@@ -168,3 +168,15 @@ describe('the end of a turn', () => {
     expect(embedder.calls).toHaveLength(1);
   });
 });
+
+describe('a turn too short to embed', () => {
+  test('under 0.3 s of audio is not embedded at all (no window, no failure)', async () => {
+    const embedder = fake();
+    const seen: EmbeddedWindow[] = [];
+    const windows = new WindowEmbedder(embedder.embed, window => seen.push(window));
+    windows.push(clip(0.2));
+    await windows.finish(new Float32Array(0));
+    expect(embedder.calls).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+});

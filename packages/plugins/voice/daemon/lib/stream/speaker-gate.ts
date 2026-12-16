@@ -1,4 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { HeardWord, StreamStart } from '../../../contract/index.ts';
 import {
   SPEAKER_ASK_SENTENCE,
@@ -11,7 +12,7 @@ import {
 } from '../../../contract/speaker.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
-import { SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
+import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { SECOND } from './samples.ts';
 
@@ -37,7 +38,7 @@ const FAILURES_MAX = 3;
 export interface SpeakerGateParts {
   /** `undefined` when this machine has no speaker embedder: the lock is `unavailable`. */
   readonly speaker?: SpeakerEmbedder;
-  readonly clock: Pick<Clock, 'nowMs'>;
+  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
 }
@@ -55,6 +56,10 @@ export class SpeakerGate {
   /** The open turn: its number, whether it began while the reply was playing, its scored windows and its audio's length. */
   private turn = 0;
   private overReply = false;
+  /** The open turn carries on an utterance the stream cut short (see `limit` and `cutShort`). */
+  private continues = false;
+  /** The last `limit` pulled the end of the speech back: another voice is why the turn is ending. */
+  private pulledBack = false;
   private windows: ScoredWindow[] = [];
   private audioMs = 0;
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
@@ -87,16 +92,21 @@ export class SpeakerGate {
     if (this.mode !== 'active' || embedder === undefined) return;
     this.ready = embedder.available().then(
       available => {
-        if (!available.ok) this.giveUp(available.sentence);
+        // A fixed code, never the probe's sentence: that can carry a native error's text.
+        if (!available.ok) this.giveUp('not_available');
       },
       () => this.giveUp('probe_failed'),
     );
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
-  openTurn(turn: number, overReply: boolean): void {
+  openTurn(turn: number, overReply: boolean, continues = false): void {
     this.cancelTurn();
     if (this.mode !== 'active') return;
+    // Every turn starts clean: whatever became of the one before (no words, dropped over the reply, failed) leaves nothing in it.
+    this.lock?.beginTurn();
+    this.continues = continues;
+    this.pulledBack = false;
     this.verdict = undefined;
     this.turn = turn;
     this.overReply = overReply;
@@ -120,15 +130,29 @@ export class SpeakerGate {
    * caller's last window did, so a TV cannot hold a turn open and a turn whose first windows are all another voice ends at once.
    */
   limit(end: number, turnStart: number): number {
+    this.pulledBack = false;
     if (this.current === undefined || this.lock?.state !== 'locked') return end;
     const caller = callerEndMs(this.windows);
-    return caller === undefined ? end : Math.min(end, turnStart + Math.round((caller / 1000) * SECOND));
+    if (caller === undefined) return end;
+    const limited = Math.min(end, turnStart + Math.round((caller / 1000) * SECOND));
+    this.pulledBack = limited < end;
+    return limited;
+  }
+
+  /**
+   * The turn that is ending was ended by another voice (the last `limit` pulled its end back), so audio the stream already handed
+   * over lies after its cut: the stream drops it with the turn, so one utterance is never heard twice, and what follows it
+   * without a pause is the same run (`openTurn`'s `continues`).
+   */
+  get cutShort(): boolean {
+    return this.pulledBack;
   }
 
   /** The open turn is given up (it failed). */
   cancelTurn(): void {
     this.current?.cancel();
     this.current = undefined;
+    this.lock?.beginTurn();
   }
 
   /** The stream is over: nothing more is embedded, and the voiceprint is released with the lock. */
@@ -146,17 +170,28 @@ export class SpeakerGate {
     this.current = undefined;
     if (current === undefined) return;
     const began = this.parts.clock.nowMs();
+    // The windows still to embed get a budget: a stuck embed or a model load that never ends must not hold the stream in
+    // `working`. Past it the turn is given up here (a late window is ignored: `cancel`) and heard as unlocked.
+    const work = current.finish(rest);
+    work.catch(() => undefined);
+    let stop: (() => void) | undefined;
+    const late = new Promise<never>((_, reject) => {
+      stop = this.parts.clock.after(milliseconds(EMBED_REST_BUDGET_MS), () => reject(new Error('embed budget')));
+    });
     try {
-      await current.finish(rest);
+      await Promise.race([work, late]);
       this.failures = 0;
       this.embedMs = this.parts.clock.nowMs() - began;
       this.audioMs = current.seconds * 1000;
     } catch {
+      current.cancel();
       this.windows = [];
       if (this.mode !== 'active') return;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'embed_failed' });
       this.failures += 1;
       if (this.failures >= FAILURES_MAX) this.giveUp('embed_failed');
+    } finally {
+      stop?.();
     }
   }
 
@@ -185,7 +220,15 @@ export class SpeakerGate {
     if (lock === undefined || reading === undefined || this.mode !== 'active') return undefined;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
-    const judgement = lock.judge({ hasMe: reading.hasMe, best, seconds, atMs, overReply: this.overReply, words });
+    const judgement = lock.judge({
+      hasMe: reading.hasMe,
+      best,
+      seconds,
+      atMs,
+      overReply: this.overReply,
+      words,
+      continues: this.continues,
+    });
     this.verdict = { turn: this.turn, verdict: judgement.verdict };
     this.parts.log.info('voice.stream.speaker', {
       stream: this.parts.streamId,
@@ -195,6 +238,7 @@ export class SpeakerGate {
       score: Math.round(best * 100) / 100,
       windows: this.windows.length,
       other: this.windows.filter(window => window.label === 'other').length,
+      ...(this.continues ? { continued: true } : {}),
       ms: this.embedMs,
     });
     if (judgement.asked !== undefined) {

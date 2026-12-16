@@ -60,6 +60,11 @@ export interface TurnSummary {
   readonly overReply: boolean;
   /** The turn's final words: only read for a stop word said over the reply. */
   readonly words: string;
+  /**
+   * The turn carries on an utterance the stream cut short (another voice kept talking): the same run, so not a SECOND dropped
+   * turn. Its seconds of `other` windows still count: they are new audio.
+   */
+  readonly continues?: boolean;
 }
 
 export interface Judgement {
@@ -170,6 +175,13 @@ export class SpeakerLock {
     return seen;
   }
 
+  /** A turn is opening (or was given up): nothing of the turn before is carried into it, whatever became of that one. */
+  beginTurn(): void {
+    this.learnedThisTurn = false;
+    this.mixedTurn = false;
+    this.adaptable = [];
+  }
+
   /** The verdict on a finished turn, and what it changes. */
   judge(turn: TurnSummary): Judgement {
     const t = this.t;
@@ -196,7 +208,7 @@ export class SpeakerLock {
       accepted = justAfter || (turn.overReply && stopsSpeech(turn.words));
       return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
     }
-    const asked = this.asking(turn.atMs, !accepted);
+    const asked = this.asking(turn.atMs, !accepted && turn.continues !== true);
     return {
       verdict: accepted ? 'me' : 'other',
       ...(accepted ? {} : { code: SPEAKER_DROP_CODES.other }),

@@ -315,3 +315,56 @@ describe('speaker lock: vectors', () => {
     expect(cosine(new Float32Array(3), voice(0))).toBe(0);
   });
 });
+
+describe('speaker lock: a turn starts clean', () => {
+  test('a learning turn that never reached judge leaves nothing for the next turn', () => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    windows(lock, A, 4);
+    // That turn ended with no words (or over the reply, or failed): it is never judged. The next one begins.
+    lock.beginTurn();
+    windows(lock, B, 3);
+    expect(lock.judge(turn({ hasMe: false, best: 0, seconds: 2.5 }))).toMatchObject({ verdict: 'other' });
+  });
+
+  test('without beginTurn the leak is real (what the stream used to do)', () => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    windows(lock, A, 4);
+    windows(lock, B, 3);
+    expect(lock.judge(turn({ hasMe: false, best: 0, seconds: 2.5 }))).toEqual({ verdict: 'me' });
+  });
+
+  test('a clean turn that was abandoned does not adapt the print from its windows', () => {
+    const lock = locked();
+    windows(lock, scoring(0.9), 3);
+    lock.beginTurn();
+    expect(lock.judge(turn({ hasMe: false, best: 0.1, seconds: 3 }))).toMatchObject({ verdict: 'other' });
+  });
+});
+
+describe('speaker lock: a continuation is not a second dropped turn', () => {
+  const dropped = (lock: SpeakerLock, continues: boolean) => {
+    windows(lock, B, 2);
+    return lock.judge(turn({ hasMe: false, best: 0, seconds: 2, continues }));
+  };
+
+  test('the fragments of one utterance count once, so one short utterance does not open the question', () => {
+    const lock = locked();
+    expect(dropped(lock, false)).toEqual({ verdict: 'other', code: 'other_speaker' });
+    expect(dropped(lock, true).asked).toBeUndefined();
+  });
+
+  test('two separate turns do', () => {
+    const lock = locked();
+    dropped(lock, false);
+    expect(dropped(lock, false).asked).toBe(0);
+  });
+
+  test('a continuation still brings its seconds: enough of them open the question', () => {
+    const lock = locked();
+    dropped(lock, false);
+    dropped(lock, true);
+    expect(dropped(lock, true).asked).toBe(0);
+  });
+});

@@ -73,6 +73,7 @@ export class WindowEmbedder {
     while (this.inflight !== undefined) await this.inflight;
     if (this.failure !== undefined) throw this.failure;
     while (!this.cancelled && this.next + this.size <= this.total) await this.run(this.next, this.next + this.size);
+    if (this.total < this.windows.minSeconds * this.rate) return;
     const tail = this.total - this.covered;
     if (this.cancelled || tail <= 0) return;
     if (this.covered === 0 || tail >= this.windows.tailSeconds * this.rate)

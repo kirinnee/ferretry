@@ -390,3 +390,136 @@ describe('speaker lock: one turn with two voices in it', () => {
     expect(r.sent[1]).toContain('please check the build');
   });
 });
+
+describe('speaker lock: every turn starts clean', () => {
+  test('a learning turn that ends with no words does not make the next voice the caller', async () => {
+    let blank = true;
+    const { r, fake } = await started({
+      words: voice => (blank ? '.' : voice === CALLER ? 'caller words' : 'the video says buy now'),
+    });
+    // The first turn after Talk is learned in full, but its words are noise: it is dropped before the lock judges it.
+    await turn(r, fake, CALLER, 4_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
+    blank = false;
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    expect(r.sent).toHaveLength(0);
+    await turn(r, fake, CALLER, 3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]).toContain('caller words');
+  });
+});
+
+describe('speaker lock: an embed that never answers', () => {
+  const stuck = (fake: FakeEmbedder): (() => void) => {
+    const waiting: (() => void)[] = [];
+    fake.embed = (): Promise<Float32Array> =>
+      new Promise(resolve => {
+        waiting.push(() => resolve(OTHER));
+      });
+    return () => {
+      for (const release of waiting.splice(0)) release();
+    };
+  };
+
+  test('the turn is heard as unlocked after a short budget, the stream does not stay working', async () => {
+    const { r, fake } = await started({ words: () => 'please check the build' });
+    await turn(r, fake, CALLER, 2_000);
+    expect(r.sent).toHaveLength(1);
+    stuck(fake);
+    await turn(r, fake, CALLER, 2_000);
+    await r.talk(3_000);
+    expect(r.snapshot().state).toBe('listening');
+    expect(r.sent).toHaveLength(2);
+    expect(r.logs.filter(line => line.fields?.code === 'embed_failed')).toHaveLength(1);
+  });
+
+  test('three in a row give the lock up for the call; every turn is then heard', async () => {
+    const { r, fake } = await started({ words: () => 'please check the build' });
+    stuck(fake);
+    for (let count = 0; count < 4; count += 1) await turn(r, fake, CALLER, 2_000);
+    await r.talk(2_000);
+    expect(r.snapshot().state).toBe('listening');
+    expect(r.sent).toHaveLength(4);
+    expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
+  });
+
+  test('a late answer after the budget is ignored: no crash, and the next turn is matched as usual', async () => {
+    const { r, fake } = await started({ words: v => (v === CALLER ? 'caller words' : 'the video says buy now') });
+    await turn(r, fake, CALLER, 4_000);
+    const real = fake.embed.bind(fake);
+    const release = stuck(fake);
+    await turn(r, fake, CALLER, 2_000);
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(2);
+    // The stuck embed answers late with ANOTHER voice: it must change nothing, and the queue behind it must flow again.
+    release();
+    fake.embed = real;
+    await r.talk(500);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked' });
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    await turn(r, fake, CALLER, 3_000);
+    expect(r.sent).toHaveLength(3);
+  });
+});
+
+describe('speaker lock: one other-voice utterance is one dropped turn', () => {
+  const otherRig = () => started({ words: voice => (voice === CALLER ? 'caller words' : 'the video says buy now') });
+  const droppedAsOther = (r: Rig): number =>
+    r.logs.filter(line => line.fields?.verdict === 'other' && line.fields.continued !== true).length;
+
+  for (const ms of [1_800, 3_000]) {
+    test(`one ${ms} ms utterance does not open the question, and nothing is sent`, async () => {
+      const { r, fake } = await otherRig();
+      await turn(r, fake, CALLER, 4_000);
+      const before = droppedAsOther(r);
+      await turn(r, fake, OTHER, ms);
+      expect(r.sent).toHaveLength(1);
+      expect(r.snapshot().speaker?.ask).toBeUndefined();
+      expect(droppedAsOther(r) - before).toBe(1);
+    });
+  }
+
+  test('its audio is heard once: no window of it is embedded twice', async () => {
+    const { r, fake } = await otherRig();
+    await turn(r, fake, CALLER, 4_000);
+    const before = fake.calls.length;
+    await turn(r, fake, OTHER, 3_000);
+    // 3 s of speech is at most 3 s of new audio plus the stream's margin, not the 2x-3x that re-hearing it gave.
+    const seconds = fake.calls.slice(before).reduce((sum, each) => sum + each, 0);
+    expect(seconds).toBeLessThan(5);
+  });
+
+  test('its seconds are its real length: a 3.5 s one stays under the 4 s bar, a 6 s one passes it', async () => {
+    const short = await otherRig();
+    await turn(short.r, short.fake, CALLER, 4_000);
+    await turn(short.r, short.fake, OTHER, 3_500);
+    expect(short.r.snapshot().speaker?.ask).toBeUndefined();
+    const long = await otherRig();
+    await turn(long.r, long.fake, CALLER, 4_000);
+    await turn(long.r, long.fake, OTHER, 6_000);
+    expect(long.r.snapshot().speaker?.ask).toBe(0);
+  });
+
+  test('two genuinely separate other-voice turns still open the question', async () => {
+    const { r, fake } = await otherRig();
+    await turn(r, fake, CALLER, 4_000);
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().speaker?.ask).toBeUndefined();
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().speaker?.ask).toBe(0);
+  });
+
+  test('the caller speaking right after the other voice, with no pause, is still heard', async () => {
+    const { r, fake } = await otherRig();
+    await turn(r, fake, CALLER, 4_000);
+    fake.voice = OTHER;
+    await r.talk(3_000, true);
+    fake.voice = CALLER;
+    await r.talk(3_000, true);
+    await r.talk(1_500);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('caller words');
+  });
+});
