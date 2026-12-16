@@ -63,8 +63,7 @@ import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
-import { echoReference, echoSession } from '../lib/stream/echo-reference.ts';
-import { sharedOutputContext } from '../lib/stream/media-output.ts';
+import { echoSession } from '../lib/stream/echo-reference.ts';
 import { voiceModeMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
@@ -79,7 +78,8 @@ import { beginVoiceMode } from './begin-talk.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
-import { type BargeWiring, createBargeWiring, playbackLateMs } from '../lib/voice-mode/barge-wiring.ts';
+import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
+import { lateMs } from '../lib/voice-mode/playback-late.ts';
 import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
@@ -678,9 +678,7 @@ function VoiceModeSession({
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
-          // How late the stamped place may be: the delay the canceller measured beyond the reported output latency (3454 fix 3).
-          const late = playbackLateMs(sharedOutputContext()?.outputLatency, echoReference.delayMs());
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, late);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, lateMs());
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },
