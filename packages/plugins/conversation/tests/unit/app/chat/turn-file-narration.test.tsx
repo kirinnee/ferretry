@@ -112,6 +112,22 @@ describe('the first words after a turn-file pointer', () => {
     expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
   });
 
+  test('stay after a read that also reads another file', () => {
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"cat /work/README.md ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
+  });
+
+  test('stay hidden after a plain read of the pointer file run through direnv', () => {
+    const entries = transcriptEntriesFromLog(
+      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"direnv exec . cat ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
+      NOW,
+    );
+    expect(entries.map(entry => entry.kind)).toEqual(['user']);
+  });
+
   test('stay after a read of some other handoff-shaped file', () => {
     const other = '/home/user/.ferretry/state/sessions/s1/turns/turn-002.md';
     const entries = transcriptEntriesFromLog(
