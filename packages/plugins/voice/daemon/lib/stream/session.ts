@@ -65,10 +65,7 @@ export interface StreamParts {
   readonly recordSent: (ferretId: string) => void;
   /** This device's kept words (V-5): keep a cancelled turn's, and read what is kept for a ferret. Without it (a suite) nothing is kept. */
   readonly kept?: {
-    readonly keep: (
-      ferretId: string,
-      kept: { readonly streamId: string; readonly turn: number; readonly words: string },
-    ) => boolean;
+    readonly keep: (ferretId: string, kept: Pick<KeptEntry, 'streamId' | 'turn' | 'words' | 'session'>) => boolean;
     readonly peek: (ferretId: string) => KeptEntry | undefined;
   };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
@@ -375,12 +372,12 @@ export class VoiceStream implements SocketHandler {
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
         const holdMs = (this.holdSamples / SECOND) * 1000;
-        if (this.held.due(this.parts.clock.nowMs(), holdMs, this.uplink.muted)) {
-          // Audio already here that began before the deadline (or the mute) is the rest of the sentence: look at it first, and
-          // give the detector the time it needs to see a voice that began just before the deadline.
-          // Whether the window has run out (or the person muted) is read BEFORE the scan takes its input: a scan that began inside the
-          // window may have left audio that arrived while it ran unseen, and that audio is looked at on the next pass before anything goes.
-          const settled = this.held.settled(this.parts.clock.nowMs(), holdMs, this.uplink.muted);
+        // The hold runs on the phone's sound: never cut short by a late phone, never stretched past the machine's clock by a trickle.
+        const nowMs = this.parts.clock.nowMs();
+        const heardMs = this.held.clock(this.capture.through() ?? nowMs, nowMs);
+        if (this.held.due(heardMs, holdMs, this.uplink.muted)) {
+          // Audio here that began before the deadline (or mute) is the rest of the sentence: scan it first. Settled is read BEFORE the scan.
+          const settled = this.held.settled(heardMs, holdMs, this.uplink.muted);
           const late = this.samples.length > this.seenLength && (await this.scanIdle(this.held.deadline(holdMs)));
           if (this.phase === 'idle' && (late || settled)) await this.sendHeld();
         } else if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
@@ -493,9 +490,9 @@ export class VoiceStream implements SocketHandler {
     this.samples.dropBefore(cut);
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
-    const flushStartMs = this.parts.clock.nowMs();
+    const [flushStartMs, heardMs] = [this.parts.clock.nowMs(), this.capture.through()];
     const heard = await this.decodeWithin(audio, heardLength);
-    const marks = { speechEndMs, flushStartMs, flushEndMs: this.parts.clock.nowMs() };
+    const marks = { speechEndMs, heardMs: heardMs ?? flushStartMs, flushStartMs, flushEndMs: this.parts.clock.nowMs() };
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
     // Noise the model wrote as punctuation (".") is not words either.
@@ -511,7 +508,7 @@ export class VoiceStream implements SocketHandler {
     const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {
       // Unfinished: keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
-      this.held.hold(words, turn, speechEndMs, heardLength);
+      this.held.hold(words, turn, speechEndMs, heardLength, marks.flushStartMs - marks.heardMs);
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
       this.setWords(words, false);
       this.opened = undefined;
