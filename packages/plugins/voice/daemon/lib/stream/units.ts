@@ -21,16 +21,9 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
  * here knows about turns, ferrets or the engine.
  */
 
-/**
- * Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). Written as a bucket of that size that
- * refills at that rate while the clock runs, so what it counts is how fast the PHONE sent, not when this process got round to
- * reading: an honest phone sends in real time, so a stall here (the event loop blocked for seconds) leaves a backlog that
- * arrives all at once, and the seconds the stall lasted have refilled the bucket by that backlog's worth. A stall past
- * `SILENT_PHONE_MS` closes the stream as a silent phone anyway, so the bucket forgives nothing longer than that.
- */
+/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
 const RATE_WINDOW_MS = 5_000;
-const RATE_BUCKET = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
-const RATE_PER_MS = 1.25 / UNIT_MS;
+const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
 const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
@@ -43,18 +36,35 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
   return out;
 };
 
-/** How fast the phone sends: a stream that sends faster than real time (after what the bucket forgives) is closed. */
+/**
+ * How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. The limit is the base's
+ * rolling bound, and it holds as it was during normal operation. Only a gap this process MEASURED between two receives (the
+ * phone sends a unit every 40 ms, so a longer gap is this process not reading, or the phone not sending) earns catch-up credit,
+ * for the honest backlog that then arrives at once: at most what the gap held, at most one window's worth, living one window
+ * after it was earned, and never added to another gap's credit, so repeated gaps cannot grow the allowance past the base plus
+ * the largest gap. A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.
+ */
 export class UplinkRate {
-  private tokens = RATE_BUCKET;
+  private readonly arrivals: number[] = [];
   private last: number | undefined;
+  private credit = 0;
+  private creditEnds = 0;
 
-  /** Records one arrival at `now`; `false` when the stream is past its allowance. */
+  /** Records one arrival; `false` when the stream is past its allowance. */
   admit(now: number): boolean {
-    if (this.last !== undefined)
-      this.tokens = Math.min(RATE_BUCKET, this.tokens + Math.max(0, now - this.last) * RATE_PER_MS);
+    if (this.last !== undefined) this.earn(now, Math.floor((now - this.last) / UNIT_MS) - 1);
     this.last = now;
-    this.tokens -= 1;
-    return this.tokens >= 0;
+    this.arrivals.push(now);
+    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
+    return this.arrivals.length <= RATE_LIMIT + (now < this.creditEnds ? this.credit : 0);
+  }
+
+  /** `missed` units' worth of silence just ended: it replaces the live credit only when it is the larger. */
+  private earn(now: number, missed: number): void {
+    const units = Math.min(missed, RATE_LIMIT);
+    if (units <= (now < this.creditEnds ? this.credit : 0)) return;
+    this.credit = units;
+    this.creditEnds = now + RATE_WINDOW_MS;
   }
 }
 
