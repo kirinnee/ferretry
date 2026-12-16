@@ -293,14 +293,14 @@ describe('the voice stream: when it sends, and when it must not', () => {
     expect(r.sent).toHaveLength(1);
   });
 
-  test('RED→GREEN: voice mode with no style sends a finished turn after 0.6 s of quiet, and not before (V6)', async () => {
+  test('RED→GREEN: voice mode with no style sends a finished turn after 0.5 s of quiet, and not before (V6)', async () => {
     const r = await rig();
     r.start(chat);
     await r.talk(1_500);
     await r.talk(2_500, { loud: true });
-    await r.talk(400); // under the 0.6 s the Quick style waits
+    await r.talk(400); // under the 0.5 s the Quick style waits
     expect(r.sent).toHaveLength(0);
-    await r.talk(1_000); // the 0.6 s plus the detector's margin and the phone's proof
+    await r.talk(1_000); // the 0.5 s plus the detector's margin and the phone's proof
     expect(r.sent).toHaveLength(1);
   });
 
@@ -1204,12 +1204,12 @@ describe('the voice stream: a turn is a stream, heard as it is spoken', () => {
 });
 
 describe('the voice stream: the final decode starts in the pause, not at its end (voice latency)', () => {
-  test('RED→GREEN: voice that comes back after 0.6 s outdates the early decode; the whole turn is decoded and sent once', async () => {
+  test('RED→GREEN: voice that comes back after 0.5 s outdates the early decode; the whole turn is decoded and sent once', async () => {
     const r = await rig();
     r.start(chat);
     await r.talk(1_500);
     await r.talk(1_500, { loud: true });
-    await r.talk(400); // a short pause (under the 0.6 s that ends a turn)…
+    await r.talk(400); // a short pause (under the 0.5 s that ends a turn)…
     await r.talk(2_500, { loud: true }); // …and the person goes on
     await r.talk(3_000);
     expect(r.sent).toHaveLength(1);
@@ -2147,7 +2147,7 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.sent[0]?.sendId).toBe('abc123:2');
   });
 
-  test('RED→GREEN: unfinished words and then silence are sent once, at hold (3.0 s), not at done (0.6 s)', async () => {
+  test('RED→GREEN: unfinished words and then silence are sent once, at hold (3.0 s), not at done (0.5 s)', async () => {
     const r = await rig({ engine: takes(budget) });
     r.start(chat);
     await firstHalf(r, 2_200);
@@ -2657,22 +2657,29 @@ describe('the voice stream: speech that resumes after a pause is never split soo
 
   /**
    * Where the resumed voice is seen by the tick that ends the pause, so ONE message goes: the detector reports a new voice only
-   * after 256 ms of it, so whether a pause is over at a tick is decided by that tick alone. Measured before turn-end timing existed
+   * after 256 ms of it, so whether a pause is over at a tick is decided by that tick alone. Measured with Quick at 0.5 s
    * (pause ms -> the phases of the 200 ms tick, in the lead-in's 0 / 40 / 80 / 120 / 160 ms, that send one message).
    */
   const ONE: Record<number, readonly number[]> = {
-    450: [80, 120],
-    460: [80, 120],
-    470: [80, 120],
-    480: [80, 120],
-    490: [80],
-    500: [80],
-    510: [80],
-    520: [80],
+    300: [0, 40, 80, 160],
+    310: [0, 40, 80, 160],
+    320: [0, 40, 80, 160],
+    330: [0, 40, 160],
+    340: [0, 40, 160],
+    350: [0, 40, 160],
+    360: [0, 40, 160],
+    370: [0, 160],
+    380: [0, 160],
+    390: [0, 160],
+    400: [0, 160],
+    410: [160],
+    420: [160],
+    430: [160],
+    440: [160],
   };
 
-  test('pauses of 450 to 590 ms at every tick phase: one message wherever the tick-bound rule sent one, and never more where it sent two', async () => {
-    for (let pause = 450; pause <= 590; pause += 10) {
+  test('pauses of 300 to 490 ms at every tick phase: one message wherever the tick-bound rule sent one, and never more where it sent two', async () => {
+    for (let pause = 300; pause <= 490; pause += 10) {
       for (const phase of [0, 40, 80, 120, 160]) {
         const one = ONE[pause]?.includes(phase) === true;
         expect([pause, phase, await messages(1_500 + phase, pause)]).toEqual([pause, phase, one ? 1 : 2]);
@@ -2680,8 +2687,8 @@ describe('the voice stream: speech that resumes after a pause is never split soo
     }
   }, 120_000);
 
-  test('a 1,580 ms lead-in, a 2,500 ms phrase, a 520 ms pause and then more speech is ONE message', async () => {
-    expect(await messages(1_580, 520)).toBe(1);
+  test('a 1,580 ms lead-in, a 2,500 ms phrase, a 320 ms pause and then more speech is ONE message', async () => {
+    expect(await messages(1_580, 320)).toBe(1);
   });
 });
 

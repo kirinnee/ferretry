@@ -118,7 +118,7 @@ const NONCE_BYTES = 8;
  * joins them into ONE message, and past it they are sent as they are.
  */
 export const PAUSE_STYLES = {
-  quick: { done: 600, hold: 3_000 },
+  quick: { done: 500, hold: 3_000 },
   normal: { done: 1_000, hold: 3_000 },
   thinker: { done: 1_500, hold: 4_000 },
 } as const;
@@ -126,7 +126,7 @@ export const PauseStyleSchema = z.enum(['quick', 'normal', 'thinker']);
 export type PauseStyle = z.infer<typeof PauseStyleSchema>;
 
 /**
- * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: Quick, 0.6 s for a finished sentence
+ * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: Quick, 0.5 s for a finished sentence
  * (it holds an unfinished one longer). Talk to test and dictation use Normal. A style the start names always wins.
  */
 export const defaultPauseStyle = (purpose: 'test' | 'chat' | 'dictate'): PauseStyle =>

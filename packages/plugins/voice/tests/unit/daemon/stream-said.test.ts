@@ -379,11 +379,11 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.say(); // the message is refused, and so is the note sent alone after it
     expect(r.sent).toEqual([]);
     await r.say();
-    expect(r.sent.map(each => each.message)).toEqual([
-      `${NOTE('"Almost"', 'there now.')} (voice mode on) (voice) please check the build`,
-    ]);
+    // With Quick at 0.5 s the turn ends sooner, so the kept note may go alone just ahead of the message instead of riding it: either way it is told once.
+    const told = r.sent.map(each => each.message).join(' ');
+    expect(told).toBe(`${NOTE('"Almost"', 'there now.')} (voice mode on) (voice) please check the build`);
     await r.talk(6_000);
-    expect(r.sent).toHaveLength(1);
+    expect(r.sent.map(each => each.message).join(' ')).toBe(told);
   });
 
   test('the words never reach a log, only counts', async () => {

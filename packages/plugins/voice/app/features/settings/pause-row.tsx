@@ -1,5 +1,5 @@
 /**
- * "Pause before sending": how long you may stop talking before voice mode sends your turn. Quick (0.6 s) is the default;
+ * "Pause before sending": how long you may stop talking before voice mode sends your turn. Quick (0.5 s) is the default;
  * Normal and Thinker wait longer for people who pause after a finished sentence. This device's own choice, kept in this browser; voice mode
  * sends it as `style` on every stream it starts, and the machine reads the times from `PAUSE_STYLES`.
  */
@@ -9,7 +9,7 @@ import { Segmented, SettingRow } from '../../shell-voice.ts';
 
 const NAMES: Readonly<Record<PauseStyle, string>> = { quick: 'Quick', normal: 'Normal', thinker: 'Thinker' };
 
-/** `Quick (0.6 s)`, `Normal (1 s)`, `Thinker (1.5 s)`: the seconds come from the one table the machine reads. */
+/** `Quick (0.5 s)`, `Normal (1 s)`, `Thinker (1.5 s)`: the seconds come from the one table the machine reads. */
 const OPTIONS = (Object.keys(PAUSE_STYLES) as PauseStyle[]).map(id => ({
   id,
   label: `${NAMES[id]} (${PAUSE_STYLES[id].done / 1000}\u00a0s)`,
