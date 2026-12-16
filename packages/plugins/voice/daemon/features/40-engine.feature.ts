@@ -34,6 +34,8 @@ export default {
       start: () => host.channel('speech', 'speech engine') as SpeechThread,
       // The speaker model (speaker recognition, `45-speaker.feature.ts`) is fetched beside the engine once an Install has succeeded.
       afterInstall: () => f.late.speaker?.prefetch(),
+      // Its size is part of the native Install's, its notice goes out with the view, and Remove deletes it.
+      companion: () => f.late.speaker,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),

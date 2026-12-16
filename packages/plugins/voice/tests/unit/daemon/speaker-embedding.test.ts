@@ -269,9 +269,10 @@ describe('the model file', () => {
     expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.model });
     expect(test.requested).toHaveLength(1);
     // The hold ends (the clock), the server is right again: the next use fetches and then works.
+    // The verdict "could not download" ends with the hold: the retry is "downloading" again, not the old failure.
     test.timers.fire();
     test.serve(bytesOf(MODEL_TEXT));
-    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.model });
+    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.downloading });
     await test.speaker.settled();
     expect(test.requested).toHaveLength(2);
     expect(await test.speaker.available()).toEqual({ ok: true });
@@ -384,6 +385,37 @@ describe('the thread', () => {
 });
 
 describe('failures that must not escape', () => {
+  test('a state port that fails inside the load is "unavailable" for available() and embed(), never a raw rejection, and recovers', async () => {
+    const test = rig({ model: true });
+    test.files.sizeError = new Error('EIO: disk gone');
+    expect(await test.speaker.available()).toEqual({ ok: false, sentence: SPEAKER_SENTENCES.load });
+    const error = await test.speaker.embed(SECOND).then(
+      () => undefined,
+      (caught: unknown) => caught as Error,
+    );
+    expect(error?.name).toBe('SpeakerUnavailable');
+    expect(error?.message).toBe(SPEAKER_SENTENCES.load);
+    expect(String(error?.message)).not.toContain('EIO');
+    expect(test.logged).toContain('voice.speaker.load_error');
+    expect(test.threads).toHaveLength(0);
+    // Nothing is remembered: the disk answers again and the next use loads.
+    test.files.sizeError = undefined;
+    expect(await test.speaker.available()).toEqual({ ok: true });
+  });
+
+  test('a hash read that fails is "unavailable" too', async () => {
+    const test = rig({ model: true });
+    test.files.verify = async () => {
+      throw new Error('EIO: read failed');
+    };
+    const error = await test.speaker.embed(SECOND).then(
+      () => undefined,
+      (caught: unknown) => caught as Error,
+    );
+    expect(error?.name).toBe('SpeakerUnavailable');
+    expect(test.threads).toHaveLength(0);
+  });
+
   test('a state port that fails while the model fetch starts is a fetch that failed, never a rejection', async () => {
     const test = rig();
     test.engineFiles.sizeError = new Error('EIO: disk gone');
@@ -401,5 +433,52 @@ describe('failures that must not escape', () => {
     await test.speaker.settled();
     expect(test.requested).toEqual([MODEL.url]);
     expect(test.files.held.has(MODEL.role)).toBe(true);
+  });
+});
+
+describe('removing the model with the speech engine', () => {
+  test('ends the thread and deletes the model, and says it has none on disk', async () => {
+    const test = rig({ model: true });
+    await test.speaker.embed(SECOND);
+    expect(await test.speaker.bytesOnDisk()).toBe(MODEL.bytes);
+    await test.speaker.remove();
+    expect(test.files.held.has(MODEL.role)).toBe(false);
+    expect(test.threads[0]?.terminated).toBe(true);
+    expect(await test.speaker.bytesOnDisk()).toBe(0);
+    // Removing again, with nothing there, is not an error.
+    await test.speaker.remove();
+  });
+
+  test('a download in flight is ended, the model does not land after the removal, and it holds nothing', async () => {
+    const test = rig();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const slow = new SpeakerEmbedding({
+      http: {
+        request: async (_url, init) => {
+          await gate;
+          if (init?.signal?.aborted === true) throw new DOMException('aborted', 'AbortError');
+          return new Response(bytesOf(MODEL_TEXT) as BodyInit);
+        },
+      },
+      clock: { after: test.timers.after as never },
+      engineFiles: test.engineFiles,
+      files: test.files,
+      native: NATIVE,
+      model: MODEL,
+      start: () => new ThreadFake({}),
+      log: { info: () => undefined, warn: message => test.logged.push(message) },
+    });
+    slow.prefetch();
+    await Bun.sleep(5);
+    const removing = slow.remove();
+    release();
+    await removing;
+    expect(test.files.held.has(MODEL.role)).toBe(false);
+    expect(test.logged).not.toContain('voice.speaker.fetch_failed');
+  });
+
+  test("the notice it hands the engine is the catalog's own", () => {
+    expect(rig().speaker.notice).toBe(SPEAKER_NOTICE);
   });
 });

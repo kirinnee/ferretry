@@ -54,3 +54,17 @@ export type SpeechThread = RequestThread<SpeechCall, SpeechReply & { readonly ok
 
 /** One running reply-voice thread, as its engine drives it. */
 export type ReplyThread = RequestThread<ReplyCall, ReplyReply & { readonly ok: true }>;
+
+/**
+ * A model another feature fetches beside the native speech engine (the speaker model): it is counted in the Install's size, its
+ * licence notice goes out with the engine's view, and Remove deletes it. The engine knows nothing else about it.
+ */
+export interface EngineCompanion {
+  readonly model: EngineFile;
+  /** The credit and licence of the model, shown wherever it is named. */
+  readonly notice: string;
+  /** Bytes of the model on disk now when it is whole, else 0. */
+  bytesOnDisk(): Promise<number>;
+  /** Ends whatever uses the model and deletes it (and any download of it in flight). Never rejects for a file that is not there. */
+  remove(): Promise<void>;
+}
