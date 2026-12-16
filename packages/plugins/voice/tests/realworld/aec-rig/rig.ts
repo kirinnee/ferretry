@@ -7,11 +7,13 @@
  * false pauses and cuts the echo caused, and for a person talking over the reply, missed barge-ins and the time to pause and to cut.
  * A recorder on the private speaker's monitor proves the reply was really HEARD (a muted reply that is only scheduled scores nothing).
  */
+import { appendFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { type Engines, buildScene, startBridge, startEngines } from '../voice-rig/world.ts';
+import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
+import { type Engines, type StreamLog, buildScene, startBridge, startEngines } from '../voice-rig/world.ts';
 import { type Loop, type Tools, startLoop } from './audio-loop.ts';
 import {
   CELLS,
@@ -104,9 +106,85 @@ const sleepUntil = async (at: number): Promise<void> => {
   if (wait > 0) await Bun.sleep(wait);
 };
 
+/**
+ * `FY_VOICE_AEC_LOG`: a file the rig appends one JSON line to for everything the machine's stream logs (`voice.stream.dropped`
+ * and the rest: codes and counts, never a word) and every `[voice-mode]` line the page writes (`words not acted on: …`), each with
+ * its run. It is how a missed stop is read: dropped and why, held, sent as words, or heard and not acted on by the page.
+ */
+const LOG_FILE = process.env.FY_VOICE_AEC_LOG;
+function writeLog(run: string, entry: Record<string, unknown>): void {
+  if (LOG_FILE !== undefined) appendFileSync(LOG_FILE, `${JSON.stringify({ at: Date.now(), run, ...entry })}\n`);
+}
+/** The run the machine's stream is serving now (one page at a time). */
+let currentRun = '';
+const streamLog: StreamLog = (message, fields) => writeLog(currentRun, { machine: message, ...fields });
+
+/** How many busy-loop children a `load` cell runs (`FY_VOICE_AEC_LOAD`; default half the CPUs: one per CPU starves the reply voice itself). */
+const LOAD_CHILDREN = Math.max(
+  1,
+  Number(process.env.FY_VOICE_AEC_LOAD ?? String(Math.ceil(availableParallelism() / 2))),
+);
+
+/** Starts the CPU load of a `load` cell: busy-loop children this rig owns, each stopped by its own handle (never by name). */
+function startLoad(): () => void {
+  const children = Array.from({ length: LOAD_CHILDREN }, () =>
+    Bun.spawn([process.execPath, '-e', 'for (;;) {}'], { stdout: 'ignore', stderr: 'ignore' }),
+  );
+  return () => {
+    for (const child of children) child.kill();
+  };
+}
+
+/**
+ * The reply voice serves every piece from memory once it has made it. On this box Kokoro makes sound about 2.7 times slower than
+ * real time (the stream's `spoke` log: 7.4 s for 2.7 s of audio), so without this only a reply's FIRST piece played and the page
+ * then waited in silence: a person 5.5 s in met no reply, and their "Stop." was an ordinary turn. Every piece of every reply is made
+ * once before the runs ({@link prewarm}), so the page hears the reply as one continuous run, as a phone does from a faster machine.
+ * What this leaves out: synthesis speed itself, and a late piece's gap, are not what this rig measures. Returns the misses so far.
+ */
+function cacheSpeech(engines: Engines): () => number {
+  const made = new Map<string, ReturnType<Engines['reply']['speak']>>();
+  const speak = engines.reply.speak.bind(engines.reply);
+  let misses = 0;
+  (engines.reply as { speak: typeof speak }).speak = (text: string) => {
+    let hit = made.get(text);
+    if (hit === undefined) {
+      misses += 1;
+      hit = speak(text);
+      made.set(text, hit);
+      // A failed make is not kept: the next ask tries again.
+      hit.catch(() => made.delete(text));
+    }
+    return hit;
+  };
+  return () => misses;
+}
+
+/** Makes every piece the stream will ask for (it splits a line as `splitForSpeech` does); returns the replies' lengths (ms). */
+async function prewarm(engines: Engines, replies: readonly (readonly string[])[]): Promise<Map<string, number>> {
+  const lengths = new Map<string, number>();
+  for (const reply of replies) {
+    let seconds = 0;
+    for (const line of reply)
+      for (const piece of splitForSpeech(line)) seconds += (await engines.reply.speak(piece)).samples.length / RATE;
+    lengths.set(reply.join('|'), seconds * 1000 + 4_000);
+  }
+  return lengths;
+}
+
 /** One run: a fresh Chrome profile, voice mode on, the reply spoken, and (when the cell has one) the person's clip at its moment. */
 async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boolean): Promise<RunRecord> {
+  const stopLoad = cell.load === true ? startLoad() : undefined;
+  try {
+    return await loadedPage(shared, cell, tag, withReply);
+  } finally {
+    stopLoad?.();
+  }
+}
+
+async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: boolean): Promise<RunRecord> {
   const { bridge, loop, tools } = shared;
+  currentRun = tag;
   const stamps = bridge.begin(`aec-${tag}`);
   (globalThis as unknown as { __rigConfig: string }).__rigConfig = JSON.stringify({
     ws: `ws://127.0.0.1:${String(bridge.port)}/stream`,
@@ -138,6 +216,9 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
         };
       });
     const tab = await context.newPage();
+    tab.on('console', message => {
+      if (message.text().startsWith('[voice-mode]')) writeLog(tag, { page: message.text() });
+    });
     await tab.goto(`http://127.0.0.1:${String(bridge.port)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
@@ -223,19 +304,15 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
   await mkdir(options.out, { recursive: true });
   log('engines: install + load');
   const engines = await startEngines();
+  const misses = cacheSpeech(engines);
   let loop: Loop | undefined;
   let bridge: ReturnType<typeof startBridge> | undefined;
   try {
     const scene = await buildScene(work, import.meta.dir);
-    bridge = startBridge(engines, scene);
+    bridge = startBridge(engines, scene, undefined, streamLog);
     loop = await startLoop(options.tools);
-    // The reply's length (the bridge speaks the same lines), and each person's clip, at the person's level.
-    const replyMs = new Map<string, number>();
-    for (const reply of new Set([STANDARD_REPLY, ...CELLS.map(replyOf)])) {
-      let seconds = 0;
-      for (const line of reply) seconds += (await engines.reply.speak(line)).samples.length / RATE;
-      replyMs.set(reply.join('|'), seconds * 1000 + 4_000);
-    }
+    // The reply's length (made piece by piece, as the stream will ask for it, and kept), and each person's clip, at their level.
+    const replyMs = await prewarm(engines, [...new Set([STANDARD_REPLY, ...CELLS.map(replyOf)])]);
     const clips = new Map<string, { samples: Float32Array; onsetMs: number }>();
     for (const cell of [...CELLS, CONTROL]) {
       if (cell.words === undefined || clips.has(cell.words)) continue;
@@ -243,6 +320,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
       const samples = Float32Array.from(heard, sample => sample * PERSON_GAIN);
       clips.set(cell.words, { samples, onsetMs: onsetMs(samples) });
     }
+    const warmed = misses();
     const shared: Shared = {
       engines,
       bridge,
@@ -277,7 +355,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
           records.push(record);
           const s = record.score;
           log(
-            `  pauses ${String(s.falsePauses)}, cuts ${String(s.falseStops)}, echo turns ${String(s.falseSends)}, echo ${s.echoDb?.toFixed(1) ?? '?'} dBFS` +
+            `  pauses ${String(s.falsePauses)}, cuts ${String(s.falseStops)}, echo turns ${String(s.falseSends)}, echo ${s.echoDb?.toFixed(1) ?? '?'} dBFS, pieces made late ${String(misses() - warmed)}` +
               (cell.words === undefined
                 ? ''
                 : `, pause ${s.pauseMs === undefined ? 'MISSED' : `${String(Math.round(s.pauseMs))} ms`}, cut ${s.stopMs === undefined ? 'none' : `${String(Math.round(s.stopMs))} ms`}`),

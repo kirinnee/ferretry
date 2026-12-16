@@ -4,6 +4,9 @@
 route	GET /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): a project's (or the machine's) loop limits in effect and their defaults; reads only
 route	PATCH /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): owner only (person): project or machine loop limits; a raise is held by the config writer; fleet configure
 route	POST /v1/loop-halt	added	new in 5.0 (L1, loops): owner only (person): the brake, one row read before any config; fleet configure
+route	GET /v1/rounds/:task	added	new in 5.0 (E9, loops): a make task's round, its findings, verdicts, issues and rulings; reads only
+route	POST /v1/rounds/:task/findings	added	new in 5.0 (E9, loops): a reviewer ferret started for the round sends findings; the daemon checks its role row and lead; fleet use
+route	POST /v1/rounds/:task/verdict	added	new in 5.0 (E9, loops): a reviewer ferret says ready or blocked about the head commit; fleet use
 route	GET /v1/watches/:task	added	new in 5.0 (E12, loops): a watch, its digest, quiet counter and last checks; reads only
 route	POST /v1/watches/:task	added	new in 5.0 (E12, loops): start a watch; approved at once only when the asker may approve it (fleet configure, plus terminal use for a command or file probe), else it waits for approve; fleet use
 route	POST /v1/watches/:task/stop	added	new in 5.0 (E12, loops): stop a watch (owner, the ferret that started it, or its lead); fleet use

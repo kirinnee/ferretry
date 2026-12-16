@@ -289,6 +289,21 @@ describe('the question', () => {
     expect(answers(r)).toEqual([{ t: 'speaker', ask: 4, answer: 'me' }]);
   });
 
+  test("after It's me, learning again asks for a sentence until the lock locks again", async () => {
+    const r = rig();
+    await begin(r);
+    await hear(r, { speaker: { lock: 'locked', ask: 4 } });
+    await interact(() => (q('[data-speaker-answer="me"]') as HTMLElement).click());
+    await hear(r, { speaker: { lock: 'locked' } });
+    expect(text('[data-speaker-status]')).toBe('Locked to your voice');
+    await hear(r, { speaker: { lock: 'learning' } });
+    expect(text('[data-speaker-status]')).toBe('Learning your voice — say a sentence');
+    await hear(r, { speaker: { lock: 'locked' } });
+    expect(text('[data-speaker-status]')).toBe('Locked to your voice');
+    await hear(r, { speaker: { lock: 'learning' } });
+    expect(text('[data-speaker-status]')).toBe('Learning your voice…');
+  });
+
   test("the page does not speak it when the machine's voice is the reply voice", async () => {
     const r = rig();
     await begin(r);
@@ -324,5 +339,14 @@ describe('a machine that cannot run the lock', () => {
     expect(q('[data-speaker-note]')).toBeNull();
     await hear(r, { speaker: { lock: 'unavailable' } });
     expect(q('[data-speaker-note]')).toBeNull();
+  });
+});
+
+describe("the view after It's me", () => {
+  test('learning again asks for a sentence; every other state reads as before', () => {
+    expect(speakerView({ lock: 'learning' }, new Set(), true).status).toBe('Learning your voice — say a sentence');
+    expect(speakerView({ lock: 'learning' }, new Set(), false).status).toBe('Learning your voice…');
+    expect(speakerView({ lock: 'locked' }, new Set(), true).status).toBe('Locked to your voice');
+    expect(speakerView({ lock: 'off' }, new Set(), true).status).toBeNull();
   });
 });

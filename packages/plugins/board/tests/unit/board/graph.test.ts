@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
-import type { Task, PrLink } from '../../../contract/index.ts';
+import type { Task, PrLink, WorkBlock } from '../../../contract/index.ts';
+import { workTask } from '../../support/work.ts';
 import should from 'should';
 import {
   type ActivityDeriver,
@@ -42,6 +43,7 @@ const inputs = (tasks: readonly Task[], overrides: Partial<DerivationInputs> = {
   laneSets,
   activity: new Map(),
   asks: new Map(),
+  now: NOW,
   ...overrides,
 });
 
@@ -182,6 +184,164 @@ describe('blocked by', () => {
 
     // Assert
     should(refs.length > 0).equal(blocks);
+  });
+
+  describe('a Work task is shipped and released by its Work facts, never by its display lane', () => {
+    const BUILT = '2026-01-01T00:00:00Z';
+    const RELEASE = { version: '1.2.3', tag: 'v1.2.3', at: BUILT } as const;
+    const work = (block: Partial<WorkBlock>, extra: Partial<Task> = {}) => workTask(block, { id: 'F2', ...extra });
+    const built = { milestones: { builtAt: BUILT } } as const;
+    const released = { links: { prs: [pr({ releasedIn: RELEASE })], branch: null, commits: [], docs: [] } } as const;
+    const live = { proof: { via: 'stage-run', since: BUILT } } as const;
+
+    it.each([
+      // make: shipped = a build recorded and not ended unbuilt; released = shipped and a release linked
+      {
+        name: 'a make task at built with a live proof and no release',
+        block: { stage: 'built', ...built, ...live },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task at built with a recorded build and a linked release',
+        block: { stage: 'built', ...built },
+        extra: released,
+        shipped: true,
+        released: true,
+      },
+      {
+        name: 'a make task at built with no build recorded',
+        block: { stage: 'built' },
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task done with a build and no release',
+        block: { stage: 'done', ...built },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task proven with a build and a release',
+        block: { stage: 'proven', ...built },
+        extra: released,
+        shipped: true,
+        released: true,
+      },
+      { name: 'a make task done with no build recorded', block: { stage: 'done' }, shipped: false, released: false },
+      {
+        name: 'a make task parked after it was built',
+        block: { stage: 'parked', resumeTo: 'built', ...built },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task parked before it was built',
+        block: { stage: 'parked', resumeTo: 'work' },
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task failed after it was built',
+        block: { stage: 'failed', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task dropped after it was built',
+        block: { stage: 'dropped', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task superseded after it was built',
+        block: { stage: 'superseded', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      { name: 'a make task still working', block: { stage: 'work' }, shipped: false, released: false },
+      // find-out, act, watch: both satisfied exactly at done
+      {
+        name: 'a find-out done without any build',
+        block: { kind: 'find-out', stage: 'done' },
+        shipped: true,
+        released: true,
+      },
+      { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, shipped: false, released: false },
+      { name: 'a find-out failed', block: { kind: 'find-out', stage: 'failed' }, shipped: false, released: false },
+      { name: 'an act done', block: { kind: 'act', stage: 'done' }, shipped: true, released: true },
+      {
+        name: 'an act parked',
+        block: { kind: 'act', stage: 'parked', resumeTo: 'work' },
+        shipped: false,
+        released: false,
+      },
+      { name: 'a watch done', block: { kind: 'watch', stage: 'done' }, shipped: true, released: true },
+      { name: 'a watch still running', block: { kind: 'watch', stage: 'work' }, shipped: false, released: false },
+    ] as {
+      readonly name: string;
+      readonly block: Partial<WorkBlock>;
+      readonly extra?: Partial<Task>;
+      readonly shipped: boolean;
+      readonly released: boolean;
+    }[])(
+      'should decide $name: shipped $shipped, released $released',
+      ({ block, extra, shipped, released: isReleased }) => {
+        // Arrange
+        const found = work(block, extra);
+
+        // Act
+        const byShipped = blockedBy(
+          dependent('shipped'),
+          new BoardIndex([dependent('shipped'), found], MACHINE),
+          laneSets,
+        );
+        const byReleased = blockedBy(
+          dependent('released'),
+          new BoardIndex([dependent('released'), found], MACHINE),
+          laneSets,
+        );
+
+        // Assert
+        should(byShipped.length === 0).equal(shipped);
+        should(byReleased.length === 0).equal(isReleased);
+      },
+    );
+
+    it('should release a Work task by a linked release only, never by a lane it shares an id with', () => {
+      // Arrange: a project lane named "released" moves a legacy task in when a release publishes; the Work task only sits in a lane with that id
+      const waiting = dependent('released');
+      const sameLane = work({ stage: 'built', ...built }, { laneId: 'released' });
+      const linked = work(
+        { stage: 'built', ...built },
+        { laneId: 'released', links: { prs: [pr({ releasedIn: RELEASE })], branch: null, commits: [], docs: [] } },
+      );
+      const legacy = blocker({ laneId: 'released' });
+      const held = (found: Task) => blockedBy(waiting, new BoardIndex([waiting, found], MACHINE), laneSets).length > 0;
+
+      // Act / Assert: the legacy task is released by its lane (as before); the Work task is not, until a release is linked
+      should(held(legacy)).be.false();
+      should(held(sameLane)).be.true();
+      should(held(linked)).be.false();
+    });
+
+    it('should block even when the legacy dropped field is empty, and free a legacy task that ships', () => {
+      // Arrange
+      const waiting = dependent('shipped');
+      const failed = work({ stage: 'failed', ...built }, { dropped: null });
+      const merged = blocker({ laneId: 'merged' });
+
+      // Act
+      const byFailed = blockedBy(waiting, new BoardIndex([waiting, failed], MACHINE), laneSets);
+      const byMerged = blockedBy(waiting, new BoardIndex([waiting, merged], MACHINE), laneSets);
+
+      // Assert
+      should(byFailed).eql([{ id: 'F2' }]);
+      should(byMerged).eql([]);
+    });
   });
 
   it('should still count a blocker this machine cannot read', () => {
@@ -417,6 +577,7 @@ describe('the derived view', () => {
     const gathered = await gatherDerivation(tasks, new BoardIndex(tasks, MACHINE), laneSets, {
       activity,
       asks: { asksFor: async () => asks },
+      clock: { now: () => NOW },
     });
 
     // Assert
@@ -463,6 +624,7 @@ describe('who a card is for, in its view', () => {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents,
+      clock: { now: () => NOW },
     });
     const views = tasks.map(subject => deriveView(subject, gathered));
 
@@ -481,11 +643,16 @@ describe('who a card is for, in its view', () => {
     const failing = { parentOf: async () => Promise.reject(new Error('config unreadable')) };
 
     // Act
-    const without = await gatherDerivation(tasks, index, laneSets, { activity: NO_ACTIVITY, asks: NO_AGENDA });
+    const without = await gatherDerivation(tasks, index, laneSets, {
+      activity: NO_ACTIVITY,
+      asks: NO_AGENDA,
+      clock: { now: () => NOW },
+    });
     const broken = await gatherDerivation(tasks, index, laneSets, {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents: failing,
+      clock: { now: () => NOW },
     });
 
     // Assert

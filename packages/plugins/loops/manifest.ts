@@ -16,6 +16,7 @@ const use = cap('fleet', 'use');
 const configure = cap('fleet', 'configure');
 const configured = audit('fleet.configured');
 const watched = audit('fleet.configured:watch');
+const reviewed = audit('fleet.configured:round-reviewed');
 
 const READ = { skip: 'a read of loops' } as const;
 const TEXT = {
@@ -146,6 +147,33 @@ export default definePlugin({
         capability: configure,
         noStore: true,
         audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      // E9: the round store. A reviewer ferret's words arrive here (the daemon checks it was started for the round); anyone reads.
+      route('GET /v1/rounds/:task', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
+      route('POST /v1/rounds/:task/findings', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: reviewed,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      route('POST /v1/rounds/:task/verdict', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: reviewed,
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
@@ -287,6 +315,43 @@ export default definePlugin({
           { flag: '--all', help: 'halt every loop of every project' },
           { flag: '--clear', help: 'lift the halt' },
           { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round show', {
+        summary:
+          "a make task's round: its head commit, reviewers, findings, verdicts, and the issues and rulings so far",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--round <n>', help: 'a round other than the latest' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round finding', {
+        summary: 'a reviewer sends one finding (or several with --json); the engine gives each its id',
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--lens <name>', help: 'spec-fit | rules | edge-cases | security | data | performance' },
+          { flag: '--severity <level>', help: 'low | medium | high' },
+          { flag: '--text <words>', help: 'what is wrong' },
+          { flag: '--at <file[:line]>', help: 'where, when it is in a file' },
+          { flag: '--evidence <kind:detail>', help: 'proof: test | input | goal | rule | code-reading (repeatable)' },
+          { flag: '--issue <id>', help: 'an issue you were handed: the same problem again' },
+          { flag: '--outside-diff', help: 'it is in code this change did not touch' },
+          { flag: '--reach <words>', help: 'how this change reaches that code' },
+          { flag: '--json <text>', help: 'a JSON array of findings (or {"findings":[…]}) instead of the flags' },
+        ],
+      }),
+      verb('round verdict', {
+        summary: 'a reviewer says ready or blocked about one commit, which must be the head now',
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--ready', help: 'the commit is ready' },
+          { flag: '--blocked', help: 'the commit is blocked' },
+          {
+            flag: '--sha <commit>',
+            help: 'the full commit you reviewed (the head shown by round show)',
+            required: true,
+          },
         ],
       }),
       verb('watch start', {

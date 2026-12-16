@@ -38,7 +38,7 @@ export interface LoopRouteDeps {
   readonly runs: (id: LoopId, cursor: string | undefined, limit: number | undefined) => Promise<unknown>;
 }
 
-async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
+export async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
   try {
     const text = await call.request.text();
@@ -58,17 +58,17 @@ async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): 
   return parsed.data;
 }
 
-const param = (call: Pick<CallContext, 'params'>, name: string): string => {
+export const param = (call: Pick<CallContext, 'params'>, name: string): string => {
   const value = decodeParameter(call.params.get(name) ?? '');
   if (value === undefined || value === '') throw new ApiError(400, `the ${name} in the path is not usable`, 'invalid');
   return value;
 };
 
-const requestId = (call: Pick<CallContext, 'request'>): string =>
+export const requestId = (call: Pick<CallContext, 'request'>): string =>
   headerValue(call.request, REQUEST_ID_HEADER) ?? crypto.randomUUID();
 
 /** A database that cannot answer is a 503 the caller retries with the same request id; anything else is the defect it is. */
-const answer = async (work: () => Promise<unknown>): Promise<ApiResponse> => {
+export const answer = async (work: () => Promise<unknown>): Promise<ApiResponse> => {
   try {
     return jsonResponse(await work());
   } catch (error) {
