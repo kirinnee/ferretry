@@ -107,6 +107,7 @@ describe('fy round over the real daemon', () => {
       round: null,
       issues: [],
       rulings: [],
+      more: { findings: null, rulings: null },
     });
   }, 60_000);
 

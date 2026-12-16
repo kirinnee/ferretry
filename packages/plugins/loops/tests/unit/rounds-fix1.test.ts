@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { type FindingsAnswer, type RoundsAnswer, type VerdictAnswer, bringsNewProof } from '../../contract/index.ts';
+import {
+  type Finding,
+  type FindingsAnswer,
+  type RoundsAnswer,
+  type VerdictAnswer,
+  bringsNewProof,
+} from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { world } from '../support/world.ts';
@@ -227,6 +233,26 @@ describe('a ruling is built from the stored finding', () => {
   });
 });
 
+/** A round read to its end: the route answers a page of each long list and a cursor for the rest (review round 2). */
+const readAll = async (w: Awaited<ReturnType<typeof rig>>['w']) => {
+  const findings: Finding[] = [];
+  const rulings: RoundsAnswer['rulings'] = [];
+  let query: Record<string, string> = {};
+  for (;;) {
+    const read = await w.host.request('GET', `/v1/rounds/${TASK}`, { query });
+    expect(read.status).toBe(200);
+    const page = read.json<RoundsAnswer>();
+    findings.push(...(page.round?.findings ?? []));
+    rulings.push(...page.rulings);
+    if (page.more.findings === null && page.more.rulings === null) return { findings, rulings };
+    query = {
+      round: '1',
+      findingsAfter: page.more.findings ?? 'end',
+      rulingsAfter: page.more.rulings ?? 'end',
+    };
+  }
+};
+
 const CTRL = '\u0001';
 const worst = (char: string, tag: string) => ({
   lens: 'rules',
@@ -269,7 +295,7 @@ describe('what is written can be read back, and a write answers ids', () => {
     await w.host.stop();
   });
 
-  test('findings of wide characters and of the most expensive escapes are all readable in one round read', async () => {
+  test('findings of wide characters and of the most expensive escapes are all readable by following the cursors', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
     for (let at = 0; at < 14; at += 1)
@@ -280,9 +306,7 @@ describe('what is written can be read back, and a write answers ids', () => {
       expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [worst(CTRL, `c${String(at)}`)] })).status).toBe(
         200,
       );
-    const read = await w.host.request('GET', `/v1/rounds/${TASK}`);
-    expect(read.status).toBe(200);
-    const findings = read.json<RoundsAnswer>().round?.findings ?? [];
+    const { findings } = await readAll(w);
     expect(findings).toHaveLength(26);
     expect(findings.map(f => f.id)).toEqual(Array.from({ length: 26 }, (_v, at) => `fnd-${String(at + 1)}`));
     await w.host.stop();
@@ -307,9 +331,7 @@ describe('what is written can be read back, and a write answers ids', () => {
       expect(ruled.ok).toBe(true);
     }
     expect(await store.rulings(TASK)).toHaveLength(6);
-    const read = await w.host.request('GET', `/v1/rounds/${TASK}`);
-    expect(read.status).toBe(200);
-    expect(read.json<RoundsAnswer>().rulings.map(r => r.finding.id)).toEqual([
+    expect((await readAll(w)).rulings.map(r => r.finding.id)).toEqual([
       'fnd-1',
       'fnd-2',
       'fnd-3',

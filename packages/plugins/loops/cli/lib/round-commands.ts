@@ -4,6 +4,7 @@ import {
   FindingsAnswerSchema,
   FindingsRequestSchema,
   type FindingSubmission,
+  type RoundsAnswer,
   RoundsAnswerSchema,
   VerdictAnswerSchema,
 } from '../../contract/index.ts';
@@ -18,16 +19,28 @@ type RoundVerb = 'round show' | 'round finding' | 'round verdict';
 class Usage extends Error {}
 
 /**
+ * How many times `--name` was WRITTEN, when the shell says. It keeps one value per name and lets a later occurrence overwrite an
+ * earlier one (a bare repeat erases the values before it), so the count is read from the names it hands over in order
+ * (`written`, present whenever any name repeats) and compared with what survived. `undefined` when no name repeated: each
+ * option then stands for the one time it was written.
+ */
+const writtenCount = (invocation: VerbInvocation, name: string): number | undefined =>
+  invocation.written?.filter(each => each === name).length;
+
+/**
  * The words an option holds, read the way the shell's one rule reads them (`--name value`, `--name=value`, a repeat is a list).
- * An option that wants a value but was written bare (`--evidence --issue` reads `--evidence` as a switch) or negated
- * (`--no-text`) is refused here, so a flag is never dropped and the write is never made without it.
+ * An option that wants a value but was written bare (`--evidence --issue` reads `--evidence` as a switch), negated
+ * (`--no-text`) or MIXED into a repeat (`--evidence a --evidence --evidence b`: the bare one erased `a`) is refused here, so a
+ * value is never dropped and the write is never made without it.
  */
 const wordsOf = (invocation: VerbInvocation, name: string): readonly string[] => {
   const value = invocation.options[name];
   if (value === undefined) return [];
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return [...(value as readonly string[])];
-  throw new Usage(`--${name} needs a value (\`--${name} <value>\` or \`--${name}=<value>\`)`);
+  const words =
+    typeof value === 'string' ? [value] : Array.isArray(value) ? [...(value as readonly string[])] : undefined;
+  if (words === undefined || (writtenCount(invocation, name) ?? words.length) !== words.length)
+    throw new Usage(`--${name} needs a value each time it is written (\`--${name} <value>\` or \`--${name}=<value>\`)`);
+  return words;
 };
 /** The one value of an option that is given at most once. */
 const textOf = (invocation: VerbInvocation, name: string): string | undefined => {
@@ -36,9 +49,13 @@ const textOf = (invocation: VerbInvocation, name: string): string | undefined =>
   return given[0];
 };
 const listOf = wordsOf;
-/** A switch: `--name` and `--name=true` are on; `--no-name` and `--name=false` are off; anything else is not a switch's value. */
+/**
+ * A switch: `--name` and `--name=true` are on; `--no-name` and `--name=false` are off; anything else is not a switch's value.
+ * It is written at most once: a repeat (`--x=true --no-x`) leaves only the last, and a person who wrote both has not said which.
+ */
 const has = (invocation: VerbInvocation, name: string): boolean => {
   const value = invocation.options[name];
+  if ((writtenCount(invocation, name) ?? 0) > 1) throw new Usage(`--${name} is a switch: write it once`);
   if (value === undefined || value === false || value === 'false') return false;
   if (value === true || value === 'true') return true;
   throw new Usage(`--${name} is a switch: write it alone, or --${name}=true or --${name}=false`);
@@ -109,6 +126,48 @@ const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSub
 };
 
 /**
+ * A round, read to the END. The daemon answers a long list in pages cut to what a session carries, with a cursor for the rest;
+ * this follows each cursor until both lists have ended and hands back one whole answer. The round is pinned after the first page
+ * (a newer round opening between pages must not mix two rounds), and a cursor that does not move is refused rather than looped on.
+ */
+const readRound = async (client: PluginClient, task: string, round: string | undefined): Promise<RoundsAnswer> => {
+  const first = await readPage(client, task, round === undefined ? {} : { round });
+  let whole = first;
+  let more = first.more;
+  while (more.findings !== null || more.rulings !== null) {
+    const query: Record<string, string> = {
+      ...(first.round === null ? {} : { round: String(first.round.n) }),
+      findingsAfter: more.findings ?? 'end',
+      rulingsAfter: more.rulings ?? 'end',
+    };
+    const page = await readPage(client, task, query);
+    if (
+      (more.findings !== null && page.more.findings === more.findings) ||
+      (more.rulings !== null && page.more.rulings === more.rulings)
+    )
+      throw new Error(`the daemon answered the same page of ${task} twice`);
+    whole = {
+      ...whole,
+      round:
+        whole.round === null
+          ? null
+          : { ...whole.round, findings: [...whole.round.findings, ...(page.round?.findings ?? [])] },
+      rulings: [...whole.rulings, ...page.rulings],
+    };
+    more = page.more;
+  }
+  return { ...whole, more: { findings: null, rulings: null } };
+};
+
+const readPage = async (client: PluginClient, task: string, query: Record<string, string>): Promise<RoundsAnswer> =>
+  RoundsAnswerSchema.parse(
+    await client.call('GET /v1/rounds/:task', {
+      params: { task },
+      ...(Object.keys(query).length === 0 ? {} : { query }),
+    }),
+  );
+
+/**
  * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. It replaces
  * the `fy loop report` the templates once mentioned. Each write mints ONE request id, so a retry is the same request.
  */
@@ -139,12 +198,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       const round = textOf(invocation, 'round');
       if (round !== undefined && !/^[1-9][0-9]{0,5}$/u.test(round)) return usage('--round is a whole number from 1');
       const json = has(invocation, 'json');
-      const answer = RoundsAnswerSchema.parse(
-        await client.call('GET /v1/rounds/:task', {
-          params: { task },
-          ...(round === undefined ? {} : { query: { round } }),
-        }),
-      );
+      const answer = await readRound(client, task, round);
       io.out(json ? JSON.stringify(answer) : renderRound(answer));
       return OK;
     },

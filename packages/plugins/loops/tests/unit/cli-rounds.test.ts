@@ -4,6 +4,7 @@ import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
 import type { Finding, FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
 
 const HEAD = 'a'.repeat(40);
+const NONE = { findings: null, rulings: null };
 const FINDING: Finding = {
   id: 'fnd-1',
   issue: 'iss-1',
@@ -208,12 +209,13 @@ describe('fy round verdict', () => {
 });
 
 describe('fy round show', () => {
-  const empty: RoundsAnswer = { task: 'F12', rounds: [], round: null, issues: [], rulings: [] };
+  const empty: RoundsAnswer = { task: 'F12', rounds: [], round: null, issues: [], rulings: [], more: NONE };
   const round: RoundsAnswer = {
     task: 'F12',
     rounds: [1, 2],
     issues: [{ id: 'iss-1', firstRound: 1 }],
     rulings: [],
+    more: NONE,
     round: {
       n: 2,
       headSha: HEAD,
@@ -254,5 +256,182 @@ describe('fy round show', () => {
     expect(await r.run('round show', [])).toBe(2);
     expect(await r.run('round show', ['F12'], { round: 'last' })).toBe(2);
     expect(r.sent).toEqual([]);
+  });
+});
+
+/** What the shell's `parseArgs` hands a verb for the words typed (read from the real parser: the names written, in order). */
+const shell = (words: readonly string[], options: Record<string, unknown>, written: readonly string[]) =>
+  ({ args: ['F12'], options, raw: words, written }) as unknown as VerbInvocation;
+
+describe('every occurrence of an option is checked before the shell collapses them (review round 2)', () => {
+  const answer: FindingsAnswer = { task: 'F12', round: 1, findings: [{ id: 'fnd-1', issue: 'iss-1' }] };
+  const run = async (invocation: VerbInvocation) => {
+    const sent: unknown[] = [];
+    const err: string[] = [];
+    const client = {
+      call: async (_route: string, init: unknown) => (sent.push(init), answer),
+    } as unknown as PluginClient;
+    const io: TerminalIo = { out: () => {}, err: text => err.push(text), isTty: false };
+    const code = await buildRoundVerbs(client, io)['round finding'](invocation);
+    return { code, sent, err: err.join('') };
+  };
+  const base = { lens: 'rules', severity: 'high', text: 'outside these changes' };
+
+  test('a bare --evidence between two valid ones is a usage error, not a finding with only the last proof', async () => {
+    // `--evidence test:first --evidence --evidence test:last`: the shell keeps `test:last` and drops the rest
+    const got = await run(
+      shell([], { ...base, evidence: 'test:last' }, ['lens', 'severity', 'text', 'evidence', 'evidence', 'evidence']),
+    );
+    expect(got.code).toBe(2);
+    expect(got.sent).toEqual([]);
+    expect(got.err).toContain('--evidence');
+  });
+
+  test('--evidence a --no-evidence --evidence b is a usage error too', async () => {
+    const got = await run(
+      shell([], { ...base, evidence: 'test:b' }, ['lens', 'severity', 'text', 'evidence', 'evidence', 'evidence']),
+    );
+    expect(got.code).toBe(2);
+    expect(got.sent).toEqual([]);
+  });
+
+  test('a switch written twice (--outside-diff=true --no-outside-diff) is a usage error, whatever the last one says', async () => {
+    const got = await run(
+      shell([], { ...base, evidence: 'test:x', 'outside-diff': false }, [
+        'lens',
+        'severity',
+        'text',
+        'evidence',
+        'outside-diff',
+        'outside-diff',
+      ]),
+    );
+    expect(got.code).toBe(2);
+    expect(got.sent).toEqual([]);
+    expect(got.err).toContain('--outside-diff');
+  });
+
+  test('a single option written twice is a usage error even when both carry words', async () => {
+    const got = await run(
+      shell([], { ...base, text: ['one', 'two'], evidence: 'test:x' }, [
+        'lens',
+        'severity',
+        'text',
+        'text',
+        'evidence',
+      ]),
+    );
+    expect(got.code).toBe(2);
+    expect(got.sent).toEqual([]);
+  });
+
+  test('every valid --evidence is kept, in the order written', async () => {
+    const got = await run(
+      shell([], { ...base, evidence: ['test:first', 'input:{"a":1}', 'goal:G1'] }, [
+        'lens',
+        'severity',
+        'text',
+        'evidence',
+        'evidence',
+        'evidence',
+      ]),
+    );
+    expect(got.code).toBe(0);
+    expect(got.sent[0]).toMatchObject({
+      body: {
+        findings: [
+          {
+            evidence: [
+              { kind: 'test', detail: 'first' },
+              { kind: 'input', detail: '{"a":1}' },
+              { kind: 'goal', detail: 'G1' },
+            ],
+          },
+        ],
+      },
+    });
+  });
+});
+
+describe('fy round show follows the cursors to the end (review round 2)', () => {
+  const finding = (n: number): Finding => ({ ...FINDING, id: `fnd-${String(n)}`, text: `finding ${String(n)}` });
+  const ruling = (n: number) => ({
+    finding: finding(n),
+    round: 1,
+    ruledBy: 'lead',
+    reason: 'fine',
+    evidenceSeen: finding(n).evidence,
+  });
+  const page = (
+    findings: readonly number[],
+    rulings: readonly number[],
+    more: { findings: string | null; rulings: string | null },
+  ): RoundsAnswer => ({
+    task: 'F12',
+    rounds: [1],
+    issues: [{ id: 'iss-1', firstRound: 1 }],
+    rulings: rulings.map(ruling),
+    more,
+    round: {
+      n: 1,
+      headSha: HEAD,
+      state: 'reviewing',
+      startedAt: 1,
+      endedAt: null,
+      missed: false,
+      checkpoint: null,
+      roles: [],
+      findings: findings.map(finding),
+      verdicts: [],
+    },
+  });
+  const rigPages = (pages: readonly RoundsAnswer[]) => {
+    const sent: { query?: Record<string, string> }[] = [];
+    const out: string[] = [];
+    let at = 0;
+    const client = {
+      call: async (_route: string, init: { query?: Record<string, string> }) => (sent.push(init), pages[at++]),
+    } as unknown as PluginClient;
+    const verbs = buildRoundVerbs(client, { out: text => out.push(text), err: () => {}, isTty: false });
+    return {
+      sent,
+      out,
+      show: (options: VerbInvocation['options'] = {}) =>
+        verbs['round show']({ args: ['F12'], options } as VerbInvocation),
+    };
+  };
+
+  test('both lists are followed until each ends, the round is pinned after the first page, and a finished list is not asked again', async () => {
+    const r = rigPages([
+      page([1, 2], [1], { findings: '2', rulings: '1' }),
+      page([3], [2], { findings: null, rulings: '2' }),
+      page([], [3], { findings: null, rulings: null }),
+    ]);
+    expect(await r.show({ json: true })).toBe(0);
+    expect(r.sent.map(each => each.query)).toEqual([
+      undefined,
+      { round: '1', findingsAfter: '2', rulingsAfter: '1' },
+      { round: '1', findingsAfter: 'end', rulingsAfter: '2' },
+    ]);
+    const whole = JSON.parse(r.out.join('')) as RoundsAnswer;
+    expect(whole.round?.findings.map(each => each.id)).toEqual(['fnd-1', 'fnd-2', 'fnd-3']);
+    expect(whole.rulings.map(each => each.finding.id)).toEqual(['fnd-1', 'fnd-2', 'fnd-3']);
+    expect(whole.more).toEqual({ findings: null, rulings: null });
+  });
+
+  test('the text view lists every finding of every page', async () => {
+    const r = rigPages([
+      page([1], [], { findings: '1', rulings: null }),
+      page([2], [], { findings: null, rulings: null }),
+    ]);
+    expect(await r.show()).toBe(0);
+    expect(r.out.join('')).toContain('finding 1');
+    expect(r.out.join('')).toContain('finding 2');
+  });
+
+  test('a daemon that answers the same cursor again is an error, not an endless loop', async () => {
+    const same = page([1], [], { findings: '1', rulings: null });
+    const r = rigPages([same, same, same]);
+    await expect(r.show()).rejects.toThrow('same page');
   });
 });

@@ -45,7 +45,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       const roundsService = new RoundsService({
         store: rounds,
         authority: new RoundAuthority({
-          roleOf: (card, round, ferret) => rounds.roleOf(card, round, ferret),
+          roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),
           parentOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.parent,
         }),
       });

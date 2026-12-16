@@ -185,7 +185,12 @@ export class LoopsStore {
     stamp: WriteStamp,
     statements: readonly Statement[],
     mark: ChangeKey,
-  ): Promise<Result<{ readonly replayed: boolean; readonly rows: readonly (readonly unknown[])[] }, WriteRefusal>> {
+  ): Promise<
+    Result<
+      { readonly replayed: boolean; readonly result: string; readonly rows: readonly (readonly unknown[])[] },
+      WriteRefusal
+    >
+  > {
     const answer = await this.db.mutate({
       request: {
         caller: stamp.caller,
@@ -202,6 +207,7 @@ export class LoopsStore {
     }
     return ok({
       replayed: answer.value.replayed,
+      result: answer.value.result,
       rows: answer.value.statements.map(each => (each.rows ?? []) as readonly unknown[]),
     });
   }

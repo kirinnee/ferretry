@@ -89,7 +89,9 @@ export const LOOPS_SCHEMA: readonly string[] = [
   'CREATE UNIQUE INDEX issues_id ON issues (id)',
   'CREATE INDEX issues_task ON issues (task, seq)',
   // A FINDING: `id` is the engine's (a reviewer never sends one). `json` holds the words the reviewer sent, without the three
-  // facts the engine owns (`id`, `issue`, `reviewer`), which live in their columns. `request_id` lets a retry find its own rows.
+  // facts the engine owns (`id`, `issue`, `reviewer`), which live in their columns.
+  // `write_id` names the ONE write that stored the row (fresh per write, kept in that write's request record), so a receipt is
+  // exactly the rows of the write it answers and never rows an earlier request left under a reused id.
   `CREATE TABLE findings (
      seq INTEGER PRIMARY KEY AUTOINCREMENT,
      id TEXT GENERATED ALWAYS AS ('fnd-' || seq) STORED,
@@ -98,11 +100,11 @@ export const LOOPS_SCHEMA: readonly string[] = [
      issue TEXT NOT NULL,
      reviewer TEXT NOT NULL,
      lens TEXT NOT NULL,
-     request_id TEXT NOT NULL,
+     write_id TEXT NOT NULL,
      json TEXT NOT NULL)`,
   'CREATE UNIQUE INDEX findings_id ON findings (id)',
   'CREATE INDEX findings_round ON findings (task, round, seq)',
-  'CREATE INDEX findings_request ON findings (reviewer, request_id)',
+  'CREATE INDEX findings_write ON findings (write_id)',
   // A verdict is about ONE commit. A reviewer gives one per commit per round.
   `CREATE TABLE verdicts (
      task TEXT NOT NULL,

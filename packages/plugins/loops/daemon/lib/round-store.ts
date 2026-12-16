@@ -14,6 +14,7 @@
  * The ENGINE's facts are minted here, in the insert itself: a finding's `id` and a new issue's id are allocated by the database
  * (`fnd-12`, `iss-3`), never by a reviewer and never by a read-then-write.
  */
+import { ApiError } from '@ferretry/kernel/contract';
 import { DB_LIMITS, requestDigest, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { err, ok, type Result } from '@ferretry/std';
 import { z } from 'zod';
@@ -28,6 +29,7 @@ import {
   type RoundState,
   type Ruling,
   RulingSchema,
+  RulingWordsSchema,
   type VerdictRow,
 } from '../../contract/index.ts';
 import { type RulingRequest, buildRuling } from './ruling.ts';
@@ -68,19 +70,53 @@ export interface FindingReceipt {
   readonly issue: string;
 }
 
-/** Where a request landed, as the request row keeps it (so an exact retry answers the ORIGINAL task and round). */
+/**
+ * Where a request landed, as the request row keeps it: the task and round, and (for findings) the id of the ONE write that stored
+ * its rows. Both the first answer and every retry are read from this record, never rebuilt from what the round looks like now.
+ */
 export interface Landed {
   readonly task: string;
   readonly round: number;
+  readonly write?: string;
 }
 
-const LandedSchema = z.strictObject({ task: z.string().min(1), round: z.number().int().min(1) });
+const LandedSchema = z.strictObject({
+  task: z.string().min(1),
+  round: z.number().int().min(1),
+  write: z.string().min(1).optional(),
+});
+
+/** A round as the reviewer-facing writes need it: where it stands, never its checkpoint (which can be large). */
+export type RoundMeta = Omit<RoundRecord, 'checkpoint'>;
+
+/**
+ * The most a checkpoint may weigh, as the JSON text the row stores. It is read on every `round show`, on the worker's one-row
+ * read (1 MiB) and then sent whole in the answer, so it is bounded where it is written: a log that does not fit is the runner's
+ * to cut, not a row that makes the round unreadable.
+ */
+export const MAX_CHECKPOINT_BYTES = 128 * 1024;
 
 /**
  * A page of long text may carry at most this many bytes of rows as the worker encodes them. The cap is the worker's
  * (`DB_LIMITS.pageCapBytes`); the slack covers the array's own punctuation.
  */
 const PAGE_BUDGET = DB_LIMITS.pageCapBytes - 16 * 1024;
+/**
+ * A page of an ANSWER may weigh at most this many bytes as the session carries it. One stored byte can grow to seven on the wire:
+ * a control character is one raw byte (or six in stored JSON) and is sent as \\u0000 inside a string inside a string, which is
+ * seven; a quote is sent as four. The cost of a row is `WIRE_FACTOR × stored bytes + WIRE_OVERHEAD`, so the worst row still
+ * counts for what it will weigh. A list is cut at this budget (the rest is a cursor away), and the session's whole answer limit
+ * (32 MiB) holds with room for the two lists a `round show` answers and everything around them.
+ */
+const WIRE_FACTOR = 7;
+const WIRE_OVERHEAD = 1024;
+const ANSWER_PAGE_BYTES = 8 * 1024 * 1024;
+
+/** One page of a long list: its rows, and the cursor of the next page (`null` when this one reached the end). */
+export interface Page<Row> {
+  readonly rows: readonly Row[];
+  readonly next: string | null;
+}
 /**
  * A stored row is JSON text inside a JSON row: each stored byte becomes at most two on the wire (a quote or a backslash is
  * escaped once more; a control character was six bytes stored and is seven sent), so `2 × stored + ROW_OVERHEAD` bounds a row.
@@ -157,15 +193,44 @@ export class RoundStore {
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
+    /** How many bytes of an answer one page of a long list may take (a test makes it small). */
+    private readonly pageBytes: number = ANSWER_PAGE_BYTES,
   ) {}
 
   // ── paging rows of long text ────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Every row of a keyset (by `seq`), read in pages cut to the bytes the rows really hold. `sizes` names the rows after a seq with
-   * the bytes of their text; `rows` reads the ones between two seqs. The rows are append-only, so what `sizes` named is what
-   * `rows` finds.
+   * The rows `named` (after `start`), read in worker reads cut to the bytes the rows really hold. `rows` reads the ones between
+   * two seqs. The rows are append-only, so what `sizes` named is what `rows` finds.
    */
+  private async readNamed<Row>(
+    start: number,
+    named: readonly Sized[],
+    rows: (after: number, upTo: number, limit: number) => Promise<readonly Row[]>,
+  ): Promise<readonly Row[]> {
+    const out: Row[] = [];
+    let from = start;
+    let last = start;
+    let count = 0;
+    let spent = 0;
+    const flush = async (): Promise<void> => {
+      if (count > 0) out.push(...(await rows(from, last, count)));
+      from = last;
+      count = 0;
+      spent = 0;
+    };
+    for (const row of named) {
+      const cost = 2 * row.bytes + ROW_OVERHEAD;
+      if (count > 0 && spent + cost > PAGE_BUDGET) await flush();
+      spent += cost;
+      count += 1;
+      last = row.seq;
+    }
+    await flush();
+    return out;
+  }
+
+  /** Every row of a keyset (by `seq`) to its END, `sizes` naming the rows after a seq with the bytes of their text. */
   private async drainByBytes<Row>(
     sizes: (after: number, limit: number) => Promise<readonly Sized[]>,
     rows: (after: number, upTo: number, limit: number) => Promise<readonly Row[]>,
@@ -174,26 +239,38 @@ export class RoundStore {
     let cursor = 0;
     for (;;) {
       const named = await sizes(cursor, SIZES_PAGE);
-      let start = cursor;
-      let last = cursor;
-      let count = 0;
-      let spent = 0;
-      const flush = async (): Promise<void> => {
-        if (count > 0) out.push(...(await rows(start, last, count)));
-        start = last;
-        count = 0;
-        spent = 0;
-      };
+      out.push(...(await this.readNamed(cursor, named, rows)));
+      const last = named.at(-1);
+      if (last === undefined || named.length < SIZES_PAGE) return out;
+      cursor = last.seq;
+    }
+  }
+
+  /**
+   * ONE PAGE of a keyset after `after`: as many rows as the answer's byte budget allows (at least one), by the worst way the
+   * session can spell them (`WIRE_FACTOR`), and the cursor to continue from, or `null` when no row remains.
+   */
+  private async pageByBytes<Row>(
+    after: number,
+    sizes: (after: number, limit: number) => Promise<readonly Sized[]>,
+    rows: (after: number, upTo: number, limit: number) => Promise<readonly Row[]>,
+  ): Promise<Page<Row>> {
+    const chosen: Sized[] = [];
+    let cursor = after;
+    let spent = 0;
+    for (;;) {
+      const named = await sizes(cursor, SIZES_PAGE);
       for (const row of named) {
-        const cost = 2 * row.bytes + ROW_OVERHEAD;
-        if (count > 0 && spent + cost > PAGE_BUDGET) await flush();
+        const cost = WIRE_FACTOR * row.bytes + WIRE_OVERHEAD;
+        if (chosen.length > 0 && spent + cost > this.pageBytes)
+          return { rows: await this.readNamed(after, chosen, rows), next: String((chosen.at(-1) as Sized).seq) };
         spent += cost;
-        count += 1;
-        last = row.seq;
+        chosen.push(row);
       }
-      await flush();
-      if (named.length < SIZES_PAGE) return out;
-      cursor = last;
+      const last = named.at(-1);
+      if (last === undefined || named.length < SIZES_PAGE)
+        return { rows: await this.readNamed(after, chosen, rows), next: null };
+      cursor = last.seq;
     }
   }
 
@@ -230,7 +307,18 @@ export class RoundStore {
     if (patch.state !== undefined) put('state', patch.state);
     if (patch.endedAt !== undefined) put('ended_at', patch.endedAt);
     if (patch.missed !== undefined) put('missed', patch.missed ? 1 : 0);
-    if (patch.checkpoint !== undefined) put('checkpoint', JSON.stringify(patch.checkpoint));
+    if (patch.checkpoint !== undefined) {
+      const encoded: string | undefined = JSON.stringify(patch.checkpoint);
+      if (encoded === undefined) throw new ApiError(400, 'the checkpoint has no JSON form', 'invalid');
+      const bytes = Buffer.byteLength(encoded, 'utf8');
+      if (bytes > MAX_CHECKPOINT_BYTES)
+        throw new ApiError(
+          400,
+          `the checkpoint of ${task} round ${String(n)} is ${String(bytes)} bytes: more than the ${String(MAX_CHECKPOINT_BYTES)} a round keeps (cut the log, keep the results)`,
+          'invalid',
+        );
+      put('checkpoint', encoded);
+    }
     if (sets.length === 0) return;
     await this.store.writeSelf(
       requestId,
@@ -245,6 +333,14 @@ export class RoundStore {
       await this.db.read<RoundRecordRow>(`${ROUND_SELECT} WHERE task = ? AND n = ? LIMIT 1`, [task, n]),
     );
     return rows[0] === undefined ? undefined : roundOf(rows[0]);
+  }
+
+  /** The task's latest round WITHOUT its checkpoint: what a reviewer's write needs, and a read no checkpoint can break. */
+  async latestRoundMeta(task: string): Promise<RoundMeta | undefined> {
+    const rows = unwrap(
+      await this.db.read<RoundMetaRow>(`${META_SELECT} WHERE task = ? ORDER BY n DESC LIMIT 1`, [task]),
+    );
+    return rows[0] === undefined ? undefined : { ...rows[0], missed: rows[0].missed === 1 };
   }
 
   async latestRound(task: string): Promise<RoundRecord | undefined> {
@@ -384,21 +480,23 @@ export class RoundStore {
       readonly round: number;
       readonly findings: readonly FindingSubmission[];
     },
-  ): Promise<Result<true, WriteRefusal>> {
+  ): Promise<Result<Landed, WriteRefusal>> {
     const { task, round } = input;
     const reviewer = stamp.caller;
+    // The ONE id of this write: its rows carry it and its request record keeps it, so the receipt is these rows and no others.
+    const write = crypto.randomUUID();
     const room = `(SELECT count(*) FROM findings WHERE task = ? AND round = ?) < ?`;
     const reviewing = `EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND state = 'reviewing'
                                  AND n = (SELECT max(n) FROM rounds WHERE task = ?))`;
     const statements: Statement[] = input.findings.flatMap((finding): Statement[] => {
       const { issue, ...words } = finding;
       const json = JSON.stringify(words);
-      const common = [reviewer, finding.lens, stamp.requestId, json] as const;
+      const common = [reviewer, finding.lens, write, json] as const;
       const guard = [task, round, MAX_FINDINGS_PER_ROUND, task, round, task] as const;
       if (issue !== undefined)
         return [
           {
-            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, request_id, json)
+            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json)
                     SELECT ?, ?, id, ?, ?, ?, ? FROM issues WHERE id = ? AND task = ? AND ${room} AND ${reviewing}`,
             params: [task, round, ...common, issue, task, ...guard],
             expectChanges: 1,
@@ -411,7 +509,7 @@ export class RoundStore {
           expectChanges: 1,
         },
         {
-          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, request_id, json)
+          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json)
                   SELECT ?, ?, id, ?, ?, ?, ? FROM issues WHERE seq = (SELECT max(seq) FROM issues)
                     AND ${room} AND ${reviewing}`,
           params: [task, round, ...common, ...guard],
@@ -419,51 +517,86 @@ export class RoundStore {
         },
       ];
     });
-    const written = await this.store.write(
-      {
-        caller: reviewer,
-        requestId: stamp.requestId,
-        payload: findingsPayload(task, input.findings),
-        result: JSON.stringify({ task, round }),
-      },
-      statements,
-      { entity: 'round', id: task },
+    return await this.landed(
+      await this.store.write(
+        {
+          caller: reviewer,
+          requestId: stamp.requestId,
+          payload: findingsPayload(task, input.findings),
+          result: JSON.stringify({ task, round, write }),
+        },
+        statements,
+        { entity: 'round', id: task },
+      ),
     );
-    return written.ok ? ok(true) : written;
   }
 
-  /** The ids a request's findings were given, in the order they were sent (a receipt: never the words). */
-  async receiptOf(reviewer: string, requestId: string, landed: Landed): Promise<readonly FindingReceipt[]> {
+  /**
+   * What a write answers, read from the request record the worker kept: this call's own record when it wrote, the FIRST call's
+   * when it lost a race to the same request (the worker replays its stored result), so a request is answered by where it landed
+   * and never by where this call looked.
+   */
+  private async landed(written: Awaited<ReturnType<LoopsStore['write']>>): Promise<Result<Landed, WriteRefusal>> {
+    if (!written.ok) return written;
+    const landed = LandedSchema.safeParse(safeJson(written.value.result));
+    if (!landed.success) throw new LoopsStoreError({ kind: 'failed', message: 'a round request has no stored result' });
+    return ok(landed.data);
+  }
+
+  /** The ids a write gave its findings, in the order they were sent (a receipt: never the words, and only this write's rows). */
+  async receiptOf(landed: Landed): Promise<readonly FindingReceipt[]> {
+    if (landed.write === undefined) return [];
     return unwrap(
-      await this.db.page<FindingReceipt>(
-        `SELECT id, issue FROM findings WHERE reviewer = ? AND request_id = ? AND task = ? AND round = ?
-           ORDER BY seq LIMIT ?`,
-        [reviewer, requestId, landed.task, landed.round, MAX_FINDINGS_PER_SUBMISSION],
-      ),
+      await this.db.page<FindingReceipt>('SELECT id, issue FROM findings WHERE write_id = ? ORDER BY seq LIMIT ?', [
+        landed.write,
+        MAX_FINDINGS_PER_SUBMISSION,
+      ]),
     );
   }
 
   /** A round's findings in the order they were raised, to the last one. */
   async findings(task: string, round: number): Promise<readonly Finding[]> {
     const rows = await this.drainByBytes<FindingRow>(
-      async (after, limit) =>
-        unwrap(
-          await this.db.page<Sized>(
-            `SELECT seq, octet_length(json) + octet_length(reviewer) + octet_length(issue) AS bytes FROM findings
-               WHERE task = ? AND round = ? AND seq > ? ORDER BY seq LIMIT ?`,
-            [task, round, after, limit],
-          ),
-        ),
-      async (after, upTo, limit) =>
-        unwrap(
-          await this.db.page<FindingRow>(
-            `SELECT ${FINDING_COLUMNS} FROM findings WHERE task = ? AND round = ? AND seq > ? AND seq <= ?
-               ORDER BY seq LIMIT ?`,
-            [task, round, after, upTo, limit],
-          ),
-        ),
+      async (after, limit) => await this.findingSizes(task, round, after, limit),
+      async (after, upTo, limit) => await this.findingRows(task, round, after, upTo, limit),
     );
     return rows.map(findingOf);
+  }
+
+  /** One page of a round's findings after the cursor (a `seq`; `0` is the start), cut to the answer's byte budget. */
+  async findingsPage(task: string, round: number, after: number): Promise<Page<Finding>> {
+    const page = await this.pageByBytes<FindingRow>(
+      after,
+      async (from, limit) => await this.findingSizes(task, round, from, limit),
+      async (from, upTo, limit) => await this.findingRows(task, round, from, upTo, limit),
+    );
+    return { rows: page.rows.map(findingOf), next: page.next };
+  }
+
+  private async findingSizes(task: string, round: number, after: number, limit: number): Promise<readonly Sized[]> {
+    return unwrap(
+      await this.db.page<Sized>(
+        `SELECT seq, octet_length(json) + octet_length(reviewer) + octet_length(issue) AS bytes FROM findings
+           WHERE task = ? AND round = ? AND seq > ? ORDER BY seq LIMIT ?`,
+        [task, round, after, limit],
+      ),
+    );
+  }
+
+  private async findingRows(
+    task: string,
+    round: number,
+    after: number,
+    upTo: number,
+    limit: number,
+  ): Promise<readonly FindingRow[]> {
+    return unwrap(
+      await this.db.page<FindingRow>(
+        `SELECT ${FINDING_COLUMNS} FROM findings WHERE task = ? AND round = ? AND seq > ? AND seq <= ?
+           ORDER BY seq LIMIT ?`,
+        [task, round, after, upTo, limit],
+      ),
+    );
   }
 
   /** One finding by its id, whichever round raised it. */
@@ -480,33 +613,50 @@ export class RoundStore {
   // ── verdicts ────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * A reviewer's verdict on one commit. Stale when the round is not `reviewing`, the commit is not its head now, or the reviewer
-   * already gave one on that commit.
+   * A reviewer's verdict on one commit. ONE statement, guarded in the transaction: the round must still be the task's LATEST and
+   * still `reviewing`, and the commit must be its head now. It inserts the verdict, or (the reviewer already gave this very word
+   * on this commit) changes nothing yet still counts as done, so EVERY successful request stamps its request row and an exact retry
+   * of any of them answers the stored round. A different word on a commit is final: the statement matches nothing and the write
+   * is refused, leaving no row and no stamp.
    */
   async recordVerdict(
     stamp: { readonly caller: string; readonly requestId: string },
     input: { readonly task: string; readonly round: number; readonly verdict: VerdictRow },
-  ): Promise<Result<true, WriteRefusal>> {
+  ): Promise<Result<Landed, WriteRefusal>> {
     const { task, round, verdict } = input;
-    const written = await this.store.write(
-      {
-        caller: stamp.caller,
-        requestId: stamp.requestId,
-        payload: verdictPayload(task, verdict),
-        result: JSON.stringify({ task, round }),
-      },
-      [
+    return await this.landed(
+      await this.store.write(
         {
-          sql: `INSERT INTO verdicts (task, round, reviewer, sha, verdict)
-                  SELECT ?, ?, ?, ?, ? FROM rounds WHERE task = ? AND n = ? AND state = 'reviewing' AND head_sha = ?
-                  ON CONFLICT (task, round, reviewer, sha) DO NOTHING`,
-          params: [task, round, verdict.reviewer, verdict.sha, verdict.verdict, task, round, verdict.sha],
-          expectChanges: 1,
+          caller: stamp.caller,
+          requestId: stamp.requestId,
+          payload: verdictPayload(task, verdict),
+          result: JSON.stringify({ task, round }),
         },
-      ],
-      { entity: 'round', id: task },
+        [
+          {
+            sql: `INSERT INTO verdicts (task, round, reviewer, sha, verdict)
+                    SELECT ?, ?, ?, ?, ? FROM rounds
+                      WHERE task = ? AND n = ? AND state = 'reviewing' AND head_sha = ?
+                        AND n = (SELECT max(n) FROM rounds WHERE task = ?)
+                    ON CONFLICT (task, round, reviewer, sha) DO UPDATE SET verdict = excluded.verdict
+                      WHERE verdicts.verdict = excluded.verdict`,
+            params: [task, round, verdict.reviewer, verdict.sha, verdict.verdict, task, round, verdict.sha, task],
+            expectChanges: 1,
+          },
+        ],
+        { entity: 'round', id: task },
+      ),
     );
-    return written.ok ? ok(true) : written;
+  }
+
+  /** The word a reviewer gave on a commit in a round, if any. */
+  async verdictOf(task: string, round: number, reviewer: string, sha: string): Promise<VerdictRow | undefined> {
+    return unwrap(
+      await this.db.read<VerdictRow>(
+        'SELECT reviewer, sha, verdict FROM verdicts WHERE task = ? AND round = ? AND reviewer = ? AND sha = ? LIMIT 1',
+        [task, round, reviewer, sha],
+      ),
+    )[0];
   }
 
   /** Every verdict of a round, by reviewer then commit. */
@@ -537,6 +687,18 @@ export class RoundStore {
     task: string,
     request: RulingRequest,
   ): Promise<Result<Ruling, WriteRefusal>> {
+    // The same word boundary as a request's (no unpaired surrogate, no oversized text), before any digest.
+    const words = RulingWordsSchema.safeParse({
+      ruledBy: request.ruledBy,
+      reason: request.reason,
+      given: request.given ?? [],
+    });
+    if (!words.success)
+      throw new ApiError(
+        400,
+        `the ruling is not usable: ${words.error.issues[0]?.path.join('.') ?? ''} ${words.error.issues[0]?.message ?? ''}`.trim(),
+        'invalid',
+      );
     const finding = await this.finding(task, request.findingId);
     if (finding === undefined) return err('stale');
     const ruling = buildRuling({ finding, ...request });
@@ -565,26 +727,34 @@ export class RoundStore {
     return written.ok ? ok(ruling) : written;
   }
 
-  /** Every ruling of a task, oldest first, each with its finding as the findings table holds it. */
-  async rulings(task: string): Promise<readonly Ruling[]> {
-    const rows = await this.drainByBytes<RulingRow>(
-      async (after, limit) =>
-        unwrap(
-          await this.db.page<Sized>(
-            `SELECT seq, octet_length(reason) + octet_length(evidence_seen) + octet_length(ruled_by)
-                          + octet_length(issue) + octet_length(finding_id) AS bytes
-               FROM rulings WHERE task = ? AND seq > ? ORDER BY seq LIMIT ?`,
-            [task, after, limit],
-          ),
-        ),
-      async (after, upTo, limit) =>
-        unwrap(
-          await this.db.page<RulingRow>(
-            `SELECT ${RULING_COLUMNS} FROM rulings WHERE task = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`,
-            [task, after, upTo, limit],
-          ),
-        ),
+  /**
+   * What a ruling weighs on the wire: its own text and the finding it carries. A ruling whose finding is gone weighs its own
+   * text alone (it is skipped on read).
+   */
+  private async rulingSizes(task: string, after: number, limit: number): Promise<readonly Sized[]> {
+    return unwrap(
+      await this.db.page<Sized>(
+        `SELECT r.seq AS seq,
+                  octet_length(r.reason) + octet_length(r.evidence_seen) + octet_length(r.ruled_by)
+                    + octet_length(r.issue) + octet_length(r.finding_id)
+                    + coalesce(octet_length(f.json) + octet_length(f.reviewer) + octet_length(f.issue), 0) AS bytes
+             FROM rulings r LEFT JOIN findings f ON f.id = r.finding_id AND f.task = r.task
+             WHERE r.task = ? AND r.seq > ? ORDER BY r.seq LIMIT ?`,
+        [task, after, limit],
+      ),
     );
+  }
+
+  private async rulingRows(task: string, after: number, upTo: number, limit: number): Promise<readonly RulingRow[]> {
+    return unwrap(
+      await this.db.page<RulingRow>(
+        `SELECT ${RULING_COLUMNS} FROM rulings WHERE task = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`,
+        [task, after, upTo, limit],
+      ),
+    );
+  }
+
+  private async rulingsOf(task: string, rows: readonly RulingRow[]): Promise<readonly Ruling[]> {
     const findings = new Map<string, Finding | undefined>();
     const out: Ruling[] = [];
     for (const row of rows) {
@@ -603,6 +773,27 @@ export class RoundStore {
     }
     return out;
   }
+
+  /** Every ruling of a task, oldest first, each with its finding as the findings table holds it. */
+  async rulings(task: string): Promise<readonly Ruling[]> {
+    return await this.rulingsOf(
+      task,
+      await this.drainByBytes<RulingRow>(
+        async (after, limit) => await this.rulingSizes(task, after, limit),
+        async (after, upTo, limit) => await this.rulingRows(task, after, upTo, limit),
+      ),
+    );
+  }
+
+  /** One page of a task's rulings after the cursor (a `seq`; `0` is the start), cut to the answer's byte budget. */
+  async rulingsPage(task: string, after: number): Promise<Page<Ruling>> {
+    const page = await this.pageByBytes<RulingRow>(
+      after,
+      async (from, limit) => await this.rulingSizes(task, from, limit),
+      async (from, upTo, limit) => await this.rulingRows(task, from, upTo, limit),
+    );
+    return { rows: await this.rulingsOf(task, page.rows), next: page.next };
+  }
 }
 
 const safeJson = (text: string): unknown => {
@@ -613,7 +804,7 @@ const safeJson = (text: string): unknown => {
   }
 };
 
-interface RoundRecordRow {
+interface RoundMetaRow {
   readonly task: string;
   readonly n: number;
   readonly headSha: string | null;
@@ -621,9 +812,12 @@ interface RoundRecordRow {
   readonly startedAt: number;
   readonly endedAt: number | null;
   readonly missed: number;
+}
+interface RoundRecordRow extends RoundMetaRow {
   readonly checkpoint: string | null;
 }
 
+const META_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed FROM rounds`;
 const ROUND_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, checkpoint FROM rounds`;
 
 const roundOf = (row: RoundRecordRow): RoundRecord => ({

@@ -33,7 +33,18 @@ export const MAX_FINDINGS_PER_SUBMISSION = 25;
 const MAX_TEXT = 2000;
 const MAX_EVIDENCE = 5;
 
-const Words = (max: number) => z.string().trim().min(1).max(max);
+/**
+ * THE word boundary: every free-text field a reviewer or a ruling sends goes through it. A string with an unpaired surrogate is
+ * refused here (a 400 at the schema) because it has no UTF-8 and no canonical JSON: it would reach the request digest and fail
+ * there as a server error. The check is on the trimmed text, before any digest.
+ */
+const Words = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine(text => text.isWellFormed(), { message: 'must be well-formed Unicode (no unpaired surrogate)' });
 
 /**
  * One finding as a reviewer sends it. The bounds are the boundary's (`FindingSchema` has none); the assembled finding is parsed by
@@ -72,8 +83,18 @@ export const RulingWordsSchema = z.strictObject({
   given: z.array(z.strictObject({ kind: EvidenceKindSchema, detail: Words(MAX_TEXT) })).max(MAX_EVIDENCE),
 });
 
-/** The round a reader asks for; absent means the latest. */
-export const RoundQuerySchema = z.strictObject({ round: z.number().int().min(1).max(100_000).optional() });
+/**
+ * What a reader asks of `GET /v1/rounds/:task`, as the query spells it: the round (absent means the latest) and where to
+ * continue each long list. A cursor is what the last answer's `more` said; `end` says a list was already read to its end, so
+ * a continuation that wants only the other list gets none of it.
+ */
+const ROUND_NUMBER = /^[1-9][0-9]{0,5}$/u;
+const ROUND_CURSOR = /^(?:0|[1-9][0-9]{0,11}|end)$/u;
+export const RoundQuerySchema = z.strictObject({
+  round: z.string().regex(ROUND_NUMBER).optional(),
+  findingsAfter: z.string().regex(ROUND_CURSOR).optional(),
+  rulingsAfter: z.string().regex(ROUND_CURSOR).optional(),
+});
 export type RoundQuery = z.infer<typeof RoundQuerySchema>;
 
 export const RoundRoleRowSchema = z.strictObject({
@@ -110,13 +131,24 @@ export type RoundRow = z.infer<typeof RoundRowSchema>;
 export const IssueRowSchema = z.strictObject({ id: z.string().min(1), firstRound: z.number().int().min(1) });
 export type IssueRow = z.infer<typeof IssueRowSchema>;
 
-/** `GET /v1/rounds/:task`: the asked round (the latest by default), every round's number, every issue and every ruling. */
+/**
+ * Where a long list goes on: the cursor to send back as `findingsAfter` / `rulingsAfter`, or `null` when the list ended. Findings
+ * and rulings come in pages cut to the bytes the session can carry, so a round of any size can be read to its end.
+ */
+export const RoundsMoreSchema = z.strictObject({ findings: z.string().nullable(), rulings: z.string().nullable() });
+export type RoundsMore = z.infer<typeof RoundsMoreSchema>;
+
+/**
+ * `GET /v1/rounds/:task`: the asked round (the latest by default), every round's number and every issue, and ONE PAGE of the
+ * round's findings and of the task's rulings: `more` says where each list goes on.
+ */
 export const RoundsAnswerSchema = z.strictObject({
   task: RoundTaskSchema,
   rounds: z.array(z.number().int().min(1)),
   round: RoundRowSchema.nullable(),
   issues: z.array(IssueRowSchema),
   rulings: z.array(RulingSchema),
+  more: RoundsMoreSchema,
 });
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 
