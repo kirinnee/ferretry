@@ -67,6 +67,43 @@ describe('moveTo', () => {
     expect(moveTo('discovery', 'spec', ctx({ needsDiscovery: true, discoveryCleared: true })).ok).toBe(true);
   });
 
+  test('triage cannot reach the spec with a blocking assumption open, discovery named or not', () => {
+    const open = ctx({ discoveryCleared: false });
+    const refused = moveTo('triage', 'spec', open);
+    expect(refused.ok ? null : refused.error.code).toBe('discovery-open');
+    expect(allowedMoves('triage', open)).not.toContain('spec');
+    expect(moveTo('triage', 'spec', ctx()).ok).toBe(true);
+  });
+
+  test('a parked or stalled task cannot resume past an open discovery', () => {
+    const resumable = {
+      parked: ['spec', 'plans', 'work', 'built', 'proven'],
+      stalled: ['spec', 'plans', 'work'],
+    } as const;
+    for (const [from, targets] of Object.entries(resumable) as [keyof typeof resumable, readonly CardPhase[]][]) {
+      for (const resumeTo of targets) {
+        const open = ctx({
+          needsDiscovery: true,
+          discoveryCleared: false,
+          splits: true,
+          hasProvenCheck: true,
+          resumeTo,
+        });
+        const refused = moveTo(from, resumeTo, open);
+        expect(refused.ok ? null : refused.error.code).toBe('discovery-open');
+        expect(allowedMoves(from, open)).not.toContain(resumeTo);
+        // the same task resumes once discovery is cleared
+        expect(moveTo(from, resumeTo, { ...open, discoveryCleared: true }).ok).toBe(true);
+      }
+    }
+  });
+
+  test('a parked task may still go back to discovery itself while it is open', () => {
+    const open = ctx({ needsDiscovery: true, discoveryCleared: false, resumeTo: 'discovery' });
+    expect(moveTo('parked', 'discovery', open).ok).toBe(true);
+    expect(moveTo('parked', 'triage', { ...open, resumeTo: 'triage' }).ok).toBe(true);
+  });
+
   test('plans may not be skipped when the spec splits, nor entered when it does not', () => {
     const skipped = moveTo('spec', 'work', ctx({ splits: true }));
     expect(skipped.ok ? null : skipped.error.code).toBe('plans-required');

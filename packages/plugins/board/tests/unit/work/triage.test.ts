@@ -4,6 +4,7 @@ import {
   TriageRecordSchema,
   WORK_KINDS,
   WorkKindSchema,
+  allowedMoves,
   clarityBucket,
   depthOf,
   moveTo,
@@ -126,7 +127,7 @@ describe('the triage record', () => {
   const valid = {
     kind: 'find-out',
     size: 'medium',
-    clarity: clarity({ approachKnown: false }),
+    clarity: clarity({ approachKnown: false, noBlockingUnknowns: false }),
     assumptions: [{ text: 'the API is stable', blocking: true }],
     discovery: ['survey', 'risk-review'],
     risk: { level: 'medium', tags: ['data', 'multi-repo'] },
@@ -194,10 +195,43 @@ describe('the bucket and the discovery list agree', () => {
     expect(TriageRecordSchema.safeParse({ ...base, clarity: clarity(), discovery: null }).success).toBe(true);
   });
 
-  test('a vague task may name kinds or none', () => {
+  test('a vague task must name scoping: it cannot go straight to its spec', () => {
     const vague = clarity({ doneCheckable: false }, true);
-    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: null }).success).toBe(true);
+    const none = TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: null });
+    expect(none.success).toBe(false);
+    expect(none.error?.issues[0]?.path).toEqual(['discovery']);
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey'] }).success).toBe(false);
     expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['scoping'] }).success).toBe(true);
+    expect(TriageRecordSchema.safeParse({ ...base, clarity: vague, discovery: ['survey', 'scoping'] }).success).toBe(
+      true,
+    );
+  });
+
+  test('a blocking assumption contradicts "no blocking unknowns: yes", in every bucket', () => {
+    const blocking = [{ text: 'x', blocking: true }];
+    for (const [answers, discovery] of [
+      [clarity(), null],
+      [clarity({ placeKnown: false }), ['survey']],
+      [clarity({ approachKnown: false }, true), ['survey']],
+    ] as const) {
+      const refused = TriageRecordSchema.safeParse({ ...base, clarity: answers, discovery, assumptions: blocking });
+      expect(refused.success).toBe(false);
+      expect(refused.error?.issues[0]?.path).toEqual(['discovery']);
+    }
+    const consistent = clarity({ noBlockingUnknowns: false }, false);
+    expect(
+      TriageRecordSchema.safeParse({ ...base, clarity: consistent, discovery: ['survey'], assumptions: blocking })
+        .success,
+    ).toBe(true);
+    // a NON-blocking assumption never contradicts it
+    expect(
+      TriageRecordSchema.safeParse({
+        ...base,
+        clarity: clarity(),
+        discovery: null,
+        assumptions: [{ text: 'x', blocking: false }],
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -223,7 +257,7 @@ describe('phaseContextOf: the one owner of the phase context', () => {
 
   test('a blocking assumption keeps discovery open until it is settled; a non-blocking one does not', () => {
     const blocked = triage({
-      clarity: clarity({ placeKnown: false }),
+      clarity: clarity({ placeKnown: false, noBlockingUnknowns: false }),
       discovery: ['survey'],
       assumptions: [{ text: 'Need access', blocking: true }],
     });
@@ -240,5 +274,31 @@ describe('phaseContextOf: the one owner of the phase context', () => {
     const context = phaseContextOf(partly, facts);
     expect(moveTo('triage', 'discovery', context).ok).toBe(true);
     expect(moveTo('triage', 'spec', context).ok).toBe(false);
+  });
+
+  test('a vague record that passed the schema goes through scoping, never straight to its spec', () => {
+    const vague = TriageRecordSchema.parse({
+      kind: 'make',
+      size: 'small',
+      clarity: clarity({ doneCheckable: false }, true),
+      discovery: ['scoping'],
+      risk: { level: 'low' },
+      emergency: false,
+    });
+    expect(routeAfterTriage(vague)).toBe('scoping-with-owner');
+    const context = phaseContextOf(vague, facts);
+    expect(context.needsDiscovery).toBe(true);
+    expect(moveTo('triage', 'spec', context).ok).toBe(false);
+    expect(moveTo('triage', 'discovery', context).ok).toBe(true);
+  });
+
+  test('triage cannot move to the spec with a blocking assumption open, even with no discovery named', () => {
+    // a record built by hand, around the schema: the move guard holds on its own
+    const blocked = triage({ assumptions: [{ text: 'x', blocking: true }] });
+    const context = phaseContextOf(blocked, facts);
+    expect(context.needsDiscovery).toBe(false);
+    const refused = moveTo('triage', 'spec', context);
+    expect(refused.ok ? null : refused.error.code).toBe('discovery-open');
+    expect(allowedMoves('triage', context)).not.toContain('spec');
   });
 });

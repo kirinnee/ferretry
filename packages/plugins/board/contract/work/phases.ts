@@ -34,8 +34,9 @@ export interface TransitionContext {
   /** The spec has a proof check, so a make task is `proven` after `built`. */
   readonly hasProvenCheck: boolean;
   /**
-   * Discovery has nothing left that blocks: no blocking assumption is still open (`discoveryDone`). Read only for the
-   * move `discovery -> spec`; derive it with `phaseContextOf` so one owner decides it.
+   * Discovery has nothing left that blocks: no blocking assumption is still open (`discoveryDone`). The spec and every
+   * phase after it need it, however the task gets there (forward, or back from parked or stalled): see
+   * `pastDiscovery`. Derive it with `phaseContextOf` so one owner decides it.
    */
   readonly discoveryCleared: boolean;
   /** The phase a parked or stalled task returns to; `null` when none was recorded. */
@@ -62,6 +63,17 @@ export interface MoveRefusal {
   readonly reason: string;
 }
 
+/** The phases that come after discovery: a task stands on one only once `pastDiscovery`. */
+const AFTER_DISCOVERY: readonly CardPhase[] = ['spec', 'plans', 'work', 'built', 'proven', 'done'];
+
+const isAfterDiscovery = (stage: CardStage): boolean => (AFTER_DISCOVERY as readonly CardStage[]).includes(stage);
+
+/**
+ * THE one guard on reaching the spec or anything later: no blocking assumption may be open. Every route there goes
+ * through it (forward moves, `reachable`, so a resume too), so no side state can walk round an open Discovery.
+ */
+const pastDiscovery = (ctx: TransitionContext): boolean => ctx.discoveryCleared;
+
 const TERMINAL: readonly CardStage[] = ['done', 'superseded', 'dropped'];
 
 /** A task at one of these is finished for good: nothing moves it any more (a new task is a new task). */
@@ -77,6 +89,7 @@ const SCHEDULABLE_PHASES: readonly CardPhase[] = ['spec', 'plans', 'work'];
  * spec splits, and the built / proven milestones only for a make task (proven only with a proof check).
  */
 const reachable = (phase: CardPhase, ctx: TransitionContext): boolean => {
+  if (isAfterDiscovery(phase) && !pastDiscovery(ctx)) return false;
   switch (phase) {
     case 'discovery':
       return ctx.needsDiscovery;
@@ -132,7 +145,8 @@ export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly 
   if (isTerminalStage(from)) return [];
   if (isPhase(from)) {
     // Discovery ends only when no blocking assumption is left open; until then it cannot hand over to the spec.
-    const forward = from === 'discovery' && !ctx.discoveryCleared ? null : nextPhase(from, ctx);
+    const next = nextPhase(from, ctx);
+    const forward = next !== null && isAfterDiscovery(next) && !pastDiscovery(ctx) ? null : next;
     return [
       ...(forward === null ? [] : [forward]),
       ...(ACTIVE_PHASES.includes(from) ? (['parked'] as const) : []),
@@ -163,19 +177,25 @@ const refuseFor = (from: CardStage, to: CardStage, ctx: TransitionContext): Move
     if (ctx.resumeTo !== to) {
       return { code: 'resume-target-mismatch', reason: `a ${from} task returns to ${ctx.resumeTo}, not ${to}` };
     }
+    if (isAfterDiscovery(to) && !pastDiscovery(ctx)) {
+      return {
+        code: 'discovery-open',
+        reason: `a blocking assumption is still open, so a ${from} task cannot resume at ${to}`,
+      };
+    }
     return {
       code: 'resume-target-invalid',
       reason: `a task cannot be ${from} at ${to} on a ${ctx.kind} task: it could not have been ${from} there`,
     };
-  }
-  if (from === 'discovery' && to === 'spec' && !ctx.discoveryCleared) {
-    return { code: 'discovery-open', reason: 'a blocking assumption is still open, so discovery is not done' };
   }
   if (from === 'triage' && to === 'spec' && ctx.needsDiscovery) {
     return {
       code: 'discovery-required',
       reason: 'triage asked for discovery: it runs before the spec, never inside it',
     };
+  }
+  if (isPhase(from) && isAfterDiscovery(to) && !pastDiscovery(ctx)) {
+    return { code: 'discovery-open', reason: 'a blocking assumption is still open, so the spec cannot start' };
   }
   if (from === 'triage' && to === 'discovery') {
     return { code: 'discovery-not-needed', reason: 'triage did not ask for discovery' };

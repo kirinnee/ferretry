@@ -104,7 +104,7 @@ const TriageRecordShape = z.strictObject({
 /**
  * The bucket and the discovery list must tell the same story: `partly` is "discovery then spec", so it names at least one
  * inquiry kind; `clear` has nothing left to find out, so it names none. (`vague` goes to a scoping find-out with the
- * owner, so its list is the caller's to give or leave.) Without this, a task could be sent to Discovery with nothing to run.
+ * owner, so its list names `scoping`.) A blocking assumption also contradicts a yes to "no blocking unknowns". Without this, a task could be sent to Discovery with nothing to run.
  */
 export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null => {
   const bucket = clarityBucket(record.clarity);
@@ -113,6 +113,12 @@ export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): s
   }
   if (bucket === 'clear' && record.discovery !== null) {
     return 'a clear task has nothing left to find out: discovery must be null';
+  }
+  if (bucket === 'vague' && !(record.discovery ?? []).includes('scoping')) {
+    return 'a vague task is scoped with the owner first: discovery must name scoping';
+  }
+  if (record.clarity.answers.noBlockingUnknowns && record.assumptions.some(assumption => assumption.blocking)) {
+    return 'a blocking assumption is open, so "no blocking unknowns" cannot be yes: answer no or clear the assumption';
   }
   return null;
 };
@@ -180,7 +186,8 @@ export interface PhaseFacts {
 /**
  * The ONE place the phase context is derived from a triage record: discovery is needed exactly when the record names
  * inquiry kinds, and it is cleared exactly when no blocking assumption is still open. Callers never set either by hand,
- * so the route triage gives and the moves the phases allow cannot disagree.
+ * so the route triage gives and the moves the phases allow cannot disagree. (`mitigate-first` is the one route that
+ * is not a phase: the mitigation is an `act` child task, and this task still reads its own phases as usual.)
  */
 export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): TransitionContext => ({
   kind: record.kind,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ApprovalInputSchema, whoApproves, type ApprovalInput } from '../../../contract/index.ts';
+import { ApprovalInputSchema, runsWithoutYes, whoApproves, type ApprovalInput } from '../../../contract/index.ts';
 
 const input = (overrides: Partial<ApprovalInput> = {}): ApprovalInput => ({
   kind: 'make',
@@ -83,8 +83,21 @@ describe('whoApproves: no yes needed', () => {
         approver: 'lead',
         reasons: [expect.objectContaining({ code: 'risk-outranks-size' })],
       });
-      expect(whoApproves(input({ size: 'tiny', riskLevel, topLevel: true })).approver).toBe('lead');
     }
+  });
+
+  test('risk never LOWERS the approver: a top-level tiny make above low risk goes to the owner, like a small one', () => {
+    for (const riskLevel of ['medium', 'high'] as const) {
+      expect(codes({ size: 'tiny', riskLevel, topLevel: true })).toEqual(['top-level-spec']);
+      expect(whoApproves(input({ size: 'tiny', riskLevel, topLevel: true })).approver).toBe('owner');
+    }
+    for (const tag of ['security', 'contract', 'multi-repo'] as const) {
+      expect(whoApproves(input({ size: 'tiny', riskTags: [tag], topLevel: true })).approver).toBe('owner');
+    }
+    // never a lower approver than the safer, same-shape task
+    const safer = whoApproves(input({ size: 'small', topLevel: true })).approver;
+    expect(safer).toBe('owner');
+    expect(whoApproves(input({ size: 'tiny', riskLevel: 'high', topLevel: true })).approver).toBe(safer);
   });
 
   test.each(['security', 'contract', 'multi-repo'] as const)(
@@ -101,12 +114,45 @@ describe('whoApproves: no yes needed', () => {
     expect(whoApproves(input({ size: 'tiny', riskLevel: 'low', riskTags: [] })).approver).toBe('none');
   });
 
-  test('a find-out with no stated bound is not in-bound: the lead approves, top-level or not', () => {
+  test('a child find-out with no stated bound is not in-bound: the lead approves', () => {
     expect(whoApproves(input({ kind: 'find-out', boundStated: false }))).toEqual({
       approver: 'lead',
       reasons: [expect.objectContaining({ code: 'find-out-no-bound' })],
     });
-    expect(whoApproves(input({ kind: 'find-out', size: 'tiny', boundStated: false, topLevel: true })).approver).toBe(
+  });
+
+  test('a top-level find-out with no stated bound does not run without a yes: the owner approves its spec', () => {
+    for (const size of ['tiny', 'medium', 'large'] as const) {
+      for (const riskLevel of ['low', 'high'] as const) {
+        expect(codes({ kind: 'find-out', size, riskLevel, boundStated: false, topLevel: true })).toEqual([
+          'top-level-spec',
+        ]);
+      }
+    }
+    // and the default (an omitted boundStated) is "no bound"
+    const parsed = ApprovalInputSchema.parse({
+      kind: 'find-out',
+      size: 'medium',
+      subject: 'spec',
+      topLevel: true,
+      riskLevel: 'low',
+    });
+    expect(whoApproves(parsed).approver).toBe('owner');
+  });
+
+  test('runsWithoutYes is the one predicate: top-level find-out inside its bound runs free; a crossed bound does not', () => {
+    expect(runsWithoutYes(input({ kind: 'find-out', topLevel: true }))).toBe(true);
+    expect(runsWithoutYes(input({ kind: 'find-out', crossedBound: true }))).toBe(false);
+    expect(runsWithoutYes(input({ kind: 'find-out', boundStated: false }))).toBe(false);
+    expect(runsWithoutYes(input({ size: 'tiny' }))).toBe(true);
+    expect(runsWithoutYes(input({ size: 'tiny', riskLevel: 'medium' }))).toBe(false);
+    expect(runsWithoutYes(input({ size: 'tiny', riskTags: ['security'] }))).toBe(false);
+    expect(runsWithoutYes(input({ kind: 'act', size: 'tiny' }))).toBe(false);
+  });
+
+  test('a plan is never a top-level-spec: a free-running top-level task has no plan yes either', () => {
+    expect(whoApproves(input({ subject: 'plan', size: 'tiny', topLevel: true })).approver).toBe('none');
+    expect(whoApproves(input({ subject: 'plan', size: 'tiny', riskLevel: 'high', topLevel: true })).approver).toBe(
       'lead',
     );
   });
