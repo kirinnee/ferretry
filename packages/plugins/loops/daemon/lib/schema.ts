@@ -5,7 +5,7 @@
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
  */
-import { LOOP_STATES, RUN_STATES } from '../../contract/index.ts';
+import { LOOP_STATES, ROUND_ROLES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
@@ -58,4 +58,70 @@ export const LOOPS_SCHEMA: readonly string[] = [
   'CREATE TABLE halt (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, by TEXT NOT NULL)',
   // §14 rule 2b: a project or the machine whose file has no last-good version starts nothing, and this row says why.
   'CREATE TABLE blocks (scope TEXT PRIMARY KEY, reason TEXT NOT NULL, since INTEGER NOT NULL) WITHOUT ROWID',
+  // E9 (appended, CORE-9a): THE ROUND STORE. A make task's rounds, what reviewers found and said, and what a lead ruled.
+  // Keyed by the task (`F12`), never by a loop: a round is the task's, whoever started it. Append more BELOW this line (E12).
+  // `missed`: a round whose reviewer never came back costs no round against the cap.
+  `CREATE TABLE rounds (
+     task TEXT NOT NULL,
+     n INTEGER NOT NULL,
+     head_sha TEXT,
+     state TEXT NOT NULL CHECK (state IN (${words(ROUND_STATES)})),
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     missed INTEGER NOT NULL DEFAULT 0 CHECK (missed IN (0,1)),
+     checkpoint TEXT,
+     PRIMARY KEY (task, n)) WITHOUT ROWID`,
+  // The ferrets the engine started in a round, and the lead each was started under: the authority of a reviewer's words.
+  `CREATE TABLE round_roles (
+     task TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     ferret TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN (${words(ROUND_ROLES)})),
+     lead TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     PRIMARY KEY (task, round, ferret)) WITHOUT ROWID`,
+  // An ISSUE is one problem across rounds and reviewers. The id is allocated by the insert itself, like a loop's.
+  `CREATE TABLE issues (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     id TEXT GENERATED ALWAYS AS ('iss-' || seq) STORED,
+     task TEXT NOT NULL,
+     first_round INTEGER NOT NULL)`,
+  'CREATE UNIQUE INDEX issues_id ON issues (id)',
+  'CREATE INDEX issues_task ON issues (task, seq)',
+  // A FINDING: `id` is the engine's (a reviewer never sends one). `json` holds the words the reviewer sent, without the three
+  // facts the engine owns (`id`, `issue`, `reviewer`), which live in their columns.
+  // `write_id` names the ONE write that stored the row (fresh per write, kept in that write's request record), so a receipt is
+  // exactly the rows of the write it answers and never rows an earlier request left under a reused id.
+  `CREATE TABLE findings (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     id TEXT GENERATED ALWAYS AS ('fnd-' || seq) STORED,
+     task TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     issue TEXT NOT NULL,
+     reviewer TEXT NOT NULL,
+     lens TEXT NOT NULL,
+     write_id TEXT NOT NULL,
+     json TEXT NOT NULL)`,
+  'CREATE UNIQUE INDEX findings_id ON findings (id)',
+  'CREATE INDEX findings_round ON findings (task, round, seq)',
+  'CREATE INDEX findings_write ON findings (write_id)',
+  // A verdict is about ONE commit. A reviewer gives one per commit per round.
+  `CREATE TABLE verdicts (
+     task TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     reviewer TEXT NOT NULL,
+     sha TEXT NOT NULL,
+     verdict TEXT NOT NULL CHECK (verdict IN ('ready','blocked')),
+     PRIMARY KEY (task, round, reviewer, sha)) WITHOUT ROWID`,
+  // A locked ruling. Several may exist for one issue; `evidence_seen` is the union of the proof each one weighed.
+  `CREATE TABLE rulings (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     task TEXT NOT NULL,
+     issue TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     ruled_by TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
+     evidence_seen TEXT NOT NULL)`,
+  'CREATE INDEX rulings_task ON rulings (task, seq)',
 ];
