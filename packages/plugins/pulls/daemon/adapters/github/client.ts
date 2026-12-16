@@ -24,6 +24,12 @@ export interface ReadFailure {
   readonly message: string;
   /** Set for `paused`: the instant (ms) polling resumes. */
   readonly pausedUntilMs?: number;
+  /**
+   * Set when GitHub's own message on a 404 said the BRANCH has no protection (`Branch not protected`) or no required
+   * status checks (`Required status checks not enabled`): that is an answer, unlike a 404 for something this account
+   * cannot see. The text itself is never passed on.
+   */
+  readonly unprotected?: true;
 }
 
 export interface ReadAnswer {
@@ -67,6 +73,15 @@ export interface Reading {
 
 const DEFAULT_MAX_PAGES = 10;
 const MAX_PAGES = 40;
+
+/** Whether a 404's own message says the branch has no protection or no required checks (read here, never passed on). */
+function saysUnprotected(body: unknown): boolean {
+  const message = typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : undefined;
+  return (
+    typeof message === 'string' &&
+    /^(branch not protected|required status checks not enabled)\.?$/iu.test(message.trim())
+  );
+}
 
 /** Whether GitHub's own message says a rate or abuse limit was hit (the text is read here and never passed on). */
 function saysLimited(body: unknown): boolean {
@@ -119,7 +134,10 @@ export class GithubClient {
         ...(cached.link === undefined ? {} : { link: cached.link }),
       });
     }
-    if (answer.status !== 200) return err(this.#failure(reading.account, 'rest', answer.status));
+    if (answer.status !== 200) {
+      const failure = this.#failure(reading.account, 'rest', answer.status);
+      return err(answer.status === 404 && saysUnprotected(answer.body) ? { ...failure, unprotected: true } : failure);
+    }
     // The seam turns text it cannot parse into `null`; a 200 with no usable body is not an answer and is never kept.
     const body = GithubBodySchema.safeParse(answer.body);
     if (!body.success) return err({ code: PULLS_CODES.github, status: 200, message: 'GitHub answered with an error' });
