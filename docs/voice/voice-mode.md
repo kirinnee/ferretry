@@ -250,7 +250,7 @@ Backchannel and stop lists are English; another language has no entry, so every 
   cut went from 210 to 42 characters, 43 words to 8 (about 5× fewer tokens; pinned in `stream-said.test.ts`). It is **prefixed to the person's next `(voice)` message**
   (`[cut after: …] (voice) <words>`, the message's own send id), or **sent on its own** when the person said nothing: a turn with no
   words sends it at once, a stop with no speech after it sends it one pause later, under its own id `<streamId>:heard:<n>`
-  (one per cut-in). A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
+  (one per cut-in). **That message says plainly to wait**: `[cut after: "…"] [interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply, start no work, and wait for them to speak. Reply only "Waiting." as plain text, with no <voice> line]` (`formatCutOnlyTurn`, Conversation's `contract/voice-markers.ts`; the reader folds it into the one cut chip). It is still a turn the ferret answers (the send always starts one), so the instruction asks for the shortest unspoken reply; a stop WITH words is delivered as their words and carries no such instruction. A refused send keeps the note for the next message; a second cut before the ferret was told adds what was not
   heard and keeps the newer place. **The phone's own voice tells it too (V4).** The machine made no sound to count, so the
   device (`createSpeechSynthesisSpeaker`) follows its own reading: each piece that finished, and, inside the piece being said,
   the word the engine last reported (`onboundary`; an engine that never reports one gives a **sentence-exact** cut: the sentence

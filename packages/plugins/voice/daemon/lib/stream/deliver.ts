@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
+import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
@@ -133,7 +133,7 @@ export class Deliverer {
       if (sending === undefined) return;
       const { text, n } = sending.note;
       void parts
-        .send(ferretId, text, `${parts.streamId}:heard:${n}`)
+        .send(ferretId, formatCutOnlyTurn(text), `${parts.streamId}:heard:${n}`)
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {

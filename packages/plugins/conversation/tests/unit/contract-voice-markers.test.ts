@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  formatCutOnlyTurn,
   formatSpokenTurn,
   quietVoiceText,
   readVoiceMessage,
@@ -81,6 +82,23 @@ describe('voice mode off', () => {
     const text = '(voice mode off) back to normal';
     expect(readVoiceMessage(text)).toBeNull();
     expect(quietVoiceText(text)).toBe(text);
+  });
+});
+
+describe('a cut with nothing said after it', () => {
+  test('tells the ferret to stop and wait, and still reads as one cut chip with no words', () => {
+    const text = formatCutOnlyTurn(CUT('"I found two files"'));
+    expect(text).toContain('do not continue or repeat your reply');
+    expect(text).toContain('wait for them to speak');
+    expect(readVoiceMessage(text)).toEqual({ markers: [{ kind: 'cut', heard: 'I found two files' }], words: '' });
+    expect(quietVoiceText(text)).toBe('');
+  });
+
+  test('reads a cut where nothing was heard the same way', () => {
+    expect(readVoiceMessage(formatCutOnlyTurn(CUT('nothing')))).toEqual({
+      markers: [{ kind: 'cut', heard: null }],
+      words: '',
+    });
   });
 });
 
