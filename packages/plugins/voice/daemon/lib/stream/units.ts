@@ -177,7 +177,7 @@ function withWords(linkClass: LinkClass, base: StreamSnapshot, words: PendingWor
  */
 function fitSnapshot(linkClass: LinkClass, snapshot: StreamSnapshot): StreamSnapshot {
   let fitted = snapshot;
-  for (const drop of ['words', 'last', 'scanned', 'reply', 'line', 'kept'] as const) {
+  for (const drop of ['words', 'last', 'scanned', 'reply', 'line', 'kept', 'speaker'] as const) {
     if (snapshotBytes(fitted) <= snapshotJsonMaxOf(linkClass)) break;
     const { [drop]: _gone, ...rest } = fitted;
     fitted = rest as StreamSnapshot;
