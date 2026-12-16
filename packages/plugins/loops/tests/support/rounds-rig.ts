@@ -1,0 +1,197 @@
+import type { Result } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
+import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
+import type { RoundRunConfig } from '../../contract/index.ts';
+import { RoundStore } from '../../daemon/lib/round-store.ts';
+import type {
+  CommandResult,
+  RoleStanding,
+  RoundBoard,
+  RoundCi,
+  RoundCommands,
+  RoundFerrets,
+  RoundGit,
+  RoundLimits,
+  RoundWake,
+  TaskFacts,
+} from '../../daemon/lib/rounds/ports.ts';
+import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
+import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
+import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
+import { LoopsStore } from '../../daemon/lib/store.ts';
+import { facts, HEAD_A } from './rounds-facts.ts';
+import { world } from './world.ts';
+
+/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. */
+export class Fakes {
+  now = 1_000_000;
+  task: TaskFacts | undefined = facts();
+  head: Result<string, string> = ok(HEAD_A);
+  moved: { task: string; sha: string }[] = [];
+  moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
+  notes: string[] = [];
+  started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
+  /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
+  private byRequest = new Map<string, string>();
+  standings = new Map<string, RoleStanding>();
+  stopped: string[] = [];
+  startRefusal: string | undefined;
+  leads = new Set(['fy-lead']);
+  sent: { ferret: string; sendId: string; message: string }[] = [];
+  gateRefusal: string | undefined;
+  ceiling = { machine: 8, project: 4 };
+  roleMs = 30 * 60_000;
+  commandResults = new Map<string, CommandResult>();
+  ran: string[] = [];
+  checks: ChecksRead = { kind: 'read', checks: [] };
+  required: RequiredChecks = { kind: 'unprotected' };
+  warnings: string[] = [];
+
+  board: RoundBoard = {
+    facts: async () => this.task,
+    built: async (task, sha) => {
+      this.moved.push({ task, sha });
+      return this.moveResult;
+    },
+    note: async (_task, _by, text) => {
+      this.notes.push(text);
+    },
+  };
+  ferrets: RoundFerrets = {
+    start: async request => {
+      if (this.startRefusal !== undefined) return err(this.startRefusal);
+      const known = this.byRequest.get(request.requestId);
+      if (known !== undefined) return ok({ ferret: known });
+      this.started.push(request);
+      const ferret = `fy-${request.requestId.split(':').slice(2).join('-')}`;
+      this.byRequest.set(request.requestId, ferret);
+      this.standings.set(ferret, 'live');
+      return ok({ ferret });
+    },
+    standing: async ferret => this.standings.get(ferret) ?? 'gone',
+    stop: async ferret => {
+      this.stopped.push(ferret);
+      this.standings.set(ferret, 'ended');
+    },
+    leadExists: async lead => this.leads.has(lead),
+  };
+  git: RoundGit = { head: async () => this.head };
+  ci: RoundCi = {
+    checksOn: async () => this.checks,
+    required: async () => this.required,
+  };
+  commands: RoundCommands = {
+    reaches: () => true,
+    run: async ({ command }) => {
+      this.ran.push(command);
+      return this.commandResults.get(command) ?? { exitCode: 0, timedOut: false, tail: 'ok' };
+    },
+  };
+  wake: RoundWake = {
+    send: async (ferret, sendId, message) => {
+      if (!this.sent.some(each => each.sendId === sendId)) this.sent.push({ ferret, sendId, message });
+      return true;
+    },
+  };
+  limits: RoundLimits = {
+    gate: async () => (this.gateRefusal === undefined ? { open: true } : { open: false, reason: this.gateRefusal }),
+    ceiling: () => this.ceiling,
+    roleMs: () => this.roleMs,
+  };
+
+  /** The ferret a role's start was given, by the slot name the runner used in the request id. */
+  ferretOf(round: number, slot: string): string {
+    const id = this.byRequest.get(`round:F12:${String(round)}:${slot}`);
+    if (id === undefined) throw new Error(`no ${slot} was started in round ${String(round)}`);
+    return id;
+  }
+  end(ferret: string): void {
+    this.standings.set(ferret, 'ended');
+  }
+  advance(ms: number): void {
+    this.now += ms;
+  }
+}
+
+export const CONFIG: RoundRunConfig = {
+  folder: '/work/lead',
+  runtimes: { builder: 'claude-build', reviewers: ['codex-review'] },
+  repo: { owner: 'o', name: 'r' },
+  branch: 'work/x',
+};
+
+/** A runner over the real round store and run store (the in-process worker-db double), with every outside fact a fake. */
+export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes) => void) {
+  const w = await world();
+  const fakes = new Fakes();
+  setup?.(fakes);
+  const loops = new LoopsStore(w.db);
+  const rounds = new RoundStore(loops, w.db);
+  const runs = new RunStore(loops, w.db);
+  const build = () =>
+    new RoundRunner({
+      rounds,
+      runs,
+      board: fakes.board,
+      ferrets: fakes.ferrets,
+      git: fakes.git,
+      ci: fakes.ci,
+      commands: fakes.commands,
+      wake: fakes.wake,
+      limits: fakes.limits,
+      nowMs: () => fakes.now,
+      warn: (what, detail) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`),
+    });
+  const runner = build();
+  await runs.start('fy-lead', 'start-1', { task: 'F12', project: 'unfiled', lead: 'fy-lead', config, at: fakes.now });
+  const service = (kicks: string[] = []) =>
+    new RunsService({
+      runs,
+      board: fakes.board,
+      ferrets: fakes.ferrets,
+      limits: fakes.limits,
+      commands: fakes.commands,
+      runner,
+      nowMs: () => fakes.now,
+      kick: () => kicks.push('kick'),
+    });
+  const ticks = async (n: number, using = runner): Promise<void> => {
+    for (let index = 0; index < n; index += 1) await using.tick();
+  };
+  const run = async () => await runs.get('F12');
+  const round = async (n?: number) =>
+    n === undefined ? await rounds.latestRound('F12') : await rounds.round('F12', n);
+  return { w, fakes, rounds, runs, runner, build, service, ticks, run, round };
+}
+
+export type Rig = Awaited<ReturnType<typeof rig>>;
+
+/** One reviewer's finding and verdict through the real store, as the verbs do it. */
+export const review = async (
+  r: Rig,
+  ferret: string,
+  n: number,
+  head: string,
+  verdict: 'ready' | 'blocked',
+  findings: readonly object[] = [],
+): Promise<void> => {
+  if (findings.length > 0) {
+    const written = await r.rounds.submitFindings(
+      { caller: ferret, requestId: `f-${ferret}-${String(n)}-${String(findings.length)}` },
+      { task: 'F12', round: n, findings: findings as never },
+    );
+    if (!written.ok) throw new Error(`the findings were refused (${written.error})`);
+  }
+  await r.rounds.recordVerdict(
+    { caller: ferret, requestId: `v-${ferret}-${String(n)}-${head.slice(0, 4)}` },
+    { task: 'F12', round: n, verdict: { reviewer: ferret, sha: head, verdict } },
+  );
+};
+
+export const NEED = {
+  lens: 'rules',
+  severity: 'high',
+  text: 'a blank name writes a row',
+  evidence: [{ kind: 'test', detail: 'blank.test.ts: writes a row' }],
+  outsideDiff: false,
+};

@@ -5,7 +5,7 @@
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
  */
-import { LOOP_STATES, ROUND_ROLES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
+import { LOOP_STATES, ROUND_ROLES, ROUND_RUN_STATES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
@@ -124,4 +124,16 @@ export const LOOPS_SCHEMA: readonly string[] = [
      finding_id TEXT NOT NULL,
      evidence_seen TEXT NOT NULL)`,
   'CREATE INDEX rulings_task ON rulings (task, seq)',
+  // E10 (appended): the make tasks the round runner is driving, one row each. `config` is the lead's start request as parsed
+  // (folder, runtimes, repo), so a restart resumes from rows alone. Append more BELOW this line.
+  `CREATE TABLE round_runs (
+     task TEXT PRIMARY KEY,
+     project TEXT NOT NULL,
+     lead TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
+     reason TEXT,
+     config TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER) WITHOUT ROWID`,
+  'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
 ];

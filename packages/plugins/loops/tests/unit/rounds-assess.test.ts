@@ -1,0 +1,267 @@
+import { describe, expect, test } from 'bun:test';
+import { type Finding, readMakeSpec } from '../../contract/index.ts';
+import {
+  type CheckResult,
+  dampenRounds,
+  gatherChecks,
+  goalProofs,
+  judgeRound,
+  performanceOf,
+  reviewPlanOf,
+  unsettledChecks,
+} from '../../daemon/lib/rounds/assess.ts';
+import { HEAD_A, HEAD_B, SPEC, facts } from '../support/rounds-facts.ts';
+
+const parsed = readMakeSpec(SPEC);
+if (!parsed.ok) throw new Error('the fixture spec must read');
+const spec = parsed.value;
+
+const finding = (over: Partial<Finding> = {}): Finding => ({
+  id: 'fnd-1',
+  issue: 'iss-1',
+  reviewer: 'fy-r1',
+  lens: 'rules',
+  severity: 'high',
+  text: 'a blank name writes a row',
+  evidence: [{ kind: 'test', detail: 'blank.test.ts: writes a row' }],
+  outsideDiff: false,
+  ...over,
+});
+
+const pass = (name: string, sha = HEAD_A): CheckResult => ({ name, sha, status: 'pass' });
+const READY = {
+  kind: 'ready' as const,
+  required: ['run: bun test packages/x', 'lint'],
+  checks: [pass('run: bun test packages/x'), pass('lint')],
+  notes: [],
+};
+
+describe('who reviews', () => {
+  test('risk outranks size: a small low-risk task gets one reviewer, a medium one two', () => {
+    const one = reviewPlanOf(facts());
+    const two = reviewPlanOf(facts({ size: 'medium' }));
+    const risky = reviewPlanOf(facts({ risk: 'high' }));
+    expect(one.ok && one.value.reviewers).toBe(1);
+    expect(two.ok && two.value.reviewers).toBe(2);
+    expect(risky.ok && risky.value.reviewers).toBe(2);
+  });
+
+  test('the triage tags widen the lenses, and a ranked performance parameter adds the performance lens', () => {
+    const plan = reviewPlanOf(
+      facts({ reviewTags: ['security'], performance: { params: ['latency'], mode: 'absolute' } }),
+    );
+    expect(plan.ok && plan.value.lenses).toEqual(['spec-fit', 'rules', 'edge-cases', 'security', 'performance']);
+    expect(plan.ok && plan.value.performance?.ranked).toEqual(['latency']);
+  });
+
+  test('a blank ranked parameter is refused, not guessed at', () => {
+    expect(performanceOf(facts({ performance: { params: ['  '], mode: 'felt' } })).ok).toBe(false);
+    expect(reviewPlanOf(facts({ performance: { params: [''], mode: 'felt' } })).ok).toBe(false);
+  });
+
+  test('a task with no triage record is refused', () => {
+    expect(reviewPlanOf(facts({ size: undefined })).ok).toBe(false);
+  });
+});
+
+describe('what the checks say', () => {
+  test('required checks are branch protection plus the spec names', () => {
+    const verdict = gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [pass('run: bun test packages/x')],
+      protection: { kind: 'required', names: ['build', 'lint'] },
+      ci: { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] },
+    });
+    expect(verdict.kind).toBe('ready');
+    if (verdict.kind !== 'ready') return;
+    expect([...verdict.required].sort()).toEqual(['build', 'lint', 'run: bun test packages/x']);
+    // `build` is required and has not reported: it is unsettled, never a pass
+    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['build']);
+  });
+
+  test('a protection read or a CI read that did not answer waits: never an empty set', () => {
+    const waitingOnProtection = gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [],
+      protection: { kind: 'unknown', why: 'timeout' },
+      ci: { kind: 'read', checks: [] },
+    });
+    const waitingOnCi = gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [],
+      protection: { kind: 'unprotected' },
+      ci: { kind: 'unknown', why: 'a page was cut' },
+    });
+    expect(waitingOnProtection.kind).toBe('wait');
+    expect(waitingOnCi.kind).toBe('wait');
+  });
+
+  test('unprotected and unreadable fall back to the spec names, and unreadable says so', () => {
+    const unreadable = gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [],
+      protection: { kind: 'unreadable', why: '403' },
+      ci: { kind: 'read', checks: [] },
+    });
+    expect(unreadable.kind === 'ready' && unreadable.notes[0]).toContain('judged on the spec');
+    const none = gatherChecks({ spec, head: HEAD_A, local: [], protection: { kind: 'unprotected' }, ci: undefined });
+    expect(none.kind === 'ready' && none.required.length).toBe(2);
+  });
+
+  test('a pending required check is unsettled; a failed one is settled (the judge will say it is red)', () => {
+    const verdict = gatherChecks({
+      spec,
+      head: HEAD_A,
+      local: [pass('run: bun test packages/x')],
+      protection: undefined,
+      ci: { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pending' }] },
+    });
+    if (verdict.kind !== 'ready') throw new Error('ready expected');
+    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['lint']);
+    expect(
+      unsettledChecks(
+        { ...verdict, checks: [pass('run: bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' }] },
+        HEAD_A,
+      ),
+    ).toEqual([]);
+  });
+
+  test('a goal is proved on the head only when every check naming it passed on the head', () => {
+    expect(goalProofs(spec, READY.checks, HEAD_A)).toEqual([
+      { id: 'G1', provedOn: HEAD_A },
+      { id: 'G2', provedOn: HEAD_A },
+    ]);
+    // a green check on an older commit proves nothing about this one
+    expect(goalProofs(spec, [pass('run: bun test packages/x', HEAD_B), pass('lint')], HEAD_A)[0]?.provedOn).toBeNull();
+    expect(goalProofs(spec, [{ name: 'lint', sha: HEAD_A, status: 'fail' }], HEAD_A)[1]?.provedOn).toBeNull();
+  });
+});
+
+describe('the findings the dampener leaves', () => {
+  test('a missed round holds no needs and is not a round', () => {
+    const rounds = dampenRounds(
+      [
+        { n: 1, findings: [finding()], missed: false },
+        { n: 2, findings: [], missed: true },
+        { n: 3, findings: [finding({ id: 'fnd-9' })], missed: false },
+      ],
+      [],
+      undefined,
+    );
+    expect(rounds.map(round => round.n)).toEqual([1, 3]);
+  });
+
+  test('findings are dampened in id order whatever order they arrived in', () => {
+    const a = finding({ id: 'fnd-2', file: 'x.ts', line: 4, evidence: [{ kind: 'test', detail: 'one' }] });
+    const b = finding({
+      id: 'fnd-1',
+      file: 'x.ts',
+      line: 4,
+      evidence: [{ kind: 'test', detail: 'two' }],
+      reviewer: 'fy-r2',
+    });
+    const forward = dampenRounds([{ n: 1, findings: [a, b], missed: false }], [], undefined);
+    const backward = dampenRounds([{ n: 1, findings: [b, a], missed: false }], [], undefined);
+    expect(forward).toEqual(backward);
+  });
+
+  test('a ruling made before a round applies to it; one made in the last round applies at once', () => {
+    const ruling = {
+      finding: finding(),
+      round: 1,
+      ruledBy: 'fy-lead',
+      reason: 'not a bug',
+      evidenceSeen: finding().evidence,
+    };
+    const second = dampenRounds(
+      [
+        { n: 1, findings: [finding()], missed: false },
+        { n: 2, findings: [finding({ id: 'fnd-2' })], missed: false },
+      ],
+      [ruling],
+      undefined,
+    );
+    expect(second[1]?.needs).toEqual([]);
+    expect(second[0]?.needs.length).toBe(1);
+    const same = dampenRounds([{ n: 1, findings: [finding()], missed: false }], [ruling], undefined);
+    expect(same[0]?.needs).toEqual([]);
+  });
+});
+
+describe('the judgement', () => {
+  const base = {
+    head: HEAD_A,
+    spec,
+    checks: READY,
+    rulings: [],
+    rankedParams: undefined,
+    expectedReviewers: ['fy-r1'],
+    deadlineMs: undefined,
+    nowMs: 1,
+  };
+  const ready = { reviewer: 'fy-r1', sha: HEAD_A, verdict: 'ready' as const };
+
+  test('a clean round with a ready verdict on the head passes', () => {
+    const judged = judgeRound({ ...base, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] });
+    expect(judged.outcome).toEqual({ outcome: 'pass' });
+  });
+
+  test('a lone need blocks even when the only reviewer said ready', () => {
+    const judged = judgeRound({ ...base, rounds: [{ n: 1, findings: [finding()], missed: false }], verdicts: [ready] });
+    expect(judged.outcome.outcome).toBe('another-round');
+    expect(judged.needs.length).toBe(1);
+  });
+
+  test('a verdict on an older commit is void: a push after the verdict does not pass', () => {
+    const judged = judgeRound({
+      ...base,
+      rounds: [{ n: 1, findings: [], missed: false }],
+      verdicts: [{ ...ready, sha: HEAD_B }],
+    });
+    expect(judged.outcome.outcome).toBe('another-round');
+  });
+
+  test('a need in round 4 counts as much as one in round 1', () => {
+    const rounds = [1, 2, 3, 4].map(n => ({
+      n,
+      findings: n === 4 ? [finding({ id: 'fnd-4', issue: 'iss-9' })] : [],
+      missed: false,
+    }));
+    const judged = judgeRound({ ...base, rounds, verdicts: [ready] });
+    expect(judged.outcome.outcome).toBe('another-round');
+    expect(judged.needs.map(need => need.issue)).toEqual(['iss-9']);
+  });
+
+  test('the same need open three rounds running trips the breaker, and a red required check blocks a pass', () => {
+    const same = [1, 2, 3].map(n => ({ n, findings: [finding({ id: `fnd-${String(n)}` })], missed: false }));
+    expect(judgeRound({ ...base, rounds: same, verdicts: [ready] }).outcome.outcome).toBe('stop');
+    const red = {
+      ...READY,
+      checks: [pass('run: bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' as const }],
+    };
+    expect(
+      judgeRound({ ...base, checks: red, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] }).outcome
+        .outcome,
+    ).toBe('another-round');
+  });
+
+  test('a passed deadline stops even a clean round, and a missed round does not count against the cap', () => {
+    const late = judgeRound({
+      ...base,
+      deadlineMs: 0,
+      nowMs: 5,
+      rounds: [{ n: 1, findings: [], missed: false }],
+      verdicts: [ready],
+    });
+    expect(late.outcome.outcome).toBe('stop');
+    const rounds = [1, 2, 3, 4, 5].map(n => ({ n, findings: [], missed: n < 5 && n !== 1 }));
+    // four missed rounds trip `missed-rounds` but never `round-cap`
+    const trip = judgeRound({ ...base, rounds, verdicts: [ready] });
+    expect(trip.trip?.reasons).toContain('missed-rounds');
+    expect(trip.trip?.reasons).not.toContain('round-cap');
+  });
+});

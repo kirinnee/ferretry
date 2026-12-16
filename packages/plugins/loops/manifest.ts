@@ -1,5 +1,9 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { BoardPort } from '@ferretry/plugin-board/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, LoopsPort } from './contract/index.ts';
 
@@ -18,7 +22,8 @@ const PATCH = 'the same change twice leaves the same file';
 /**
  * Loops (PLAN §5): repeating work toward one outcome. L1 is the definition side — the loop files, a project's settings and the
  * machine ceiling (all config, default-deny loosening), the `loops.sqlite` rows, and the `fy loop` verbs, which are the ONLY
- * door an agent has to a loop. There is no runner here (L2) and no screen (L4).
+ * door an agent has to a loop. There is no loop runner here (L2) and no screen (L4). The ROUND runner (E10, `fy round start`)
+ * drives a make task's rounds.
  */
 export default definePlugin({
   id: 'loops',
@@ -29,6 +34,9 @@ export default definePlugin({
   kinds: ['command'],
 
   needs: { ferrets: FerretsPort },
+  // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
+  // commands inside the lead's limits (Placement). Each is optional: a plugin that is off leaves a run waiting, never failing.
+  uses: { board: BoardPort, pulls: PullsPort, conversation: ConversationPort, placement: PlacementPort },
   provides: { loops: LoopsPort },
 
   actions: {
@@ -156,6 +164,34 @@ export default definePlugin({
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
+      // E10: the round runner. A lead puts a make task on rounds (this starts ferrets, so it asks what a start asks); its lead or the
+      // owner stops them; anyone reads where they stand.
+      route('POST /v1/rounds/:task/start', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      route('POST /v1/rounds/:task/stop', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: 'stopping rounds that already ended changes nothing',
+      }),
+      route('GET /v1/rounds/:task/run', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('POST /v1/rounds/:task/verdict', {
         minimum: 'operator',
         caller: 'any',
@@ -265,6 +301,41 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
+      verb('round start', {
+        summary:
+          "put a make task on rounds: a fresh builder, then reviewers, until the judge passes it (the task's lead)",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--folder <path>', help: "the task's work folder (the lead's own, or inside it)", required: true },
+          { flag: '--builder <runtime>', help: 'the runtime of the builder (round 1)', required: true },
+          {
+            flag: '--fixer <runtime>',
+            help: "the runtime of each fixer (default: the builder's); a fresh ferret every round",
+          },
+          {
+            flag: '--reviewer <runtime>',
+            help: 'a reviewer runtime; the task needs one or two (write it twice), all different',
+            required: true,
+          },
+          { flag: '--repo <owner/name>', help: 'the GitHub repository, to read CI by commit and branch protection' },
+          { flag: '--branch <name>', help: 'the branch the work is on (needed with --repo)' },
+          { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round stop', {
+        summary: "stop a task's rounds: live roles are asked to stop, the run ends (the task's lead or the owner)",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--reason <words>', help: 'why' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round status', {
+        summary: "where a task's rounds stand: active, passed, tripped or stopped, with the reason",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [{ flag: '--json', help: 'print the protocol payload' }],
+      }),
       verb('round show', {
         summary:
           "a make task's round: its head commit, reviewers, findings, verdicts, and the issues and rulings so far",
@@ -311,4 +382,8 @@ export default definePlugin({
   },
 
   workers: ['loops-db'],
+
+  // E10: `git rev-parse HEAD` (sealed, read only) and `sh -c` for a spec's APPROVED check commands, started as the lead inside its
+  // limits (`env`, `systemd-run`, `ionice`, `taskpolicy` and `nice` are Placement's wrappers).
+  permissions: { spawn: ['git', 'sh', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'] },
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WORK_KINDS, requiredSections, specTemplate, validateSpec } from '../../../contract/index.ts';
+import { WORK_KINDS, requiredSections, specSection, specTemplate, validateSpec } from '../../../contract/index.ts';
 
 /** A run of backticks: a code fence delimiter. */
 const bt = (count: number): string => '`'.repeat(count);
@@ -200,5 +200,25 @@ describe('validateSpec', () => {
     for (const kind of ['find-out', 'act', 'watch'] as const) {
       expect(validateSpec(kind, 'full', fill(requiredSections(kind, 'full')))).toEqual([]);
     }
+  });
+});
+
+describe('specSection', () => {
+  const doc = `# Make spec\n\n## Done when\n\n- G1: a\n<!-- a comment -->\n\n${bt(3)}\n## Not a heading\n${bt(3)}\n\n## Built check\n\n- run: x\n\n## Done when\n\n- G2: b\n`;
+
+  test('answers the words under a heading, case-blind, comments out and code kept', () => {
+    expect(specSection(doc, 'Built check')).toBe('- run: x');
+    expect(specSection(doc, 'done WHEN')).toContain('## Not a heading');
+    expect(specSection(doc, 'done when')).not.toContain('a comment');
+  });
+
+  test('a heading named twice is one section, and a heading in a code block is no heading', () => {
+    expect(specSection(doc, 'Done when')).toContain('- G2: b');
+    expect(specSection(doc, 'Not a heading')).toBeUndefined();
+  });
+
+  test('a missing heading is undefined and an empty one is the empty string', () => {
+    expect(specSection(doc, 'Rollback')).toBeUndefined();
+    expect(specSection('## Rollback\n\n<!-- hint -->\n', 'Rollback')).toBe('');
   });
 });

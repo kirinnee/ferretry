@@ -171,20 +171,23 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
 };
 
 /**
- * The `## Sections` of a spec: name (lower-cased) -> whether it has any words under it. A line counts as words when it
- * is not blank, not a comment and not a fence delimiter: an empty code block is not filling, and a code block that
- * holds text is. A fence closes only on its own character at its own length or longer, and an unclosed one runs to the
- * end, so a heading shown inside a code block is never read as a heading.
+ * The `## Sections` of a spec: name (lower-cased) -> the lines under it. A line counts as words when it is not blank,
+ * not a comment and not a fence delimiter: an empty code block is not filling, and a code block that holds text is. A
+ * fence closes only on its own character at its own length or longer, and an unclosed one runs to the end, so a heading
+ * shown inside a code block is never read as a heading. A section named twice is one section (its lines in order).
  */
-const readSections = (markdown: string): ReadonlyMap<string, boolean> => {
-  const sections = new Map<string, boolean>();
+const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string[]> => {
+  const sections = new Map<string, string[]>();
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
+  const put = (line: string): void => {
+    if (current !== null) sections.get(current)?.push(line);
+  };
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
       if (closesFence(raw, fence)) fence = null;
-      else if (current !== null && raw.trim() !== '') sections.set(current, true);
+      else put(raw);
       continue;
     }
     const stripped = stripComments(raw, inComment);
@@ -199,16 +202,29 @@ const readSections = (markdown: string): ReadonlyMap<string, boolean> => {
     const heading = HEADING.exec(line);
     if (heading?.[1] !== undefined) {
       current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
-      sections.set(current, sections.get(current) ?? false);
+      if (!sections.has(current)) sections.set(current, []);
       continue;
     }
     if (ANY_HEADING.test(line)) {
       current = null;
       continue;
     }
-    if (current !== null && line.trim() !== '') sections.set(current, true);
+    put(line);
   }
   return sections;
+};
+
+const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
+  new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
+
+/**
+ * The words under one `## Section` of a spec (comments removed, code-block text kept, blank edges trimmed), or `undefined`
+ * when the heading is not there. The ONE reader of a spec's sections: the validator above and the round runner (which reads
+ * `Done when` and `Built check`) both go through it, so neither can disagree with the other about what a heading is.
+ */
+export const specSection = (markdown: string, name: string): string | undefined => {
+  const lines = readSectionLines(markdown).get(name.toLowerCase());
+  return lines === undefined ? undefined : lines.join('\n').trim();
 };
 
 /**

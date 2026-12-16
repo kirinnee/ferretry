@@ -1,0 +1,284 @@
+/**
+ * THE RUNNER'S ADAPTERS (E10): each port of `ports.ts` over the plugin that answers it. They hold no state and decide nothing; a
+ * port that cannot be answered (a plugin that is off) THROWS, so a tick leaves the run where it was and says so, never reading a
+ * missing answer as "no" (a run is stopped only on a fact, never on an absence).
+ */
+import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
+import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import { milliseconds, err, ok, type Result } from '@ferretry/std';
+import {
+  DEFAULT_MACHINE_LOOP_CEILING,
+  DEFAULT_PROJECT_LOOP_SETTINGS,
+  type MachineLoopCeiling,
+  type ProjectLoopSettings,
+} from '../../../contract/index.ts';
+import type { Reconciler } from '../reconcile.ts';
+import type {
+  CommandResult,
+  RoleStanding,
+  RoundBoard,
+  RoundCi,
+  RoundCommands,
+  RoundFerrets,
+  RoundGit,
+  RoundLimits,
+  RoundWake,
+  TaskFacts,
+} from './ports.ts';
+
+const present = <T>(what: string, value: T | undefined): T => {
+  if (value === undefined) throw new Error(`${what} is not running`);
+  return value;
+};
+
+// ── the board ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const REVIEW_TAGS = ['security', 'data'] as const;
+
+/** What the runner reads of a task view: the Work block's facts, flattened. */
+export const factsOf = (view: TaskView): TaskFacts => {
+  const work = view.work;
+  const triage = work?.triage;
+  const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
+  return {
+    task: view.id,
+    project: view.projectId,
+    stage: work?.stage,
+    kind: work?.kind,
+    size: triage?.size,
+    risk: triage?.risk.level,
+    reviewTags: REVIEW_TAGS.filter(tag => triage?.risk.tags.includes(tag) === true),
+    performance:
+      triage?.performance === undefined
+        ? undefined
+        : { params: triage.performance.params, mode: triage.performance.mode },
+    specMarkdown: work?.spec?.markdown,
+    specApproved: work?.spec?.approved !== undefined,
+    deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
+    prUrl: view.links.prs[0]?.url,
+    holder: view.assignee ?? view.owner,
+  };
+};
+
+export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
+  return {
+    facts: async task => {
+      const view = await present('the Board', board()).card(task as never);
+      return view === undefined ? undefined : factsOf(view);
+    },
+    // The stage move is the Board's E2. Until it is there the runner says so and the lead makes the move.
+    built: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
+    note: async (task, by, text) => {
+      await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
+    },
+  };
+}
+
+// ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+  return {
+    start: async request => {
+      const started = await ferrets.start(
+        {
+          parent: request.lead as FerretId,
+          role: 'helper',
+          runtime: request.runtime,
+          folder: request.folder,
+          prompt: request.prompt,
+          by: 'loop',
+          options: { mode: 'auto', title: request.title },
+        },
+        { kind: 'agent', ferret: request.lead as FerretId },
+        { requestId: request.requestId },
+      );
+      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+    },
+    standing: async (ferret): Promise<RoleStanding> => {
+      const summary = await ferrets.get(ferret as FerretId);
+      if (summary === undefined) return 'gone';
+      return summary.state === 'stopped' ? 'ended' : 'live';
+    },
+    stop: async (ferret, reason) => {
+      await ferrets.stop(ferret as FerretId, 'polite', reason);
+    },
+    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+  };
+}
+
+// ── CI ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const ciAdapter = (pulls: () => PullsApi | undefined): RoundCi => ({
+  checksOn: async (project, repo, sha) => await present('Pulls', pulls()).checksOn(project, repo, sha),
+  required: async (project, repo, branch) => await present('Pulls', pulls()).requiredChecks(project, repo, branch),
+});
+
+// ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const wakeAdapter = (
+  conversation: () => ConversationApi | undefined,
+  warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void,
+): RoundWake => ({
+  send: async (ferret, sendId, message) => {
+    const sent = await conversation()?.send(
+      ferret as FerretId,
+      { kind: 'loops' },
+      { message, sendId, label: 'action' },
+    );
+    if (sent === undefined) return false;
+    if (!sent.ok) warn('a round message was refused', { ferret, code: sent.error.code });
+    return sent.ok;
+  },
+});
+
+// ── limits ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface LimitSources {
+  readonly reconciler: Pick<Reconciler, 'startGate'>;
+  readonly machine: () => MachineLoopCeiling | undefined;
+  readonly project: (project: string) => ProjectLoopSettings | undefined;
+}
+
+export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
+  gate: async project => await sources.reconciler.startGate(project),
+  ceiling: project => ({
+    machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
+    project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
+  }),
+  roleMs: project => (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).run.minutes * 60_000,
+});
+
+// ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What is kept of a command's output: the LAST bytes (a log's news is at its end). */
+const KEEP_TAIL_BYTES = 64 * 1024;
+/** How long after a command is gone its pipes may stay open (a grandchild holding one) before they are given up. */
+const PIPE_GRACE_MS = 1000;
+
+const tailOf = (stream: ReadableStream<Uint8Array>) => {
+  const reader = stream.getReader();
+  let kept = new Uint8Array(0);
+  const done = (async () => {
+    try {
+      for (;;) {
+        const { done: finished, value } = await reader.read();
+        if (finished) return;
+        const joined = new Uint8Array(kept.length + value.length);
+        joined.set(kept);
+        joined.set(value, kept.length);
+        kept = joined.length > KEEP_TAIL_BYTES ? joined.subarray(joined.length - KEEP_TAIL_BYTES) : joined;
+      }
+    } catch {
+      // a stream that errors ends the reading: what was read is what there is
+    }
+  })();
+  return {
+    done,
+    cancel: () => void reader.cancel().catch(() => undefined),
+    text: (): string => new TextDecoder().decode(kept),
+  };
+};
+
+export interface HostDeps {
+  readonly spawn: SpawnPort;
+  readonly clock: Clock;
+  /** The lead's own work folder, as a fenced root handle. */
+  readonly work: (ferret: FerretId) => RootHandle;
+  /** Terminals' Placement: the argv to exec so a command runs inside the ferret's limits. Absent: it runs as given (still sealed, still bounded). */
+  readonly placement: () => PlacementApi | undefined;
+}
+
+/** `folder` as a path under the lead's work root, or `undefined` when it is not the root or inside it. */
+const underRoot = (root: RootHandle, folder: string): Result<string, string> => {
+  const base = root.resolve('');
+  if (!base.ok) return err('the lead has no work folder');
+  if (folder === base.value) return root.resolve('');
+  const prefix = `${base.value}/`;
+  return folder.startsWith(prefix) ? root.resolve(folder.slice(prefix.length)) : err('outside the lead’s work folder');
+};
+
+export function gitAdapter(host: Pick<HostDeps, 'spawn' | 'work'>): RoundGit {
+  return {
+    head: async (lead, folder) => {
+      const cwd = underRoot(host.work(lead as FerretId), folder);
+      if (!cwd.ok) return cwd;
+      // A read of the head only: the sealed environment, no hook, no spec text. The daemon's own reach is enough for it.
+      const run = await host.spawn.run('git', ['rev-parse', '--verify', 'HEAD'], {
+        cwd: cwd.value as never,
+        sealed: true,
+      });
+      const sha = run.stdout.trim();
+      return run.exitCode === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha)
+        ? ok(sha)
+        : err(`git could not read the head (${run.stderr.trim().slice(0, 200)})`);
+    },
+  };
+}
+
+export function commandsAdapter(host: HostDeps): RoundCommands {
+  const reaches = (lead: string, folder: string): boolean => underRoot(host.work(lead as FerretId), folder).ok;
+  return {
+    reaches,
+    run: async ({ lead, folder, command, timeoutMs }): Promise<CommandResult> => {
+      const failed = (why: string): CommandResult => ({ exitCode: null, timedOut: false, tail: why });
+      try {
+        const cwd = underRoot(host.work(lead as FerretId), folder);
+        if (!cwd.ok) return failed(cwd.error);
+        const argv = ['sh', '-c', command];
+        const placed = (await host.placement()?.place(lead as FerretId, argv)) ?? ok(argv);
+        if (!placed.ok || placed.value.length === 0)
+          return failed(placed.ok ? 'the command could not be placed' : placed.error);
+        const [program, ...args] = placed.value as readonly [string, ...string[]];
+        // Sealed, as the lead, in its limits slice and its own process group: a kill reaches what the command started.
+        const handle: ChildHandle = host.spawn.start(program, args, {
+          cwd: cwd.value as never,
+          sealed: true,
+          forFerret: lead as FerretId,
+          ownGroup: true,
+        });
+        const out = tailOf(handle.stdout);
+        const err2 = tailOf(handle.stderr);
+        let timedOut = false;
+        const cancels: (() => void)[] = [];
+        const kill = (signal: string): void => {
+          try {
+            handle.kill(signal);
+          } catch {
+            // already gone
+          }
+        };
+        cancels.push(
+          host.clock.after(milliseconds(timeoutMs), () => {
+            timedOut = true;
+            kill('SIGTERM');
+            cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => kill('SIGKILL')));
+          }),
+        );
+        try {
+          const exitCode = await handle.exited;
+          const gave = Promise.withResolvers<'late'>();
+          cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => gave.resolve('late')));
+          const drained = await Promise.race([
+            Promise.all([out.done, err2.done]).then(() => 'drained' as const),
+            gave.promise,
+          ]);
+          if (drained === 'late') {
+            kill('SIGKILL');
+            out.cancel();
+            err2.cancel();
+          }
+          const text = `${out.text()}${err2.text() === '' ? '' : `\n${err2.text()}`}`.trim();
+          return { exitCode, timedOut, tail: text };
+        } finally {
+          for (const cancel of cancels) cancel();
+        }
+      } catch (error) {
+        return failed(`the command could not run: ${String(error).slice(0, 200)}`);
+      }
+    },
+  };
+}

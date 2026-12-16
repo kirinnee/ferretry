@@ -1,0 +1,39 @@
+import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
+
+export const SPEC = `# Make spec
+
+## Goal
+
+Refuse a blank name.
+
+## Done when
+
+- G1: a blank name writes no row
+- G2: lint is clean
+
+## Built check
+
+- run: bun test packages/x (proves G1)
+- check: lint (proves G2)
+`;
+
+export const HEAD_A = 'a'.repeat(40);
+export const HEAD_B = 'b'.repeat(40);
+export const HEAD_C = 'c'.repeat(40);
+
+export const facts = (over: Partial<TaskFacts> = {}): TaskFacts => ({
+  task: 'F12',
+  project: 'unfiled',
+  stage: 'work',
+  kind: 'make',
+  size: 'small',
+  risk: 'low',
+  reviewTags: [],
+  performance: undefined,
+  specMarkdown: SPEC,
+  specApproved: true,
+  deadlineMs: undefined,
+  prUrl: 'https://github.com/o/r/pull/9',
+  holder: 'fy-lead',
+  ...over,
+});

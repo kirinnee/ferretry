@@ -1,0 +1,101 @@
+/**
+ * Builds the round runner from kernel ports (E10): the one place that knows which plugin answers which question, so `index.ts`
+ * adds a few lines and the runner, the service and the pure rules stay free of kernel types. A plugin that is off answers its port
+ * with a throw (see `adapters.ts`), so a tick leaves its runs where they are rather than reading the absence as an answer.
+ */
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { seconds } from '@ferretry/std';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
+import type { Reconciler } from '../reconcile.ts';
+import type { RoundStore } from '../round-store.ts';
+import type { LoopsStore } from '../store.ts';
+import {
+  boardAdapter,
+  ciAdapter,
+  commandsAdapter,
+  ferretsAdapter,
+  gitAdapter,
+  limitsAdapter,
+  wakeAdapter,
+} from './adapters.ts';
+import { RunStore } from './run-store.ts';
+import { RoundRunner } from './runner.ts';
+import { RunsService } from './runs-service.ts';
+
+/** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
+const ROUNDS_TICK_SECONDS = 15;
+const ROUNDS_JOB = 'loops-rounds';
+
+export interface RoundsWiring {
+  readonly service: RunsService;
+  readonly runner: RoundRunner;
+}
+
+export function buildRounds(input: {
+  readonly kernel: KernelPorts;
+  readonly db: WorkerDb;
+  readonly store: LoopsStore;
+  readonly rounds: RoundStore;
+  readonly ferrets: FerretsApi;
+  readonly reconciler: Reconciler;
+  readonly board: () => BoardApi | undefined;
+  readonly pulls: () => PullsApi | undefined;
+  readonly conversation: () => ConversationApi | undefined;
+  readonly placement: () => PlacementApi | undefined;
+}): RoundsWiring {
+  const { kernel } = input;
+  const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
+    kernel.log.warn(`loops: ${what}`, detail);
+  const runs = new RunStore(input.store, input.db);
+  const board = boardAdapter(input.board);
+  const ferrets = ferretsAdapter(input.ferrets);
+  const limits = limitsAdapter({
+    reconciler: input.reconciler,
+    machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
+    project: project => kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
+  });
+  const host = {
+    spawn: kernel.spawn,
+    clock: kernel.clock,
+    work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
+    placement: input.placement,
+  };
+  const commands = commandsAdapter(host);
+  const runner = new RoundRunner({
+    rounds: input.rounds,
+    runs,
+    board,
+    ferrets,
+    git: gitAdapter(host),
+    ci: ciAdapter(input.pulls),
+    commands,
+    wake: wakeAdapter(input.conversation, warn),
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    warn,
+  });
+  const service = new RunsService({
+    runs,
+    board,
+    ferrets,
+    limits,
+    commands,
+    runner,
+    nowMs: () => kernel.clock.nowMs(),
+    kick: () => kernel.jobs.kick(ROUNDS_JOB),
+  });
+  kernel.jobs.add({
+    id: ROUNDS_JOB,
+    schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
+    run: async () => {
+      await runner.tick();
+    },
+  });
+  return { service, runner };
+}
