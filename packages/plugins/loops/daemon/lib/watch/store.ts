@@ -29,6 +29,8 @@ export interface WatchRecord {
   readonly approvedDigest: string | null;
   readonly approvedBy: string | null;
   readonly startedAt: number;
+  /** Bumped by every start: a result of an older watch of this task is never written into a newer one. */
+  readonly generation: number;
 }
 
 interface WatchRow {
@@ -42,10 +44,11 @@ interface WatchRow {
   readonly approvedDigest: string | null;
   readonly approvedBy: string | null;
   readonly startedAt: number;
+  readonly generation: number;
 }
 
 const COLUMNS = `task, state, spec_json AS spec, stats_json AS stats, broken_reported AS brokenReported, lead, creator,
-  approved_digest AS approvedDigest, approved_by AS approvedBy, started_at AS startedAt`;
+  approved_digest AS approvedDigest, approved_by AS approvedBy, started_at AS startedAt, generation`;
 
 const unwrap = <T>(result: DbResult<T>): T => {
   if (!result.ok) throw new LoopsStoreError(result.error);
@@ -64,6 +67,7 @@ const recordOf = (row: WatchRow): WatchRecord => ({
   approvedDigest: row.approvedDigest,
   approvedBy: row.approvedBy,
   startedAt: row.startedAt,
+  generation: row.generation,
 });
 
 export interface NewWatch {
@@ -77,10 +81,21 @@ export interface NewWatch {
   readonly startedAt: number;
 }
 
+/** A wake that was not sent: kept so it is sent again by itself, with the same send id. */
+export interface UnsentWake {
+  readonly task: string;
+  readonly lead: string;
+  readonly tickAt: number;
+  readonly sendId: string;
+  readonly message: string;
+}
+
 /** What one check writes: the new counter and flag, and the Log line of the tick it answers. */
 export interface CheckWrite {
   readonly stats: WatchStats;
   readonly brokenReported: boolean;
+  /** Set when the wake of this check could not be sent: it is stored in the same write as the check. */
+  readonly unsent?: { readonly sendId: string; readonly message: string };
   readonly check: {
     readonly tickAt: Instant;
     readonly at: Instant;
@@ -88,6 +103,9 @@ export interface CheckWrite {
     readonly reason: string;
   };
 }
+
+/** The wakes one watch may hold unsent: the newest are kept. */
+const MAX_UNSENT_WAKES = 20;
 
 const CountSchema = z.object({ n: z.number().int() });
 
@@ -152,11 +170,16 @@ export class WatchStore {
           params: [watch.task, watch.task],
         },
         {
-          sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at)
-                VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?)
+          sql: `DELETE FROM unsent_wakes WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
+          params: [watch.task, watch.task],
+        },
+        {
+          sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at, generation)
+                VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
                   broken_reported = 0, lead = excluded.lead, creator = excluded.creator, approved_digest = excluded.approved_digest,
-                  approved_by = excluded.approved_by, started_at = excluded.started_at
+                  approved_by = excluded.approved_by, started_at = excluded.started_at,
+                  generation = watches.generation + 1
                   WHERE watches.state <> 'active'`,
           params: [
             watch.task,
@@ -195,20 +218,28 @@ export class WatchStore {
   }
 
   /**
-   * Records one finished check, only if the watch is still `active` and its last tick is still `before`'s. Answers
-   * `recorded`, or `stale` (a stop, a restart or a duplicate got there first: nothing was written, the check does not count).
+   * Records one finished check, only if the watch is still the SAME watch (its generation), still `active` and its last tick is
+   * still `before`'s. Answers `recorded`, or `stale` (a stop, a restart or a duplicate got there first: nothing was written, the
+   * check does not count). A wake that could not be sent is stored in the same write.
    */
-  async record(task: string, before: WatchStats, write: CheckWrite): Promise<'recorded' | 'stale'> {
+  async record(task: string, before: WatchRecord, write: CheckWrite): Promise<'recorded' | 'stale'> {
     const tick = epochMs(write.check.tickAt);
     const answer = await this.stamped(
       SELF_CALLER,
-      `check:${task}:${String(tick)}`,
+      `check:${task}:${String(before.generation)}:${String(tick)}`,
       { op: 'check', task, tick, stats: write.stats },
       [
         {
           sql: `UPDATE watches SET stats_json = ?, broken_reported = ?
-                  WHERE task = ? AND state = 'active' AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
-          params: [JSON.stringify(write.stats), write.brokenReported ? 1 : 0, task, lastTickText(before)],
+                  WHERE task = ? AND state = 'active' AND generation = ?
+                    AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
+          params: [
+            JSON.stringify(write.stats),
+            write.brokenReported ? 1 : 0,
+            task,
+            before.generation,
+            lastTickText(before.stats),
+          ],
           expectChanges: 1,
         },
         {
@@ -221,34 +252,96 @@ export class WatchStore {
                   (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
           params: [task, task, MAX_WATCH_LOG - 1],
         },
+        ...(write.unsent === undefined
+          ? []
+          : [
+              {
+                sql: `INSERT INTO unsent_wakes (task, tick_at, send_id, message) VALUES (?, ?, ?, ?) ON CONFLICT (task, tick_at) DO NOTHING`,
+                params: [task, tick, write.unsent.sendId, write.unsent.message],
+              },
+              {
+                sql: `DELETE FROM unsent_wakes WHERE task = ? AND tick_at < coalesce(
+                        (SELECT tick_at FROM unsent_wakes WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
+                params: [task, task, MAX_UNSENT_WAKES - 1],
+              },
+            ]),
       ],
       task,
     );
     return answer === 'stale' ? 'stale' : 'recorded';
   }
 
-  /** Moves an active watch to `stopped` or `ended` with the counter Part D computed, guarded like {@link record}. */
-  async finish(
-    task: string,
-    before: WatchStats,
-    state: 'stopped' | 'ended',
-    stats: WatchStats,
-  ): Promise<'done' | 'stale'> {
+  /**
+   * A check that does NOT count (its probe ran past its time): the tick is CONSUMED, as a missed one, so the next fire does
+   * not run the probe again for it. No Log line, no counter. Guarded like {@link record}.
+   */
+  async consume(task: string, before: WatchRecord, tick: Instant): Promise<'consumed' | 'stale'> {
     const answer = await this.stamped(
       SELF_CALLER,
-      `finish:${task}:${state}:${stats.startedAt}:${lastTickText(before)}`,
-      { op: 'finish', task, state, stats },
+      `consume:${task}:${String(before.generation)}:${String(epochMs(tick))}`,
+      { op: 'consume', task, tick: epochMs(tick) },
       [
         {
-          sql: `UPDATE watches SET state = ?, stats_json = ?
-                  WHERE task = ? AND state = 'active' AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
-          params: [state, JSON.stringify(stats), task, lastTickText(before)],
+          sql: `UPDATE watches SET stats_json = json_set(stats_json, '$.lastTickAt', ?)
+                  WHERE task = ? AND state = 'active' AND generation = ?
+                    AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
+          params: [tick, task, before.generation, lastTickText(before.stats)],
           expectChanges: 1,
         },
       ],
       task,
     );
+    return answer === 'stale' ? 'stale' : 'consumed';
+  }
+
+  /** Moves an active watch to `stopped` or `ended` with the counter Part D computed, guarded like {@link record}. */
+  async finish(
+    task: string,
+    before: WatchRecord,
+    state: 'stopped' | 'ended',
+    stats: WatchStats,
+  ): Promise<'done' | 'stale'> {
+    const answer = await this.stamped(
+      SELF_CALLER,
+      `finish:${task}:${String(before.generation)}:${state}:${lastTickText(before.stats)}`,
+      { op: 'finish', task, state, stats },
+      [
+        {
+          sql: `UPDATE watches SET state = ?, stats_json = ?
+                  WHERE task = ? AND state = 'active' AND generation = ?
+                    AND coalesce(json_extract(stats_json, '$.lastTickAt'), '') = ?`,
+          params: [state, JSON.stringify(stats), task, before.generation, lastTickText(before.stats)],
+          expectChanges: 1,
+        },
+        // A stopped watch tells nobody anything more; an ended one still delivers what it could not send.
+        ...(state === 'stopped' ? [{ sql: 'DELETE FROM unsent_wakes WHERE task = ?', params: [task] }] : []),
+      ],
+      task,
+    );
     return answer === 'stale' ? 'stale' : 'done';
+  }
+
+  /** Wakes waiting to be sent again, oldest first; one older than `notBeforeMs` is not offered again (a lead told a day late is told nothing). */
+  async unsent(limit: number, notBeforeMs: number): Promise<readonly UnsentWake[]> {
+    return unwrap(
+      await this.db.page<UnsentWake>(
+        `SELECT u.task AS task, w.lead AS lead, u.tick_at AS tickAt, u.send_id AS sendId, u.message AS message
+           FROM unsent_wakes u JOIN watches w ON w.task = u.task
+           WHERE w.state <> 'stopped' AND u.tick_at >= ? ORDER BY u.tick_at, u.task LIMIT ?`,
+        [notBeforeMs, limit],
+      ),
+    );
+  }
+
+  /** The wake was sent: it is not kept. */
+  async sent(task: string, tickAt: number): Promise<void> {
+    await this.stamped(
+      SELF_CALLER,
+      `sent:${task}:${String(tickAt)}`,
+      { op: 'sent', task, tickAt },
+      [{ sql: 'DELETE FROM unsent_wakes WHERE task = ? AND tick_at = ?', params: [task, tickAt] }],
+      task,
+    );
   }
 
   private async stamped(

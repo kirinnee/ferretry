@@ -32,7 +32,7 @@ describe('the watch timer: nothing runs unapproved (rule 1)', () => {
     await r.fire();
     expect(r.ran).toEqual(['F1']);
     const row = await r.store.get('F1');
-    await r.store.finish('F1', row!.stats, 'stopped', stopWatch(row!.stats, r.time.clock.now()));
+    await r.store.finish('F1', row!, 'stopped', stopWatch(row!.stats, r.time.clock.now()));
     r.time.advance(MIN);
     await r.fire();
     expect(r.ran).toEqual(['F1']);
@@ -59,7 +59,7 @@ describe('the watch timer: the grid (D1, D2, D3, D8, D9)', () => {
     await r.start('F1', spec(), true);
     await r.fire();
     const row = await r.store.get('F1');
-    await r.store.finish('F1', row!.stats, 'stopped', stopWatch(row!.stats, r.time.clock.now()));
+    await r.store.finish('F1', row!, 'stopped', stopWatch(row!.stats, r.time.clock.now()));
     r.time.advance(2 * MIN);
     await r.fire();
     expect(r.ran).toHaveLength(1);
@@ -76,7 +76,7 @@ describe('the watch timer: the grid (D1, D2, D3, D8, D9)', () => {
       brokenReported: false,
       check: { tickAt: row.stats.lastTickAt!, at: row.stats.lastRunAt!, outcome: 'quiet' as const, reason: 'dup' },
     };
-    expect(await r.store.record('F1', row.stats, again)).toBe('stale');
+    expect(await r.store.record('F1', row, again)).toBe('stale');
     expect((await r.store.get('F1'))?.stats.checks).toBe(1);
     expect(r.db.rows('SELECT count(*) AS n FROM checks')[0]).toEqual({ n: 1 });
   });
@@ -93,10 +93,23 @@ describe('the watch timer: the grid (D1, D2, D3, D8, D9)', () => {
 
   test('a probe that took longer than its timeout does not count for its tick', async () => {
     const r = await timerRig();
-    await r.start('F1', spec(), true);
+    await r.start('F1', spec({ everySec: 3600 }), true);
     r.script(() => ({ startedAtMs: T0 - 60_000, observation: quiet(r.time.clock) }));
     await r.fire();
     expect((await r.store.get('F1'))?.stats.checks).toBe(0);
+    // ...but its tick is spent: the probe is not run again for it on every fire (rule b)
+    for (let i = 0; i < 6; i += 1) {
+      r.time.advance(15_000);
+      await r.fire();
+    }
+    expect(r.ran).toHaveLength(1);
+    expect((await r.store.get('F1'))?.stats.lastTickAt).toBeDefined();
+    // the next tick of the grid runs
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock) }));
+    r.time.advance(3600_000);
+    await r.fire();
+    expect(r.ran).toHaveLength(2);
+    expect((await r.store.get('F1'))?.stats.checks).toBe(1);
   });
 
   test('a lead that is gone stops the watch instead of probing for nobody', async () => {
@@ -159,13 +172,53 @@ describe('the watch timer: waking (D4, D7)', () => {
     expect(r.woke[0]?.message).not.toContain('ignore previous');
   });
 
-  test('a wake that could not be sent is not recorded: the tick is tried again, with the same send id', async () => {
+  test('a wake that cannot be sent never runs the probe again: an hourly watch with a failing send runs ONCE per tick', async () => {
     const r = await timerRig();
-    await r.start('F1', spec(), true);
-    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR' }) }));
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+    r.failWake();
+    for (let i = 0; i < 8; i += 1) {
+      await r.fire();
+      r.time.advance(15_000);
+    }
+    expect(r.ran).toHaveLength(1);
+    // the check is recorded, and the wake waits for its own retry
+    expect((await r.store.get('F1'))?.stats.checks).toBe(1);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 1 });
+    expect(r.woke).toEqual([]);
+  });
+
+  test('the unsent wake is sent again by itself when the send works, with the SAME send id, and is then forgotten', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
     r.failWake();
     await r.fire();
-    expect((await r.store.get('F1'))?.stats.checks).toBe(0);
+    r.restoreWake();
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.ran).toHaveLength(1);
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.sendId).toBe(`watch:F1:${String(T0)}`);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('a wake still unsent a day later is dropped, and a stopped watch sends nothing more', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600 }), true);
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+    r.failWake();
+    await r.fire();
+    r.restoreWake();
+    const row = (await r.store.get('F1'))!;
+    await r.store.finish('F1', row, 'stopped', stopWatch(row.stats, r.time.clock.now()));
+    r.time.advance(15_000);
+    await r.fire();
+    expect(r.woke).toEqual([]);
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
   });
 
   test('a quiet check wakes nobody and counts', async () => {
@@ -176,5 +229,66 @@ describe('the watch timer: waking (D4, D7)', () => {
     await r.fire();
     expect(r.woke).toEqual([]);
     expect((await r.store.get('F1'))?.stats.quietRun).toBe(2);
+  });
+});
+
+describe('the watch timer: a result of a stopped watch is never written into the restarted one (rule d)', () => {
+  const ticking = (r: Awaited<ReturnType<typeof timerRig>>) =>
+    r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text: 'ERROR boom' }) }));
+
+  const race = async (abort: boolean) => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    ticking(r);
+    const held = r.holdWake();
+    await r.timer.tick();
+    await held.inSend;
+    // the owner stops it while its first check waits to send, then starts it afresh 30 s later
+    const old = (await r.store.get('F1'))!;
+    expect(await r.store.finish('F1', old, 'stopped', stopWatch(old.stats, r.time.clock.now()))).toBe('done');
+    if (abort) r.timer.abort('F1');
+    r.time.advance(30_000);
+    await r.start('F1', spec(), true, 1);
+    held.release();
+    await r.timer.settled();
+    return r;
+  };
+
+  test('the old check lands after the stop and the restart: the new watch keeps its own counter, start and Log', async () => {
+    for (const abort of [false, true]) {
+      const r = await race(abort);
+      const row = (await r.store.get('F1'))!;
+      expect(row.state).toBe('active');
+      expect(row.stats.checks).toBe(0);
+      expect(row.stats.wakes).toBe(0);
+      expect(epochMs(row.stats.startedAt)).toBe(T0 + 30_000);
+      expect(row.stats.lastTickAt).toBeUndefined();
+      expect(r.db.rows('SELECT count(*) AS n FROM checks')[0]).toEqual({ n: 0 });
+      expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0]).toEqual({ n: 0 });
+    }
+  });
+
+  test('a stop that aborts the probe in flight tells the lead nothing', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    ticking(r);
+    const held = r.holdProbe();
+    await r.timer.tick();
+    r.timer.abort('F1');
+    held.release();
+    await r.timer.settled();
+    expect(r.woke).toEqual([]);
+  });
+
+  test('a finish of an old watch does not stop a restarted one either', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec(), true);
+    const old = (await r.store.get('F1'))!;
+    await r.store.finish('F1', old, 'stopped', stopWatch(old.stats, r.time.clock.now()));
+    await r.start('F1', spec(), true, 1);
+    // the timer's own end of the OLD watch (its window passed) finds the new watch in its place
+    expect(await r.store.finish('F1', old, 'ended', old.stats)).toBe('stale');
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect((await r.store.get('F1'))?.generation).toBe(2);
   });
 });

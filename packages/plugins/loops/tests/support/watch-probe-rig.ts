@@ -1,5 +1,5 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { WatchSpec } from '../../contract/index.ts';
 import { type ApprovedWatch, approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
@@ -49,10 +49,12 @@ export const probeRunner = (input: {
     command: readonly string[],
   ) => Promise<ReturnType<typeof ok<readonly string[]>> | ReturnType<typeof err<string>>>;
   github?: GithubReader;
+  /** The clock the runner's deadline reads (default: one whose timers never fire). */
+  clock?: Pick<Clock, 'after'>;
 }) =>
   new ProbeRunner({
     spawn: input.spawn,
-    clock: virtualClock().clock,
+    clock: { ...virtualClock().clock, ...input.clock } as Clock,
     place: input.place ?? (async (_ferret, command) => ok(command)),
     work: () => input.root ?? folderRoot(input.folder),
     github: input.github,
@@ -60,3 +62,11 @@ export const probeRunner = (input: {
 
 export const commandSpec = (target: string, timeoutSec = 5): WatchSpec =>
   makeSpec({ probe: { kind: 'command', target, timeoutSec }, rules: [{ kind: 'contains', text: 'ERROR' }] });
+
+/** A clock whose `after` is the real one: for a probe over a real child, where the deadline must really fire. */
+export const realTimers: Pick<Clock, 'after'> = {
+  after: (delay, fn) => {
+    const timer = setTimeout(fn, Number(delay));
+    return () => clearTimeout(timer);
+  },
+};

@@ -71,7 +71,8 @@ export const LOOPS_SCHEMA: readonly string[] = [
      creator TEXT NOT NULL,
      approved_digest TEXT,
      approved_by TEXT,
-     started_at INTEGER NOT NULL) WITHOUT ROWID`,
+     started_at INTEGER NOT NULL,
+     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
   "CREATE INDEX watches_active ON watches (state) WHERE state = 'active'",
   // The Log: one row per tick that was checked. The primary key is what makes a retried write a no-op.
   `CREATE TABLE checks (
@@ -80,5 +81,13 @@ export const LOOPS_SCHEMA: readonly string[] = [
      at INTEGER NOT NULL,
      outcome TEXT NOT NULL CHECK (outcome IN ('quiet','wake')),
      reason TEXT NOT NULL,
+     PRIMARY KEY (task, tick_at)) WITHOUT ROWID`,
+  // A wake that could not be sent (Conversation off, a refused send) waits here, to be sent again WITHOUT running the probe again.
+  // The send id is the one the first try used, so a wake that did get through is still one message.
+  `CREATE TABLE unsent_wakes (
+     task TEXT NOT NULL,
+     tick_at INTEGER NOT NULL,
+     send_id TEXT NOT NULL,
+     message TEXT NOT NULL,
      PRIMARY KEY (task, tick_at)) WITHOUT ROWID`,
 ];

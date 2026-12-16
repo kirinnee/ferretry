@@ -149,7 +149,9 @@ export default definePlugin({
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
-      // E12: the watch store. Anyone may read one; a ferret's start waits for the owner's approval, which only a person gives.
+      // E12: the watch store. Anyone may read one. A start asks fleet.use, so a --limited device or a ferret can make one, but it is
+      // stored WAITING unless the asker could approve it (`mayApprove`: a person with fleet.configure, and terminal.use for a command
+      // or file probe, read from the grants the boundary hands the handler: `consultsGrants`). /approve asks the same question.
       route('GET /v1/watches/:task', {
         minimum: 'operator',
         caller: 'any',
@@ -162,6 +164,7 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'any',
         capability: use,
+        consultsGrants: true,
         noStore: true,
         audit: watched,
         guard: TEXT,
@@ -180,6 +183,7 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         capability: configure,
+        consultsGrants: true,
         noStore: true,
         audit: configured,
         guard: TEXT,

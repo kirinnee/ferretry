@@ -15,6 +15,7 @@ import type { ZodType } from 'zod';
 import { WatchApproveRequestSchema, WatchStartRequestSchema } from '../contract/index.ts';
 import { loopCaller } from './lib/caller.ts';
 import { LoopsStoreError } from './lib/store.ts';
+import type { Asker } from './lib/watch/approval.ts';
 import type { WatchService } from './lib/watch/service.ts';
 
 const REQUEST_ID_HEADER = 'x-fy-request-id';
@@ -48,6 +49,12 @@ const cardOf = (call: Pick<CallContext, 'params'>): string => {
 const requestId = (call: Pick<CallContext, 'request'>): string =>
   headerValue(call.request, REQUEST_ID_HEADER) ?? crypto.randomUUID();
 
+/** The caller from the credential and the grants the owner gave them: what {@link mayApprove} reads. */
+const askerOf = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>): Asker => ({
+  caller: loopCaller(call),
+  governance: call.governance,
+});
+
 const answer = async (work: () => Promise<unknown>): Promise<ApiResponse> => {
   try {
     return jsonResponse(await work());
@@ -61,14 +68,14 @@ export function watchRoutes(service: WatchService) {
   return {
     'GET /v1/watches/:task': async (call: CallContext) => await answer(async () => await service.show(cardOf(call))),
     'POST /v1/watches/:task': async (call: CallContext) => {
-      const caller = loopCaller(call);
+      const asker = askerOf(call);
       const request = await body(call, WatchStartRequestSchema);
-      return await answer(async () => await service.start(caller, requestId(call), cardOf(call), request));
+      return await answer(async () => await service.start(asker, requestId(call), cardOf(call), request));
     },
     'POST /v1/watches/:task/approve': async (call: CallContext) => {
-      const caller = loopCaller(call);
+      const asker = askerOf(call);
       const request = await body(call, WatchApproveRequestSchema);
-      return await answer(async () => await service.approve(caller, requestId(call), cardOf(call), request));
+      return await answer(async () => await service.approve(asker, requestId(call), cardOf(call), request));
     },
     'POST /v1/watches/:task/stop': async (call: CallContext) => {
       const caller = loopCaller(call);

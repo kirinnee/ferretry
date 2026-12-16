@@ -37,6 +37,39 @@ describe('a watch spec is checked when it is written (D6)', () => {
     expect(refusal(base({ kind: 'http', target: 'https://example.com/health' }))).toBeUndefined();
   });
 
+  test('an http target that is not a URL is REFUSED, never a throw (a typo is a 400, not a 500)', () => {
+    for (const target of ['not a url', 'http://', 'https://a b', '://x', 'example.com/health'])
+      expect(() => refusal(base({ kind: 'http', target }))).not.toThrow();
+    for (const target of ['not a url', 'http://', 'https://a b'])
+      expect(refusal(base({ kind: 'http', target }))).toContain('URL');
+  });
+
+  test('a target or a wake with a control, bidirectional or zero-width character is refused: the owner must see what runs', () => {
+    const hidden = [
+      '\r',
+      '\x1b',
+      '\x07',
+      '\x7f',
+      '\x85',
+      '\u202e',
+      '\u2066',
+      '\u200b',
+      '\u200d',
+      '\ufeff',
+      '\u2028',
+      '\n',
+    ];
+    for (const char of hidden) {
+      for (const kind of ['command', 'file']) {
+        expect(refusal(base({ kind, target: `tail -n 5 app.log${char}x` }))).toContain('control');
+      }
+      expect(refusal(base({ kind: 'http', target: `https://example.com/${char}` }))).toBeDefined();
+      expect(refusal(base({ kind: 'command', target: 'true' }, { wake: `:aniya${char}` }))).toBeDefined();
+    }
+    // a tab is a space the eye sees; everything else printable is fine
+    expect(refusal(base({ kind: 'command', target: 'awk\t-F: 1 f | head -n 2 # ünï ✓' }))).toBeUndefined();
+  });
+
   test('a file probe stays inside the lead folder', () => {
     expect(refusal(base({ kind: 'file', target: '/etc/passwd' }))).toContain('inside');
     expect(refusal(base({ kind: 'file', target: '../../etc/passwd' }))).toContain('inside');

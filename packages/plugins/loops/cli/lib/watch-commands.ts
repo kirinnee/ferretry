@@ -51,17 +51,24 @@ export const parseRuleFlag = (word: string): { readonly rule: unknown } | { read
   };
 };
 
+/** Anything the eye cannot read as itself is shown as an escape: a second guard behind the write check (a stored row is read too). */
+export const printable = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+    char === '\t' ? char : `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`,
+  );
+
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
     `${row.task}  ${row.state}  ${row.approval === 'approved' ? 'approved' : 'WAITING FOR THE OWNER: nothing runs until `fy watch approve`'}`,
-    `probe: ${row.spec.probe.kind}  ${row.spec.probe.target}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
-    `wakes: ${row.spec.wake} (${row.lead})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
-    `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => JSON.stringify(rule)).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
+    `probe: ${row.spec.probe.kind}  ${printable(row.spec.probe.target)}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
+    `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
+    `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
     `digest: ${row.digest}`,
   ];
-  for (const check of row.recent.slice(0, 5)) lines.push(`  ${check.tickAt}  ${check.outcome}  ${check.reason}`);
+  for (const check of row.recent.slice(0, 5))
+    lines.push(`  ${check.tickAt}  ${check.outcome}  ${printable(check.reason)}`);
   return `${lines.join('\n')}\n`;
 }
 

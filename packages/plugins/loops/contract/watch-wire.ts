@@ -15,6 +15,14 @@ import { type WatchSpec, WatchSpecSchema } from './watch/index.ts';
 const GITHUB_TARGET = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}(?:#[1-9][0-9]{0,8})?$/u;
 
 /**
+ * Text a person is shown and approves must be text they can SEE: no C0 control (a tab apart), DEL, C1, bidi override or
+ * zero-width format character, and no line or paragraph separator. One of those lets a command print as another (a carriage
+ * return or an escape sequence rewrites the line a terminal shows; a bidi override reorders it).
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+export const hasUnseenCharacters = (text: string): boolean => UNSEEN.test(text.replaceAll('\t', ''));
+
+/**
  * A watch spec as it may be STARTED: Part D's schema plus the refusals that only make sense when somebody writes one. The
  * stored form is the same type, so a stored watch is always one that passed these.
  */
@@ -25,11 +33,23 @@ export const StartableWatchSpecSchema = WatchSpecSchema.superRefine((watch, ctx)
   };
   if (target.trim() === '') return refuse('a probe needs a target, and a blank one names nothing');
   if (target.includes('\0')) return refuse('a probe target cannot hold a NUL byte');
+  if (hasUnseenCharacters(target))
+    return refuse(
+      'a probe target cannot hold a control, bidirectional or zero-width character: the owner must see what runs',
+    );
+  if (hasUnseenCharacters(watch.wake))
+    ctx.addIssue({
+      code: 'custom',
+      message: 'the ferret to wake cannot hold a control, bidirectional or zero-width character',
+      path: ['wake'],
+    });
   if (kind === 'github' && !GITHUB_TARGET.test(target))
     return refuse('a github target is owner/repo or owner/repo#number');
   if (kind === 'file' && (target.startsWith('/') || target.split('/').includes('..')))
     return refuse("a file probe names a path inside the lead's folder, relative to it, with no `..`");
   if (kind === 'http') {
+    // `new URL` THROWS on a non-URL, and zod runs this after Part D's own checks failed: a typo is a 400, never a 500.
+    if (!URL.canParse(target)) return refuse('an http target is a full URL, such as https://example.com/health');
     const url = new URL(target);
     if (url.username !== '' || url.password !== '')
       return refuse('a URL with a name or password in it is refused: a watch never carries a secret');

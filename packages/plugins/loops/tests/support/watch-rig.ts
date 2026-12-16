@@ -56,9 +56,11 @@ export async function timerRig(
   const runs: ProbeRun[] = [];
   const ran: string[] = [];
   let next: (() => ProbeRun) | undefined;
+  let probeGate: Promise<void> | undefined;
   const runner = {
     run: async (approved: { task: string }) => {
       ran.push(approved.task);
+      await probeGate;
       const scripted = next?.() ?? { startedAtMs: time.clock.nowMs(), observation: quiet(time.clock) };
       runs.push(scripted);
       return scripted;
@@ -66,8 +68,12 @@ export async function timerRig(
   } as unknown as ProbeRunner;
   const woke: { lead: string; sendId: string; message: string }[] = [];
   let wakeOk = true;
+  let gate: Promise<void> | undefined;
+  let entered: (() => void) | undefined;
   const wake: WakeSender = {
     send: async (lead, sendId, message) => {
+      entered?.();
+      await gate;
       if (!wakeOk) return false;
       woke.push({ lead, sendId, message });
       return true;
@@ -83,8 +89,8 @@ export async function timerRig(
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
   });
-  const start = async (task: string, watch: WatchSpec, approved: boolean) =>
-    await store.start('owner', `start-${task}`, {
+  const start = async (task: string, watch: WatchSpec, approved: boolean, again = 0) =>
+    await store.start('owner', `start-${task}-${String(again)}`, {
       task,
       spec: watch,
       stats: emptyStats(time.clock.now()),
@@ -105,6 +111,20 @@ export async function timerRig(
     start,
     script: (fn: () => ProbeRun) => (next = fn),
     failWake: () => (wakeOk = false),
+    restoreWake: () => (wakeOk = true),
+    /** Holds every probe until `release()` (a probe still running when a stop arrives). */
+    holdProbe: () => {
+      const release = Promise.withResolvers<void>();
+      probeGate = release.promise;
+      return { release: () => release.resolve() };
+    },
+    /** Holds every wake send until `release()`; `inSend` settles when one is waiting. */
+    holdWake: () => {
+      const release = Promise.withResolvers<void>();
+      const inSend = new Promise<void>(resolve => (entered = resolve));
+      gate = release.promise;
+      return { release: () => release.resolve(), inSend };
+    },
     /** One timer fire and every probe it started, finished. */
     fire: async () => {
       await timer.tick();

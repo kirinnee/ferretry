@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { SpawnPort, SpawnResult, SpawnRunOptions } from '@ferretry/kernel/contract';
+import type { ChildHandle, SpawnOptions, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import { approvedWatch, specDigest } from '../../daemon/lib/watch/approval.ts';
 import { httpArgv, lastNumber } from '../../daemon/lib/watch/probes.ts';
@@ -11,23 +11,91 @@ import { spec } from '../support/watch-rig.ts';
 interface Call {
   readonly program: string;
   readonly args: readonly string[];
-  readonly options: SpawnRunOptions | undefined;
+  readonly options: SpawnOptions | undefined;
 }
-const recorder = (result: Partial<SpawnResult> = {}) => {
+
+const streamOf = (text: string): ReadableStream<Uint8Array> =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text));
+      controller.close();
+    },
+  });
+
+/** A child that has already finished with this exit code and output. */
+const finished = (result: { exitCode?: number; stdout?: string; stderr?: string }): ChildHandle => ({
+  pid: 1,
+  stdout: streamOf(result.stdout ?? 'ok'),
+  stderr: streamOf(result.stderr ?? ''),
+  write: () => undefined,
+  kill: () => undefined,
+  exited: Promise.resolve(result.exitCode ?? 0),
+  pipes: [],
+  closePipes: () => undefined,
+});
+
+const portOf = (make: (call: Call) => ChildHandle) => {
   const calls: Call[] = [];
   const port: SpawnPort = {
-    run: async (program, args, options) => {
-      calls.push({ program, args, options });
-      return { exitCode: 0, signal: null, stdout: 'ok', stderr: '', ...result };
+    run: async () => {
+      throw new Error('a probe streams its output: it never uses run');
     },
     runBytes: async () => {
       throw new Error('not used');
     },
-    start: () => {
-      throw new Error('not used');
+    start: (program, args, options) => {
+      const call = { program, args, options };
+      calls.push(call);
+      return make(call);
     },
   };
   return { port, calls };
+};
+
+const recorder = (result: { exitCode?: number; stdout?: string; stderr?: string } = {}) =>
+  portOf(() => finished(result));
+
+/** A clock whose timers fire when the test says so. */
+const handClock = () => {
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  let now = 0;
+  return {
+    clock: {
+      after: (delay: unknown, fn: () => void) => {
+        const timer = { at: now + Number(delay), fn, live: true };
+        timers.push(timer);
+        return () => {
+          timer.live = false;
+        };
+      },
+    },
+    advance: (ms: number) => {
+      now += ms;
+      for (const timer of timers) if (timer.live && timer.at <= now) (timer.live = false), timer.fn();
+    },
+  };
+};
+
+/** A child that runs until it is killed, then ends with 128 + the signal, as the kernel reports it. */
+const hanging = () => {
+  const killed: string[] = [];
+  const ended = Promise.withResolvers<number>();
+  let close: () => void = () => undefined;
+  const handle: ChildHandle = {
+    ...finished({}),
+    stdout: new ReadableStream<Uint8Array>({
+      start: controller => {
+        close = () => controller.close();
+      },
+    }),
+    kill: name => {
+      killed.push(name ?? 'SIGTERM');
+      close();
+      ended.resolve(name === 'SIGKILL' ? 137 : 143);
+    },
+    exited: ended.promise,
+  };
+  return { handle, killed };
 };
 const signal = new AbortController().signal;
 
@@ -63,8 +131,9 @@ describe('a command probe runs as the lead, sealed and bounded (rules 2-4)', () 
     expect(call.options?.sealed).toBe(true);
     expect(call.options?.forFerret).toBe(LEAD);
     expect(call.options?.cwd as string).toBe('/work/lead');
-    expect(Number(call.options?.timeout)).toBe(7000);
-    expect(call.options?.maxBytes).toBe(1024 * 1024);
+    // the child leads its own group, and the deadline is ours (it is killed by the clock, not by a byte cap)
+    expect(call.options?.ownGroup).toBe(true);
+    expect(call.options?.timeout).toBeUndefined();
     // the spec can never hand the child an environment or stdin
     expect(call.options?.env).toBeUndefined();
     expect(call.options?.stdin).toBeUndefined();
@@ -87,9 +156,73 @@ describe('a command probe runs as the lead, sealed and bounded (rules 2-4)', () 
     expect(r.calls).toEqual([]);
   });
 
-  test('a child ended by a signal is a timeout; a spawn that throws is a failed probe, never an exception', async () => {
-    const killed = probeRunner({ spawn: recorder({ exitCode: null, signal: 'SIGTERM' }).port, folder: '/w' });
-    expect((await killed.run(approve(commandSpec('sleep 99')), signal)).observation.status).toBe('timeout');
+  test('a child that is killed by something else (a signal, an OOM kill) is an ERROR that says so, never a timeout', async () => {
+    for (const exitCode of [137, 143, 139]) {
+      const got = await probeRunner({ spawn: recorder({ exitCode, stdout: '' }).port, folder: '/w' }).run(
+        approve(commandSpec('sleep 99')),
+        signal,
+      );
+      expect(got.observation.status).toBe('error');
+    }
+  });
+
+  test('the deadline is the only timeout: the child is sent SIGTERM at timeoutSec, SIGKILL a second later', async () => {
+    const child = hanging();
+    const time = handClock();
+    const run = probeRunner({ spawn: portOf(() => child.handle).port, folder: '/w', clock: time.clock });
+    const pending = run.run(approve(commandSpec('sleep 99', 5)), signal);
+    await Bun.sleep(5);
+    time.advance(4_999);
+    expect(child.killed).toEqual([]);
+    time.advance(1);
+    const got = await pending;
+    expect(got.observation.status).toBe('timeout');
+    expect(child.killed[0]).toBe('SIGTERM');
+  });
+
+  test('a stop kills the child at once and the result is not a timeout', async () => {
+    const child = hanging();
+    const time = handClock();
+    const control = new AbortController();
+    const run = probeRunner({ spawn: portOf(() => child.handle).port, folder: '/w', clock: time.clock });
+    const pending = run.run(approve(commandSpec('sleep 99', 50)), control.signal);
+    await Bun.sleep(5);
+    control.abort();
+    expect((await pending).observation.status).toBe('error');
+    expect(child.killed).toEqual(['SIGKILL']);
+  });
+
+  test('2 MiB of output with the marker at the END is read whole to its end: ok, and the marker is in the text', async () => {
+    const big = `${'x'.repeat(2 * 1024 * 1024)}\nERROR-AT-END\n`;
+    const got = await probeRunner({ spawn: recorder({ stdout: big }).port, folder: '/w' }).run(
+      approve(commandSpec('cat app.log')),
+      signal,
+    );
+    expect(got.observation.status).toBe('ok');
+    expect(got.observation.truncated).toBe(true);
+    expect(got.observation.text).toContain('ERROR-AT-END');
+  });
+
+  test('output in many chunks keeps only the tail in memory and still ends with the last bytes', async () => {
+    const chunks = Array.from({ length: 300 }, (_, index) => `line ${String(index)} ${'y'.repeat(10_000)}\n`);
+    const stdout = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.enqueue(new TextEncoder().encode('ERROR final\n'));
+        controller.close();
+      },
+    });
+    const got = await probeRunner({
+      spawn: portOf(() => ({ ...finished({}), stdout })).port,
+      folder: '/w',
+    }).run(approve(commandSpec('tail -f x')), signal);
+    expect(got.observation.status).toBe('ok');
+    expect(got.observation.text).toContain('ERROR final');
+    expect(got.observation.text).toContain('line 299');
+    expect(got.observation.text).not.toContain('line 0 ');
+  });
+
+  test('a spawn that throws is a failed probe, never an exception', async () => {
     const boom: SpawnPort = {
       run: async () => {
         throw new Error('no such program');
@@ -168,6 +301,17 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
     expect(r.calls[0]?.program).toBe('curl');
     expect(got.value).toBe(503);
     expect(got.text).toBe('body text');
+    const bigBody = recorder({ stdout: `${'b'.repeat(900_000)}\n200` });
+    const wide = (
+      await probeRunner({ spawn: bigBody.port, folder: '/w' }).run(
+        approve(spec({ probe: { kind: 'http', target: 'https://example.com/big', timeoutSec: 9 } })),
+        signal,
+      )
+    ).observation;
+    // a body over the head cap with no Content-Length is read, not mistaken for a timeout
+    expect(wide.status).toBe('ok');
+    expect(wide.value).toBe(200);
+    expect(wide.truncated).toBe(true);
     const slow = recorder({ exitCode: 28 });
     expect(
       (

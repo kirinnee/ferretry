@@ -5,7 +5,11 @@
  *
  * Rules kept here: a watch with no matching approval never runs (rule 1); a stopped watch is never due (D1); one probe per
  * watch at a time and at most `maxProbes` at once (rule 4); the lead must still exist, or the watch stops; a result that lands
- * after a stop, a restart or the window's end is dropped by the store's guard and never counted (D2, D3).
+ * after a stop, a restart or the window's end is dropped by the store's guard (state, generation and last tick) and never
+ * counted (D2, D3).
+ *
+ * A probe runs ONCE per tick, whatever happens after it: a wake that cannot be sent is kept (with its send id) and sent again
+ * on its own, and a check that does not count still uses up its tick. Neither ever runs the probe again.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
@@ -18,6 +22,8 @@ import type { WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
+/** A wake that still cannot be sent after this long is dropped: a lead told a day late is told nothing useful. */
+const WAKE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface TimerDeps {
   readonly store: WatchStore;
@@ -39,13 +45,14 @@ export class WatchTimer {
 
   /** Starts every probe that is due and returns; `settled()` waits for them. */
   async tick(): Promise<void> {
+    await this.retryWakes();
     const now = this.deps.clock.now();
     const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
     for (const row of rows) {
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
-        await this.deps.store.finish(row.task, row.stats, 'ended', row.stats);
+        await this.deps.store.finish(row.task, row, 'ended', row.stats);
         continue;
       }
       if (step.kind !== 'run') continue;
@@ -80,18 +87,40 @@ export class WatchTimer {
     for (const control of this.#flying.values()) control.abort();
   }
 
+  /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
+  private async retryWakes(): Promise<void> {
+    const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
+    for (const wake of waiting)
+      if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
+        await this.deps.store.sent(wake.task, wake.tickAt);
+  }
+
+  /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
+  private async send(lead: FerretId, sendId: string, message: string): Promise<boolean> {
+    try {
+      return await this.deps.wake.send(lead, sendId, message);
+    } catch (error) {
+      this.deps.warn('a watch wake could not be sent', { error: String(error) });
+      return false;
+    }
+  }
+
   private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
     const approved = approvedWatch(row);
     if (approved === undefined) return;
     if (!(await this.deps.leadExists(approved.lead))) {
       // Nobody to wake: the watch cannot do its one job. It stops, with the stop recorded (Part D's `stopWatch`).
-      await this.deps.store.finish(row.task, row.stats, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
+      await this.deps.store.finish(row.task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
       return;
     }
     const run = await this.deps.runner.run(approved, control.signal);
     if (control.signal.aborted) return;
     const finishedMs = epochMs(run.observation.at);
-    if (!countsForTick(row.spec, run.startedAtMs, finishedMs)) return;
+    // A probe that ran past its time does not count, but its tick is spent: running it again at once would be a loop.
+    if (!countsForTick(row.spec, run.startedAtMs, finishedMs)) {
+      await this.deps.store.consume(row.task, row, tick);
+      return;
+    }
     const settled = settle({
       spec: row.spec,
       stats: row.stats,
@@ -101,17 +130,19 @@ export class WatchTimer {
       brokenAfter: this.deps.settings().brokenAfter,
       format: pacificTime,
     });
+    let unsent: { readonly sendId: string; readonly message: string } | undefined;
     if (settled.wake !== undefined) {
-      const sent = await this.deps.wake.send(
-        approved.lead,
-        wakeSendId(row.task, tick),
-        wakeMessage(row.task, settled.wake),
-      );
-      if (!sent) return; // not recorded: the next fire runs this tick again and sends again (same send id: one message)
+      // A stop that landed while the probe ran says nothing to the lead, and writes nothing.
+      if (control.signal.aborted) return;
+      const sendId = wakeSendId(row.task, tick);
+      const message = wakeMessage(row.task, settled.wake);
+      if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
     }
-    await this.deps.store.record(row.task, row.stats, {
+    if (control.signal.aborted) return;
+    await this.deps.store.record(row.task, row, {
       stats: settled.stats,
       brokenReported: settled.brokenReported,
+      ...(unsent === undefined ? {} : { unsent }),
       check: { tickAt: tick, at: run.observation.at, outcome: settled.outcome, reason: settled.reason },
     });
   }

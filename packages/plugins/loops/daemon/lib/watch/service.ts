@@ -2,8 +2,10 @@
  * What a person or a ferret may do to a watch (E12): start, approve, stop and read. The daemon decides authority from the
  * server-derived caller (never the body):
  *
- *  - START: the owner (approved at once: they wrote or read it) or a ferret (stored `pending`, never run until the owner approves);
- *  - APPROVE: the owner only, naming the digest of the spec they read;
+ *  - START: anyone who may use the fleet. The watch is approved at once ONLY when {@link mayApprove} says the asker could approve
+ *    it (a person holding fleet.configure, and terminal.use for a command or file probe); otherwise it is stored `pending` and
+ *    never runs until `/approve`;
+ *  - APPROVE: the same {@link mayApprove}, naming the digest of the spec they read;
  *  - STOP: the owner, the ferret that started it, or the lead it wakes;
  *  - SHOW: anyone who may use the fleet.
  */
@@ -20,7 +22,7 @@ import {
   windowState,
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
-import { specDigest } from './approval.ts';
+import { type Asker, mayApprove, specDigest } from './approval.ts';
 import type { GithubReader } from './probes.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
@@ -45,7 +47,8 @@ export interface WatchServiceDeps {
 export class WatchService {
   constructor(private readonly deps: WatchServiceDeps) {}
 
-  async start(caller: LoopCaller, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
+  async start(asker: Asker, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
+    const { caller } = asker;
     const { spec } = request;
     if (spec.probe.kind === 'github' && this.deps.github === undefined)
       throw new ApiError(
@@ -59,24 +62,25 @@ export class WatchService {
     if (lead.kind === 'ambiguous') throw new ApiError(409, lead.message, 'ambiguous');
     if (lead.kind === 'unknown') throw new ApiError(404, `no ferret answers to "${spec.wake}"`, 'not-found');
     const now = this.deps.clock.now();
-    const owner = caller.kind === 'owner';
+    const approving = mayApprove(asker, spec).allowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: owner ? specDigest(spec) : null,
-      approvedBy: owner ? 'owner' : null,
+      approvedDigest: approving ? specDigest(spec) : null,
+      approvedBy: approving ? 'owner' : null,
       startedAt: this.deps.clock.nowMs(),
     });
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     return await this.read(task);
   }
 
-  async approve(caller: LoopCaller, requestId: string, task: string, request: WatchApproveRequest): Promise<WatchRow> {
-    if (caller.kind !== 'owner') throw new ApiError(403, 'only the owner approves a watch', 'forbidden');
+  async approve(asker: Asker, requestId: string, task: string, request: WatchApproveRequest): Promise<WatchRow> {
     const row = await this.must(task);
+    const approval = mayApprove(asker, row.spec);
+    if (!approval.allowed) throw new ApiError(403, approval.why, 'forbidden');
     if (row.state !== 'active') throw new ApiError(409, `${task}'s watch is not running`, 'stale');
     if (specDigest(row.spec) !== request.digest)
       throw new ApiError(409, 'the watch changed since you read it: read it again and approve that', 'stale');
@@ -96,12 +100,7 @@ export class WatchService {
           'forbidden',
         );
       if (row.state !== 'active') return await this.read(task);
-      const done = await this.deps.store.finish(
-        task,
-        row.stats,
-        'stopped',
-        stopWatch(row.stats, this.deps.clock.now()),
-      );
+      const done = await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
       this.deps.abort(task);
       if (done === 'done') break;
     }
