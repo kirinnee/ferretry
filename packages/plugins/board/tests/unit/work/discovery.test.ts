@@ -20,17 +20,24 @@ describe('inquiry kinds', () => {
   });
 });
 
+/** The tracked list of assumptions that are known to fit. */
+const tracked = (assumptions: Parameters<typeof trackAssumptions>[0]) => {
+  const result = trackAssumptions(assumptions);
+  if (!result.ok) throw new Error(result.error.reason);
+  return result.value;
+};
+
 describe('discoveryDone', () => {
   test('done with no assumptions at all', () => {
     expect(discoveryDone([])).toBe(true);
   });
 
   test('not done while a blocking assumption is open', () => {
-    expect(discoveryDone(trackAssumptions([{ text: 'a', blocking: true }]))).toBe(false);
+    expect(discoveryDone(tracked([{ text: 'a', blocking: true }]))).toBe(false);
   });
 
   test('a non-blocking open assumption does not hold it back', () => {
-    expect(discoveryDone(trackAssumptions([{ text: 'a', blocking: false }]))).toBe(true);
+    expect(discoveryDone(tracked([{ text: 'a', blocking: false }]))).toBe(true);
   });
 
   test('done once every blocking one is settled', () => {
@@ -49,7 +56,10 @@ describe('discoveryDone', () => {
   });
 
   test('tracking starts every assumption open and changes nothing else', () => {
-    expect(trackAssumptions([{ text: 'a', blocking: true }])).toEqual([{ text: 'a', blocking: true, status: 'open' }]);
+    expect(trackAssumptions([{ text: 'a', blocking: true }])).toEqual({
+      ok: true,
+      value: [{ text: 'a', blocking: true, status: 'open' }],
+    });
   });
 });
 
