@@ -924,6 +924,7 @@ describe('bounds', () => {
         decide: async () => ({ allowed: false, sentence: 'unused' }),
         dispatch: async () => ({ allowed: false, sentence: 'unused' }),
         verify: async () => ({ allowed: false, sentence: 'unused' }),
+        refusal: async () => undefined,
       },
       projects: async () => [linked('/w')] as never,
       workFolder: async () => undefined,

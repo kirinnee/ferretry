@@ -1,4 +1,4 @@
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
@@ -24,6 +24,7 @@ import {
   GitBackupState,
   GitProjectKeysState,
   MergeClaimsState,
+  MergeGrantsState,
   MergeRequestsState,
 } from './contract/index.ts';
 import { GIT_ACCOUNT_ROUTES } from './manifest/routes.ts';
@@ -57,7 +58,7 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  // Asks: the owner's yes to one ferret merge. Without it only standing consent lets a ferret merge.
+  // Asks: the owner's yes to one ferret merge. Without it only a session grant lets a lead merge.
   uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
   provides: { gitAccounts: GitAccountsPort },
 
@@ -81,6 +82,24 @@ export default definePlugin({
         summary: "check that `gh` in this terminal is Ferretry's shim and that no GitHub token is set",
         args: [],
         options: [],
+      }),
+      verb('merge grant', {
+        summary: 'let a lead ferret merge in a project for its session (owner only; a helper is never granted)',
+        args: [{ name: 'ferret', help: 'the lead ferret: its id or callsign' }],
+        options: [
+          { flag: '--project <id>', help: "the project (default: the project of the ferret's own folder)" },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('merge revoke', {
+        summary: 'take back a ferret’s leave to merge (owner only)',
+        args: [{ name: 'ferret', help: 'the ferret: its id or callsign' }],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+      verb('merge grants', {
+        summary: 'list the leads that may merge now, in which project, who said so and when (owner only)',
+        args: [],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('git account add', {
         summary: 'connect a GitHub account: shows a code to type on GitHub, then waits',
@@ -115,7 +134,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {
-    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests'],
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants'],
     public: [
       {
         path: 'project-keys.json',
@@ -133,12 +152,20 @@ export default definePlugin({
       GIT_ACCOUNT_KEYS.state,
       MergeClaimsState,
       MergeRequestsState,
+      MergeGrantsState,
     ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
     // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
-    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged, ProjectChanged, GitAccountDisconnected],
+    subscribes: [
+      ProjectRegistered,
+      ProjectRemoved,
+      ProjectAccountsChanged,
+      ProjectChanged,
+      GitAccountDisconnected,
+      FerretsChanged,
+    ],
   },
 
   permissions: {

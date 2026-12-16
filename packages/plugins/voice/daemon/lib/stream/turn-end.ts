@@ -11,6 +11,13 @@ const HOLD_SLACK_MS = 500;
  */
 const DETECT_WINDOW_MS = MIN_SPEECH_MS + UNIT_MS;
 
+/**
+ * How much further than when the words were held the phone's sound may fall behind the machine's clock while they wait. The hold
+ * is measured on the phone's sound, so a phone that dropped sound before the pause still gets the whole hold; a phone whose sound
+ * then stops keeping up (a trickle, a stall) cannot stretch it: on the machine's clock it ends at most this much past the hold.
+ */
+const HOLD_FALL_BEHIND_MS = 400;
+
 /** Whether a voice that began at `onsetMs` (stream clock) is too late to join words held until `deadlineMs` (none: never). */
 export const startsAfter = (onsetMs: number, deadlineMs: number | undefined): boolean =>
   deadlineMs !== undefined && onsetMs > deadlineMs + HOLD_SLACK_MS;
@@ -77,7 +84,7 @@ export function joinHeld(held: string, next: string): string {
  *    over) so that a close, End or a failed proof still finds them: {@link take} is what keeps them, once.
  */
 export class HeldWords {
-  private held: { text: string; turn: number; speechEndMs: number; heard: number } | undefined;
+  private held: { text: string; turn: number; speechEndMs: number; heard: number; behindMs: number } | undefined;
   private proving: { text: string; turn: number } | undefined;
 
   /** Whether unfinished words are waiting for the person to carry on. */
@@ -98,8 +105,17 @@ export class HeldWords {
     return !ending.muted && !ending.capped && total < TURN_MAX_SAMPLES && looksUnfinished(words);
   }
 
-  hold(text: string, turn: number, speechEndMs: number, heard: number): void {
-    this.held = { text, turn, speechEndMs, heard: (this.held?.heard ?? 0) + heard };
+  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. */
+  hold(text: string, turn: number, speechEndMs: number, heard: number, behindMs: number): void {
+    this.held = { text, turn, speechEndMs, heard: (this.held?.heard ?? 0) + heard, behindMs: Math.max(0, behindMs) };
+  }
+
+  /**
+   * Where the hold has got to: the phone's sound (`heardMs`), but never further behind the machine's clock (`nowMs`) than it was
+   * when the words were held plus {@link HOLD_FALL_BEHIND_MS}, so sound that trickles in cannot hold the words longer than that.
+   */
+  clock(heardMs: number, nowMs: number): number {
+    return this.held === undefined ? heardMs : Math.max(heardMs, nowMs - this.held.behindMs - HOLD_FALL_BEHIND_MS);
   }
 
   /** The waiting words, still held. */

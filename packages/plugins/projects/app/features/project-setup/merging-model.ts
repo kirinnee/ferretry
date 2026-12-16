@@ -18,12 +18,13 @@ export const MERGE_CHOICES: readonly MergeChoice[] = [
   {
     value: 'ask',
     label: 'Ask me',
-    detail: 'A ferret asks you before each merge, unless the repo’s CLAUDE.md says it may.',
+    detail: 'A lead ferret asks you before each merge, unless you granted its session. Helpers never merge.',
   },
   {
     value: 'always',
     label: 'Ferrets may merge',
-    detail: 'Any ferret here may merge pull requests without asking. You confirm this once.',
+    detail:
+      'Standing consent: grant a lead for its session is the suggested default. It lets nothing merge by itself, and helpers never merge. You confirm this once.',
   },
   {
     value: 'never',
@@ -40,7 +41,7 @@ export const mergeSummary = (setting: MergeConsentSetting | undefined): string =
 
 /** Said when the owner saved `always` and the daemon holds it for the owner's own confirm. */
 export const HELD_WORDS =
-  'This lets every ferret here merge without asking, so it waits for your confirm. Open Settings › Config files to approve it.';
+  'This marks merging as standing consent here, so it waits for your confirm. It lets no ferret merge by itself: you still grant each lead for its session. Open Settings › Config files to approve it.';
 
 const SourceSchema = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('settings'), value: z.enum(['always', 'never']) }),
@@ -77,6 +78,6 @@ export function consentWords(row: MergeConsentRow): string {
   if (source.kind === 'settings')
     return source.value === 'never'
       ? 'No ferret merges here. This is the project setting.'
-      : 'Ferrets may merge without asking. This is the project setting.';
-  return `Ferrets may merge. From ${source.path} line ${source.line}, “${source.text}”, at commit ${source.sha.slice(0, 7)} on the default branch.`;
+      : 'Ferrets may merge, as standing consent: a lead still needs your grant for its session. This is the project setting.';
+  return `Standing consent, not a grant: ${source.path} line ${source.line}, “${source.text}”, at commit ${source.sha.slice(0, 7)} on the default branch. A lead still needs your grant for its session.`;
 }

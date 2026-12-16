@@ -268,6 +268,20 @@ describe('isHandoffRead', () => {
     expect(isHandoffRead(call('read', { path: TURN }), TURN)).toBe(true);
     expect(isHandoffRead(codex(`cat ${TURN}`), TURN)).toBe(true);
     expect(isHandoffRead(codex(`sed -n '1,200p' '${TURN}'`), TURN)).toBe(true);
+    expect(isHandoffRead(codex(`head -n 50 ${TURN}`), TURN)).toBe(true);
+  });
+
+  test('sees through `direnv exec <dir>` to the read it launches', () => {
+    expect(isHandoffRead(codex(`direnv exec . cat ${TURN}`), TURN)).toBe(true);
+    expect(isHandoffRead(codex(`direnv exec /work sed -n '1,200p' ${TURN}`), TURN)).toBe(true);
+    expect(isHandoffRead(codex(`direnv exec . cat /work/README.md ${TURN}`), TURN)).toBe(false);
+    expect(isHandoffRead(codex(`direnv exec . rm ${TURN}`), TURN)).toBe(false);
+  });
+
+  test('is not a hand-off read when it reads any other file as well', () => {
+    expect(isHandoffRead(codex(`cat /work/README.md ${TURN}`), TURN)).toBe(false);
+    expect(isHandoffRead(codex(`cat ${TURN} ${TURN}`), TURN)).toBe(false);
+    expect(isHandoffRead(codex(`sed -n '1,5p' /work/README.md ${TURN}`), TURN)).toBe(false);
   });
 
   test('leaves every other read, and anything more than a read, alone', () => {

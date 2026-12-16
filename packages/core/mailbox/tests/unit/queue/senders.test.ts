@@ -43,6 +43,7 @@ describe('the producers that put a message in the queue', () => {
   it.each([
     ['the Warden', { warden: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Warden' }],
     ['Agenda', { agenda: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Agenda' }],
+    ['the loops runner', { loops: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Loops' }],
     ['the session monitor', { monitor: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Monitor' }],
     ['the daemon’s notices', { notice: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Delivery' }],
     ['an agent that names no ferret', { unnamedAgent: true }, { kind: 'ferretry' }],
