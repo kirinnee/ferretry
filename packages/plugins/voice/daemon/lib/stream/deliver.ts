@@ -54,9 +54,13 @@ export interface DeliverHost {
   readonly settle: (outcome: TurnOutcome) => void;
 }
 
-/** The clock marks (ms) of a finished turn: the end of the voice, the flush's start and end (the phone's proof starts where the flush ends). */
+/**
+ * The clock marks (ms) of a finished turn: the end of the voice and how much of the phone's sound had arrived when the flush
+ * began (both on the phone's capture clock, `capture.ts`), then the flush's start and end (the phone's proof starts where it ends).
+ */
 export interface TurnMarks {
   readonly speechEndMs: number;
+  readonly heardMs: number;
   readonly flushStartMs: number;
   readonly flushEndMs: number;
 }
@@ -102,8 +106,11 @@ export class Deliverer {
     this.bareStop = false;
     parts.recordSent(ferretId);
     // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
+    // `pauseLagMs` is the phone's own time from the end of the voice to the decision (the pause and the wait for a tick);
+    // `behindMs` is how far that sound was behind the machine's clock then (the uplink's delay, and sound the phone never sent).
     const timing = marks && {
-      pauseLagMs: lap(marks.speechEndMs, marks.flushStartMs),
+      pauseLagMs: lap(marks.speechEndMs, marks.heardMs),
+      behindMs: lap(marks.heardMs, marks.flushStartMs),
       flushMs: lap(marks.flushStartMs, marks.flushEndMs),
       proofMs: lap(marks.flushEndMs, arrivedMs),
     };
