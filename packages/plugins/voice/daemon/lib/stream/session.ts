@@ -375,8 +375,10 @@ export class VoiceStream implements SocketHandler {
       if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
         const holdMs = (this.holdSamples / SECOND) * 1000;
-        // The hold runs on the phone's sound, as its speech end does: a phone that falls behind never has it cut short.
-        const heardMs = this.capture.through() ?? this.parts.clock.nowMs();
+        // The hold runs on the phone's sound, as its speech end does: a phone that fell behind never has it cut short, and one
+        // that keeps falling behind (a trickle) never has it stretched past the machine's clock (`HeldWords.clock`).
+        const nowMs = this.parts.clock.nowMs();
+        const heardMs = this.held.clock(this.capture.through() ?? nowMs, nowMs);
         if (this.held.due(heardMs, holdMs, this.uplink.muted)) {
           // Audio here that began before the deadline (or mute) is the rest of the sentence: look at it first, with time to detect a
           // voice begun just before it. Settled is read BEFORE the scan: audio arriving while it runs is seen on the next pass.
@@ -511,7 +513,7 @@ export class VoiceStream implements SocketHandler {
     const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {
       // Unfinished: keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
-      this.held.hold(words, turn, speechEndMs, heardLength);
+      this.held.hold(words, turn, speechEndMs, heardLength, marks.flushStartMs - marks.heardMs);
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
       this.setWords(words, false);
       this.opened = undefined;

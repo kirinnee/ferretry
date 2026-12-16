@@ -2238,6 +2238,25 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
   });
 
+  test('RED→GREEN: a phone whose sound only trickles in (one unit every 0.8 s) has its held words sent on the machine’s clock', async () => {
+    const r = await rig({ engine: takes(budget) });
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(2_000, { loud: true });
+    const spokeMs = r.clock.nowMs();
+    await r.talk(1_200);
+    // A live connection that falls ever further behind: each unit advances the phone's sound by only 40 ms.
+    while (r.sent.length === 0 && r.clock.nowMs() - spokeMs < 30_000) {
+      await r.clock.advance(760);
+      await r.talk(40);
+    }
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
+    // Base sends these words 4.4 s after the voice ends (45 s without the machine's bound); the bound allows 0.4 s more, then the
+    // proof waits for the next unit to echo a fresh nonce (one 0.8 s trickle gap).
+    expect(r.clock.nowMs() - spokeMs).toBeLessThanOrEqual(4_400 + 400 + 800);
+  });
+
   test('a held turn and then Mute is sent at once', async () => {
     const r = await rig({ engine: takes(budget) });
     r.start(chat);
