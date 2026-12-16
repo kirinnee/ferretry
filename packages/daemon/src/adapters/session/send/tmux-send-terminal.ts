@@ -27,6 +27,7 @@ import {
   paneHoldOf,
   paneShowsActiveWork,
   paneShowsCompacting,
+  paneShowsQuestionForm,
   paneShowsStartupWait,
   readComposer,
   showsPayload,
@@ -54,7 +55,8 @@ export function holdsExactly(frame: DeliveryFrame, text: string, strict = false)
   if (
     paneBlockingPrompt(frame.visible) !== undefined ||
     paneBlockingPermission(frame.visible) !== undefined ||
-    paneBlockingDialog(frame.visible) !== undefined
+    paneBlockingDialog(frame.visible) !== undefined ||
+    paneShowsQuestionForm(frame.visible) !== undefined
   )
     return false;
   const composer = readComposer(frame.visible, frameCursor(frame));
@@ -132,7 +134,10 @@ export class TmuxSendTerminal implements SendTerminal {
       // A permission prompt blocks a send as surely as a dialog: a message typed into its choice list
       // could pick a row.
       blockingPrompt:
-        paneBlockingPrompt(frame.visible) ?? paneBlockingPermission(frame.visible) ?? paneBlockingDialog(frame.visible),
+        paneBlockingPrompt(frame.visible) ??
+        paneBlockingPermission(frame.visible) ??
+        paneBlockingDialog(frame.visible) ??
+        paneShowsQuestionForm(frame.visible),
       ...(draft === undefined ? {} : { draft }),
     };
   }

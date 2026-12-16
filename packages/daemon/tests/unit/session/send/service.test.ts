@@ -44,6 +44,7 @@ import {
   sendRecordView,
 } from '../../../../src/lib/session/send/index.ts';
 
+import { capture, type RealPaneChange, terminalOverPane } from './real-pane.ts';
 /**
  * What the daemon does with a message addressed to a running session.
  *
@@ -2740,5 +2741,128 @@ describe('the ledger row a send id is answered from', () => {
     should(sendRecordFor([record('q-1')], [{ id: 'q-2', deliveredAs: 'q-1' }], 'q-9')).be.undefined();
     should(sendRecordFor([], [{ id: 'q-2', deliveredAs: 'q-1' }], 'q-2')).be.undefined();
     should(sendRecordFor([record('q-1')], [{ id: 'q-2' }], 'q-2')).be.undefined();
+  });
+});
+
+describe('Gasper 2026-12-15: no Enter for our own text queued above an open structured-question form', () => {
+  // Claude Code 2.1.327, 120x40: a message sent mid-turn waits in Claude's queue, and once the turn opens an
+  // AskUserQuestion form Claude draws it as `❯ tha tios fine*` right above the form — composer-shaped.
+  const FORM = 'claude-2.1.327-question-form-queued';
+  const QUEUED = 'tha tios fine*';
+  const FOOTER = 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel';
+  /** The cursor at the END of the queued row: where the incident's composer read found a draft (the fixture's own is on option 1). */
+  const ON_QUEUED_ROW = [16, 24] as const;
+  /** The footer as a narrow pane clips it, which no footer-line reader can recognise. */
+  const clipped = (visible: string) => visible.replace(FOOTER, 'Enter to select · Tab/Arrow ke…');
+
+  /** The real service over the real terminal adapter reading a recorded pane, with one unconfirmed send of ours. */
+  function over(current: SendTarget, change: RealPaneChange = { cursor: ON_QUEUED_ROW }) {
+    const built = parts(current);
+    built.ledger.records.set('send-0', {
+      sendId: 'send-0',
+      acceptedAt: '2026-08-01T11:59:00.000Z',
+      acceptedTurn: 3,
+      path: 'direct',
+      message: QUEUED,
+      matchText: QUEUED,
+      turn: 4,
+      fate: 'unaccounted',
+      unaccountedReason: 'landing_unconfirmed',
+      attempt: 1,
+      attemptAt: '2026-08-01T11:59:00.000Z',
+    });
+    const real = terminalOverPane(capture(FORM, change));
+    const service = new SessionSendService(
+      {
+        repository: built.repository,
+        ledger: built.ledger,
+        terminal: real.terminal,
+        turns: built.turns,
+        channel: built.channel,
+        gate: built.gate,
+        reviver: built.reviver,
+        peerWaits: built.peerWaits,
+        serial: built.serial,
+        clock,
+        tracking: { track: () => undefined },
+      },
+      defaultSessionSendSettings,
+    );
+    return { service, keys: real.keys, journal: built.repository.journal_, real: real.terminal };
+  }
+
+  it('reads the recorded pane as the incident did: the queued text is a draft the cursor sits at', async () => {
+    const { real } = over(target());
+
+    should((await real.observe(ID)).draft).equal(QUEUED);
+  });
+
+  it('presses nothing at an open form the pane still shows, with a cursor ON the queued row (the pane guard)', async () => {
+    const built = over(target({ status: 'running' }));
+
+    should(await built.service.resubmit(ID, 'send-0')).match({ sendId: 'send-0', fate: 'unaccounted' });
+    should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+    should(await built.service.finishOwnDraft(ID)).match({ kind: 'stuck', tried: false });
+    should(built.keys).be.empty();
+    should(built.journal.map(entry => entry.event)).not.containEql('control.send_resubmitted');
+  });
+
+  for (const [name, change] of [
+    ['an intact footer', { cursor: ON_QUEUED_ROW }],
+    ['a footer the pane clipped', { cursor: ON_QUEUED_ROW, visible: clipped }],
+  ] as const)
+    describe(`at a record that says a form is open, with ${name} (the record guard)`, () => {
+      const records = [
+        ['status awaiting_question', { status: 'awaiting_question' as const }],
+        ['a bound pendingQuestion', { status: 'running' as const, pendingQuestion: { toolUseId: 'toolu_1' } }],
+      ] as const;
+
+      for (const [label, patch] of records) {
+        it(`presses no key for resubmit, the Warden, the queue, a person's Enter or a draft submit — ${label}`, async () => {
+          const built = over(target(patch), change);
+          if (change.visible !== undefined) {
+            // The premise: nothing on the screen says "form", so only the record can stop the Enter.
+            const seen = await built.real.observe(ID);
+            should(seen.blockingPrompt).be.undefined();
+            should(seen.draft).equal(QUEUED);
+          }
+
+          should(await built.service.resubmit(ID, 'send-0')).match({ sendId: 'send-0', fate: 'unaccounted' });
+          should(await built.service.resubmitStuck(ID, 'send-0')).equal('refused');
+          should(await built.service.finishOwnDraft(ID)).match({ kind: 'stuck', tried: false });
+          should(((await built.service.submit(ID, 'send-0').catch((error: unknown) => error)) as Error).message).match(
+            /structured question open/u,
+          );
+          should(
+            ((await built.service.resolveDraft(ID, 'submit', QUEUED).catch((error: unknown) => error)) as Error)
+              .message,
+          ).match(/structured question open/u);
+          should(built.keys).be.empty();
+          should(built.journal.map(entry => entry.event)).not.containEql('control.send_resubmitted');
+          should(await built.service.resubmit(ID, 'send-0')).not.have.property('submitNudges');
+        });
+      }
+    });
+
+  it('refuses a new send with the question as the reason, not composer_occupied, when the record says a form is open', async () => {
+    const built = over(target({ status: 'awaiting_question' }));
+
+    const error = (await built.service
+      .send(request({ message: 'something else entirely' }))
+      .catch((e: unknown) => e)) as Error;
+
+    should(error.message).match(/structured question open/u);
+    should(built.keys).be.empty();
+  });
+
+  it('still finishes a real stranded draft when no question is open (goal b)', async () => {
+    const built = over(target({ status: 'awaiting_user' }), {
+      cursor: ON_QUEUED_ROW,
+      // The same screen with the form gone: the queued text is an ordinary unsent composer above an idle footer.
+      visible: visible => visible.slice(0, visible.indexOf('←  ☐ Colour')) + '─'.repeat(120) + '\n',
+    });
+
+    should(await built.service.resubmit(ID, 'send-0')).match({ submitNudges: 1 });
+    should(built.keys).not.be.empty();
   });
 });

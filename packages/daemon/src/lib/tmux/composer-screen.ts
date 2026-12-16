@@ -55,7 +55,7 @@
 
 import { composerTransport, lonePasteOf, PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
-import { paneShowsStartupWait } from './pane.ts';
+import { paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 
 /**
  * What tmux says beside a capture about the composer: where the cursor is, in the visible frame's own
@@ -454,8 +454,11 @@ export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string
   if (composer !== undefined && composer.placeholder !== true) {
     // Under Codex's `Waiting for startup` line the drawn text is held by the HARNESS, which has taken it and
     // will send it when startup ends — its queue in effect, not an unsent composer that a nudge could key.
-    if (composerContains(composer.text, text)) return paneShowsStartupWait(visible) ? 'queue' : 'composer';
-    if (paste && composer.pasted) return paneShowsStartupWait(visible) ? 'queue' : 'composer';
+    // The same holds above an open structured-question form: Claude draws its queued message there as `❯ text`,
+    // and it is submitted when the form closes, so it is never read as typed-and-unsent (Gasper, 2026-12-15).
+    const harnessHolds = paneShowsStartupWait(visible) || paneShowsQuestionForm(visible) !== undefined;
+    if (composerContains(composer.text, text)) return harnessHolds ? 'queue' : 'composer';
+    if (paste && composer.pasted) return harnessHolds ? 'queue' : 'composer';
   }
   const queue = readHarnessQueue(visible);
   if (queue.entries.some(entry => showsPayload(entry, text))) return 'queue';

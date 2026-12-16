@@ -408,6 +408,22 @@ export function structuredQuestionStatePatch(
       needsHumanKind: 'structured-question-unrecognized',
       reason: projection.reason,
     };
+  // ANSWERED AT THE TERMINAL. A form answered in the pane (by a person at the Console) leaves no receipt of
+  // ours, so none of the branches above sees it; the transcript's tool result is the release evidence. Its
+  // question is dropped AND its status goes back to `running`: left `awaiting_question`, the app showed a
+  // question it could not render and the turn read `needs-input` until something interrupted it (Gasper,
+  // 2026-12-15).
+  if (
+    projection.kind === 'resolved' &&
+    !statusProtected &&
+    current.status === 'awaiting_question' &&
+    (current.pendingQuestion?.toolUseId ?? projection.toolUseId) === projection.toolUseId
+  )
+    return {
+      pendingQuestion: undefined,
+      status: 'running',
+      ...(current.needsHumanKind === 'structured-question-unrecognized' ? { needsHumanKind: undefined } : {}),
+    };
   return current.pendingQuestion === undefined && current.needsHumanKind !== 'structured-question-unrecognized'
     ? {}
     : {

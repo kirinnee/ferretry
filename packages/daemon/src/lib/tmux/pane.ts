@@ -220,6 +220,49 @@ export function paneBlockingPrompt(pane: string): string | undefined {
 }
 
 /**
+ * The last drawn rows of a structured-question form: Claude's question page footer (`Enter to select · ↑/↓ to
+ * navigate · Esc to cancel`), its review page (`Ready to submit your answers?`), and Codex's footer
+ * (`tab to add notes | enter to submit answer`). Measured on Claude 2.1.281 and 2.1.327 and Codex 0.156–0.164
+ * (`tests/fixtures/question-forms`). Each is a WHOLE line, so prose quoting one mid-sentence never matches.
+ */
+const QUESTION_FORM_LINES = [
+  /^enter to select\s+·\s+.+\s+·\s+esc to cancel$/u,
+  // The same footer drawn the other ways Claude 2.1.327 draws it: wrapped by a narrow pane (its first row keeps
+  // the opening words), led by vim's `-- INSERT --`, or lengthened by `ctrl+g to edit in <Editor>` with no
+  // `Esc to cancel` left in vim mode. The opening words and the navigation hint are what every form's footer has.
+  /^(?:--\s*insert\s*--\s*)?enter to select\s+·\s+(?:↑\/↓|tab\/arrow keys)\s+to navigate\b/u,
+  /^ready to submit your answers\?$/u,
+  /^(?:.+\|\s*)?enter to submit (?:answer|all)(?:\s*\|.+)?$/u,
+];
+
+/** How many drawn rows from the bottom a question form's footer may sit in (the review page's choices follow it). */
+const QUESTION_FORM_WINDOW_LINES = 4;
+
+/** What a person is shown for an open structured-question form. */
+export const QUESTION_FORM_SAYS = 'A structured question is open';
+
+/**
+ * The structured-question form (Claude's AskUserQuestion, Codex's request_user_input) the VISIBLE pane is
+ * parked on, as the words a person is shown for it, or `undefined`.
+ *
+ * Its own reader, not a {@link paneBlockingPrompt} marker: the turn look reads that one as a harness dialog
+ * ("stuck on a prompt"), while a form is the question service's to show. It exists for the send paths, which
+ * must never press a key at a form. With a form open Claude draws a message waiting in its queue as `❯ text`
+ * directly above the form's rule — the shape of a composer holding a draft — and on 2026-12-15 the stranded-text
+ * nudge read that as its own unsent message and pressed Enter three times, which picked option 1 of each
+ * question and submitted the form for the owner (Gasper).
+ */
+export function paneShowsQuestionForm(pane: string): string | undefined {
+  const rows = pane
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map(line => line.trim().toLowerCase())
+    .filter(line => line !== '')
+    .slice(-QUESTION_FORM_WINDOW_LINES);
+  return rows.some(row => QUESTION_FORM_LINES.some(line => line.test(row))) ? QUESTION_FORM_SAYS : undefined;
+}
+
+/**
  * Codex's `Waiting for startup  · esc cancel`: a submission it has accepted and PARKED.
  *
  * From Codex 0.166 the composer is drawn before startup has finished — startup waits on an
