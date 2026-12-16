@@ -72,10 +72,22 @@ export type CheckStatus = (typeof CHECK_STATUSES)[number];
  */
 export const CheckOnShaSchema = z.strictObject({
   name: z.string().min(1).max(MAX_CHECK_NAME),
-  sha: z.string().regex(/^[0-9a-f]{7,64}$/u),
+  sha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
   status: z.enum(CHECK_STATUSES),
 });
 export type CheckOnSha = z.infer<typeof CheckOnShaSchema>;
+
+/**
+ * What a branch requires, said as what was known (a bare list could not tell "nothing is required" from "could not see").
+ * `unprotected`: GitHub said the branch has no protection or no required checks. `unreadable`: the account may not read
+ * it (403, or a 404 for what it cannot see). `unknown`: no answer (a server error, a timeout, a paused budget, an odd body,
+ * or more names than {@link MAX_REQUIRED_CHECKS}; never truncated). The judge does not judge on `unknown`.
+ */
+export type RequiredChecks =
+  | { readonly kind: 'unprotected' }
+  | { readonly kind: 'unreadable'; readonly why: string }
+  | { readonly kind: 'unknown'; readonly why: string }
+  | { readonly kind: 'required'; readonly names: readonly string[] };
 
 export interface PullsApi {
   /**
@@ -100,15 +112,16 @@ export interface PullsApi {
     sha: string,
   ): Promise<readonly CheckOnSha[]>;
   /**
-   * The check names branch protection requires on `branch`, sorted and each once. `[]` when the branch is unprotected,
-   * protection has no required checks, or the read was refused or did not answer (a token without admin rights reads
-   * 403 or 404): the caller decides what no required check means. Never throws.
+   * What branch protection requires on `branch`, as a tagged {@link RequiredChecks} (never a bare list): `required`
+   * (the names, sorted, each once; never truncated), `unprotected` (only GitHub's own "not protected" 404),
+   * `unreadable` (a 403 or a permission 404: use the spec's names and say so) or `unknown` (no answer: do not judge).
+   * A project, repository or account it cannot resolve is `unknown`. Never throws.
    */
   requiredChecks(
     project: string,
     repo: { readonly owner: string; readonly name: string },
     branch: string,
-  ): Promise<readonly string[]>;
+  ): Promise<RequiredChecks>;
   /**
    * The edge (P10): Ferretry just acted on a repository (a push, a PR opened or merged, a comment), so look at it now
    * instead of at the next timer tick. Never throws and never waits for the look: it answers what it scheduled

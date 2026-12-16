@@ -109,6 +109,80 @@ describe('collapse: the latest result per check name', () => {
     ]);
   });
 
+  test('a skipped run never replaces a run that ran: failure then skipped is a fail (the real ids of one commit)', () => {
+    const collapsed = collapseChecks(
+      readingsOf(
+        {
+          check_runs: [
+            { id: 153050243014, name: 'Quick Checks', status: 'completed', conclusion: 'failure' },
+            { id: 153061297006, name: 'Quick Checks', status: 'completed', conclusion: 'skipped' },
+          ],
+        },
+        'check_runs',
+      ),
+    );
+    expect(collapsed.get('Quick Checks')).toBe('fail');
+    // Whichever order GitHub lists them in.
+    const backwards = collapseChecks(
+      readingsOf(
+        {
+          check_runs: [
+            { id: 153061297006, name: 'Quick Checks', status: 'completed', conclusion: 'skipped' },
+            { id: 153050243014, name: 'Quick Checks', status: 'completed', conclusion: 'failure' },
+          ],
+        },
+        'check_runs',
+      ),
+    );
+    expect(backwards.get('Quick Checks')).toBe('fail');
+    // A run still going is not turned green by a later skipped run either.
+    const going = readingsOf(
+      {
+        check_runs: [
+          { id: 1, name: 'unit', status: 'in_progress', conclusion: null },
+          { id: 2, name: 'unit', status: 'completed', conclusion: 'skipped' },
+        ],
+      },
+      'check_runs',
+    );
+    expect(collapseChecks(going).get('unit')).toBe('pending');
+  });
+
+  test('a skipped run, then a newer run that ran and failed, is a fail; one that ran and passed is a pass', () => {
+    const body = (conclusion: string) => ({
+      check_runs: [
+        { id: 1, name: 'unit', status: 'completed', conclusion: 'skipped' },
+        { id: 2, name: 'unit', status: 'completed', conclusion },
+      ],
+    });
+    expect(collapseChecks(readingsOf(body('failure'), 'check_runs')).get('unit')).toBe('fail');
+    expect(collapseChecks(readingsOf(body('success'), 'check_runs')).get('unit')).toBe('pass');
+  });
+
+  test('a name whose only results are skipped is a pass; a newer ran result still replaces an older ran one', () => {
+    const skipped = readingsOf(
+      {
+        check_runs: [
+          { id: 1, name: 'unit', status: 'completed', conclusion: 'skipped' },
+          { id: 2, name: 'unit', status: 'completed', conclusion: 'skipped' },
+        ],
+      },
+      'check_runs',
+    );
+    expect(collapseChecks(skipped).get('unit')).toBe('pass');
+    const rerun = readingsOf(
+      {
+        check_runs: [
+          { id: 1, name: 'unit', status: 'completed', conclusion: 'failure' },
+          { id: 2, name: 'unit', status: 'completed', conclusion: 'skipped' },
+          { id: 3, name: 'unit', status: 'completed', conclusion: 'success' },
+        ],
+      },
+      'check_runs',
+    );
+    expect(collapseChecks(rerun).get('unit')).toBe('pass');
+  });
+
   test('nothing in, nothing out', () => {
     expect(collapseChecks([]).size).toBe(0);
   });
@@ -217,49 +291,74 @@ describe('readRequiredChecks: branch protection', () => {
         { context: 'build', app_id: null },
       ],
     });
-    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual(['build', 'lint', 'unit']);
+    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual({
+      kind: 'required',
+      names: ['build', 'lint', 'unit'],
+    });
   });
 
-  test('an unprotected branch (404) is []', async () => {
-    const w = world();
-    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual([]);
-  });
-
-  test('a refused or failed read is []: 401, 403, a server error', async () => {
-    for (const status of [401, 403, 500]) {
+  test('only GitHub\'s own "not protected" 404s are unprotected', async () => {
+    for (const message of ['Branch not protected', 'Required status checks not enabled']) {
       const w = world();
-      w.github.fail(PATH, status);
-      expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual([]);
+      w.github.fail(PATH, 404, {}, message);
+      expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual({ kind: 'unprotected' });
     }
   });
 
-  test('a paused read (rate limit spent) is [] and asks GitHub nothing', async () => {
+  test('a 403, or a 404 that is not "not protected" (a permission miss), is unreadable, never unprotected', async () => {
+    const w = world();
+    // The fake's own answer for what it does not have is a plain `Not Found`.
+    const missing = await readRequiredChecks(w.client, SCOPE, 'main');
+    expect(missing.kind).toBe('unreadable');
+    w.github.fail(PATH, 403, {}, 'Must have admin rights to Repository.');
+    expect((await readRequiredChecks(w.client, SCOPE, 'main')).kind).toBe('unreadable');
+  });
+
+  test('a server error, a 401, a timeout-like failure or an odd body is unknown, never unprotected', async () => {
+    for (const status of [401, 500, 502, 503]) {
+      const w = world();
+      w.github.fail(PATH, status);
+      expect((await readRequiredChecks(w.client, SCOPE, 'main')).kind).toBe('unknown');
+    }
+    const w = world();
+    w.github.set(PATH, ['not', 'an', 'object']);
+    expect((await readRequiredChecks(w.client, SCOPE, 'main')).kind).toBe('unknown');
+  });
+
+  test('a paused read (rate limit spent) is unknown and asks GitHub nothing', async () => {
     const w = world();
     w.github.set(PATH, { contexts: ['unit'] });
     w.github.rate(0, NOW_SEC + 3000);
-    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual([]);
+    expect((await readRequiredChecks(w.client, SCOPE, 'main')).kind).toBe('unknown');
   });
 
-  test('protection with no required checks, an odd body, or an unusable branch is []', async () => {
+  test('protection with no required checks is required with no names; an unusable branch is unknown and asks nothing', async () => {
     const w = world();
     w.github.set(PATH, { contexts: [], checks: [] });
-    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual([]);
-    w.github.set(PATH, ['not', 'an', 'object']);
-    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual([]);
-    expect(await readRequiredChecks(w.client, SCOPE, 'has space')).toEqual([]);
-    expect(await readRequiredChecks(w.client, SCOPE, '')).toEqual([]);
+    expect(await readRequiredChecks(w.client, SCOPE, 'main')).toEqual({ kind: 'required', names: [] });
+    expect((await readRequiredChecks(w.client, SCOPE, 'has space')).kind).toBe('unknown');
+    expect((await readRequiredChecks(w.client, SCOPE, '')).kind).toBe('unknown');
     expect(w.github.seen.filter(call => call.path.includes('has%20space'))).toEqual([]);
   });
 
-  test('a slash in a branch is encoded, names of the wrong size are dropped, and the list is bounded', async () => {
+  test('a slash in a branch is encoded', async () => {
     const w = world();
+    w.github.set('/repos/octo/demo/branches/feat%2Fx/protection/required_status_checks', { contexts: ['unit'] });
+    expect(await readRequiredChecks(w.client, SCOPE, 'feat/x')).toEqual({ kind: 'required', names: ['unit'] });
+  });
+
+  test('a set that does not fit is unknown, never truncated: too many names, or one empty or too long', async () => {
+    const path = '/repos/octo/demo/branches/main/protection/required_status_checks';
     const many = Array.from({ length: MAX_REQUIRED_CHECKS + 20 }, (_, i) => `check-${String(i).padStart(3, '0')}`);
-    w.github.set('/repos/octo/demo/branches/feat%2Fx/protection/required_status_checks', {
-      contexts: [...many, '', 'n'.repeat(MAX_CHECK_NAME + 1)],
-    });
-    const out = await readRequiredChecks(w.client, SCOPE, 'feat/x');
-    expect(out).toHaveLength(MAX_REQUIRED_CHECKS);
-    expect(out[0]).toBe('check-000');
-    expect(out.includes('')).toBe(false);
+    for (const contexts of [many, ['unit', ''], ['unit', 'n'.repeat(MAX_CHECK_NAME + 1)]]) {
+      const w = world();
+      w.github.set(path, { contexts });
+      expect((await readRequiredChecks(w.client, SCOPE, 'main')).kind).toBe('unknown');
+    }
+    // Exactly the bound still fits, whole.
+    const w = world();
+    w.github.set(path, { contexts: many.slice(0, MAX_REQUIRED_CHECKS) });
+    const out = await readRequiredChecks(w.client, SCOPE, 'main');
+    expect(out.kind === 'required' && out.names).toHaveLength(MAX_REQUIRED_CHECKS);
   });
 });

@@ -1,5 +1,5 @@
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
-import type { PullsApi } from '../../../contract/index.ts';
+import type { PullsApi, RequiredChecks } from '../../../contract/index.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { resolveRepo } from '../detail/resolve.ts';
 import { readChecksOn } from './checks-on.ts';
@@ -10,12 +10,17 @@ export interface ChecksPortDeps {
   readonly projects: Pick<ProjectsApi, 'find'>;
 }
 
-const SHA = /^[0-9a-f]{7,64}$/u;
+const CANNOT_RESOLVE: RequiredChecks = {
+  kind: 'unknown',
+  why: 'that project, repository or account cannot be resolved',
+};
+const CANNOT_READ: RequiredChecks = { kind: 'unknown', why: 'the branch protection read failed' };
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 /**
  * The round judge's two reads for another plugin. Neither throws: a project, repository or account that cannot be
- * resolved, a commit or branch that is not usable and a read that did not answer all give `[]`, which the judge reads
- * as "no required check" (it refuses) and "no check reported" (it never passes).
+ * resolved, a commit that is not usable and a read that did not answer give `[]` for `checksOn` ("no check reported":
+ * it never passes) and `{kind:'unknown'}` for `requiredChecks` (the judge does not judge on it).
  */
 export const checksPort = (deps: ChecksPortDeps): Pick<PullsApi, 'checksOn' | 'requiredChecks'> => ({
   checksOn: async (projectId, repo, sha) => {
@@ -29,8 +34,8 @@ export const checksPort = (deps: ChecksPortDeps): Pick<PullsApi, 'checksOn' | 'r
   },
   requiredChecks: async (projectId, repo, branch) => {
     const resolved = await resolveRepo(deps.projects, projectId, repo).catch(() => undefined);
-    if (resolved === undefined || !resolved.ok) return [];
+    if (resolved === undefined || !resolved.ok) return CANNOT_RESOLVE;
     const scope = { project: resolved.project.id, account: resolved.account, repo: resolved.repo };
-    return await readRequiredChecks(deps.github, scope, branch).catch(() => []);
+    return await readRequiredChecks(deps.github, scope, branch).catch((): RequiredChecks => CANNOT_READ);
   },
 });

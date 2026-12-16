@@ -63,22 +63,29 @@ describe('the `pulls` port: checksOn and requiredChecks', () => {
     github.set('/repos/octo/widgets/branches/main/protection/required_status_checks', {
       contexts: ['unit', 'lint'],
     });
-    expect(await port.requiredChecks(P1, REPO, 'main')).toEqual(['lint', 'unit']);
+    expect(await port.requiredChecks(P1, REPO, 'main')).toEqual({ kind: 'required', names: ['lint', 'unit'] });
     expect(github.seen.at(-1)).toMatchObject({
       method: 'GET',
       path: '/repos/octo/widgets/branches/main/protection/required_status_checks',
     });
-    // An unprotected branch is `[]`.
-    expect(await port.requiredChecks(P1, REPO, 'other')).toEqual([]);
+    // GitHub's own "not protected" is unprotected; a plain 404 (a branch this account cannot see) is unreadable.
+    github.fail('/repos/octo/widgets/branches/free/protection/required_status_checks', 404, {}, 'Branch not protected');
+    expect(await port.requiredChecks(P1, REPO, 'free')).toEqual({ kind: 'unprotected' });
+    expect((await port.requiredChecks(P1, REPO, 'other')).kind).toBe('unreadable');
+    // A server error is unknown, not unprotected.
+    github.fail('/repos/octo/widgets/branches/blip/protection/required_status_checks', 502);
+    expect((await port.requiredChecks(P1, REPO, 'blip')).kind).toBe('unknown');
   });
 
   test('a project that cannot be resolved, a repository it does not hold or an unusable commit is [] and asks GitHub nothing', async () => {
     const { github, port } = await boot();
     expect(await port.checksOn('22222222-2222-4222-8222-222222222222', REPO, SHA)).toEqual([]);
-    expect(await port.requiredChecks('22222222-2222-4222-8222-222222222222', REPO, 'main')).toEqual([]);
+    expect((await port.requiredChecks('22222222-2222-4222-8222-222222222222', REPO, 'main')).kind).toBe('unknown');
     expect(await port.checksOn(P1, { owner: 'octo', name: 'other' }, SHA)).toEqual([]);
-    expect(await port.requiredChecks(P1, { owner: 'octo', name: 'other' }, 'main')).toEqual([]);
+    expect((await port.requiredChecks(P1, { owner: 'octo', name: 'other' }, 'main')).kind).toBe('unknown');
     expect(await port.checksOn(P1, REPO, 'not a sha')).toEqual([]);
+    // A short sha is not the head the judge reads.
+    expect(await port.checksOn(P1, REPO, SHA.slice(0, 7))).toEqual([]);
     expect(github.seen).toEqual([]);
   });
 

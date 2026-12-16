@@ -42,9 +42,13 @@ export interface CheckReading {
   readonly source: 'run' | 'status';
   /** Within one source, a higher order is a later result. */
   readonly order: number;
+  /** A check run that completed `skipped`: it did not run, so it never replaces a result that did (see {@link collapseChecks}). */
+  readonly skipped?: boolean;
 }
 
 const RUN_PASSED = new Set(['success', 'neutral', 'skipped']);
+const wasSkipped = (status: string, conclusion: string | null | undefined): boolean =>
+  status === 'completed' && conclusion === 'skipped';
 /** Nothing decided: `stale` (an out-of-date result: pending) and `action_required` (waiting for an approval). */
 const RUN_UNDECIDED = new Set(['stale', 'action_required']);
 
@@ -67,17 +71,22 @@ export const statusOfState = (state: string): CheckStatus =>
 const WORSE: Readonly<Record<CheckStatus, number>> = { pass: 0, pending: 1, fail: 2 };
 
 /**
- * One result per name. Within a source the latest wins (a re-run is a new check run with a higher id), so a re-run
- * replaces what it re-ran. A name reported by BOTH sources keeps the worse of the two: two live answers for one name
- * that disagree are not green. The answer is sorted by name.
+ * One result per name. Within a source the latest RAN result wins (a re-run is a new check run with a higher id), so a
+ * re-run replaces what it re-ran. A `skipped` run is not a re-run: it did not run, so it never replaces a result that
+ * did (an edited PR re-runs CI and skips every job, which must not turn an earlier failure green); `skipped` counts as a
+ * pass only when it is the only kind of result for that name. A name reported by BOTH sources keeps the worse of the
+ * two: two live answers for one name that disagree are not green. The answer is sorted by name.
  */
 export function collapseChecks(readings: readonly CheckReading[]): ReadonlyMap<string, CheckStatus> {
-  const latest = new Map<string, CheckReading>();
+  const ran = new Map<string, CheckReading>();
+  const skipped = new Map<string, CheckReading>();
   for (const reading of readings) {
     const key = `${reading.source}\u0000${reading.name}`;
-    const held = latest.get(key);
-    if (held === undefined || reading.order >= held.order) latest.set(key, reading);
+    const kept = reading.skipped === true ? skipped : ran;
+    const held = kept.get(key);
+    if (held === undefined || reading.order >= held.order) kept.set(key, reading);
   }
+  const latest = new Map([...skipped, ...ran]);
   const byName = new Map<string, CheckStatus>();
   for (const reading of latest.values()) {
     const held = byName.get(reading.name);
@@ -102,6 +111,7 @@ export function readingsOf(body: unknown, key: 'check_runs' | 'statuses'): reado
           status: statusOfRun(run.data.status, run.data.conclusion),
           source: 'run',
           order: run.data.id,
+          ...(wasSkipped(run.data.status, run.data.conclusion) ? { skipped: true } : {}),
         });
     } else {
       const status = StatusPayload.safeParse(raw);
