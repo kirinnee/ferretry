@@ -359,6 +359,39 @@ describe('plan: capacity counts ferrets, not cards', () => {
     should(p.assign).eql([{ card: 'E', to: 'helper' }]);
   });
 
+  it('cap 1: an emergency pauses a running helper in its own tree, the slot the lead lends', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('h', { parent: 'A', state: 'running' }),
+      card('E', { parent: 'A', emergency: true }),
+    ];
+    const running = [
+      { card: 'A', as: 'lead' as const },
+      { card: 'h', as: 'helper' as const },
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running }), NOW);
+    should(p.preempt).eql([{ pause: 'h', for: 'E' }]);
+    should(p.assign).eql([{ card: 'E', to: 'helper' }]);
+    should(p.stalled).eql([]);
+  });
+
+  it('cap 2: an emergency pauses one of two helpers in its own tree', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('h1', { parent: 'A', state: 'running', age: 2 }),
+      card('h2', { parent: 'A', state: 'running', age: 1 }),
+      card('E', { parent: 'A', emergency: true }),
+    ];
+    const running = [
+      { card: 'A', as: 'lead' as const },
+      { card: 'h1', as: 'helper' as const },
+      { card: 'h2', as: 'helper' as const },
+    ];
+    const p = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running }), NOW);
+    should(p.preempt).have.length(1);
+    should(p.assign).eql([{ card: 'E', to: 'helper' }]);
+  });
+
   it('is total: a running id that is no card is skipped, not a crash', () => {
     const p = plan(input([card('a')], { running: [{ card: 'zz', as: 'helper' }] }), NOW);
     should(p.assign.map(a => a.card)).eql(['a']);

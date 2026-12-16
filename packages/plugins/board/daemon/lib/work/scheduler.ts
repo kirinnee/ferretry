@@ -225,25 +225,19 @@ const isSlotShortage = (why: string): boolean => why.includes('at capacity');
 
 /**
  * The running card an emergency may pause, or `null`. It must not itself be an emergency, must not be above the
- * emergency in its own tree (pausing the lead that owns it would stop the very work it is for), must free a slot
- * (pausing it lowers the usage of the scope that is full), must free what is full (the same project when the project is full,
- * any project when only the machine is), and is the lowest-ranked such card, newest first among equals: the
- * least important, least invested work yields first.
+ * emergency in its own tree (pausing the lead that owns it would stop the very work it is for), and must let the
+ * emergency fit: pausing it makes `whyNotFit` return `null` in the project AND on the machine (a trial, so a helper
+ * in the emergency's own tree, whose slot the lead lends, counts). The lowest-ranked such card goes first, newest
+ * first among equals: the least important, least invested work yields first.
  */
-function victimFor(card: SchedulerCard, why: string, at: Situation): SchedulerCard | null {
-  const projectFull = why.startsWith('project');
+function victimFor(card: SchedulerCard, as: Held['as'], at: Situation): SchedulerCard | null {
   const above = new Set(ancestorsOf(card, at.tree).map(c => c.id));
   const rank = (c: SchedulerCard): number => PRIORITY_RANK[effectivePriority(c, at.tree.index)];
   const running = at.held.filter(entry => at.input.running.some(r => r.card === entry.card.id));
   const choices = running
     .filter(entry => !at.paused.has(entry.card.id) && !at.failed.has(entry.card.id) && !above.has(entry.card.id))
     .filter(entry => effectivePriority(entry.card, at.tree.index) !== 'emergency')
-    .filter(entry => {
-      // It must free a slot in the scope that is full: pausing it lowers that scope's usage.
-      const scope = projectFull ? card.project : null;
-      const without = new Set([...at.paused, entry.card.id]);
-      return usageIn(scope, at.held, without, at).total < usageIn(scope, at.held, at.paused, at).total;
-    })
+    .filter(entry => whyNotFit(card, as, { ...at, paused: new Set([...at.paused, entry.card.id]) }) === null)
     .map(entry => entry.card)
     .sort(
       (a, b) =>
@@ -300,7 +294,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds });
     let why = whyNotFit(card, as, at());
     if (why !== null && isSlotShortage(why) && priorityOf(card) === 'emergency') {
-      const victim = victimFor(card, why, at());
+      const victim = victimFor(card, as, at());
       if (victim !== null) {
         paused.add(victim.id);
         why = whyNotFit(card, as, at());
