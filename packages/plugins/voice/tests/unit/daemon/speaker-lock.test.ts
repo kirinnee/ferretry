@@ -509,14 +509,14 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.voices).toBe(0);
   });
 
-  test("the television's other host, quieter than the person, is not learned; the person, 6 dB over the room, is", () => {
+  test("the television's other host, quieter than the person, is not learned; the person, 5 dB over the room, is", () => {
     const lock = thrownAway();
     roomHeard(lock);
     for (let index = 0; index < 8; index += 1) expect(heard(lock, tvHostTwo, QUIET).label).toBe('other');
     expect(lock.voices).toBe(0);
     expect(lock.state).toBe('learning');
-    // 5 dB over the room is not enough; 6 is.
-    expect(heard(lock, A, QUIET + 5.9).label).toBe('other');
+    // Just under the bar is not enough; the bar is.
+    expect(heard(lock, A, QUIET + RELEARN_LOUD_DB - 0.1).label).toBe('other');
     expect(heard(lock, A, QUIET + RELEARN_LOUD_DB).label).toBe('me');
     for (let index = 0; index < 3; index += 1) heard(lock, A, LOUD);
     expect(lock.state).toBe('locked');
@@ -570,9 +570,9 @@ describe('speaker lock: learning again after "me"', () => {
   test('a window turned away only for being quiet is not the thrown voice: the bar does not renew itself', () => {
     const lock = thrownAway();
     roomHeard(lock); // the thrown-away voice: -30 dB
-    // The person at -27 dB is under the bar (-24 dB), and however long they go on (30 s, inside the room window) the bar stays
+    // The person at -28.5 dB is under even the relaxed bar (-27 dB), and however long they go on (30 s, inside the room window) the bar stays
     // where the thrown voice put it: their quiet windows are not added to it.
-    for (let index = 0; index < 40; index += 1) expect(heard(lock, A, -27).label).toBe('other');
+    for (let index = 0; index < 40; index += 1) expect(heard(lock, A, -28.5).label).toBe('other');
     expect(lock.state).toBe('learning');
     expect(heard(lock, A, QUIET + RELEARN_LOUD_DB).label).toBe('me');
   });
@@ -587,7 +587,7 @@ describe('speaker lock: learning again after "me"', () => {
     for (let index = 0; index < 8; index += 1) expect(heard(lock, ME, -4).label).toBe('other');
     expect(lock.judge(turn()).asked).toBe(0);
     expect(lock.answer(0, 'me', clock)).toBe(true);
-    // The television's other host (not the voice thrown away) is quieter than 6 dB over the TV's first host: not learned.
+    // The television's other host (not the voice thrown away) is quieter than 5 dB over the TV's first host: not learned.
     expect(heard(lock, tvHostTwo, -12).label).toBe('other');
     expect(heard(lock, tvHostTwo, -8).label).toBe('other');
     expect(lock.voices).toBe(0);

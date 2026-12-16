@@ -60,13 +60,20 @@ export interface SpeakerThresholds {
    * that span there is no loudness rule.
    */
   readonly relearnLoudDb: number;
+  /** The bar after `relearnRelaxAfterVoicedSeconds` of quiet voiced windows with none learned (a person quieter than the room). */
+  readonly relearnLoudRelaxedDb: number;
+  readonly relearnRelaxAfterVoicedSeconds: number;
   readonly roomWindowMs: number;
   /** After any answer the question is not asked again for this long. */
   readonly askCooldownMs: number;
 }
 
 /** A re-learned voice must be this much louder than the room (dB of window RMS). */
-export const RELEARN_LOUD_DB = 6;
+export const RELEARN_LOUD_DB = 5;
+/** The bar once the person has gone this long unlearned ({@link RELEARN_RELAX_AFTER_VOICED_SECONDS}): the rule is relaxed, never dropped. */
+export const RELEARN_LOUD_RELAXED_DB = 3;
+/** Seconds of windows turned away only for being quiet (a voice that is not the one thrown away) since the answer, after which the bar relaxes. */
+export const RELEARN_RELAX_AFTER_VOICED_SECONDS = 8;
 /** No new question for this long after any answer. */
 export const ASK_COOLDOWN_MS = 120_000;
 
@@ -91,6 +98,8 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   stageTwoMidScore: 0.4,
   stageTwoMaxSeconds: 6,
   relearnLoudDb: RELEARN_LOUD_DB,
+  relearnLoudRelaxedDb: RELEARN_LOUD_RELAXED_DB,
+  relearnRelaxAfterVoicedSeconds: RELEARN_RELAX_AFTER_VOICED_SECONDS,
   roomWindowMs: 60_000,
   askCooldownMs: ASK_COOLDOWN_MS,
 };

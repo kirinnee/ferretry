@@ -34,7 +34,7 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  *
  * RE-LEARNING. After the person answers `me`, the voiceprint is learned again from a window that is not the voice thrown away and
  * is LOUD: at least `relearnLoudDb` above the median level of the windows that matched the voice thrown away in the last
- * `roomWindowMs` (the wrong voice the lock was on: the TV that enrolled first). The `other` windows are NOT the reference: in the
+ * `roomWindowMs` (the wrong voice the lock was on: the TV that enrolled first), or `relearnLoudRelaxedDb` above it once `relearnRelaxAfterVoicedSeconds` of windows turned away only for being quiet have gone by since the answer (a person quieter than the room: relaxed, never dropped). The `other` windows are NOT the reference: in the
  * TV-first case they are the person's own, so a bar above them would never let the person in, and a quiet window counted into it
  * would renew the bar for ever. With no window of the thrown voice in that span there is no bar (a person at the TV's own level
  * is learned). Every other window is `other` and its words are dropped. (The first learning, at Talk, takes whatever is spoken.)
@@ -162,6 +162,8 @@ export class SpeakerLock {
    * windows are never added: they are not the wrong voice (the person's own, in the TV-first case).
    */
   private referenceLevels: WindowLevel[] = [];
+  /** Seconds of windows turned away only for being quiet since the last `me`: past `relearnRelaxAfterVoicedSeconds` the bar is relaxed. */
+  private quietVoiced = 0;
   /** No question opens before this (stream clock): set by every answer. */
   private coolUntil: number | undefined;
 
@@ -230,6 +232,7 @@ export class SpeakerLock {
     const wrong = relearning ? seen.label === 'other' && !quiet : seen.label === 'me';
     if (wrong && level !== undefined)
       this.referenceLevels = [...this.levelsSince(level.atMs), level].slice(-LEVELS_KEPT);
+    if (relearning && quiet) this.quietVoiced += window.seconds;
     if (this.state === 'learning') {
       if (seen.label === 'me') {
         this.enrol(unit, window.seconds);
@@ -327,6 +330,7 @@ export class SpeakerLock {
         );
       this.voiceprints = [];
       this.learned = 0;
+      this.quietVoiced = 0;
       this.lastAcceptedEnd = undefined;
     } else if (this.state === 'locked') {
       const recent = this.rejectedSince(nowMs);
@@ -373,7 +377,8 @@ export class SpeakerLock {
   private loudEnough(level: WindowLevel | undefined): boolean {
     if (level === undefined) return true;
     const room = median(this.levelsSince(level.atMs).map(each => each.db));
-    return room === undefined || level.db >= room + this.t.relearnLoudDb;
+    const relaxed = this.quietVoiced >= this.t.relearnRelaxAfterVoicedSeconds;
+    return room === undefined || level.db >= room + (relaxed ? this.t.relearnLoudRelaxedDb : this.t.relearnLoudDb);
   }
 
   private levelsSince(nowMs: number): WindowLevel[] {
