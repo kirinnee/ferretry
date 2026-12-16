@@ -60,6 +60,7 @@ const START_BY_PLUGIN: Readonly<Partial<Record<StartRequest['by'], string>>> = {
   warden: WARDEN_PLUGIN,
   pack: 'packs',
   board: 'board',
+  loop: 'loops',
 };
 
 /**
@@ -108,7 +109,7 @@ const REQUEST_ID_REUSED = 'this request id already started a different ferret';
  * kernel's, so what a consumer CLAIMS about who acts is checked against who it is:
  *
  * - `resume` / `move` with `actor: 'warden'` (or a move `movedBy: 'warden'`), and a start `by: 'warden'`, only from the
- *   Warden; a start `by: 'pack'` only from Packs and `by: 'board'` only from Board. Refused with a sentence, nothing
+ *   Warden; a start `by: 'pack'` only from Packs, `by: 'board'` only from Board and `by: 'loop'` only from the loops plugin. Refused with a sentence, nothing
  *   resumed, moved or started.
  * - a consumer's `label` and `parent` are both checked: a start under the Warden's own label (`options.label`), and a
  *   start whose `parent` is in the Warden's tree (a parent in it gives the new ferret its lineage and so its label),
