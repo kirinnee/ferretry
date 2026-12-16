@@ -242,6 +242,65 @@ describe('storage resume repository', () => {
     should(replaced.launchInstructions).deepEqual(after);
   });
 
+  it('should drop the ended pane’s verdict when a revive relaunches it, and keep it through a transition that launched nothing', async () => {
+    // Arrange: what the exit observer writes when a daemon stop's SIGTERM ends the agent (2026-12-16).
+    const opened = await memoryStorage();
+    await opened.storage.writeConfig(ID, config());
+    await opened.storage.writeState(
+      ID,
+      sessionState('session-1', {
+        status: 'failed',
+        health: 'crashed',
+        reason: 'the agent exited on its own (exit status 143)',
+        finishedAt: '2026-12-16T10:00:00.000Z',
+        exitCode: 143,
+      }),
+    );
+    const repository = new StorageResumeRepository(opened.storage);
+
+    // Act
+    await repository.transition(ID, { event: 'session.composer_discarded', reason: 'pane replaced by a revive' });
+    const discarded = (await opened.storage.readState(ID)) as Record<string, unknown>;
+    await repository.transition(ID, { event: 'session.resuming', status: 'starting' });
+    await repository.transition(ID, { event: 'session.resumed', status: 'running' });
+    const revived = (await opened.storage.readState(ID)) as Record<string, unknown>;
+
+    // Assert: nothing about the new agent says it exited, crashed or finished.
+    should(discarded).containDeep({ health: 'crashed', exitCode: 143, finishedAt: '2026-12-16T10:00:00.000Z' });
+    should(revived.status).equal('running');
+    for (const field of ['reason', 'health', 'exitCode', 'finishedAt']) should(revived).not.have.property(field);
+  });
+
+  it('should keep a health the relaunch did not come from: a stalled ferret stays stalled until it moves', async () => {
+    // Arrange
+    const opened = await memoryStorage();
+    await opened.storage.writeConfig(ID, config());
+    await opened.storage.writeState(ID, sessionState('session-1', { status: 'stopped', health: 'stalled' }));
+
+    // Act
+    await new StorageResumeRepository(opened.storage).transition(ID, { event: 'session.resuming', status: 'starting' });
+
+    // Assert
+    should(await opened.storage.readState(ID)).containDeep({ health: 'stalled' });
+  });
+
+  it('should keep the reason a relaunch itself states', async () => {
+    // Arrange
+    const opened = await memoryStorage();
+    await opened.storage.writeConfig(ID, config());
+    await opened.storage.writeState(ID, sessionState('session-1', { status: 'failed', reason: 'old verdict' }));
+
+    // Act
+    await new StorageResumeRepository(opened.storage).transition(ID, {
+      event: 'session.resuming',
+      status: 'starting',
+      reason: 'revived by the owner',
+    });
+
+    // Assert
+    should(await opened.storage.readState(ID)).containDeep({ reason: 'revived by the owner' });
+  });
+
   it('should clear a pending question on the transition that abandons it', async () => {
     // Arrange
     const opened = await memoryStorage();
