@@ -84,10 +84,9 @@ import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
   backlogWatch,
-  CLASS_SWITCH_MS,
+  type ClassSwitchSource,
   createLinkSwitch,
-  currentPlace,
-  type StreamPlace,
+  PAGE_CLASS_SWITCH,
   SWITCH_WAIT_MS,
 } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
@@ -145,18 +144,6 @@ export interface VoiceModeSlotProps {
   /** How long a lost stream waits before reopen number `attempt` (a suite shortens it). */
   readonly reconnectMs?: (attempt: number) => number;
 }
-
-/** When a machine stream may change class, where the link says it should be, and the class it opens in: the page's own, which a suite replaces. */
-interface ClassSwitchSource {
-  readonly everyMs: number;
-  readonly place: () => StreamPlace;
-  readonly start: () => LinkClass;
-}
-const PAGE_CLASS_SWITCH: ClassSwitchSource = {
-  everyMs: CLASS_SWITCH_MS,
-  place: currentPlace,
-  start: currentPlace,
-};
 
 export function VoiceModeSlot({
   ferretId,
