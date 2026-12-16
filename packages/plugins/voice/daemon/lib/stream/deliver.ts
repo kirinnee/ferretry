@@ -62,6 +62,8 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
+  /** The person's spoken bare stop is why the waiting note goes alone: it carries the instruction to wait (a mute or a tap does not). */
+  private bareStop = false;
 
   constructor(private readonly host: DeliverHost) {}
 
@@ -92,6 +94,8 @@ export class Deliverer {
       return host.settle({ turn, outcome: 'failed', code: result.code });
     }
     host.said.delivered(sending);
+    // Words went out after the stop: a note sent again later must not tell the ferret they said nothing else.
+    this.bareStop = false;
     if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
     // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
@@ -117,6 +121,11 @@ export class Deliverer {
     host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
   }
 
+  /** The person's turn was a bare stop over the reply: the note waiting (if any) goes with the instruction to wait. */
+  bareStopped(): void {
+    this.bareStop = this.host.said.note() !== undefined;
+  }
+
   /**
    * Once nobody is speaking (at once after a turn with no words: the pause has passed), a waiting note goes to the ferret on its own, under one send id for this cut-in. A refusal is tried
    * again under the SAME id, later each time, while the stream is open.
@@ -132,12 +141,14 @@ export class Deliverer {
       const sending = host.said.alone();
       if (sending === undefined) return;
       const { text, n } = sending.note;
+      const waits = this.bareStop;
       void parts
-        .send(ferretId, formatCutOnlyTurn(text), `${parts.streamId}:heard:${n}`)
+        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`)
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {
             host.said.delivered(sending);
+            this.bareStop = false;
             parts.recordSent(ferretId);
           } else {
             host.said.failed(sending);

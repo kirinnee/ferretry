@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   formatCutOnlyTurn,
   formatSpokenTurn,
+  isCutOnlyTurn,
   quietVoiceText,
   readVoiceMessage,
   VOICE_ENTRY_PREFIX,
@@ -92,6 +93,14 @@ describe('a cut with nothing said after it', () => {
     expect(text).toContain('wait for them to speak');
     expect(readVoiceMessage(text)).toEqual({ markers: [{ kind: 'cut', heard: 'I found two files' }], words: '' });
     expect(quietVoiceText(text)).toBe('');
+  });
+
+  test('is known as a cut-only turn; a plain cut note, a cut with words and plain text are not', () => {
+    expect(isCutOnlyTurn(formatCutOnlyTurn(CUT('"I found two files"')))).toBe(true);
+    expect(isCutOnlyTurn(formatCutOnlyTurn(CUT('nothing')))).toBe(true);
+    expect(isCutOnlyTurn(CUT('"I found two files"'))).toBe(false);
+    expect(isCutOnlyTurn(formatSpokenTurn('tell me about it', CUT('"I found"')))).toBe(false);
+    expect(isCutOnlyTurn('hello')).toBe(false);
   });
 
   test('reads a cut where nothing was heard the same way', () => {

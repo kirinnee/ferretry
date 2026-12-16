@@ -41,6 +41,8 @@ export interface VoiceMessage {
 /** The cut note in front of a turn: `[cut after: nothing|"…"]`. Quoted text never holds `"` (the writer turns each into `'`). */
 const CUT_NOTE = /^\[cut after: (nothing|"[^"]*")\](?: \[interrupted: [^\]]*\])?[ \t]*/u;
 
+const CUT_ONLY_TURN = /^\[cut after: (?:nothing|"[^"]*")\] \[interrupted: /u;
+
 /** Words between the quotes of a note, with a leading `… ` (more was said before) taken off. */
 const unquote = (quoted: string): string => quoted.slice(1, -1).replace(/^…/u, '');
 
@@ -50,7 +52,10 @@ const unquote = (quoted: string): string => quoted.slice(1, -1).replace(/^…/u,
  * the note, so a chat still shows one chip and no words.
  */
 const INTERRUPTED_NOTE =
-  '[interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply, start no work, and wait for them to speak. Reply only "Waiting." as plain text, with no <voice> line]';
+  '[interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply, start or restart no work, and wait for them to speak. Reply only "Waiting." as plain text, with no <voice> line]';
+
+/** Whether this message is one a person's bare stop sent alone (the cut note and the instruction to wait): its reply is shown, never spoken. */
+export const isCutOnlyTurn = (text: string): boolean => CUT_ONLY_TURN.test(text.trimStart());
 
 /** The message that tells the ferret the person cut it off and said nothing more: the cut note, then the instruction to wait. */
 export const formatCutOnlyTurn = (cutNote: string): string => `${cutNote} ${INTERRUPTED_NOTE}`;
