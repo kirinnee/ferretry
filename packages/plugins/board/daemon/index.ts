@@ -256,3 +256,6 @@ const settle = async <T>(work: () => Promise<T>): Promise<Result<T, BoardRefusal
 
 void reraiseBoardError;
 export type { TaskView };
+
+/** The pure work scheduler (C65): blocks, graph, priority, assign, owner-decision ranking. Not wired to storage yet. */
+export * as workScheduler from './lib/work/index.ts';

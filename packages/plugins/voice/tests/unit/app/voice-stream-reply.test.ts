@@ -316,6 +316,22 @@ describe('hush (barge-in) on the browser end', () => {
     expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush' });
   });
 
+  test(`a voiced stop (a "Stop." judged the person's) names its turn in the hush; a tap after it names none`, () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    r.handle.speak('First.');
+    r.hearing({ id: 0, samples: 1_234 });
+    const frames = (): string[] =>
+      r.sent.filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES);
+    r.handle.voiced(7, () => r.handle.interrupt());
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush', cut: { id: 0, samples: 1_234 }, turn: 7 });
+    r.handle.speak('Second.');
+    r.handle.interrupt();
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush', cut: { id: 0, samples: 1_234 } });
+    r.handle.voiced(8, () => r.handle.hush()); // a plain hush (a reading replaced) is never a person's stop
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush' });
+  });
+
   test('V3: nothing has played yet is "nothing heard", not "no position"', () => {
     const r = rig();
     r.listeners().onOpen?.();

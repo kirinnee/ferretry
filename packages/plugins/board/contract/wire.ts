@@ -29,6 +29,9 @@ import {
   LaneTriggerSchema,
 } from './lanes.ts';
 import {
+  type AskRef,
+  AskIdTextSchema,
+  AskRefSchema,
   BoardAttachmentIdSchema,
   BoardProjectIdSchema,
   BoardReopenAttachmentsSchema,
@@ -47,6 +50,8 @@ import {
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
+import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
+import { WorkBlockSchema } from './work-wire.ts';
 import {
   TASK_KIND_PREFIX,
   type TaskKind,
@@ -109,13 +114,6 @@ export const taskIdPrefix = (kind: TaskKind): string => TASK_KIND_PREFIX[kind];
 // ---------------------------------------------------------------------------------------------------
 // Ask references
 // ---------------------------------------------------------------------------------------------------
-
-/** An ask's id on its ferret's own ledger (`A48`): Asks keeps per-ferret ledgers and `A<n>` ids. */
-export const AskIdTextSchema = z.string().regex(/^A[1-9][0-9]*$/u, 'an ask id is A and a number');
-
-/** An ask, named. Ask ids repeat per ferret, so the ferret is part of the name. */
-export const AskRefSchema = z.strictObject({ ferret: FerretRefSchema, id: AskIdTextSchema });
-export type AskRef = z.infer<typeof AskRefSchema>;
 
 /** How an ask is written: `^A48` (the sigil is spelled once, in core-asks). Tasks are `&`, asks `^`, and the two never swap. */
 export const formatAskRef = (ref: AskRef): string => askReference(ref.id);
@@ -559,11 +557,16 @@ const TaskShape = {
    * the creating ferret's agenda. One Yes makes one task. Absent on every other task.
    */
   approval: AskRefSchema.optional(),
+  /**
+   * What the task model keeps about it (kind, stage, triage, spec, priority, deadline, topic): see `work-wire.ts`.
+   * Absent on a task stored before it existed, which reads as a legacy Work task and is never rewritten for it.
+   */
+  work: WorkBlockSchema.optional(),
 };
 
 type TaskCoherence = Pick<
   z.infer<z.ZodObject<typeof TaskShape>>,
-  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history'
+  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history' | 'work'
 >;
 
 /** Names this task, on its own machine or with the machine spelled out. */
@@ -575,6 +578,11 @@ const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   if (!value.id.startsWith(taskIdPrefix(value.kind))) {
     context.addIssue({ code: 'custom', message: 'task id prefix must match its kind', path: ['id'] });
+  }
+  // A Work task keeps the old kind `feature` and its `F` id (the prefix check above ties the two); a bug or a chore with a
+  // block is another task model's id, so it is refused rather than stored half one thing, half another.
+  if (value.work !== undefined && value.kind !== 'feature') {
+    context.addIssue({ code: 'custom', message: 'a task with a work block is a feature (an F id)', path: ['work'] });
   }
   if (value.parent !== null && namesSelf(value, value.parent)) {
     context.addIssue({ code: 'custom', message: 'a task is not its own parent', path: ['parent'] });
@@ -691,6 +699,15 @@ const TaskViewShape = {
   origin: CardOriginSchema.optional(),
   /** The nearest ANCESTOR task (never the task itself) whose origin is `human`; `null` when there is none. */
   humanParent: CardRefSchema.nullable().optional(),
+  /**
+   * The Work lane the task stands in: derived from its stage (`workLaneOf`), or from its old lane's category when it has no
+   * `work` block. Absent from a daemon older than the Work lanes.
+   */
+  lane: WorkLaneIdSchema.optional(),
+  /** What a task wears beside its lane: blocked, stalled, needs-you, deadline, failed, superseded, dropped. */
+  badges: z.array(WorkBadgeSchema).optional(),
+  /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
+  effectiveTopic: AskRefSchema.nullable().optional(),
 };
 
 const askKey = (ref: AskRef): string => `${ref.ferret}/${ref.id}`;

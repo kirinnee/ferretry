@@ -1445,6 +1445,67 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+## The `work` block: a task's stage, and the lane that follows it
+
+A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
+(`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
+`emergency`, `deadline`, `milestones`, a live `proof` and `topic`. A task with a block is a feature: it keeps the old kind
+`feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
+
+- **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
+  category of the lane it sits in: backlog is New, active and review are Doing, shipped is Built, verify is Proving,
+  closed is Done, and a snooze that has not run out is Parked (the view takes the injected clock: at `until` the task is
+  woken and reads as its lane says).
+- **The stage is the one fact; the lane is derived** (`workLaneOf`): triage is New, discovery is Discovery, spec and plans
+  are Spec, work is Ready (Doing while a ferret is assigned), built is Built (**Proving only while a live `proof` is on the
+  block**: a built task that keeps the ferret that built it stays Built), proven, done, failed, dropped and superseded are
+  Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage` columns and the body's `laneId` are
+  written from it in the same write, so a lane page stays one indexed read.
+- **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `failed`, `superseded`,
+  `dropped`) beside its `lane`.
+- **The spec's text has its own table** (`work_specs`, keyed by the task id, written in the same mutation as the row). The
+  row, a page, a lane, a ferret's tasks and a child read carry only the summary (`version`, `bytes`, `approved`); a point
+  read of one task adds `markdown`, read in the SAME statement as the row (one snapshot), and a task whose summary and text
+  are not one spec (another version, another size) is quarantined, never served apart. A write that changes the spec carries
+  the new text; a write that carries a summary alone must name the size of the stored text, or it is refused.
+- **A Work task's row has ONE byte maximum** (`MAX_TASK_ROW_BYTES`, 256 KiB, measured on the whole encoded row, everything but
+  the spec text). It guards a single row's point read (the worker answers a read of at most 1 MiB) and always holds a full
+  triage with its tracked list, whatever characters they use. It is NOT what keeps a page readable: the lane, child, ferret and
+  find readers ask for their rows in as many statements as the worker's cap needs (`gatherRows`: on a `too-large` answer the
+  batch is halved, down to one row, and carries on from the last row it holds), so rows keep their order, cursors and the outer
+  page size however legacy and Work rows weigh together. A write over the maximum is refused with a sentence naming the
+  largest part. An assumption's text is at most 80 characters. A task with no block keeps the sizes it was written under. Spec
+  Markdown with an unpaired surrogate (ill-formed Unicode) is refused: stored, it would read back changed.
+- **An effective topic reads up the whole parent chain** (one indexed read per level, a hard stop at 1000 levels, a loop means
+  no topic), so a tree stored before the 64-level cap still gives its topic to its deepest task; the cap on NEW parents stays
+  the transactional one. A project-lane relocation never moves a Work task (its lane is derived from its stage).
+- **A Work task frees what waits on it from its Work facts, never from its display lane** (`workBlockerDone`, one decision
+  for the dependency walk, the clash queue, the merge gate and the sweep's nudge). A **make** task is _shipped_ when a build
+  is recorded (`milestones.builtAt`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
+  shipped and a release is linked to it (a linked release ALONE: the project's own lanes never say a Work task was
+  released). A **find-out, act or watch** task satisfies both at stage `done`. A task that ended
+  without shipping never frees anything, and **holds nothing either**: in the merge gate and the clash queue a Work task at
+  `failed`, `dropped` or `superseded` will never ship, so it does not hold another PR or claim back (what depends on it
+  still waits). Tasks with no block keep the old lane rule.
+- **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
+  response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
+  good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
+- **Topic** is the agenda item a task belongs to. It is stored on a top task only (indexed in the `topic` column); a child
+  reads its top task's as `effectiveTopic`. A task that has a parent never stores one: the store clears it, so putting a task
+  under another drops its own topic and lifting it out again does not bring it back. A change of topic or parent marks every
+  task below it changed in the same transaction as the write, so delta readers fetch their new view (more than a delta carries
+  is a `reset`). A topic is also read through an ARCHIVED ancestor: a whole-board or search read resolves missing ancestors by
+  indexed reads and never lists them.
+- **A task tree is at most 64 levels deep** (the walk every read of a task's ancestors makes). A write that puts a task, and
+  what hangs below it, deeper is refused with a sentence saying so; it is checked when the parent changes, creates included.
+  The check and the write are ONE worker transaction (a guard statement that changes no row when the tree is too deep), so
+  two writes that would together make a tree too deep cannot both commit.
+- **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
+  tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
+  triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
+- A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
+  triage, stage moves and the spec arrive in the next Work pieces.
+
 ## Dependencies
 
 A task waits on another with `dependsOn`, stored on the dependent. `blocks` is the inverse and is derived, never
