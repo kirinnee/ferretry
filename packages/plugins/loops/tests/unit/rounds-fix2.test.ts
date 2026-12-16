@@ -188,7 +188,8 @@ describe('a checkpoint is bounded where it is written and never stops a reviewer
   });
 });
 
-const CTRL = '\u0000';
+/** A character the word boundary allows that JSON writes as two bytes (control characters are refused, so quotes stand in). */
+const CTRL = '"';
 const maximal = (batch: number, at: number) => ({
   ...FINDING,
   text: `r${String(batch)}-${String(at)}`.padEnd(2000, CTRL),
@@ -247,7 +248,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
     }
   };
 
-  test('200 maximal findings and 130 maximal rulings of escaped control characters: every page fits the session, none is lost', async () => {
+  test('200 maximal findings and 130 maximal rulings of escaped characters: every page fits the session, none is lost', async () => {
     const r = await rig();
     const ids = await seed(r, 200, 130, CTRL);
     const service = new RoundsService({ store: r.store, authority: undefined as never });
@@ -287,6 +288,220 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
     expect((await get({ rulingsAfter: 'soon' })).status).toBe(400);
     expect((await get({ round: '0' })).status).toBe(400);
     await r.w.host.stop();
+  });
+});
+
+describe('rulings whose raw text columns would encode larger than they are stored', () => {
+  const ruling = (reason: string, ruledBy = 'lead', given: { kind: 'test'; detail: string }[] = []) => ({
+    findingId: 'fnd-1',
+    round: 1,
+    ruledBy,
+    reason,
+    given,
+  });
+
+  test('75 small findings and 75 rulings with a control-character reason: refused at write, and a direct store write still pages', async () => {
+    const r = await rig();
+    const ids: string[] = [];
+    for (let batch = 0; batch < 3; batch += 1) {
+      const sent = Array.from({ length: 25 }, (_v, at) => ({
+        ...FINDING,
+        text: `t${String(batch)}-${String(at)}`,
+        evidence: [],
+      }));
+      const res = await r.post('findings', { findings: sent }, `probe-${String(batch)}`);
+      expect(res.status).toBe(200);
+      ids.push(...res.json<FindingsAnswer>().findings.map(each => each.id));
+    }
+    // (a) refused at write: nothing is stored
+    await expect(
+      r.store.addRuling('refused', 'fy-lead', TASK, {
+        ...ruling('why'.padEnd(2000, '\u0001'), 'l'.padEnd(200, '\u0001')),
+        findingId: ids[0] as string,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(r.w.db.rows('SELECT seq FROM rulings')).toHaveLength(0);
+    // (b) a row written past the boundary (an older store, a hand edit) is still sized as the worker encodes it
+    for (const [at, id] of ids.entries()) {
+      const finding = r.w.db.rows<{ issue: string }>('SELECT issue FROM findings WHERE id = ?', [id])[0] as {
+        issue: string;
+      };
+      r.w.db.exec(
+        "INSERT INTO rulings (task, issue, round, ruled_by, reason, finding_id, evidence_seen) VALUES (?, ?, 1, ?, ?, ?, '[]')",
+        [TASK, finding.issue, 'l'.padEnd(200, '\u0001'), `why${String(at)}`.padEnd(2000, '\u0001'), id],
+      );
+    }
+    const service = new RoundsService({ store: r.store, authority: undefined as never });
+    const seen: string[] = [];
+    let query: { findingsAfter?: string; rulingsAfter?: string } = {};
+    for (;;) {
+      const page = await service.show(TASK, { round: '1', ...query });
+      expect(bodyBytes(page)).toBeLessThan(SESSION_LIMIT);
+      seen.push(...page.rulings.map(each => each.finding.id));
+      if (page.more.findings === null && page.more.rulings === null) break;
+      query = { findingsAfter: page.more.findings ?? 'end', rulingsAfter: page.more.rulings ?? 'end' };
+    }
+    expect(seen).toEqual(ids);
+    expect((await r.store.rulings(TASK)).length).toBe(75);
+    expect((await r.w.host.request('GET', `/v1/rounds/${TASK}`)).status).toBe(200);
+    await r.w.host.stop();
+  }, 60_000);
+
+  const REFUSED: readonly (readonly [string, string])[] = [
+    ['NUL', '\u0000'],
+    ['SOH', '\u0001'],
+    ['carriage return', '\r'],
+    ['escape', '\u001b'],
+    ['DEL', '\u007f'],
+    ['C1 NEL', '\u0085'],
+    ['bidi override', '\u202e'],
+    ['bidi isolate', '\u2066'],
+    ['zero-width space', '\u200b'],
+    ['byte-order mark', '\ufeff'],
+    ['line separator', '\u2028'],
+    ['paragraph separator', '\u2029'],
+  ];
+  test.each(REFUSED)('%s in any word is a 400 and writes nothing', async (_name, bad) => {
+    const { w, post, store } = await rig();
+    await post('findings', { findings: [FINDING] });
+    const text = `a${bad}b`;
+    for (const finding of [
+      { ...FINDING, text },
+      { ...FINDING, file: text },
+      { ...FINDING, reachPath: text },
+      { ...FINDING, issue: text },
+      { ...FINDING, evidence: [{ kind: 'test', detail: text }] },
+    ]) {
+      expect((await post('findings', { findings: [finding] }, 'bad-f')).status).toBe(400);
+    }
+    for (const words of [
+      ruling(text),
+      ruling('fine', text),
+      ruling('fine', 'lead', [{ kind: 'test', detail: text }]),
+    ]) {
+      await expect(store.addRuling('bad-r', 'fy-lead', TASK, words)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(w.db.rows('SELECT id FROM findings')).toHaveLength(1);
+    expect(w.db.rows('SELECT seq FROM rulings')).toHaveLength(0);
+    expect(w.db.rows("SELECT 1 FROM requests WHERE request_id IN ('bad-f', 'bad-r')")).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('tab, newline and ordinary Unicode are kept', async () => {
+    const { w, post, store } = await rig();
+    expect((await post('findings', { findings: [{ ...FINDING, text: 'one\n\ttwo \u00e9 \u{1f600}' }] })).status).toBe(
+      200,
+    );
+    expect((await store.addRuling('ok', 'fy-lead', TASK, ruling('line\none\ttab'))).ok).toBe(true);
+    await w.host.stop();
+  });
+});
+
+describe('a retry that raced its own original answers the stored result, never a refusal the original caused', () => {
+  /** Holds a store call open at `method` after it ran, until `release` is called, so a second call can land in between. */
+  const hold = (store: RoundStore, method: 'replayOf' | 'submitFindings' | 'recordVerdict', untilCall = 1) => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const held = Object.create(store) as RoundStore;
+    let calls = 0;
+    const original = (store[method] as (...args: unknown[]) => Promise<unknown>).bind(store);
+    (held as unknown as Record<string, unknown>)[method] = async (...args: unknown[]) => {
+      calls += 1;
+      if (calls !== untilCall) return await original(...args);
+      // the guarded writes are held BEFORE they run (the checks passed; the write has not happened)
+      if (method !== 'replayOf') {
+        reached.resolve();
+        await release.promise;
+        return await original(...args);
+      }
+      const result = await original(...args);
+      reached.resolve();
+      await release.promise;
+      return result;
+    };
+    return { held, reached: reached.promise, release: release.resolve };
+  };
+  const operations: Record<
+    'findings' | 'verdict',
+    {
+      send: (service: RoundsService, id: string, words?: string) => Promise<unknown>;
+      guarded: 'submitFindings' | 'recordVerdict';
+    }
+  > = {
+    findings: {
+      send: (service: RoundsService, id: string, words?: string) =>
+        service.submitFindings(HELPER, id, TASK, { findings: [{ ...FINDING, text: words ?? FINDING.text }] } as never),
+      guarded: 'submitFindings',
+    },
+    verdict: {
+      send: (service: RoundsService, id: string, words?: string) =>
+        service.submitVerdict(HELPER, id, TASK, { ...READY, verdict: words ?? 'ready' } as never),
+      guarded: 'recordVerdict',
+    },
+  };
+
+  test.each([
+    ['findings', 'replayOf'],
+    ['findings', 'guarded write'],
+    ['verdict', 'replayOf'],
+    ['verdict', 'guarded write'],
+  ] as const)('%s, original lands while the retry is paused at the %s', async (name, where) => {
+    const { w, store } = await rig();
+    const op = operations[name];
+    const { held, reached, release } = hold(store, where === 'replayOf' ? 'replayOf' : op.guarded);
+    const slow = observe(() => op.send(serviceOver(held), 'same-id'));
+    await reached;
+    const fast = await op.send(serviceOver(store), 'same-id');
+    await store.updateRound('judging', TASK, 1, { state: 'judging' });
+    release();
+    const late = await slow;
+    expect(late).toEqual({ status: 200, body: fast });
+    expect(await op.send(serviceOver(store), 'same-id')).toEqual(fast);
+    await w.host.stop();
+  });
+
+  test.each(['findings', 'verdict'] as const)(
+    '%s: the same id with other words is still a 409 after it landed',
+    async name => {
+      const { w, store } = await rig();
+      const op = operations[name];
+      const { held, reached, release } = hold(store, 'replayOf');
+      const slow = observe(() => op.send(serviceOver(held), 'same-id', name === 'verdict' ? 'blocked' : 'other words'));
+      await reached;
+      await op.send(serviceOver(store), 'same-id');
+      await store.updateRound('judging', TASK, 1, { state: 'judging' });
+      release();
+      expect((await slow).status).toBe(409);
+      await w.host.stop();
+    },
+  );
+
+  test('a refusal with no landed request is still the refusal', async () => {
+    const { w, store } = await rig();
+    await store.updateRound('judging', TASK, 1, { state: 'judging' });
+    expect((await observe(() => operations.findings.send(serviceOver(store), 'fresh'))).status).toBe(409);
+    expect((await observe(() => operations.verdict.send(serviceOver(store), 'fresh'))).status).toBe(409);
+    await w.host.stop();
+  });
+});
+
+describe('a checkpoint that is not well-formed text is a 400, never a digest failure', () => {
+  test.each([
+    ['a string', { output: '👍'.slice(0, 1) }],
+    ['a member name', { ['\ud800x']: 1 }],
+    ['a nested array', { list: [{ deep: ['ok', '\udc00'] }] }],
+  ])('a lone surrogate in %s', async (_name, checkpoint) => {
+    const { w, store } = await rig();
+    await expect(store.updateRound('cp-bad', TASK, 1, { checkpoint })).rejects.toMatchObject({ status: 400 });
+    expect((await store.latestRound(TASK))?.checkpoint).toBeNull();
+    await w.host.stop();
+  });
+
+  test('a paired surrogate and a Date are kept as the JSON they spell', async () => {
+    const { w, store } = await rig();
+    await store.updateRound('cp-ok', TASK, 1, { checkpoint: { face: '\u{1f44d}', at: new Date(0) } });
+    expect((await store.latestRound(TASK))?.checkpoint).toEqual({ face: '\u{1f44d}', at: '1970-01-01T00:00:00.000Z' });
+    await w.host.stop();
   });
 });
 

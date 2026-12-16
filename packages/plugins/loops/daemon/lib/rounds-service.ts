@@ -38,6 +38,27 @@ const asConflict = async <T>(work: () => Promise<T>): Promise<T> => {
   }
 };
 
+/**
+ * What a refusal means after the first lookup of a request found nothing. The same request may have landed in between (a retry that
+ * raced it), and then the round has moved on BECAUSE of it: its answer is the stored one, not an authorization, state or head
+ * refusal. So a refusal looks the request up again; one that landed answers (or is a conflict if its words changed), and one that
+ * did not is refused as it was.
+ */
+const orLanded = async <T>(
+  landedNow: () => Promise<Landed | undefined>,
+  answer: (landed: Landed) => Promise<T> | T,
+  work: () => Promise<T>,
+): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const landed = await landedNow();
+    if (landed === undefined) throw error;
+    return await answer(landed);
+  }
+};
+
 export class RoundsService {
   constructor(private readonly deps: RoundsServiceDeps) {}
 
@@ -84,28 +105,35 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       // A request this caller already made answers where it FIRST landed, whatever the round has done since; the same id with
       // anything else (another task, another operation, another word) is a conflict. Both are settled before the round is looked at.
-      const landed = await store.replayOf(reviewer, requestId, findingsPayload(task, request.findings));
+      const payload = findingsPayload(task, request.findings);
+      const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return await this.receipt(landed);
-      const round = await this.roundOf(caller, task);
-      this.underReview(task, round);
-      for (const finding of request.findings) {
-        if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
-          throw new ApiError(
-            422,
-            `${finding.issue} is not an issue of ${task}: leave --issue out to raise a new one`,
-            'invalid',
+      return await orLanded(
+        async () => await store.replayOf(reviewer, requestId, payload),
+        async late => await this.receipt(late),
+        async () => {
+          const round = await this.roundOf(caller, task);
+          this.underReview(task, round);
+          for (const finding of request.findings) {
+            if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
+              throw new ApiError(
+                422,
+                `${finding.issue} is not an issue of ${task}: leave --issue out to raise a new one`,
+                'invalid',
+              );
+          }
+          const written = await store.submitFindings(
+            { caller: reviewer, requestId },
+            { task, round: round.n, findings: request.findings },
           );
-      }
-      const written = await store.submitFindings(
-        { caller: reviewer, requestId },
-        { task, round: round.n, findings: request.findings },
+          if (!written.ok)
+            throw conflict(
+              `${task} round ${String(round.n)} cannot take these findings: it is no longer under review, it is full, or an issue named is not its own`,
+            );
+          // The answer is the request record's own: a call that raced the same request answers the first call's write.
+          return await this.receipt(written.value);
+        },
       );
-      if (!written.ok)
-        throw conflict(
-          `${task} round ${String(round.n)} cannot take these findings: it is no longer under review, it is full, or an issue named is not its own`,
-        );
-      // The answer is the request record's own: a call that raced the same request answers the first call's write.
-      return await this.receipt(written.value);
     });
   }
 
@@ -121,22 +149,29 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       const verdict = { reviewer, sha: request.sha, verdict: request.verdict };
       const answer = (landed: Landed): VerdictAnswer => ({ task: landed.task, round: landed.round, verdict });
-      const landed = await store.replayOf(reviewer, requestId, verdictPayload(task, verdict));
+      const payload = verdictPayload(task, verdict);
+      const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return answer(landed);
-      const round = await this.roundOf(caller, task);
-      this.underReview(task, round);
-      if (round.headSha !== request.sha)
-        throw conflict(
-          `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send that`,
-        );
-      // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
-      // the commit, or a round that moved on, is refused whole.
-      const written = await store.recordVerdict({ caller: reviewer, requestId }, { task, round: round.n, verdict });
-      if (written.ok) return answer(written.value);
-      const given = await store.verdictOf(task, round.n, reviewer, request.sha);
-      if (given !== undefined && given.verdict !== request.verdict)
-        throw conflict(`you already gave ${given.verdict} on ${request.sha}: a verdict on a commit is final`);
-      throw conflict(`${task} round ${String(round.n)} cannot take that verdict now: the head or the round moved`);
+      return await orLanded(
+        async () => await store.replayOf(reviewer, requestId, payload),
+        answer,
+        async () => {
+          const round = await this.roundOf(caller, task);
+          this.underReview(task, round);
+          if (round.headSha !== request.sha)
+            throw conflict(
+              `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send that`,
+            );
+          // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
+          // the commit, or a round that moved on, is refused whole.
+          const written = await store.recordVerdict({ caller: reviewer, requestId }, { task, round: round.n, verdict });
+          if (written.ok) return answer(written.value);
+          const given = await store.verdictOf(task, round.n, reviewer, request.sha);
+          if (given !== undefined && given.verdict !== request.verdict)
+            throw conflict(`you already gave ${given.verdict} on ${request.sha}: a verdict on a commit is final`);
+          throw conflict(`${task} round ${String(round.n)} cannot take that verdict now: the head or the round moved`);
+        },
+      );
     });
   }
 

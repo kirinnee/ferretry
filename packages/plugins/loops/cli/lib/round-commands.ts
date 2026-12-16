@@ -76,10 +76,18 @@ const evidenceOf = (pair: string): { kind: string; detail: string } | undefined 
     : { kind, detail: pair.slice(at + 1) };
 };
 
+/** Every flag that names a finding's field: none may ride beside `--json`, which holds the whole finding. */
+const FINDING_FLAGS = ['issue', 'outside-diff', 'lens', 'severity', 'text', 'evidence', 'at', 'reach'] as const;
+
 /** The findings a person named, from flags or from `--json`, or the sentence that says what is wrong with how they asked. */
 const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSubmission[] } | string => {
   const json = textOf(invocation, 'json');
   if (json !== undefined) {
+    // `--json` is INSTEAD of the flags: a flag beside it would be silently dropped (a repeat named by `--issue` filed as a new issue).
+    const beside = FINDING_FLAGS.filter(
+      name => invocation.options[name] !== undefined || (writtenCount(invocation, name) ?? 0) > 0,
+    );
+    if (beside.length > 0) return `--json holds the whole finding: drop ${beside.map(name => `--${name}`).join(', ')}`;
     let raw: unknown;
     try {
       raw = JSON.parse(json);

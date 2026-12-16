@@ -189,6 +189,16 @@ const drain = async <Row, Cursor>(
   }
 };
 
+/** Whether any string in a JSON value, a member name included, is not well-formed Unicode. */
+const holdsLoneSurrogate = (value: unknown): boolean =>
+  typeof value === 'string'
+    ? !value.isWellFormed()
+    : Array.isArray(value)
+      ? value.some(holdsLoneSurrogate)
+      : typeof value === 'object' && value !== null
+        ? Object.entries(value).some(([name, member]) => !name.isWellFormed() || holdsLoneSurrogate(member))
+        : false;
+
 export class RoundStore {
   constructor(
     private readonly store: LoopsStore,
@@ -296,7 +306,8 @@ export class RoundStore {
   }
 
   /** Changes the named keys of a round. A round that is not there is left alone (the statement matches no row). */
-  async updateRound(requestId: string, task: string, n: number, patch: RoundPatch): Promise<void> {
+  async updateRound(requestId: string, task: string, n: number, given: RoundPatch): Promise<void> {
+    let patch = given;
     const sets: string[] = [];
     const params: unknown[] = [];
     const put = (column: string, value: unknown): void => {
@@ -317,6 +328,16 @@ export class RoundStore {
           `the checkpoint of ${task} round ${String(n)} is ${String(bytes)} bytes: more than the ${String(MAX_CHECKPOINT_BYTES)} a round keeps (cut the log, keep the results)`,
           'invalid',
         );
+      // What is stored AND digested is the JSON value the text spells (a Date is its string, an undefined member is gone), and a
+      // lone surrogate in it has no UTF-8 and no canonical JSON: it is the caller's 400, never a digest failure.
+      const kept: unknown = JSON.parse(encoded);
+      if (holdsLoneSurrogate(kept))
+        throw new ApiError(
+          400,
+          'the checkpoint holds an unpaired surrogate: it must be well-formed Unicode',
+          'invalid',
+        );
+      patch = { ...given, checkpoint: kept };
       put('checkpoint', encoded);
     }
     if (sets.length === 0) return;
@@ -576,7 +597,7 @@ export class RoundStore {
   private async findingSizes(task: string, round: number, after: number, limit: number): Promise<readonly Sized[]> {
     return unwrap(
       await this.db.page<Sized>(
-        `SELECT seq, octet_length(json) + octet_length(reviewer) + octet_length(issue) AS bytes FROM findings
+        `SELECT seq, octet_length(json) + octet_length(json_quote(reviewer)) + octet_length(json_quote(issue)) AS bytes FROM findings
            WHERE task = ? AND round = ? AND seq > ? ORDER BY seq LIMIT ?`,
         [task, round, after, limit],
       ),
@@ -728,16 +749,18 @@ export class RoundStore {
   }
 
   /**
-   * What a ruling weighs on the wire: its own text and the finding it carries. A ruling whose finding is gone weighs its own
+   * What a ruling weighs on the wire: its own text and the finding it carries. A RAW text column (reason, ruled_by, ids) is
+   * measured as the worker will encode it, `json_quote`d: a control character is 1 stored byte and 6 on the page; `json` and
+   * `evidence_seen` are already JSON text. A ruling whose finding is gone weighs its own
    * text alone (it is skipped on read).
    */
   private async rulingSizes(task: string, after: number, limit: number): Promise<readonly Sized[]> {
     return unwrap(
       await this.db.page<Sized>(
         `SELECT r.seq AS seq,
-                  octet_length(r.reason) + octet_length(r.evidence_seen) + octet_length(r.ruled_by)
-                    + octet_length(r.issue) + octet_length(r.finding_id)
-                    + coalesce(octet_length(f.json) + octet_length(f.reviewer) + octet_length(f.issue), 0) AS bytes
+                  octet_length(json_quote(r.reason)) + octet_length(r.evidence_seen) + octet_length(json_quote(r.ruled_by))
+                    + octet_length(json_quote(r.issue)) + octet_length(json_quote(r.finding_id))
+                    + coalesce(octet_length(f.json) + octet_length(json_quote(f.reviewer)) + octet_length(json_quote(f.issue)), 0) AS bytes
              FROM rulings r LEFT JOIN findings f ON f.id = r.finding_id AND f.task = r.task
              WHERE r.task = ? AND r.seq > ? ORDER BY r.seq LIMIT ?`,
         [task, after, limit],

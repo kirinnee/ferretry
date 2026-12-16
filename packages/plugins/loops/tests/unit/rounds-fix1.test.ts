@@ -253,7 +253,8 @@ const readAll = async (w: Awaited<ReturnType<typeof rig>>['w']) => {
   }
 };
 
-const CTRL = '\u0001';
+/** Control characters are refused at the boundary, so the dearest escape a word may hold is a quote (1 byte, 2 in JSON). */
+const CTRL = '"';
 const worst = (char: string, tag: string) => ({
   lens: 'rules',
   severity: 'high',

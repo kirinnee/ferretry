@@ -123,6 +123,27 @@ describe('fy round finding', () => {
   });
 });
 
+describe('--json holds the whole finding: a finding flag beside it is refused before anything is sent', () => {
+  const one = JSON.stringify([{ lens: 'rules', severity: 'high', text: 't', evidence: [], outsideDiff: false }]);
+  test.each([
+    ['--issue', { issue: 'iss-2' }],
+    ['--outside-diff', { 'outside-diff': true }],
+    ['--no-outside-diff', { 'outside-diff': false }],
+    ['--lens', { lens: 'rules' }],
+    ['--severity', { severity: 'low' }],
+    ['--text', { text: 'x' }],
+    ['--evidence', { evidence: ['test:a'] }],
+    ['--at', { at: 'src/a.ts:1' }],
+    ['--reach', { reach: 'cli' }],
+    ['--issue and --outside-diff', { issue: 'iss-2', 'outside-diff': true }],
+  ])('%s beside --json is a usage error and sends nothing', async (_name, flags) => {
+    const r = rig({ task: 'F12', round: 1, findings: [] });
+    expect(await r.run('round finding', ['F12'], { json: one, ...flags })).toBe(2);
+    expect(r.sent).toEqual([]);
+    expect(r.err.join('')).toContain('--json');
+  });
+});
+
 describe('how an option is written decides nothing about whether a finding blocks', () => {
   const answer: FindingsAnswer = { task: 'F12', round: 1, findings: [{ id: 'fnd-1', issue: 'iss-1' }] };
   const base = { lens: 'rules', severity: 'high', text: 'outside the diff', evidence: ['test:no reach'] };

@@ -34,6 +34,12 @@ const MAX_TEXT = 2000;
 const MAX_EVIDENCE = 5;
 
 /**
+ * Characters no word may hold, the same set the vault and gate boundaries refuse: C0 except tab and newline, DEL, C1, every format
+ * character (bidi controls and zero-width ones, \p{Cf}) and the line and paragraph separators U+2028/2029.
+ */
+const REFUSED_CHARACTERS = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029\\p{Cf}]', 'u');
+
+/**
  * THE word boundary: every free-text field a reviewer or a ruling sends goes through it. A string with an unpaired surrogate is
  * refused here (a 400 at the schema) because it has no UTF-8 and no canonical JSON: it would reach the request digest and fail
  * there as a server error. The check is on the trimmed text, before any digest.
@@ -44,7 +50,11 @@ const Words = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .refine(text => text.isWellFormed(), { message: 'must be well-formed Unicode (no unpaired surrogate)' });
+    .refine(text => text.isWellFormed(), { message: 'must be well-formed Unicode (no unpaired surrogate)' })
+    .refine(text => !REFUSED_CHARACTERS.test(text), {
+      message:
+        'must not hold a control, bidirectional, zero-width or line-separator character (tab and newline are fine)',
+    });
 
 /**
  * One finding as a reviewer sends it. The bounds are the boundary's (`FindingSchema` has none); the assembled finding is parsed by
