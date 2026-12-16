@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { type SampleCut, UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
 import { forgetVoiceOutput, reopenVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { outputRig } from '../../support/app/output-env.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder, voiceModeMic } from '../../../app/lib/stream/mic-source.ts';
-import type { PausableReplyPlayer } from '../../../app/lib/stream/pausable-player.ts';
 import { createBargeInDetector } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 import {
@@ -582,53 +581,6 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
     expect(frames.map(frame => sentUnit(frame).heard === true)).toEqual([false, false, true, true]);
     // The page's own barge-in is told the same capture marks, never the player's state after the encode (review 3361 fix3, 1).
     expect(told).toEqual([false, false, true, true]);
-  });
-
-  test('HELD encoding: each unit leaves with the reply place of its CAPTURE, never the place when it is sent (3454 fix 1)', async () => {
-    const f = fake(16_000);
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => (release = resolve));
-    const held: OpenEncoder = async () => ({
-      engine: 'wasm',
-      encode: async samples => {
-        if (samples.every(sample => sample === 0)) return Uint8Array.of(0, 0, 0, 0);
-        await gate;
-        return Uint8Array.of(9, 9, 9, 9);
-      },
-      close: () => undefined,
-    });
-    let at: SampleCut | undefined = { id: 1, samples: 22_400 };
-    let paused = false;
-    const player: PausableReplyPlayer = {
-      play: () => undefined,
-      position: () => at,
-      paused: () => paused,
-      stop: () => undefined,
-      remainingMs: () => 2_000,
-      close: () => undefined,
-    };
-    const told: (SampleCut | undefined)[] = [];
-    openVoiceStream(
-      {
-        socket: (_route: string, _params: unknown, listeners: PluginSocketListeners) => {
-          setTimeout(() => listeners.onOpen?.(), 0);
-          return { send: () => undefined, close: () => undefined } as PluginSocket;
-        },
-      },
-      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
-      browserMic(f.environment, held),
-      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
-      { player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
-    );
-    await new Promise(resolve => setTimeout(resolve, 5));
-    f.process(new Float32Array(1280).fill(0.5)); // two units heard while the ears are 1.4 s into the line
-    at = { id: 1, samples: 35_200 }; // the reply moves on (2.2 s) while they wait for the encoder
-    paused = true; // and is then paused
-    f.process(new Float32Array(1280).fill(0.5)); // two units heard while it was paused: no place
-    paused = false;
-    release();
-    await flush();
-    expect(told).toEqual([{ id: 1, samples: 22_400 }, { id: 1, samples: 22_400 }, undefined, undefined]);
   });
 
   test('an encoder that fails after the start is said once, and nothing more is sent', async () => {

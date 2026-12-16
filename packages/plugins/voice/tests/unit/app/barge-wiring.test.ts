@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type SampleCut, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { createBargeWiring, UNKNOWN_LATE_MS } from '../../../app/lib/voice-mode/barge-wiring.ts';
-import { lateMs } from '../../../app/lib/voice-mode/playback-late.ts';
-import { createVoiceOutput, forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
-import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
+import { UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 
 /**
  * THE NOISE FIXTURES (voice noise plan, N1): a cough, typing and a fan switching on go through the REAL detector, the pause-confirm
@@ -15,23 +12,12 @@ import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
 /** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
-/** `late`: how late the place may be (`lateMs`, the canceller's measured delay); 0 unless given: measured at nothing. */
-type Feed = {
-  armed?: boolean;
-  working?: boolean;
-  sounding?: boolean;
-  raw?: Int16Array;
-  place?: SampleCut;
-  late?: number;
-};
+type Feed = { armed?: boolean; working?: boolean; sounding?: boolean; raw?: Int16Array };
 
 function rig() {
   const effects: Effect[] = [];
   const at: number[] = [];
   let units = 0;
-  /** Where the person's ears are in the reply (the player's audible place): moves one unit on with every unit fed, once placed. */
-  let cut: SampleCut | undefined;
-  let paused = false;
   const note = (effect: Effect): void => {
     effects.push(effect);
     at.push(units);
@@ -46,50 +32,13 @@ function rig() {
   const feed = (samples: Int16Array, options: Feed = {}): void => {
     units += 1;
     const armed = options.armed ?? true;
-    // The place is what the player said when the unit was CAPTURED: a paused reply has none.
-    const stamp = options.place !== undefined ? options.place : paused ? undefined : cut;
-    wiring.unit(
-      samples,
-      armed,
-      options.working ?? false,
-      options.sounding ?? armed,
-      0,
-      options.raw,
-      stamp,
-      options.late ?? 0,
-    );
-    if (cut !== undefined) cut = { id: cut.id, samples: cut.samples + UNIT_SAMPLES };
-  };
-  /** The reply's line `id` is said word by word, 400 ms a word (each word of `text` starts at 400 ms times its place). */
-  const speak = (text: string, id = 1, starts?: readonly number[]): void =>
-    wiring.spoken(text, {
-      id,
-      offset: 0,
-      text,
-      wordsMs: starts ?? (text.match(/\S+/gu) ?? []).map((_word, index) => index * 400),
-    });
-  /** The ears are `ms` into line `id` from the next unit on. */
-  const place = (ms: number, id = 1): void => {
-    cut = { id, samples: Math.round(ms * 16) };
+    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed, 0, options.raw);
   };
   const feedAll = (units_: readonly Int16Array[], options?: Feed): void => {
     for (const each of units_) feed(each, options);
   };
   // `units` is also the number of the next microphone unit: the count the machine places a turn's `began` on.
-  return {
-    effects,
-    at,
-    wiring,
-    feed,
-    feedAll,
-    speak,
-    place,
-    setPaused: (on: boolean) => {
-      paused = on;
-    },
-    ms: () => units * UNIT_MS,
-    unit: () => units,
-  };
+  return { effects, at, wiring, feed, feedAll, ms: () => units * UNIT_MS, unit: () => units };
 }
 
 const level = (rms: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(rms * 32768));
@@ -286,11 +235,10 @@ describe('the reply heard back decides nothing', () => {
 
   test('a stop phrase the reply also said does not count (review 3423 fix 4; was review 3378, 2); two words of the person’s own do', () => {
     const r = rig();
-    r.speak('Hold on while I check the build.');
+    r.wiring.spoken('Hold on while I check the build.');
     quietRoom(r);
-    r.place(0);
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 20));
+    r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Hold on' });
     expect(r.effects).toEqual(['pause']);
     r.wiring.words({ turn: 3, text: 'Hold on, use staging' });
@@ -570,18 +518,12 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
 // saying it. Every other word keeps the bar: two real words stop the reply, three interrupt the work.
 describe('one word acts only as a stop word the reply is not saying', () => {
   /** The reply is playing its line, the ferret works, and turn 3 opened over the reply with the person's voice units in. */
-  const over = (line = 'I looked at the login page and found the bug.', saidAtMs?: number, speechMs = 400) => {
+  const over = (line = 'I looked at the login page and found the bug.') => {
     const r = rig();
-    r.speak(line);
+    r.wiring.spoken(line);
     quietRoom(r);
-    if (saidAtMs !== undefined) {
-      // The ears were up to a second into the line before the turn began, so what was audible just before it is known too.
-      const lead = Math.min(saidAtMs, 1_000);
-      r.place(saidAtMs - lead);
-      r.feedAll(repeat(ROOM, lead / UNIT_MS), { working: true });
-    }
     r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, speechMs / UNIT_MS), { working: true });
+    r.feedAll(repeat(SPEECH, 10), { working: true });
     return r;
   };
   const escs = (r: ReturnType<typeof rig>): number => r.effects.filter(effect => effect === 'interruptWork').length;
@@ -615,73 +557,22 @@ describe('one word acts only as a stop word the reply is not saying', () => {
   });
 
   test.each([
-    ['“no” in the reply', 'No, the login page is fine.', 'No.', 0, 400],
-    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.', 0, 400],
-    [
-      '“stop” in the reply, heard with its neighbours for as long as it says them',
-      'I will stop the server and restart it.',
-      'stop the server',
-      800,
-      1_200,
-    ],
-  ])('a stop word the reply is saying (%s) at that moment counts for nothing', (_name, line, text, atMs, speechMs) => {
-    const r = over(line, atMs, speechMs);
+    ['“no” in the reply', 'No, the login page is fine.', 'No.'],
+    ['“wait” in the reply', 'Wait for the build, then look at the login page.', 'Wait.'],
+    ['“stop” in the reply, heard with its neighbours', 'I will stop the server and restart it.', 'stop the server'],
+  ])('a stop word the reply is saying (%s) counts for nothing', (_name, line, text) => {
+    const r = over(line);
     r.wiring.words({ turn: 3, text });
     expect(r.effects).toEqual(['pause']);
   });
 
-  // The window (3423's rule was "anywhere in the reply's text", which lost a person's "Stop." to a story full of stop and wait).
-  const STORY = 'go stop now and then walk to the gate and wait here';
-  test.each([
-    ['said as the turn began', 400, false],
-    ['said 0.2 s before the turn began (the loop and the start’s estimate)', 600, false],
-    ['said 1 s before the turn began', 1_800, true],
-    ['said 2.8 s earlier', 3_200, true],
-  ])('"Stop." over a reply that says "stop" in its text, %s', (_name, atMs, counts) => {
-    const r = over(STORY, Math.max(0, atMs));
-    r.wiring.words({ turn: 3, text: 'Stop.' });
-    expect(r.effects.includes('stop')).toBe(counts);
-  });
-
-  test('"Wait." counts when the reply says "wait" 3 s from the moment it was spoken, and not when it says it then', () => {
-    const later = over('walk to the gate and then go on and wait here', 0);
-    later.wiring.words({ turn: 3, text: 'Wait.' });
-    expect(later.effects).toContain('stop');
-    const now = over('walk to the gate and then go on and wait here', 3_600);
-    now.wiring.words({ turn: 3, text: 'Wait.' });
-    expect(now.effects).toEqual(['pause']);
-  });
-
-  test('a reply that is not placed (no timings or no player position) hides no stop word', () => {
+  test('a stop word the reply is saying is taken out, and the rest is judged as any words are', () => {
     const r = over('No, the login page is fine.');
-    r.wiring.words({ turn: 3, text: 'No.' });
-    expect(r.effects).toContain('stop');
-  });
-
-  test('a paused reply says nothing: its frozen word hides no stop word', () => {
-    const r = rig();
-    r.speak('No, the login page is fine.');
-    quietRoom(r);
-    r.place(0);
-    r.setPaused(true);
-    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, 10), { working: true });
-    r.wiring.words({ turn: 3, text: 'No.' });
-    expect(r.effects).toContain('stop');
-  });
-
-  test('a turn that is not wholly the reply is the person’s, the reply’s own stop word in it included (3454 fix 2)', () => {
-    const r = over('No, the login page is fine.', 0);
-    // "use staging" was never the reply's, so the whole turn is the person's: judged as any words are (a stop word in it).
+    // Two real words of the person's own: the reply stops; three are needed for the work.
     r.wiring.words({ turn: 3, text: 'No, use staging' });
-    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
-  });
-
-  test('two words of the person’s own with no stop word keep the bar: they stop the reply, three interrupt the work', () => {
-    const r = over('No, the login page is fine.', 0);
-    r.wiring.words({ turn: 3, text: 'use staging' });
     expect(r.effects).toEqual(['pause', 'stop']);
-    r.wiring.words({ turn: 3, text: 'use staging please' });
+    // A stop word the reply did NOT say still acts on one.
+    r.wiring.words({ turn: 3, text: 'No, use staging, wait' });
     expect(escs(r)).toBe(1);
   });
 
@@ -729,8 +620,7 @@ describe('the reply’s stop words count only while its sound is heard (review 3
   test('a finished live line’s "Wait" does not hide a real "Wait" 3 s later while the next line is queued and silent', () => {
     const r = rig();
     // A live line says "Wait. I am checking." and finishes; one unit with no reader.
-    r.speak('Wait. I am checking.');
-    r.place(0);
+    r.wiring.spoken('Wait. I am checking.');
     r.feedAll(repeat(ROOM, 5), { working: true });
     r.feed(ROOM, { working: true, armed: false });
     // The next live line is queued: the reader is active, but no sound or caption of it has arrived for 3 s.
@@ -742,519 +632,11 @@ describe('the reply’s stop words count only while its sound is heard (review 3
 
   test('the reply saying "wait" right now still hides the person’s "Wait"', () => {
     const r = rig();
-    r.speak('Wait. I am checking.');
-    r.place(0);
+    r.wiring.spoken('Wait. I am checking.');
     r.feedAll(repeat(ROOM, 5), { working: true });
     r.wiring.snapshot({ state: 'hearing', turn: 1, began: r.unit() });
     r.feedAll(repeat(ROOM, 10), { working: true });
     r.wiring.words({ turn: 1, text: 'Wait.' });
     expect(r.effects).toEqual([]);
-  });
-});
-
-// 3454 fix 1: the replays the first review round ran, and the residuals the second named. The reply is said word by word at the
-// starts given (`speak`'s `starts`), the ears move with the units, and each unit carries the place it was CAPTURED at.
-describe('a stop word is the reply’s own only at its moment (3454 fix 1)', () => {
-  /** Reply `line` from 0 ms; the room is quiet for `lead` ms, then `speech` ms of the person's voice (turn 3 began there), then quiet. */
-  const scene = (opts: {
-    line: string;
-    starts?: readonly number[];
-    lead: number;
-    speech: number;
-    text?: string;
-    placed?: boolean;
-    working?: boolean;
-  }) => {
-    const r = rig();
-    r.speak(opts.line, 1, opts.starts);
-    quietRoom(r);
-    r.place(0);
-    const working = opts.working ?? false;
-    r.feedAll(repeat(ROOM, opts.lead / UNIT_MS), { working });
-    if (opts.placed !== false) r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
-    r.feedAll(repeat(SPEECH, opts.speech / UNIT_MS), { working });
-    r.feedAll(repeat(ROOM, 5), { working });
-    if (opts.text !== undefined) r.wiring.words({ turn: 3, text: opts.text });
-    return r;
-  };
-  const acted = (r: ReturnType<typeof rig>): boolean =>
-    r.effects.includes('stop') || r.effects.includes('interruptWork');
-
-  test('a lone human “Stop” at 1.4 s counts although the reply says “stop” at 2.2 s (the two moments are 0.8 s apart)', () => {
-    const r = scene({
-      line: 'one two three four five stop six',
-      starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
-      lead: 1_400,
-      speech: 400,
-      text: 'Stop.',
-    });
-    expect(r.effects).toContain('stop');
-  });
-
-  test('the same “Stop” over the reply’s own “stop” (one moment) is the reply coming back', () => {
-    const r = scene({
-      line: 'one two three four five stop six',
-      starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
-      lead: 2_300,
-      speech: 400,
-      text: 'Stop.',
-    });
-    expect(acted(r)).toBe(false);
-  });
-
-  test('an exact echo of a long line through its “stop” (240 ms a word, the same transcript) neither cuts nor interrupts', () => {
-    const line = 'we can run the small check one more time then stop and look again';
-    const starts = line.split(' ').map((_word, index) => index * 240);
-    const text = 'we can run the small check one more time then stop';
-    const r = scene({ line, starts, lead: 120, speech: 2_680, text, working: true });
-    expect(acted(r)).toBe(false);
-  });
-
-  test('a long echo whose stop word falls where the reply, said slowly, says it neither cuts nor interrupts (index drift)', () => {
-    const line = 'we will look at the build and then stop and wait for you';
-    const starts = line.split(' ').map((_word, index) => index * 600);
-    const r = scene({ line, starts, lead: 40, speech: 0, working: true });
-    // Speech as it comes: each word loud, a short dip between words (the room's floor stays the room's).
-    for (const _word of starts) {
-      r.feedAll(repeat(SPEECH, 10), { working: true });
-      r.feedAll(repeat(ROOM, 5), { working: true });
-    }
-    r.wiring.words({ turn: 3, text: line });
-    expect(acted(r)).toBe(false);
-  });
-
-  test('a turn the machine has not placed has no moment to be the reply’s: its stop word counts (no began; fails toward stopping)', () => {
-    const line = 'we can run the small check one more time then stop and look again';
-    const starts = line.split(' ').map((_word, index) => index * 240);
-    const text = 'we can run the small check one more time then stop';
-    const r = scene({ line, starts, lead: 120, speech: 2_680, text, working: true, placed: false });
-    expect(r.effects).toContain('stop');
-  });
-
-  test('“um uh hmm stop”: a real “stop” 1 s after the reply’s own “stop” counts', () => {
-    const r = scene({
-      line: 'one two three stop five six seven eight nine',
-      starts: [0, 400, 800, 1_200, 1_600, 2_000, 2_400, 2_800, 3_200],
-      lead: 200,
-      speech: 2_700,
-      text: 'um uh hmm stop',
-    });
-    expect(r.effects).toContain('stop');
-  });
-});
-
-// 3454 fix 2: ONE text rule. A turn with a stop word is the reply's own only if every word of it but a hesitation is, in order,
-// among the words the reply was audibly saying from 0.2 s before the turn's start to its last loud unit. These are the replays of
-// review rounds 1 and 2 (`/tmp/ferretry-3454-r2-replay.ts`, unit for unit): each scene's effects, on base 997163a58d and here.
-describe('a stop-word turn is the reply’s only when the whole turn is what it was audibly saying (3454 fix 2)', () => {
-  type Span = readonly [from: number, to: number, rms?: number];
-  interface Scene {
-    readonly line: string;
-    readonly starts?: readonly number[];
-    readonly speech: readonly Span[];
-    readonly text: string;
-    readonly until?: number;
-    readonly paused?: readonly Span[];
-    /** How late the place may be (`unit`'s `late`); 0 unless given (a reported latency, nothing measured). */
-    readonly late?: number;
-  }
-  /** Plays `scene` unit by unit from 3 s before the reply (the room learned), the turn placed at its first speech; its effects. */
-  const play = (scene: Scene): string[] => {
-    const effects: string[] = [];
-    let at = -3_000;
-    const note = (name: string) => () => effects.push(name);
-    const wiring = createBargeWiring({
-      pause: note('pause'),
-      resume: note('resume'),
-      stop: note('stop'),
-      interruptWork: note('interruptWork'),
-    });
-    const starts = scene.starts ?? scene.line.split(' ').map((_word, index) => index * 400);
-    wiring.spoken(scene.line, { id: 1, offset: 0, text: scene.line, wordsMs: [...starts] });
-    const inside = (spans: readonly Span[]) => spans.find(([from, to]) => at >= from && at < to);
-    const began = scene.speech[0]?.[0] ?? 0;
-    const end = scene.until ?? (scene.speech.at(-1)?.[1] ?? 0) + 200;
-    let replyMs = 0;
-    for (; at < end; at += UNIT_MS) {
-      if (at === began) wiring.snapshot({ state: 'hearing', turn: 3, began: (at + 3_000) / UNIT_MS });
-      const speech = inside(scene.speech);
-      const paused = inside(scene.paused ?? []) !== undefined;
-      const place = at < 0 || paused ? undefined : { id: 1, samples: (replyMs * 16_000) / 1_000 };
-      const pcm = level(speech === undefined ? 0.003 : (speech[2] ?? 0.1));
-      wiring.unit(pcm, true, true, true, 0, undefined, place, 'late' in scene ? scene.late : 0);
-      if (at >= 0 && !paused) replyMs += UNIT_MS;
-    }
-    wiring.words({ turn: 3, text: scene.text });
-    return effects;
-  };
-  const CUT = ['stop', 'interruptWork', 'stop'];
-  test.each<[string, Scene, readonly string[]]>([
-    // Review 1: a lone "Stop" 0.8 s before the reply says "stop" is the person (the reply's word is after the turn's end).
-    [
-      'r1: lone “Stop” at 1.4 s, the reply’s “stop” at 2.2 s',
-      {
-        line: 'one two three four five stop six',
-        starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
-        speech: [[1_400, 1_800]],
-        text: 'Stop.',
-        until: 2_440,
-      },
-      ['pause', ...CUT],
-    ],
-    [
-      'r1: the exact echo of a fast line through its “stop” is the reply',
-      {
-        line: 'we can run the small check one more time then stop and look again',
-        starts: Array.from({ length: 14 }, (_word, index) => index * 240),
-        speech: [[120, 2_800]],
-        text: 'we can run the small check one more time then stop',
-      },
-      ['pause'],
-    ],
-    [
-      'r1: “um uh hmm stop” (hmm is not a hesitation the reply said) is the person',
-      {
-        line: 'one two three stop five six seven eight nine',
-        starts: [0, 400, 800, 1_200, 1_600, 2_000, 2_400, 2_800, 3_200],
-        speech: [[200, 2_800]],
-        text: 'um uh hmm stop',
-      },
-      ['pause', ...CUT],
-    ],
-    // Review 2, finding 3: the reply says "stop" inside the turn's own time, so text cannot tell whose "stop" was heard. Base too.
-    [
-      'r2.3: “um” then “stop” 0.6 s after the reply’s “stop”, in one turn (a known limit, as base)',
-      {
-        line: 'one two three stop five six seven eight nine',
-        starts: [0, 400, 800, 1_200, 1_560, 1_960, 2_360, 2_760, 3_160],
-        speech: [
-          [1_280, 1_440],
-          [2_200, 2_440],
-        ],
-        text: 'um stop',
-      },
-      [],
-    ],
-    [
-      '“Stop” over the reply’s own “stop” is the reply',
-      {
-        line: 'one two three four five stop six',
-        starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700],
-        speech: [[2_280, 2_680]],
-        text: 'Stop.',
-      },
-      ['pause'],
-    ],
-    // Review 2, finding 1: a shared word never swallows a different command.
-    [
-      'r2.1: “Hold on.” over “carry on with”',
-      { line: 'we will carry on with the task', speech: [[1_240, 1_520]], text: 'Hold on.' },
-      CUT,
-    ],
-    [
-      'r2.1: “Shut up.” over “please look up”',
-      { line: 'please look up at the stars', speech: [[840, 1_120]], text: 'Shut up.' },
-      CUT,
-    ],
-    [
-      'r2.1: “Stop. Wait.” over a reply saying just “stop”',
-      { line: 'one two three stop four five', speech: [[1_240, 1_520]], text: 'Stop. Wait.' },
-      CUT,
-    ],
-    [
-      'a paused reply: “Stop” 0.1 s after the reply’s “stop” is in the window (as base)',
-      {
-        line: 'we should stop then stop again',
-        starts: [0, 160, 320, 600, 1_000, 1_400],
-        speech: [[720, 1_320]],
-        text: 'Stop.',
-        paused: [[600, 1_480]],
-        until: 1_880,
-      },
-      ['pause'],
-    ],
-    // Review 2, finding 2: a filler-led exact echo is the reply: no cut and no interrupt.
-    [
-      'r2.2: the exact short echo “Okay, stop.”',
-      {
-        line: 'Okay, stop. We can check another time',
-        starts: [0, 800, 1_160, 1_360, 1_560, 1_840, 2_180],
-        speech: [
-          [120, 360],
-          [840, 1_080],
-        ],
-        text: 'Okay, stop.',
-      },
-      [],
-    ],
-    [
-      '“Stop” at 1 s over a reply with no stop word',
-      { line: 'welcome to this example about an ordinary day', speech: [[1_000, 1_480]], text: 'Stop.' },
-      ['pause', ...CUT],
-    ],
-    [
-      'a soft “Stop” at 1 s (never loud on the page)',
-      { line: 'welcome to this example about an ordinary day', speech: [[1_000, 1_480, 0.005]], text: 'Stop.' },
-      CUT,
-    ],
-    // The regression this PR fixes: the reply's "stop" and "wait" a few seconds before never hide the person's.
-    [
-      'the reply’s “stop” 3 s before the person’s “Stop.”',
-      { line: 'go stop now and then walk to the gate and on', speech: [[3_400, 3_800]], text: 'Stop.' },
-      ['pause', ...CUT],
-    ],
-    // The rig's sw-wait cell: the person's "Wait." starts 0.3 s after the reply's own "wait," handed over to its next word.
-    [
-      'the reply’s “wait,” ended 0.3 s before the person’s “Wait.”',
-      {
-        line: 'then wait, and look back at her',
-        starts: [0, 260, 560, 760, 1_000, 1_240, 1_400],
-        speech: [[860, 1_260]],
-        text: 'Wait.',
-      },
-      ['pause', 'interruptWork', 'stop'],
-    ],
-  ])('%s', (_name, scene, effects) => {
-    expect(play(scene)).toEqual([...effects]);
-  });
-
-  test('a person whose “Stop” fell on the reply’s own is heard when they say it again while it is paused', () => {
-    const scene: Scene = {
-      line: 'one two three four five stop six seven',
-      starts: [0, 400, 800, 1_200, 1_600, 2_200, 2_700, 3_100],
-      speech: [[2_280, 2_680]],
-      text: 'Stop.',
-      paused: [[2_680, 5_000]],
-      until: 2_800,
-    };
-    expect(play(scene)).toEqual(['pause']);
-    // The re-said "Stop" is a new turn while the reply is paused: nothing audible in its window, so it counts.
-    expect(play({ ...scene, speech: [[3_400, 3_800]], until: undefined })).toEqual(['pause', ...CUT]);
-  });
-});
-
-// 3454 fix 3 (review r3): a stop PHRASE is the reply's only as a phrase, and the window reaches back over the playback delay the
-// player's clock does not hold. The scenes are `/tmp/ferretry-3454-r3-extra-replay.ts`'s, through the REAL player and the media
-// element route: the place each unit carries is `player.position()`, the echo arrives `speakerDelay + captureDelay` after the
-// sound was scheduled, and `late` is what the panel would hand the wiring (`lateMs`: the canceller's measured delay, if any).
-describe('a stop phrase is matched as a phrase, and the window covers the real playback delay (3454 fix 3)', () => {
-  interface Scene {
-    readonly outputLatencyMs?: number;
-    readonly speakerDelay: number;
-    readonly captureDelay?: number;
-    readonly line?: string;
-    readonly starts?: readonly number[];
-    readonly speech?: readonly [number, number];
-    readonly text?: string;
-    /** What the panel hands the wiring; left out, the wiring is not told (`UNKNOWN_LATE_MS`). */
-    readonly late?: number;
-    /**
-     * The microphone's capture block (ms; 2,048 samples at 16 kHz is 128): every unit of one block carries the place the player said
-     * at the block's start (`mic-source.ts`). Left out, each 40 ms unit is placed on its own.
-     */
-    readonly blockMs?: number;
-  }
-  const play = async (scene: Scene): Promise<string[]> => {
-    let clockSeconds = 3;
-    let scheduledAt = 0;
-    const destination = { stream: {} };
-    const element = {
-      srcObject: undefined as unknown,
-      paused: false,
-      setAttribute() {},
-      play: async () => {},
-      pause() {},
-    };
-    const context = {
-      get currentTime() {
-        return clockSeconds;
-      },
-      get outputLatency() {
-        return scene.outputLatencyMs === undefined ? undefined : scene.outputLatencyMs / 1000;
-      },
-      state: 'running',
-      destination: {},
-      createMediaStreamDestination: () => destination,
-      createBuffer: () => ({ copyToChannel() {}, duration: 3 }),
-      createBufferSource: () => ({
-        buffer: undefined as unknown,
-        onended: null,
-        connect(out: unknown) {
-          if (out !== destination) throw new Error('the reply did not use the media element route');
-        },
-        start(at: number) {
-          scheduledAt = at;
-        },
-        stop() {},
-      }),
-      createOscillator: () => {
-        throw new Error('no earcon here');
-      },
-      createGain: () => {
-        throw new Error('no earcon here');
-      },
-      resume: async () => {},
-      close: async () => {},
-    };
-    const output = createVoiceOutput({ createContext: () => context as never, createElement: () => element });
-    if (output === null) throw new Error('no output');
-    output.start();
-    const player = createReplyPlayer(output.context, async () => ({
-      engine: 'wasm' as const,
-      decode: async () => new Float32Array(3 * 16_000),
-      close() {},
-    }));
-    player.play([Uint8Array.of(1)], 3 * 16_000, 1);
-    for (let index = 0; scheduledAt === 0 && index < 20; index += 1) await Promise.resolve();
-    if (scheduledAt === 0) throw new Error('the player scheduled nothing');
-    const effects: string[] = [];
-    const note = (name: string) => () => effects.push(name);
-    const wiring = createBargeWiring({
-      pause: note('pause'),
-      resume: note('resume'),
-      stop: note('stop'),
-      interruptWork: note('interruptWork'),
-    });
-    // The reply's "stop" sounds at 1,200-1,360 ms; its echo is heard that much later.
-    const echoStart = Math.ceil((1_200 + scene.speakerDelay + (scene.captureDelay ?? 0)) / UNIT_MS) * UNIT_MS;
-    const [start, end] = scene.speech ?? [echoStart, echoStart + 160];
-    const line = scene.line ?? 'one two three stop four five';
-    const starts = scene.starts ?? [0, 400, 800, 1_200, 1_360, 1_800];
-    const speech = level(scene.speech === undefined ? 0.1 : 0.005);
-    for (let at = -3_000; at < end + 240; at += UNIT_MS) {
-      const present = at >= 0;
-      const stamp =
-        scene.blockMs === undefined || at < 0
-          ? at
-          : Math.floor(at / scene.blockMs) * scene.blockMs + (scene.outputLatencyMs ?? 0);
-      clockSeconds = scheduledAt + stamp / 1000;
-      if (at === 0) wiring.spoken(line, { id: 1, offset: 0, text: line, wordsMs: [...starts] });
-      if (at === start) wiring.snapshot({ state: 'hearing', turn: 3, began: (at + 3_000) / UNIT_MS });
-      const place = present ? player.position() : undefined;
-      wiring.unit(at >= start && at < end ? speech : ROOM, present, true, present, 0, undefined, place, scene.late);
-    }
-    wiring.words({ turn: 3, text: scene.text ?? 'Stop.' });
-    return effects;
-  };
-  const CUT = ['stop', 'interruptWork', 'stop'];
-
-  test('“Hold on” over “I can hold it on the edge” is the person: the reply never said the phrase (r3 finding 1; base too)', async () => {
-    const scene = {
-      speakerDelay: 0,
-      line: 'I can hold it on the edge',
-      starts: [0, 200, 400, 600, 800, 1_000, 1_200],
-      speech: [560, 880] as const,
-      text: 'Hold on.',
-    };
-    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
-    expect(await play(scene)).toEqual(CUT);
-  });
-
-  // 3454 fix 4 (review r4, 1): adjacency is the reply's own word order, never adjacency among the moments sampled.
-  test('“Hold on” over “hold [it] on” is the person even where a 128 ms capture block steps over the 80 ms “it”', async () => {
-    const scene = {
-      speakerDelay: 0,
-      outputLatencyMs: 20,
-      line: 'I can hold it on the edge',
-      starts: [0, 200, 400, 560, 640, 1_000, 1_200],
-      speech: [560, 880] as const,
-      text: 'Hold on.',
-      late: 0,
-    };
-    expect(await play({ ...scene, blockMs: 128 })).toEqual(CUT);
-    expect(await play(scene)).toEqual(CUT);
-    expect(await play({ ...scene, blockMs: 128, late: undefined })).toEqual(CUT);
-  });
-
-  test('a reply that really says “hold on” is still the reply at 128 ms capture blocks', async () => {
-    const effects = await play({
-      speakerDelay: 0,
-      outputLatencyMs: 20,
-      blockMs: 128,
-      line: 'I can hold on to the edge',
-      starts: [0, 200, 400, 640, 800, 1_000, 1_200],
-      speech: [560, 880],
-      text: 'Hold on.',
-      late: 0,
-    });
-    expect(effects).toEqual([]);
-  });
-
-  test('“Hold on” over a reply that says “hold on” itself is the reply', async () => {
-    const effects = await play({
-      speakerDelay: 0,
-      line: 'I can hold on to the edge',
-      starts: [0, 200, 400, 600, 800, 1_000, 1_200],
-      speech: [560, 880],
-      text: 'Hold on.',
-      late: 0,
-    });
-    expect(effects).toEqual([]);
-  });
-
-  test('an echo 300 ms late on an output that reports nothing (+ a 96 ms capture loop) neither cuts nor interrupts (r3 finding 2)', async () => {
-    expect(await play({ speakerDelay: 300, captureDelay: 96 })).toEqual([]);
-  });
-
-  test('the same echo once the canceller has measured the path (300 ms on top of nothing reported) is the reply', async () => {
-    expect(await play({ speakerDelay: 300, captureDelay: 96, late: 300 })).toEqual([]);
-  });
-
-  test('150 ms reported + 250 ms the element buffers (+ 96 ms loop): the measured 250 ms keeps the echo the reply’s', async () => {
-    const scene = { outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96 };
-    expect(await play({ ...scene, late: 250 })).toEqual([]);
-    expect(await play(scene)).toEqual([]);
-  });
-
-  // 3454 fix 4 (review r4, 2): a reported latency alone never shrinks a cold window.
-  test('a cold canceller behind 150 ms reported + 250 ms the element buffers (+ 96 ms loop) neither cuts nor interrupts', async () => {
-    const scene = { outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96 };
-    // The page's shared output reports its 150 ms; the canceller has measured nothing. What the panel hands is "not known", whatever
-    // the browser reports, so the default back edge stands.
-    unlockVoiceOutput({
-      createContext: () =>
-        ({
-          currentTime: 0,
-          outputLatency: 0.15,
-          state: 'running',
-          destination: {},
-          createMediaStreamDestination: () => ({ stream: {} }),
-          resume: async () => {},
-          close: async () => {},
-        }) as never,
-      createElement: () => ({
-        srcObject: undefined,
-        paused: false,
-        setAttribute() {},
-        play: async () => {},
-        pause() {},
-      }),
-    });
-    try {
-      expect(lateMs()).toBeUndefined();
-      expect(await play({ ...scene, late: lateMs() })).toEqual([]);
-    } finally {
-      forgetVoiceOutput();
-    }
-    // What round 3 handed here (0: "reported, so nothing to add") cut the reply and interrupted the work.
-    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
-  });
-
-  test('a 300 ms latency the browser reports (+ 96 ms loop) needs nothing more', async () => {
-    expect(await play({ outputLatencyMs: 300, speakerDelay: 300, captureDelay: 96, late: 0 })).toEqual([]);
-  });
-
-  test('the 96 ms loop alone, with or without a latency told', async () => {
-    expect(await play({ speakerDelay: 0, captureDelay: 96, late: 0 })).toEqual([]);
-    expect(await play({ speakerDelay: 0, captureDelay: 96 })).toEqual([]);
-  });
-
-  test('a person’s “Stop.” 0.6 s after the reply’s, with the delay unknown, is taken for the reply’s (the declared cost)', async () => {
-    // The reply's "stop" ends at 1,360 ms; the person's starts at 1,960 ms, inside 0.2 s + UNKNOWN_LATE_MS of it.
-    expect(UNKNOWN_LATE_MS).toBe(500);
-    const scene = { speakerDelay: 0, speech: [1_960, 2_200] as const, text: 'Stop.' };
-    expect(await play(scene)).toEqual([]);
-    // With the delay measured (none beyond what is reported), it is the person.
-    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
   });
 });

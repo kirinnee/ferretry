@@ -1,4 +1,4 @@
-import { type LinkClass, type SampleCut, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { echoReference, type MicEcho } from './echo-reference.ts';
 import { reopenVoiceOutput } from './media-output.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
@@ -125,8 +125,6 @@ export function browserMic(
    * every unit that block completes (review 3361 fix2, 2). Units only leave after their encode, which can fall far behind the capture.
    */
   let heardNow: () => boolean = () => false;
-  /** Asked at the same moment: where the reply's sound is (its `place`, carried through the encode like `heard`). */
-  let placeNow: () => SampleCut | undefined = () => undefined;
   /** Queues the release behind every unit already being encoded; set by `start`. */
   let queueRelease: () => void = ignore;
   /** Pending samples and resampler state belong to one side of a mute edge: neither crosses it. */
@@ -211,9 +209,6 @@ export function browserMic(
     markHeard(probe) {
       heardNow = probe;
     },
-    markPlace(probe) {
-      placeNow = probe;
-    },
     setLocalOnly(next) {
       if (releasing) afterRelease = next;
       else {
@@ -283,7 +278,6 @@ export function browserMic(
         samples: Int16Array,
         mutedAtCapture: boolean,
         heard: boolean,
-        place: SampleCut | undefined,
         echo: number,
         raw: Int16Array | undefined,
       ): void => {
@@ -293,16 +287,15 @@ export function browserMic(
             const packet = mutedAtCapture ? silence : await opened.encode(samples);
             if (wanted !== generation) return;
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
-            const stamp = place === undefined ? {} : { place };
-            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard, ...stamp });
+            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard });
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
+                kept.push({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo, ...stamp });
-            } else onUnit({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo });
+            } else onUnit({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -332,7 +325,6 @@ export function browserMic(
         const raw = event.inputBuffer.getChannelData(0);
         const mutedAtCapture = muted || straddles;
         const heardAtCapture = heardNow();
-        const placeAtCapture = placeNow();
         const resampled = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
         // A muted or straddling block is zeros and stays so: it is never cancelled, never encoded as sound.
         const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
@@ -361,7 +353,6 @@ export function browserMic(
             unitSamples,
             mutedAtCapture,
             heardAtCapture,
-            placeAtCapture,
             Math.max(carried, blockEcho),
             changed ? rawUnit : undefined,
           );

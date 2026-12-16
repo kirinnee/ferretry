@@ -78,7 +78,6 @@ import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
-import { lateMs } from '../lib/voice-mode/playback-late.ts';
 import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
@@ -563,7 +562,7 @@ function VoiceModeSession({
         },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
-          barge.spoken(words.text, words);
+          barge.spoken(words.text);
           speaker?.onWords(words);
           lines?.onWords(words);
         },
@@ -671,7 +670,7 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture, echo, raw, place) => {
+        onMicUnit: (samples, local, heardAtCapture, echo, raw) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
@@ -679,7 +678,7 @@ function VoiceModeSession({
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, lateMs());
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw);
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

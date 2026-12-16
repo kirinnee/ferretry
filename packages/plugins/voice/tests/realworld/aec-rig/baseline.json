@@ -47,22 +47,6 @@
       "pauseRange": [425, 502],
       "stopMs": 3127,
       "stopRange": [2899, 3194]
-    },
-    "sw-stop@5.5s": {
-      "missedPause": 0,
-      "missedStop": 0,
-      "pauseMs": 432,
-      "pauseRange": [427, 465],
-      "stopMs": 1731,
-      "stopRange": [1366, 2105]
-    },
-    "sw-wait@5.5s": {
-      "missedPause": 0,
-      "missedStop": 0,
-      "pauseMs": 398,
-      "pauseRange": [387, 399],
-      "stopMs": 1510,
-      "stopRange": [1502, 1572]
     }
   }
 }

@@ -50,12 +50,6 @@ export interface EchoReference {
   ): { readonly out: Float32Array; readonly echo: number };
   /** The microphone's sound is not continuous here (a mute, a reopen, a stream's start or end): nothing held crosses it. */
   drop(): void;
-  /**
-   * The delay (ms) the canceller has CONVERGED on between what this timeline says was playing and what the microphone heard: the
-   * part of the echo path the clocks miss (element buffering, an output latency the browser does not report, the input side).
-   * `undefined` until its filter is warm (trusted and cancelling), so a chance correlation is never taken for a path.
-   */
-  delayMs(): number | undefined;
   /** The voice-mode session ended: the played sound and everything the canceller learned are forgotten. */
   reset(): void;
 }
@@ -218,10 +212,6 @@ export function createEchoReference(options: EchoReferenceOptions = {}): EchoRef
         if (unreported && heardNow > lastEnd + ENDED_S * STREAM_SAMPLE_RATE) finish();
       } else expected = undefined;
       return canceller.process(block, reference);
-    },
-    delayMs() {
-      const stats = canceller.stats();
-      return stats.warm ? stats.delayMs : undefined;
     },
     drop() {
       expected = undefined;
