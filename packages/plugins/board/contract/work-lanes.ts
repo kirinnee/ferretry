@@ -8,7 +8,7 @@
  * Blocked, stalled, failed and the rest are BADGES on a task, never lanes ({@link workBadges}).
  */
 import { z } from 'zod';
-import type { DependencyUntil, LaneCategory } from './lanes.ts';
+import type { LaneCategory, StoredUntil } from './lanes.ts';
 import type { CardStage } from './work/phases.ts';
 import type { WorkBlock } from './work-wire.ts';
 
@@ -118,7 +118,7 @@ export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): b
  */
 export const workBlockerDone = (
   task: { readonly work?: WorkBlock | undefined },
-  until: DependencyUntil,
+  until: StoredUntil,
   released: boolean,
 ): boolean | undefined => {
   const work = task.work;
@@ -155,7 +155,16 @@ export const workLaneOfOldLane = (
   }
 };
 
-export const WORK_BADGES = ['blocked', 'stalled', 'needs-you', 'deadline', 'failed', 'superseded', 'dropped'] as const;
+export const WORK_BADGES = [
+  'blocked',
+  'dangling',
+  'stalled',
+  'needs-you',
+  'deadline',
+  'failed',
+  'superseded',
+  'dropped',
+] as const;
 export const WorkBadgeSchema = z.enum(WORK_BADGES);
 export type WorkBadge = z.infer<typeof WorkBadgeSchema>;
 
@@ -166,6 +175,8 @@ export interface BadgeFacts {
   readonly hasDeadline: boolean;
   /** Anything holds it back: an open block, an unfinished dependency, an external wait. */
   readonly blocked: boolean;
+  /** A block waits on a task that is gone or ended without finishing: it can never be freed by it (`work-blocks.ts`). */
+  readonly dangling: boolean;
   /** An open ask on it waits for the owner. */
   readonly asksOwner: boolean;
 }
@@ -175,6 +186,7 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
   const finished = facts.dropped || (facts.stage !== null && workLaneOf(facts.stage, IDLE) === 'done');
   const wanted: Readonly<Record<WorkBadge, boolean>> = {
     blocked: !finished && facts.blocked,
+    dangling: !finished && facts.dangling,
     stalled: facts.stage === 'stalled',
     'needs-you': !finished && facts.asksOwner,
     deadline: !finished && facts.hasDeadline,

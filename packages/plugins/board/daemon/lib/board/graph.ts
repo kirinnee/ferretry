@@ -17,9 +17,14 @@ import {
   type DependencyUntil,
   type TaskRef,
   workBlockerDone,
+  endedUnbuilt,
+  isCardBlockEvent,
+  type BoardDependency,
   workLaneCategory,
   workLaneOfTask,
 } from '../../../contract/index.ts';
+
+import { blockStatus, freedEventOf, type BlockStatus, type TargetEvents, type TargetFacts } from '../work/open.ts';
 
 export type LaneSets = ReadonlyMap<BoardProjectId, LaneSet>;
 
@@ -102,43 +107,102 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
   return lane.ok && lane.value.enterOn?.includes('release.published') === true;
 };
 
+/** The PR states a task has linked: a `merged` one is the task's change landing. */
+const hasMergedPr = (task: Task): boolean => task.links.prs.some(pr => pr.state === 'merged');
+
 /**
- * Whether a blocker no longer holds back what waits on it, for what the dependency waits for (`until`). ONE decision for
- * every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
+ * What has happened to a task that others may wait for, one flag per event the board can see (`CARD_BLOCK_EVENTS`). ONE
+ * answer for every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
  *
- * - a Work task answers from its Work facts (`workBlockerDone`): a build recorded, a release linked, a finished find-out;
- *   its display lane never decides, and a task that ended unbuilt never frees anything;
- * - any other task answers from the category of the lane it sits in, as before;
- * - a blocker on a board with no lanes this build knows is not done (it still blocks).
+ * - a Work task answers from its Work facts (`workBlockerDone`, its approval, its stage): a build recorded, a release linked, a
+ *   finished find-out; its display lane never decides, and a task that ended unbuilt never frees anything;
+ * - any other task answers from the category of the lane it sits in, as before (it has no spec: it counts as approved once it
+ *   has left the backlog);
+ * - a task on a board with no lanes this build knows has had nothing happen to it.
  *
  * `released` is the caller's answer to "is it in a release", when it already has one.
+ */
+export const targetEvents = (
+  blocker: Task,
+  laneSets: LaneSets,
+  released: boolean = isReleased(blocker, laneSets),
+): TargetEvents => {
+  const merged = hasMergedPr(blocker);
+  const work = blocker.work;
+  if (work !== undefined) {
+    const finished = !endedUnbuilt(blocker);
+    return {
+      approved: work.spec?.approved !== undefined,
+      built: workBlockerDone(blocker, 'shipped', released) === true,
+      proven: finished && (work.stage === 'proven' || work.stage === 'done' || work.milestones?.provenAt !== undefined),
+      done: work.stage === 'done',
+      released: workBlockerDone(blocker, 'released', released) === true,
+      merged,
+    };
+  }
+  const category = taskCategory(blocker, laneSets);
+  if (category === undefined)
+    return { approved: false, built: false, proven: false, done: false, released: false, merged };
+  return {
+    approved: category !== 'backlog',
+    built: isBlockerDone(category, 'shipped', released),
+    proven: category === 'verify' || category === 'closed',
+    done: category === 'closed',
+    released: isBlockerDone(category, 'released', released),
+    merged,
+  };
+};
+
+/** The task as a block reads it: whether it ended without finishing (dropped, superseded, failed) and what happened to it. */
+const targetFactsOf = (blocker: Task, laneSets: LaneSets, released?: boolean): TargetFacts => ({
+  ended: blocker.dropped !== null || endedUnbuilt(blocker),
+  happened: targetEvents(blocker, laneSets, released),
+});
+
+/**
+ * Whether a blocker no longer holds back what waits on it: the event that frees the dependency (`until`, or the `freedBy` it
+ * names) has happened to it (`targetEvents`). A kind whose event the board cannot see is freed by a person, never by this.
  */
 export const blockerDone = (
   blocker: Task,
   until: DependencyUntil,
   laneSets: LaneSets,
   released: boolean = isReleased(blocker, laneSets),
+  freedBy?: string,
 ): boolean => {
-  const byWork = workBlockerDone(blocker, until, released);
-  if (byWork !== undefined) return byWork;
-  const category = taskCategory(blocker, laneSets);
-  return category !== undefined && isBlockerDone(category, until, released);
+  const event = freedEventOf(until, freedBy);
+  return isCardBlockEvent(event) && targetEvents(blocker, laneSets, released)[event];
+};
+
+/** Where a dependency stands: `freed` (overridden, freed by a person, or its event happened), `open`, or `dangling`. */
+export const dependencyStatus = (dependency: BoardDependency, index: BoardIndex, laneSets: LaneSets): BlockStatus => {
+  if (dependency.override !== undefined) return 'freed';
+  const blocker = index.get(dependency.task);
+  const target = blocker === undefined ? undefined : targetFactsOf(blocker, laneSets);
+  return blockStatus(
+    {
+      on: dependency.task.id,
+      freedBy: freedEventOf(dependency.until, dependency.freedBy),
+      freedAt: dependency.freedAt,
+    },
+    target,
+  );
 };
 
 /**
- * The dependencies still holding a task back: not overridden, and the blocker not done per
- * {@link blockerDone}. A blocker this machine cannot read — on another machine, quarantined, or on a board
- * with no lanes — still blocks, and so does a dropped one: its work will never ship, and the dependent's
- * ferret has to remove the dependency on purpose.
+ * The dependencies still holding a task back: not overridden or freed, and the blocker's event not yet happened. A blocker
+ * this machine cannot read (on another machine, quarantined, on a board with no lanes) still blocks, and so does a dropped
+ * or superseded one: its work will never ship, and the dependent's ferret has to remove the dependency on purpose
+ * (`danglingBy` names those).
  */
 export const blockedBy = (task: Task, index: BoardIndex, laneSets: LaneSets): readonly TaskRef[] =>
+  task.dependsOn.filter(dependency => dependencyStatus(dependency, index, laneSets) !== 'freed').map(each => each.task);
+
+/** The dependencies that can never be freed: their blocker is missing, dropped, superseded or failed. Never silently open. */
+export const danglingBy = (task: Task, index: BoardIndex, laneSets: LaneSets): readonly TaskRef[] =>
   task.dependsOn
-    .filter(dependency => {
-      if (dependency.override !== undefined) return false;
-      const blocker = index.get(dependency.task);
-      return blocker === undefined || blocker.dropped !== null || !blockerDone(blocker, dependency.until, laneSets);
-    })
-    .map(dependency => dependency.task);
+    .filter(dependency => dependencyStatus(dependency, index, laneSets) === 'dangling')
+    .map(each => each.task);
 
 /** How many of a task's live sub-cards are still being built: in a backlog, active or review lane. */
 export const stillBuilding = (task: Task, index: BoardIndex, laneSets: LaneSets): number =>

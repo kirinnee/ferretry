@@ -35,6 +35,7 @@ import {
   formatTaskRef,
   gateOptions,
   isBackwardMove,
+  isStoredUntil,
   LANE_CATEGORIES,
   type Lane,
   type LaneSet,
@@ -69,6 +70,7 @@ import {
 import { queueBehindClashes } from './clash-queue.ts';
 import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
+import { blockCycle, freeDependency, freeWorldBlock, putWorldBlock } from '../work/blocks-service.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
@@ -609,11 +611,23 @@ const depend = (
     throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);
   }
   if (existing === undefined) {
-    const cycle = dependencyCycle(context.index, boardTask.id, task);
+    // A block kind (Work) is judged on the OPEN blocks (B's wouldCycle); the older `shipped`/`released` spelling keeps the
+    // walk over every dependency.
+    const cycle = isStoredUntil(action.until)
+      ? dependencyCycle(context.index, boardTask.id, task)
+      : blockCycle(context.index, context.laneSets, boardTask.id, task);
     if (cycle !== null) throw new BoardError('cycle', `that dependency would close a cycle: ${cycle}`);
   }
   const kept = override ?? existing?.override;
-  const entry = { task, until: action.until, ...(kept === undefined ? {} : { override: kept }) };
+  const entry = {
+    task,
+    until: action.until,
+    ...(action.freedBy === undefined ? {} : { freedBy: action.freedBy }),
+    ...(isStoredUntil(action.until) ? {} : { since: existing?.since ?? context.now }),
+    ...(action.note === undefined ? {} : { note: action.note }),
+    ...(action.nudgeAt === undefined ? {} : { nudgeAt: action.nudgeAt }),
+    ...(kept === undefined ? {} : { override: kept }),
+  };
   const dependsOn =
     existing === undefined
       ? [...boardTask.dependsOn, entry]
@@ -628,6 +642,53 @@ const depend = (
       dependsOn,
     },
   };
+};
+
+/** A block of a kind (Work): on a task it is a dependency of that kind; on the world it is a note in `worldBlocks`. */
+const blockOfKind = (
+  task: Task,
+  action: Extract<TaskActionRequest, { action: 'block' }> & { readonly kind: string },
+  context: TaskContext,
+): TaskOutcome => {
+  if (action.on !== undefined) {
+    return depend(
+      task,
+      {
+        action: 'depend',
+        task: action.on,
+        until: action.kind,
+        ...(action.freedBy === undefined ? {} : { freedBy: action.freedBy }),
+        note: action.reason,
+        ...(action.nudgeAt === undefined ? {} : { nudgeAt: action.nudgeAt }),
+      },
+      context,
+    );
+  }
+  const write = putWorldBlock(
+    task,
+    { kind: action.kind, note: action.reason, freedBy: action.freedBy, nudgeAt: action.nudgeAt },
+    context.now,
+  );
+  return { task: { ...withEvent(task, write.event, context), worldBlocks: [...write.worldBlocks] } };
+};
+
+/** Frees the open block of a kind: on `on` when it names a task (the dependency keeps its place), else on the world. */
+const unblockOfKind = (
+  task: Task,
+  action: Extract<TaskActionRequest, { action: 'unblock' }> & { readonly kind: string },
+  context: TaskContext,
+): TaskOutcome => {
+  if (action.on !== undefined) {
+    const dependsOn = freeDependency(task, action.kind, action.on, context.now);
+    return {
+      task: {
+        ...withEvent(task, { type: 'unblocked', kind: action.kind, reason: action.reason ?? null }, context),
+        dependsOn: [...dependsOn],
+      },
+    };
+  }
+  const write = freeWorldBlock(task, action.kind, action.reason, context.now);
+  return { task: { ...withEvent(task, write.event, context), worldBlocks: [...write.worldBlocks] } };
 };
 
 const undepend = (
@@ -1068,6 +1129,7 @@ export const applyAction = (
     case 'block':
       requireStanding('block', context.standing, task);
       requireOpen(task, 'block');
+      if (action.kind !== undefined) return blockOfKind(task, { ...action, kind: action.kind }, context);
       return {
         task: {
           ...withEvent(task, { type: 'blocked', reason: action.reason }, context),
@@ -1076,6 +1138,7 @@ export const applyAction = (
       };
     case 'unblock':
       requireStanding('unblock', context.standing, task);
+      if (action.kind !== undefined) return unblockOfKind(task, { ...action, kind: action.kind }, context);
       if (task.blocked === null) throw new BoardError('invalid', `${ref} is not blocked`);
       return {
         task: { ...withEvent(task, { type: 'unblocked', reason: action.reason ?? null }, context), blocked: null },

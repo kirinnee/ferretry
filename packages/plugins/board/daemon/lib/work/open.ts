@@ -1,0 +1,52 @@
+/**
+ * Whether a block is still in the way (Work wiring E4). Pure: the caller hands over the facts of the task a block waits for.
+ *
+ * WHY the EVENT decides and not the kind: a kind is a label (`legal-review` is as good a kind as `build-after`); what frees a
+ * block is the event it names in `freedBy`. A block on a task waits for something to happen to another task (`approved`, `built`,
+ * `proven`, `done`, `released`, `merged`); any other event, and every block on the world, is freed by a person (`freedAt`).
+ *
+ * A block on a task that is gone, dropped, superseded or failed can never be freed by it: it is DANGLING, which still
+ * holds the waiter back (it is never silently open) and is reported so the lead can remove it on purpose.
+ */
+import { type CardBlockEvent, isCardBlockEvent, kindOfUntil } from '../../../contract/index.ts';
+import { defaultFreedBy } from './blocks.ts';
+
+/** What happened to the task a block waits for, one flag per event the board can see. */
+export type TargetEvents = Readonly<Record<CardBlockEvent, boolean>>;
+
+export interface TargetFacts {
+  /** The task ended without finishing its work (dropped, superseded, failed): nothing it did frees a waiter. */
+  readonly ended: boolean;
+  readonly happened: TargetEvents;
+}
+
+/** The block as the rule reads it: its target, the event that frees it and whether a person already freed it. */
+export interface BlockInput {
+  readonly on: string | null;
+  readonly freedBy: string;
+  readonly freedAt?: string | undefined;
+}
+
+export type BlockStatus = 'open' | 'freed' | 'dangling';
+
+/**
+ * `freed` when a person freed it or its event has happened; `dangling` when its target is gone or ended; `open` otherwise.
+ * `target` is `undefined` for a task the board cannot read (missing, another machine, quarantined).
+ */
+export const blockStatus = (block: BlockInput, target: TargetFacts | undefined): BlockStatus => {
+  if (block.freedAt !== undefined) return 'freed';
+  if (block.on === null) return 'open';
+  if (target === undefined || target.ended) return 'dangling';
+  return isCardBlockEvent(block.freedBy) && target.happened[block.freedBy] ? 'freed' : 'open';
+};
+
+/** Whether the block still holds its waiter back: open and dangling both do. */
+export const isOpen = (block: BlockInput, target: TargetFacts | undefined): boolean =>
+  blockStatus(block, target) !== 'freed';
+
+/**
+ * The event that frees a dependency: the one it names, else what its kind frees by default (a stored `until` of `shipped` or
+ * `released` reads as `build-after` or `release-after`). A kind with no default has no event: a person frees it.
+ */
+export const freedEventOf = (until: string, freedBy: string | undefined): string =>
+  freedBy ?? defaultFreedBy(kindOfUntil(until)) ?? kindOfUntil(until);

@@ -1506,6 +1506,38 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
   triage, stage moves and the spec arrive in the next Work pieces.
 
+## Block kinds (Work wiring E4)
+
+A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`
+needs no release); the **event** in `freedBy` is what frees it, and it is one of a short closed list the board can see:
+`approved` (the target's spec is approved), `built` (a build recorded), `proven`, `done`, `released` (a linked release) or
+`merged` (a linked PR merged). A block on a task whose `freedBy` is not on that list, and every block on the world, is freed by a
+person (`freedAt`; the block stays as history).
+
+| Kind            | Frees on   | Kind           | Frees on  |
+| --------------- | ---------- | -------------- | --------- |
+| `spec-after`    | `approved` | `decision`     | the owner |
+| `build-after`   | `built`    | `owner-action` | the owner |
+| `proven-after`  | `proven`   | `someone-else` | a person  |
+| `done-after`    | `done`     | `event`        | a person  |
+| `release-after` | `released` | `access`       | a person  |
+| `conflict`      | `merged`   | `approval`     | a person  |
+
+Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
+words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
+`worldBlocks` entry on the task. "Open" is never stored; it is read from the target's facts each time (a Work task answers from
+its Work facts, any other from the category of its lane). A task with an open block of either home wears the `blocked` badge.
+
+- **Dangling.** A block on a task that is gone, dropped, superseded or failed can never be freed by it. It keeps holding the
+  waiter back (never silently open), the task wears a `dangling` badge, and its lead removes it on purpose (`fy task undepend`,
+  or frees it with `fy task unblock --kind <k> --on <task>`).
+- **Cycles.** A new block on a task is refused when it would close a loop of open blocks, naming the loop
+  (`&F1 -> &F2 -> &F1`). A loop through `spec-after` is refused too, though it need not deadlock; say what is waited for with
+  another kind or `--freed-by`. The older `shipped`/`released` spelling keeps its walk over every dependency.
+- **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
+  as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
+  One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
+
 ## Dependencies
 
 A task waits on another with `dependsOn`, stored on the dependent. `blocks` is the inverse and is derived, never
@@ -1681,8 +1713,8 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task trigger <id> <event>`                    | report an external event for a task (`pr.review_approved`, `deploy.done`); the daemon moves it if a lane waits on it. A sub-ferret may run it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy task focus <id>`                              | attribute this session's work to the task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `fy task block` / `unblock`                       | mark or clear an external block                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `fy task depend` / `undepend`                     | add or remove a dependency; `--until`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

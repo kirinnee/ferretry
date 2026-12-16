@@ -119,7 +119,14 @@ describe('workLaneOfOldLane', () => {
 });
 
 describe('workBadges', () => {
-  const base = { stage: null, dropped: false, hasDeadline: false, blocked: false, asksOwner: false } as const;
+  const base = {
+    stage: null,
+    dropped: false,
+    hasDeadline: false,
+    blocked: false,
+    dangling: false,
+    asksOwner: false,
+  } as const;
 
   test('a task with nothing to say wears nothing', () => {
     expect(workBadges(base)).toEqual([]);
@@ -144,5 +151,24 @@ describe('workBadges', () => {
 
   test('a dropped pre-block task wears dropped', () => {
     expect(workBadges({ ...base, dropped: true, blocked: true })).toEqual(['dropped']);
+  });
+});
+
+describe('the dangling badge', () => {
+  const base = {
+    stage: null,
+    dropped: false,
+    hasDeadline: false,
+    blocked: true,
+    dangling: true,
+    asksOwner: false,
+  } as const;
+
+  test('a block that can never be freed wears dangling beside blocked', () => {
+    expect(workBadges(base)).toEqual(['blocked', 'dangling']);
+  });
+
+  test('a finished task wears none of it', () => {
+    expect(workBadges({ ...base, stage: 'done' })).toEqual([]);
   });
 });

@@ -110,8 +110,8 @@ const unitWaits = (index: BoardIndex, laneSets: LaneSets, units: ShippingUnits):
     if (task.dropped !== null) continue;
     for (const dependency of task.dependsOn) {
       const blocker = index.get(dependency.task);
-      if (dependency.override !== undefined || blocker === undefined) continue;
-      if (blockerDone(blocker, dependency.until, laneSets)) continue;
+      if (dependency.override !== undefined || dependency.freedAt !== undefined || blocker === undefined) continue;
+      if (blockerDone(blocker, dependency.until, laneSets, undefined, dependency.freedBy)) continue;
       for (const from of units.rides(task)) addEdge(edges, from, units.key(blocker));
     }
   }
