@@ -35,7 +35,7 @@ import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
 import { remoteRepository } from '../../../contract/repository.ts';
 import { ghWriteRefusal } from '../push-check/gh-write.ts';
-import type { MergeConsent, MergeTarget } from '../merge-consent/resolver.ts';
+import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
 import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
 
 const PLAIN_RUN_MS = 120_000;
@@ -63,7 +63,7 @@ export interface GhRunnerDeps {
   readonly commonDirectory: CommonDirectory;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'run' | 'api'>;
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
-  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify'>;
+  readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
@@ -186,7 +186,11 @@ export class GhRunner {
         account: account.id,
         repo,
       });
-      if (!gate.ok) return refused(gate.sentence, { account: account.id });
+      if (!gate.ok)
+        return refused(gate.sentence, {
+          account: account.id,
+          ...(gate.reason === undefined ? {} : { reason: gate.reason }),
+        });
       argv = gate.argv;
       consent = gate.source;
       merged = gate.target;
@@ -196,7 +200,11 @@ export class GhRunner {
       try {
         if (merged !== undefined && consent !== undefined) {
           const live = await this.deps.consent.dispatch(merged, consent);
-          if (!live.allowed) return refused(live.sentence, { account: account.id });
+          if (!live.allowed)
+            return refused(live.sentence, {
+              account: account.id,
+              ...(live.reason === undefined ? {} : { reason: live.reason }),
+            });
           consent = live.source;
         }
         if (act !== undefined) {
@@ -230,24 +238,25 @@ export class GhRunner {
             },
           });
         }
-        // The audit above and the claim before it both wait: the owner may have changed the setting, or CLAUDE.md, meanwhile.
+        // The audit above and the claim before it both wait: the owner may have changed the setting, or taken back the grant, meanwhile.
         // Consent is looked at once more as the LAST thing before the send, and nothing is awaited between it and the send.
         if (merged !== undefined && consent !== undefined) {
           const last = await this.deps.consent.verify(merged, consent);
-          if (!last.allowed) return refused(last.sentence, { account: account.id, ...consentDetail(consent) });
+          if (!last.allowed)
+            return refused(last.sentence, {
+              account: account.id,
+              ...consentDetail(consent),
+              ...(last.reason === undefined ? {} : { reason: last.reason }),
+            });
         }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
           args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });
-        if (
-          consent?.kind === 'owner-yes' &&
-          result.exitCode !== 0 &&
-          /merge queue/iu.test(result.stderr + result.stdout)
-        )
+        if (consent !== undefined && result.exitCode !== 0 && /merge[ -]queue/iu.test(result.stderr + result.stdout))
           return refused(
-            'This branch requires a merge queue. Use GitHub to queue it; one-time consent only allows an immediate merge.',
+            'This branch requires a merge queue. Use GitHub to queue it; a ferret only merges immediately, so queueing is the owner’s.',
             { account: account.id, ...consentDetail(consent) },
           );
         if (merged !== undefined) await this.#pokeMerged(merged);
@@ -279,7 +288,13 @@ export class GhRunner {
    * Decides a ferret's merge on the pull request as GitHub has it right now. A refusal is a sentence that says how to get
    * consent. A yes from the owner is bound to the head commit: the run is pinned to it with `--match-head-commit`, so what
    * merges is what the owner was shown. `--admin` (skip the repository's rules) is never a ferret's; `--auto` (merge
-   * later, at some other commit) needs standing consent.
+   * later, at some other commit) is never a ferret's either, whatever consent it holds: GitHub would finish it after the
+   * owner took the consent back. Every ferret merge, under a session grant or the owner's one yes, goes out as the same
+   * immediate, head-checked REST merge.
+   *
+   * The project's `never` and the helper rule come FIRST, before any flag is judged and before GitHub is asked anything,
+   * so a helper is told to hand the pull request to its lead whatever else is wrong with the command. Taking an auto-merge
+   * back (`--disable-auto`) is its own path and is never refused for lack of consent.
    */
   async #mergeGate(
     ferret: string,
@@ -290,7 +305,24 @@ export class GhRunner {
       readonly repo: string | undefined;
     },
   ): Promise<Gate> {
-    const no = (sentence: string): Gate => ({ ok: false, sentence });
+    const no = (sentence: string, reason?: MergeRefusal): Gate => ({
+      ok: false,
+      sentence,
+      ...(reason === undefined ? {} : { reason }),
+    });
+    if (!(act.kind === 'pr' && act.cancel)) {
+      try {
+        const where = act.kind === 'api' ? `${act.repo}#${act.number}` : act.kind === 'pr' ? act.selector : undefined;
+        const early = await this.deps.consent.refusal({
+          ferret,
+          project: context.project,
+          ...(where === undefined ? {} : { where }),
+        });
+        if (early !== undefined && !early.allowed) return no(early.sentence, early.reason);
+      } catch {
+        return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
+      }
+    }
     if (context.project === undefined) return no(NO_PROJECT);
     if (act.kind === 'invalid')
       return no(
@@ -346,10 +378,16 @@ export class GhRunner {
         return no('The PR head changed; check it and try again.');
       if (act.kind === 'pr' && act.cancel)
         return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
+      // A ferret never arms auto-merge, and a queue is the owner's: GitHub would complete either one on its own, after the
+      // session grant is revoked or the session is gone. The merge goes out now or not at all.
+      if (act.kind === 'pr' && act.auto)
+        return no(
+          '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
+        );
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
-      if (!verdict.allowed) return no(verdict.sentence);
-      // Standing consent keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
-      // merged on that consent. (One-time consent is the owner's yes to the head they were shown, so a pin there is dropped.)
+      if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
+      // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
+      // merged on that grant. (The owner's yes is to the head they were shown, so a pin there is dropped.)
       if (
         act.kind === 'pr' &&
         act.matchHead !== undefined &&
@@ -357,24 +395,9 @@ export class GhRunner {
         act.matchHead.toLowerCase() !== sha
       )
         return no('The PR head changed from the commit you named with --match-head-commit; check it and try again.');
-      if (act.kind === 'pr' && act.auto && verdict.source.kind === 'owner-yes')
-        return no('--auto would merge a later commit than the one the owner said yes to. Run it without --auto.');
       return {
         ok: true,
-        argv:
-          act.kind === 'pr' && verdict.source.kind !== 'owner-yes'
-            ? [
-                'pr',
-                'merge',
-                String(number),
-                '-R',
-                repo,
-                `--${act.method}`,
-                '--match-head-commit',
-                sha,
-                ...(act.auto ? ['--auto'] : []),
-              ]
-            : immediateMergeArgs(repo, number as number, act.method, sha),
+        argv: immediateMergeArgs(repo, number as number, act.method, sha),
         source: verdict.source,
         target,
       };
@@ -432,6 +455,7 @@ export class GhRunner {
       exitCode?: number;
       consent?: string;
       consentRef?: string;
+      reason?: string;
     },
   ): Promise<void> {
     const { account, ...rest } = detail;
@@ -456,10 +480,8 @@ const signedInAs = (account: GitAccount): string =>
 /** Where a merge's consent came from, as the audit line says it: the kind and the one id that names it (never a line of text). */
 function consentDetail(source: MergeConsentSource): { consent: string; consentRef?: string } {
   switch (source.kind) {
-    case 'settings':
-      return { consent: 'settings' };
-    case 'claude-md':
-      return { consent: 'claude-md', consentRef: `${source.path}@${source.sha.slice(0, 12)}` };
+    case 'session-grant':
+      return { consent: 'session-grant', consentRef: source.ferret };
     case 'owner-yes':
       return { consent: 'owner-yes', consentRef: source.ask };
   }
@@ -472,7 +494,7 @@ type Gate =
       readonly source?: MergeConsentSource;
       readonly target?: MergeTarget;
     }
-  | { readonly ok: false; readonly sentence: string };
+  | { readonly ok: false; readonly sentence: string; readonly reason?: MergeRefusal };
 
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';

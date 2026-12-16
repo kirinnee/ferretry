@@ -20,9 +20,3 @@ export const isTurnFileNarration = (text: string): boolean => {
   if (flat === '' || flat.split(' ').length > MAX_WORDS) return false;
   return NARRATION.test(flat);
 };
-
-/** The path of a turn file or a queued-message file, as a tool call names it. */
-const POINTER_FILE = /(?:\/turns\/turn-\d+|\/channel\/queued-[^\s"'\\]+)\.md/u;
-
-/** Does this tool call (`Read({"file_path":"…/turns/turn-001.md"})`) only open the pointer's file? */
-export const readsPointerFile = (callText: string): boolean => POINTER_FILE.test(callText);
