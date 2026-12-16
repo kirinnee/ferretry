@@ -328,6 +328,25 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     }
   });
 
+  it('3449 fix5: no stop presses Escape at a clipped review page (8 and 5 rows) or the older Ready-to-submit frame', async () => {
+    const answers = ' ● Which colour?\n   → Red\n ● Which size?\n   → Small\n\n❯ 1. Submit answers\n';
+    const frames = [
+      `Review your answers\n\n${answers}`,
+      answers.split('\n').slice(1).join('\n'),
+      'Ready to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel\n',
+    ];
+    for (const frame of frames) {
+      const world = subject();
+      world.server.modal = frame;
+      world.server.modalReplacesComposer = true;
+      expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+        pressed: false,
+        questionOpen: true,
+      });
+      expect(keys(world)).toEqual([]);
+    }
+  });
+
   it('a hold refuses the stop and presses nothing', async () => {
     const world = subject();
     world.server.working = true;

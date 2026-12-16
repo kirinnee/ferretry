@@ -348,32 +348,37 @@ function claudeFooterEndsFrame(lines: readonly string[]): boolean {
 }
 
 /**
- * Claude's review page, drawn by 2.1.327 as `Review your answers`, the selected answers, then `❯ 1. Submit answers` and
- * `2. Cancel` (older builds put `Ready to submit your answers?` before the choices; it is not required). The same
- * heading Conversation's review binder reads.
+ * Claude's review page: the heading (2.1.327 draws `Review your answers`; 2.1.281 `Ready to submit your answers?`), the
+ * selected answers, then `❯ 1. Submit answers` and `2. Cancel`. The same heading Conversation's review binder reads.
  */
-const CLAUDE_REVIEW_HEADING = /^review your answers$/u;
+const CLAUDE_REVIEW_HEADING = /^(?:review your answers|ready to submit your answers\?)$/u;
 const SUBMIT_CHOICE = /^(?:❯\s*)?1\.\s*submit answers$/u;
-const REVIEW_CHOICE = /^(?:❯\s*)?[1-9]\.\s/u;
+const CANCEL_CHOICE = /^(?:❯\s*)?2\.\s*cancel$/u;
 
 /**
- * Whether the frame ENDS with Claude's review page: the `Submit answers` choice and the choices after it are the last
- * drawn rows, and the heading sits above them with no composer rule between (the page's own rule is above its heading).
- * Text quoted in a transcript or typed into a composer always has the composer's rule and status row drawn below.
+ * The most rows a pane can be and still clip the review page's heading off while its `Submit answers` choice is the last
+ * row shown: the heading sits seven rows above that choice, so a pane under eight rows (`TERMINAL_MIN_ROWS` is five)
+ * never shows it.
  */
-function claudeReviewEndsFrame(rows: readonly string[]): boolean {
+const CLAUDE_REVIEW_CLIPPED_MAX_ROWS = 7;
+
+/**
+ * Whether the frame ENDS with Claude's review page: the `Submit answers` choice is the last drawn row (a short pane
+ * clips `Cancel` off below it) or is followed only by `2. Cancel`, and the page's heading sits above it with no
+ * composer rule between (the page's own rule is above its heading). A pane too short to show the heading at all
+ * ({@link CLAUDE_REVIEW_CLIPPED_MAX_ROWS}) is read by the choice alone, with no rule anywhere in it. Text quoted in a
+ * transcript or typed into a composer always has the composer's rule and status row drawn below it.
+ */
+function claudeReviewEndsFrame(rows: readonly string[], frameRows: number): boolean {
   const submit = rows.findLastIndex(row => SUBMIT_CHOICE.test(row));
-  if (
-    submit < 0 ||
-    !rows.slice(submit).every(row => REVIEW_CHOICE.test(row)) ||
-    !/^(?:❯\s*)?2\.\s*cancel$/u.test(rows[submit + 1] ?? '')
-  )
-    return false;
+  if (submit < 0) return false;
+  const below = rows.slice(submit + 1);
+  if (below.length > 1 || (below.length === 1 && !CANCEL_CHOICE.test(below[0] as string))) return false;
   for (let row = submit - 1; row >= 0; row -= 1) {
     if (RULE_ROW.test(rows[row] as string)) return false;
     if (CLAUDE_REVIEW_HEADING.test(rows[row] as string)) return true;
   }
-  return false;
+  return below.length === 0 && frameRows <= CLAUDE_REVIEW_CLIPPED_MAX_ROWS;
 }
 
 /**
@@ -418,7 +423,9 @@ export function paneShowsQuestionForm(pane: string, harness?: string): string | 
     .split('\n')
     .map(line => line.trim().toLowerCase());
   const rows = lines.filter(line => line !== '');
-  if (family !== 'codex' && (claudeFooterEndsFrame(lines) || claudeReviewEndsFrame(rows))) return QUESTION_FORM_SAYS;
+  const frameRows = lines.findLastIndex(line => line !== '') + 1;
+  if (family !== 'codex' && (claudeFooterEndsFrame(lines) || claudeReviewEndsFrame(rows, frameRows)))
+    return QUESTION_FORM_SAYS;
   const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
   for (let index = first; index < rows.length; index++) {
     const row = rows[index] as string;

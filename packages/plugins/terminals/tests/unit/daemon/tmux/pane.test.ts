@@ -834,6 +834,34 @@ describe('an open structured-question form', () => {
     should(paneShowsQuestionForm(composer('❯ x', '  Review your answers'))).be.undefined();
   });
 
+  it('3449 fix5: should read the review page a short pane clips: Cancel cut off, then the heading too', () => {
+    const answers = [' ● Which colour?', '   → Red', ' ● Which size?', '   → Small', '', '❯ 1. Submit answers'];
+    // Claude 2.1.327 at 8 rows: the heading is the top row and `2. Cancel` is cut off below.
+    should(paneShowsQuestionForm(['Review your answers', '', ...answers].join('\n'))).equal(QUESTION_FORM_SAYS);
+    // At 5 rows the heading is cut as well.
+    should(paneShowsQuestionForm(answers.slice(1).join('\n'))).equal(QUESTION_FORM_SAYS);
+    // The older 2.1.281 frame with its heading scrolled out: the question line, Submit and Cancel.
+    should(
+      paneShowsQuestionForm(['Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel', ''].join('\n')),
+    ).equal(QUESTION_FORM_SAYS);
+    // Not clipped, not a page: a rule above the choice, or choices with anything after them.
+    should(paneShowsQuestionForm(['────────', ...answers.slice(1)].join('\n'))).be.undefined();
+    should(paneShowsQuestionForm([...answers, '  2. Cancel', '  3. Chat about this'].join('\n'))).be.undefined();
+  });
+
+  it('3449 fix5: should still not read a clipped-looking choice quoted in a draft or transcript', () => {
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(paneShowsQuestionForm(composer('❯ x', '  ❯ 1. Submit answers'))).be.undefined();
+    should(paneShowsQuestionForm(composer('❯ Ready to submit your answers?', '  ❯ 1. Submit answers'))).be.undefined();
+    should(
+      paneShowsQuestionForm(
+        ['● The page said', '  Ready to submit your answers?', '  ❯ 1. Submit answers', '', '❯ '].join('\n'),
+      ),
+    ).be.undefined();
+  });
+
   it('3449 r3: should not be read on form words with anything drawn below them, whatever the harness', () => {
     const codexIdle = (...quote: string[]) =>
       ['• It said:', ...quote, '', '› Ask Codex to do anything', '', '  gpt-5 default · ~/work'].join('\n');
