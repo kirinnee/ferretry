@@ -37,6 +37,8 @@ const MODEL: EngineFile = { ...pin('titanet-small', MODEL_TEXT), url: 'https://h
 const NATIVE: NativeParts = { target: TARGET, threads: () => 4, platform: 'test-x64' };
 
 class Files implements EnginePathsPort {
+  /** Every size read rejects while set (the state port failing). */
+  sizeError: Error | undefined;
   readonly held = new Map<string, Uint8Array>();
   constructor(private readonly dir: string) {}
   pathOf(file: { role: string }) {
@@ -46,6 +48,7 @@ class Files implements EnginePathsPort {
     return undefined;
   }
   async size(file: { role: string }) {
+    if (this.sizeError !== undefined) throw this.sizeError;
     return this.held.get(file.role)?.byteLength;
   }
   async write(file: { role: string }, bytes: Uint8Array) {
@@ -377,5 +380,26 @@ describe('the thread', () => {
     open();
     expect((await pending).ok).toBe(false);
     expect(test.threads[0]?.terminated).toBe(true);
+  });
+});
+
+describe('failures that must not escape', () => {
+  test('a state port that fails while the model fetch starts is a fetch that failed, never a rejection', async () => {
+    const test = rig();
+    test.engineFiles.sizeError = new Error('EIO: disk gone');
+    test.speaker.prefetch();
+    await test.speaker.settled();
+    expect(test.logged).toContain('voice.speaker.fetch_failed');
+    expect(test.requested).toHaveLength(0);
+    // Held for the retry time, then tried again once the port answers.
+    test.speaker.prefetch();
+    await test.speaker.settled();
+    expect(test.logged.filter(message => message === 'voice.speaker.fetch_failed')).toHaveLength(1);
+    test.engineFiles.sizeError = undefined;
+    test.timers.fire();
+    test.speaker.prefetch();
+    await test.speaker.settled();
+    expect(test.requested).toEqual([MODEL.url]);
+    expect(test.files.held.has(MODEL.role)).toBe(true);
   });
 });

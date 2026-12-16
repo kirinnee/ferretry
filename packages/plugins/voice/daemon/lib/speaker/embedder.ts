@@ -155,9 +155,11 @@ export class SpeakerEmbedding implements SpeakerEmbedder {
   }
 
   private async runFetch(): Promise<void> {
-    if (this.fetchHold || !(await this.nativeInstalled())) return;
-    if ((await this.parts.files.size(this.model)) === this.model.bytes) return;
+    if (this.fetchHold) return;
     try {
+      // Every await is inside the try: a state-port I/O error must be a fetch that failed, never a rejection nobody awaits.
+      if (!(await this.nativeInstalled())) return;
+      if ((await this.parts.files.size(this.model)) === this.model.bytes) return;
       this.parts.log.info('voice.speaker.fetch', { bytes: this.model.bytes });
       await installFiles(this.parts.http, this.parts.files, () => undefined, [this.model]);
       this.fetchFailed = false;
