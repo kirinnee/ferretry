@@ -94,8 +94,6 @@ export interface StreamParts {
 
 /** Speech that is shorter than this is not a turn (the engine's own spans already drop anything under 256 ms). */
 const LEAD_IN = Math.round(0.3 * SECOND);
-/** Speech this soon after the start of the buffer left by a cut turn carries on that turn's utterance. */
-const CONTIGUOUS = Math.round(0.25 * SECOND);
 /** Audio the engine may owe a stream before it must say "too busy" (design §3.1). */
 const BEHIND = 2 * SECOND;
 /** Audio that arrives while no turn is open is kept this long, so a late speech start is not clipped. */
@@ -156,8 +154,6 @@ export class VoiceStream implements SocketHandler {
   private opened: Promise<VoiceTurn> | undefined;
   /** Where the audio the stream has not been given starts. */
   private pushedTo = 0;
-  /** The turn just finished was cut short by another voice: audio that follows it with no pause is the same run. */
-  private afterCut = false;
   /** The quiet that ends a turn (the style's `done`) and the longer wait an unfinished sentence gets (its `hold`). */
   private doneSamples = 0;
   private holdSamples = 0;
@@ -427,8 +423,6 @@ export class VoiceStream implements SocketHandler {
     if (at < SECOND / 4) return false;
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
     const first = spans[0];
-    const continues = this.afterCut && first !== undefined && first.start <= CONTIGUOUS;
-    this.afterCut = false;
     // Only the scanned prefix `[0, at)` may be trimmed; what arrived during the pass is unseen, and seenLength moves down with the cut.
     const cut = first === undefined ? Math.min(at, Math.max(0, this.samples.length - IDLE_KEEP)) : 0;
     if (cut > 0) this.samples.dropBefore(cut);
@@ -448,7 +442,7 @@ export class VoiceStream implements SocketHandler {
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;
-    this.speaker.openTurn(this.turn, this.overReply, continues);
+    this.speaker.openTurn(this.turn, this.overReply, first.start);
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
@@ -478,8 +472,7 @@ export class VoiceStream implements SocketHandler {
     // back, the held audio goes in front of it, in order.
     const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
     if (upTo <= this.pushedTo) return;
-    const piece = this.samples.slice(this.pushedTo, upTo);
-    this.speaker.feed(piece);
+    const piece = this.speaker.feed(this.samples.slice(this.pushedTo, upTo));
     const heard = await (await this.stream()).push(piece);
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined) this.setWords(heard, false);
@@ -512,11 +505,7 @@ export class VoiceStream implements SocketHandler {
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);
     const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
-    // A turn another voice ended has its audio handed over past the cut: that audio goes with it, or it would be heard again as a
-    // new turn and one utterance would become many (each embedded again, its seconds counted twice).
-    const byVoice = this.speaker.cutShort;
-    this.afterCut = byVoice;
-    this.samples.dropBefore(byVoice ? Math.max(cut, this.pushedTo) : cut);
+    this.samples.dropBefore(this.speaker.dropPoint(cut, this.pushedTo));
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
     const flushStartMs = this.parts.clock.nowMs();

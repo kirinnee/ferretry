@@ -34,6 +34,10 @@ const MARGIN_SECONDS = 0.6;
 /** An embedder that fails this many turns in a row is given up on for the rest of the call (the page then says so once). */
 const FAILURES_MAX = 3;
 
+/** Speech that starts this soon (samples) in the buffer a cut turn left, within this long (ms), carries on that turn's utterance. */
+const CONTIGUOUS = Math.round(0.25 * SECOND);
+const CONTINUES_MS = 1_500;
+
 /** What the gate takes from the stream's own parts (so `session.ts` hands them over whole). */
 export interface SpeakerGateParts {
   /** `undefined` when this machine has no speaker embedder: the lock is `unavailable`. */
@@ -56,7 +60,9 @@ export class SpeakerGate {
   /** The open turn: its number, whether it began while the reply was playing, its scored windows and its audio's length. */
   private turn = 0;
   private overReply = false;
-  /** The open turn carries on an utterance the stream cut short (see `limit` and `cutShort`). */
+  /** When the last turn ended because of another voice (see `dropPoint`); the next turn may carry on its utterance. */
+  private cutAt: number | undefined;
+  /** The open turn carries on an utterance the stream cut short. */
   private continues = false;
   /** The last `limit` pulled the end of the speech back: another voice is why the turn is ending. */
   private pulledBack = false;
@@ -100,12 +106,15 @@ export class SpeakerGate {
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
-  openTurn(turn: number, overReply: boolean, continues = false): void {
+  openTurn(turn: number, overReply: boolean, speechStart: number): void {
     this.cancelTurn();
     if (this.mode !== 'active') return;
     // Every turn starts clean: whatever became of the one before (no words, dropped over the reply, failed) leaves nothing in it.
     this.lock?.beginTurn();
-    this.continues = continues;
+    // Speech that follows a turn another voice ended with no pause is the same run, not a new turn to count.
+    const now = this.parts.clock.nowMs();
+    this.continues = this.cutAt !== undefined && now - this.cutAt <= CONTINUES_MS && speechStart <= CONTIGUOUS;
+    this.cutAt = undefined;
     this.pulledBack = false;
     this.verdict = undefined;
     this.turn = turn;
@@ -119,9 +128,10 @@ export class SpeakerGate {
     );
   }
 
-  /** More of the open turn's audio. */
-  feed(samples: Float32Array): void {
+  /** More of the open turn's audio (handed back, so the caller passes it on). */
+  feed(samples: Float32Array): Float32Array {
     this.current?.push(samples);
+    return samples;
   }
 
   /**
@@ -140,12 +150,12 @@ export class SpeakerGate {
   }
 
   /**
-   * The turn that is ending was ended by another voice (the last `limit` pulled its end back), so audio the stream already handed
-   * over lies after its cut: the stream drops it with the turn, so one utterance is never heard twice, and what follows it
-   * without a pause is the same run (`openTurn`'s `continues`).
+   * Where the buffer is cut when the turn ends at `cut` with `pushedTo` already handed over. A turn another voice ended drops what
+   * was handed over past its cut too, or that audio would be heard again as a new turn (one utterance, many turns).
    */
-  get cutShort(): boolean {
-    return this.pulledBack;
+  dropPoint(cut: number, pushedTo: number): number {
+    this.cutAt = this.pulledBack ? this.parts.clock.nowMs() : undefined;
+    return this.pulledBack ? Math.max(cut, pushedTo) : cut;
   }
 
   /** The open turn is given up (it failed). */
