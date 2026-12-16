@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import { SNOOZED_LANES_SQL } from '../../../daemon/adapters/store/snoozed-lanes.ts';
 
 // The schema is read only inside the board's database worker, which the coverage of the main thread never sees: this
 // loads the list itself, so the file is measured, and proves every statement is valid SQL in the order it is run.
@@ -13,6 +14,65 @@ test('the board schema is a list of statements that build the board tables in an
       .all()
       .map(row => row.name);
     expect(names).toEqual(expect.arrayContaining(['tasks', 'card_events', 'card_links']));
+  } finally {
+    db.close();
+  }
+});
+
+// The snoozed index is the last statement and needs no backfill: a card stored before it is indexed when it is created,
+// and the read of one project's snoozed cards names the index and nothing else.
+test('the snoozed index holds only a snoozed public live card, built over cards stored before it', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    const insert = db.prepare(
+      `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped,
+         title, summary, created_at, updated_at, closed_at, archived_at, version, body)
+       VALUES (?, ?, ?, ?, ?, 0, ?, 'lead', NULL, 'lead', NULL, ?, 't', '', 'a', 'a', NULL, ?, 1, ?)`,
+    );
+    const snoozed = (lane: string, extra: object = {}) =>
+      JSON.stringify({ snoozed: { laneId: lane, until: '2099-01-01T00:00:00.000Z' }, ...extra });
+    const row = (
+      id: string,
+      o: {
+        category?: string | null;
+        visibility?: string;
+        dropped?: number;
+        archived?: string | null;
+        body: string;
+        lane?: string;
+      },
+    ) =>
+      insert.run(
+        id,
+        id,
+        'p',
+        o.category === undefined ? 'active' : o.category,
+        o.lane ?? 'implement',
+        o.visibility ?? 'public',
+        o.dropped ?? 0,
+        o.archived ?? null,
+        o.body,
+      );
+    row('kept', { body: snoozed('implement') });
+    row('kept-uncategorised', { category: null, body: snoozed('implement') });
+    row('other-lane', { body: snoozed('review') });
+    row('plain', { body: '{}' });
+    row('closed', { category: 'closed', body: snoozed('implement') });
+    row('private', { visibility: 'private', body: snoozed('implement') });
+    row('dropped', { dropped: 1, body: snoozed('implement') });
+    row('archived', { archived: '2026-12-01', body: snoozed('implement') });
+    row('work', { body: snoozed('implement', { work: { kind: 'make' } }) });
+    db.run(BOARD_DB_SCHEMA.at(-1) ?? '');
+
+    const found = db.query<{ lane: string; until: string }, [string]>(SNOOZED_LANES_SQL).all('p');
+    const plan = db.query<{ detail: string }, [string]>(`EXPLAIN QUERY PLAN ${SNOOZED_LANES_SQL}`).all('p');
+
+    expect(found).toEqual([
+      { lane: 'implement', until: '2099-01-01T00:00:00.000Z' },
+      { lane: 'implement', until: '2099-01-01T00:00:00.000Z' },
+    ]);
+    expect(plan.map(step => step.detail).join('\n')).toContain('COVERING INDEX tasks_snoozed');
   } finally {
     db.close();
   }

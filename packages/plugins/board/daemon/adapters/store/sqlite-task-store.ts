@@ -73,7 +73,7 @@ import {
 } from './card-rows.ts';
 import { COLUMN_LIST, INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
 import { gatherRows } from './gather-rows.ts';
-import { SNOOZED_LANES_SQL, type SnoozedLaneRow, snoozedLaneCounts } from './snoozed-lanes.ts';
+import { readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { WorkTree } from './work-tree.ts';
@@ -587,10 +587,7 @@ export class SqliteTaskStore implements BoardStore {
     return Object.fromEntries(rows.map(row => [row.lane, row.n]));
   }
 
-  /** The snoozed share of each stored lane's count, as of `nowMs` (see `snoozed-lanes.ts`). */
-  async snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>> {
-    return snoozedLaneCounts(this.unwrap(await this.db.page<SnoozedLaneRow>(SNOOZED_LANES_SQL, [project])), nowMs);
-  }
+  snoozedCounts = async (project: BoardProjectId, now: number) => this.unwrap(await readSnoozed(this.db, project, now));
 
   async version(): Promise<number> {
     // A cursor no change can be newer than: the answer holds no rows, only the counter.

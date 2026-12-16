@@ -55,6 +55,8 @@ export interface WorkSources {
    * as read: nothing of it was asked for and none of it is shown. Absent: every lane was read.
    */
   readonly read?: (sourceLane: string) => boolean;
+  /** The state filter. While it shows dropped tasks, another page of ANY lane may bring some, and they read as Done. */
+  readonly state?: BoardStateFilter;
 }
 
 const isWorkLaneId = (id: string): id is WorkLaneId => (WORK_LANE_IDS as readonly string[]).includes(id);
@@ -74,6 +76,9 @@ export const workLaneFed = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> 
 export const showsCategory = (state: BoardStateFilter, category: LaneCategory): boolean =>
   state === 'open' ? category !== 'closed' : state === 'closed' ? category === 'closed' : true;
 
+/** Whether a state filter shows dropped tasks: they read as Done wherever they are stored (see `laneNamed`). */
+export const showsDropped = (state: BoardStateFilter): boolean => state === 'dropped' || state === 'all';
+
 /** The category of the lane the daemon pages by `sourceLane` (an old lane's own, or a Work lane's); `null` when unknown. */
 export const sourceCategory = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): LaneCategory | null =>
   laneSet?.lanes.find(lane => lane.id === sourceLane)?.category ??
@@ -89,12 +94,19 @@ const isOpenOldLane = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | nul
  * Whether a page the daemon reads by `sourceLane` is what a reader means by `named`: that very lane, or, when `named` is a
  * Work lane, any lane that feeds it. A Work lane is a column of several stored lanes (its own id and every old lane of
  * its category), so a phone's chip and a column's "Show more" must reach all of them. Parked is fed by EVERY open old
- * lane: a snoozed task stays stored under its old lane and only the view reads it as parked.
+ * lane: a snoozed task stays stored under its old lane and only the view reads it as parked. So is Done, while the state
+ * shows dropped tasks: the daemon reads a dropped task as `done` whatever lane it was dropped from.
  */
-export const laneNamed = (named: string, sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): boolean =>
+export const laneNamed = (
+  named: string,
+  sourceLane: string,
+  laneSet: Pick<LaneSet, 'lanes'> | null,
+  state: BoardStateFilter,
+): boolean =>
   sourceLane === named ||
   workLaneFed(sourceLane, laneSet) === named ||
-  (named === 'parked' && isOpenOldLane(sourceLane, laneSet));
+  (named === 'parked' && isOpenOldLane(sourceLane, laneSet)) ||
+  (named === 'done' && showsDropped(state));
 
 /**
  * The nine lanes of a Work board with its tasks. A lane's `total` is what was read plus what the daemon says is still
@@ -119,6 +131,11 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | '
   }
   const unread = new Map<WorkLaneId, number>();
   const unreadMore = new Set<WorkLaneId>();
+  // Another page of a stored lane has tasks of the lane it feeds; while dropped tasks are shown it may also hold dropped ones (Done).
+  const markMore = (fed: WorkLaneId | null): void => {
+    if (fed !== null && sources.state !== 'dropped') unreadMore.add(fed);
+    if (sources.state !== undefined && showsDropped(sources.state)) unreadMore.add('done');
+  };
   const add = (lane: WorkLaneId, count: number): void => {
     unread.set(lane, (unread.get(lane) ?? 0) + count);
   };
@@ -138,15 +155,14 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | '
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
     if (!sources.hasMore(sourceLane)) continue;
-    unreadMore.add(fed);
+    markMore(fed);
     add(fed, Math.max(0, open - (readOpen.get(sourceLane) ?? 0)));
     const unseenSnoozed = Math.max(0, snoozed - (readSnoozed.get(sourceLane) ?? 0));
     add('parked', unseenSnoozed);
     if (unseenSnoozed > 0) unreadMore.add('parked');
   }
   for (const sourceLane of new Set(members.map(member => member.task.laneId))) {
-    const fed = workLaneFed(sourceLane, sources.laneSet);
-    if (fed !== null && sources.hasMore(sourceLane)) unreadMore.add(fed);
+    if (sources.hasMore(sourceLane)) markMore(workLaneFed(sourceLane, sources.laneSet));
   }
   return WORK_LANES.map(lane => {
     const cards = members.filter(member => member.task.lane === lane.id).sort(compare);

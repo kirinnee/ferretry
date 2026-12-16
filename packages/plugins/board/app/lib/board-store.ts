@@ -505,7 +505,8 @@ export class DaemonBoardStore {
       for (const lane of lanes) {
         // The state filter always applies: a phone chip names a lane, and a closed board still reads no open lane.
         if (!showsCategory(query.state, lane.category)) continue;
-        if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet))) continue;
+        if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet, query.state)))
+          continue;
         // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none. They
         // are as of `counts.version`, which the view's `since` never passes, so a task that lands in a lane skipped here
         // comes by the next delta (held by its lane's unit, so a re-read can take it out again).
@@ -724,7 +725,7 @@ export class DaemonBoardStore {
         state.next !== null &&
         state.unit.kind === 'lane' &&
         state.unit.project === project &&
-        laneNamed(lane, state.unit.lane, laneSet),
+        laneNamed(lane, state.unit.lane, laneSet, view.query.state),
     );
     await this.#loadPages(view, daemonId, machine, states);
   }

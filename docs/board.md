@@ -1514,8 +1514,14 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   (`GET /v1/board/counts`): `lanes` is what each STORED lane holds and `snoozed` is the share of it that is a snoozed old
   task (a snooze that holds at the injected clock, in the lane it was snoozed in, on a task with no `work`). Such a task
   stays stored under its old lane but reads as Parked, so the app adds `snoozed` to Parked and only the rest to the lane that
-  old lane feeds, and Parked is read from every open old lane. A lane the board's state filter hides counts as read and adds
-  nothing; the counts ignore every other filter, so an unread lane shows the daemon's unfiltered number.
+  old lane feeds, and Parked is read from every open old lane. The `snoozed` count reads `tasks_snoozed`, an index of only the
+  snoozed tasks per project (a snooze naming the lane the task is stored in, public, live, not closed, no `work`; one appended
+  schema statement, an expression over the body, so a task stored before it needs no backfill) and never walks the open set; a
+  snooze that ends with no write still counts as Parked until the counts cache (30 s, keyed by the change counter) turns over.
+  A lane the board's state filter hides counts as read and adds nothing; the counts ignore every other filter, so an unread
+  lane shows the daemon's unfiltered number. A dropped task stays stored under the lane it was dropped from and reads as
+  Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
+  `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
   triage, stage moves and the spec arrive in the next Work pieces.
 

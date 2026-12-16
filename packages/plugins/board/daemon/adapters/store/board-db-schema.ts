@@ -21,6 +21,16 @@
  *   claimed) and the waits a ferret released on purpose (`undepended`, `ref` = the blocker's id): everything another
  *   card is looked up BY, and three of the card's own facts.
  */
+/**
+ * The snooze deadline of a card snoozed in the lane it is stored in, and not a Work task (those are never parked by a snooze):
+ * the key of `tasks_snoozed`. Frozen text, like any statement of the schema, and written ONCE: the read in
+ * `snoozed-lanes.ts` repeats it (and the filter below) so SQLite can prove the index holds what the read asks for.
+ */
+export const SNOOZED_UNTIL_SQL = `(CASE WHEN json_extract(body, '$.snoozed.laneId') = lane AND json_extract(body, '$.work') IS NULL THEN json_extract(body, '$.snoozed.until') END)`;
+
+/** The cards `tasks_snoozed` holds: public, live, not closed, with a snooze that names their lane. */
+export const SNOOZED_FILTER_SQL = `${SNOOZED_UNTIL_SQL} IS NOT NULL AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')`;
+
 export const BOARD_DB_SCHEMA: readonly string[] = [
   `CREATE TABLE tasks (
      id TEXT PRIMARY KEY, idk TEXT NOT NULL, project TEXT NOT NULL, category TEXT, lane TEXT NOT NULL,
@@ -74,4 +84,11 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX tasks_topic ON tasks (topic) WHERE topic IS NOT NULL',
   // Work wiring E1 (appended): a spec's TEXT, one row per task, so a page of tasks never reads it (the row holds its summary).
   'CREATE TABLE work_specs (task_id TEXT PRIMARY KEY, version INTEGER NOT NULL, markdown TEXT NOT NULL) WITHOUT ROWID',
+  // Work lanes (appended): the lane headers' Parked count. An index of only the SNOOZED cards (a snooze that names the lane
+  // the card is stored in, not a Work task), per project and stored lane, keyed by an expression over the body, so a task
+  // stored before it needs no backfill and nothing is written. The filtered columns are trailing keys on purpose: SQLite
+  // calls an index covering only when every column the read names is in it (as at `tasks_lane_count`), so the read never
+  // fetches a row and never walks the open set.
+  `CREATE INDEX tasks_snoozed ON tasks (project, lane, ${SNOOZED_UNTIL_SQL}, visibility, dropped, archived_at, category)
+     WHERE ${SNOOZED_FILTER_SQL}`,
 ];

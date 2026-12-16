@@ -672,8 +672,10 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
               members,
               {
                 laneSet,
-                counts,
+                // The counts leave dropped tasks out, so under State: dropped they say nothing about what is shown.
+                counts: filters.state === 'dropped' ? undefined : counts,
                 snoozed: data.snoozedCounts?.get(projectId),
+                state: filters.state,
                 hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
                 // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
                 read: sourceLane => {
