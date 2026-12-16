@@ -135,6 +135,18 @@ describe('a clipped reading', () => {
     const gone = clipObservationText('x'.repeat(20000) + '"status":"ok"');
     should(decideWatch(w, seen(gone), FRESH).outcome).equal('wake');
   });
+  test('ignoreCase on a clip cut right after a Greek sigma does not read the phrase as found (final sigma)', () => {
+    // Lowercased, the kept text ends in final \u03C2 ("\u03B1\u03C2") but the whole text has a mid-word \u03C3 ("\u03B1\u03C3\u03B1"): a
+    // lowercase fold would call the phrase found in the clip and absent from the whole, a false quiet.
+    const sigma = rule({ kind: 'not-contains', text: '\u0391\u03A3', ignoreCase: true });
+    const clipped = clipObservationText('x'.repeat(16382) + '\u0391\u03A3\u0391');
+    should(clipped.truncated).be.true();
+    should(clipped.text.endsWith('\u0391\u03A3')).be.true();
+    // Found in the kept text, and the whole text holds it too (\u03A3 matches \u03C3 under an upper-case fold): settled pass.
+    // The same text with no cut (it is the whole reading) must agree with the clipped one.
+    should(evaluateRule(sigma, seen(clipped), FRESH)).eql({ kind: 'pass' });
+    should(evaluateRule(sigma, seen({ text: 'xx\u03B1\u03C3\u03B1' }), FRESH)).eql({ kind: 'pass' });
+  });
   test('a whole reading under the cap is not clipped', () => {
     should(clipObservationText('short')).eql({ text: 'short', truncated: false });
     should(evaluateRule(has, seen({ text: 'short' }), FRESH)).eql({ kind: 'pass' });

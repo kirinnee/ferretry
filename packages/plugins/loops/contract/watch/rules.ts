@@ -16,9 +16,17 @@ const PASS: RuleVerdict = { kind: 'pass' };
 const DOUBT: RuleVerdict = { kind: 'doubt' };
 const hit = (detail: string): RuleVerdict => ({ kind: 'hit', detail });
 
-/** Exact substring; with `ignoreCase` both sides are lowercased first. No pattern, no backtracking, no clock. */
+/**
+ * Exact substring; with `ignoreCase` both sides are UPPER-cased first. No pattern, no backtracking, no clock.
+ *
+ * Why upper, not lower: a clipped reading is settled by "a phrase found in the kept text is in the whole text too", which
+ * needs `fold(kept)` to be a prefix of `fold(whole)`. Lowercasing breaks that: Greek capital sigma lowercases to final
+ * \u03C2 at a word end and to \u03C3 mid-word, so a cut right after a sigma makes it "final" in the kept text only. Upper-casing
+ * has no context rule (only fixed per-character mappings), so the prefix property holds. It also lets \u03C2, \u03C3 and
+ * \u03A3 match each other, which is what ignoreCase should mean.
+ */
 const includes = (text: string, phrase: string, ignoreCase: boolean): boolean =>
-  ignoreCase ? text.toLowerCase().includes(phrase.toLowerCase()) : text.includes(phrase);
+  ignoreCase ? text.toUpperCase().includes(phrase.toUpperCase()) : text.includes(phrase);
 
 export const evaluateRule = (rule: WatchRule, observation: Observation, previous: Previous): RuleVerdict => {
   switch (rule.kind) {
