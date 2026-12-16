@@ -177,6 +177,11 @@ export interface Cell {
   readonly atS?: number;
   /** The reply's `<voice>` lines, when the cell has its own (default: the rig's standard reply). */
   readonly reply?: readonly string[];
+  /**
+   * The run is made UNDER CPU LOAD: busy-loop children (one per CPU, `FY_VOICE_AEC_LOAD`) spin for the whole run, so the machine's
+   * interim decodes come late or not at all. A bare "Stop." must cut the reply on its FINAL words; a quiet box hid that it did not.
+   */
+  readonly load?: boolean;
 }
 
 /**
@@ -215,6 +220,10 @@ export const CELLS: readonly Cell[] = [
   { id: 'sw-echo', reply: STOP_WORDS_REPLY },
   { id: 'sw-stop@5.5s', words: 'Stop.', atS: 5.5, reply: STOP_WORDS_REPLY },
   { id: 'sw-wait@5.5s', words: 'Wait.', atS: 5.5, reply: STOP_WORDS_REPLY },
+  // A short "Stop." over a reply (one that never says it, and the stop-words one) on a busy machine (stop P0, 3454 follow-up).
+  { id: 'load-stop@5.5s', words: 'Stop.', atS: 5.5, load: true },
+  { id: 'load-sw-stop@5.5s', words: 'Stop.', atS: 5.5, reply: STOP_WORDS_REPLY, load: true },
+  { id: 'load-sw-echo', reply: STOP_WORDS_REPLY, load: true },
 ];
 
 /** The numbers of one cell over its runs. */

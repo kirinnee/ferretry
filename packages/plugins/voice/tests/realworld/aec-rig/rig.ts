@@ -8,7 +8,7 @@
  * A recorder on the private speaker's monitor proves the reply was really HEARD (a muted reply that is only scheduled scores nothing).
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { type Engines, buildScene, startBridge, startEngines } from '../voice-rig/world.ts';
@@ -104,8 +104,30 @@ const sleepUntil = async (at: number): Promise<void> => {
   if (wait > 0) await Bun.sleep(wait);
 };
 
+/** How many busy-loop children a `load` cell runs (`FY_VOICE_AEC_LOAD`; default one per CPU). */
+const LOAD_CHILDREN = Math.max(1, Number(process.env.FY_VOICE_AEC_LOAD ?? String(availableParallelism())));
+
+/** Starts the CPU load of a `load` cell: busy-loop children this rig owns, each stopped by its own handle (never by name). */
+function startLoad(): () => void {
+  const children = Array.from({ length: LOAD_CHILDREN }, () =>
+    Bun.spawn([process.execPath, '-e', 'for (;;) {}'], { stdout: 'ignore', stderr: 'ignore' }),
+  );
+  return () => {
+    for (const child of children) child.kill();
+  };
+}
+
 /** One run: a fresh Chrome profile, voice mode on, the reply spoken, and (when the cell has one) the person's clip at its moment. */
 async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boolean): Promise<RunRecord> {
+  const stopLoad = cell.load === true ? startLoad() : undefined;
+  try {
+    return await loadedPage(shared, cell, tag, withReply);
+  } finally {
+    stopLoad?.();
+  }
+}
+
+async function loadedPage(shared: Shared, cell: Cell, tag: string, withReply: boolean): Promise<RunRecord> {
   const { bridge, loop, tools } = shared;
   const stamps = bridge.begin(`aec-${tag}`);
   (globalThis as unknown as { __rigConfig: string }).__rigConfig = JSON.stringify({
