@@ -18,17 +18,20 @@ import type { CodecPort, StreamCodec } from '../../../daemon/lib/stream/opus.ts'
  * the class's constant size per 40 ms frame, its first two bytes the frame's first sample, so a test can see what was encoded.
  */
 const LOUD_SAMPLE = 12_000;
+/** A voice 8 dB over the loud one (the person at the microphone, against a television across the room). */
+const STRONG_SAMPLE = 30_000;
 
 const quietPacket = (): Uint8Array => Uint8Array.of(0);
 const loudPacket = (): Uint8Array => Uint8Array.of(1);
+const strongPacket = (): Uint8Array => Uint8Array.of(2);
 
 /** One uplink unit of a class, as a phone sends it: a voice or silence, a control, the nonce it last saw. */
 export const uplink = (
   linkClass: LinkClass,
-  options: { loud?: boolean; control?: StreamControl; echo?: string | undefined; heard?: boolean } = {},
+  options: { loud?: boolean | 'strong'; control?: StreamControl; echo?: string | undefined; heard?: boolean } = {},
 ): Uint8Array =>
   encodeUplinkUnit(linkClass, {
-    packet: options.loud === true ? loudPacket() : quietPacket(),
+    packet: options.loud === 'strong' ? strongPacket() : options.loud === true ? loudPacket() : quietPacket(),
     control: options.control ?? 'none',
     echo: options.echo,
     ...(options.heard === true ? { heard: true } : {}),
@@ -79,9 +82,11 @@ export function fakeCodecs(): FakeCodecs {
           if (decodeShort) return new Int16Array(Math.max(0, packets.length * UNIT_SAMPLES - 1));
           const out = new Int16Array(packets.length * UNIT_SAMPLES);
           for (const [frame, packet] of packets.entries())
-            if (packet[0] === 1)
+            if (packet[0] === 1 || packet[0] === 2) {
+              const level = packet[0] === 2 ? STRONG_SAMPLE : LOUD_SAMPLE;
               for (let index = 0; index < UNIT_SAMPLES; index += 1)
-                out[frame * UNIT_SAMPLES + index] = index % 2 === 0 ? LOUD_SAMPLE : -LOUD_SAMPLE;
+                out[frame * UNIT_SAMPLES + index] = index % 2 === 0 ? level : -level;
+            }
           return out;
         },
         async encode(samples) {
