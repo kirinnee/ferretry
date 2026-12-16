@@ -95,11 +95,17 @@ const placeUnder = (button: HTMLElement): PanelPlace => {
   if (row !== null && row !== undefined) return { top: 0, left: 0, width: 0, row };
   const box = button.getBoundingClientRect();
   const width = Math.min(PANEL_WIDTH, window.innerWidth - 32);
-  const left = Math.min(Math.max(16, box.right - width), window.innerWidth - width - 16);
   // In the phone's title bar the panel sits ON the bar (one 44 px row, its one line the same height), so it covers only
-  // chrome and never the page's own first row (the Mine / All / Agents filters) that starts just under the bar.
+  // chrome and never the page's own first row (the Mine / All / Agents filters) that starts just under the bar. It ends
+  // 4 px before the icon, so the icon stays uncovered and a second tap on it still closes the panel.
   const bar = button.closest('[data-slot="phone-title"]');
-  return { top: bar === null ? box.bottom + 4 : bar.getBoundingClientRect().top, left, width };
+  if (bar !== null) {
+    const end = box.left - 4;
+    const fit = Math.min(width, end - 16);
+    return { top: bar.getBoundingClientRect().top, left: end - fit, width: fit };
+  }
+  const left = Math.min(Math.max(16, box.right - width), window.innerWidth - width - 16);
+  return { top: box.bottom + 4, left, width };
 };
 
 function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
