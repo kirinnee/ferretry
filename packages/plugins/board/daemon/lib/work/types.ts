@@ -88,8 +88,8 @@ const CapacitySchema = z.object({
 export type Capacity = z.infer<typeof CapacitySchema>;
 
 /**
- * One card that a ferret is working right now. A helper holds one card and one slot. A lead holds every parent
- * card of its topic under ONE slot (and none while each of those parents still waits on unfinished children).
+ * One card that a ferret is working right now. A helper holds one card. A lead holds every parent card of its
+ * topic under ONE lead ferret; capacity counts slots per tree (see scheduler.ts), not per card.
  */
 const RunningEntrySchema = z.object({
   card: CardIdSchema,

@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { plan, type ScheduleInput } from '../../../daemon/lib/work/index.ts';
+import { plan, type ScheduleInput, type SchedulerCard } from '../../../daemon/lib/work/index.ts';
 import { at, cap, card, decision, input, NOW, waitsOn } from './support.ts';
 
 const assigned = (p: ReturnType<typeof plan>): string[] => p.assign.map(a => a.card);
@@ -381,8 +381,133 @@ describe('plan: one lead per tree when no topic is named', () => {
     ];
     const running = [{ card: 'A', as: 'lead' as const }];
     const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running }), NOW);
-    // B shares A's lead; x and y wait on each other (a loop ends the walk) and hold no slot.
-    should(assigned(p)).eql(['x', 'y', 'B']);
-    should(p.stalled).eql([]);
+    // B shares A's lead and takes no new slot. x and y wait on each other (a loop ends the walk): each is a new
+    // lead of its own tree, so each needs a free slot and the one slot is A's.
+    should(assigned(p)).eql(['B']);
+    should(p.stalled.map(entry => entry.card)).eql(['x', 'y']);
+  });
+});
+
+describe('plan: capacity per tree (lead ruling: usage = max(L, H + W))', () => {
+  const lead = (...ids: string[]): ScheduleInput['running'] => ids.map(card => ({ card, as: 'lead' as const }));
+  const one = { projects: { p: cap(1) }, machine: cap(1) };
+  /** Three trees, each a ready parent plus a ready leaf, oldest first: x, x1, y, y1, z, z1. */
+  const threeTrees = (): SchedulerCard[] => [
+    card('x', { leaf: false, age: 9 }),
+    card('x1', { parent: 'x', age: 8 }),
+    card('y', { leaf: false, age: 7 }),
+    card('y1', { parent: 'y', age: 6 }),
+    card('z', { leaf: false, age: 5 }),
+    card('z1', { parent: 'z', age: 4 }),
+  ];
+
+  it('three trees under cap 1: one lead and its leaf run, every other tree is stalled', () => {
+    const p = plan(input(threeTrees(), one), NOW);
+    should(p.assign).eql([
+      { card: 'x', to: 'lead' },
+      { card: 'x1', to: 'helper' },
+    ]);
+    should(p.stalled.map(entry => entry.card)).eql(['y', 'y1', 'z', 'z1']);
+  });
+
+  it('the same three trees are bounded by the machine ceiling alone, too', () => {
+    const p = plan(input(threeTrees(), { projects: { p: cap(10) }, machine: cap(1) }), NOW);
+    should(assigned(p)).eql(['x', 'x1']);
+    should(p.stalled.map(entry => entry.card)).eql(['y', 'y1', 'z', 'z1']);
+  });
+
+  it('a running helper fills the only slot: three new leads whose children are in spec all stall', () => {
+    const cards = [
+      card('r', { state: 'running' }),
+      ...['x', 'y', 'z'].flatMap((id, n) => [
+        card(id, { leaf: false, age: 9 - n }),
+        card(id + '1', { parent: id, state: 'spec' }),
+      ]),
+    ];
+    const p = plan(input(cards, { ...one, running: [{ card: 'r', as: 'helper' }] }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(entry => entry.card)).eql(['x', 'y', 'z']);
+  });
+
+  it('parents whose only children are blocked on a decision are working leads: one runs under cap 1', () => {
+    const cards = ['A', 'B'].flatMap((id, n) => [
+      card(id, { leaf: false, age: 9 - n }),
+      card(id + '1', { parent: id, blocks: [decision()] }),
+    ]);
+    const p = plan(input(cards, one), NOW);
+    should(p.assign).eql([{ card: 'A', to: 'lead' }]);
+    should(p.stalled.map(entry => entry.card)).eql(['B']);
+  });
+
+  for (const state of ['failed', 'parked', 'new', 'spec', 'blocked', 'built', 'proving'] as const) {
+    it(`a working lead keeps its slot when its other child is ${state}`, () => {
+      const cards = [
+        card('A', { leaf: false, state: 'running' }),
+        card('A1', { parent: 'A', state: 'done' }),
+        card('A2', { parent: 'A', state }),
+        card('X'),
+      ];
+      const p = plan(input(cards, { ...one, running: lead('A') }), NOW);
+      should(p.assign).eql([]);
+      should(p.stalled.map(entry => entry.card)).eql(['X']);
+    });
+  }
+
+  it('a child whose deadline passed is failed, not in flight: the lead that held for it is working', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('A1', { parent: 'A', deadline: at(-1) }),
+      card('X'),
+    ];
+    const p = plan(input(cards, { ...one, running: lead('A') }), NOW);
+    should(p.failed.map(entry => entry.card)).eql(['A1']);
+    should(p.assign).eql([]);
+    should(p.stalled.map(entry => entry.card)).eql(['X']);
+  });
+
+  it('a waiting lead lends its slot to the FIRST helper of its own tree only', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('A1', { parent: 'A', age: 2 }),
+      card('A2', { parent: 'A', age: 1 }),
+    ];
+    const p = plan(input(cards, { ...one, running: lead('A') }), NOW);
+    should(p.assign).eql([{ card: 'A1', to: 'helper' }]);
+    should(p.stalled.map(entry => entry.card)).eql(['A2']);
+  });
+
+  it('a waiting lead never lends its slot across trees', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('A1', { parent: 'A', age: 1 }),
+      card('X', { age: 2 }),
+    ];
+    const p = plan(input(cards, { ...one, running: lead('A') }), NOW);
+    should(p.assign).eql([{ card: 'A1', to: 'helper' }]);
+    should(p.stalled.map(entry => entry.card)).eql(['X']);
+  });
+
+  it('a lead holding one waiting parent and one working parent is working', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running', topic: 't' }),
+      card('A1', { parent: 'A', topic: 't' }),
+      card('C', { leaf: false, state: 'running', topic: 't' }),
+    ];
+    const p = plan(input(cards, { ...one, running: lead('A', 'C') }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(entry => entry.card)).eql(['A1']);
+  });
+
+  it('a new lead needs a free slot even when a helper of its own tree already runs', () => {
+    const cards = [card('A', { leaf: false }), card('A1', { parent: 'A', state: 'running' })];
+    const p = plan(input(cards, { ...one, running: [{ card: 'A1', as: 'helper' }] }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(entry => entry.card)).eql(['A']);
+  });
+
+  it('trees are counted per topic: parents of one topic share a lead even across separate card trees', () => {
+    const cards = [card('A', { leaf: false, state: 'running', topic: 't' }), card('B', { leaf: false, topic: 't' })];
+    const p = plan(input(cards, { ...one, running: lead('A') }), NOW);
+    should(p.assign).eql([{ card: 'B', to: 'lead' }]);
   });
 });

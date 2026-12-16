@@ -8,12 +8,15 @@
  * - NEXT = highest effective priority, then the card that frees the most cards behind it, then the oldest. The
  *   order is a total order (ties end on the id), so two runs cannot disagree.
  * - LEAF cards go to helpers, parents stay with the lead. A ferret never picks its own card; the plan does.
- * - CAPACITY counts FERRETS, not cards, per project and for the machine, plus an optional USD per day. A helper
- *   is one ferret per card. A topic's lead is ONE ferret however many parent cards it holds, so a second
- *   parent of the same lead takes no new slot. A lead whose parents all still have unfinished children is only
- *   waiting on them: it works nothing, so it holds no slot (otherwise a tree would starve its own helpers: under
- *   cap 1 the lead would hold the only slot and its leaf could never run). A project with no capacity entry has
- *   none: its cards stall, they never run.
+ * - CAPACITY counts FERRETS per TREE (the card's topic, else the top of its tree), per project and for the machine,
+ *   plus an optional USD per day. usage(tree) = max(L, H + W): L is 1 when the tree's lead runs (working or
+ *   waiting), H the helpers running in the tree, W is 1 when the lead is WORKING. A lead is WAITING only when every
+ *   parent it holds has a descendant IN FLIGHT (a running helper, or ready or stalled with no open block); a
+ *   failed, parked, new, spec, blocked, built or proving child is held by nobody, so it is not waited on. A waiting
+ *   lead lends its one slot to the FIRST helper of its own tree, never across trees (otherwise a tree would starve
+ *   its own helpers: under cap 1 the lead would hold the only slot and its leaf could never run). Starting a new
+ *   lead (its tree has none running) always needs one free slot; a helper needs one only if it raises its tree's
+ *   usage. Totals are the sum over trees. A project with no capacity entry has none: its cards stall, never run.
  * - OVER CAPACITY is STALLED, not failed: waiting is not a fault. Only a passed DEADLINE fails a card, while it
  *   is ready, stalled or running; a card blocked on something else is the blocker's problem, not a failure.
  * - A failed running card still holds its slot in this plan: it is a ferret that has not stopped yet. The next
@@ -88,42 +91,76 @@ function ancestorsOf(card: SchedulerCard, tree: Tree): SchedulerCard[] {
   return found;
 }
 
-/** Whether some card below `card` has not finished: then `card` can only wait for it. */
-function hasUnfinishedBelow(card: SchedulerCard, tree: Tree): boolean {
+/**
+ * The tree a card belongs to, as the key capacity counts: the card's own `topic`, else the nearest ancestor's,
+ * else the top of its tree. The prefixes keep a topic name and a card id from ever being the same key.
+ */
+function treeKeyOf(card: SchedulerCard, tree: Tree): string {
+  const above = ancestorsOf(card, tree);
+  const named = [card, ...above].find(c => c.topic !== undefined);
+  return named?.topic !== undefined ? `topic:${named.topic}` : `top:${(above.at(-1) ?? card).id}`;
+}
+
+/** What `usageIn` reads besides the ferrets: the tree, and the cards a plan has already failed. */
+interface UsageContext {
+  readonly tree: Tree;
+  readonly failed: ReadonlySet<CardId>;
+}
+
+/**
+ * Whether a card below `card` is IN FLIGHT: a ferret is working it (a running helper), or it would start the
+ * moment a slot freed (ready or stalled, no open block, deadline not passed). A failed, parked, new, spec,
+ * blocked, built or proving child is held by nobody, so a lead cannot be waiting on it.
+ */
+function hasInFlightBelow(card: SchedulerCard, helpers: ReadonlySet<CardId>, at: UsageContext): boolean {
   const seen = new Set<CardId>([card.id]);
-  const todo = [...(tree.children.get(card.id) ?? [])];
+  const todo = [...(at.tree.children.get(card.id) ?? [])];
   for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const below = tree.index.get(id);
+    const below = at.tree.index.get(id);
     if (below === undefined) continue;
-    if (!isFinished(below)) return true;
-    todo.push(...(tree.children.get(id) ?? []));
+    if (helpers.has(id)) return true;
+    if (isWaitingForSlot(below) && openBlocks(below).length === 0 && !at.failed.has(id)) return true;
+    todo.push(...(at.tree.children.get(id) ?? []));
   }
   return false;
 }
 
-/**
- * The ferret that holds `held`, as the key capacity counts, or `null` when it holds no slot. A helper is its own
- * ferret. A lead is the topic's one ferret (the card's `topic`, else the top of its tree), and only while it has a
- * parent it can work: a lead whose every held parent still has unfinished children is waiting, not working.
- */
-function ferretKey(held: Held, tree: Tree): string | null {
-  if (held.as === 'helper') return `helper:${held.card.id}`;
-  if (hasUnfinishedBelow(held.card, tree)) return null;
-  const top = ancestorsOf(held.card, tree).at(-1) ?? held.card;
-  return `lead:${held.card.topic ?? top.id}`;
+/** The slots held in one scope: the total, and the trees whose lead runs there. */
+interface Usage {
+  readonly total: number;
+  readonly leadTrees: ReadonlySet<string>;
 }
 
-/** The ferrets that hold a slot in `scope` (one project, or the whole machine when `null`), minus the paused. */
-function ferretsIn(scope: string | null, held: readonly Held[], paused: ReadonlySet<CardId>, tree: Tree): Set<string> {
-  const keys = new Set<string>();
-  for (const entry of held) {
-    if (paused.has(entry.card.id) || (scope !== null && entry.card.project !== scope)) continue;
-    const key = ferretKey(entry, tree);
-    if (key !== null) keys.add(key);
+/**
+ * Slots in use in `scope` (one project, or the whole machine when `null`), minus the paused. A slot belongs to a
+ * TREE (see `treeKeyOf`), and usage(tree) = max(L, H + W): L is 1 when the tree's lead runs, H the helpers
+ * running in it, W is 1 when that lead is WORKING. A lead is WAITING only when every parent it holds has a
+ * descendant in flight; a waiting lead then lends its one slot to the first helper of its own tree, never to
+ * another tree. Project and machine totals are the sum over trees.
+ */
+function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySet<CardId>, at: UsageContext): Usage {
+  const live = held.filter(entry => !paused.has(entry.card.id));
+  const helpers = new Set(live.filter(entry => entry.as === 'helper').map(entry => entry.card.id));
+  const trees = new Map<string, { leads: SchedulerCard[]; helpers: number }>();
+  for (const entry of live) {
+    if (scope !== null && entry.card.project !== scope) continue;
+    const key = treeKeyOf(entry.card, at.tree);
+    const found = trees.get(key) ?? { leads: [], helpers: 0 };
+    if (entry.as === 'lead') found.leads.push(entry.card);
+    else found.helpers += 1;
+    trees.set(key, found);
   }
-  return keys;
+  let total = 0;
+  const leadTrees = new Set<string>();
+  for (const [key, found] of trees) {
+    const lead = found.leads.length > 0 ? 1 : 0;
+    if (lead === 1) leadTrees.add(key);
+    const waiting = lead === 1 && found.leads.every(card => hasInFlightBelow(card, helpers, at));
+    total += Math.max(lead, found.helpers + (lead === 1 && !waiting ? 1 : 0));
+  }
+  return { total, leadTrees };
 }
 
 /** A card that would start if only a slot were free: the states a plan may assign. */
@@ -137,9 +174,8 @@ function deadlinePassed(card: SchedulerCard, nowMs: number): boolean {
 type Reserved = ReadonlyMap<string | null, number>;
 
 /** What `whyNotFit` reads: the plan's input and the state it has built so far. */
-interface Situation {
+interface Situation extends UsageContext {
   readonly input: ScheduleInput;
-  readonly tree: Tree;
   readonly held: readonly Held[];
   readonly paused: ReadonlySet<CardId>;
   readonly reserved: Reserved;
@@ -155,16 +191,20 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): string |
     ? input.projects[card.project]
     : undefined;
   if (project === undefined) return `no capacity is set for project ${card.project}`;
-  const key = ferretKey({ card, as }, at.tree);
-  const own = ferretsIn(card.project, at.held, at.paused, at.tree);
-  const all = ferretsIn(null, at.held, at.paused, at.tree);
-  // A new ferret needs a free slot; a card that adds none (a waiting or already-counted lead) only needs the
-  // scope to be allowed to run anything at all.
-  const full = (running: Set<string>, max: number): boolean =>
-    key !== null && !running.has(key) ? running.size >= max : key === null && max === 0;
-  if (full(own, project.maxRunning)) return `project is at capacity (${own.size} of ${project.maxRunning} running)`;
-  if (full(all, input.machine.maxRunning)) {
-    return `machine is at capacity (${all.size} of ${input.machine.maxRunning} running)`;
+  const key = treeKeyOf(card, at.tree);
+  const held = [...at.held, { card, as }];
+  // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
+  // one free slot. A scope that may run nothing (max 0) stalls everything.
+  for (const [scope, max, label] of [
+    [card.project, project.maxRunning, 'project'],
+    [null, input.machine.maxRunning, 'machine'],
+  ] as const) {
+    const before = usageIn(scope, at.held, at.paused, at);
+    const after = usageIn(scope, held, at.paused, at);
+    const startsLead = as === 'lead' && !before.leadTrees.has(key);
+    const needsSlot = startsLead || after.total > before.total;
+    const wanted = Math.max(after.total, before.total + (startsLead ? 1 : 0));
+    if (max === 0 || (needsSlot && wanted > max)) return `${label} is at capacity (${before.total} of ${max} running)`;
   }
   const cost = card.costUsd ?? 0;
   for (const [scope, capacity, label] of [
@@ -186,22 +226,23 @@ const isSlotShortage = (why: string): boolean => why.includes('at capacity');
 /**
  * The running card an emergency may pause, or `null`. It must not itself be an emergency, must not be above the
  * emergency in its own tree (pausing the lead that owns it would stop the very work it is for), must free a slot
- * (its ferret holds no other unpaused card), must free what is full (the same project when the project is full,
+ * (pausing it lowers the usage of the scope that is full), must free what is full (the same project when the project is full,
  * any project when only the machine is), and is the lowest-ranked such card, newest first among equals: the
  * least important, least invested work yields first.
  */
-function victimFor(card: SchedulerCard, why: string, at: Situation, failed: ReadonlySet<CardId>): SchedulerCard | null {
+function victimFor(card: SchedulerCard, why: string, at: Situation): SchedulerCard | null {
   const projectFull = why.startsWith('project');
   const above = new Set(ancestorsOf(card, at.tree).map(c => c.id));
   const rank = (c: SchedulerCard): number => PRIORITY_RANK[effectivePriority(c, at.tree.index)];
   const running = at.held.filter(entry => at.input.running.some(r => r.card === entry.card.id));
   const choices = running
-    .filter(entry => !at.paused.has(entry.card.id) && !failed.has(entry.card.id) && !above.has(entry.card.id))
+    .filter(entry => !at.paused.has(entry.card.id) && !at.failed.has(entry.card.id) && !above.has(entry.card.id))
     .filter(entry => effectivePriority(entry.card, at.tree.index) !== 'emergency')
-    .filter(entry => !projectFull || entry.card.project === card.project)
     .filter(entry => {
-      const key = ferretKey(entry, at.tree);
-      return key !== null && !ferretsIn(null, at.held, new Set([...at.paused, entry.card.id]), at.tree).has(key);
+      // It must free a slot in the scope that is full: pausing it lowers that scope's usage.
+      const scope = projectFull ? card.project : null;
+      const without = new Set([...at.paused, entry.card.id]);
+      return usageIn(scope, at.held, without, at).total < usageIn(scope, at.held, at.paused, at).total;
     })
     .map(entry => entry.card)
     .sort(
@@ -256,10 +297,10 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const paused = new Set<CardId>();
   for (const card of candidates) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
-    const at = (): Situation => ({ input, tree, held, paused, reserved });
+    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds });
     let why = whyNotFit(card, as, at());
     if (why !== null && isSlotShortage(why) && priorityOf(card) === 'emergency') {
-      const victim = victimFor(card, why, at(), failedIds);
+      const victim = victimFor(card, why, at());
       if (victim !== null) {
         paused.add(victim.id);
         why = whyNotFit(card, as, at());
