@@ -53,6 +53,7 @@ import {
   type TaskRef,
   variantLanes,
 } from '../../../contract/index.ts';
+import { refuseLaneEdit, stageDropped, withoutOwnTopic } from '../work/task-rules.ts';
 import {
   type BoardCaller,
   type BoardOperation,
@@ -229,6 +230,7 @@ export const gatesBetween = (laneSet: LaneSet, task: Pick<Task, 'laneId' | 'work
 const move = (task: Task, to: string, reason: string | undefined, context: TaskContext): TaskOutcome => {
   requireStanding('move', context.standing, task);
   requireOpen(task, 'move');
+  refuseLaneEdit(task, 'moved');
   const ref = formatTaskRef(task);
   if (to === task.laneId) throw new BoardError('invalid', `${ref} is already in ${to}`);
   const target = requireLane(context.laneSet, to);
@@ -317,6 +319,7 @@ const reopen = (
   context: TaskContext,
 ): TaskOutcome => {
   requireStanding('reopen', context.standing, task);
+  refuseLaneEdit(task, 'reopened');
   const ref = formatTaskRef(task);
   const target = requireLane(context.laneSet, action.to);
   if (target.category === 'closed') {
@@ -363,7 +366,7 @@ export const triggerMove = (
   passGates = false,
 ): Task | null => {
   requireStanding('trigger', context.standing, task);
-  if (task.dropped !== null) return null;
+  if (task.dropped !== null || task.work !== undefined) return null;
   const lane = laneForTrigger(context.laneSet, task.workflow, trigger);
   if (!lane.ok || lane.value === null || lane.value.id === task.laneId) return null;
   if (lane.value.category === 'closed' && lane.value.ownerGate === true) return null;
@@ -552,7 +555,7 @@ export const closeAsDaemon = (task: Task, reason: string, context: TaskContext):
  */
 export const closeNothingToTry = (task: Task, reason: string, context: TaskContext): Task | null => {
   requireStanding('trigger', context.standing, task);
-  if (task.dropped !== null) return null;
+  if (task.dropped !== null || task.work !== undefined) return null;
   const from = laneOf(context.laneSet, task.laneId);
   if (!from.ok || !gateOptions(from.value).some(option => option.outcome.kind === 'reopen-with-ask')) return null;
   const target = closedLaneOf(context.laneSet);
@@ -1036,10 +1039,10 @@ const reparent = (
     throw new BoardError('forbidden', `${ref}: ${refusal.message}, and moving it there would do that`, refusal.allowed);
   }
   return {
-    task: {
+    task: withoutOwnTopic({
       ...withEvent(moved, { type: 'reparented', from: task.parent, to, reason: action.reason ?? null }, context),
       parent: to,
-    },
+    }),
   };
 };
 
@@ -1085,10 +1088,10 @@ export const applyAction = (
       requireStanding('drop', context.standing, task);
       requireOpen(task, 'drop');
       return {
-        task: {
+        task: stageDropped({
           ...withEvent(task, { type: 'dropped', reason: action.reason }, context),
           dropped: { reason: action.reason, at: context.now },
-        },
+        }),
       };
     case 'reopen':
       return reopen(task, action, context);

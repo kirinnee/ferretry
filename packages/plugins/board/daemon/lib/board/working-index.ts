@@ -52,6 +52,40 @@ export async function openWorking(store: Pick<BoardStore, 'read' | 'many' | 'chi
   return { cards: [...cards.values()], quarantined: snapshot.quarantined };
 }
 
+/**
+ * The index a whole-board read derives from. A scan of every task (`all`, a search) lists only UNARCHIVED tasks, so the
+ * parent of a listed task may be an archived one that is not in the list; a topic is read through the top task, so the
+ * chain is resolved by indexed reads (`many`: a primary-key lookup per id, archived rows included) and put in the INDEX
+ * only. The list itself is never widened: an archived ancestor gives its topic and is not shown. The open board
+ * (`open`) already holds its parents ({@link openWorking}).
+ */
+export async function listedIndex(
+  ports: { readonly store: Pick<BoardStore, 'many'>; readonly machineId: () => string | undefined },
+  cards: readonly Task[],
+  open: boolean,
+): Promise<BoardIndex> {
+  const machineId = ports.machineId() ?? '';
+  if (open) return new BoardIndex(cards, machineId);
+  const known = new Map<TaskId, Task>(cards.map(task => [task.id, task]));
+  const local = (ref: Task['parent']): ref is NonNullable<Task['parent']> =>
+    ref !== null && (ref.machineId === undefined || ref.machineId === machineId);
+  for (let wanted = missingParents(known.values(), known, local); wanted.length > 0; ) {
+    const fetched = await ports.store.many(wanted);
+    for (const task of fetched) known.set(task.id, task);
+    wanted = missingParents(fetched, known, local);
+  }
+  return new BoardIndex([...known.values()], machineId);
+}
+
+const missingParents = (
+  tasks: Iterable<Task>,
+  known: ReadonlyMap<TaskId, Task>,
+  local: (ref: Task['parent']) => boolean,
+): readonly TaskId[] =>
+  [...new Set([...tasks].flatMap(task => (task.parent !== null && local(task.parent) ? [task.parent.id] : [])))].filter(
+    id => !known.has(id),
+  );
+
 export async function workingIndex(
   store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many'>,
   machineId: string,
