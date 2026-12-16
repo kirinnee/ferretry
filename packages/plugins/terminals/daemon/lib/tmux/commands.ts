@@ -35,6 +35,11 @@ export function listSessionsArguments(): readonly string[] {
   return ['list-sessions', '-F', '#{session_name}'];
 }
 
+/** The server's own pid, once per session line (`#{pid}` is the server's, whatever the session). */
+export function serverPidArguments(): readonly string[] {
+  return ['list-sessions', '-F', '#{pid}'];
+}
+
 export function capturePaneArguments(session: string, history: boolean): readonly string[] {
   return history
     ? ['capture-pane', '-p', '-S', '-', '-t', sessionTarget(session)]
