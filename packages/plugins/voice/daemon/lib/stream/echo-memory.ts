@@ -98,17 +98,26 @@ export interface OverReplyInput {
 }
 
 /**
- * True when the words are only one-letter pieces (`S.`, `I.`, `s s`): a misheard "Stop." is not a message. A digit is kept
- * (a lone "5" is an answer), and any word of two letters or more (`No.`, `Ok.`) is a real word, so is never this.
+ * One-letter words of the languages the pinned recogniser (Parakeet TDT 0.6B v3: bg cs da de el en es et fi fr hr hu it lt lv mt
+ * nl pl pt ro ru sk sl sv uk) can write: English a/i/o, Russian я/и/а/в/к/о/с/у, Ukrainian і/в/з/й, Polish/Czech/Slovak/Slovene/Croatian
+ * i/a/o/u/w/z/v/k, Spanish/Portuguese/Italian/French a/e/o/y/u/à/é/è/ò, Swedish/Danish å, Dutch u, Bulgarian ъ. The Latin "s" is left out on purpose: a
+ * lone "S." is the misheard "Stop." this rule exists for. A lone one of the rest is a real answer ("Я.", "A."), so it is never a fragment.
+ */
+const ONE_LETTER_WORDS: ReadonlySet<string> = new Set([...'aeiouyvwzk', ...'яиавкосуійъ', ...'àéèòå']);
+
+/**
+ * True when the words are only one-letter pieces that are not words (`S.`, `T.`, `s s`): a misheard "Stop." is not a message. A digit
+ * is kept (a lone "5" is an answer), a word of two letters or more (`No.`, `Ok.`) is real, and so is a one-letter word of a language
+ * the recogniser supports ({@link ONE_LETTER_WORDS}).
  */
 function isFragment(text: string): boolean {
   const words = wordsOf(text);
-  return words.length > 0 && words.every(word => /^\p{L}$/u.test(word));
+  return words.length > 0 && words.every(word => /^\p{L}$/u.test(word) && !ONE_LETTER_WORDS.has(word.toLowerCase()));
 }
 
 /**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), a lone
- * one-letter fragment (`S.`, said over the reply or in its tail, `fragment`), or the reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
+ * non-word letter (`S.`, said while the reply plays, `fragment`), or the reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
  * The exact-word check (`isEchoOf`) decides. The newer matcher (`splitEcho`) only COUNTS, in `voice.stream.echo_checked`: what it
  * would have said and how many words it would have dropped; it never changes what is sent.
  */
@@ -116,7 +125,7 @@ export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined 
   if (!input.chat) return undefined;
   if (input.over && isBackchannel(input.text)) return 'backchannel';
   if (input.over && isStopWordOnly(input.text)) return 'stop_word';
-  if ((input.over || input.near) && isFragment(input.text)) {
+  if (input.over && isFragment(input.text)) {
     input.log.info('voice.stream.fragment_dropped', { stream: input.stream, turn: input.turn });
     return 'fragment';
   }

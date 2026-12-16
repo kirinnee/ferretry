@@ -2080,7 +2080,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
   });
 
-  test.each(['S.', 'I.', 's s'])(
+  test.each(['S.', 'T.', 's s'])(
     'a lone one-letter fragment (%p) over the reply is dropped as a fragment, never sent',
     async said => {
       const logged: { message: string; fields?: Record<string, unknown> }[] = [];
@@ -2101,6 +2101,21 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       expect(JSON.stringify(logged)).not.toContain(said);
     },
   );
+
+  test('"S." in the echo window after the reply ended is sent as the base does', async () => {
+    const r = await heardBack('S.', { waitMs: ECHO_LINE.length * 100 - 1_000 + 1_000 });
+    expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
+      '(voice mode on) (voice) S.',
+    ]);
+  });
+
+  test.each(['Я.', 'A.'])('a real one-letter word (%p) over the reply is sent as the base does', async said => {
+    const r = await heardBack(said);
+    await r.talk(10_000); // a lone "A." reads as unfinished, so it waits out the hold before it is sent
+    expect(r.sent.filter(each => each.message.includes('(voice)')).map(each => each.message)).toEqual([
+      `(voice mode on) (voice) ${said}`,
+    ]);
+  });
 
   test('the very same "S." when no reply is playing is sent as always', async () => {
     const r = await rig({ ...decoding('S.'), reply: voice() });
