@@ -215,13 +215,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
-      const {
-        lineage,
-        grants,
-        routes: grantRoutes,
-        onFerretsChanged,
-        sweep,
-      } = mergeGrantWiring({
+      const merge = mergeGrantWiring({
         state: kernel.state,
         now: () => kernel.clock.now(),
         ferrets: () => ferrets.current(),
@@ -232,8 +226,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // The project's `always` and CLAUDE.md lines are shown as standing consent, never allowed by themselves.
       const consent = new MergeConsent({
         state: kernel.state,
-        lineage,
-        grants,
+        lineage: merge.lineage,
+        grants: merge.grants,
         claim: (target, ask) => new MergeClaims(kernel.state).claim(target, ask),
         setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
         api: (account, call) => service.api(account, call),
@@ -320,7 +314,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
-          ...grantRoutes,
+          ...merge.routes,
           ...mergeConsentRoutes({
             consent,
             find: async id => await projects.current()?.find(id as ProjectId),
@@ -377,13 +371,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             backup.changed();
           },
           'projects.changed': () => backup.changed(),
-          'ferrets.changed': onFerretsChanged,
+          'ferrets.changed': merge.onFerretsChanged,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
-          sweep();
+          merge.sweep();
           void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
         },
         provides: {
