@@ -103,6 +103,7 @@ export async function startEngines(): Promise<Engines> {
           native: nativeFor(undefined),
           start: () => nativeHost('speech') as KeywordThread,
           keywords: KEYWORD_LINES,
+          enabled: () => true,
           log: { info: () => undefined, warn: message => process.stderr.write(`kws: ${message}\n`) },
         })
       : undefined;

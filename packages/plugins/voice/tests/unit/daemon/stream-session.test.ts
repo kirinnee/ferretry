@@ -89,6 +89,8 @@ async function rig(
     codecs?: ReturnType<typeof fakeCodecs>;
     /** The machine's reply voice, for a stream that asks for it. */
     reply?: StreamParts['reply'];
+    /** The keyword spotter of a playing reply. */
+    spotter?: StreamParts['spotter'];
     /** The stream's log, to read what it says (counts only). */
     log?: StreamParts['log'];
   } = {},
@@ -131,6 +133,7 @@ async function rig(
       openTurn: overrides.engine?.openTurn ?? turnsOver(decode),
     },
     ...(overrides.reply === undefined ? {} : { reply: overrides.reply }),
+    ...(overrides.spotter === undefined ? {} : { spotter: overrides.spotter }),
     clock,
     downstream,
     streamId: overrides.streamId ?? 'abc123',
@@ -1606,6 +1609,79 @@ describe('V-2: the v2 wire, per link class', () => {
     await r.talk(1_200, { loud: true });
     await r.talk(2_000);
     expect(r.snapshots().some(snapshot => snapshot.words?.final === true)).toBe(true);
+  });
+});
+
+describe('the keyword spotter never worsens what a person says over the reply', () => {
+  const voice = (): NonNullable<StreamParts['reply']> => ({
+    view: async () => ({ state: 'ready' }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
+    warm: async () => undefined,
+    speak: async text => ({ samples: new Float32Array(text.length * 1_600).fill(0.5), speakMs: 10 }),
+  });
+  const chatWithVoice = { ...chat, reply: 'machine' } as const;
+  const say = (r: Rig, text: string): void => r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text }));
+  const LONG =
+    'This is a long reply that the machine is still speaking while the person says something over it, so it plays on.';
+  const portFake = () => {
+    const port = {
+      hit: undefined as { keyword: string; agoS: number } | undefined,
+      async feed() {
+        const hit = port.hit;
+        port.hit = undefined;
+        return hit;
+      },
+      async reset() {},
+      close() {},
+    };
+    return port;
+  };
+  const decoding = (text: string) => ({
+    engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
+  });
+  /** The person speaks over the reply, the spotter hears `hit` a moment in, and the turn ends. */
+  const overReply = async (text: string, hit: { keyword: string; agoS: number } | undefined): Promise<Rig> => {
+    const port = portFake();
+    const r = await rig({ ...decoding(text), reply: voice(), spotter: async () => port });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await r.talk(800, { loud: true });
+    port.hit = hit;
+    await r.talk(1_700, { loud: true });
+    await r.talk(3_000);
+    return r;
+  };
+
+  test('"I know, just use the other file." with a NO heard inside it is sent whole, as with no spotter', async () => {
+    const r = await overReply('I know, just use the other file.', { keyword: 'NO', agoS: 0.1 });
+    expect(r.sent.map(item => item.message)).toEqual(['(voice mode on) (voice) I know, just use the other file.']);
+  });
+
+  test('"Use the other file." with a STOP heard inside it is still delivered as the sentence', async () => {
+    const r = await overReply('Use the other file.', { keyword: 'STOP', agoS: 0.1 });
+    expect(r.sent.map(item => item.message)).toEqual(['(voice mode on) (voice) Use the other file.']);
+  });
+
+  test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it', async () => {
+    const r = await overReply('.', { keyword: 'STOP', agoS: 0.1 });
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+  });
+
+  test('a turn that began BEFORE the reply and has no words stays no_words: a later hit is not its', async () => {
+    const port = portFake();
+    const r = await rig({ ...decoding('.'), reply: voice(), spotter: async () => port });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await r.talk(800, { loud: true });
+    say(r, LONG);
+    await r.talk(800, { loud: true });
+    port.hit = { keyword: 'STOP', agoS: 0.1 };
+    await r.talk(1_200, { loud: true });
+    await r.talk(3_000);
+    expect(r.sent).toEqual([]);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'no_words' });
   });
 });
 

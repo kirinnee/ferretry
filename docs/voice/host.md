@@ -77,15 +77,13 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   fp32 decoder, vocabulary and its sample keyword file, 6,038,918 bytes in all, each pinned by size and SHA-256 in `KWS_FILES`) lives in
   `state/voice/models/kws-zipformer-gigaspeech-3.3m/`, apart from the speech files, is fetched from ModelScope (by commit) in the background right
   after a speech Install, or at the first use on a machine that has the native library and not the files, and is re-proved against its pins at every
-  load. **The hit rule**: inside an open or finishing turn a hit becomes that turn's words now and its final words; with no turn open it is a bare-stop
-  turn of its own, and only when the uplink was LOUD (RMS ≥ 0.05) where the keyword began (the reply's own echo, after the page's canceller, is far
-  quieter than a voice). Every hit is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as
-  on the page, which still decides every cut). **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
+  load. **The hit rule**: every hit needs the uplink LOUD (RMS ≥ 0.05, read from the keyword's own units and no later audio) where the keyword began (the reply's own echo, after the page's canceller, is far quieter than a voice), and is dropped when the reply's own audio said the word within the echo window (3454's rule, on the daemon as well as on the page, which still decides every cut). A hit that passes lies inside an open or finishing turn that began over the reply (the keyword inside that turn's own audio): it is that turn's interim words at once, and its final words ONLY when the recogniser wrote no message (nothing, punctuation, a backchannel or a fragment) — a person's words are NEVER replaced. With no turn open it is a bare-stop turn of its own. **Never worse than today**: `voice.yaml` › `keywordSpotter` (default `true`) turns it off, and with it
   off, the model missing, the library absent or the thread failing to load, no port is opened and the stream is byte-for-byte today's.
   **Licence and credit** (the notice is `KWS_NOTICE` in `lib/engine/catalog.ts`): the weights are Apache-2.0 (the model’s page, https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01;
   source https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), which an AGPL-3.0-only product may redistribute with attribution. They were
   trained on GigaSpeech XL, whose AUDIO is gated to "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech);
   whether a data term reaches trained weights is unsettled. **The owner ruled the licence fine for Ferretry as it is (2026-12-16); revisit if it is ever sold.**
+  **Declared residual**: the spotter's native code runs in the shared voice host beside Opus, so a native abort there ends the host and the Opus channel with it (no isolated worker is built); a feed the host refuses is logged and, after three in a row, ends that stream's spotter.
 - **Priority, and the slice.** On Linux and macOS the host lowers its own priority (`nice +10`). Placing it in
   `<product>_voice.slice` the way ferrets are placed in the fleet slice needs `systemd-run` (a kernel `SpawnOptions.slice`
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for

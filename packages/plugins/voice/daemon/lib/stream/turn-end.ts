@@ -1,46 +1,6 @@
-import type { Clock } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
-import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, type VoiceTurn, utf8Bytes } from '../../../contract/index.ts';
+import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
 import { MIN_SPEECH_MS } from '../engine/spans.ts';
-import { StreamTimeout } from './refusals.ts';
 import { SECOND } from './samples.ts';
-
-const FINAL_BASE_MS = 5_000;
-
-/**
- * The rest of the audio and the end of the turn, within a budget. A turn that does not answer in time is GIVEN UP, not left
- * running: its stream is freed at once (the engine ends what is stuck), so the next turn is not made to wait behind it.
- */
-export async function decodeWithin(
-  deps: {
-    readonly clock: Pick<Clock, 'after'>;
-    readonly stream: () => Promise<VoiceTurn>;
-    readonly giveUp: () => void;
-  },
-  audio: Float32Array,
-  turnSamples: number,
-): Promise<{ readonly text: string }> {
-  let timer: (() => void) | undefined;
-  const budget = FINAL_BASE_MS + ((turnSamples / SECOND) * 1000) / 2;
-  const late = new Promise<never>((_, reject) => {
-    timer = deps.clock.after(milliseconds(budget), () => reject(new StreamTimeout()));
-  });
-  const work = (async () => {
-    const turn = await deps.stream();
-    if (audio.length > 0) await turn.push(audio);
-    return await turn.finish();
-  })();
-  // A late failure of work that was given up is not news.
-  work.catch(() => undefined);
-  try {
-    return await Promise.race([work, late]);
-  } catch (error) {
-    if (error instanceof StreamTimeout) deps.giveUp();
-    throw error;
-  } finally {
-    timer?.();
-  }
-}
 
 /** How far past the held words' deadline a voice may begin and still be their continuation (the speech scan sees a voice late). */
 const HOLD_SLACK_MS = 500;

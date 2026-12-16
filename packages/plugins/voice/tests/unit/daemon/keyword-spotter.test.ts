@@ -45,6 +45,8 @@ interface Setup {
   playing?: boolean;
   /** The words the reply's own sound said. */
   echo?: readonly string[];
+  /** The unit the open turn began in, when it began over the reply (`undefined`: it did not). */
+  began?: number | undefined;
 }
 
 async function rig(setup: Setup = {}) {
@@ -53,7 +55,13 @@ async function rig(setup: Setup = {}) {
   let now = 0;
   const heard: { words: string; onsetUnit: number }[] = [];
   const logged: Record<string, unknown>[] = [];
-  const state = { phase: setup.phase ?? 'idle', playing: setup.playing ?? true, ended: false, turn: 3 };
+  const state = {
+    phase: setup.phase ?? 'idle',
+    playing: setup.playing ?? true,
+    ended: false,
+    turn: 3,
+    began: 'began' in setup ? setup.began : -10,
+  };
   const host: KeywordHost = {
     clock: { nowMs: () => now },
     capture,
@@ -63,6 +71,7 @@ async function rig(setup: Setup = {}) {
     ended: () => state.ended,
     phase: () => state.phase,
     turn: () => state.turn,
+    began: () => state.began,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
   const keywords = await openKeywords(async () => port, host);
@@ -130,14 +139,14 @@ describe('what a hit becomes', () => {
   test('inside an open turn: that turn’s words now, with the page’s own words for the keyword', async () => {
     const { port, hear, heard } = await rig({ phase: 'hearing' });
     port.next = { keyword: 'HOLD ON', agoS: 0.1 };
-    await hear(QUIET);
+    await hear(LOUD);
     expect(heard).toEqual([{ words: 'Hold on.', onsetUnit: expect.any(Number) }]);
   });
 
-  test('inside a turn that is finishing too, whatever the loudness', async () => {
+  test('inside a turn that is finishing too', async () => {
     const { port, hear, heard } = await rig({ phase: 'working' });
     port.next = { keyword: 'WAIT', agoS: 0.1 };
-    await hear(QUIET);
+    await hear(LOUD);
     expect(heard.map(item => item.words)).toEqual(['Wait.']);
   });
 
@@ -207,11 +216,59 @@ describe('the guards on a hit', () => {
     expect(logged.at(-1)).toMatchObject({ echo: true });
   });
 
-  test('inside a turn the same words go to the page, whose word clock judges them', async () => {
-    const { port, hear, heard } = await rig({ phase: 'hearing', echo: ['we', 'will', 'stop', 'the', 'server'] });
-    port.next = STOP;
-    await hear(LOUD);
-    expect(heard.map(item => item.words)).toEqual(['Stop.']);
+  test('inside a turn the same loudness and echo guards apply as with none open', async () => {
+    for (const phase of ['hearing', 'working'] as const) {
+      const echoed = await rig({ phase, echo: ['we', 'will', 'stop', 'the', 'server'] });
+      echoed.port.next = STOP;
+      await echoed.hear(LOUD);
+      expect(echoed.heard).toHaveLength(0);
+      const quiet = await rig({ phase });
+      quiet.port.next = STOP;
+      await quiet.hear(QUIET);
+      expect(quiet.heard).toHaveLength(0);
+      expect(quiet.keywords.withKeyword('.')).toBe('.');
+    }
+  });
+
+  test('a quiet keyword unit is not made loud by LATER audio: the loudness is read to the unit the keyword ended in', async () => {
+    for (const phase of ['idle', 'hearing'] as const) {
+      const { port, hear, heard } = await rig({ phase });
+      for (let at = 0; at < 8; at += 1) await hear(QUIET);
+      // The hit for the quiet unit comes back after the next, loud, unit was heard.
+      let release: (hit: KeywordHit) => void = () => undefined;
+      port.feed = async samples => {
+        port.fed.push(samples);
+        return await new Promise<KeywordHit | undefined>(resolve => (release = resolve));
+      };
+      await hear(QUIET);
+      port.feed = async samples => (port.fed.push(samples), undefined);
+      await hear(LOUD);
+      release(STOP);
+      await Bun.sleep(0);
+      expect(heard).toHaveLength(0);
+    }
+  });
+
+  test('a keyword that began outside the open turn’s own audio is not its: before it began, or after it finished, or a turn that did not begin over the reply', async () => {
+    const early = await rig({ phase: 'hearing', began: 30 });
+    early.port.next = STOP;
+    await early.hear(LOUD);
+    expect(early.heard).toHaveLength(0);
+    const none = await rig({ phase: 'hearing', began: undefined });
+    none.port.next = STOP;
+    await none.hear(LOUD);
+    expect(none.heard).toHaveLength(0);
+    expect(none.keywords.withKeyword('.')).toBe('.');
+    // The turn finished at unit 2 (the spotter saw it working then); a keyword that began later is the next one's.
+    const late = await rig({ phase: 'hearing' });
+    await late.hear(LOUD);
+    await late.hear(LOUD);
+    late.state.phase = 'working';
+    await late.hear(LOUD);
+    for (let at = 0; at < 6; at += 1) await late.hear(LOUD);
+    late.port.next = { keyword: 'STOP', agoS: 0.1 };
+    await late.hear(LOUD);
+    expect(late.heard).toHaveLength(0);
   });
 
   test('"hold on" is the reply’s only when it said both words', async () => {
@@ -238,13 +295,28 @@ describe('the guards on a hit', () => {
 });
 
 describe('the final words of a turn the spotter heard a keyword in', () => {
-  test('are the keyword when the recogniser did not hear a stop word, and its own when it did', async () => {
+  test('are the keyword only when the recogniser wrote no message, and its own whenever it did', async () => {
     const { port, hear, keywords } = await rig({ phase: 'hearing' });
-    expect(keywords.withKeyword('Okay.')).toBe('Okay.');
+    expect(keywords.withKeyword('S.')).toBe('S.');
     port.next = STOP;
     await hear(LOUD);
-    expect(keywords.withKeyword('S.')).toBe('Stop.');
+    for (const nothing of ['', '.', 'S.', 'Mm-hm.']) expect(keywords.withKeyword(nothing)).toBe('Stop.');
     expect(keywords.withKeyword('Stop it please.')).toBe('Stop it please.');
+  });
+
+  test('a person’s sentence is never replaced: "I know, just use the other file." with a NO heard in it stays', async () => {
+    const { port, hear, keywords } = await rig({ phase: 'hearing' });
+    port.next = { keyword: 'NO', agoS: 0.2 };
+    await hear(LOUD);
+    expect(keywords.withKeyword('I know, just use the other file.')).toBe('I know, just use the other file.');
+    expect(keywords.withKeyword('Use the other file.')).toBe('Use the other file.');
+    expect(keywords.withKeyword('Mm-hm.')).toBe('No.');
+  });
+
+  test('with no hit the recogniser’s words are always returned as they are', async () => {
+    const { keywords } = await rig({ phase: 'hearing' });
+    for (const text of ['', '.', 'S.', 'I know, just use the other file.'])
+      expect(keywords.withKeyword(text)).toBe(text);
   });
 
   test('only for the turn the keyword was heard in', async () => {

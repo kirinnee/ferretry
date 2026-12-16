@@ -18,6 +18,31 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   `voice_busy` in its first unit. **A chat needs `fleet.use` as well as `voice.use`**: without it the start is refused in
   a plain sentence (`fleet_not_granted`, close 4403), the grant is asked again before every message, and each message
   sent leaves the same `agent.prompted` audit record a typed send does.
+- **Speaker lock (chat streams, owner order 2026-12-15).** The call locks onto whoever starts it: the machine learns that
+  voice from the first 3 s of voiced speech after Talk (a voiceprint in memory only, never written, logged or sent, gone
+  when the stream ends). It judges **windows, not turns**: the open turn is embedded in 1.5 s windows every 0.75 s while the
+  person talks, each labelled `me` (cosine >= 0.40), `other` (< 0.30) or `unsure` (between; it takes its neighbours' label), so
+  a TV that never stops cannot merge with the person into one turn that passes. Once locked, an `other` window counts as
+  silence for the pause that ends a turn (except in a turn that began over the reply: the reply heard back is another voice too, and ending that turn early would delay the live words the page cuts the reply on — the lock filters only what is SENT, never the open turn's live words), and only the words (by the engine's word times) that fall in the caller's windows are
+  sent; a lookalike voice that passes window by window is cut by **stage 2**: a locked turn's `me` windows are embedded as one
+  stretch (the last 6 s at most, started beside the last window and the decode, so the verdict waits for one embed) and
+  compared with the **current** print (the one the windows are judged against, as adapted; after `me` it is the one learned again): a stretch of 3 s or more must score at least 0.47, one of 1.5 s or
+  more at least 0.40, a shorter one is judged by the short-turn rules; a stretch that cannot be embedded is skipped (the windows' verdict
+  stands, `stretch_embed_failed` is logged); a turn left with none is **dropped, never sent** (`outcome: 'dropped'`, `code: 'other_speaker'`; a turn too short to
+  judge is `speaker_unsure`), and its words still go down so the page can grey them. The voiceprint adapts only from `me`
+  windows scoring >= 0.55 of a turn with no `other` or `unsure` window, and the enrolment stays at least half of it. Someone new
+  who keeps talking (2 dropped turns, or 4 s of `other` windows, within a minute) opens **one question**, ids counting up from 0
+  and spoken once in the machine reply voice; the page answers with a `{t:'speaker', ask, answer}` text frame (`me`: learn again,
+  skipping the voice thrown away, `admit`: let that voice in too, `ignore`: never ask again), accepted whatever the reply
+  setting. `me` while the lock is still learning restarts the learning and throws nothing (only a LOCKED print is ever thrown); `admit` while learning is a no-op that closes the question and starts the cool-down; an answer to a question opened under another print (the lock has locked, thrown or learned again since) or with an id that is not the open one is stale: ignored, and the question closes. When learning completes into `locked`, any open question closes. After any answer the question is not asked again for 120 s. After `me` the voice is learned again from a window that is not the voice thrown away and is **5 dB louder than that voice** (3 dB once 8 s of voiced windows, none loud enough, have gone by since the answer; the rule is relaxed, never dropped): the
+  median level of the windows that matched it in the last 60 s (the TV that enrolled first). The `other` windows are never the
+  reference (in the TV-first case they are the person's own, so a bar over them would never let the person in), and a window
+  turned away only for being quiet never counts. With none of the thrown voice in that span there is no bar, so a person at
+  the TV's own level is learned; a person over a TV that goes on talking must be louder than it. The snapshot carries `speaker: {lock, verdict?, ask?}` only to a page that sent `speaker` in its start record;
+  `verdict` is the label of the first full window while the turn is open, and final when it ends. `speaker: 'off'`, or a
+  machine with no embedder, hears every voice as before (`lock: 'off'` / `'unavailable'`). The matcher and every threshold are
+  `daemon/lib/speaker/` (`thresholds.ts`); the stream's end of it is `daemon/lib/stream/speaker-gate.ts`. A dropped turn never
+  joins or releases held words: they are sent at their own deadline. The wire is `contract/speaker.ts`.
 - **Opus, constant shape, one size per class (V-2).** Both directions carry 16 kHz mono Opus, **constant bitrate, no DTX**, one
   40 ms packet per frame, so silence, muted time and speech are the same length on the wire and a relay never sees when anyone
   speaks. The `class` in the start record picks the sizes, once, for the whole stream:

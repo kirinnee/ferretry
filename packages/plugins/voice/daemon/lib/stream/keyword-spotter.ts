@@ -1,6 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { UNIT_SAMPLES, hasStopWord, wordsOf } from '../../../contract/index.ts';
+import { UNIT_SAMPLES, hasStopWord, isBackchannel, isStopWordOnly, wordsOf } from '../../../contract/index.ts';
 import type { CaptureClock } from './capture.ts';
+import { isFragment } from './echo-memory.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { SECOND } from './samples.ts';
 
@@ -11,12 +12,12 @@ import { SECOND } from './samples.ts';
  * PROPOSES words: the page still decides whether they cut (its echo-word rule runs on them like on any words), and with no spotter
  * (the setting off, the model not installed, the host down) the stream runs today's path alone.
  *
- * THE HIT RULE. A hit inside an open or finishing turn becomes that turn's words at once and its final words (the recogniser
- * heard a stop word late or not at all). A hit with NO turn open is a bare-stop turn of its own, and that is the path the reply's own
- * echo can fool (the spotter heard "Stop." in the echo of a reply that says no stop word), so it also needs the person's voice to
- * have been LOUD where the keyword began ({@link NEAR_RMS}: the phone's canceller leaves the reply's echo far quieter than a voice).
- * A no-turn hit is also dropped when the reply's own audio said the word within the echo window (3454's rule, here as well as on the page,
- * whose word clock still judges every hit that reaches it).
+ * THE HIT RULE. Every hit must be a LOUD voice where the keyword began ({@link NEAR_RMS}: the phone's canceller leaves the reply's echo far
+ * quieter than a voice, read from the keyword's own units and no later ones) and not a word the reply's own audio said within the echo window
+ * (3454's rule, here as well as on the page, whose word clock still judges every hit that reaches it). A hit that passes becomes the words of
+ * the open or finishing turn it lies inside (a turn that began over the reply, the keyword inside its own audio) ONLY when the recogniser
+ * wrote no message there (nothing, punctuation, a backchannel, a lone stop word or a fragment): a person's sentence is never replaced
+ * ({@link ReplyKeywords.withKeyword}). With NO turn open a hit is a bare-stop turn of its own.
  */
 
 /** A keyword the spotter ended on: its label and how long before the end of the audio just heard it began. */
@@ -71,12 +72,18 @@ export interface KeywordHost {
   readonly ended: () => boolean;
   readonly phase: () => Phase;
   readonly turn: () => number;
+  /** The uplink unit the open or finishing turn's speech began in; `undefined` when the turn did not begin over the reply (no keyword is its). */
+  readonly began: () => number | undefined;
   /**
    * The words of a keyword the spotter heard, whose speech began in uplink unit `onsetUnit`: with a turn open or finishing they are its
    * words now; with none open they are a turn of their own (a bare stop).
    */
   readonly keyword: (words: string, onsetUnit: number) => void;
 }
+
+/** Whether the recogniser's words are a message (not nothing, a backchannel, a lone stop word or a fragment): then they are the person's own. */
+const carriesMessage = (text: string): boolean =>
+  /[\p{L}\p{N}]/u.test(text) && !isBackchannel(text) && !isStopWordOnly(text) && !isFragment(text);
 
 const rms = (samples: Int16Array): number => {
   let sum = 0;
@@ -89,6 +96,8 @@ export class ReplyKeywords {
   private readonly levels: { readonly unit: number; readonly level: number }[] = [];
   private fed = false;
   private quietUntil = 0;
+  /** The unit the open turn's end was first seen in (it is finishing): a keyword that began after it is not that turn's. */
+  private turnEnd: number | undefined;
   private hit: { readonly turn: number; readonly words: string } | undefined;
 
   constructor(
@@ -100,6 +109,7 @@ export class ReplyKeywords {
   onUnit(samples: Int16Array, unit: number): void {
     const { host } = this;
     if (host.ended()) return;
+    this.turnEnd = host.phase() === 'working' ? (this.turnEnd ?? unit) : undefined;
     const at = host.capture.at(unit);
     const live = at !== undefined && (host.replyOut.playingAt(at) || host.replyOut.playingAt(at - TAIL_MS));
     if (!live) {
@@ -117,10 +127,12 @@ export class ReplyKeywords {
     });
   }
 
-  /** The recogniser's words, unless the spotter heard a keyword in this turn that they do not have. */
+  /** The recogniser's words, unless they carry no message and the spotter heard a keyword in this turn: never a person's own words. */
   withKeyword(text: string): string {
     const hit = this.hit;
-    return hit === undefined || hit.turn !== this.host.turn() || hasStopWord(text) ? text : hit.words;
+    return hit === undefined || hit.turn !== this.host.turn() || hasStopWord(text) || carriesMessage(text)
+      ? text
+      : hit.words;
   }
 
   close(): void {
@@ -136,7 +148,7 @@ export class ReplyKeywords {
     const onsetUnit = unit + 1 - (hit.agoS * 16_000) / UNIT_SAMPLES;
     const onsetMs = host.capture.at(onsetUnit);
     const phase = host.phase();
-    const quiet = this.near(onsetUnit);
+    const quiet = this.near(onsetUnit, unit);
     const echo = this.isEcho(found[2], onsetMs);
     host.log.info('voice.stream.kws', {
       stream: host.streamId,
@@ -146,23 +158,32 @@ export class ReplyKeywords {
       level: Math.round(quiet.level * 1000) / 1000,
       echo,
     });
+    // Only a loud voice that is not the reply's own word is a stop, in a turn or out of one.
+    if (!quiet.loud || echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
+      if (!this.inTurn(onsetUnit)) return;
       this.quietUntil = host.clock.nowMs() + QUIET_MS;
       this.hit = { turn: host.turn(), words };
       host.keyword(words, onsetUnit);
       return;
     }
-    // No turn open: only a loud voice that is not the reply's own word is a stop. (In a turn the page's word clock judges the words.)
-    if (phase !== 'idle' || !quiet.loud || echo) return;
+    if (phase !== 'idle') return;
     this.quietUntil = host.clock.nowMs() + QUIET_MS;
     host.keyword(words, onsetUnit);
   }
 
-  /** The loudest unit from just before the keyword began to its end, and whether it is a voice rather than a reply's echo. */
-  private near(onsetUnit: number): { readonly level: number; readonly loud: boolean } {
+  /** Whether the keyword that began in `onsetUnit` lies inside the open or finishing turn's own audio (a turn that began over the reply). */
+  private inTurn(onsetUnit: number): boolean {
+    const began = this.host.began();
+    return began !== undefined && onsetUnit >= began - NEAR_LEAD_UNITS && onsetUnit <= (this.turnEnd ?? Infinity);
+  }
+
+  /** The loudest unit from just before the keyword began to the unit it ended in (never later audio), and whether it is a voice rather than a reply's echo. */
+  private near(onsetUnit: number, endUnit: number): { readonly level: number; readonly loud: boolean } {
     const level = this.levels.reduce(
-      (peak, entry) => (entry.unit >= onsetUnit - NEAR_LEAD_UNITS ? Math.max(peak, entry.level) : peak),
+      (peak, entry) =>
+        entry.unit >= onsetUnit - NEAR_LEAD_UNITS && entry.unit <= endUnit ? Math.max(peak, entry.level) : peak,
       0,
     );
     return { level, loud: level >= NEAR_RMS };

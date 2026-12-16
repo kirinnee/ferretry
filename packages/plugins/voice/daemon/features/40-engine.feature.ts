@@ -1,4 +1,4 @@
-import { VOICE_CONFIG } from '../../contract/index.ts';
+import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { StateEngineFiles } from '../adapters/state-engine-files.ts';
 import { KWS_DIR } from '../lib/engine/catalog.ts';
 import { KeywordEngine } from '../lib/engine/keyword-engine.ts';
@@ -29,6 +29,7 @@ export default {
       native: built(f.late.native, 'native parts'),
       start: () => host.channel('speech', 'keyword spotter') as KeywordThread,
       keywords: KEYWORD_LINES,
+      enabled: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).keywordSpotter,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),

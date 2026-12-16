@@ -128,7 +128,15 @@ class ThreadFake implements KeywordThread {
   }
 }
 
-function rig(options: { native?: NativeParts | undefined; engine?: boolean; model?: boolean; script?: Script } = {}) {
+function rig(
+  options: {
+    native?: NativeParts | undefined;
+    engine?: boolean;
+    model?: boolean;
+    script?: Script;
+    enabled?: boolean;
+  } = {},
+) {
   const engineFiles = new Files('parakeet');
   const files = new Files('kws');
   if (options.engine !== false)
@@ -154,6 +162,7 @@ function rig(options: { native?: NativeParts | undefined; engine?: boolean; mode
     native: 'native' in options ? options.native : NATIVE,
     model: MODEL,
     keywords: '▁ST O P @STOP\n',
+    enabled: () => options.enabled !== false,
     start: () => {
       const thread = new ThreadFake(script);
       threads.push(thread);
@@ -181,6 +190,22 @@ describe('when this machine has no spotter', () => {
     await test.engine.settled();
     expect(test.requested).toHaveLength(0);
     expect(test.threads).toHaveLength(0);
+  });
+
+  test('the setting is off: an Install-time prefetch downloads nothing', async () => {
+    const test = rig({ enabled: false });
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested).toHaveLength(0);
+    expect(test.logged).not.toContain('voice.keywords.fetch');
+    expect(test.files.held.size).toBe(0);
+  });
+
+  test('the same prefetch with the setting on fetches the model', async () => {
+    const test = rig();
+    test.engine.prefetch();
+    await test.engine.settled();
+    expect(test.requested.map(url => url.split('/').at(-1))).toEqual(MODEL.map(file => file.role));
   });
 
   test('the model is not on disk: no port now, and it is fetched in the background for the next stream', async () => {
@@ -250,6 +275,29 @@ describe('with the library and the model', () => {
     const test = rig({ model: true, script: { feedError: new ChildStopped('the host stopped') } });
     const port = await test.engine.open();
     expect(await port?.feed(SECOND)).toBeUndefined();
+  });
+
+  test('a feed the thread keeps refusing says why each time and, after three in a row, is never sent again', async () => {
+    const test = rig({ model: true, script: { feedError: new Error('native abort') } });
+    const port = await test.engine.open();
+    for (let at = 0; at < 6; at += 1) expect(await port?.feed(SECOND)).toBeUndefined();
+    expect(test.logged.filter(message => message === 'voice.keywords.feed_failed')).toHaveLength(3);
+    expect(test.logged).toContain('voice.keywords.feed_given_up');
+    expect(test.threads[0]?.requests.filter(request => request.kind === 'kws-feed')).toHaveLength(3);
+  });
+
+  test('an answered feed clears the count: refusals are given up only when they come in a row', async () => {
+    const script: Script = { feedError: new Error('native abort') };
+    const test = rig({ model: true, script });
+    const port = await test.engine.open();
+    await port?.feed(SECOND);
+    await port?.feed(SECOND);
+    script.feedError = undefined;
+    await port?.feed(SECOND);
+    script.feedError = new Error('native abort');
+    await port?.feed(SECOND);
+    await port?.feed(SECOND);
+    expect(test.logged).not.toContain('voice.keywords.feed_given_up');
   });
 
   test('a model file that is not its pin is deleted and the stream runs without a spotter', async () => {

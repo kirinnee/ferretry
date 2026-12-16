@@ -21,6 +21,9 @@ const RELEASE_WAIT = seconds(8);
  */
 const MAX_BACKLOG = 25;
 
+/** A stream whose audio the spotter refuses this many times in a row hears no more through it. */
+const MAX_FEED_FAILURES = 3;
+
 export interface KeywordEngineParts {
   readonly http: HttpPort;
   readonly clock: Pick<Clock, 'after'>;
@@ -34,6 +37,8 @@ export interface KeywordEngineParts {
   readonly start: () => KeywordThread;
   /** The keyword lines every stream is given (`keyword-spotter.ts` owns them). */
   readonly keywords: string;
+  /** Whether the person's setting has the spotter on: with it off the model is never fetched (the setting is read at each call). */
+  readonly enabled: () => boolean;
   /** Absent: the real files (a suite names tiny ones). */
   readonly model?: readonly EngineFile[];
   readonly log: {
@@ -78,12 +83,12 @@ export class KeywordEngine {
     if (loaded === undefined) return undefined;
     this.touch();
     this.streams += 1;
-    return new ThreadPort(this, this.streams, loaded);
+    return new ThreadPort(this, this.streams, loaded, this.parts.log);
   }
 
   /** Starts fetching the model in the background when the native engine is here and the model is not (never waits, never throws). */
   prefetch(): void {
-    void this.fetchModel();
+    if (this.parts.enabled()) void this.fetchModel();
   }
 
   /** Resolves when the running download has ended (a test waits on it). */
@@ -276,24 +281,32 @@ export class KeywordEngine {
 class ThreadPort implements KeywordPort {
   private waiting = 0;
   private closed = false;
+  /** Feeds the thread refused in a row: after {@link MAX_FEED_FAILURES} this stream's spotter is given up. */
+  private refused = 0;
 
   constructor(
     private readonly engine: KeywordEngine,
     private readonly key: number,
     private readonly loaded: Loaded,
+    private readonly log: KeywordEngineParts['log'],
   ) {}
 
   async feed(samples: Float32Array): Promise<KeywordHit | undefined> {
-    if (this.closed || this.waiting >= MAX_BACKLOG) return undefined;
+    if (this.closed || this.refused >= MAX_FEED_FAILURES || this.waiting >= MAX_BACKLOG) return undefined;
     this.waiting += 1;
     const copy = samples.slice();
     try {
       const reply = await this.loaded.thread.call({ kind: 'kws-feed', key: this.key, samples: copy }, [copy.buffer]);
       if (reply.kind !== 'kws-feed') return undefined;
+      this.refused = 0;
       this.engine.answered();
       this.engine.touch();
       return reply.hit;
-    } catch {
+    } catch (error) {
+      // Said once per failure and never retried forever: a feed the thread keeps refusing ends this stream's spotter.
+      this.refused += 1;
+      this.log.warn('voice.keywords.feed_failed', { key: this.key, reason: reasonOf(error).slice(0, 200) });
+      if (this.refused >= MAX_FEED_FAILURES) this.log.warn('voice.keywords.feed_given_up', { key: this.key });
       return undefined;
     } finally {
       this.waiting -= 1;
