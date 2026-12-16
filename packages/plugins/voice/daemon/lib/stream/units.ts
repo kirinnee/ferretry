@@ -21,9 +21,16 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
  * here knows about turns, ferrets or the engine.
  */
 
-/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
+/**
+ * Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). Written as a bucket of that size that
+ * refills at that rate while the clock runs, so what it counts is how fast the PHONE sent, not when this process got round to
+ * reading: an honest phone sends in real time, so a stall here (the event loop blocked for seconds) leaves a backlog that
+ * arrives all at once, and the seconds the stall lasted have refilled the bucket by that backlog's worth. A stall past
+ * `SILENT_PHONE_MS` closes the stream as a silent phone anyway, so the bucket forgives nothing longer than that.
+ */
 const RATE_WINDOW_MS = 5_000;
-const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
+const RATE_BUCKET = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
+const RATE_PER_MS = 1.25 / UNIT_MS;
 const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
@@ -36,15 +43,18 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
   return out;
 };
 
-/** How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. */
+/** How fast the phone sends: a stream that sends faster than real time (after what the bucket forgives) is closed. */
 export class UplinkRate {
-  private readonly arrivals: number[] = [];
+  private tokens = RATE_BUCKET;
+  private last: number | undefined;
 
-  /** Records one arrival; `false` when the stream is past its allowance. */
+  /** Records one arrival at `now`; `false` when the stream is past its allowance. */
   admit(now: number): boolean {
-    this.arrivals.push(now);
-    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
-    return this.arrivals.length <= RATE_LIMIT;
+    if (this.last !== undefined)
+      this.tokens = Math.min(RATE_BUCKET, this.tokens + Math.max(0, now - this.last) * RATE_PER_MS);
+    this.last = now;
+    this.tokens -= 1;
+    return this.tokens >= 0;
   }
 }
 

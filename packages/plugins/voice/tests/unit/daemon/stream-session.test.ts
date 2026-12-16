@@ -713,6 +713,41 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
+  test('honest units bunched by a daemon stall do not trip the guard: the stall refills what the phone really sent', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    // The phone sends one unit every 40 ms; this process is blocked for 4 s and then reads all 100 at once.
+    await r.clock.advance(4_000);
+    for (let index = 0; index < 100; index += 1) r.stream.fromClient(unit);
+    expect(r.closes).toEqual([]);
+    // After it, honest real-time units keep arriving without a close.
+    for (let index = 0; index < 100; index += 1) {
+      await r.clock.advance(40);
+      r.stream.fromClient(unit);
+    }
+    expect(r.closes).toEqual([]);
+  });
+
+  test('a sender that is only a little over real time still trips, stall or not', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    // 2x real time (a unit every 20 ms) runs the bucket dry within about ten seconds (a unit every 20 ms arrives 50 a second against 31 refilled).
+    for (let index = 0; index < 600 && r.closes.length === 0; index += 1) {
+      await r.clock.advance(20);
+      r.stream.fromClient(unit);
+    }
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+
+    // A stall forgives only what it lasted: 4 s of quiet does not allow 16 s of sound.
+    const burst = await rig();
+    burst.start(test_);
+    await burst.clock.advance(4_000);
+    for (let index = 0; index < 400; index += 1) burst.stream.fromClient(unit);
+    expect(burst.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
+
   test('a stream that never says what it is for is closed after five seconds', async () => {
     const r = await rig();
     await r.clock.advance(5_400);
