@@ -54,26 +54,23 @@ export interface SpeakerThresholds {
   readonly stageTwoMidScore: number;
   readonly stageTwoMaxSeconds: number;
   /**
-   * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): the new print is learned only from windows at least
-   * `relearnLoudDb` above the median level of the windows that matched the voice thrown away (the TV that enrolled first) in the
-   * last `roomWindowMs`, and not the voice thrown away. The `other` windows are never the reference. With none of that voice in
-   * that span there is no loudness rule.
+   * RE-LEARNING after `me` (the TV talked first, so the print was the TV's): a window counts (is learned, and its words may be
+   * sent) when it is at least `relearnLoudAnyDb` above the median level of the windows that matched the voice thrown away (the TV
+   * that enrolled first) in the last `roomWindowMs`, WHATEVER its cosine to the thrown prints, or at least `relearnLoudDb` above
+   * it AND under `thrownScore` to every thrown print. The `other` windows are never the reference. With none of that voice in
+   * that span there is no loudness rule (a window counts unless it matches a thrown print).
    */
   readonly relearnLoudDb: number;
-  /** The bar after `relearnRelaxAfterVoicedSeconds` of quiet voiced windows with none learned (a person quieter than the room). */
-  readonly relearnLoudRelaxedDb: number;
-  readonly relearnRelaxAfterVoicedSeconds: number;
+  readonly relearnLoudAnyDb: number;
   readonly roomWindowMs: number;
   /** After any answer the question is not asked again for this long. */
   readonly askCooldownMs: number;
 }
 
-/** A re-learned voice must be this much louder than the room (dB of window RMS). */
-export const RELEARN_LOUD_DB = 5;
-/** The bar once the person has gone this long unlearned ({@link RELEARN_RELAX_AFTER_VOICED_SECONDS}): the rule is relaxed, never dropped. */
-export const RELEARN_LOUD_RELAXED_DB = 3;
-/** Seconds of windows turned away only for being quiet (a voice that is not the one thrown away) since the answer, after which the bar relaxes. */
-export const RELEARN_RELAX_AFTER_VOICED_SECONDS = 8;
+/** A re-learned window this much over the room (dB of window RMS) counts if it is also under `thrownScore` to every thrown print: loudness keeps the TV out. */
+export const RELEARN_LOUD_DB = 3;
+/** A re-learned window this much over the room counts WHATEVER its cosine to the thrown prints: the owner and the TV voice can be lookalikes (measured: 30% of the owner's windows scored >= .40). */
+export const RELEARN_LOUD_ANY_DB = 6;
 /** No new question for this long after any answer. */
 export const ASK_COOLDOWN_MS = 120_000;
 
@@ -98,8 +95,7 @@ export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   stageTwoMidScore: 0.4,
   stageTwoMaxSeconds: 6,
   relearnLoudDb: RELEARN_LOUD_DB,
-  relearnLoudRelaxedDb: RELEARN_LOUD_RELAXED_DB,
-  relearnRelaxAfterVoicedSeconds: RELEARN_RELAX_AFTER_VOICED_SECONDS,
+  relearnLoudAnyDb: RELEARN_LOUD_ANY_DB,
   roomWindowMs: 60_000,
   askCooldownMs: ASK_COOLDOWN_MS,
 };
