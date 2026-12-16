@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { type SampleCut, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
+import { createBargeWiring, playbackLateMs, UNKNOWN_LATE_MS } from '../../../app/lib/voice-mode/barge-wiring.ts';
+import { createVoiceOutput } from '../../../app/lib/stream/media-output.ts';
+import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 
 /**
  * THE NOISE FIXTURES (voice noise plan, N1): a cough, typing and a fan switching on go through the REAL detector, the pause-confirm
@@ -12,7 +14,15 @@ import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
 /** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
-type Feed = { armed?: boolean; working?: boolean; sounding?: boolean; raw?: Int16Array; place?: SampleCut };
+/** `late`: how late the place may be (`playbackLateMs`); 0 unless given: a browser that reports its latency, nothing measured. */
+type Feed = {
+  armed?: boolean;
+  working?: boolean;
+  sounding?: boolean;
+  raw?: Int16Array;
+  place?: SampleCut;
+  late?: number;
+};
 
 function rig() {
   const effects: Effect[] = [];
@@ -37,7 +47,16 @@ function rig() {
     const armed = options.armed ?? true;
     // The place is what the player said when the unit was CAPTURED: a paused reply has none.
     const stamp = options.place !== undefined ? options.place : paused ? undefined : cut;
-    wiring.unit(samples, armed, options.working ?? false, options.sounding ?? armed, 0, options.raw, stamp);
+    wiring.unit(
+      samples,
+      armed,
+      options.working ?? false,
+      options.sounding ?? armed,
+      0,
+      options.raw,
+      stamp,
+      options.late ?? 0,
+    );
     if (cut !== undefined) cut = { id: cut.id, samples: cut.samples + UNIT_SAMPLES };
   };
   /** The reply's line `id` is said word by word, 400 ms a word (each word of `text` starts at 400 ms times its place). */
@@ -835,6 +854,8 @@ describe('a stop-word turn is the reply’s only when the whole turn is what it 
     readonly text: string;
     readonly until?: number;
     readonly paused?: readonly Span[];
+    /** How late the place may be (`unit`'s `late`); 0 unless given (a reported latency, nothing measured). */
+    readonly late?: number;
   }
   /** Plays `scene` unit by unit from 3 s before the reply (the room learned), the turn placed at its first speech; its effects. */
   const play = (scene: Scene): string[] => {
@@ -858,7 +879,8 @@ describe('a stop-word turn is the reply’s only when the whole turn is what it 
       const speech = inside(scene.speech);
       const paused = inside(scene.paused ?? []) !== undefined;
       const place = at < 0 || paused ? undefined : { id: 1, samples: (replyMs * 16_000) / 1_000 };
-      wiring.unit(level(speech === undefined ? 0.003 : (speech[2] ?? 0.1)), true, true, true, 0, undefined, place);
+      const pcm = level(speech === undefined ? 0.003 : (speech[2] ?? 0.1));
+      wiring.unit(pcm, true, true, true, 0, undefined, place, 'late' in scene ? scene.late : 0);
       if (at >= 0 && !paused) replyMs += UNIT_MS;
     }
     wiring.words({ turn: 3, text: scene.text });
@@ -1007,5 +1029,176 @@ describe('a stop-word turn is the reply’s only when the whole turn is what it 
     expect(play(scene)).toEqual(['pause']);
     // The re-said "Stop" is a new turn while the reply is paused: nothing audible in its window, so it counts.
     expect(play({ ...scene, speech: [[3_400, 3_800]], until: undefined })).toEqual(['pause', ...CUT]);
+  });
+});
+
+// 3454 fix 3 (review r3): a stop PHRASE is the reply's only as a phrase, and the window reaches back over the playback delay the
+// player's clock does not hold. The scenes are `/tmp/ferretry-3454-r3-extra-replay.ts`'s, through the REAL player and the media
+// element route: the place each unit carries is `player.position()`, the echo arrives `speakerDelay + captureDelay` after the
+// sound was scheduled, and `late` is what the panel would hand the wiring (`playbackLateMs`).
+describe('a stop phrase is matched as a phrase, and the window covers the real playback delay (3454 fix 3)', () => {
+  interface Scene {
+    readonly outputLatencyMs?: number;
+    readonly speakerDelay: number;
+    readonly captureDelay?: number;
+    readonly line?: string;
+    readonly starts?: readonly number[];
+    readonly speech?: readonly [number, number];
+    readonly text?: string;
+    /** What the panel hands the wiring; left out, the wiring is not told (`UNKNOWN_LATE_MS`). */
+    readonly late?: number;
+  }
+  const play = async (scene: Scene): Promise<string[]> => {
+    let clockSeconds = 3;
+    let scheduledAt = 0;
+    const destination = { stream: {} };
+    const element = {
+      srcObject: undefined as unknown,
+      paused: false,
+      setAttribute() {},
+      play: async () => {},
+      pause() {},
+    };
+    const context = {
+      get currentTime() {
+        return clockSeconds;
+      },
+      get outputLatency() {
+        return scene.outputLatencyMs === undefined ? undefined : scene.outputLatencyMs / 1000;
+      },
+      state: 'running',
+      destination: {},
+      createMediaStreamDestination: () => destination,
+      createBuffer: () => ({ copyToChannel() {}, duration: 3 }),
+      createBufferSource: () => ({
+        buffer: undefined as unknown,
+        onended: null,
+        connect(out: unknown) {
+          if (out !== destination) throw new Error('the reply did not use the media element route');
+        },
+        start(at: number) {
+          scheduledAt = at;
+        },
+        stop() {},
+      }),
+      createOscillator: () => {
+        throw new Error('no earcon here');
+      },
+      createGain: () => {
+        throw new Error('no earcon here');
+      },
+      resume: async () => {},
+      close: async () => {},
+    };
+    const output = createVoiceOutput({ createContext: () => context as never, createElement: () => element });
+    if (output === null) throw new Error('no output');
+    output.start();
+    const player = createReplyPlayer(output.context, async () => ({
+      engine: 'wasm' as const,
+      decode: async () => new Float32Array(3 * 16_000),
+      close() {},
+    }));
+    player.play([Uint8Array.of(1)], 3 * 16_000, 1);
+    for (let index = 0; scheduledAt === 0 && index < 20; index += 1) await Promise.resolve();
+    if (scheduledAt === 0) throw new Error('the player scheduled nothing');
+    const effects: string[] = [];
+    const note = (name: string) => () => effects.push(name);
+    const wiring = createBargeWiring({
+      pause: note('pause'),
+      resume: note('resume'),
+      stop: note('stop'),
+      interruptWork: note('interruptWork'),
+    });
+    // The reply's "stop" sounds at 1,200-1,360 ms; its echo is heard that much later.
+    const echoStart = Math.ceil((1_200 + scene.speakerDelay + (scene.captureDelay ?? 0)) / UNIT_MS) * UNIT_MS;
+    const [start, end] = scene.speech ?? [echoStart, echoStart + 160];
+    const line = scene.line ?? 'one two three stop four five';
+    const starts = scene.starts ?? [0, 400, 800, 1_200, 1_360, 1_800];
+    const speech = level(scene.speech === undefined ? 0.1 : 0.005);
+    for (let at = -3_000; at < end + 240; at += UNIT_MS) {
+      const present = at >= 0;
+      clockSeconds = scheduledAt + at / 1000;
+      if (at === 0) wiring.spoken(line, { id: 1, offset: 0, text: line, wordsMs: [...starts] });
+      if (at === start) wiring.snapshot({ state: 'hearing', turn: 3, began: (at + 3_000) / UNIT_MS });
+      const place = present ? player.position() : undefined;
+      wiring.unit(at >= start && at < end ? speech : ROOM, present, true, present, 0, undefined, place, scene.late);
+    }
+    wiring.words({ turn: 3, text: scene.text ?? 'Stop.' });
+    return effects;
+  };
+  const CUT = ['stop', 'interruptWork', 'stop'];
+
+  test('“Hold on” over “I can hold it on the edge” is the person: the reply never said the phrase (r3 finding 1; base too)', async () => {
+    const scene = {
+      speakerDelay: 0,
+      line: 'I can hold it on the edge',
+      starts: [0, 200, 400, 600, 800, 1_000, 1_200],
+      speech: [560, 880] as const,
+      text: 'Hold on.',
+    };
+    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
+    expect(await play(scene)).toEqual(CUT);
+  });
+
+  test('“Hold on” over a reply that says “hold on” itself is the reply', async () => {
+    const effects = await play({
+      speakerDelay: 0,
+      line: 'I can hold on to the edge',
+      starts: [0, 200, 400, 600, 800, 1_000, 1_200],
+      speech: [560, 880],
+      text: 'Hold on.',
+      late: 0,
+    });
+    expect(effects).toEqual([]);
+  });
+
+  test('an echo 300 ms late on an output that reports nothing (+ a 96 ms capture loop) neither cuts nor interrupts (r3 finding 2)', async () => {
+    expect(playbackLateMs(undefined, undefined)).toBeUndefined();
+    expect(await play({ speakerDelay: 300, captureDelay: 96 })).toEqual([]);
+  });
+
+  test('the same echo once the canceller has measured the path (300 ms on top of nothing reported) is the reply', async () => {
+    expect(await play({ speakerDelay: 300, captureDelay: 96, late: playbackLateMs(undefined, 300) })).toEqual([]);
+  });
+
+  test('150 ms reported + 250 ms the element buffers (+ 96 ms loop): the measured 250 ms keeps the echo the reply’s', async () => {
+    const scene = { outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96 };
+    expect(await play({ ...scene, late: playbackLateMs(0.15, 250) })).toEqual([]);
+    expect(await play(scene)).toEqual([]);
+  });
+
+  test('DECLARED: element buffering not yet measured, behind a reported latency, is not covered (the echo counts)', async () => {
+    // Before the canceller converges nothing says the element holds 250 ms more, so the echo is judged as the person's.
+    expect(
+      await play({ outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96, late: playbackLateMs(0.15, undefined) }),
+    ).toEqual(CUT);
+  });
+
+  test('a 300 ms latency the browser reports (+ 96 ms loop) needs nothing more', async () => {
+    expect(await play({ outputLatencyMs: 300, speakerDelay: 300, captureDelay: 96, late: 0 })).toEqual([]);
+  });
+
+  test('the 96 ms loop alone, with or without a latency told', async () => {
+    expect(await play({ speakerDelay: 0, captureDelay: 96, late: 0 })).toEqual([]);
+    expect(await play({ speakerDelay: 0, captureDelay: 96 })).toEqual([]);
+  });
+
+  test('a person’s “Stop.” 0.6 s after the reply’s, with the delay unknown, is taken for the reply’s (the declared cost)', async () => {
+    // The reply's "stop" ends at 1,360 ms; the person's starts at 1,960 ms, inside 0.2 s + UNKNOWN_LATE_MS of it.
+    expect(UNKNOWN_LATE_MS).toBe(500);
+    const scene = { speakerDelay: 0, speech: [1_960, 2_200] as const, text: 'Stop.' };
+    expect(await play(scene)).toEqual([]);
+    // With the latency reported, it is the person.
+    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
+  });
+
+  test.each<[string, number | undefined, number | undefined, number | undefined]>([
+    ['measured wins (it is on top of what is reported)', 0.15, 250, 250],
+    ['measured, nothing reported', undefined, 300, 300],
+    ['reported, nothing measured: nothing known to add', 0.02, undefined, 0],
+    ['nothing reported (0 counts as nothing) and nothing measured: unknown', 0, undefined, undefined],
+    ['neither: unknown', undefined, undefined, undefined],
+  ])('playbackLateMs: %s', (_name, reported, measured, late) => {
+    expect(playbackLateMs(reported, measured)).toBe(late);
   });
 });

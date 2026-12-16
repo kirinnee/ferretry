@@ -11,9 +11,11 @@
  * Words that are only the reply's own coming back through the microphone (`isEchoOf`) decide nothing: they neither stop the reply
  * nor interrupt the ferret's work, and the machine does not send them. A turn that holds a STOP WORD (review 3423 fix 4: "no"
  * heard while the reply says "no") is the reply's own only by ONE text rule against the moment it was heard: every word of it but
- * a hesitation ("um") is, in order, among the words the reply was AUDIBLY saying from {@link RECENT_MS} before the turn's start to
- * its end (the word clock's audible place, `word-clock.ts`, stamped as each microphone unit was captured; the start is where the
- * machine placed the turn, the end the last unit the person's sound was loud in). Then it decides nothing. Anything else counts
+ * a hesitation ("um") is, in order, among the words the reply was AUDIBLY saying from {@link RECENT_MS} (and the playback delay the
+ * player's clock does not hold, {@link UNKNOWN_LATE_MS}) before the turn's start to its end (the word clock's audible place,
+ * `word-clock.ts`, stamped as each microphone unit was captured; the start is where the machine placed the turn, the end the last
+ * unit the person's sound was loud in), and a stop PHRASE ("hold on") is there only as the reply said it, word for word next to
+ * each other. Then it decides nothing. Anything else counts
  * as any words do (a stop word stops the reply; two real words stop it and three interrupt the work, unchanged), so a person's
  * "Stop." is never lost to a story that said "stop" seconds before, and "Hold on." over a reply saying "carry on" is the person.
  * No word's time is guessed, and no single word is matched on its own: the whole turn is, or nothing is. A pause they started
@@ -49,6 +51,15 @@ import type { LineWordsEvent } from '../stream/voice-stream.ts';
  * only in that lead-in counts as the person (it stops the reply; the rig sends no echo turn in any cell).
  */
 const RECENT_MS = 200;
+/**
+ * How much later than the real audible place a unit's `place` may be when nothing says (ms): the output delay the player's clock
+ * (`currentTime - outputLatency`) does not hold, with no latency reported and no delay measured. It is the delay the page's echo
+ * canceller is built to find (its search reaches 0-500 ms, `echo-canceller.ts`), so the window reaches as far back as any echo the
+ * page expects can lie: a Bluetooth A2DP speaker adds about 100-300 ms and the review's replay 300 ms unreported plus a 96 ms
+ * capture loop. The cost: a person's own stop word said within this of the reply saying the SAME stop word is taken for the reply's
+ * (as base did for any such word); a re-said one, during the pause their voice made, counts.
+ */
+export const UNKNOWN_LATE_MS = 500;
 /** How long the reply's audible words are kept (ms): a turn's words arrive up to a few seconds after it began. */
 const TRAIL_MS = 12_000;
 
@@ -69,6 +80,8 @@ export interface BargeWiring {
    * `place`: where the person's ears were in the reply's sound WHEN THE UNIT WAS CAPTURED (`MicUnit.place`, stamped before the
    * encode and carried through it): never read from the player here, since a unit can be delivered long after it was heard.
    * Left out, nothing was said then.
+   * `late`: how much later than the real audible place `place` may be (ms): the output delay the player's clock does not hold
+   * ({@link playbackLateMs}). Left out, it is not known: {@link UNKNOWN_LATE_MS}.
    *
    * NEVER WORSE THAN NO CANCELLER. A baseline detector hears every unit exactly as it would with no canceller (`raw`, or the unit
    * itself; no echo claimed) and is never reset from outside. Barge-in fires only on a unit where it fires, so a path that makes no
@@ -86,6 +99,7 @@ export interface BargeWiring {
     echo?: number,
     raw?: Int16Array,
     place?: SampleCut,
+    late?: number,
   ): void;
   /**
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
@@ -133,13 +147,16 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   const louds: number[] = [];
   let openTurn = 0;
   let working = false;
+  /** The playback delay the clock does not hold, as of the newest unit (ms). */
+  let lateMs = UNKNOWN_LATE_MS;
   const act = (action: BargeAction | undefined): void => {
     if (action === 'stop') replies.cut();
     if (action !== undefined) effects[action]();
   };
   return {
-    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place) {
+    unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
       const unit = units;
+      lateMs = late ?? UNKNOWN_LATE_MS;
       units += 1;
       const now = units * UNIT_MS;
       working = isWorking;
@@ -177,7 +194,11 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
         // A stop word never reaches the reply's own echo filter (`isEchoOf`): it is the reply's only if the WHOLE turn is what the
         // reply was audibly saying while it was heard. With no onset placed, nothing places it: it counts.
         const began = replies.onsetOf(turn);
-        if (began !== undefined && isHeardBack(text, recentWords(trail, began, turnEnd(louds, began, units)))) return;
+        if (
+          began !== undefined &&
+          isHeardBack(text, recentWords(trail, began - lateMs / UNIT_MS, turnEnd(louds, began, units)))
+        )
+          return;
       } else if (isEchoOf(text, replies.of(turn))) return;
       act(confirm.words(turn, text));
       wins.words(turn, text);
@@ -196,8 +217,8 @@ function turnEnd(louds: readonly number[], began: number, now: number): number {
 }
 
 /**
- * The words the reply was AUDIBLY saying from {@link RECENT_MS} before unit `began` to unit `end`, in order, each word of the
- * reply once (the trail holds it at every unit it sounded in).
+ * The words the reply was AUDIBLY saying from {@link RECENT_MS} before unit `began` (already moved back by the playback delay the
+ * clock does not hold) to unit `end`, in order, each word of the reply once (the trail holds it at every unit it sounded in).
  */
 function recentWords(
   trail: readonly { readonly unit: number; readonly said: SoundingWords }[],
@@ -215,12 +236,43 @@ function recentWords(
   return words;
 }
 
-/** Whether every word of `text` but a hesitation is, in order, in `recent`: the whole turn is the reply heard back. */
+/**
+ * Whether every word of `text` but a hesitation is, in order, in `recent`: the whole turn is the reply heard back. A stop PHRASE
+ * ("hold on", "shut up") counts only where the reply said it as one, its words next to each other (as base matched it): "Hold on"
+ * over "I can hold it on the edge" is the person.
+ */
 function isHeardBack(text: string, recent: readonly string[]): boolean {
   const heard = wordsOf(text).filter(word => !FILLERS.has(word));
-  let at = 0;
-  for (const word of recent) if (word === heard[at]) at += 1;
-  return heard.length > 0 && at === heard.length;
+  let from = 0;
+  for (let at = 0; at < heard.length; ) {
+    const size = isStopPhraseAt(heard, at) ? 2 : 1;
+    const want = heard.slice(at, at + size);
+    let found = from;
+    while (found + size <= recent.length && want.some((word, k) => recent[found + k] !== word)) found += 1;
+    if (found + size > recent.length) return false;
+    from = found + size;
+    at += size;
+  }
+  return heard.length > 0;
+}
+
+/** Two words that stop the reply together and neither alone ("hold on", "shut up"). */
+function isStopPhraseAt(words: readonly string[], at: number): boolean {
+  const word = words[at] ?? '';
+  const next = words[at + 1];
+  return next !== undefined && !hasStopWord(word) && !hasStopWord(next) && hasStopWord(`${word} ${next}`);
+}
+
+/**
+ * How much later than the real audible place the player's `place` may be (ms), for {@link BargeWiring.unit}'s `late`: the delay
+ * the page's echo canceller has converged on between what the output clock says was playing and what the microphone heard
+ * (`measuredMs`: element buffering, an output delay the browser does not report), which comes on top of a reported
+ * `outputLatency` (the player already takes that off). With none measured, a reported latency leaves nothing known to add (0),
+ * and with neither it is unknown (`undefined`: {@link UNKNOWN_LATE_MS}).
+ */
+export function playbackLateMs(reportedS: number | undefined, measuredMs: number | undefined): number | undefined {
+  if (measuredMs !== undefined) return measuredMs;
+  return reportedS !== undefined && reportedS > 0 ? 0 : undefined;
 }
 
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
