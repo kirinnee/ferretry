@@ -33,11 +33,17 @@ export function typingSenderOf(request: {
   readonly by?: unknown;
   readonly warden?: boolean | undefined;
   readonly agenda?: boolean | undefined;
+  readonly loops?: boolean | undefined;
   readonly notice?: boolean | undefined;
   readonly monitor?: boolean | undefined;
 }): SendSenderKind {
   if (request.senderSessionId !== undefined) return 'agent';
-  return request.by !== undefined || request.warden || request.agenda || request.notice || request.monitor
+  return request.by !== undefined ||
+    request.warden ||
+    request.agenda ||
+    request.loops ||
+    request.notice ||
+    request.monitor
     ? 'daemon'
     : 'human';
 }
