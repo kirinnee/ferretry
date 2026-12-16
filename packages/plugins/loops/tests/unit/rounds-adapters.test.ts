@@ -103,7 +103,9 @@ describe('the checkpoint command runner', () => {
   test('the timeout kills the group: SIGTERM, then SIGKILL, and the result says timed out', async () => {
     const killed: string[] = [];
     let end!: (code: number | null) => void;
-    const exited = new Promise<number | null>(resolve => (end = resolve));
+    const exited = new Promise<number | null>(resolve => {
+      end = resolve;
+    });
     const r = rig({ exited, kill: (signal?: string) => void killed.push(signal ?? '') });
     const pending = r.commands.run({ lead: 'fy-lead', folder: '/work/lead', command: 'sleep 9', timeoutMs: 10 });
     await Promise.resolve();

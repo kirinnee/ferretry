@@ -123,7 +123,7 @@ describe('putting a task on rounds', () => {
       r.service().start({ kind: 'owner' }, 'z', 'F12', { ...REQUEST, lead: 'fy-other' } as never),
     );
     expect(other.status).toBe(409);
-    await r.runner.stopRun((await r.run())!, 'enough');
+    await r.runner.stopRun((await r.run()) as never, 'enough');
     expect((await r.run())?.state).toBe('stopped');
     const restarted = await r.service().start({ kind: 'owner' }, 'y', 'F12', { ...REQUEST, lead: 'fy-lead' } as never);
     expect(restarted.state).toBe('active');

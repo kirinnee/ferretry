@@ -19,7 +19,10 @@ function rig() {
   const out: string[] = [];
   const err: string[] = [];
   const client = {
-    call: async (route: string, init: never) => (sent.push({ route, init }), ROW),
+    call: async (route: string, init: never) => {
+      sent.push({ route, init });
+      return ROW;
+    },
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
   const verbs = buildRunVerbs(client, io);

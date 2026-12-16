@@ -1,0 +1,385 @@
+import { describe, expect, test } from 'bun:test';
+import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
+import { readMakeSpec } from '../../contract/index.ts';
+import {
+  boardAdapter,
+  ciAdapter,
+  commandsAdapter,
+  ferretsAdapter,
+  limitsAdapter,
+  wakeAdapter,
+} from '../../daemon/lib/rounds/adapters.ts';
+import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
+import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
+import { HEAD_A, facts } from '../support/rounds-facts.ts';
+import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
+import { world } from '../support/world.ts';
+
+const spec = (done: string, built: string): string => `## Done when\n\n${done}\n\n## Built check\n\n${built}\n`;
+
+describe('the spec reader refuses what is too big', () => {
+  test('more goals, checks, or longer words than the limits are each refused', () => {
+    const goals = Array.from({ length: 51 }, (_, i) => `- G${String(i + 1)}: x`).join('\n');
+    expect(readMakeSpec(spec(goals, '- run: x (proves G1)')).ok).toBe(false);
+    const checks = Array.from({ length: 31 }, (_, i) => `- run: c${String(i)} (proves G1)`).join('\n');
+    const many = readMakeSpec(spec('- G1: a', checks));
+    if (many.ok) throw new Error('expected a refusal');
+    expect(many.error.join(' ')).toContain('at most 30');
+    const longCommand = readMakeSpec(spec('- G1: a', `- run: ${'x'.repeat(2001)} (proves G1)`));
+    if (longCommand.ok) throw new Error('expected a refusal');
+    expect(longCommand.error.join(' ')).toContain('longer than 2000');
+    const longName = readMakeSpec(spec('- G1: a', `- check: ${'n'.repeat(201)} (proves G1)`));
+    if (longName.ok) throw new Error('expected a refusal');
+    expect(longName.error.join(' ')).toContain('longer than 200');
+  });
+});
+
+describe('what each role is told', () => {
+  test('a fixer with no open needs is told to read the round; a reviewer of a performance task is told which parameters count', () => {
+    expect(fixerPrompt('F12', 3, [])).toContain('fy round show F12');
+    expect(builderPrompt('F12', 1)).toContain('PUSH');
+    const prompt = reviewerPrompt({
+      task: 'F12',
+      n: 1,
+      head: HEAD_A,
+      lenses: ['spec-fit', 'performance'],
+      performance: { ranked: ['latency', 'cost'], mode: 'absolute' },
+      openIssues: ['iss-1'],
+    });
+    expect(prompt).toContain('latency, cost; absolute');
+    expect(prompt).toContain('iss-1');
+    expect(prompt).toContain(`--sha ${HEAD_A}`);
+  });
+});
+
+describe('the status words', () => {
+  test('a run with no repository prints without a repo line', async () => {
+    const out: string[] = [];
+    const row = {
+      task: 'F12',
+      project: 'unfiled',
+      lead: 'fy-lead',
+      state: 'stopped',
+      reason: 'enough',
+      config: { folder: '/w', runtimes: { builder: 'a', reviewers: ['b'] } },
+      startedAt: 1,
+      endedAt: 2,
+    };
+    const verbs = buildRunVerbs(
+      { call: async () => row } as never,
+      { out: (t: string) => out.push(t), err: () => undefined, isTty: false } as never,
+    );
+    await verbs['round status']({ args: ['F12'], options: {} } as never);
+    expect(out[0]).toContain('stopped  (enough)');
+    expect(out[0]).not.toContain('repo');
+  });
+});
+
+/** Plants a round straight into the rows, as a crashed or older runner could have left it. */
+const plant = (r: Rig, state: string, checkpoint: string | null, head: string | null = HEAD_A): void => {
+  r.w.db.exec('INSERT INTO rounds (task, n, head_sha, state, started_at, checkpoint) VALUES (?, 1, ?, ?, 1, ?)', [
+    'F12',
+    head,
+    state,
+    checkpoint,
+  ]);
+};
+
+describe('the runner on rows that are not what it wrote', () => {
+  test.each(['reviewing', 'judging'])(
+    'a %s round with no readable checkpoint is missed, not guessed at',
+    async state => {
+      const r = await rig();
+      plant(r, state, '{"not":"a checkpoint"}');
+      await r.ticks(1);
+      expect((await r.round(1))?.missed).toBe(true);
+    },
+  );
+
+  test('a spec that stops reading mid-run stops the run', async () => {
+    const r = await rig();
+    await r.ticks(2);
+    r.fakes.task = facts({ specMarkdown: '# nothing' });
+    await r.ticks(1);
+    expect((await r.run())?.reason).toContain('can no longer be read');
+  });
+
+  test('the project ceiling alone holds a start back', async () => {
+    const r = await rig(CONFIG, f => {
+      f.ceiling = { machine: 99, project: 0 };
+    });
+    await r.ticks(3);
+    expect(r.fakes.started).toEqual([]);
+  });
+
+  test('a reviewer that never speaks is stopped when the time is up, and the round is missed', async () => {
+    const r = await rig();
+    await toReviewing(r);
+    r.fakes.advance(46 * 60_000);
+    await r.ticks(1);
+    expect((await r.round(1))?.missed).toBe(true);
+    expect(r.fakes.stopped).toContain(r.fakes.ferretOf(1, 'reviewer-0'));
+  });
+
+  test('a live reviewer is stopped when the other one ended silent and the round is missed', async () => {
+    const r = await rig({ ...CONFIG, runtimes: { builder: 'a', reviewers: ['b', 'c'] } }, f => {
+      f.task = facts({ size: 'medium' });
+    });
+    await toReviewing(r);
+    await r.ticks(2);
+    r.fakes.end(r.fakes.ferretOf(1, 'reviewer-0'));
+    await r.ticks(1);
+    expect((await r.round(1))?.missed).toBe(true);
+    expect(r.fakes.stopped).toContain(r.fakes.ferretOf(1, 'reviewer-1'));
+  });
+
+  test('a performance spec that went blank while judging stops the run', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r);
+    await review(r, reviewer, 1, HEAD_A, 'ready');
+    await r.ticks(1); // judging
+    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
+    r.fakes.task = facts({ performance: { params: [' '], mode: 'felt' } });
+    await r.ticks(1);
+    expect((await r.run())?.state).toBe('stopped');
+  });
+
+  test('a pass the Board could not move is said, with the reason, and code reading is listed as unverified', async () => {
+    const r = await rig();
+    r.fakes.moveResult = { moved: false, reason: 'the Board has no stage move yet' };
+    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
+    const reviewer = await toReviewing(r);
+    await review(r, reviewer, 1, HEAD_A, 'ready', [
+      { ...NEED, evidence: [{ kind: 'code-reading', detail: 'looks off' }] },
+    ]);
+    await r.ticks(2);
+    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:1:pass');
+    expect(told?.message).toContain('was NOT moved to built (the Board has no stage move yet)');
+    expect(told?.message).toContain('1 finding(s) were code reading only');
+  });
+
+  test('a store failure that is not a reused request id is not dressed up as one', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    r.runs.start = async () => {
+      throw new Error('the disk is gone');
+    };
+    const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
+    await expect(
+      r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'a', 'F12', request as never),
+    ).rejects.toThrow('the disk is gone');
+  });
+
+  test('a lead that asks again with another request body is told the id was used', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
+    await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'same', 'F12', request as never);
+    await r.runner.stopRun((await r.run()) as never, 'again');
+    let status = 0;
+    try {
+      await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'same', 'F12', {
+        ...request,
+        folder: '/work/lead/other',
+      } as never);
+    } catch (error) {
+      status = (error as { status: number }).status;
+    }
+    expect(status).toBe(409);
+  });
+});
+
+async function toReviewing(r: Rig): Promise<string> {
+  await r.ticks(2);
+  r.fakes.end(r.fakes.ferretOf(1, 'builder'));
+  r.fakes.head = ok(HEAD_A);
+  await r.ticks(2);
+  return r.fakes.ferretOf(1, 'reviewer-0');
+}
+
+describe('the wiring', () => {
+  test('the job ticks the runner, and a run that cannot be stepped is warned about and left alone', async () => {
+    const w = await world();
+    w.db.exec(
+      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
+      [JSON.stringify(CONFIG)],
+    );
+    await w.host.runJob('loops-rounds');
+    expect(w.db.rows<{ state: string }>('SELECT state FROM round_runs')[0]?.state).toBe('active');
+    await w.host.stop();
+  });
+});
+
+describe('the adapters over the plugins', () => {
+  test('the board adapter reads facts, writes a note as the lead, and says the stage move is not there', async () => {
+    const acted: unknown[] = [];
+    const view = {
+      id: 'F12',
+      projectId: 'unfiled',
+      assignee: null,
+      owner: 'fy-lead',
+      links: { prs: [] },
+      work: undefined,
+    };
+    const api = {
+      card: async (id: string) => (id === 'F12' ? view : undefined),
+      act: async (...args: unknown[]) => void acted.push(args),
+    };
+    const adapter = boardAdapter(() => api as never);
+    expect((await adapter.facts('F12'))?.holder).toBe('fy-lead');
+    expect(await adapter.facts('F99')).toBeUndefined();
+    expect(await adapter.built('F12', HEAD_A)).toMatchObject({ moved: false });
+    await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
+    expect((acted[0] as unknown[])[0]).toBe('fy-lead');
+    expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
+    await expect(boardAdapter(() => undefined).facts('F12')).rejects.toThrow('not running');
+    await boardAdapter(() => undefined).note('F12', 'fy-lead', 'x');
+  });
+
+  test('the ferrets adapter starts under the lead by the loop, and reads standing from the state', async () => {
+    const starts: unknown[][] = [];
+    const states = new Map<string, string>([
+      ['a', 'working'],
+      ['b', 'stopped'],
+    ]);
+    const stops: unknown[][] = [];
+    const api = {
+      start: async (...args: unknown[]) => {
+        starts.push(args);
+        return starts.length === 1 ? ok('fy-new') : { ok: false, error: { reason: 'no runtime' } };
+      },
+      get: async (id: string) => (states.has(id) ? { state: states.get(id) } : undefined),
+      stop: async (...args: unknown[]) => void stops.push(args),
+    };
+    const adapter = ferretsAdapter(api as never);
+    const request = { requestId: 'r', lead: 'fy-lead', folder: '/w', runtime: 'rt', title: 't', prompt: 'p' };
+    expect(await adapter.start(request)).toEqual(ok({ ferret: 'fy-new' }));
+    expect(starts[0]?.[0]).toMatchObject({ by: 'loop', parent: 'fy-lead', role: 'helper', options: { mode: 'auto' } });
+    expect(starts[0]?.[1]).toEqual({ kind: 'agent', ferret: 'fy-lead' });
+    expect(starts[0]?.[2]).toEqual({ requestId: 'r' });
+    expect((await adapter.start(request)).ok).toBe(false);
+    expect(await adapter.standing('a')).toBe('live');
+    expect(await adapter.standing('b')).toBe('ended');
+    expect(await adapter.standing('z')).toBe('gone');
+    expect(await adapter.leadExists('a')).toBe(true);
+    expect(await adapter.leadExists('z')).toBe(false);
+    await adapter.stop('a', 'why');
+    expect(stops[0]).toEqual(['a', 'polite', 'why']);
+  });
+
+  test('the CI adapter, the wake adapter and the limits adapter ask the plugin behind them', async () => {
+    const pulls = {
+      checksOn: async () => ({ kind: 'read', checks: [] }),
+      requiredChecks: async () => ({ kind: 'unprotected' }),
+    };
+    const ci = ciAdapter(() => pulls as never);
+    expect(await ci.checksOn('p', { owner: 'o', name: 'r' }, HEAD_A)).toEqual({ kind: 'read', checks: [] });
+    expect(await ci.required('p', { owner: 'o', name: 'r' }, 'b')).toEqual({ kind: 'unprotected' });
+    await expect(ciAdapter(() => undefined).required('p', { owner: 'o', name: 'r' }, 'b')).rejects.toThrow(
+      'Pulls is not running',
+    );
+
+    const warned: string[] = [];
+    let reply: unknown = { ok: true };
+    const wake = wakeAdapter(
+      () => ({ send: async () => reply }) as never,
+      what => warned.push(what),
+    );
+    expect(await wake.send('fy-lead', 's', 'm')).toBe(true);
+    reply = { ok: false, error: { code: 'forbidden' } };
+    expect(await wake.send('fy-lead', 's', 'm')).toBe(false);
+    expect(warned).toEqual(['a round message was refused']);
+    expect(
+      await wakeAdapter(
+        () => undefined,
+        () => undefined,
+      ).send('fy-lead', 's', 'm'),
+    ).toBe(false);
+
+    const limits = limitsAdapter({
+      reconciler: { startGate: async () => ({ open: true as const }) },
+      machine: () => ({ concurrentRuns: 3 }) as never,
+      project: () => undefined,
+    });
+    expect(limits.ceiling('p')).toEqual({ machine: 3, project: 4 });
+    expect(limits.roleMs('p')).toBe(30 * 60_000);
+    expect(await limits.gate('p')).toEqual({ open: true });
+    const defaults = limitsAdapter({
+      reconciler: { startGate: async () => ({ open: true as const }) },
+      machine: () => undefined,
+      project: () => ({ concurrentRuns: 2, run: { minutes: 5 } }) as never,
+    });
+    expect(defaults.ceiling('p')).toEqual({ machine: 8, project: 2 });
+    expect(defaults.roleMs('p')).toBe(300_000);
+  });
+});
+
+describe('a command that outlives its pipes or breaks its stream', () => {
+  const clock = () => {
+    const timers: (() => void)[] = [];
+    return {
+      clock: {
+        after: (_d: unknown, fn: () => void) => {
+          timers.push(fn);
+          return () => undefined;
+        },
+      } as unknown as Clock,
+      timers,
+    };
+  };
+  const root = { resolve: (name: string) => ok(name === '' ? '/w' : `/w/${name}`) } as never;
+
+  test('a stream that errors ends the reading with what was read; a kill that throws is ignored', async () => {
+    const broken = new ReadableStream<Uint8Array>({ start: c => c.error(new Error('boom')) });
+    const time = clock();
+    let end!: (code: number) => void;
+    const exited = new Promise<number>(resolve => {
+      end = resolve;
+    });
+    const spawn = {
+      start: () => ({
+        stdout: broken,
+        stderr: new ReadableStream({ start: c => c.close() }),
+        exited,
+        kill: () => {
+          throw new Error('gone');
+        },
+      }),
+    } as unknown as SpawnPort;
+    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => undefined });
+    const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1 });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    time.timers[0]?.(); // the timeout: its kill throws and is ignored
+    end(3);
+    expect(await pending).toEqual({ exitCode: 3, timedOut: true, tail: '' });
+  });
+
+  test('a grandchild holding the pipe open past the grace is given up on: the group is killed and what was read stands', async () => {
+    const time = clock();
+    const killed: string[] = [];
+    let cancelled = false;
+    const open = new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => undefined),
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    const spawn = {
+      start: () => ({
+        stdout: open,
+        stderr: new ReadableStream({ start: c => c.close() }),
+        exited: Promise.resolve(0),
+        kill: (s: string) => void killed.push(s),
+      }),
+    } as unknown as SpawnPort;
+    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => undefined });
+    const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1000 });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    time.timers.at(-1)?.(); // the pipe grace runs out
+    const result = await pending;
+    expect(result.exitCode).toBe(0);
+    expect(killed).toContain('SIGKILL');
+    expect(cancelled).toBe(true);
+  });
+});
