@@ -17,7 +17,7 @@ import { composerHolds } from './composer.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
-import { paneShowsActiveWork, paneShowsStartupWait } from './pane.ts';
+import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { startupDialogAction } from './startup.ts';
 import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
@@ -129,6 +129,9 @@ export function nextReadinessStep(
   if (!frame.alive || frame.dead) {
     return { kind: 'exited', reason: harnessExitReason(frame) };
   }
+  // An open structured-question form comes before every automatic answer: its keys are answers, and a startup
+  // dialog's words read off a question would press one. Nothing is pressed; wait for it to close.
+  if (paneShowsQuestionForm(frame.visible, options.harness) !== undefined) return { kind: 'wait' };
   const action = frame.screen === undefined ? startupDialogAction(frame.visible, options) : undefined;
   if (action !== undefined) {
     const attempt = (attemptsByKind.get(action.kind) ?? 0) + 1;

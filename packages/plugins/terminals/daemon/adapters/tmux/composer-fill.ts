@@ -48,6 +48,7 @@ import {
   landingEvidence,
   paneHoldOf,
   paneResponded,
+  paneShowsQuestionForm,
   readComposer,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
@@ -335,6 +336,12 @@ export async function fillComposerLanding(
   let typings = 0;
   for (let attempt = 0; attempt < settings.composerAttempts; attempt++) {
     const { state, frame } = await readComposerState(tmux, sleep, settings, session);
+    // An open structured-question form takes every key as an answer, and its queued-message line reads as a draft:
+    // nothing is typed until it closes, whatever the composer line seems to hold.
+    if (paneShowsQuestionForm(frame.visible) !== undefined)
+      throw new ComposerUnreadableError(
+        `a structured question is open in tmux session ${session}; nothing was typed until it is answered`,
+      );
     if (state.kind !== 'empty') {
       if (typings > 0)
         throw new ComposerUnconfirmedError(

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { splitVoice } from '@ferretry/plugin-conversation/contract';
+import { formatCutOnlyTurn, splitVoice } from '@ferretry/plugin-conversation/contract';
 import { createLiveReader, type LiveRow } from '../../../app/lib/voice-mode/live-reader.ts';
 import { speakableSegments } from '../../../app/lib/voice-chat/speakable.ts';
 import { createTailReader } from '../../../contract/index.ts';
@@ -347,5 +347,35 @@ describe('a literal closing tag in inline code of an answer owed at the end of t
     for (const line of opened.lines) reader.accepted(line.id);
     const ended = reader.record({ recordId: 'x1', kind: 'turn', text: 'end' });
     expect(closedLines(ended.reading ?? '', true)).toEqual(['Type </voice> and then run the checks.']);
+  });
+});
+
+describe('the reply to a bare stop is shown and never spoken', () => {
+  const stop = person('u1', formatCutOnlyTurn('[cut after: "Almost"]'));
+
+  test('no live line of that turn is said, tagged or not, and the end-of-turn reading says nothing', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), stop, ferret('<voice>Waiting.</voice>')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    const plain = [person('u0'), stop, ferret('Waiting.')];
+    expect(reader.unsaid({ markdown: 'Waiting.', rows: [{ id: 'a1', text: 'Waiting.' }] })).toBe('');
+    expect(reader.unsaid({ markdown: 'Done. n.' })).toBe('');
+    expect(reader.observe(plain, LIVE).lines).toEqual([]);
+  });
+
+  test('the next message of the person starts a turn that is spoken again', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), stop, ferret('Waiting.')], LIVE);
+    const rows = [person('u0'), stop, ferret('Waiting.'), person('u2'), ferret('<voice>On it.</voice>', 'a2')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a2#0', text: 'On it.', kind: 'first' }]);
+  });
+
+  test('a plain cut note alone (the mute) does not silence the reply to it', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), person('u1', '[cut after: "Almost"]'), ferret('<voice>Fine.</voice>')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a1#0', text: 'Fine.', kind: 'first' }]);
   });
 });

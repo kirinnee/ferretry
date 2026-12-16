@@ -28,7 +28,7 @@ import {
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { replyHeard, replyPlace } from './pausable-player.ts';
+import { replyHeard, replyPlace, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
 import type { MicSource, MicState, MicUnit } from './mic-types.ts';
 
 export type { MicSource, MicState, MicUnit };
@@ -36,7 +36,7 @@ export type { MicSource, MicState, MicUnit };
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
 /** The machine's sound for a reply line, played as it arrives: 40 ms Opus packets, in order, with no gap the machine did not make. */
-export interface ReplyPlayer {
+export interface ReplyPlayer extends ReplyRoute {
   /**
    * The packets of one downlink unit, decoded here, in order. `samples` is how much of them is sound (the last frame of a line is
    * zero padded). `line` is the id the machine gave the line this sound belongs to.
@@ -301,10 +301,10 @@ export function openVoiceStream(
       onOpen: () => {
         // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
         transmit(JSON.stringify({ ...start, timeline: 1 }));
-        opened = true;
-        const waiting = held;
-        held = [];
-        for (const line of waiting) sendLine(line.id, line.text);
+        whenRouteReady(options.player, () => {
+          opened = !ended;
+          for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
+        });
         const micFailed = (cause: unknown): void => {
           events.onMicFailed(cause);
           handle.stop();

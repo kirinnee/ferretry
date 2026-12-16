@@ -52,6 +52,8 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
         'export interface HarnessInterrupted {',
         '  readonly pressed: boolean;',
         '  readonly working?: boolean;',
+        '  /** The stop key was withheld: the pane showed an open structured-question form (`RunnerStopOutcome.questionOpen`). */',
+        '  readonly questionOpen?: true;',
         '}',
       ].join('\n'),
       '  deliver(delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',

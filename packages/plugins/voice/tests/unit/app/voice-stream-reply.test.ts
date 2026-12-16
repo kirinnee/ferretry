@@ -414,3 +414,75 @@ describe('the silent microphone', () => {
     expect(units).toHaveLength(count);
   });
 });
+
+describe('lines wait for the reply route to settle (fix round 3)', () => {
+  const open = (ready: (() => Promise<void> | null) | undefined) => {
+    const sent: (string | Uint8Array)[] = [];
+    let listeners!: PluginSocketListeners;
+    const client = {
+      socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+        listeners = given;
+        return { send: (frame: string | Uint8Array) => void sent.push(frame), close: () => undefined };
+      },
+    };
+    const player: ReplyPlayer = {
+      position: () => undefined,
+      play: () => undefined,
+      stop: () => undefined,
+      remainingMs: () => 0,
+      close: () => undefined,
+      ...(ready === undefined ? {} : { ready }),
+    };
+    const handle = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      { start: async () => undefined, setMuted: () => undefined, stop: () => undefined },
+      {
+        onSnapshot: () => undefined,
+        onWords: () => undefined,
+        onEnded: () => undefined,
+        onMicFailed: () => undefined,
+      },
+      { player },
+    );
+    const speaks = (): number =>
+      sent.filter(frame => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES).length;
+    return { handle, listeners: () => listeners, speaks };
+  };
+
+  test('a line waiting for the stream is not sent while the route settles, and goes when it has', async () => {
+    let settle!: () => void;
+    const r = open(() => new Promise<void>(resolve => (settle = resolve)));
+    r.handle.speak('Hello.'); // before the stream opens
+    r.listeners().onOpen?.();
+    r.handle.speak('And more.'); // after it opened, still before the route settled
+    expect(r.speaks()).toBe(0);
+    settle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.speaks()).toBe(2);
+    r.handle.speak('Later.');
+    expect(r.speaks()).toBe(3);
+  });
+
+  test('a stream that ends while the route settles never sends them', async () => {
+    let settle!: () => void;
+    const r = open(() => new Promise<void>(resolve => (settle = resolve)));
+    r.handle.speak('Hello.');
+    r.listeners().onOpen?.();
+    r.handle.stop();
+    settle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.speaks()).toBe(0);
+  });
+
+  test('Direct (no pending route): lines go in the very same turn the stream opens, as they always did', () => {
+    for (const ready of [undefined, () => null]) {
+      const r = open(ready);
+      r.handle.speak('Hello.');
+      r.listeners().onOpen?.();
+      expect(r.speaks()).toBe(1);
+    }
+  });
+});

@@ -16,6 +16,7 @@ import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
+import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
 import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
@@ -61,6 +62,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
+  registerReplyRoute();
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {

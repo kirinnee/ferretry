@@ -1589,6 +1589,44 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
+  test.each(['Stop.', 'Stop, uh.', 'Uh, stop.', 'Okay, stop.'])(
+    'a bare stop (%p) over a playing reply: the cut goes to the ferret once, as plain words to stop and wait, with no (voice) turn',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, LONG);
+      await r.talk(1_000);
+      await r.talk(600, { loud: true }); // the person starts to speak over the reply...
+      r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // ...and the phone cuts it on the stop word
+      await talkThenPause(r);
+      expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+      await r.talk(6_000);
+      expect(r.sent).toHaveLength(1);
+      const message = r.sent[0]?.message ?? '';
+      expect(message).toContain('[cut after: "');
+      expect(message).toContain(
+        '[interrupted: the person stopped you and said nothing else. Stop here: do not continue or repeat your reply',
+      );
+      expect(message).toContain('wait for them to speak');
+      expect(message).not.toContain('(voice)');
+    },
+  );
+
+  test('a cut with no spoken stop (the mute, a tap) over a playing reply sends the plain cut note only: no stop, wait or start-no-work', async () => {
+    const r = await rig({ ...decoding('.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    const message = r.sent[0]?.message ?? '';
+    expect(message).toMatch(/^\[cut after: "[^"]*"\]$/u);
+    expect(message).not.toContain('interrupted');
+  });
+
   test.each(['No.', 'no', 'No!'])(
     'a bare %p over a playing reply is an answer: it is sent to the ferret',
     async said => {

@@ -230,6 +230,38 @@ function dialogKind(lower: string): StartupDialogAction['kind'] | undefined {
   return undefined;
 }
 
+/** The theme picker's heading, as a row of its own: `Choose the text style that looks best…` or `Select theme`. */
+const THEME_HEADING = /^\s*[│|]?\s*(?:choose the text style\b|select theme\b)/iu;
+
+/** Claude's composer drawn below a heading: a flush rule with its flush `❯` / `>` prompt row directly under it. */
+const COMPOSER_RULE = /^[─━]{3,}/u;
+const COMPOSER_PROMPT = /^[❯>](?:\s.*)?$/u;
+/** Codex's prompt row, its `›` in the first column: its composer, or a message of the person's in its transcript. */
+const CODEX_PROMPT_ROW = /^›(?:\s.*)?$/u;
+
+/**
+ * Whether the frame is Claude Code's first-run theme picker: its heading starts a row, a numbered row the cursor sits on
+ * is drawn below it, and no composer of either harness is drawn below it (the picker replaces the composer, and it never
+ * draws Codex's flush `›`). The words alone are not enough: a transcript line or a question that quotes them is not the
+ * picker, and an Enter there would submit or answer something else — on Codex an earlier `› 1. …` message of the
+ * person's under a quoted heading is shaped like the picker's cursor row. The ONE reading of the picker: the startup
+ * action presses Enter on it and the blocking-prompt reader (`paneBlockingPrompt`) names it, so a quote above an idle
+ * prompt is neither answered nor waited on.
+ *
+ * `harness` is the REGISTERED key of the pane's harness where the caller knows it: only Claude Code draws this picker, so
+ * on any other harness's pane it is never shown. Absent, the structure alone decides.
+ */
+export function themePickerShown(pane: string, harness?: string): boolean {
+  if (harness !== undefined && recordedFamilyOfKey(harness) !== 'claude') return false;
+  const rows = pane.replaceAll('\r\n', '\n').split('\n');
+  const heading = rows.findLastIndex(row => THEME_HEADING.test(row));
+  if (heading < 0) return false;
+  const below = rows.slice(heading + 1);
+  if (below.some((row, at) => COMPOSER_RULE.test(row) && COMPOSER_PROMPT.test(below[at + 1] ?? ''))) return false;
+  if (below.some(row => CODEX_PROMPT_ROW.test(row))) return false;
+  return menuOptions(below.join('\n')).some(option => option.selected);
+}
+
 /** `❯ No, exit` / `  Yes, I trust this folder` — a yes/no row drawn with no number, the cursor mark optional. */
 const YES_NO_ROW = /^\s*[│|]?\s*([>›❯»])?\s*((?:yes|no)\b.{0,79})$/iu;
 
@@ -278,8 +310,7 @@ export function startupDialogAction(pane: string, options: StartupDialogOptions 
   const lower = pane.toLowerCase();
   // The theme picker has no wrong answer: every row is a text style, and the harness proceeds on any
   // of them. It is the one dialog that needs no row search.
-  if (lower.includes('choose the text style') || lower.includes('select theme'))
-    return { kind: 'onboarding', keys: ['Enter'] };
+  if (themePickerShown(pane, options.harness)) return { kind: 'onboarding', keys: ['Enter'] };
   const kind = dialogKind(lower);
   if (kind === undefined) return undefined;
   const numbered = menuOptions(pane);

@@ -68,6 +68,8 @@ export interface HarnessQueueOptions {
 export interface HarnessInterrupted {
   readonly pressed: boolean;
   readonly working?: boolean;
+  /** The stop key was withheld: the pane showed an open structured-question form (`RunnerStopOutcome.questionOpen`). */
+  readonly questionOpen?: true;
 }
 
 /** What {@link FerretHarness.askedQuestion} reads: the hook's payload, when it was written, and the proved transcript. */

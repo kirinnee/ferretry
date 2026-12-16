@@ -1361,3 +1361,68 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
     });
   }
 });
+
+describe('the reply route is settled before the microphone captures (fix round 3)', () => {
+  test('a live hook that returns a promise holds the start: no encoder is opened and no unit is made until it resolves', async () => {
+    const f = fake(16_000);
+    const log = { encoded: 0 };
+    let opened = 0;
+    let settle!: () => void;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf(log)(linkClass);
+      },
+      undefined,
+      () => new Promise<void>(resolve => (settle = resolve)),
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    expect(opened).toBe(0); // waiting for the route
+    settle();
+    await started;
+    expect(opened).toBe(1);
+  });
+
+  test('stopped while the route is settling: the tracks are released and nothing is built', async () => {
+    const f = fake(16_000);
+    let opened = 0;
+    let settle!: () => void;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf({ encoded: 0 })(linkClass);
+      },
+      undefined,
+      () => new Promise<void>(resolve => (settle = resolve)),
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    mic.stop();
+    settle();
+    await started;
+    expect(opened).toBe(0);
+    expect(f.trackStops()).toBe(1);
+  });
+
+  test('Direct: a live hook that returns nothing adds no wait — the encoder opens in the same turn as before', async () => {
+    const f = fake(16_000);
+    let opened = 0;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf({ encoded: 0 })(linkClass);
+      },
+      undefined,
+      () => undefined,
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    // One microtask round after the capture is granted is all the encoder needs: nothing waits on the hook.
+    for (let round = 0; round < 3; round += 1) await Promise.resolve();
+    expect(opened).toBe(1);
+    await started;
+  });
+});

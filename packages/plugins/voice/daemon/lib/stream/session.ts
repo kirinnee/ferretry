@@ -503,6 +503,7 @@ export class VoiceStream implements SocketHandler {
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
+    if (drop === 'stop_word') this.deliverer.bareStopped();
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
     const words = this.held.join(text);

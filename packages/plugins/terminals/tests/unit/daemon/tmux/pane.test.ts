@@ -9,7 +9,9 @@ import {
   paneShowsActiveWork,
   paneShowsCompacting,
   paneShowsPermissionPrompt,
+  paneShowsQuestionForm,
   promptIsReady,
+  QUESTION_FORM_SAYS,
 } from '../../../../daemon/lib/tmux/pane.ts';
 
 /** Claude 2.1.281's one-shot auto-mode dialog, as a bypass agent showed it: rows with no numbers. */
@@ -197,7 +199,7 @@ describe('paneBlockingPrompt', () => {
       'Do you trust the contents of this directory?\n› 1. Yes, continue',
       'Trust this folder? Codex can read, edit, and run files here\n› 1. Trust and continue',
       'Opening will not change saved trust.\n› 1. Open restricted',
-      'Choose the text style that looks best with your terminal',
+      'Choose the text style that looks best with your terminal\n\n ❯ 1. Dark mode ✔\n   2. Light mode',
       'Detected a custom API key\nDo you want to use this API key?',
       '❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is',
     ].map(paneBlockingPrompt);
@@ -214,6 +216,33 @@ describe('paneBlockingPrompt', () => {
       'Use the custom API key it detected?',
       'Resume from a summary, or the full session?',
     ]);
+  });
+
+  it('3449 r2: should name the theme picker by its structure, never its heading quoted above an idle composer', () => {
+    const rule = '─'.repeat(40);
+    const quoted = [
+      '  Choose the text style that looks best with your terminal',
+      '',
+      '❯ 1. pick dark mode for me',
+      '',
+      rule,
+      '❯ ',
+      rule,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    ].join('\n');
+    const picker = [
+      " Let's get started.",
+      '',
+      ' Choose the text style that looks best with your terminal',
+      ' To change this later, run /theme',
+      '',
+      ' ❯ 1. Dark mode ✔',
+      '   2. Light mode',
+    ].join('\n');
+
+    should(paneBlockingPrompt(quoted)).be.undefined();
+    should(paneBlockingPrompt('Choose the text style that looks best')).be.undefined();
+    should(paneBlockingPrompt(picker)).equal('Choose a text style (first-run setup)');
   });
 
   it('should name nothing for an idle prompt, a working turn or a permission prompt', () => {
@@ -647,5 +676,210 @@ describe('the words of a busy or blocked screen, read only where the harness dra
       ready: false,
       idle: false,
     });
+  });
+});
+
+describe('an open structured-question form', () => {
+  const FORM = readFileSync(
+    join(import.meta.dir, '../../../fixtures/composer/claude-2.1.327-question-form-queued.txt'),
+    'utf8',
+  );
+
+  it('should be read on the real Claude frame that draws a queued message above it', () => {
+    should(paneShowsQuestionForm(FORM)).equal(QUESTION_FORM_SAYS);
+  });
+
+  it("should be read on Codex's footer and Claude's review page (the line shapes, not a capture)", () => {
+    should(paneShowsQuestionForm('Question 1/2\n\ntab to add notes | enter to submit answer | esc to interrupt')).equal(
+      QUESTION_FORM_SAYS,
+    );
+    should(
+      paneShowsQuestionForm('Review your answers\n\n ● Which colour?\n   → Red\n\n❯ 1. Submit answers\n  2. Cancel'),
+    ).equal(QUESTION_FORM_SAYS);
+  });
+
+  it('should not be read on an idle composer, prose quoting a footer, or a footer that scrolled away', () => {
+    const idle = ['────────', '❯ tha tios fine*', '────────', '  ⏵⏵ bypass permissions on'].join('\n');
+    const prose = [
+      '● The footer reads "Enter to select · ↑/↓ to navigate · Esc to cancel" at the bottom.',
+      '────',
+      '❯ ',
+      '────',
+    ].join('\n');
+    const scrolled = ['Enter to select · ↑/↓ to navigate · Esc to cancel', '● Answered.', 'a', 'b', '❯ '].join('\n');
+
+    should(paneShowsQuestionForm(idle)).be.undefined();
+    should(paneShowsQuestionForm(prose)).be.undefined();
+    should(paneShowsQuestionForm(scrolled)).be.undefined();
+  });
+
+  it('3449 r1: should be read on every recorded Claude and Codex form page, and on none of the closed ones', () => {
+    const FORMS = join(import.meta.dir, '../../../../../conversation/tests/fixtures/question-forms');
+    const pages = [
+      ...readdirSync(FORMS).filter(name => name.endsWith('.txt') && !name.endsWith('.history.txt')),
+      ...['fresh', 'mismatch', 'partial'].flatMap(dir =>
+        readdirSync(join(FORMS, 'claude-2.1.281-tabs4', dir)).map(name => join('claude-2.1.281-tabs4', dir, name)),
+      ),
+    ];
+    // The three frames recorded after the form closed (the composer is back).
+    const closed = new Set(
+      ['fresh/010.txt', 'mismatch/014.txt', 'partial/006.txt'].map(name => `claude-2.1.281-tabs4/${name}`),
+    );
+    should(pages.length).be.above(30);
+    for (const page of pages)
+      should(paneShowsQuestionForm(readFileSync(join(FORMS, page), 'utf8'))).equal(
+        closed.has(page) ? undefined : QUESTION_FORM_SAYS,
+        page,
+      );
+  });
+
+  it('3449 r1: should be read on the footer as a narrow pane wraps it and as vim mode and an editor hint reshape it', () => {
+    const rows = (...footer: string[]) => ['❯ 1. Red', '  3. Type something.', '', ...footer].join('\n');
+    const shapes = [
+      ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Nano · Esc to cancel'],
+      ['Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in', 'Nano · Esc to cancel'],
+      ['-- INSERT -- Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- Enter to select · Tab/Arrow keys to navigate'],
+      ['Enter to select · Tab/Arrow keys to navigate · Esc to', 'cancel'],
+      // 3449 fix4: Claude 2.1.327 with vim mode draws a middot after the mode label (recorded, r4).
+      ['-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano'],
+      ['-- INSERT -- · Enter to select · ↑/↓ (or Tab/Arrow keys) to navigate · ctrl+g to edit in Vim'],
+      ['-- INSERT -- · Enter', 'to select ·', 'Tab/Arrow keys to', 'navigate · ctrl+g to', 'edit in nano'],
+      ['-- INSERT -- · Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in nano · Esc to cancel'],
+    ];
+
+    for (const footer of shapes) should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer[0]);
+    should(
+      paneShowsQuestionForm(rows('The footer says Enter to select · Tab/Arrow keys to navigate here')),
+    ).be.undefined();
+  });
+
+  it('3449 r2: should be read on the footer wrapped early, the navigation hint split across rows as at 40 columns', () => {
+    const rows = (...footer: string[]) => ['❯ 1. Red', '  3. Type something.', '', ...footer].join('\n');
+    const shapes = [
+      ['Enter to select · Tab/Arrow keys to', 'navigate · Esc to cancel'],
+      ['Enter to select · Tab/Arrow keys to navi', 'gate · Esc to cancel'],
+      ['Enter to select · Tab/Arrow', 'keys to navigate · Esc to', 'cancel'],
+      ['Enter to select ·', 'Tab/Arrow keys to navigate ·', 'Esc to cancel'],
+      ['-- INSERT -- Enter to select · ↑/↓ to', 'navigate · ctrl+g to edit in Vim'],
+    ];
+
+    for (const footer of shapes)
+      should(paneShowsQuestionForm(rows(...footer))).equal(QUESTION_FORM_SAYS, footer.join(' / '));
+    // Rows a blank row sets apart are not one footer, and the composer's rule below a wrapped footer still rules it out.
+    should(
+      paneShowsQuestionForm(rows('Enter to select · Tab/Arrow keys to', '', 'navigate · Esc to cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(
+        ['● Done.', '────────', '❯ Enter to select · Tab/Arrow keys to', '  navigate · Esc to cancel', '────────'].join(
+          '\n',
+        ),
+      ),
+    ).be.undefined();
+  });
+
+  it('3449 r1: should not be read on form words typed into a composer: the composer’s own rule sits below them', () => {
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(paneShowsQuestionForm(composer('❯ one thing', '  Ready to submit your answers?'))).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ Ready to submit your answers?', '  ❯ 1. Submit answers', '  2. Cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ x', '  Enter to select · ↑/↓ to navigate · Esc to cancel')),
+    ).be.undefined();
+    should(paneShowsQuestionForm('› note\n  enter to submit answer\n\n  ? for shortcuts')).be.undefined();
+  });
+
+  it('3449 fix4: should read the review page by its heading and its Submit / Cancel choices ending the frame', () => {
+    const review = (...below: string[]) =>
+      [
+        '────────',
+        '←  ☒ Colour  ☒ Size  ✔ Submit  →',
+        '',
+        'Review your answers',
+        '',
+        ' ● Which colour?',
+        '   → Red',
+        ' ● Which size?',
+        '   → Small',
+        '',
+        ...below,
+      ].join('\n');
+
+    should(paneShowsQuestionForm(review('❯ 1. Submit answers', '  2. Cancel', ''))).equal(QUESTION_FORM_SAYS);
+    should(paneShowsQuestionForm(review('  1. Submit answers', '❯ 2. Cancel'))).equal(QUESTION_FORM_SAYS);
+    should(
+      paneShowsQuestionForm(review('Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel')),
+    ).equal(QUESTION_FORM_SAYS);
+    // The heading alone, or choices without it, are not the page.
+    should(paneShowsQuestionForm(review('Nothing else'))).be.undefined();
+    should(paneShowsQuestionForm('● ok\n\n❯ 1. Submit answers\n  2. Cancel')).be.undefined();
+  });
+
+  it('3449 fix4: should not read the review heading or its choices quoted in a transcript or typed into a composer', () => {
+    const quote = ['● The page said:', '  Review your answers', '  ❯ 1. Submit answers', '    2. Cancel'];
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(
+      paneShowsQuestionForm([...quote, '────────', '❯ ', '────────', '  ⏵⏵ bypass permissions on'].join('\n')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(composer('❯ Review your answers', '  ❯ 1. Submit answers', '  2. Cancel')),
+    ).be.undefined();
+    should(paneShowsQuestionForm(composer('❯ x', '  Review your answers'))).be.undefined();
+  });
+
+  it('3449 fix5: should read the review page a short pane clips: Cancel cut off, then the heading too', () => {
+    const answers = [' ● Which colour?', '   → Red', ' ● Which size?', '   → Small', '', '❯ 1. Submit answers'];
+    // Claude 2.1.327 at 8 rows: the heading is the top row and `2. Cancel` is cut off below.
+    should(paneShowsQuestionForm(['Review your answers', '', ...answers].join('\n'))).equal(QUESTION_FORM_SAYS);
+    // At 5 rows the heading is cut as well.
+    should(paneShowsQuestionForm(answers.slice(1).join('\n'))).equal(QUESTION_FORM_SAYS);
+    // The older 2.1.281 frame with its heading scrolled out: the question line, Submit and Cancel.
+    should(
+      paneShowsQuestionForm(['Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel', ''].join('\n')),
+    ).equal(QUESTION_FORM_SAYS);
+    // Not clipped, not a page: a rule above the choice, or choices with anything after them.
+    should(paneShowsQuestionForm(['────────', ...answers.slice(1)].join('\n'))).be.undefined();
+    should(paneShowsQuestionForm([...answers, '  2. Cancel', '  3. Chat about this'].join('\n'))).be.undefined();
+  });
+
+  it('3449 fix5: should still not read a clipped-looking choice quoted in a draft or transcript', () => {
+    const composer = (...draft: string[]) =>
+      ['● Done.', '────────', ...draft, '────────', '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+
+    should(paneShowsQuestionForm(composer('❯ x', '  ❯ 1. Submit answers'))).be.undefined();
+    should(paneShowsQuestionForm(composer('❯ Ready to submit your answers?', '  ❯ 1. Submit answers'))).be.undefined();
+    should(
+      paneShowsQuestionForm(
+        ['● The page said', '  Ready to submit your answers?', '  ❯ 1. Submit answers', '', '❯ '].join('\n'),
+      ),
+    ).be.undefined();
+  });
+
+  it('3449 r3: should not be read on form words with anything drawn below them, whatever the harness', () => {
+    const codexIdle = (...quote: string[]) =>
+      ['• It said:', ...quote, '', '› Ask Codex to do anything', '', '  gpt-5 default · ~/work'].join('\n');
+
+    should(paneShowsQuestionForm(codexIdle('  Ready to submit your answers?', '  1. Submit answers'))).be.undefined();
+    should(
+      paneShowsQuestionForm(codexIdle('Enter to select · Tab/Arrow keys to navigate · Esc to cancel')),
+    ).be.undefined();
+    should(
+      paneShowsQuestionForm(codexIdle('Enter to select · Tab/Arrow keys to navigate and wraps at 40', 'columns.')),
+    ).be.undefined();
+    // The footer must be read whole: words after the navigation hint are not one of its shapes.
+    should(
+      paneShowsQuestionForm('❯ 1. Red\n\nEnter to select · Tab/Arrow keys to navigate and wraps at 40'),
+    ).be.undefined();
+  });
+
+  it('should stay the question service’s, never a harness dialog the turn look reads as stuck', () => {
+    should(paneBlockingPrompt(FORM)).be.undefined();
   });
 });

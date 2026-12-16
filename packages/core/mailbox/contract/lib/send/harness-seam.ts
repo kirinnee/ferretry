@@ -10,7 +10,8 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { ApiError, REFUSAL_SENTENCES } from '@ferretry/kernel/contract';
 import type { TurnStopped } from './interrupt.ts';
-import { composerOccupiedRefusal, composerUnreadableRefusal } from './types.ts';
+import { composerOccupiedRefusal, composerUnreadableRefusal, SendRefused, type SendTarget } from './types.ts';
+import { authorizeSend } from './policy.ts';
 import { SessionSendError } from './errors.ts';
 import { tryParseSessionId } from '../../session-id.ts';
 import type { SendSenderKind } from '../../stores.ts';
@@ -200,6 +201,30 @@ export class TypingHeld extends SessionSendError {
 }
 
 /**
+ * The ferret is holding an unanswered structured question, so NOTHING was typed (`authorizeSend`'s refusal, the same
+ * sentence). Its own class because a queued message must WAIT for the answer, not fail: the question can open after the
+ * queue's look and before the send path's own check, and the queue retries it once the question is answered.
+ */
+export class QuestionPending extends SessionSendError {
+  constructor(message: string) {
+    super('refused', message);
+  }
+}
+
+/**
+ * {@link authorizeSend} for a typing send: every other refusal is thrown as it is, and a refusal for the pending question
+ * ALONE is thrown as {@link QuestionPending}, which the queue waits on.
+ */
+export function authorizeOrAwaitQuestion(target: SendTarget): void {
+  authorizeSend({ ...target, pendingQuestion: undefined }, []);
+  try {
+    authorizeSend(target, []);
+  } catch (error) {
+    throw error instanceof SendRefused ? new QuestionPending(error.message) : error;
+  }
+}
+
+/**
  * THE TYPING HOLD AT THE WRITE BOUNDARY (owner idea A563): one fresh look, and the ONE common policy ({@link
  * heldForTyping}), run immediately before a key, a paste or an Enter of the daemon's own reaches the pane, after every
  * readiness wait that came before it. A person's own write (`human`) is never held, and a pane that cannot be read
@@ -297,6 +322,7 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
           return {
             pressed: interrupted.value.pressed,
             ...(interrupted.value.working === undefined ? {} : { working: interrupted.value.working }),
+            ...(interrupted.value.questionOpen === true ? { questionOpen: true as const } : {}),
           };
         },
       };

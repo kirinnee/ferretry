@@ -29,6 +29,7 @@ import {
   paneBlockingPermission,
   paneBlockingPrompt,
   paneResponded,
+  paneShowsQuestionForm,
   readComposer,
   retryDelays,
   startupSettleStep,
@@ -156,7 +157,8 @@ export function blockedByDialog(visible: string): boolean {
   return (
     paneBlockingPrompt(visible) !== undefined ||
     paneBlockingPermission(visible) !== undefined ||
-    paneBlockingDialog(visible) !== undefined
+    paneBlockingDialog(visible) !== undefined ||
+    paneShowsQuestionForm(visible) !== undefined
   );
 }
 
@@ -190,7 +192,10 @@ export class TmuxPaneDelivery {
     for (let attempt = 0; attempt < delays.length; ) {
       const frame = await captureFrame(this.tmux, session);
       blocked =
-        paneBlockingPrompt(frame.visible) ?? paneBlockingPermission(frame.visible) ?? paneBlockingDialog(frame.visible);
+        paneBlockingPrompt(frame.visible) ??
+        paneBlockingPermission(frame.visible) ??
+        paneBlockingDialog(frame.visible) ??
+        paneShowsQuestionForm(frame.visible);
       const step = nextReadinessStep(frame, attemptsByKind, options);
       if (step.kind === 'ready') return;
       if (step.kind === 'exited' || step.kind === 'stuck')
@@ -318,9 +323,10 @@ export class TmuxPaneDelivery {
       // background agent's permission prompt was up beside marge's turn on 2026-11-06. Nothing is pressed; the send
       // is typed and unconfirmed, and the stranded-send repair presses only at an undialogued pane.
       if (
-        before.screen === undefined
+        paneShowsQuestionForm(before.visible) !== undefined ||
+        (before.screen === undefined
           ? blockedByDialog(before.visible)
-          : !before.screen.atPrompt || composerLanding(before, text, evidence === 'placeholder') !== evidence
+          : !before.screen.atPrompt || composerLanding(before, text, evidence === 'placeholder') !== evidence)
       )
         throw new ComposerUnconfirmedError(
           `the turn was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,

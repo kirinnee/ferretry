@@ -79,8 +79,8 @@ export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
   echo?: MicEcho,
-  /** Told the moment the capture is granted (the microphone is open), before the encoder is made. */
-  live: () => void = ignore,
+  /** Told the moment the capture is granted (the microphone is open), before the encoder is made; a promise it returns is awaited before any sound is captured. */
+  live: () => void | Promise<void> = ignore,
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
@@ -245,7 +245,15 @@ export function browserMic(
         for (const track of granted.getTracks()) track.stop();
         return;
       }
-      live();
+      // Where the reply route is being chosen the start waits for it: nothing is captured, so no turn is sent, before it settles.
+      const routing = live();
+      if (routing !== undefined) {
+        await routing;
+        if (wanted !== generation) {
+          for (const track of granted.getTracks()) track.stop();
+          return;
+        }
+      }
       const opened = await openEncoder(linkClass);
       if (wanted !== generation) {
         opened.close();
