@@ -85,6 +85,7 @@ export function sendApi({
             ...(caller.kind === 'ferret' ? { senderSessionId: caller.ferret } : {}),
             ...(caller.kind === 'warden' ? { warden: true as const } : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
+            ...(caller.kind === 'loops' ? { loops: true as const } : {}),
           }),
         );
       } catch (error) {

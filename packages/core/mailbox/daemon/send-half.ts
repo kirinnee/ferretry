@@ -732,6 +732,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     readonly warden?: true;
     /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
     readonly agenda?: true;
+    /** The loops runner is speaking (`ConversationCaller` `loops`): typed bare, recorded as the daemon's own, never reviving. */
+    readonly loops?: true;
     /**
      * The daemon itself is the sender (a failed-send notice): recorded as the daemon's own under the Delivery feature,
      * with no sender session, so nothing retries it and a notice that cannot be delivered never notifies anybody.
@@ -849,7 +851,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         attempt: 1,
         attemptAt: at,
         senderKind:
-          request.warden === true || request.notice === true || request.agenda === true
+          request.warden === true || request.notice === true || request.agenda === true || request.loops === true
             ? 'daemon'
             : request.senderSessionId === undefined
               ? 'human'
@@ -857,6 +859,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
         ...(request.warden === true ? { by: { kind: 'ferretry' as const, feature: 'Warden' } } : {}),
         ...(request.agenda === true ? { by: { kind: 'ferretry' as const, feature: 'Agenda' } } : {}),
+        ...(request.loops === true ? { by: { kind: 'ferretry' as const, feature: 'Loops' } } : {}),
         ...(request.notice === true ? { by: { kind: 'ferretry' as const, feature: 'Delivery' } } : {}),
         // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
         ...(request.by === undefined ? {} : { by: request.by }),
@@ -924,7 +927,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
     request.warden !== true &&
     request.now !== true &&
     hasClaudeChannel(target.harness) &&
-    (request.senderSessionId !== undefined || request.notice === true || request.agenda === true) &&
+    (request.senderSessionId !== undefined ||
+      request.notice === true ||
+      request.agenda === true ||
+      request.loops === true) &&
     deps.claude?.connected(ferret) === true;
   /**
    * A channel send the transcript never showed Claude receiving (the receipt window ran out; the tracker calls this once
@@ -1011,7 +1017,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const neverRevives = (request: TypedSend): SessionSendError =>
     new SessionSendError(
       'refused',
-      `the ferret is stopped and ${request.monitor === true ? 'a wake' : 'an Agenda message'} never revives it, so nothing was typed`,
+      `the ferret is stopped and ${request.monitor === true ? 'a wake' : request.loops === true ? 'a loops message' : 'an Agenda message'} never revives it, so nothing was typed`,
     );
   const typeLocked = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     // A ferret that has stopped has no pane to type into: the message revives it (see {@link reviveLocked}).
@@ -1020,7 +1026,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // Agenda's own words and a monitor's wake never revive: a nudge is no reason to start a ferret the owner (or its own end)
       // stopped, and a wake queued behind a gate reaches here after the stop. Refused before any record, so nothing is typed,
       // nothing is kept, and nothing is recorded under the owner's name.
-      if (request.agenda === true || request.monitor === true) throw neverRevives(request);
+      if (request.agenda === true || request.loops === true || request.monitor === true) throw neverRevives(request);
       // OUTSIDE the ferret's mutation queue: the revive IS a resume, which takes that queue itself (it is not re-entrant).
       return await reviveLocked(ferret, request);
     }
@@ -1062,13 +1068,15 @@ export function buildSendHalf(deps: SendHalfDeps) {
         ? { kind: 'ferretry', feature: 'Warden' }
         : request.agenda === true
           ? { kind: 'ferretry', feature: 'Agenda' }
-          : request.notice === true
-            ? request.by?.kind === 'ferretry' && request.by.feature !== undefined
-              ? { kind: 'ferretry', feature: request.by.feature }
-              : { kind: 'ferretry', feature: 'Delivery' }
-            : request.senderSessionId === undefined
-              ? undefined
-              : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) },
+          : request.loops === true
+            ? { kind: 'ferretry', feature: 'Loops' }
+            : request.notice === true
+              ? request.by?.kind === 'ferretry' && request.by.feature !== undefined
+                ? { kind: 'ferretry', feature: request.by.feature }
+                : { kind: 'ferretry', feature: 'Delivery' }
+              : request.senderSessionId === undefined
+                ? undefined
+                : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) },
     );
     // What the transcript will hold is the message, or the pointer typed for it.
     const accepted = await accepting(ferret, request, text, fromName, {
@@ -1376,7 +1384,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
             ? { warden: true as const }
             : request.by?.kind === 'ferretry' && request.by.feature === 'Agenda'
               ? { agenda: true as const }
-              : { notice: true as const }),
+              : request.by?.kind === 'ferretry' && request.by.feature === 'Loops'
+                ? { loops: true as const }
+                : { notice: true as const }),
           ...(request.by?.kind === 'ferretry' && request.by.feature === 'Monitor' ? { monitor: true as const } : {}),
         }),
       // A message waiting on a person is refused here, as it always was: it is not carried to wait behind a question.
@@ -1394,7 +1404,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Agenda's own words and a monitor's wake never revive a stopped ferret: refused before anything is kept.
-    if ((request.agenda === true || request.monitor === true) && stopped) throw neverRevives(request);
+    if ((request.agenda === true || request.loops === true || request.monitor === true) && stopped)
+      throw neverRevives(request);
     // The ferret's terminal is opened first, as the typing send opens it: a ferret with no terminal to reach, or one
     // Ferrets will not let this caller touch, is refused here in plain words, before anything is kept or queued.
     if (!stopped) await timing.step(ferret, request.sendId, 'bindMs', async () => await terminal.bind(ferret));
@@ -1402,6 +1413,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const daemon =
       request.warden === true ||
       request.agenda === true ||
+      request.loops === true ||
       request.notice === true ||
       request.monitor === true ||
       unnamedAgent;
