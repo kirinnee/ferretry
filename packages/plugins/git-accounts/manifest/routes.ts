@@ -6,6 +6,7 @@ import {
   GIT_ACCOUNT_AUDIT_SKIP,
   GIT_ACCOUNT_CAPS,
   GIT_ACCOUNT_GH_GUARD,
+  GIT_ACCOUNT_GRANT_GUARD,
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
   GIT_ACCOUNT_MERGE_GUARD,
@@ -117,6 +118,35 @@ export const GIT_ACCOUNT_ROUTES = [
     noStore: true,
     audit: GIT_ACCOUNT_AUDIT_SKIP.list,
     guard: GIT_ACCOUNT_MERGE_GUARD,
+  }),
+  // The owner's per-session merge grants (point 21): who may merge is his to give and to take back. Person only; a write is
+  // `secrets.configure` (the passkey step-up from a paired device), like the merge itself.
+  route('GET /v1/git-accounts/merge-grants', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.list,
+    guard: GIT_ACCOUNT_GRANT_GUARD,
+  }),
+  route('PUT /v1/git-accounts/merge-grants/:ferret', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.mergeGranted),
+    guard: GIT_ACCOUNT_GRANT_GUARD,
+    naturallyIdempotent:
+      'a ferret holds one grant; asking again replaces it with an identical one and changes nothing else',
+  }),
+  route('DELETE /v1/git-accounts/merge-grants/:ferret', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.mergeRevoked),
+    guard: GIT_ACCOUNT_GRANT_GUARD,
+    naturallyIdempotent: GONE,
   }),
   // The optional project-settings backup (owner Q6). A person's switch and restore are `fleet.configure` (the passkey
   // step-up from a paired device); the two reads are `secrets.use`.

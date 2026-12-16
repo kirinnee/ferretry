@@ -45,8 +45,8 @@ export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeCons
 
 /**
  * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
- * nothing; a standing merge consent (`consent.merge: always`) lets every ferret of the project merge without asking, so
- * any rise in authority (never < ask < always), including removing never, waits for the owner.
+ * nothing; a standing merge consent (`consent.merge: always`) is the suggested default for granting a lead its session (it
+ * allows nothing by itself), so any rise in authority (never < ask < always), including removing never, waits for the owner.
  */
 export function projectSettingsLoosens(
   before: ProjectSettings | undefined,

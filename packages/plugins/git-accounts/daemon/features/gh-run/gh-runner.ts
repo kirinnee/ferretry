@@ -35,7 +35,7 @@ import { ghHelpArgs, splitGhFormat } from '../../lib/gh-format.ts';
 import { fillPlaceholders, isFollowing, judgeGh, namesRepository, withRepository } from './gh-policy.ts';
 import { remoteRepository } from '../../../contract/repository.ts';
 import { ghWriteRefusal } from '../push-check/gh-write.ts';
-import type { MergeConsent, MergeTarget } from '../merge-consent/resolver.ts';
+import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
 import { type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
 
 const PLAIN_RUN_MS = 120_000;
@@ -186,7 +186,11 @@ export class GhRunner {
         account: account.id,
         repo,
       });
-      if (!gate.ok) return refused(gate.sentence, { account: account.id });
+      if (!gate.ok)
+        return refused(gate.sentence, {
+          account: account.id,
+          ...(gate.reason === undefined ? {} : { reason: gate.reason }),
+        });
       argv = gate.argv;
       consent = gate.source;
       merged = gate.target;
@@ -196,7 +200,11 @@ export class GhRunner {
       try {
         if (merged !== undefined && consent !== undefined) {
           const live = await this.deps.consent.dispatch(merged, consent);
-          if (!live.allowed) return refused(live.sentence, { account: account.id });
+          if (!live.allowed)
+            return refused(live.sentence, {
+              account: account.id,
+              ...(live.reason === undefined ? {} : { reason: live.reason }),
+            });
           consent = live.source;
         }
         if (act !== undefined) {
@@ -230,11 +238,16 @@ export class GhRunner {
             },
           });
         }
-        // The audit above and the claim before it both wait: the owner may have changed the setting, or CLAUDE.md, meanwhile.
+        // The audit above and the claim before it both wait: the owner may have changed the setting, or taken back the grant, meanwhile.
         // Consent is looked at once more as the LAST thing before the send, and nothing is awaited between it and the send.
         if (merged !== undefined && consent !== undefined) {
           const last = await this.deps.consent.verify(merged, consent);
-          if (!last.allowed) return refused(last.sentence, { account: account.id, ...consentDetail(consent) });
+          if (!last.allowed)
+            return refused(last.sentence, {
+              account: account.id,
+              ...consentDetail(consent),
+              ...(last.reason === undefined ? {} : { reason: last.reason }),
+            });
         }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
@@ -279,7 +292,7 @@ export class GhRunner {
    * Decides a ferret's merge on the pull request as GitHub has it right now. A refusal is a sentence that says how to get
    * consent. A yes from the owner is bound to the head commit: the run is pinned to it with `--match-head-commit`, so what
    * merges is what the owner was shown. `--admin` (skip the repository's rules) is never a ferret's; `--auto` (merge
-   * later, at some other commit) needs standing consent.
+   * later, at some other commit) needs the owner's session grant.
    */
   async #mergeGate(
     ferret: string,
@@ -290,7 +303,11 @@ export class GhRunner {
       readonly repo: string | undefined;
     },
   ): Promise<Gate> {
-    const no = (sentence: string): Gate => ({ ok: false, sentence });
+    const no = (sentence: string, reason?: MergeRefusal): Gate => ({
+      ok: false,
+      sentence,
+      ...(reason === undefined ? {} : { reason }),
+    });
     if (context.project === undefined) return no(NO_PROJECT);
     if (act.kind === 'invalid')
       return no(
@@ -347,9 +364,9 @@ export class GhRunner {
       if (act.kind === 'pr' && act.cancel)
         return { ok: true, argv: ['pr', 'merge', String(number), '-R', repo, '--disable-auto'] };
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
-      if (!verdict.allowed) return no(verdict.sentence);
-      // Standing consent keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
-      // merged on that consent. (One-time consent is the owner's yes to the head they were shown, so a pin there is dropped.)
+      if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
+      // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
+      // merged on that grant. (The owner's yes is to the head they were shown, so a pin there is dropped.)
       if (
         act.kind === 'pr' &&
         act.matchHead !== undefined &&
@@ -432,6 +449,7 @@ export class GhRunner {
       exitCode?: number;
       consent?: string;
       consentRef?: string;
+      reason?: string;
     },
   ): Promise<void> {
     const { account, ...rest } = detail;
@@ -456,10 +474,8 @@ const signedInAs = (account: GitAccount): string =>
 /** Where a merge's consent came from, as the audit line says it: the kind and the one id that names it (never a line of text). */
 function consentDetail(source: MergeConsentSource): { consent: string; consentRef?: string } {
   switch (source.kind) {
-    case 'settings':
-      return { consent: 'settings' };
-    case 'claude-md':
-      return { consent: 'claude-md', consentRef: `${source.path}@${source.sha.slice(0, 12)}` };
+    case 'session-grant':
+      return { consent: 'session-grant', consentRef: source.ferret };
     case 'owner-yes':
       return { consent: 'owner-yes', consentRef: source.ask };
   }
@@ -472,7 +488,7 @@ type Gate =
       readonly source?: MergeConsentSource;
       readonly target?: MergeTarget;
     }
-  | { readonly ok: false; readonly sentence: string };
+  | { readonly ok: false; readonly sentence: string; readonly reason?: MergeRefusal };
 
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';

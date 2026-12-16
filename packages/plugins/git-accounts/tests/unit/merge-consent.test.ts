@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { MergeClaimsState, MergeRequestsState } from '../../contract/index.ts';
+import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../contract/index.ts';
+import { type Lineage, MergeGrants } from '../../daemon/features/merge-consent/grants.ts';
 import { MergeClaims } from '../../daemon/features/merge-consent/claims.ts';
 import { immediateMergeArgs } from '../../daemon/features/merge-consent/target.ts';
 import type { GitApiAnswer, GitApiCall } from '../../contract/index.ts';
@@ -24,6 +25,7 @@ const missing: GitApiAnswer = { status: 404, body: { message: 'Not Found' }, hea
 
 interface World {
   readonly consent: MergeConsent;
+  readonly disk: MemoryStateFolder;
   readonly store: StubAsksV2Store;
   readonly reads: string[];
   readonly clock: { now: number };
@@ -36,6 +38,14 @@ interface World {
   head: string;
   defaultBranch: string;
   state: string;
+  /** Who started the ferret asking: a lead by default; a helper never merges. */
+  lineage: Lineage;
+  /** Whether the ferret's session is live. */
+  live: boolean;
+  /** The owner's grants, over the same disk as the claims: they survive `restart`. */
+  grants: MergeGrants;
+  /** The owner grants `ferret-1` (the default ferret) leave to merge in the test project. */
+  grant: () => Promise<void>;
   restart: () => MergeConsent;
 }
 
@@ -51,6 +61,8 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     head: HEAD,
     defaultBranch: 'main',
     state: 'open',
+    lineage: { kind: 'lead' } as Lineage,
+    live: true,
   };
   const api = async (_account: unknown, call: GitApiCall): Promise<GitApiAnswer> => {
     reads.push(`${call.method} ${call.path}${call.ifNoneMatch === undefined ? '' : ' (conditional)'}`);
@@ -71,10 +83,23 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     return missing;
   };
   const disk = new MemoryStateFolder();
-  const state = disk.port([MergeClaimsState, MergeRequestsState]);
+  const state = disk.port([MergeClaimsState, MergeRequestsState, MergeGrantsState]);
+  const grants = new MergeGrants({
+    state,
+    lineage: async () => w.lineage,
+    live: async () => w.live,
+    now: () => new Date(clock.now).toISOString(),
+  });
   const restart = () =>
     new MergeConsent({
       state,
+      lineage: async () => w.lineage,
+      grants: new MergeGrants({
+        state,
+        lineage: async () => w.lineage,
+        live: async () => w.live,
+        now: () => new Date(clock.now).toISOString(),
+      }),
       claim: (target, ask) => new MergeClaims(state).claim(target, ask),
       setting: async () => w.setting,
       api,
@@ -94,7 +119,10 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     }
     await new Promise(done => setTimeout(done, 5));
   };
-  return Object.assign(w, { consent: restart(), restart, store, reads, clock, timers, tick });
+  const grant = async (): Promise<void> => {
+    await grants.grant('ferret-1', PROJECT, 'host');
+  };
+  return Object.assign(w, { consent: restart(), disk, restart, store, reads, clock, timers, tick, grants, grant });
 }
 
 const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({
@@ -108,125 +136,286 @@ const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({
   ...extra,
 });
 
-describe('a ferret merges only with consent, and the consent says where it came from', () => {
-  test('the project setting `always` allows, and names itself', async () => {
+describe('a lead merges only on the owner’s grant or yes, and a helper never merges', () => {
+  const SOURCE = { kind: 'session-grant', ferret: 'ferret-1', project: PROJECT } as const;
+
+  test('a lead the owner granted for this project merges, and the source names the grant', async () => {
     const w = world();
-    w.setting = 'always';
-    expect(await w.consent.decide(target())).toEqual({ allowed: true, source: { kind: 'settings', value: 'always' } });
+    await w.grant();
+    expect(await w.consent.decide(target())).toEqual({ allowed: true, source: SOURCE });
+    // Nothing was asked of the owner, and GitHub was not read for it.
+    expect(w.store.asks.size).toBe(0);
     expect(w.reads).toEqual([]);
   });
 
-  test('`never` wins over everything: a CLAUDE.md that says yes, and an owner who would say yes', async () => {
+  test('a lead without a grant gets the owner’s question', async () => {
+    const w = world();
+    const verdict = await w.consent.decide(target());
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
+    expect(w.store.asks.size).toBe(1);
+  });
+
+  test('the project setting `always` allows nothing by itself: the lead is still asked', async () => {
+    const w = world();
+    w.setting = 'always';
+    const verdict = await w.consent.decide(target());
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
+    expect(w.store.asks.size).toBe(1);
+  });
+
+  test('a CLAUDE.md or AGENTS.md line allows nothing by itself: the lead is still asked', async () => {
+    for (const file of ['CLAUDE.md', 'AGENTS.md']) {
+      const w = world();
+      w.files[file] = 'Ferrets may merge pull requests.\n';
+      const verdict = await w.consent.decide(target());
+      expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
+      expect(w.store.asks.size).toBe(1);
+    }
+  });
+
+  test('`never` beats a grant, a CLAUDE.md line and an owner who would say yes', async () => {
     const w = world();
     w.setting = 'never';
     w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    await w.grant();
     const verdict = await w.consent.decide(target());
-    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('never') });
-    // No question was raised for the owner, and GitHub was not even asked.
+    expect(verdict).toMatchObject({ allowed: false, reason: 'never', sentence: expect.stringContaining('never') });
     expect(w.store.asks.size).toBe(0);
     expect(w.reads).toEqual([]);
   });
 
-  test('a CLAUDE.md line on the default branch allows, naming the line, the file and the commit', async () => {
+  test('a helper is refused with the way to hand the pull request to its lead, before anything is read or asked', async () => {
     const w = world();
-    w.files['CLAUDE.md'] = '# App\n\nBe kind.\n- Ferrets may merge pull requests.\n';
-    expect(await w.consent.decide(target())).toEqual({
-      allowed: true,
-      source: {
-        kind: 'claude-md',
-        repo: 'acme/app',
-        path: 'CLAUDE.md',
-        line: 4,
-        text: '- Ferrets may merge pull requests.',
-        sha: HEAD,
-      },
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    const verdict = await w.consent.decide(target());
+    expect(verdict).toMatchObject({ allowed: false, reason: 'helper' });
+    expect(verdict.allowed === false && verdict.sentence).toContain('fy send jonas');
+    expect(w.store.asks.size).toBe(0);
+    expect(w.reads).toEqual([]);
+  });
+
+  test('a helper is refused even with `always`, a CLAUDE.md line and a grant on file', async () => {
+    const w = world();
+    w.setting = 'always';
+    w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    await w.grant();
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: false, reason: 'helper' });
+    expect(await w.consent.decide(target(), { standingOnly: true })).toMatchObject({
+      allowed: false,
+      reason: 'helper',
     });
     expect(w.store.asks.size).toBe(0);
   });
 
-  test('AGENTS.md counts the same way', async () => {
+  test('a ferret Ferrets cannot place is not read as a lead', async () => {
     const w = world();
-    w.files['AGENTS.md'] = 'You may merge.\n';
-    expect(await w.consent.decide(target())).toMatchObject({
-      allowed: true,
-      source: { kind: 'claude-md', path: 'AGENTS.md', line: 1 },
-    });
+    await w.grant();
+    w.lineage = { kind: 'unknown' };
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: false, reason: 'helper' });
   });
 
-  test('the file is read from GitHub at the default branch head, never from a folder: a ferret cannot grant itself leave', async () => {
+  test('a grant is for one project: another project’s merge is still asked', async () => {
     const w = world();
-    // The branch a ferret edits is not the one GitHub names: only the default branch is read, pinned by commit.
-    w.files['CLAUDE.md'] = '# nothing here\n';
+    await w.grant();
+    const other = await w.consent.decide(target({ project: '00000000-0000-4000-8000-000000000002' }));
+    expect(other).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
+  });
+
+  test('a grant is for one ferret: another lead is still asked', async () => {
+    const w = world();
+    await w.grant();
+    const other = await w.consent.decide(target({ ferret: 'ferret-2' }));
+    expect(other).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
+  });
+
+  test('the owner can take a grant back, and the next merge is asked again', async () => {
+    const w = world();
+    await w.grant();
+    expect((await w.consent.decide(target())).allowed).toBe(true);
+    expect(await w.grants.revoke('ferret-1')).toBe(true);
+    expect(await w.grants.revoke('ferret-1')).toBe(false);
     expect(await w.consent.decide(target())).toMatchObject({ allowed: false });
+    expect(w.store.asks.size).toBe(1);
+  });
+
+  test('a grant survives a daemon restart', async () => {
+    const w = world();
+    await w.grant();
+    const after = w.restart();
+    expect((await after.decide(target())).allowed).toBe(true);
+  });
+
+  test('a grant of a session that has ended (archived) does not apply, and is not listed', async () => {
+    const w = world();
+    await w.grant();
+    w.live = false;
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: false });
+    expect(await w.grants.list()).toEqual([]);
+    // It was not deleted by a read: the session coming back brings the grant back.
+    w.live = true;
+    expect((await w.consent.decide(target())).allowed).toBe(true);
+    // When Ferrets says the session is gone for good, the grant goes with it.
+    await w.grants.forget('ferret-1');
+    expect(await w.grants.find('ferret-1', PROJECT)).toBeUndefined();
+  });
+
+  test('a grant is refused for a helper, an unknown ferret and an ended session', async () => {
+    const w = world();
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    const helper = await w.grants.grant('ferret-1', PROJECT, 'host');
+    expect(helper).toMatchObject({ ok: false, status: 409, sentence: expect.stringContaining('jonas') });
+    w.lineage = { kind: 'unknown' };
+    expect(await w.grants.grant('ferret-1', PROJECT, 'host')).toMatchObject({ ok: false, status: 404 });
+    w.lineage = { kind: 'lead' };
+    w.live = false;
+    expect(await w.grants.grant('ferret-1', PROJECT, 'host')).toMatchObject({ ok: false, status: 409 });
+    expect(await w.grants.list()).toEqual([]);
+  });
+
+  test('a grant records who gave it and when, and a re-grant replaces it', async () => {
+    const w = world();
+    await w.grants.grant('ferret-1', PROJECT, 'host');
+    w.clock.now += 5_000;
+    await w.grants.grant('ferret-1', PROJECT, 'device:phone');
+    expect(await w.grants.list(PROJECT)).toEqual([
+      { ferret: 'ferret-1', project: PROJECT, by: 'device:phone', at: new Date(w.clock.now).toISOString() },
+    ]);
+    expect(await w.grants.list('00000000-0000-4000-8000-000000000002')).toEqual([]);
+  });
+
+  test('a damaged or misfiled record is no grant', async () => {
+    const w = world();
+    await w.grant();
+    // A record filed under another ferret's name is no grant for either.
+    const read = await w.disk.port([MergeGrantsState]).read(MergeGrantsState, 'ferret-1');
+    if (!read.ok || read.value === undefined) throw new Error('grant was not written');
+    await w.disk.port([MergeGrantsState]).write(MergeGrantsState, read.value, 'ferret-9');
+    expect(await w.grants.find('ferret-9', PROJECT)).toBeUndefined();
+    expect(await w.grants.find('../escape', PROJECT)).toBeUndefined();
+  });
+
+  test('the file is read from GitHub at the default branch head, never from a folder', async () => {
+    const w = world();
+    w.files['CLAUDE.md'] = '# nothing here\n';
+    const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
+    expect(await w.consent.status(PROJECT, repos)).toMatchObject({ repos: [{ standing: null }], suggestGrant: false });
     expect(w.reads.filter(read => read.includes('/contents/')).every(read => read.startsWith('GET '))).toBe(true);
     expect(w.reads).toContain('GET /repos/acme/app/branches/main');
   });
 
-  test('a negated or conditional CLAUDE.md line is not leave', async () => {
+  test('a CLAUDE.md line on the default branch is standing consent: shown with its line and commit, and it suggests a grant', async () => {
+    const w = world();
+    w.files['CLAUDE.md'] = '# App\n\nBe kind.\n- Ferrets may merge pull requests.\n';
+    const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
+    expect(await w.consent.status(PROJECT, repos)).toEqual({
+      setting: 'ask',
+      repos: [
+        {
+          repo: 'acme/app',
+          standing: {
+            kind: 'claude-md',
+            repo: 'acme/app',
+            path: 'CLAUDE.md',
+            line: 4,
+            text: '- Ferrets may merge pull requests.',
+            sha: HEAD,
+          },
+        },
+      ],
+      suggestGrant: true,
+      grants: [],
+    });
+  });
+
+  test('AGENTS.md counts the same way, and a negated or conditional line, or a veto, is not standing consent', async () => {
+    const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
+    const w = world();
+    w.files['AGENTS.md'] = 'You may merge.\n';
+    expect(await w.consent.status(PROJECT, repos)).toMatchObject({
+      repos: [{ standing: { kind: 'claude-md', path: 'AGENTS.md', line: 1 } }],
+      suggestGrant: true,
+    });
     for (const line of [
       'Ferrets may not merge pull requests.',
       'Ferrets may merge pull requests only after CI is green.',
     ]) {
-      const w = world();
-      w.files['CLAUDE.md'] = `${line}\n`;
-      expect((await w.consent.decide(target())).allowed).toBe(false);
+      const none = world();
+      none.files['CLAUDE.md'] = `${line}\n`;
+      expect(await none.consent.status(PROJECT, repos)).toMatchObject({
+        repos: [{ standing: null }],
+        suggestGrant: false,
+      });
     }
+    const vetoed = world();
+    vetoed.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    vetoed.files['AGENTS.md'] = 'Never merge.\n';
+    expect(await vetoed.consent.status(PROJECT, repos)).toMatchObject({ repos: [{ standing: null }] });
   });
 
-  test('a veto in AGENTS.md ends a grant in CLAUDE.md', async () => {
-    const w = world();
-    w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
-    w.files['AGENTS.md'] = 'Never merge.\n';
-    expect((await w.consent.decide(target())).allowed).toBe(false);
-  });
-
-  test('GitHub unreachable is no leave, never a yes', async () => {
+  test('GitHub unreachable is no standing consent, never a yes', async () => {
     const w = world();
     w.fail = true;
     expect(await w.consent.decide(target())).toMatchObject({ allowed: false });
     expect(await w.consent.status(PROJECT, [{ repo: 'acme/app', account: ACCOUNT as never }])).toEqual({
       setting: 'ask',
       repos: [{ repo: 'acme/app', standing: null, note: expect.stringContaining('could not be asked') }],
+      suggestGrant: false,
+      grants: [],
     });
   });
 
   test('the standing answer is remembered for a minute and then asked again with the ETag', async () => {
     const w = world();
     w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
-    await w.consent.decide(target());
+    const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
+    await w.consent.status(PROJECT, repos);
     const first = w.reads.length;
-    await w.consent.decide(target());
+    await w.consent.status(PROJECT, repos);
     expect(w.reads.length).toBe(first);
     w.clock.now += 61_000;
-    await w.consent.decide(target());
+    await w.consent.status(PROJECT, repos);
     expect(w.reads.some(read => read === 'GET /repos/acme/app (conditional)')).toBe(true);
   });
 
-  test('the status the project page shows names the setting or the line', async () => {
+  test('the status the project page shows names the setting or the line, and suggests a grant for `always`', async () => {
     const w = world();
     const repos = [{ repo: 'acme/app', account: ACCOUNT as never }];
-    w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
-    expect(await w.consent.status(PROJECT, repos)).toMatchObject({
-      setting: 'ask',
-      repos: [{ repo: 'acme/app', standing: { kind: 'claude-md', line: 1, sha: HEAD } }],
+    w.setting = 'always';
+    expect(await w.consent.status(PROJECT, repos)).toEqual({
+      setting: 'always',
+      repos: [{ repo: 'acme/app', standing: { kind: 'settings', value: 'always' } }],
+      suggestGrant: true,
+      grants: [],
     });
     w.setting = 'never';
     expect(await w.consent.status(PROJECT, repos)).toEqual({
       setting: 'never',
       repos: [{ repo: 'acme/app', standing: { kind: 'settings', value: 'never' } }],
+      suggestGrant: false,
+      grants: [],
     });
     expect(await world().consent.status(PROJECT, [{ repo: 'acme/app', account: undefined }])).toMatchObject({
       repos: [{ standing: null, note: expect.stringContaining('Link a GitHub account') }],
     });
   });
+
+  test('the status lists the grants in force in this project', async () => {
+    const w = world();
+    await w.grant();
+    expect(await w.consent.status(PROJECT, [])).toMatchObject({
+      grants: [{ ferret: 'ferret-1', project: PROJECT, by: 'host' }],
+    });
+    expect(await w.consent.status('00000000-0000-4000-8000-000000000002', [])).toMatchObject({ grants: [] });
+  });
 });
 
-describe('without standing consent the owner is asked, once, for this merge', () => {
+describe('without a grant the owner is asked, once, for this merge', () => {
   const owner = (w: World) => w.store.view('agenda');
 
-  test('no agenda, no standing consent: refused with a sentence that says how to get it', async () => {
+  test('no agenda and no grant: refused with a sentence that says how to get leave', async () => {
     const verdict = await world({ asks: false }).consent.decide(target());
-    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('CLAUDE.md') });
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('fy merge grant') });
   });
 
   test('raises one yes/no question about the ferret, and answers "still waiting" while it is open', async () => {
@@ -312,10 +501,10 @@ describe('without standing consent the owner is asked, once, for this merge', ()
     for (let i = 0; i < 3; i += 1) expect((await w.consent.decide(target())).allowed).toBe(false);
   });
 
-  test('the API route needs standing consent: the owner’s one yes cannot be pinned to it', async () => {
+  test('the API route needs the owner’s grant: the owner’s one yes cannot be pinned to it', async () => {
     const w = world();
     const verdict = await w.consent.decide(target(), { standingOnly: true });
-    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('standing consent') });
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('granted'), reason: 'no-grant' });
     expect(w.store.asks.size).toBe(0);
   });
 });
@@ -403,17 +592,43 @@ describe('review regressions: merge authority at dispatch', () => {
     });
   });
 
-  test('unchanged default-branch instructions are conditionally revalidated with 304 at dispatch', async () => {
+  test('dispatch rechecks the grant: taken back after the decision, nothing is dispatched', async () => {
     const w = world();
-    w.files['CLAUDE.md'] = 'You may merge.';
+    await w.grant();
     const first = await w.consent.decide(target());
     if (!first.allowed) throw new Error('grant');
-    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({
-      allowed: true,
-      source: { kind: 'claude-md', sha: HEAD },
-    });
-    expect(w.reads.some(read => read.includes('/contents/CLAUDE.md') && read.endsWith('(conditional)'))).toBe(true);
+    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({ allowed: true });
+    await w.grants.revoke('ferret-1');
+    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({ allowed: false });
   });
+
+  test('dispatch rechecks the project setting and the ferret’s lineage', async () => {
+    const w = world();
+    await w.grant();
+    const first = await w.consent.decide(target());
+    if (!first.allowed) throw new Error('grant');
+    w.setting = 'never';
+    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({ allowed: false, reason: 'never' });
+    w.setting = 'ask';
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({ allowed: false, reason: 'helper' });
+  });
+
+  test('the last look before a send refuses a grant taken back, a helper and never', async () => {
+    const w = world();
+    await w.grant();
+    const source = { kind: 'session-grant' as const, ferret: 'ferret-1', project: PROJECT };
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: true, source });
+    w.setting = 'never';
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'never' });
+    w.setting = 'ask';
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'helper' });
+    w.lineage = { kind: 'lead' };
+    await w.grants.revoke('ferret-1');
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
+  });
+
   const approve = async (w: World, gh: ReturnType<typeof ferretRunner>) => {
     await gh.ferret(['pr', 'merge', '12']);
     const ask = [...w.store.asks.values()].at(-1)!;
@@ -462,7 +677,7 @@ describe('review regressions: merge authority at dispatch', () => {
       expect(gh.ran).toEqual([]);
     }
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['api', '-X', 'PUT', 'repos/acme/app/pulls/0012/merge'])).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toEqual([immediateMergeArgs('acme/app', 12, 'squash', HEAD)]);
@@ -535,37 +750,6 @@ describe('review regressions: merge authority at dispatch', () => {
       refused: expect.stringContaining('Use GitHub to queue it'),
     });
     expect(gh.ran).toEqual([immediateMergeArgs('acme/app', 12, 'squash', HEAD)]);
-  });
-
-  test('dispatch rechecks settings and conditionally fetches revoked standing consent', async () => {
-    const w = world();
-    w.files['CLAUDE.md'] = 'You may merge.';
-    const first = await w.consent.decide(target());
-    if (!first.allowed) throw new Error('grant');
-    w.files['CLAUDE.md'] = 'Never merge.';
-    expect((await w.consent.dispatch(target(), first.source)).allowed).toBe(false);
-    expect(w.reads.filter(read => read === 'GET /repos/acme/app (conditional)')).toHaveLength(1);
-    expect(w.reads).toContain('GET /repos/acme/app/contents/CLAUDE.md?ref=' + HEAD + ' (conditional)');
-    w.setting = 'always';
-    const standing = await w.consent.decide(target());
-    if (!standing.allowed) throw new Error('grant');
-    w.setting = 'never';
-    expect((await w.consent.dispatch(target(), standing.source)).allowed).toBe(false);
-  });
-
-  test('dispatch follows the default branch GitHub currently reports, even while the display cache is fresh', async () => {
-    const w = world();
-    w.files['CLAUDE.md'] = 'You may merge.';
-    const first = await w.consent.decide(target());
-    if (!first.allowed) throw new Error('grant');
-    w.defaultBranch = 'release';
-    w.head = 'b'.repeat(40);
-    expect(await w.consent.dispatch(target(), first.source)).toMatchObject({
-      allowed: true,
-      source: { kind: 'claude-md', sha: 'b'.repeat(40) },
-    });
-    expect(w.reads).toContain('GET /repos/acme/app/branches/release');
-    expect(w.reads).toContain('GET /repos/acme/app/contents/CLAUDE.md?ref=' + 'b'.repeat(40));
   });
 
   test('an approval is bound to the requester as well as the PR head', async () => {
@@ -677,13 +861,16 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused' });
   });
 
-  test('with standing consent it runs, and the audit line names where consent came from', async () => {
+  test('with the owner’s grant it runs, and the audit line names where consent came from', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toEqual([['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD]]);
-    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'succeeded', detail: { consent: 'settings', repo: 'acme/app' } });
+    expect(gh.audits.at(-1)).toMatchObject({
+      outcome: 'succeeded',
+      detail: { consent: 'session-grant', consentRef: 'ferret-1', repo: 'acme/app' },
+    });
   });
 
   test('a merge the tool ran pokes the repository (P10); a refused one pokes nothing', async () => {
@@ -691,21 +878,29 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     await refused.ferret(['pr', 'merge', '12']);
     expect(refused.poked).toEqual([]);
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     await gh.ferret(['pr', 'merge', '12', '--squash']);
     expect(gh.poked).toEqual([{ owner: 'acme', repo: 'app', reason: 'pr_merged' }]);
   });
 
-  test('a CLAUDE.md consent is audited with the file and the commit it was read at', async () => {
+  test('a helper’s merge is refused with the way to its lead, audited with the reason, and nothing runs', async () => {
     const w = world();
+    w.setting = 'always';
     w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    await w.grant();
+    w.lineage = { kind: 'helper', lead: 'jonas' };
     const gh = ferretRunner(w);
-    await gh.ferret(['pr', 'merge', '12']);
-    expect(gh.audits.at(-1)?.detail).toMatchObject({
-      consent: 'claude-md',
-      consentRef: `CLAUDE.md@${HEAD.slice(0, 12)}`,
-    });
+    for (const argv of [
+      ['pr', 'merge', '12', '--squash'],
+      ['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge'],
+    ])
+      expect(await gh.ferret(argv)).toMatchObject({ refused: expect.stringContaining('fy send jonas') });
+    expect(gh.ran).toEqual([]);
+    expect(w.store.asks.size).toBe(0);
+    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'helper', ferret: 'ferret-1' } });
+    // Cancelling a queued auto-merge merges nothing, so a helper may still do it.
+    expect(await gh.ferret(['pr', 'merge', '12', '--disable-auto'])).toMatchObject({ exitCode: 0 });
   });
 
   test('the owner’s yes pins the merge to the commit that was asked about, and is spent by it', async () => {
@@ -723,7 +918,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
 
   test('--admin is never a ferret’s, whatever the consent', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', '12', '--admin'])).toMatchObject({
       refused: expect.stringContaining('--admin'),
@@ -731,7 +926,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(gh.ran).toEqual([]);
   });
 
-  test('--auto needs standing consent: the owner’s one yes would merge a later commit', async () => {
+  test('--auto needs the owner’s grant: the owner’s one yes would merge a later commit', async () => {
     const w = world();
     const gh = ferretRunner(w);
     await gh.ferret(['pr', 'merge', '12']);
@@ -741,13 +936,13 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
       refused: expect.stringContaining('--auto'),
     });
     expect(gh.ran).toEqual([]);
-    w.setting = 'always';
+    await w.grant();
     expect(await gh.ferret(['pr', 'merge', '12', '--auto'])).toMatchObject({ exitCode: 0 });
   });
 
   test('a branch is resolved to its one open pull request; no selector is refused with the way to name one', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', 'feature'])).toMatchObject({ exitCode: 0 });
     expect(await gh.ferret(['pr', 'merge'])).toMatchObject({ refused: expect.stringContaining('gh pr merge 12') });
@@ -755,7 +950,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
 
   test('a pull request that is not open, or not there, is not merged', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     expect(
       await ferretRunner(w, { pull: { state: 'closed', title: 't', head: { sha: HEAD } } }).ferret([
         'pr',
@@ -768,11 +963,11 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     });
   });
 
-  test('the API route is a merge too: standing consent only, and never --method PUT without it', async () => {
+  test('the API route is a merge too: the owner’s grant only, and never --method PUT without it', async () => {
     const w = world();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge'])).toMatchObject({
-      refused: expect.stringContaining('standing consent'),
+      refused: expect.stringContaining('granted'),
     });
     expect(
       await gh.ferret(['api', '-X', 'POST', 'repos/acme/app/merges', '-f', 'base=main', '-f', 'head=x']),
@@ -780,9 +975,9 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
       refused: expect.stringContaining('supported project'),
     });
     expect(gh.ran).toEqual([]);
-    w.setting = 'always';
+    await w.grant();
     expect(await gh.ferret(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge'])).toMatchObject({ exitCode: 0 });
-    expect(gh.audits.at(-1)?.detail).toMatchObject({ consent: 'settings' });
+    expect(gh.audits.at(-1)?.detail).toMatchObject({ consent: 'session-grant' });
   });
 
   test('a read of the merge endpoint, and a person’s own merge, are not gated', async () => {
@@ -799,7 +994,7 @@ describe('consent is looked at again as the last step before the send', () => {
 
   test('standing consent revoked in the settings while the audit is pending: nothing is sent', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w, {
       duringAudit: async event => {
         if (event.includes('merge')) w.setting = 'never';
@@ -809,27 +1004,27 @@ describe('consent is looked at again as the last step before the send', () => {
     expect(gh.ran).toEqual([]);
   });
 
-  test('a settings grant withdrawn to ask-me while the audit is pending: nothing is sent', async () => {
+  test('the ferret turning out to be a helper while the audit is pending: nothing is sent', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w, {
       duringAudit: async event => {
-        if (event.includes('merge')) w.setting = 'ask';
+        if (event.includes('merge')) w.lineage = { kind: 'helper', lead: 'jonas' };
       },
     });
     expect(await gh.ferret(merging())).toHaveProperty('refused');
     expect(gh.ran).toEqual([]);
   });
 
-  test('CLAUDE.md consent withdrawn on the default branch while the audit is pending: nothing is sent', async () => {
+  test('the grant taken back while the audit is pending: nothing is sent', async () => {
     const w = world();
-    w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+    await w.grant();
     const gh = ferretRunner(w, {
       duringAudit: async event => {
-        if (event.includes('merge')) w.files['CLAUDE.md'] = 'Never merge.\n';
+        if (event.includes('merge')) await w.grants.revoke('ferret-1');
       },
     });
-    expect(await gh.ferret(merging())).toMatchObject({ refused: expect.stringContaining('CLAUDE.md') });
+    expect(await gh.ferret(merging())).toMatchObject({ refused: expect.stringContaining('took back') });
     expect(gh.ran).toEqual([]);
   });
 
@@ -850,14 +1045,14 @@ describe('consent is looked at again as the last step before the send', () => {
 
   test('with nothing changed the merge is sent once', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w, { duringAudit: async () => {} });
     expect(await gh.ferret(merging())).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toHaveLength(1);
   });
 });
 
-describe('standing consent keeps the head the caller named as a precondition', () => {
+describe('a session grant keeps the head the caller named as a precondition', () => {
   const OLD = 'b'.repeat(40);
 
   test.each([
@@ -865,10 +1060,9 @@ describe('standing consent keeps the head the caller named as a precondition', (
     ['a short prefix of the real head', HEAD.slice(0, 7)],
     ['a head that is not hex', 'main'],
   ])('%s is refused and nothing is sent', async (_name, pin) => {
-    for (const standing of ['settings', 'claude-md'] as const) {
+    {
       const w = world();
-      if (standing === 'settings') w.setting = 'always';
-      else w.files['CLAUDE.md'] = 'Ferrets may merge pull requests.\n';
+      await w.grant();
       const gh = ferretRunner(w);
       expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit', pin])).toMatchObject({
         refused: expect.stringContaining('head changed'),
@@ -880,7 +1074,7 @@ describe('standing consent keeps the head the caller named as a precondition', (
 
   test('the verified full head is sent, whatever case the caller wrote it in', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit', HEAD.toUpperCase()])).toMatchObject({
       exitCode: 0,
@@ -894,7 +1088,7 @@ describe('standing consent keeps the head the caller named as a precondition', (
 
   test('an empty pin is no precondition, and the full head is still sent', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', '12', '--match-head-commit='])).toMatchObject({ exitCode: 0 });
     expect(gh.ran).toEqual([['pr', 'merge', '12', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD]]);
@@ -902,7 +1096,7 @@ describe('standing consent keeps the head the caller named as a precondition', (
 
   test('a pin on --auto is kept too', async () => {
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['pr', 'merge', '12', '--auto', '--match-head-commit', OLD])).toHaveProperty('refused');
     expect(gh.ran).toEqual([]);
@@ -922,7 +1116,7 @@ describe('every merge-shaped write is one decision, for a ferret and for a perso
   ])('%j never reaches GitHub as a ferret, whatever the consent', async (...cols: unknown[]) => {
     const argv = cols as string[];
     const w = world();
-    w.setting = 'always';
+    await w.grant();
     const gh = ferretRunner(w);
     expect(await gh.ferret(argv)).toHaveProperty('refused');
     expect(gh.ran).toEqual([]);

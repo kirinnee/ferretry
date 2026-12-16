@@ -33,6 +33,8 @@ import { ProjectKeyService } from './features/project-keys/service.ts';
 import { MergeConsent } from './features/merge-consent/resolver.ts';
 import { MergeClaims } from './features/merge-consent/claims.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
+import { MergeGrants, type Lineage } from './features/merge-consent/grants.ts';
+import { mergeGrantRoutes } from './features/merge-consent/grant-routes.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -214,9 +216,33 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
-      // Whether a ferret may merge (owner, Q4): the project's setting, a CLAUDE.md line on the default branch, or the owner's yes.
+      // The owner's per-session merge grants (point 21): given to a lead only, and only while its session is live.
+      const lineage = async (ferret: string): Promise<Lineage> => {
+        const found = await ferrets.current()?.get(ferret as never);
+        if (found === undefined) return { kind: 'unknown' };
+        if (found.parent === undefined) return { kind: 'lead' };
+        const lead = await ferrets.current()?.get(found.parent as never);
+        return { kind: 'helper', lead: lead?.name ?? found.parent };
+      };
+      const grants = new MergeGrants({
+        state: kernel.state,
+        lineage,
+        // The live list leaves out an archived ferret; a Ferrets that is off or cannot answer is "not live", never a yes.
+        live: async ferret =>
+          (
+            (await ferrets
+              .current()
+              ?.list()
+              .catch(() => undefined)) ?? []
+          ).some(each => each.id === ferret),
+        now: () => kernel.clock.now(),
+      });
+      // Whether a ferret may merge (owner, Q4; point 21): a lead the owner granted for its session, or the owner's yes to this one merge.
+      // The project's `always` and CLAUDE.md lines are shown as standing consent, never allowed by themselves.
       const consent = new MergeConsent({
         state: kernel.state,
+        lineage,
+        grants,
         claim: (target, ask) => new MergeClaims(kernel.state).claim(target, ask),
         setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
         api: (account, call) => service.api(account, call),
@@ -303,6 +329,22 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
+          ...mergeGrantRoutes({
+            grants,
+            resolve: async reference => (await ferrets.current()?.resolve(reference)) ?? { kind: 'unknown' },
+            projectOf: async ferret => {
+              const folder = (await ferrets.current()?.workFolder(ferret as never))?.folder;
+              if (folder === undefined) return undefined;
+              const found = await accountForFolder(
+                folder,
+                (await projects.current()?.list()) ?? [],
+                () => true,
+                commonDirectory,
+              );
+              return found?.project;
+            },
+            projectExists: async id => (await projects.current()?.find(id as ProjectId)) !== undefined,
+          }),
           ...mergeConsentRoutes({
             consent,
             find: async id => await projects.current()?.find(id as ProjectId),
@@ -359,6 +401,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             backup.changed();
           },
           'projects.changed': () => backup.changed(),
+          // A session that left memory for good (archived, removed) takes its merge grant with it (point 21).
+          'ferrets.changed': payload => {
+            const change = payload as { ferret: string; gone?: true };
+            if (change.gone === true) void grants.forget(change.ferret).catch(() => undefined);
+          },
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {
