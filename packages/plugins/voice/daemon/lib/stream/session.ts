@@ -9,6 +9,7 @@ import {
   STREAM_MAX_MS,
   StreamProtocolError,
   type ReplySpeakerApi,
+  type SpeakerEmbedder,
   type StreamSnapshot,
   type StreamStart,
   StreamStartSchema,
@@ -64,27 +65,19 @@ export interface StreamParts {
   readonly recordSent: (ferretId: string) => void;
   /** This device's kept words (V-5): keep a cancelled turn's, and read what is kept for a ferret. Without it (a suite) nothing is kept. */
   readonly kept?: {
-    readonly keep: (
-      ferretId: string,
-      kept: {
-        readonly streamId: string;
-        readonly turn: number;
-        readonly words: string;
-        /** The voice-mode session of the stream, so a later Send can still carry the ON marker. */
-        readonly session?: string | undefined;
-      },
-    ) => boolean;
+    readonly keep: (ferretId: string, kept: Pick<KeptEntry, 'streamId' | 'turn' | 'words' | 'session'>) => boolean;
     readonly peek: (ferretId: string) => KeptEntry | undefined;
   };
   /** Takes the one voice chat a ferret may have; `undefined` when another stream holds it. Returns the release. */
   readonly claimFerret: (ferretId: string) => (() => void) | undefined;
   /** Which session each ferret was last told voice mode is on in. Without it (a suite) a reconnect carries the marker again. */
   readonly announced?: AnnouncedPart;
-  /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
-   */
+  /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it. */
   readonly reply?: ReplySpeakerApi | undefined;
   /** The ferrets' Tail records (V-3): a machine-voice chat stream speaks its ferret's lines from them; `undefined` until Ferrets provides the feed. */
   readonly tail?: TailFeed | undefined;
+  /** The machine's speaker embedder (speaker lock); absent in a suite and on a machine without one. */
+  readonly speaker?: SpeakerEmbedder;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };

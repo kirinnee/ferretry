@@ -1,3 +1,4 @@
+import type { SampleCut } from '../../../contract/index.ts';
 import type { ReplyPlayer } from './voice-stream.ts';
 
 /**
@@ -45,3 +46,11 @@ export function whenRouteReady(route: ReplyRoute | undefined, go: () => void): v
   if (routing === null) go();
   else void routing.then(go);
 }
+
+/**
+ * Where the person's ears are in the reply's sound NOW (`position()`, the audible place: the audio clock less the output's own
+ * latency), or nowhere while it is paused (a pause says nothing). The microphone asks it AT CAPTURE and stamps each unit with
+ * the answer, so a unit that waits behind the encoder still says what the reply was saying when it was heard.
+ */
+export const replyPlace = (player: PausableReplyPlayer | undefined): SampleCut | undefined =>
+  player === undefined || player.paused?.() === true ? undefined : player.position();

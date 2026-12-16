@@ -1,0 +1,280 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { minutes, seconds } from '@ferretry/std';
+import type { SpeakerAvailability, SpeakerEmbedder } from '../../../contract/speaker.ts';
+import { IDLE_UNLOAD } from '../engine/engine.ts';
+import { installFiles } from '../engine/installer.ts';
+import type { EngineFile } from '../engine/catalog.ts';
+import type { EnginePathsPort, HttpPort } from '../engine/ports.ts';
+import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
+import { reasonOf } from '../native/install.ts';
+import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import { SPEAKER_MODEL, SPEAKER_SENTENCES } from './catalog.ts';
+import { SPEAKER_MAX_SAMPLES, SPEAKER_MIN_SAMPLES, type SpeakerThread } from './protocol.ts';
+
+/** How long a model that would not download is left alone before the next use tries again. */
+const FETCH_RETRY = minutes(10);
+
+/** How long the thread is given to let go of its native handles before it is ended regardless. */
+const RELEASE_WAIT = seconds(8);
+
+/** Refused when the machine cannot make voiceprints: the sentence is the one voice mode says. It never carries audio. */
+class SpeakerUnavailable extends Error {
+  constructor(sentence: string) {
+    super(sentence);
+    this.name = 'SpeakerUnavailable';
+  }
+}
+
+export interface SpeakerEmbeddingParts {
+  readonly http: HttpPort;
+  readonly clock: Pick<Clock, 'after'>;
+  /** The speech engine's folder: the native library (addon and its two shared libraries) is read from there. Nothing is written to it. */
+  readonly engineFiles: EnginePathsPort;
+  /** This feature's own folder: the voiceprint model. */
+  readonly files: EnginePathsPort;
+  /** This machine's pinned native library and thread budget. Absent, or without a target: no speaker recognition here. */
+  readonly native?: NativeParts;
+  /** Starts the speaker thread (a channel of the voice host, so a fault in the native library ends the host and not the daemon). */
+  readonly start: () => SpeakerThread;
+  /** The voiceprint model's pin. Absent: the real one (a suite names a tiny one). */
+  readonly model?: EngineFile;
+  /** Threads the extractor may use. One is enough for turn-length audio (measured: 15 ms per second of audio). */
+  readonly threads?: number;
+  readonly log: {
+    info(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
+    warn(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
+  };
+}
+
+interface Loaded {
+  readonly thread: SpeakerThread;
+  readonly dim: number;
+}
+
+/**
+ * THE MACHINE'S SPEAKER EMBEDDER (contract/speaker.ts): TitaNet-small on the native sherpa-onnx library, in a worker thread of
+ * the voice host of its own, so a voiceprint is made IN PARALLEL with Parakeet decoding. It loads on the first use and is ended
+ * after the speech engine's own idle time ({@link IDLE_UNLOAD}), releasing its native handles first (a thread that is only ended
+ * keeps them: see `collectNative`).
+ *
+ * THE MODEL FILE is fetched by this class itself, in the background, whenever the native speech engine is installed and the file
+ * is not: right after an Install (the speech engine tells it) and at the first use otherwise. That one rule serves a fresh
+ * machine and one that installed speech before this file existed alike, with no full reinstall; while it downloads, `available()`
+ * says so (not ok) and voice mode runs without the lock for that call. It is pinned by size and SHA-256 and re-hashed (or proved
+ * by the verified memo) before every load, like every model file.
+ */
+export class SpeakerEmbedding implements SpeakerEmbedder {
+  private loaded: Loaded | undefined;
+  private loading: Promise<Loaded> | undefined;
+  private fetching: Promise<void> | undefined;
+  /** Set after a failed download, cleared by the clock: no retry storm. */
+  private fetchHold = false;
+  private fetchFailed = false;
+  private cancelIdle: (() => void) | undefined;
+  /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
+  private generation = 0;
+  /** Why the extractor is not what runs, once this process saw it fail; forgotten at a restart. */
+  private failure: string | undefined;
+  private readonly stops = new StopLedger();
+
+  constructor(private readonly parts: SpeakerEmbeddingParts) {}
+
+  async available(): Promise<SpeakerAvailability> {
+    try {
+      await this.ensureLoaded();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, sentence: error instanceof SpeakerUnavailable ? error.message : SPEAKER_SENTENCES.load };
+    }
+  }
+
+  async embed(samples: Float32Array): Promise<Float32Array> {
+    if (samples.length < SPEAKER_MIN_SAMPLES || samples.length > SPEAKER_MAX_SAMPLES)
+      throw new RangeError('A voiceprint needs between 0.3 and 30 seconds of speech.');
+    const { thread } = await this.ensureLoaded();
+    this.touch();
+    try {
+      const reply = await thread.call({ kind: 'embed', samples });
+      if (reply.kind !== 'embed') throw new Error('unexpected reply');
+      this.stops.clear();
+      this.touch();
+      return reply.embedding;
+    } catch (error) {
+      // The worker's sentence is fixed text and a stop's is a plain sentence: neither carries audio.
+      throw new SpeakerUnavailable(
+        wasStopped(error) ? SPEAKER_SENTENCES.load : 'A voiceprint could not be made from that speech.',
+      );
+    }
+  }
+
+  /** Starts fetching the model in the background when the native engine is here and the model is not (never waits, never throws). */
+  prefetch(): void {
+    void this.fetchModel();
+  }
+
+  /** Resolves when the running download has ended (a test waits on it). */
+  async settled(): Promise<void> {
+    await this.fetching;
+  }
+
+  /** Ends the thread now, freeing its memory; a later call loads again. A load in flight is superseded and ends its own thread. */
+  async unload(): Promise<void> {
+    this.generation += 1;
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    const loaded = this.loaded;
+    this.loaded = undefined;
+    this.loading = undefined;
+    if (loaded === undefined) return;
+    await this.release(loaded.thread);
+    await loaded.thread.terminate();
+  }
+
+  private get model(): EngineFile {
+    return this.parts.model ?? SPEAKER_MODEL;
+  }
+
+  private get target(): NonNullable<NativeParts['target']> | undefined {
+    return this.parts.native?.target;
+  }
+
+  /** Whether the native library's three files are on disk whole (the speech engine's Install put them there). */
+  private async nativeInstalled(): Promise<boolean> {
+    const target = this.target;
+    if (target === undefined) return false;
+    for (const file of target.files) if ((await this.parts.engineFiles.size(file)) !== file.bytes) return false;
+    return true;
+  }
+
+  /** One fetch at a time: every asker gets the one in flight. Never rejects. */
+  private fetchModel(): Promise<void> {
+    this.fetching ??= this.runFetch().finally(() => {
+      this.fetching = undefined;
+    });
+    return this.fetching;
+  }
+
+  private async runFetch(): Promise<void> {
+    if (this.fetchHold) return;
+    try {
+      // Every await is inside the try: a state-port I/O error must be a fetch that failed, never a rejection nobody awaits.
+      if (!(await this.nativeInstalled())) return;
+      if ((await this.parts.files.size(this.model)) === this.model.bytes) return;
+      this.parts.log.info('voice.speaker.fetch', { bytes: this.model.bytes });
+      await installFiles(this.parts.http, this.parts.files, () => undefined, [this.model]);
+      this.fetchFailed = false;
+    } catch (error) {
+      this.fetchFailed = true;
+      this.fetchHold = true;
+      this.parts.clock.after(FETCH_RETRY, () => {
+        this.fetchHold = false;
+      });
+      this.parts.log.warn('voice.speaker.fetch_failed', { reason: reasonOf(error) });
+    }
+  }
+
+  private async ensureLoaded(): Promise<Loaded> {
+    if (this.loaded !== undefined) return this.loaded;
+    if (this.loading === undefined) {
+      const generation = this.generation;
+      this.loading = this.load(generation).finally(() => {
+        if (this.generation === generation) this.loading = undefined;
+      });
+    }
+    return await this.loading;
+  }
+
+  private async load(generation: number): Promise<Loaded> {
+    const { engineFiles, files } = this.parts;
+    const target = this.target;
+    if (this.parts.native === undefined || target === undefined)
+      throw new SpeakerUnavailable(SPEAKER_SENTENCES.platform);
+    if (this.failure !== undefined) throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
+    if (!(await this.nativeInstalled())) throw new SpeakerUnavailable(SPEAKER_SENTENCES.native);
+    if ((await files.size(this.model)) !== this.model.bytes) {
+      // Not on disk (a machine that installed speech before this file existed, or a first Install still fetching): say so, fetch it.
+      void this.fetchModel();
+      throw new SpeakerUnavailable(this.fetchFailed ? SPEAKER_SENTENCES.model : SPEAKER_SENTENCES.downloading);
+    }
+    // Every load proves the addon, its libraries AND the model against their pins (by the remembered proof when the file is
+    // exactly the one proved), because the folders are ones other programs of this user can write. The speech engine's files are
+    // never deleted from here: that engine says and fixes its own.
+    if ((await engineFiles.verify(target.files)).length > 0) throw new SpeakerUnavailable(SPEAKER_SENTENCES.native);
+    if ((await files.verify([this.model])).length > 0) {
+      await files.remove(this.model);
+      this.parts.log.warn('voice.speaker.refused', {});
+      throw new SpeakerUnavailable(SPEAKER_SENTENCES.refused);
+    }
+    const addon = target.files.find(file => file.role === NATIVE_ADDON_ROLE);
+    if (addon === undefined) throw new SpeakerUnavailable(SPEAKER_SENTENCES.platform);
+    if (generation !== this.generation) throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
+    const thread = this.parts.start();
+    thread.onEnd(stopped => {
+      if (this.loaded?.thread === thread) {
+        this.loaded = undefined;
+        this.loading = undefined;
+        this.cancelIdle?.();
+        this.cancelIdle = undefined;
+      }
+      if (stopped !== undefined) this.noteStopped(stopped);
+    });
+    try {
+      const reply = await thread.call({
+        kind: 'load',
+        addon: engineFiles.pathOf(addon),
+        threads: this.parts.threads ?? 1,
+        model: { path: files.pathOf(this.model), bytes: this.model.bytes, sha256: this.model.sha256 },
+      });
+      if (reply.kind !== 'load') throw new Error('unexpected reply');
+      if (generation !== this.generation) {
+        await this.release(thread);
+        await thread.terminate();
+        throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
+      }
+      this.loaded = { thread, dim: reply.dim };
+      this.parts.log.info('voice.speaker.loaded', { loadMs: Math.round(reply.loadMs), dim: reply.dim });
+      this.touch();
+      return this.loaded;
+    } catch (error) {
+      if (error instanceof SpeakerUnavailable) throw error;
+      await thread.terminate();
+      // A host that stopped is tried again at the next use (until it keeps stopping); a load that failed is not, until a restart.
+      if (!wasStopped(error)) this.failure = reasonOf(error);
+      this.parts.log.warn('voice.speaker.load_error', { reason: reasonOf(error).slice(0, 400) });
+      throw new SpeakerUnavailable(SPEAKER_SENTENCES.load);
+    }
+  }
+
+  /** The host ended on its own: after too many in a row the extractor is given up until a restart. */
+  private noteStopped(reason: string): void {
+    this.parts.log.warn('voice.speaker.stopped', { reason });
+    if (this.stops.note(reason)) {
+      this.failure = `it stopped ${MAX_CONSECUTIVE_STOPS} times in a row; the last time ${reason}`;
+      this.parts.log.warn('voice.speaker.given_up', { reason: this.failure });
+    }
+  }
+
+  private async release(thread: SpeakerThread): Promise<void> {
+    let cancel: (() => void) | undefined;
+    const late = new Promise<void>(resolve => {
+      cancel = this.parts.clock.after(RELEASE_WAIT, resolve);
+    });
+    await Promise.race([
+      thread.call({ kind: 'release' }).then(
+        () => undefined,
+        () => undefined,
+      ),
+      late,
+    ]);
+    cancel?.();
+  }
+
+  private touch(): void {
+    this.cancelIdle?.();
+    this.cancelIdle = this.parts.clock.after(IDLE_UNLOAD, () => {
+      this.cancelIdle = undefined;
+      this.parts.log.info('voice.speaker.idle_unload');
+      void this.unload();
+    });
+  }
+}
