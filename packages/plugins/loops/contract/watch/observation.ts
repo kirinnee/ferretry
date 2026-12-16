@@ -5,8 +5,21 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
-/** Probe text kept for a regex rule. Beyond it the daemon should truncate; the rules never read past it. */
-export const MAX_OBSERVATION_TEXT = 64 * 1024;
+/** Probe text kept for a regex rule. Beyond it the daemon clips (see {@link clipObservationText}). */
+export const MAX_OBSERVATION_TEXT = 16 * 1024;
+
+/**
+ * Clips probe output to what an observation may carry and SAYS SO. A clipped reading is not the whole reading: a rule
+ * that depends on the missing tail (an `ERROR` line at the very end) cannot call it clear, so the flag travels with the
+ * text and the rules send an unproven answer down the doubt path instead of reading the prefix as the whole.
+ */
+export const clipObservationText = (raw: string): { readonly text: string; readonly truncated: boolean } =>
+  raw.length <= MAX_OBSERVATION_TEXT
+    ? { text: raw, truncated: false }
+    : { text: raw.slice(0, MAX_OBSERVATION_TEXT), truncated: true };
+
+/** A metric name or unit as one token: `p99`, `ms`, `req/s`, `%`. No spaces, so it cannot carry a sentence. */
+const METRIC_TOKEN = /^[A-Za-z0-9%][A-Za-z0-9._%/-]{0,31}$/u;
 
 export const ObservationSchema = z.strictObject({
   /** When the check finished. */
@@ -16,10 +29,15 @@ export const ObservationSchema = z.strictObject({
   exitCode: z.number().int().optional(),
   /** The number a threshold rule reads (a p99, a count). */
   value: z.number().finite().optional(),
-  /** What `value` is, for the wake line: `p99`. */
-  label: z.string().min(1).max(64).optional(),
-  unit: z.string().min(1).max(16).optional(),
+  /**
+   * What `value` is, for the wake line: `p99`. One short token, never a phrase: it comes from outside and is printed
+   * in the wake line, so the schema keeps it a metric name.
+   */
+  label: z.string().regex(METRIC_TOKEN, 'a label is one short token such as p99').optional(),
+  unit: z.string().regex(METRIC_TOKEN, 'a unit is one short token such as ms').optional(),
   text: z.string().max(MAX_OBSERVATION_TEXT).optional(),
+  /** True when `text` is only the start of what the probe printed (see {@link clipObservationText}). */
+  truncated: z.boolean().optional(),
   /** A hash or version string the `changed` rule compares. */
   fingerprint: z.string().min(1).max(256).optional(),
 });

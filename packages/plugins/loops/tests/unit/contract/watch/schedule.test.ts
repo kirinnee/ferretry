@@ -38,3 +38,19 @@ describe('nextRunAt and due', () => {
     should(due(w, undefined, at('2026-12-16T17:05:00Z'))).be.false();
   });
 });
+
+describe('an overdue check at the end of the window', () => {
+  const w = spec({ window: { until: '2026-12-16T17:03:00Z' } });
+  const last = at('2026-12-16T17:00:00Z');
+  test('at the deadline an overdue tick is not scheduled and not due', () => {
+    should(nextRunAt(w, last, at('2026-12-16T17:03:00Z'))).be.null();
+    should(due(w, last, at('2026-12-16T17:03:00Z'))).be.false();
+  });
+  test('after the deadline it is not due either', () => {
+    should(due(w, last, at('2026-12-16T17:09:00Z'))).be.false();
+    should(due(w, undefined, at('2026-12-16T17:09:00Z'))).be.false();
+  });
+  test('one tick before the deadline an overdue check is still due', () => {
+    should(due(w, last, at('2026-12-16T17:02:59Z'))).be.true();
+  });
+});

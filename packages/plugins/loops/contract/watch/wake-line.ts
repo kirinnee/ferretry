@@ -12,6 +12,13 @@ import type { WatchStats } from './stats.ts';
 
 export type TimeFormatter = (at: Instant) => string;
 
+/**
+ * A reading's label and unit come from outside the daemon, so a word that reads as an instruction about a card is not
+ * repeated: the wake line states facts and never names a card action.
+ */
+const CARD_ACTION = /(card|close|reopen|create|merge|park|drop|prove|supersede|assign|escalate)/iu;
+const safeToken = (token: string, fallback: string): string => (CARD_ACTION.test(token) ? fallback : token);
+
 const times = (count: number): string => (count === 1 ? '1 time' : `${count} times`);
 
 /** What this check saw, in a few words: `p99 820 ms`, `exit code 2`, `probe timed out`. */
@@ -19,7 +26,9 @@ export const describeObservation = (observation: Observation): string => {
   if (observation.status === 'timeout') return 'probe timed out';
   if (observation.status === 'error') return 'probe failed';
   if (observation.value !== undefined) {
-    return [observation.label, String(observation.value), observation.unit].filter(Boolean).join(' ');
+    const label = observation.label === undefined ? undefined : safeToken(observation.label, 'value');
+    const unit = observation.unit === undefined ? undefined : safeToken(observation.unit, '');
+    return [label, String(observation.value), unit].filter(Boolean).join(' ');
   }
   if (observation.exitCode !== undefined) return `exit code ${observation.exitCode}`;
   return observation.fingerprint !== undefined ? 'a new reading' : 'a reading';

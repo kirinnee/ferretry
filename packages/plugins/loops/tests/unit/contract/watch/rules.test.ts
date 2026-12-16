@@ -1,7 +1,25 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { evaluateRule, evaluateRules, type WatchRule } from '../../../../contract/index.ts';
-import { FRESH, seen } from './support.ts';
+import {
+  clipObservationText,
+  decideWatch,
+  evaluateRule,
+  evaluateRules,
+  matchesWithin,
+  WatchSpecSchema,
+  type WatchRule,
+} from '../../../../contract/index.ts';
+import { FRESH, seen, spec } from './support.ts';
+
+const withRule = (r: Record<string, unknown>) => ({
+  probe: { kind: 'command', target: 'true', timeoutSec: 10 },
+  everySec: 60,
+  window: 'forever',
+  rules: [r],
+  wake: ':jonas',
+  decisionApi: false,
+  modelFilter: false,
+});
 
 const rule = (r: Record<string, unknown>) => r as unknown as WatchRule;
 
@@ -70,5 +88,56 @@ describe('evaluateRules', () => {
     should(evaluateRules([exit, thr], seen({ exitCode: 0, value: 1 }), FRESH)).eql({ kind: 'pass' });
     should(evaluateRules([exit, thr], seen({ value: 1 }), FRESH)).eql({ kind: 'doubt' });
     should(evaluateRules([], seen({ value: 1 }), FRESH)).eql({ kind: 'doubt' });
+  });
+});
+
+describe('a clipped reading', () => {
+  const found = rule({ kind: 'regex', pattern: 'ERROR', on: 'match' });
+  const healthy = 'healthy\n'.repeat(8192);
+  test('the tail past the clip that holds ERROR is doubt, never a clear pass', () => {
+    const clipped = clipObservationText(healthy + 'ERROR\n');
+    should(clipped.truncated).be.true();
+    should(evaluateRule(found, seen(clipped), FRESH)).eql({ kind: 'doubt' });
+    const w = spec({ rules: [found] });
+    should(decideWatch(w, seen(clipped), FRESH).outcome).equal('wake');
+  });
+  test('a match inside the clipped part is still a hit', () => {
+    const clipped = clipObservationText('ERROR\n' + healthy);
+    should(evaluateRule(found, seen(clipped), FRESH).kind).equal('hit');
+  });
+  test('an absent-mode rule cannot call a clipped text missing its pattern', () => {
+    const absent = rule({ kind: 'regex', pattern: 'ALL GOOD', on: 'absent' });
+    should(evaluateRule(absent, seen(clipObservationText(healthy + 'ERROR')), FRESH)).eql({ kind: 'doubt' });
+    should(evaluateRule(absent, seen(clipObservationText('ALL GOOD' + healthy)), FRESH)).eql({ kind: 'pass' });
+  });
+  test('a whole reading under the cap is not clipped', () => {
+    should(clipObservationText('short')).eql({ text: 'short', truncated: false });
+    should(evaluateRule(found, seen({ text: 'short' }), FRESH)).eql({ kind: 'pass' });
+  });
+});
+
+describe('a regex that gives up', () => {
+  test('a super-linear pattern is refused when the spec is parsed', () => {
+    for (const pattern of [
+      '(a+)+$|ERROR',
+      '(a*)*b',
+      '(?:a?){40}a{40}',
+      '(a|aa)+$',
+      '(x+x+)+y',
+      '(a)\\1',
+      '.*a.*b',
+      'a.*b.*c',
+    ]) {
+      should(WatchSpecSchema.safeParse(withRule({ kind: 'regex', pattern })).success).be.false();
+    }
+  });
+  test('plain, linear patterns still parse', () => {
+    for (const pattern of ['ERROR', 'ERR(OR)?', '(?:foo|bar)+', '\\d+ms', 'status: (ok|fail)', '[a-z]+\\.log']) {
+      should(WatchSpecSchema.safeParse(withRule({ kind: 'regex', pattern })).success).be.true();
+    }
+  });
+  test('a false answer that took longer than the budget is doubt: the engine gives up with false, it does not throw', () => {
+    should(matchesWithin('zzz', 'abc', -1)).be.undefined();
+    should(matchesWithin('abc', 'abc', -1)).be.true();
   });
 });

@@ -6,8 +6,10 @@
  * A watch only NOTIFIES. Nothing in this spec (or in anything derived from it) names a card action; what to do about a
  * wake is the lead's decision.
  */
-import { InstantSchema } from '@ferretry/std';
+import { FerretIdSchema, FerretNameSchema } from '@ferretry/core-ferrets/contract';
+import { type Instant, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { unsafeRegexReason } from './regex-safety.ts';
 
 /** A probe cannot run more often than this: below it the timer is a busy loop, not a watch. */
 export const MIN_EVERY_SEC = 30;
@@ -55,7 +57,15 @@ export const WatchRuleSchema = z.discriminatedUnion('kind', [
   /** Wakes when the probe text matches (`on: 'match'`, the default) or fails to match (`on: 'absent'`). */
   z.strictObject({
     kind: z.literal('regex'),
-    pattern: z.string().min(1).max(MAX_PATTERN_LENGTH).refine(validPattern, 'not a valid regular expression'),
+    pattern: z
+      .string()
+      .min(1)
+      .max(MAX_PATTERN_LENGTH)
+      .refine(validPattern, 'not a valid regular expression')
+      .superRefine((pattern, ctx) => {
+        const reason = validPattern(pattern) ? unsafeRegexReason(pattern) : undefined;
+        if (reason !== undefined) ctx.addIssue({ code: 'custom', message: `pattern refused: ${reason}` });
+      }),
     on: z.enum(['match', 'absent']).default('match'),
   }),
   /** Wakes when the observation's fingerprint differs from the last good check's. */
@@ -63,12 +73,27 @@ export const WatchRuleSchema = z.discriminatedUnion('kind', [
 ]);
 export type WatchRule = z.infer<typeof WatchRuleSchema>;
 
-/** `:agent` or a bare ferret name: the one ferret that hears the wake. */
-export const FerretRefSchema = z.string().regex(/^:?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u, 'a ferret reference');
+/**
+ * The one ferret that hears the wake: `:name` as the owner writes it, a bare name, or an id. What a good name or id
+ * looks like is Ferrets' (`FerretNameSchema`, `FerretIdSchema`), asked here and never restated, so a ferret the
+ * machine can name is a ferret a watch can wake. Named `WakeTargetSchema` because the board's `FerretRefSchema` is
+ * a different, looser fact.
+ */
+export const WakeTargetSchema = z.string().refine(value => {
+  const bare = value.startsWith(':') ? value.slice(1) : value;
+  return (bare === bare.trim() && FerretNameSchema.safeParse(bare).success) || FerretIdSchema.safeParse(bare).success;
+}, 'a ferret name or id, optionally after ":"');
 
-/** Until an instant, or for ever. `forever` never passes: only a stop ends it. */
-export const WatchWindowSchema = z.union([z.literal('forever'), z.strictObject({ until: InstantSchema })]);
-export type WatchWindow = z.infer<typeof WatchWindowSchema>;
+/**
+ * Until an instant, or for ever. `forever` never passes: only a stop ends it. `{}` (no end) is the same as
+ * `'forever'` and is read as such, so the timer and the window report see one representation.
+ */
+export const WatchWindowSchema = z
+  .union([z.literal('forever'), z.strictObject({ until: InstantSchema.optional() })])
+  .transform((window): 'forever' | { readonly until: Instant } =>
+    window === 'forever' || window.until === undefined ? 'forever' : { until: window.until },
+  );
+export type WatchWindow = z.output<typeof WatchWindowSchema>;
 
 export const WatchSpecSchema = z
   .strictObject({
@@ -76,7 +101,7 @@ export const WatchSpecSchema = z
     everySec: z.number().int().min(MIN_EVERY_SEC).max(MAX_EVERY_SEC),
     window: WatchWindowSchema,
     rules: z.array(WatchRuleSchema).max(16),
-    wake: FerretRefSchema,
+    wake: WakeTargetSchema,
     /** Ask the decision API (the one Warden configures) when the fixed rules leave a doubt. */
     decisionApi: z.boolean(),
     /** Ask the cheap model when the rules and the API leave a doubt. */

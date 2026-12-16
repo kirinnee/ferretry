@@ -23,11 +23,22 @@ export interface WatchStats extends Previous {
   /** When that quiet run began: the first check after the last wake. */
   readonly quietSince?: Instant | undefined;
   readonly lastRunAt?: Instant | undefined;
+  /**
+   * When the watch began. The daemon should pass it to {@link emptyStats} so a long outage at the start is visible to
+   * the window's coverage check; otherwise it is the first check's time.
+   */
+  readonly startedAt?: Instant | undefined;
   /** Set when the lead or the owner stopped the watch. */
   readonly stoppedAt?: Instant | undefined;
 }
 
-export const emptyStats = (): WatchStats => ({ checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0 });
+export const emptyStats = (startedAt?: Instant): WatchStats => ({
+  checks: 0,
+  wakes: 0,
+  quietRun: 0,
+  failuresInARow: 0,
+  startedAt,
+});
 
 /** The outcome of a check as far as the counter cares. */
 export type CheckOutcome = 'quiet' | 'wake';
@@ -45,6 +56,7 @@ export const recordCheck = (stats: WatchStats, observation: Observation, outcome
     failuresInARow: good ? 0 : stats.failuresInARow + 1,
     lastFingerprint: good && observation.fingerprint !== undefined ? observation.fingerprint : stats.lastFingerprint,
     lastRunAt: observation.at,
+    startedAt: stats.startedAt ?? observation.at,
   };
 };
 

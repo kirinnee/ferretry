@@ -4,6 +4,7 @@
  * "fine": the chain wakes on it unless a confident filter says otherwise.
  */
 import type { Observation } from './observation.ts';
+import { matchesWithin } from './regex-safety.ts';
 import type { Previous } from './stats.ts';
 import type { WatchRule } from './spec.ts';
 
@@ -15,15 +16,6 @@ export type RuleVerdict =
 const PASS: RuleVerdict = { kind: 'pass' };
 const DOUBT: RuleVerdict = { kind: 'doubt' };
 const hit = (detail: string): RuleVerdict => ({ kind: 'hit', detail });
-
-/** A pattern too slow or malformed to run counts as doubt, never as a throw out of a pure function. */
-const matches = (pattern: string, text: string): boolean | undefined => {
-  try {
-    return new RegExp(pattern, 'u').test(text);
-  } catch {
-    return undefined;
-  }
-};
 
 export const evaluateRule = (rule: WatchRule, observation: Observation, previous: Previous): RuleVerdict => {
   switch (rule.kind) {
@@ -39,10 +31,14 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
     }
     case 'regex': {
       if (observation.text === undefined) return DOUBT;
-      const found = matches(rule.pattern, observation.text);
+      const found = matchesWithin(rule.pattern, observation.text);
+      // A pattern that could not be run, or gave up, proves nothing either way.
       if (found === undefined) return DOUBT;
-      if (rule.on === 'match') return found ? hit(`matched /${rule.pattern}/`) : PASS;
-      return found ? PASS : hit(`no match for /${rule.pattern}/`);
+      // A clipped reading only settles a match: the missing tail may hold what the pattern wants, or lack what it needs.
+      if (found && rule.on === 'match') return hit('the text matched a rule');
+      if (observation.truncated === true) return rule.on === 'absent' && found ? PASS : DOUBT;
+      if (rule.on === 'match') return PASS;
+      return found ? PASS : hit('the text did not match a rule');
     }
     case 'changed': {
       if (observation.fingerprint === undefined) return DOUBT;

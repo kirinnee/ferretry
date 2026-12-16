@@ -59,3 +59,24 @@ describe('WatchSpecSchema', () => {
     should(parsed.rules[0]).eql({ kind: 'regex', pattern: 'ERROR', on: 'match' });
   });
 });
+
+describe('an omitted window end', () => {
+  test('{} is read as forever, so the timer and the window report agree', () => {
+    should(spec({ window: {} }).window).equal('forever');
+    should(spec({ window: { until: undefined } }).window).equal('forever');
+  });
+});
+
+describe('the wake target', () => {
+  const ok = (wake: string) => WatchSpecSchema.safeParse({ ...base, wake }).success;
+  test('is a ferret name or id as Ferrets defines them, with or without a colon', () => {
+    for (const wake of [':jonas', 'jonas', ':Watch Rules', ':bad_name', ':c65-watch', `:${'a'.repeat(100)}`, ':7zip']) {
+      should(ok(wake)).be.true();
+    }
+  });
+  test('refuses what is neither', () => {
+    for (const wake of ['', ':', '::jonas', ': jonas', ':jonas!', ':-lead', `:${'a'.repeat(129)}`, ':Watch  Rules\n']) {
+      should(ok(wake)).be.false();
+    }
+  });
+});

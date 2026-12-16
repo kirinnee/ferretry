@@ -12,11 +12,22 @@ export type WindowState = 'running' | 'passed-quiet' | 'passed-with-wakes' | 'st
 export interface WindowReport {
   readonly state: WindowState;
   /**
-   * True only for a window that passed with at least one check and not one wake. A window nobody looked through proves
-   * nothing, so zero checks never sets it.
+   * True only for a window that passed with not one wake AND checks that cover it: at least
+   * {@link MIN_COVERAGE_PERCENT} percent of the checks the cadence expected. A window the daemon slept through proves
+   * nothing, so a few checks in a long window never set it.
    */
   readonly canProve: boolean;
 }
+
+/** Share of the expected checks a quiet window needs before it can show a fix held. */
+export const MIN_COVERAGE_PERCENT = 80;
+
+/** Checks the cadence expected from the start of the watch to the end of its window (at least one). */
+export const expectedChecks = (watch: WatchSpec, stats: WatchStats): number => {
+  if (watch.window === 'forever' || stats.startedAt === undefined) return 1;
+  const span = epochMs(watch.window.until) - epochMs(stats.startedAt);
+  return Math.max(1, Math.floor(span / (watch.everySec * 1000)));
+};
 
 export const windowState = (watch: WatchSpec, now: Instant, stats: WatchStats): WindowReport => {
   const until = watch.window === 'forever' ? undefined : epochMs(watch.window.until);
@@ -26,5 +37,5 @@ export const windowState = (watch: WatchSpec, now: Instant, stats: WatchStats): 
   }
   if (until === undefined || epochMs(now) < until) return { state: 'running', canProve: false };
   if (stats.wakes > 0) return { state: 'passed-with-wakes', canProve: false };
-  return { state: 'passed-quiet', canProve: stats.checks > 0 };
+  return { state: 'passed-quiet', canProve: stats.checks * 100 >= expectedChecks(watch, stats) * MIN_COVERAGE_PERCENT };
 };
