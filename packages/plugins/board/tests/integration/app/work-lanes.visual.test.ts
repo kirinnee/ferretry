@@ -88,14 +88,19 @@ describe('the Work lanes', () => {
               if (shotsDir !== '')
                 await tab.screenshot({ path: join(shotsDir, `work-lanes-${name}-${mode}-${lane}.png`) });
             }
-            const ready = await tab.locator('.fy-board-phone__panel[data-lane="parked"] [data-task]').count();
-            expect(ready).toBe(1);
+            // Parked holds the Work task AND the snoozed legacy task, which is stored under Doing's old lane.
+            const parkedPanel = tab.locator('.fy-board-phone__panel[data-lane="parked"]');
+            expect(await parkedPanel.locator('[data-task]').count()).toBe(2);
+            expect(await parkedPanel.textContent()).toContain('Reprint the old manual');
+            expect(await tab.locator('.fy-board-phone__chip[data-lane="parked"]').textContent()).toContain('2');
+            expect(await tab.locator('.fy-board-phone__chip[data-lane="doing"]').textContent()).toContain('3');
             // A legacy task (stored under an old lane) shows under the chip of the Work lane it stands in, and each chip counts it.
             await tab.locator('.fy-board-phone__chip[data-lane="doing"]').click();
             const doingPanel = tab.locator('.fy-board-phone__panel[data-lane="doing"]');
             await doingPanel.locator('[data-task]').nth(2).waitFor({ timeout: 5_000 });
             expect(await doingPanel.locator('[data-task]').count()).toBe(3);
             expect(await doingPanel.textContent()).toContain('Port the old importer');
+            expect(await doingPanel.textContent()).not.toContain('Reprint the old manual');
             await tab.locator('.fy-board-phone__chip[data-lane="done"]').click();
             const donePanel = tab.locator('.fy-board-phone__panel[data-lane="done"]');
             await donePanel.locator('[data-task]').first().waitFor({ timeout: 5_000 });
@@ -111,6 +116,11 @@ describe('the Work lanes', () => {
             expect(await doing.locator('[data-seg="kind"]').allTextContents()).toEqual(['make', 'act']);
             // The legacy tasks are drawn where the daemon says they stand: Doing and Done.
             expect(await doing.textContent()).toContain('Port the old importer');
+            expect(await doing.textContent()).not.toContain('Reprint the old manual');
+            // The snoozed legacy task stands in Parked beside the Work task: Parked 2, Doing 3.
+            const parked = tab.locator('.fy-board-lane', { hasText: 'Parked' });
+            expect(await parked.locator('[data-task]').count()).toBe(2);
+            expect(await parked.textContent()).toContain('Reprint the old manual');
             const done = tab.locator('.fy-board-lane', { hasText: 'Done' });
             expect(await done.textContent()).toContain('Ship the changelog');
             const ready = tab.locator('.fy-board-lane', { hasText: 'Ready' });

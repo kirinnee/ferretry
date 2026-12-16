@@ -43,7 +43,7 @@ import {
 } from '../../contract/index.ts';
 import { compareReleaseVersions } from './release-order.ts';
 import { isPrivateTask, splitAvailable } from './board-human.ts';
-import { categoryOfWorkLane, isWorkBoard, workColumns } from './board-work-lanes.ts';
+import { categoryOfWorkLane, isWorkBoard, showsCategory, sourceCategory, workColumns } from './board-work-lanes.ts';
 import type { DaemonId } from './machine.ts';
 
 // ---------------------------------------------------------------------------------------------------
@@ -505,6 +505,8 @@ export interface BoardMachineData {
   readonly quarantined: readonly BoardQuarantinedTask[];
   /** How many tasks each lane of each project holds, from the machine's counts; empty before they are read. */
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). Absent: none. */
+  readonly snoozedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
   /**
@@ -671,12 +673,17 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
               {
                 laneSet,
                 counts,
+                snoozed: data.snoozedCounts?.get(projectId),
                 hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
-                read: sourceLane =>
-                  data.readLanes === undefined
+                // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
+                read: sourceLane => {
+                  const category = sourceCategory(sourceLane, laneSet);
+                  if (category !== null && !showsCategory(filters.state, category)) return true;
+                  return data.readLanes === undefined
                     ? data.moreLanes.has(laneKeyOf(projectId, sourceLane)) ||
-                      members.some(member => member.task.laneId === sourceLane)
-                    : data.readLanes.has(laneKeyOf(projectId, sourceLane)),
+                        members.some(member => member.task.laneId === sourceLane)
+                    : data.readLanes.has(laneKeyOf(projectId, sourceLane));
+                },
               },
               compareTasks,
             )

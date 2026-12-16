@@ -452,7 +452,25 @@ export const fakeDaemon = (
       const lanes: Record<string, number> = {};
       for (const task of machine.tasks.values())
         if (!isPrivateTask(task) && task.dropped === null) lanes[task.laneId] = (lanes[task.laneId] ?? 0) + 1;
-      return { counts: COUNTS, lanes: { [PROJECT]: lanes }, version: machine.log.length, quarantined: [] };
+      // A snoozed task still holds (its deadline is ahead) stays stored in its old lane and reads as parked: the daemon counts it apart.
+      const snoozed: Record<string, number> = {};
+      for (const task of machine.tasks.values())
+        if (
+          !isPrivateTask(task) &&
+          task.dropped === null &&
+          task.snoozed != null &&
+          task.snoozed.laneId === task.laneId &&
+          task.work === undefined &&
+          Date.parse(task.snoozed.until) > Date.now()
+        )
+          snoozed[task.laneId] = (snoozed[task.laneId] ?? 0) + 1;
+      return {
+        counts: COUNTS,
+        lanes: { [PROJECT]: lanes },
+        snoozed: { [PROJECT]: snoozed },
+        version: machine.log.length,
+        quarantined: [],
+      };
     },
     card: async (daemon, id) => {
       calls.push(`card:${daemon.daemonId}:${id}`);

@@ -76,6 +76,15 @@ const tasks = [
   // Legacy tasks: stored under an old lane (never marked, no `work`), the way every task is on a machine that wrote none.
   boardTask('F13', { title: 'Port the old importer', owner: LEAD, laneId: 'implement', lane: 'doing', badges: [] }),
   boardTask('F14', { title: 'Ship the changelog', owner: LEAD, laneId: 'closed', lane: 'done', badges: [] }),
+  // A SNOOZED legacy task: stored under its old lane (Doing's), read as parked by the daemon, counted apart in the lane counts.
+  boardTask('F15', {
+    title: 'Reprint the old manual',
+    owner: LEAD,
+    laneId: 'implement',
+    lane: 'parked',
+    badges: [],
+    snoozed: { until: '2099-01-01T00:00:00.000Z', laneId: 'implement' },
+  }),
 ];
 
 const env = fakeEnvironment();
@@ -89,6 +98,7 @@ const store = new DaemonBoardStore(
     counts: async (daemon, query) => ({
       ...((await served.counts?.(daemon, query)) ?? { counts: COUNTS, version: 1, quarantined: [] }),
       lanes: { [PROJECT]: stored },
+      snoozed: { [PROJECT]: { implement: 1 } },
     }),
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
   }),

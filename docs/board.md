@@ -1510,7 +1510,12 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   Work task's kind and stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`,
   `blocked`, and `failed`, `superseded`, `dropped` in Done). A lane page is read by a Work lane id too (`GET /v1/board/find?lane=doing`),
   because a Work task is stored under its Work lane, which no project's lane set names. The board shows no "Edit lanes" link;
-  the lane editor stays at `?lanes=1` until it is retired.
+  the lane editor stays at `?lanes=1` until it is retired. A lane header's number comes from the counts read
+  (`GET /v1/board/counts`): `lanes` is what each STORED lane holds and `snoozed` is the share of it that is a snoozed old
+  task (a snooze that holds at the injected clock, in the lane it was snoozed in, on a task with no `work`). Such a task
+  stays stored under its old lane but reads as Parked, so the app adds `snoozed` to Parked and only the rest to the lane that
+  old lane feeds, and Parked is read from every open old lane. A lane the board's state filter hides counts as read and adds
+  nothing; the counts ignore every other filter, so an unread lane shows the daemon's unfiltered number.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
   triage, stage moves and the spec arrive in the next Work pieces.
 

@@ -9,6 +9,7 @@
  */
 
 import {
+  type BoardStateFilter,
   type CardStage,
   type LaneCategory,
   type LaneSet,
@@ -44,11 +45,14 @@ export interface WorkSources {
   readonly laneSet: Pick<LaneSet, 'lanes'> | null;
   /** The tasks each lane the daemon pages holds, by that lane's own id. */
   readonly counts: ReadonlyMap<string, number> | undefined;
+  /** Of those counts, how many are snoozed old tasks: stored in that lane, read as Parked. Absent: none. */
+  readonly snoozed?: ReadonlyMap<string, number> | undefined;
   /** Whether the lane the daemon pages by that id has another page. */
   readonly hasMore: (sourceLane: string) => boolean;
   /**
    * Whether the read asked for that lane at all. A lane it did not ask for (a phone reads the one lane under its strip)
-   * holds tasks the page never saw, so its whole count belongs to the lane it feeds. Absent: every lane was read.
+   * holds tasks the page never saw, so its whole count belongs to the lane it feeds. A lane the state filter hides counts
+   * as read: nothing of it was asked for and none of it is shown. Absent: every lane was read.
    */
   readonly read?: (sourceLane: string) => boolean;
 }
@@ -66,42 +70,81 @@ export const workLaneFed = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> 
   return isWorkLaneId(sourceLane) ? sourceLane : null;
 };
 
+/** Whether a state filter shows the lanes of a category: open hides closed lanes, closed shows only them. */
+export const showsCategory = (state: BoardStateFilter, category: LaneCategory): boolean =>
+  state === 'open' ? category !== 'closed' : state === 'closed' ? category === 'closed' : true;
+
+/** The category of the lane the daemon pages by `sourceLane` (an old lane's own, or a Work lane's); `null` when unknown. */
+export const sourceCategory = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): LaneCategory | null =>
+  laneSet?.lanes.find(lane => lane.id === sourceLane)?.category ??
+  (isWorkLaneId(sourceLane) ? workLaneCategory(sourceLane) : null);
+
+/** Whether `sourceLane` is one of the board's own lanes and not a closed one: a snooze can park what it holds. */
+const isOpenOldLane = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): boolean => {
+  const old = laneSet?.lanes.find(lane => lane.id === sourceLane);
+  return old !== undefined && old.category !== 'closed';
+};
+
 /**
  * Whether a page the daemon reads by `sourceLane` is what a reader means by `named`: that very lane, or, when `named` is a
  * Work lane, any lane that feeds it. A Work lane is a column of several stored lanes (its own id and every old lane of
- * its category), so a phone's chip and a column's "Show more" must reach all of them.
+ * its category), so a phone's chip and a column's "Show more" must reach all of them. Parked is fed by EVERY open old
+ * lane: a snoozed task stays stored under its old lane and only the view reads it as parked.
  */
 export const laneNamed = (named: string, sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): boolean =>
-  sourceLane === named || workLaneFed(sourceLane, laneSet) === named;
+  sourceLane === named ||
+  workLaneFed(sourceLane, laneSet) === named ||
+  (named === 'parked' && isOpenOldLane(sourceLane, laneSet));
 
 /**
  * The nine lanes of a Work board with its tasks. A lane's `total` is what was read plus what the daemon says is still
- * unread in the pages that feed it; a lane the page filtered down (`mine`, a date range) is never counted above what it
- * shows once every page was read. Every lane is returned, empty or not, so the board always shows the same nine.
+ * unread in the pages that feed it. Each stored lane's count is split into its open tasks (they feed the lane its category
+ * reads as) and its snoozed ones (they feed Parked); for a lane that was read, the unread share of each is what the
+ * daemon counts minus what the page showed. Counts come from the daemon unfiltered, so a lane the page filtered down
+ * (`mine`, a date range) is never counted above what it shows once every page was read; an UNREAD lane's count is the
+ * daemon's, whatever the board's other filters say. Every lane is returned, empty or not, so the board shows the same nine.
  */
 export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | 'laneId'> }>(
   members: readonly T[],
   sources: WorkSources,
   compare: (left: T, right: T) => number,
 ): readonly WorkColumn<T>[] => {
-  const readFrom = new Map<string, number>();
-  for (const member of members) readFrom.set(member.task.laneId, (readFrom.get(member.task.laneId) ?? 0) + 1);
+  const readOpen = new Map<string, number>();
+  const readSnoozed = new Map<string, number>();
+  for (const member of members) {
+    // A task of an old lane that reads as parked is a snoozed one: it is counted apart from the lane's open tasks.
+    const into =
+      member.task.lane === 'parked' && isOpenOldLane(member.task.laneId, sources.laneSet) ? readSnoozed : readOpen;
+    into.set(member.task.laneId, (into.get(member.task.laneId) ?? 0) + 1);
+  }
   const unread = new Map<WorkLaneId, number>();
   const unreadMore = new Set<WorkLaneId>();
+  const add = (lane: WorkLaneId, count: number): void => {
+    unread.set(lane, (unread.get(lane) ?? 0) + count);
+  };
   for (const [sourceLane, count] of sources.counts ?? []) {
     const fed = workLaneFed(sourceLane, sources.laneSet);
     if (fed === null) continue;
+    // A snooze reads as Parked only for an old lane (a Work lane's tasks are never parked by a snooze).
+    const snoozed = isOpenOldLane(sourceLane, sources.laneSet)
+      ? Math.min(count, sources.snoozed?.get(sourceLane) ?? 0)
+      : 0;
+    const open = count - snoozed;
     if (sources.read !== undefined && !sources.read(sourceLane)) {
       // Never read: nothing of it is among the cards, so all of it is still to come.
-      unread.set(fed, (unread.get(fed) ?? 0) + count);
+      add(fed, open);
+      add('parked', snoozed);
       continue;
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
     if (!sources.hasMore(sourceLane)) continue;
     unreadMore.add(fed);
-    unread.set(fed, (unread.get(fed) ?? 0) + Math.max(0, count - (readFrom.get(sourceLane) ?? 0)));
+    add(fed, Math.max(0, open - (readOpen.get(sourceLane) ?? 0)));
+    const unseenSnoozed = Math.max(0, snoozed - (readSnoozed.get(sourceLane) ?? 0));
+    add('parked', unseenSnoozed);
+    if (unseenSnoozed > 0) unreadMore.add('parked');
   }
-  for (const sourceLane of readFrom.keys()) {
+  for (const sourceLane of new Set(members.map(member => member.task.laneId))) {
     const fed = workLaneFed(sourceLane, sources.laneSet);
     if (fed !== null && sources.hasMore(sourceLane)) unreadMore.add(fed);
   }

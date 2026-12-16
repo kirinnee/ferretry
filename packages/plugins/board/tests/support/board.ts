@@ -1,4 +1,5 @@
 import { taskVisibility } from '../../daemon/lib/board/visibility.ts';
+import { snoozeHolds } from '../../daemon/lib/work/view-facts.ts';
 import {
   type TaskActor,
   type BoardChangedEvent,
@@ -430,6 +431,22 @@ export class MemoryBoardStore implements BoardStore {
     const counts: Record<string, number> = {};
     for (const task of this.cards.values())
       if (task.projectId === project && taskVisibility(task) !== 'private' && task.dropped === null)
+        counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
+    return counts;
+  }
+
+  async snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>> {
+    const counts: Record<string, number> = {};
+    for (const task of this.cards.values())
+      if (
+        task.projectId === project &&
+        taskVisibility(task) !== 'private' &&
+        task.dropped === null &&
+        task.work === undefined &&
+        task.snoozed != null &&
+        task.snoozed.laneId === task.laneId &&
+        snoozeHolds(task.snoozed.until, nowMs)
+      )
         counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
     return counts;
   }

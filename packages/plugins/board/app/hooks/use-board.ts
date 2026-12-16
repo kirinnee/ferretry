@@ -146,6 +146,7 @@ export const useBoard = (
         counts: slice.counts,
         quarantined: slice.quarantined,
         laneCounts: slice.laneCounts,
+        snoozedCounts: slice.snoozedCounts,
         moreLanes: slice.moreLanes,
         readLanes: slice.readLanes,
       });
