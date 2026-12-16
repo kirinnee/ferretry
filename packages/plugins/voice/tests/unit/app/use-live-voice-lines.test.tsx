@@ -71,7 +71,9 @@ function realSink() {
   };
 }
 
-function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real'; speakProgress?: boolean } = {}) {
+function rig(
+  options: { sink?: 'takes' | 'refuses' | 'none' | 'real'; speakProgress?: boolean; settleMs?: number } = {},
+) {
   const synth = new FakeSynth([voice('Samantha', 'en-US', { isDefault: true })]);
   const speaker = createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
   const controller: ReadAloudController = createReadAloud({ speaker, language: () => 'en-US' });
@@ -104,6 +106,7 @@ function rig(options: { sink?: 'takes' | 'refuses' | 'none' | 'real'; speakProgr
       ...(options.speakProgress === undefined
         ? {}
         : { speakProgress: options.speakProgress, working: page.turn === 'working', turnAt: iso(page.at) }),
+      ...(options.settleMs === undefined ? {} : { settleMs: options.settleMs }),
       sink: () => sink,
       onCut: listener => {
         cutListeners.add(listener);
@@ -608,6 +611,70 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
       await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
       await settle();
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+  });
+
+  // The daemon can miss a whole short turn between two looks: it never records `working`, so the state stays the previous
+  // turn's `your-turn`, dated before the message, for good. Holding may only defer a line: the answer is said once the rows go still.
+  describe('a turn the daemon never saw working (the state stays the previous turn’s), with the real queue', () => {
+    const SPOKEN = (r: ReturnType<typeof rig>) => r.machine.spoken.map(line => line.text);
+    const stale = { turn: 'your-turn', at: -1_000 } as const;
+    const SETTLE_MS = 300;
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+
+    test('[opener, tool, answer]: the answer is said once the rows go still', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(OPENER)], ...stale }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(OPENER), tool(), answer], ...stale }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      // The reading at the end of the turn never says it again.
+      expect(r.synth.spoken).toHaveLength(0);
+    });
+
+    test('a turn that starts with a tool: its only line, the answer, is said once the rows go still', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), answer], ...stale }));
+      expect(SPOKEN(r)).toEqual([]);
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual(['Found the cause.']);
+    });
+
+    test('one message, no tool (opener + answer in one reply): both are said', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      const reply = ferret(`${OPENER}\n\n<voice>It is on line forty.</voice>`);
+      await mounted.render(r.tree({ rows: [person('u0'), ask, reply], ...stale }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'It is on line forty.']);
+    });
+
+    test('narration followed by its tool within the wait is still never said; the answer after it is', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+      const rows = [person('u0'), ask, ferret(OPENER), tool(), step];
+      await mounted.render(r.tree({ rows, ...stale }));
+      await settle(SETTLE_MS / 3);
+      await mounted.render(r.tree({ rows: [...rows, tool('t2'), answer], ...stale }));
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+
+    test('a state that is working holds the lines past the wait: only the dated end releases them', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      const rows = [person('u0'), ask, ferret(OPENER), tool(), answer];
+      await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
       expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
     });
   });
