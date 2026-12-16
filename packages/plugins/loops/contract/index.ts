@@ -9,4 +9,5 @@ export * from './port.ts';
 export * from './requests.ts';
 export * from './state.ts';
 export * from './templates.ts';
+export * from './watch/index.ts';
 export * from './wire.ts';
