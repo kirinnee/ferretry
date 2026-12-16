@@ -18,6 +18,18 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   `voice_busy` in its first unit. **A chat needs `fleet.use` as well as `voice.use`**: without it the start is refused in
   a plain sentence (`fleet_not_granted`, close 4403), the grant is asked again before every message, and each message
   sent leaves the same `agent.prompted` audit record a typed send does.
+- **Speaker lock (chat streams, owner order 2026-12-15).** The call locks onto whoever starts it: the machine learns that
+  voice from the first 3 s of voiced speech after Talk (a voiceprint in memory only, never written, logged or sent, gone
+  when the stream ends), and a later turn in another voice (a second person, a video in the room) is **dropped, never sent**
+  (`outcome: 'dropped'`, `code: 'other_speaker'`; a turn too short to judge is `speaker_unsure`). Its final words still go
+  down so the page can grey them. Someone new who keeps talking (2 turns or 4 s within a minute) opens **one question**, ids
+  counting up from 0 and spoken once in the machine reply voice; the page answers with a `{t:'speaker', ask, answer}` text
+  frame (`me`: learn again, `admit`: let that voice in too, `ignore`: never ask again), accepted whatever the reply setting.
+  The snapshot carries `speaker: {lock, verdict?, ask?}` only to a page that sent `speaker` in its start record; `verdict`
+  is early (from the first second of speech) and final when the turn ends. `speaker: 'off'`, or a machine with no
+  embedder, hears every voice as before (`lock: 'off'` / `'unavailable'`). The matcher and every threshold are
+  `daemon/lib/speaker/`; the stream's end of it is `daemon/lib/stream/speaker-gate.ts`. A dropped turn never joins or
+  releases held words: they are sent at their own deadline. The wire is `contract/speaker.ts`.
 - **Opus, constant shape, one size per class (V-2).** Both directions carry 16 kHz mono Opus, **constant bitrate, no DTX**, one
   40 ms packet per frame, so silence, muted time and speech are the same length on the wire and a relay never sees when anyone
   speaks. The `class` in the start record picks the sizes, once, for the whole stream:

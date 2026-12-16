@@ -1,0 +1,338 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  CLASS_UNIT_SIZES,
+  SPEAKER_ASK_SENTENCE,
+  STREAM_CLOSES,
+  type LinkClass,
+  type StreamSnapshot,
+  decodeDownlinkUnit,
+  encodeSpeakFrame,
+  encodeSpeakerFrame,
+} from '../../../contract/index.ts';
+import { newWords, packUnit } from '../../../daemon/lib/stream/units.ts';
+import {
+  CALLER,
+  FakeEmbedder,
+  OTHER,
+  THIRD,
+  chat,
+  rig,
+  spoken,
+  started,
+  turn,
+  type Rig,
+} from '../../support/daemon/speaker-rig.ts';
+
+/**
+ * SPEAKER LOCK on a stream: the real `VoiceStream` over a FAKE embedder (`tests/support/daemon/speaker-rig.ts`). Every voice
+ * reaches the stream as the same fake loud sound, so which voice is speaking is whatever the fake embedder is told to answer.
+ * The real-clock timing of the end of a turn is `tests/perf/daemon/stream-speaker.test.ts`.
+ */
+
+describe('speaker lock: the call locks onto whoever starts it', () => {
+  test('another voice is dropped and never sent; its words stay visible, final; the caller goes on being sent', async () => {
+    const { r, fake } = await started({
+      words: voice => (voice === CALLER ? 'caller words' : 'the video says buy now'),
+    });
+    await turn(r, fake, CALLER);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', verdict: 'me' });
+
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 2, outcome: 'dropped', code: 'other_speaker' });
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', verdict: 'other' });
+    const greyed = r.snapshots().filter(snapshot => snapshot.words?.turn === 2 && snapshot.words.final);
+    expect(greyed.length).toBeGreaterThan(0);
+
+    await turn(r, fake, CALLER);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('caller words');
+    expect(r.sent.join('\n')).not.toContain('buy now');
+  });
+
+  test('the first turns are learned: until 3 s are held the lock says learning, and the turn is sent', async () => {
+    const { r, fake } = await started();
+    fake.voice = CALLER;
+    await r.talk(1_800, true);
+    expect(r.snapshot().speaker?.lock).toBe('learning');
+    await r.talk(1_500);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('a short "yeah" in the other voice just after the caller is let through, and later it is not', async () => {
+    const { r, fake } = await started({ words: voice => (voice === CALLER ? 'please check the build' : 'yeah') });
+    await turn(r, fake, CALLER);
+    await turn(r, fake, OTHER, 700);
+    expect(r.sent).toHaveLength(2);
+    await r.talk(12_000);
+    await turn(r, fake, OTHER, 700);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speaker_unsure' });
+    expect(r.sent).toHaveLength(2);
+  });
+});
+
+describe('speaker lock: the early verdict for barge-in', () => {
+  test('a turn that is still open already has its verdict in the snapshot, and the turn it belongs to', async () => {
+    const { r, fake } = await started();
+    await turn(r, fake, CALLER);
+    fake.voice = OTHER;
+    await r.talk(600, true);
+    expect(r.snapshot().speaker?.verdict).toBeUndefined(); // under a second of speech: nothing to judge
+    await r.talk(2_000, true);
+    expect(r.snapshot()).toMatchObject({ state: 'hearing', turn: 2, speaker: { verdict: 'other' } });
+    await r.talk(1_500);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
+    // The caller's next turn does not show the other voice's verdict.
+    fake.voice = CALLER;
+    await r.talk(800, true);
+    expect(r.snapshot()).toMatchObject({ state: 'hearing', turn: 3 });
+    expect(r.snapshot().speaker?.verdict).toBeUndefined();
+    await r.talk(2_500, true);
+    expect(r.snapshot().speaker?.verdict).toBe('me');
+  });
+});
+
+describe('speaker lock: asking who it is', () => {
+  const askedRig = async () => {
+    const voice = spoken();
+    const made = await started(
+      { reply: voice.reply, words: voice => (voice === CALLER ? 'please check the build' : 'noise') },
+      { ...chat, reply: 'machine' },
+    );
+    await turn(made.r, made.fake, CALLER);
+    await turn(made.r, made.fake, OTHER, 2_500);
+    await turn(made.r, made.fake, OTHER, 2_500);
+    return { ...made, voice };
+  };
+
+  test('someone new talking for a while opens ONE question, shown in the snapshot and spoken once', async () => {
+    const { r, voice } = await askedRig();
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', ask: 0 });
+    expect(r.sent).toHaveLength(1);
+    await r.talk(1_000);
+    // The reply voice says it a sentence at a time; the whole question is said once.
+    expect(voice.lines.join(' ')).toBe(SPEAKER_ASK_SENTENCE);
+  });
+
+  test('a speaker answer is accepted though a stream without the reply voice has no line frames', async () => {
+    const fake = new FakeEmbedder();
+    const r = await rig({ speaker: fake });
+    r.start(chat);
+    await r.talk(1_500);
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'ignore' }));
+    expect(r.closes).toEqual([]);
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: 'hello' }));
+    expect(r.closes[0]?.code).toBe(STREAM_CLOSES.protocol.code);
+  });
+
+  test('ignore: the question goes away, the voice stays dropped, and it is never asked again', async () => {
+    const { r, fake } = await askedRig();
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'ignore' }));
+    await r.talk(400);
+    expect(r.snapshot().speaker?.ask).toBeUndefined();
+    await turn(r, fake, OTHER, 3_000);
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.snapshot().speaker?.ask).toBeUndefined();
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('a stale question id is ignored', async () => {
+    const { r } = await askedRig();
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 5, answer: 'ignore' }));
+    await r.talk(400);
+    expect(r.snapshot().speaker?.ask).toBe(0);
+  });
+
+  test('admit: that voice is let in from then on', async () => {
+    const { r, fake } = await askedRig();
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'admit' }));
+    await turn(r, fake, OTHER, 3_000);
+    expect(r.sent).toHaveLength(2);
+    await turn(r, fake, THIRD, 3_000);
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test('me: learns again from the next turns, and the voice that enrolled first stays out', async () => {
+    const fake = new FakeEmbedder();
+    const { r } = await started({ speaker: fake, words: voice => (voice === THIRD ? 'tv talks' : 'person talks') });
+    await turn(r, fake, THIRD); // the TV talked first
+    await turn(r, fake, CALLER, 2_500);
+    await turn(r, fake, CALLER, 2_500);
+    expect(r.snapshot().speaker?.ask).toBe(0);
+    r.stream.fromClient(encodeSpeakerFrame({ t: 'speaker', ask: 0, answer: 'me' }));
+    await r.talk(400);
+    expect(r.snapshot().speaker).toMatchObject({ lock: 'learning' });
+    expect(r.snapshot().speaker?.ask).toBeUndefined();
+    const before = r.sent.length;
+    await turn(r, fake, THIRD, 3_000);
+    expect(r.sent).toHaveLength(before);
+    await turn(r, fake, CALLER, 4_000);
+    expect(r.sent).toHaveLength(before + 1);
+    expect(r.snapshot().speaker?.lock).toBe('locked');
+  });
+});
+
+describe('speaker lock: where it does not run', () => {
+  const heardLikeBefore = async (r: Rig, fake: FakeEmbedder): Promise<void> => {
+    await turn(r, fake, CALLER);
+    await turn(r, fake, OTHER);
+    expect(r.sent).toHaveLength(2);
+  };
+
+  test('no embedder on this machine: every turn is heard, the snapshot says unavailable, and the reason is logged once', async () => {
+    const r = await rig({});
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(4_000, true);
+    await r.talk(1_500);
+    await r.talk(4_000, true);
+    await r.talk(1_500);
+    expect(r.sent).toHaveLength(2);
+    expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
+    expect(r.logs.filter(line => line.fields?.lock === 'unavailable')).toHaveLength(1);
+  });
+
+  test('an embedder that cannot load: unavailable, never asked to embed, every turn heard', async () => {
+    const fake = new FakeEmbedder();
+    fake.availability = { ok: false, sentence: 'The speaker model is missing.' };
+    const { r } = await started({ speaker: fake });
+    await heardLikeBefore(r, fake);
+    expect(fake.calls).toEqual([]);
+    expect(r.snapshot().speaker).toEqual({ lock: 'unavailable' });
+    expect(r.logs.filter(line => line.fields?.lock === 'unavailable')).toHaveLength(1);
+  });
+
+  test('turned off: nothing is embedded and every voice is heard', async () => {
+    const fake = new FakeEmbedder();
+    const { r } = await started({ speaker: fake }, { ...chat, speaker: 'off' });
+    await heardLikeBefore(r, fake);
+    expect(fake.calls).toEqual([]);
+    expect(r.snapshot().speaker).toEqual({ lock: 'off' });
+  });
+
+  test('a page that did not send `speaker` never sees the key, though the lock still runs', async () => {
+    const { speaker: _speaker, ...older } = chat;
+    const { r, fake } = await started({}, older);
+    await turn(r, fake, CALLER);
+    await turn(r, fake, OTHER);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshots().every(snapshot => !('speaker' in snapshot))).toBe(true);
+    expect(fake.calls.length).toBeGreaterThan(0);
+  });
+
+  test('a stream that is not a chat has no lock at all', async () => {
+    const fake = new FakeEmbedder();
+    const r = await rig({ speaker: fake });
+    r.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' });
+    await r.talk(1_500);
+    await r.talk(3_000, true);
+    await r.talk(2_500);
+    expect(fake.calls).toEqual([]);
+    expect(r.snapshots().every(snapshot => !('speaker' in snapshot))).toBe(true);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'heard' });
+  });
+
+  test('an embedder that breaks does not cost the person their turn, and says so by code only', async () => {
+    const fake = new FakeEmbedder();
+    const { r } = await started({ speaker: fake });
+    fake.fail = true;
+    await turn(r, fake, CALLER);
+    expect(r.sent).toHaveLength(1);
+    expect(r.logs.some(line => line.fields?.code === 'embed_failed')).toBe(true);
+  });
+});
+
+describe('speaker lock: the end of a turn is not slowed', () => {
+  test('the last embed runs while the decode is still going, not after it', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const fake = new FakeEmbedder();
+    const { r } = await started({ speaker: fake, decode: () => held });
+    fake.voice = CALLER;
+    await r.talk(4_000, true);
+    const before = fake.calls.length;
+    await r.talk(1_500); // the turn ends and its decode begins; it does not answer
+    expect(r.snapshot().state).toBe('working');
+    expect(fake.calls.length).toBeGreaterThan(before);
+    expect(r.sent).toEqual([]);
+    release();
+    await r.talk(400);
+    expect(r.sent).toHaveLength(1);
+  });
+});
+
+describe('speaker lock: what is logged', () => {
+  test('counts and codes only: never words, never a vector', async () => {
+    const { r, fake } = await started({ words: voice => (voice === CALLER ? 'secret words here' : 'other secret') });
+    await turn(r, fake, CALLER);
+    await turn(r, fake, OTHER, 3_000);
+    const lines = r.logs.filter(line => line.message === 'voice.stream.speaker');
+    expect(lines.length).toBeGreaterThan(0);
+    const text = JSON.stringify(lines);
+    expect(text).not.toContain('secret');
+    expect(text).not.toMatch(/\[\s*-?\d+\.\d+/u);
+    expect(lines.some(line => line.fields?.verdict === 'other' && typeof line.fields.score === 'number')).toBe(true);
+  });
+});
+
+describe('speaker lock: the snapshot key fits every link class', () => {
+  /** The fullest the key gets: the highest question id, a verdict, and a lock state with the longest name. */
+  const speaker = { lock: 'unavailable', verdict: 'unsure', ask: 1_000 } as const;
+  const crowded: StreamSnapshot = {
+    v: 2,
+    state: 'listening',
+    nonce: '0123456789abcdef',
+    turn: 999,
+    began: 99_999,
+    last: { turn: 998, outcome: 'dropped', code: 'speaker_unsure' },
+    scanned: 123_456,
+    speaker,
+  };
+
+  test.each(Object.keys(CLASS_UNIT_SIZES) as LinkClass[])(
+    'class %s carries the key beside the last outcome and the words, and the words give way, not the key',
+    linkClass => {
+      const words = newWords(undefined, 999, 'w'.repeat(2_000), true);
+      const decoded = decodeDownlinkUnit(linkClass, packUnit({ linkClass, base: crowded, words, reply: undefined }));
+      expect(decoded.snapshot.speaker).toEqual(speaker);
+      expect(decoded.snapshot.last).toEqual(crowded.last);
+      expect(decoded.snapshot.words?.text.length).toBeGreaterThan(0);
+    },
+  );
+
+  test.each(Object.keys(CLASS_UNIT_SIZES) as LinkClass[])(
+    'class %s: a fatal refusal still says itself, the key is the first thing to go after the person-optional parts',
+    linkClass => {
+      const refusal = { code: 'fleet_not_granted', message: 'm'.repeat(200) };
+      const decoded = decodeDownlinkUnit(
+        linkClass,
+        packUnit({ linkClass, base: { ...crowded, error: refusal }, words: undefined, reply: undefined }),
+      );
+      expect(decoded.snapshot.error).toEqual(refusal);
+      expect(decoded.snapshot.nonce).toBe(crowded.nonce);
+    },
+  );
+});
+
+describe('speaker lock: held words', () => {
+  test('another voice in the middle of an unfinished sentence is not joined to it, and does not release or extend it', async () => {
+    const { r, fake } = await started({
+      words: voice => (voice === CALLER ? 'Our budget for dinner is' : 'buy now friend'),
+    });
+    fake.voice = CALLER;
+    await r.talk(4_000, true);
+    await r.talk(700); // the turn ends on "is": held, nothing sent
+    expect(r.sent).toEqual([]);
+    fake.voice = OTHER;
+    await r.talk(1_300, true);
+    await r.talk(1_000);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    expect(r.sent).toEqual([]);
+    // Past its own wait the held sentence goes as it was said: nothing of the other voice in it.
+    await r.talk(5_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]).toContain('Our budget for dinner is');
+    expect(r.sent[0]).not.toContain('buy now');
+  });
+});
