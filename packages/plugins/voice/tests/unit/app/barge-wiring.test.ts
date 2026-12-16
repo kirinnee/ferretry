@@ -27,6 +27,10 @@ type Feed = {
 
 function rig() {
   const effects: Effect[] = [];
+  /** Every final revision that decided nothing over a playing reply, and why. */
+  const notActed: { turn: number; why: string }[] = [];
+  /** The turn each stop names: the spoken turn whose words stopped the reply, or none when sound alone did. */
+  const stops: (number | undefined)[] = [];
   const at: number[] = [];
   let units = 0;
   /** Where the person's ears are in the reply (the player's audible place): moves one unit on with every unit fed, once placed. */
@@ -39,8 +43,12 @@ function rig() {
   const wiring = createBargeWiring({
     pause: () => note('pause'),
     resume: () => note('resume'),
-    stop: () => note('stop'),
+    stop: turn => {
+      note('stop');
+      stops.push(turn);
+    },
     interruptWork: () => note('interruptWork'),
+    notActed: (turn, why) => notActed.push({ turn, why }),
   });
   /** One unit of the microphone. */
   const feed = (samples: Int16Array, options: Feed = {}): void => {
@@ -78,6 +86,8 @@ function rig() {
   // `units` is also the number of the next microphone unit: the count the machine places a turn's `began` on.
   return {
     effects,
+    notActed,
+    stops,
     at,
     wiring,
     feed,
@@ -159,6 +169,7 @@ describe('words decide', () => {
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual(['pause', 'stop']);
+    expect(r.stops).toEqual([3]); // the stop names the turn whose words made it, so the machine ties its "wait" to THIS stop
   });
 
   test('words stop a playing reply on their own: 280 ms of sound (under the 300 ms rule, so NO pause) and a recognized "Stop."', () => {
@@ -593,6 +604,7 @@ describe('one word acts only as a stop word the reply is not saying', () => {
       r.wiring.words({ turn: 3, text });
       r.wiring.words({ turn: 3, text });
       expect(r.effects).toContain('stop');
+      expect(new Set(r.stops)).toEqual(new Set([3])); // speech wins names the turn too
       expect(escs(r)).toBe(1);
     },
   );
@@ -1256,5 +1268,66 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
     expect(await play(scene)).toEqual([]);
     // With the delay measured (none beyond what is reported), it is the person.
     expect(await play({ ...scene, late: 0 })).toEqual(CUT);
+  });
+});
+
+describe('every final revision over a playing reply that decides nothing says why (stop P0: a lost "Stop." left no trace)', () => {
+  const reply = (line = 'once upon a time a hare raced a tortoise down the long road') => {
+    const r = rig();
+    r.speak(line);
+    quietRoom(r);
+    r.place(0);
+    r.feedAll(repeat(ROOM, 25));
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    r.feedAll(repeat(ROOM, 5));
+    return r;
+  };
+
+  test('a final "Stop." over a reply that never says stop stops it, with nothing logged', () => {
+    const r = reply();
+    r.wiring.words({ turn: 3, text: 'Stop.', final: true });
+    expect(r.effects).toContain('stop');
+    expect(r.notActed).toEqual([]);
+  });
+
+  test('one real word is too few, and an interim revision logs nothing', () => {
+    const r = reply();
+    r.wiring.words({ turn: 3, text: 'Hare', final: false });
+    expect(r.notActed).toEqual([]);
+    r.wiring.words({ turn: 3, text: 'Hare', final: true });
+    expect(r.effects).not.toContain('stop');
+    expect(r.notActed).toEqual([{ turn: 3, why: 'too_few_words' }]);
+  });
+
+  test('the reply heard back is named: its words (echo) and its own stop word at its moment (reply_stop_word)', () => {
+    const echo = reply();
+    echo.wiring.words({ turn: 3, text: 'once upon a time a hare', final: true });
+    expect(echo.notActed).toEqual([{ turn: 3, why: 'echo' }]);
+    const own = rig();
+    own.speak('one two three four five stop six', 1, [0, 400, 800, 1_200, 1_600, 2_200, 2_700]);
+    quietRoom(own);
+    own.place(0);
+    own.feedAll(repeat(ROOM, 2_300 / UNIT_MS));
+    own.wiring.snapshot({ state: 'hearing', turn: 3, began: own.unit() });
+    own.feedAll(repeat(SPEECH, 10));
+    own.feedAll(repeat(ROOM, 5));
+    own.wiring.words({ turn: 3, text: 'Stop.', final: true });
+    expect(own.effects).not.toContain('stop');
+    expect(own.notActed).toEqual([{ turn: 3, why: 'reply_stop_word' }]);
+  });
+
+  test('a turn the machine never placed and words with no reply playing: the first is named, the second is an ordinary turn', () => {
+    const r = rig();
+    quietRoom(r);
+    r.feedAll(repeat(SPEECH, 10));
+    r.wiring.words({ turn: 7, text: 'please change it', final: true });
+    expect(r.notActed).toEqual([{ turn: 7, why: 'not_placed' }]);
+    const idle = rig();
+    idle.feedAll(repeat(ROOM, 75), { armed: false });
+    idle.wiring.snapshot({ state: 'hearing', turn: 1, began: idle.unit() });
+    idle.feedAll(repeat(SPEECH, 10), { armed: false });
+    idle.wiring.words({ turn: 1, text: 'please change it', final: true });
+    expect(idle.notActed).toEqual([]);
   });
 });
