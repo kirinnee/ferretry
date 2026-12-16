@@ -667,6 +667,34 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
     });
 
+    test('the chat republishing EQUAL rows (a fresh array every poll) does not restart the wait: the answer is said after it', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      const rows = [person('u0'), ask, tool(), answer];
+      await mounted.render(r.tree({ rows, ...stale }));
+      // The production cadence, scaled: a poll well inside the wait, each returning the same rows in a new array.
+      for (let poll = 0; poll < 6; poll += 1) {
+        await settle(SETTLE_MS / 3);
+        await mounted.render(r.tree({ rows: [...rows], ...stale }));
+      }
+      expect(SPOKEN(r)).toEqual(['Found the cause.']);
+    });
+
+    test('a real new row during equal-rows polling still restarts the wait and drops the narration before its tool', async () => {
+      const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
+      mounted = await mount(r.tree(START));
+      const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+      const rows = [person('u0'), ask, ferret(OPENER), tool(), step];
+      await mounted.render(r.tree({ rows, ...stale }));
+      await settle(SETTLE_MS / 3);
+      await mounted.render(r.tree({ rows: [...rows], ...stale }));
+      await settle(SETTLE_MS / 3);
+      await mounted.render(r.tree({ rows: [...rows, tool('t2'), answer], ...stale }));
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+      await settle(SETTLE_MS * 2);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    });
+
     test('a state that is working holds the lines past the wait: only the dated end releases them', async () => {
       const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
       mounted = await mount(r.tree(START));

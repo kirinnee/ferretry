@@ -111,15 +111,23 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     say(current, sink, due, said, visible);
     if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first' && !gone.has(line.id)));
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
-    // No proof either way: once the rows stay still for the settle, what is held is the reply of a turn the daemon missed. A
-    // row that changes first (a tool proving a line progress) re-runs this and starts the wait again.
-    if (!undated || held.current.length === 0) return undefined;
+  }, [active, rows, live, visible, quiet, holding]);
+
+  // No proof either way: once the transcript stays still for the settle, what is held is the reply of a turn the daemon missed. The
+  // wait restarts only when the transcript CHANGES (a new row, a row that grew), never on a new array of equal rows: the chat
+  // republishes the same rows on every refresh, and a wait those reset would hold the answer for as long as the page keeps polling.
+  const stillness = transcriptSignature(rows);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the transcript's signature is the trigger that restarts the wait
+  useEffect(() => {
+    if (!active || !undated) return undefined;
     const timer = setTimeout(() => {
+      const current = reader.current;
+      if (current === null) return;
       const now = latest.current;
       say(current, now.sink(), held.current.splice(0), [], now.visible);
     }, settleMs);
     return () => clearTimeout(timer);
-  }, [active, rows, live, visible, quiet, holding, undated, settleMs]);
+  }, [active, undated, stillness, settleMs]);
 
   // The person cut the voice off: the rest of this turn is never said (a line still being written is consumed, the end of the turn says nothing).
   useEffect(() => {
@@ -139,6 +147,12 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     (pick: ReplyWords, again?: () => void): string => reader.current?.unsaid(pick, again) ?? pick.markdown,
   );
   return { unsaid: unsaid.current };
+}
+
+/** What the transcript says, not which array carries it: the row count, the last row and how much of it is written. */
+function transcriptSignature(rows: readonly LiveRow[]): string {
+  const last = rows.at(-1);
+  return `${rows.length}|${last?.id ?? ''}|${last?.text.length ?? 0}`;
 }
 
 /**
