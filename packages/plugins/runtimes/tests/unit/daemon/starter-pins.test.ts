@@ -62,6 +62,28 @@ describe('the model pins of the derived runtimes', () => {
       for (const answer of answers) expect(answer).toEqual({ state: 'read', pins: new Map([['claude:a', 'm1']]) });
     });
 
+    it('shares one read between reads that overlap on a missing file', async () => {
+      const held = fakePinState(undefined);
+      const pins = statePins(held.state, () => {});
+
+      const answers = await Promise.all(Array.from({ length: 3 }, async () => await pins.read()));
+
+      expect(held.disk.reads).toBe(1);
+      for (const answer of answers) expect(answer).toEqual({ state: 'read', pins: new Map() });
+    });
+
+    it('shares one read between reads that overlap on a stamp too fresh to trust, and keeps nothing after', async () => {
+      const held = fakePinState({ models: { 'claude:a': 'm1' } });
+      held.disk.settled = false;
+      const pins = statePins(held.state, () => {});
+
+      await Promise.all(Array.from({ length: 3 }, async () => await pins.read()));
+      expect(held.disk.reads).toBe(1);
+
+      await pins.read();
+      expect(held.disk.reads).toBe(2);
+    });
+
     it('sees an edit made on disk', async () => {
       const held = fakePinState({ models: { 'claude:a': 'm1' } });
       const pins = statePins(held.state, () => {});
