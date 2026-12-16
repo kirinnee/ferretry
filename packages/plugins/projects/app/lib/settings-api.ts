@@ -240,8 +240,8 @@ export const saveDefaultRuntime = async (
   );
 
 /**
- * Says whether a ferret may merge in this project (owner, Q4). `ask` and `never` take effect at once; `always` gives
- * every ferret more than it had, so the daemon holds it for the owner's confirm and this answers `held`.
+ * Says what a project says about a ferret merging (owner, Q4). `ask` and `never` take effect at once; `always` is standing
+ * consent (the suggested default when a lead is granted, never an allow by itself), still held for the owner's confirm: `held`.
  */
 export const saveMergeSetting = async (
   client: ProjectsClient,

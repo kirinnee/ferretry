@@ -296,10 +296,11 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     if (why !== null && isSlotShortage(why) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());
       if (victim !== null) {
+        // `victimFor` chose it by trial: with it paused, `whyNotFit` already returned null on this very state, so
+        // there is no "pausing did not help" case to undo.
         paused.add(victim.id);
-        why = whyNotFit(card, as, at());
-        if (why === null) preempt.push({ pause: victim.id, for: card.id });
-        else paused.delete(victim.id); // pausing did not help: leave the victim running
+        preempt.push({ pause: victim.id, for: card.id });
+        why = null;
       }
     }
     if (why === null) {

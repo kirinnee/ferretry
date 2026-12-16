@@ -2680,44 +2680,77 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
 sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
 
-### A ferret merges only with consent (owner, Q4: `git-accounts`, `pulls`)
+### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
 
-`gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project repository fence runs first;
-ambiguous merge writes and raw GraphQL merge mutations are refused. The consent gate constructs the dispatched command
-from the checked repository, PR number, method and full SHA. Consent is checked in one place (`GhRunner`), on the PR as GitHub
-has it right now, in this order, and the first answer wins:
+**Only a LEAD ferret merges, never a helper, and only when the owner granted merging for that session; otherwise the owner
+merges** (owner decision, 16 Dec). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
+repository fence runs first; ambiguous merge writes and raw GraphQL merge mutations are refused. The consent gate constructs
+the dispatched command from the checked repository, PR number, method and full SHA. Consent is checked in one place
+(`GhRunner` asking `MergeConsent`), on the PR as GitHub has it right now, in this order, and the first answer wins:
 
-1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read.
-2. **`always`** in the project's settings allows. It is a **loosening**, so a write that moves a project into it is held for
-   the owner's confirm (`docs/config-files.md`). Any rise (never < ask < always), including deleting never, is held.
-3. **A standing line in `CLAUDE.md` or `AGENTS.md` on the repository's DEFAULT BRANCH, as GitHub has it** (read through the
-   account seam, pinned to the branch head's commit). Display reads are cached for a minute; dispatch rechecks the live setting
-   and conditionally revalidates the GitHub source by ETag, including the current default branch. A file in a ferret's folder or branch is
-   never read, because a ferret can edit it: the line is shown on the project page with its file, line and commit, so a line a
-   ferret wrote is seen. The reader fails closed: only a plain grant counts (`you may merge`, `ferrets may merge`,
-   `agents may merge`, `AI may merge`, `Claude may merge`, `Codex may merge`, `assistants may merge`); a line addressed to
-   maintainers or contributors does not count. A line with a condition it cannot check (`only`, `if`, `after`, `ask first`) does not; one
-   line that says no (`never merge`, `may not merge`) anywhere in either file vetoes the grant; text in a code fence or an HTML
-   comment or a quoted block is an example, not a rule; GitHub unreachable is "no leave", never a yes. The original line is shown.
+1. **`never`** in the project's settings (`consent.merge`) refuses, whatever else says. Nothing else is read. This and the helper
+   rule (2) are the FIRST checks of the `gh pr merge` gate, before any flag is judged and before GitHub is asked anything about the
+   pull request, so a helper whose PR GitHub cannot find is still told to hand it to its lead. Taking an auto-merge back
+   (`--disable-auto`, strict argv) is its own path and needs no consent. Raising it
+   (never < ask < always), including deleting `never`, is a **loosening** held for the owner's confirm (`docs/config-files.md`).
+2. **A helper refuses.** A ferret that has a lead (Ferrets' lineage: it has a parent) is refused before anything is read or
+   asked, with a sentence telling it to hand the PR to its lead (`fy send <lead> …`). Nothing outranks it: not `always`, not a
+   CLAUDE.md line, not a grant on file. A ferret Ferrets cannot place is not read as a lead. The refusal is audited like every
+   merge refusal, with `reason: helper`. Cancelling a queued auto-merge merges nothing and stays allowed.
+3. **The owner's session grant** (source `session-grant`): "this ferret may merge in this project", given by the owner with
+   `fy merge grant <ferret> [--project <id>]` (or the same route from a paired device), listed by `fy merge grants`, taken back
+   with `fy merge revoke <ferret>`. One small durable record per granted ferret (`state/git-accounts/merge-grants/<ferret>.json`:
+   ferret, project, who, when; private to the daemon, so it survives a restart). Routes: `GET|PUT|DELETE
+/v1/git-accounts/merge-grants[/:ferret]`, person only, writes are `secrets.configure` (the same authority and passkey
+   step-up as the person's merge, with the kernel's request receipt: the CLI sends one request id per call, so a retry changes nothing,
+   and asking again for the grant already held keeps who gave it and when); a ferret is refused again in the handler. The ferret id is
+   the one Ferrets accepts. It can only be given to a **lead**. It is for ONE project, and applies only while the session is **live**,
+   asked of Ferrets' roster at every read (so at dispatch), never remembered from an event: an archived or removed ferret has no
+   grant in force, the read that sees it gone deletes the record (so a revival under the same id does not bring it back), the
+   daemon sweeps such records at boot and on the first read, and the `ferrets.changed` event is only the fast path to the same
+   end. A session Ferrets cannot answer for has no grant in force and loses none. **Residual:** a revival that happens while
+   git-accounts is off, with the archive event also lost, is not seen. A grant keeps the head the caller named as a
+   precondition and goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto` (GitHub would
+   finish it after the grant is revoked), never a queue (a queue-required branch answers "Use GitHub to queue it" and the merge
+   is the owner's), and the API merge route; it is rechecked, with the lineage and the setting, as the LAST step before the send.
+   A `never` project lists no grant as in force.
 4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
    requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
    are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
    ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
    even when delivery fails or is uncertain, and survives a daemon restart. A new head asks again. The ferret's call waits for the answer and
    otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
-   counts. `--auto` and raw API merge commands require standing consent. Cancellation is exempt only with strict cancellation-only argv.
+   counts. `--auto` is never a ferret's. Raw API merge commands need the session grant. Cancellation is exempt only with strict cancellation-only argv.
 
-`--admin` is never a ferret's. Every ferret merge is audited with the source of its consent (`settings`, `claude-md` with the
-file and commit, or `owner-yes` with the ask). **A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
+**Standing consent no longer allows by itself.** `consent.merge: always` and a plain "may merge" line in `CLAUDE.md` or
+`AGENTS.md` on the repository's DEFAULT BRANCH (read through the account seam, pinned to the branch head's commit, cached for a
+minute for display) are **standing consent**: the project page shows them with their file, line and commit, and the status read
+(`GET /v1/git-accounts/merge-consent/:project`) answers `suggestGrant: true` so granting a session is the suggested default, but a
+lead without a grant is still asked. This is a **tightening** (it removes ways to be allowed), so it applies at once with no held
+confirm. A file in a ferret's folder or branch is never read, because a ferret can edit it. The reader fails closed: only a
+plain grant counts (`you may merge`, `ferrets may merge`, `agents may merge`, `AI may merge`, `Claude may merge`, `Codex may
+merge`, `assistants may merge`); a line addressed to maintainers or contributors does not count. A line with a condition it cannot
+check (`only`, `if`, `after`, `ask first`) does not; one line that says no (`never merge`, `may not merge`) anywhere in either file
+vetoes it; text in a code fence or an HTML comment or a quoted block is an example, not a rule; GitHub unreachable is "no
+standing consent". The original line is shown.
+
+**Never over a block.** Every ferret merge is pinned to the head commit it was decided on (`--match-head-commit <full sha>`, or the
+REST `sha`): GitHub refuses it if the PR moved on, so what merges is what was checked or shown, and a branch's own rules (required
+reviews and checks, queue) still apply because `--admin` is never a ferret's.
+
+Every ferret merge is audited with the source of its consent (`session-grant` with the ferret, or `owner-yes` with the ask); a
+grant or revoke is audited as `git-account.merge.granted` / `git-account.merge.revoked` (ids only).
+
+**A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
 (person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
 to the head the page showed) through `GitAccountsApi.mergePull`, the seam's one `PUT`. Nothing counts as merged until GitHub
 says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have not passed", "stale head").
 Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;
 they record a merge intent before sending and the result afterward.
 
-**GAPS.** A repository that merges through a **merge queue** is not joined from Ferretry: the page says "use GitHub". Consent in
-`CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line. A project with
-several repositories gets one answer per repository from `CLAUDE.md`, and one setting for all.
+**GAPS.** A repository that merges through a **merge queue** is not joined from Ferretry: the page says "use GitHub". The suggestion
+from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
+several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A grant is for one project and a ferret works in one folder, so one record per ferret; a new grant replaces the old. "Ended for good" is "left Ferrets' live list" (archived or removed): a stopped lead that may resume keeps its grant.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
 
