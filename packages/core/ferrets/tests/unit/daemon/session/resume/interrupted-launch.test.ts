@@ -378,6 +378,7 @@ describe('InterruptedLaunchReconciler', () => {
         gate,
         serial: { run: async (_key, work) => await work(), runExclusive: async work => await work() },
         answerAgenda: { acknowledge: async () => {} },
+        clock: { now: () => '2026-12-16T10:00:00.000Z' },
       },
       defaultSessionResumeSettings,
     );

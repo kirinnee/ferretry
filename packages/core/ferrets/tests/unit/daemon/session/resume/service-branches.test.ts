@@ -64,6 +64,7 @@ describe('session resume of a leftover pane whose process is already gone', () =
         },
         serial: inlineSerial,
         answerAgenda: { acknowledge: async () => undefined },
+        clock: { now: () => '2026-12-16T10:00:00.000Z' },
       },
       defaultSessionResumeSettings,
     );
