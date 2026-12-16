@@ -604,10 +604,8 @@ export class VoiceStream implements SocketHandler {
   private failTurn(code: string): void {
     if (this.ended) return;
     // A engine that cannot load or has no memory ends the stream: every turn would fail the same way.
-    if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed') {
-      this.refuse(code);
-      return;
-    }
+    if (code === 'voice_no_memory' || code === 'voice_not_ready' || code === 'engine_failed')
+      return void this.refuse(code);
     this.dropStream();
     this.failures += 1;
     this.words = undefined;
