@@ -51,6 +51,23 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   call of a stream that has sound to decode or encode, and by nothing else. `fyd --check` probes it by loading the embedded `.wasm` (size and
   SHA-256 checked) and turning one tone frame into a packet and back (`lib/host/opus-selftest.ts`), so a binary without the WebAssembly fails the
   `workers` line on every install instead of at a first voice stream.
+- **The speaker program (speaker lock, PR A).** `daemon/worker/speaker.worker.ts` turns 16 kHz speech into a voiceprint: NVIDIA's NeMo
+  **TitaNet-small** (192 numbers, L2-normalised, so the cosine of two is their dot product) on the native sherpa-onnx library the speech engine
+  installed, so a machine with no native build has no speaker recognition (`available()` says so in one sentence, and voice mode runs without the lock).
+  It is a thread of its own beside the speech worker, so a voiceprint is made WHILE Parakeet decodes; one thread of CPU is enough (measured
+  on the dev box, sherpa-onnx 2.0.3: 15 ms per second of audio on 1 thread, about 10 ms on 2). It loads at the first use, ends after the speech
+  engine's ten idle minutes, and lets go of its native handles first (`collectNative`). The daemon's end is `daemon/lib/speaker/embedder.ts`
+  (`SpeakerEmbedder` of `contract/speaker.ts`); nothing in voice mode reads it until PR B. An embedding is never written anywhere and an
+  error carries no audio. **The model file** (`nemo_en_titanet_small.onnx`, 40,257,283 bytes, SHA-256 `ad4a1802…789e`, a commit-pinned Hugging Face address
+  byte-identical to the sherpa-onnx release asset) lives in `state/voice/models/speaker-titanet-small/`, apart from the speech files: the speech engine's own
+  "is it installed" is untouched by it, so a machine that installed speech earlier is still ready. It is fetched in the background right after a
+  speech Install succeeds, and at the first use on a machine that has the native library and not the file (`available()` says "still downloading"
+  until it lands, and a failed download is not retried for ten minutes). It is re-proved against its pin at every load like every model file.
+  **Licence and credit** (the notice is `SPEAKER_NOTICE` in `lib/speaker/catalog.ts`, to be shown wherever the model is named): TitaNet-small is by NVIDIA,
+  covered by the NeMo Toolkit licence (Apache-2.0) per its NGC model page and CC-BY-4.0 per NVIDIA's Hugging Face TitaNet pages; the notice satisfies
+  both: creator, both licences with links, the weights' address (https://huggingface.co/csukuangfj/speaker-embedding-models) and the sherpa-onnx ONNX
+  export it comes from, and that the export was converted from NeMo to ONNX by that project. `fyd --check` probes the program like the others; a
+  loaded-model probe is not added (it would read 40 MB and start an extractor to say what the `voice` line's addon load already says).
 - **Priority, and the slice.** On Linux and macOS the host lowers its own priority (`nice +10`). Placing it in
   `<product>_voice.slice` the way ferrets are placed in the fleet slice needs `systemd-run` (a kernel `SpawnOptions.slice`
   or the Terminals cgroup code), which the voice plugin may not spawn (`permissions.spawn: ['$daemon']`): **declared, waits for
