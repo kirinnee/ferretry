@@ -3,7 +3,10 @@ import { milliseconds } from '@ferretry/std';
 import type { HeardWord, StreamStart } from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
+  type ClaimOutcome,
   SPEAKER_ASK_SENTENCE,
+  SPEAKER_CLAIM_CODES,
+  SPEAKER_CLAIMS_MAX,
   SPEAKER_RELEARN_SENTENCE,
   type SpeakerDropCode,
   type SpeakerEmbedder,
@@ -12,6 +15,7 @@ import {
   type SpeakerSnapshot,
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
+import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
@@ -73,6 +77,12 @@ export class SpeakerGate {
   /** The last `limit` pulled the end of the speech back: another voice is why the turn is ending. */
   private pulledBack = false;
   private windows: ScoredWindow[] = [];
+  /** The open turn's embedded windows: what "That was me" teaches the voiceprint, if the lock drops the turn. */
+  private embeds: DroppedWindow[] = [];
+  /** The last few turns the lock dropped, for "That was me": in memory only, gone with the stream. */
+  private readonly dropped = new DroppedTurns();
+  /** How the person's claims ended (the newest few), repeated in every snapshot so a lost unit loses nothing. */
+  private claims: ClaimOutcome[] = [];
   private audioMs = 0;
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
@@ -130,6 +140,7 @@ export class SpeakerGate {
     this.turn = turn;
     this.overReply = overReply;
     this.windows = [];
+    this.embeds = [];
     this.reading = undefined;
     this.audioMs = 0;
     this.audio.clear();
@@ -188,6 +199,7 @@ export class SpeakerGate {
   end(): void {
     this.cancelTurn();
     this.lock = undefined;
+    this.dropped.clear();
   }
 
   /**
@@ -238,6 +250,7 @@ export class SpeakerGate {
       current.cancel();
       if (opened !== this.opened) return;
       this.windows = [];
+      this.embeds = [];
       this.stretch = undefined;
       if (this.mode !== 'active') return;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'embed_failed' });
@@ -300,7 +313,41 @@ export class SpeakerGate {
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, ask: judgement.asked });
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
     }
+    if (judgement.code !== undefined) this.dropped.keep(this.turn, words, [...this.embeds]);
     return judgement.code;
+  }
+
+  /**
+   * "That was me" for `turn`: what a claim finds (see `DroppedTurns`). Only the last few turns the lock dropped can be claimed, so a
+   * stream whose lock is off, unavailable or never dropped one finds nothing: that, and a repeat of a claim already sent, are
+   * answered here (the snapshot says so); only a first claim is for the caller to send.
+   */
+  claim(turn: number): Claim {
+    const found = this.dropped.claim(turn);
+    if (found.kind === 'expired') this.record({ turn, outcome: 'dropped', code: SPEAKER_CLAIM_CODES.expired });
+    else if (found.kind === 'repeat' && found.outcome !== undefined) this.record(found.outcome);
+    return found;
+  }
+
+  /**
+   * How the send of a claimed turn ended. A sent one teaches the CURRENT voiceprint the turn's windows (capped like any adapting;
+   * the lock changes in no other way); a failed one leaves the turn claimable again.
+   */
+  claimOutcome(outcome: ClaimOutcome): void {
+    this.record(outcome);
+    if (outcome.outcome === 'sent') {
+      const adapted = this.lock?.adaptFrom(this.dropped.sent(outcome.turn, outcome)) === true;
+      this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, claim: 'sent', adapted });
+    } else this.dropped.failed(outcome.turn);
+  }
+
+  /** A claimed turn's send did not go and said nothing (the stream was ending): it may be claimed again. */
+  claimReopen(turn: number): void {
+    this.dropped.failed(turn);
+  }
+
+  private record(outcome: ClaimOutcome): void {
+    this.claims = [...this.claims.filter(each => each.turn !== outcome.turn), outcome].slice(-SPEAKER_CLAIMS_MAX);
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
@@ -328,6 +375,7 @@ export class SpeakerGate {
       lock,
       ...(this.verdict?.turn === turn ? { verdict: this.verdict.verdict } : {}),
       ...(ask === undefined ? {} : { ask }),
+      ...(this.claims.length === 0 ? {} : { claims: this.claims }),
     };
   }
 
@@ -341,6 +389,7 @@ export class SpeakerGate {
       levelDb: window.levelDb,
     });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
+    this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
     // The early verdict, for barge-in: the label of the first full window (an `unsure` one is decided at the lone bar).
     if (this.windows.length === 1) {
       const me = seen.label === 'me' || (seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);

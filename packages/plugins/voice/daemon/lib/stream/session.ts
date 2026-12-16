@@ -25,10 +25,12 @@ import {
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
+  decodeClaimFrame,
   decodeSpeakerFrame,
   decodeUplinkUnit,
 } from '../../../contract/index.ts';
 import { Announcer, type AnnouncedPart } from './announce.ts';
+import { claimTurn } from './claim.ts';
 import { Deliverer, type SendMessage, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
 import { dictationDone, isDictation } from './dictate.ts';
@@ -239,6 +241,8 @@ export class VoiceStream implements SocketHandler {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
       if (answer !== undefined) return void this.speaker.answer(answer);
+      const claim = decodeClaimFrame(text);
+      if (claim !== undefined) return void claimTurn(this.speaker, this.deliverer, claim.turn);
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
       this.replyOut.onFrame(text);

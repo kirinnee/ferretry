@@ -1,7 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
+import type { ClaimOutcome, KeptWords, TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
 import type { Said } from './said.ts';
 
@@ -77,13 +77,39 @@ export class Deliverer {
   constructor(private readonly host: DeliverHost) {}
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+    await this.handOver(text, turn, outcome => this.host.settle(outcome), marks);
+  }
+
+  /**
+   * "That was me": the words of a turn the speaker lock dropped go to the ferret exactly as a spoken turn's do, under that turn's
+   * usual send id (so a repeat, or a replay, is one message). The outcome goes to `settled`, NOT to the stream's own settle: the
+   * turn that is open now is not this one. A failed send leaves the turn unsent (and claimable again): `false` says so.
+   */
+  async claim(text: string, turn: number, settled: (outcome: ClaimOutcome) => void): Promise<boolean> {
+    const sent = await this.handOver(text, turn, outcome => {
+      if (outcome.outcome === 'sent' || outcome.outcome === 'failed') settled({ ...outcome, outcome: outcome.outcome });
+    });
+    if (!sent) this.sentTurns.delete(turn);
+    return sent;
+  }
+
+  /** The one send of a finished turn. Returns whether the ferret has the message (`false`: nothing went). */
+  private async handOver(
+    text: string,
+    turn: number,
+    settle: (outcome: TurnOutcome) => void,
+    marks?: TurnMarks,
+  ): Promise<boolean> {
     const arrivedMs = this.host.parts.clock.nowMs();
     const { host } = this;
     const { parts } = host;
     // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
     const ferretId = host.ferretId();
-    if (host.ended() || ferretId === undefined || this.sentTurns.has(turn) || parts.send === undefined) return;
-    if (!parts.mayChat()) return host.refuse('fleet_not_granted');
+    if (host.ended() || ferretId === undefined || this.sentTurns.has(turn) || parts.send === undefined) return false;
+    if (!parts.mayChat()) {
+      host.refuse('fleet_not_granted');
+      return false;
+    }
     this.sentTurns.add(turn);
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
@@ -101,7 +127,8 @@ export class Deliverer {
     if (!result.ok) {
       host.said.failed(sending);
       if (announce) host.announcer.release();
-      return host.settle({ turn, outcome: 'failed', code: result.code });
+      settle({ turn, outcome: 'failed', code: result.code });
+      return false;
     }
     host.said.delivered(sending);
     // Words went out after the stop: a note sent again later must not tell the ferret they said nothing else.
@@ -118,7 +145,8 @@ export class Deliverer {
       proofMs: lap(marks.flushEndMs, arrivedMs),
     };
     parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, sendMs, ...timing });
-    host.settle({ turn, outcome: 'sent', sendId });
+    settle({ turn, outcome: 'sent', sendId });
+    return true;
   }
 
   /**

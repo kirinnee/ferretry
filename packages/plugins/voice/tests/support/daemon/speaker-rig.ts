@@ -88,6 +88,9 @@ export async function rig(
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
   const sent: string[] = [];
+  /** The send id of each message in `sent`, and a switch that makes the next sends fail. */
+  const sendIds: string[] = [];
+  const control = { refuseSend: false };
   const logs: Logged[] = [];
   let counter = 0;
   const registry = new StreamRegistry();
@@ -125,8 +128,10 @@ export async function rig(
     downstream,
     streamId: 'spk123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
-    send: async (_ferretId, message) => {
+    send: async (_ferretId, message, sendId) => {
+      if (control.refuseSend) return { ok: false, code: 'send_failed' };
       sent.push(message);
+      sendIds.push(sendId);
       return { ok: true };
     },
     mayChat: () => true,
@@ -142,6 +147,8 @@ export async function rig(
   return {
     clock,
     sent,
+    sendIds,
+    control,
     logs,
     closes,
     stream,

@@ -236,6 +236,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* It can hold a button and a note: a multi-line box takes the panel radius and padding, never the control pill. */
+  border-radius: var(--radius-panel);
+  padding: var(--gap-sm) var(--pad-panel, var(--gap-md));
 }
 .fy-voice-draft__words {
   text-decoration: line-through;
@@ -244,6 +247,16 @@
 .fy-voice-draft__why {
   font-size: var(--text-sm, 0.875rem);
   font-weight: 600;
+}
+/* "That was me": one button under the reason, a 44 px target on a phone (the note beside it says why a late tap sent nothing). */
+.fy-voice-draft__late {
+  color: var(--fg);
+  font-size: var(--text-sm, 0.875rem);
+}
+:root .fy-voice-draft__claim {
+  align-self: flex-start;
+  margin-top: var(--gap-sm);
+  min-height: max(var(--target-floor, 0px), 44px);
 }
 @keyframes fy-voice-draft-in {
   from {
