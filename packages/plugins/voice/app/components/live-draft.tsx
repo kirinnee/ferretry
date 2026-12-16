@@ -14,7 +14,12 @@
 import './voice-mode.css';
 import { useState } from 'react';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
-import { CLAIM_EXPIRED_SENTENCE, CLAIM_FAILED_SENTENCE, CLAIM_LABEL } from '../features/speaker-lock/claim.ts';
+import {
+  CLAIM_EXPIRED_SENTENCE,
+  CLAIM_FAILED_SENTENCE,
+  CLAIM_LABEL,
+  sendClaim,
+} from '../features/speaker-lock/claim.ts';
 import { notSentLabel } from '../features/speaker-lock/speaker-view.ts';
 import type { LiveDraft } from '../lib/voice-mode/draft.ts';
 import { Button } from '../shell-voice.ts';
@@ -34,8 +39,8 @@ const pendingDrafts = (
 export interface LiveDraftProps {
   readonly drafts: readonly LiveDraft[];
   readonly rows: readonly Pick<ConversationRowEntry, 'send'>[];
-  /** "That was me" for this turn: the stream's claim frame. Without it (no stream open) the button is not drawn. */
-  readonly onClaim?: (turn: number) => void;
+  /** The ferret whose stream is open: "That was me" asks that stream (`claim.ts`) to claim a turn. Without it the button is not drawn. */
+  readonly ferretId?: string;
 }
 
 /** A turn the speaker lock did not send: greyed, with the reason and, until it is tapped or too late, the one button. */
@@ -79,14 +84,18 @@ function NotSentBubble({
   );
 }
 
-export function LiveDraftBubbles({ drafts, rows, onClaim }: LiveDraftProps) {
+export function LiveDraftBubbles({ drafts, rows, ferretId }: LiveDraftProps) {
   const shown = pendingDrafts(drafts, rows);
   if (shown.length === 0) return null;
   return (
     <>
       {shown.map(draft =>
         draft.notSent !== undefined ? (
-          <NotSentBubble draft={draft} key={draft.turn} onClaim={onClaim} />
+          <NotSentBubble
+            draft={draft}
+            key={draft.turn}
+            onClaim={ferretId === undefined ? undefined : turn => sendClaim(ferretId, turn)}
+          />
         ) : (
           <p
             aria-live="off"

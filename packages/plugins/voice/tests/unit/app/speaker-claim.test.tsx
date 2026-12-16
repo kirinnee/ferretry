@@ -8,7 +8,6 @@ import {
   CLAIM_EXPIRED_SENTENCE,
   CLAIM_FAILED_SENTENCE,
   CLAIM_LABEL,
-  sendClaim,
 } from '../../../app/features/speaker-lock/claim.ts';
 import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
@@ -80,13 +79,7 @@ function rig(reply: 'ready' | 'absent') {
   // The same wiring the chat surface has: the bubbles ask for the claim by ferret and turn.
   function Above() {
     const [rows] = useState<{ send?: { sendId: string } }[]>([]);
-    return (
-      <LiveDraftBubbles
-        drafts={useVoiceMode(store, 'ferret-1').drafts ?? []}
-        onClaim={turn => sendClaim('ferret-1', turn)}
-        rows={rows}
-      />
-    );
+    return <LiveDraftBubbles drafts={useVoiceMode(store, 'ferret-1').drafts ?? []} ferretId="ferret-1" rows={rows} />;
   }
   const controller = createReadAloud({ speaker: device, language: () => 'en-US' });
   const tree = (): ReactElement => (

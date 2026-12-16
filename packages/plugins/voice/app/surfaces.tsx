@@ -14,7 +14,6 @@ import type {
 import { AutoReadChip } from './components/auto-read-chip.tsx';
 import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { LiveDraftBubbles } from './components/live-draft.tsx';
-import { sendClaim } from './features/speaker-lock/claim.ts';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
@@ -254,7 +253,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       <>
         <AutoReadChip onStop={handle.stop} reading={handle.reading} />
         {/* What the machine hears while the person talks: grey, at the bottom of the chat, until the real message lands. */}
-        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} onClaim={turn => sendClaim(subject, turn)} rows={rows} />
+        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} ferretId={subject} rows={rows} />
       </>
     );
   }
