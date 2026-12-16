@@ -80,6 +80,8 @@ class Timers {
 
 interface Script {
   loadFails?: boolean;
+  /** The release call rejects (the worker is gone). */
+  releaseFails?: boolean;
   /** Each embed call rejects with this while set. */
   embedError?: Error;
   loadGate?: Promise<void>;
@@ -99,6 +101,7 @@ class ThreadFake implements SpeakerThread {
         if (this.script.loadFails) throw new Error('libstdc++.so.6: cannot open shared object file');
         return { id: 1, ok: true as const, kind: 'load' as const, loadMs: 12, dim: 192 };
       case 'release':
+        if (this.script.releaseFails) throw new Error('the worker is gone');
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'embed':
         if (this.script.embedError !== undefined) throw this.script.embedError;
@@ -326,6 +329,13 @@ describe('the thread', () => {
     expect(first.terminated).toBe(true);
     await test.speaker.embed(SECOND);
     expect(test.threads).toHaveLength(2);
+  });
+
+  test('a thread that will not release its handles is still ended', async () => {
+    const test = rig({ model: true, script: { releaseFails: true } });
+    await test.speaker.embed(SECOND);
+    await test.speaker.unload();
+    expect(test.threads[0]?.terminated).toBe(true);
   });
 
   test('a load that fails says one sentence, ends its thread, and is not tried again until a restart', async () => {
