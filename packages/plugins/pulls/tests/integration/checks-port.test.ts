@@ -52,12 +52,10 @@ describe('the `pulls` port: checksOn and requiredChecks', () => {
   test('checksOn answers one latest result per name on the commit, and the head sha is lower-cased', async () => {
     const { github, port } = await boot();
     github.set(`/repos/octo/widgets/commits/${SHA}/check-runs?per_page=100`, {
+      total_count: 2,
       check_runs: [check(1, 'unit', 'completed', 'failure'), check(2, 'unit', 'completed', 'success')],
     });
-    github.set(`/repos/octo/widgets/commits/${SHA}/status?per_page=100`, { statuses: [] });
-    github.set(`/repos/octo/widgets/commits/${SHA}/check-suites?per_page=100`, {
-      check_suites: [{ id: 1, status: 'completed', conclusion: 'success' }],
-    });
+    github.set(`/repos/octo/widgets/commits/${SHA}/status?per_page=100`, { total_count: 0, statuses: [] });
     expect(await port.checksOn(P1, REPO, SHA.toUpperCase())).toEqual({
       kind: 'read',
       checks: [{ name: 'unit', sha: SHA, status: 'pass' }],
@@ -97,7 +95,7 @@ describe('the `pulls` port: checksOn and requiredChecks', () => {
 
   test('a read that does not answer is unknown for the judge, never a throw or a partial read', async () => {
     const { github, port } = await boot();
-    github.set(`/repos/octo/widgets/commits/${SHA}/check-runs?per_page=100`, { check_runs: [] });
+    github.set(`/repos/octo/widgets/commits/${SHA}/check-runs?per_page=100`, { total_count: 0, check_runs: [] });
     github.fail(`/repos/octo/widgets/commits/${SHA}/status?per_page=100`, 500);
     expect((await port.checksOn(P1, REPO, SHA)).kind).toBe('unknown');
   });

@@ -37,26 +37,25 @@ function world() {
 
 const RUNS = `/repos/octo/demo/commits/${SHA}/check-runs?per_page=100`;
 const STATUS = `/repos/octo/demo/commits/${SHA}/status?per_page=100`;
-const SUITES = `/repos/octo/demo/commits/${SHA}/check-suites?per_page=100`;
-const suite = (id: number, status: string, conclusion: string | null = null) => ({ id, status, conclusion });
-/** The three lists of a commit whose check runs are `runs`: no statuses, and every suite completed unless said. */
-function commit(
-  github: FakeGithub,
-  runs: readonly unknown[],
-  suites: readonly unknown[] = [suite(1, 'completed', 'success')],
-) {
+/** The two lists of a commit whose check runs are `runs`: no statuses. */
+function commit(github: FakeGithub, runs: readonly unknown[]) {
   github.set(RUNS, { total_count: runs.length, check_runs: runs });
-  github.set(STATUS, { state: 'success', total_count: 0, statuses: [] });
-  github.set(SUITES, { total_count: suites.length, check_suites: suites });
+  github.set(STATUS, { sha: SHA, state: 'success', total_count: 0, statuses: [] });
 }
 const checksOf = (read: Awaited<ReturnType<typeof readChecksOn>>) =>
   read.kind === 'read' ? read.checks.map(each => `${each.name}:${each.status}`) : `unknown: ${read.why}`;
 /** The checks of a body of check runs, collapsed as the judge would see them. */
-const collapsedRuns = (body: unknown, settled: boolean) => {
-  const page = readingsPage(body, 'check_runs');
+const collapsedRuns = (body: unknown, sha = SHA) => {
+  const page = readingsPage(body, 'check_runs', sha);
   if (page === undefined) throw new Error('not a list of check runs');
-  return collapseChecks(page.items, settled);
+  return collapseChecks(page.entries.flatMap(entry => (entry.item === undefined ? [] : [entry.item])));
 };
+const status = (id: number, context: string, state: string, updated = '2026-11-01T10:00:00Z') => ({
+  id,
+  context,
+  state,
+  updated_at: updated,
+});
 const run = (id: number, name: string, status: string, conclusion: string | null) => ({
   id,
   name,
@@ -108,33 +107,29 @@ describe('collapse: the latest result per check name', () => {
     order,
   });
   const runsOf = (...items: [number, string, string, string | null][]) => ({
-    check_runs: items.map(([id, name, status, conclusion]) => ({ id, name, status, conclusion })),
+    total_count: items.length,
+    check_runs: items.map(([id, name, status, conclusion]) => ({ id, name, status, conclusion, head_sha: SHA })),
   });
 
   test('a re-run replaces what it re-ran, whichever order GitHub lists them in', () => {
-    const failedThenPassed = collapseChecks([reading('unit', 'fail', 1), reading('unit', 'pass', 2)], true);
+    const failedThenPassed = collapseChecks([reading('unit', 'fail', 1), reading('unit', 'pass', 2)]);
     expect(failedThenPassed.get('unit')).toBe('pass');
-    const listedBackwards = collapseChecks([reading('unit', 'pass', 2), reading('unit', 'fail', 1)], true);
+    const listedBackwards = collapseChecks([reading('unit', 'pass', 2), reading('unit', 'fail', 1)]);
     expect(listedBackwards.get('unit')).toBe('pass');
     // The other way round: a green run that is re-run and now fails is a fail.
-    expect(collapseChecks([reading('unit', 'pass', 1), reading('unit', 'fail', 2)], true).get('unit')).toBe('fail');
+    expect(collapseChecks([reading('unit', 'pass', 1), reading('unit', 'fail', 2)]).get('unit')).toBe('fail');
     // A re-run still going is pending, not the old green.
-    expect(collapseChecks([reading('unit', 'pass', 1), reading('unit', 'pending', 2)], true).get('unit')).toBe(
-      'pending',
-    );
+    expect(collapseChecks([reading('unit', 'pass', 1), reading('unit', 'pending', 2)]).get('unit')).toBe('pending');
   });
 
   test('a name reported by both sources keeps the worse; names come out sorted, once each', () => {
-    const out = collapseChecks(
-      [
-        reading('lint', 'pass', 1),
-        reading('lint', 'fail', 5, 'status'),
-        reading('build', 'pass', 3),
-        reading('build', 'pending', 9, 'status'),
-        reading('a', 'pass', 1),
-      ],
-      true,
-    );
+    const out = collapseChecks([
+      reading('lint', 'pass', 1),
+      reading('lint', 'fail', 5, 'status'),
+      reading('build', 'pass', 3),
+      reading('build', 'pending', 9, 'status'),
+      reading('a', 'pass', 1),
+    ]);
     expect([...out]).toEqual([
       ['a', 'pass'],
       ['build', 'pending'],
@@ -147,37 +142,30 @@ describe('collapse: the latest result per check name', () => {
       [153050243014, 'Quick Checks', 'completed', 'failure'],
       [153061297006, 'Quick Checks', 'completed', 'skipped'],
     );
-    for (const settled of [true, false]) {
-      expect(collapsedRuns(real, settled).get('Quick Checks')).toBe('fail');
-      // Whichever order GitHub lists them in.
-      const backwards = { check_runs: [...real.check_runs].reverse() };
-      expect(collapsedRuns(backwards, settled).get('Quick Checks')).toBe('fail');
-    }
+    expect(collapsedRuns(real).get('Quick Checks')).toBe('fail');
+    // Whichever order GitHub lists them in.
+    expect(collapsedRuns({ ...real, check_runs: [...real.check_runs].reverse() }).get('Quick Checks')).toBe('fail');
     // A run still going is not turned green by a later skipped run either.
     const going = runsOf([1, 'unit', 'in_progress', null], [2, 'unit', 'completed', 'skipped']);
-    expect(collapsedRuns(going, true).get('unit')).toBe('pending');
+    expect(collapsedRuns(going).get('unit')).toBe('pending');
   });
 
   test('a skipped run, then a newer run that ran and failed, is a fail; one that ran and passed is a pass', () => {
     const body = (conclusion: string) =>
       runsOf([1, 'unit', 'completed', 'skipped'], [2, 'unit', 'completed', conclusion]);
-    for (const settled of [true, false]) {
-      expect(collapsedRuns(body('failure'), settled).get('unit')).toBe('fail');
-      // A ran result beats a skipped one even while a suite is still going.
-      expect(collapsedRuns(body('success'), settled).get('unit')).toBe('pass');
-    }
+    expect(collapsedRuns(body('failure')).get('unit')).toBe('fail');
+    expect(collapsedRuns(body('success')).get('unit')).toBe('pass');
   });
 
-  test('a name whose only results are skipped is a pass ONLY when every suite has completed; a newer ran result still replaces an older ran one', () => {
+  test('a name whose only results are skipped is pending, never a pass; a newer ran result still replaces an older ran one', () => {
     const skipped = runsOf([1, 'unit', 'completed', 'skipped'], [2, 'unit', 'completed', 'skipped']);
-    expect(collapsedRuns(skipped, true).get('unit')).toBe('pass');
-    expect(collapsedRuns(skipped, false).get('unit')).toBe('pending');
+    expect(collapsedRuns(skipped).get('unit')).toBe('pending');
     const rerun = runsOf(
       [1, 'unit', 'completed', 'failure'],
       [2, 'unit', 'completed', 'skipped'],
       [3, 'unit', 'completed', 'success'],
     );
-    expect(collapsedRuns(rerun, true).get('unit')).toBe('pass');
+    expect(collapsedRuns(rerun).get('unit')).toBe('pass');
   });
 
   test('a run whose conclusion cannot be read makes that name pending: an older success does not stand in for it', () => {
@@ -187,17 +175,23 @@ describe('collapse: the latest result per check name', () => {
       { id: 2, name: 'unit', status: 'completed', conclusion: null },
       { id: 2, name: 'unit', status: 5, conclusion: 'success' },
     ]) {
-      const body = { check_runs: [{ id: 1, name: 'unit', status: 'completed', conclusion: 'success' }, unreadable] };
-      expect(collapsedRuns(body, true).get('unit')).toBe('pending');
+      const body = {
+        total_count: 2,
+        check_runs: [{ id: 1, name: 'unit', status: 'completed', conclusion: 'success' }, unreadable],
+      };
+      expect(collapsedRuns(body).get('unit')).toBe('pending');
     }
   });
 
   test('nothing in, nothing out', () => {
-    expect(collapseChecks([], true).size).toBe(0);
+    expect(collapseChecks([]).size).toBe(0);
   });
 });
 
 describe('readingsPage: a list is read whole or not at all', () => {
+  const items = (body: unknown, key: 'check_runs' | 'statuses' = 'check_runs') =>
+    readingsPage(body, key, SHA)?.entries.flatMap(entry => (entry.item === undefined ? [] : [entry.item.name]));
+
   test('drops a name that is empty or too long, keeps the rest; counts every entry listed', () => {
     const body = {
       total_count: 3,
@@ -207,55 +201,92 @@ describe('readingsPage: a list is read whole or not at all', () => {
         run(3, 'n'.repeat(MAX_CHECK_NAME + 1), 'completed', 'success'),
       ],
     };
-    const page = readingsPage(body, 'check_runs');
-    expect(page?.items.map(each => each.name)).toEqual(['ok']);
-    expect(page?.listed).toBe(3);
+    const page = readingsPage(body, 'check_runs', SHA);
+    expect(items(body)).toEqual(['ok']);
+    expect(page?.entries.map(entry => entry.id)).toEqual([1, 2, 3]);
     expect(page?.total).toBe(3);
   });
 
   test('an entry nobody can read, or a body that is not a list, is no page at all (never a shorter list)', () => {
-    expect(
-      readingsPage({ check_runs: [{ id: 'x', name: 'bad id', status: 'completed' }] }, 'check_runs'),
-    ).toBeUndefined();
-    expect(
-      readingsPage({ check_runs: [run(1, 'ok', 'completed', 'success'), 'not an object'] }, 'check_runs'),
-    ).toBeUndefined();
-    expect(readingsPage({ check_runs: [{ id: 1, status: 'completed' }] }, 'check_runs')).toBeUndefined();
-    expect(readingsPage({ check_runs: 'nope' }, 'check_runs')).toBeUndefined();
-    expect(readingsPage({ total_count: 1 }, 'check_runs')).toBeUndefined();
-    expect(readingsPage(null, 'statuses')).toBeUndefined();
-    expect(readingsPage({ statuses: [{ id: 1, state: 'success' }] }, 'statuses')).toBeUndefined();
+    const ok = run(1, 'ok', 'completed', 'success');
+    const none = (body: unknown, key: 'check_runs' | 'statuses' = 'check_runs') =>
+      expect(readingsPage(body, key, SHA)).toBeUndefined();
+    none({ total_count: 1, check_runs: [{ id: 'x', name: 'bad id', status: 'completed' }] });
+    none({ total_count: 2, check_runs: [ok, 'not an object'] });
+    none({ total_count: 1, check_runs: [{ id: 1, status: 'completed' }] });
+    none({ total_count: 1, check_runs: 'nope' });
+    none({ total_count: 1 });
+    none(null, 'statuses');
+    none({ total_count: 1, statuses: [{ id: 1, state: 'success' }] }, 'statuses');
   });
 
-  test('a status is ordered by its time, else by its id', () => {
+  test('a total_count that is not a number is no page (a body with total_count "1" and no runs read as an empty list)', () => {
+    for (const total of ['1', undefined, null, -1, 1.5, Number.NaN]) {
+      expect(readingsPage({ total_count: total, check_runs: [] }, 'check_runs', SHA)).toBeUndefined();
+      expect(readingsPage({ total_count: total, statuses: [] }, 'statuses', SHA)).toBeUndefined();
+    }
+  });
+
+  test('a check run of another commit is no page; one with no head_sha is read', () => {
+    const other = 'b'.repeat(40);
+    expect(
+      readingsPage(
+        { total_count: 1, check_runs: [{ ...run(1, 'unit', 'completed', 'success'), head_sha: other }] },
+        'check_runs',
+        SHA,
+      ),
+    ).toBeUndefined();
+    expect(
+      items({ total_count: 1, check_runs: [{ id: 1, name: 'unit', status: 'completed', conclusion: 'success' }] }),
+    ).toEqual(['unit']);
+    // Case aside it is the same commit.
+    expect(
+      readingsPage(
+        { total_count: 1, check_runs: [{ ...run(1, 'unit', 'completed', 'success'), head_sha: SHA.toUpperCase() }] },
+        'check_runs',
+        SHA,
+      ),
+    ).toBeDefined();
+  });
+
+  test('a status needs a usable id and a valid timestamp, and a body naming another commit is no page', () => {
+    const good = status(7, 'ci/x', 'success');
+    expect(items({ total_count: 1, sha: SHA, statuses: [good] }, 'statuses')).toEqual(['ci/x']);
+    const none = (entry: unknown, sha: unknown = SHA) =>
+      expect(readingsPage({ total_count: 1, sha, statuses: [entry] }, 'statuses', SHA)).toBeUndefined();
+    none({ ...good, id: undefined });
+    none({ ...good, id: 'x' });
+    none({ ...good, updated_at: undefined });
+    none({ ...good, updated_at: 'not a date' });
+    none(good, 'b'.repeat(40));
+  });
+
+  test('a status is ordered by its time, then its id', () => {
     const body = {
-      statuses: [
-        { id: 7, context: 'ci/x', state: 'success', updated_at: '2026-11-01T10:00:00Z' },
-        { id: 9, context: 'ci/y', state: 'failure' },
-      ],
+      total_count: 2,
+      statuses: [status(7, 'ci/x', 'success', '2026-11-01T10:00:00Z'), status(9, 'ci/y', 'failure')],
     };
-    const [x, y] = readingsPage(body, 'statuses')?.items ?? [];
-    expect(x?.order).toBe(Date.parse('2026-11-01T10:00:00Z'));
-    expect(y?.order).toBe(9);
+    const [x, y] =
+      readingsPage(body, 'statuses', SHA)?.entries.flatMap(entry => (entry.item ? [entry.item] : [])) ?? [];
+    expect(x).toMatchObject({ order: Date.parse('2026-11-01T10:00:00Z'), tie: 7 });
+    expect(y).toMatchObject({ tie: 9 });
   });
 });
 
 describe('the real commit while its CI is still running (recorded `gh api`, 3e0203c0)', () => {
-  // The check runs are the saved real answer: the edited/labeled run (suite 134591150438) skipped every job, the real
-  // run (suite 134591080671) is still queued, and `Full CI` is its LAST job, so it has no check run yet.
+  // The check runs are the saved real answer: the edited/labeled run skipped every job, the real run is still queued,
+  // and `Full CI` is its LAST job, so it has no check run yet.
   const real = JSON.parse(
     readFileSync(new URL('../fixtures/check-runs-while-ci-runs.json', import.meta.url), 'utf8'),
-  ) as { check_runs: { name: string }[] };
-  const REAL_SUITES = [
-    suite(134591080671, 'queued'),
-    suite(134591150438, 'completed', 'success'),
-    suite(134591150585, 'completed', 'success'),
-  ];
+  ) as { check_runs: { name: string; head_sha: string }[] };
+  const REAL_SHA = real.check_runs[0]?.head_sha ?? '';
 
   test('`Full CI` and `Integration Tests` are pending, not the pass of a no-op skipped run', async () => {
     const w = world();
-    commit(w.github, real.check_runs, REAL_SUITES);
-    const read = await readChecksOn(w.client, SCOPE, SHA);
+    const base = `/repos/octo/demo/commits/${REAL_SHA}`;
+    w.github.set(`${base}/check-runs?per_page=100`, real);
+    w.github.set(`${base}/status?per_page=100`, { sha: REAL_SHA, total_count: 0, statuses: [] });
+    const read = await readChecksOn(w.client, SCOPE, REAL_SHA);
     if (read.kind !== 'read') throw new Error(read.why);
     const by = new Map(read.checks.map(each => [each.name, each.status]));
     expect(by.get('Full CI')).toBe('pending');
@@ -265,21 +296,9 @@ describe('the real commit while its CI is still running (recorded `gh api`, 3e02
     expect(by.get('Proof Reuse')).toBe('pass');
   });
 
-  test('the same body with every suite completed reads the skipped-only names as a pass', async () => {
-    const w = world();
-    commit(w.github, real.check_runs, [
-      suite(134591080671, 'completed', 'success'),
-      suite(134591150438, 'completed', 'success'),
-    ]);
-    const read = await readChecksOn(w.client, SCOPE, SHA);
-    if (read.kind !== 'read') throw new Error(read.why);
-    expect(read.checks.find(each => each.name === 'Full CI')?.status).toBe('pass');
-  });
-
-  test('pure: the recorded body, not settled, is pending; settled, a pass (Full CI and Integration Tests)', () => {
-    expect(collapsedRuns(real, false).get('Full CI')).toBe('pending');
-    expect(collapsedRuns(real, false).get('Integration Tests')).toBe('pending');
-    expect(collapsedRuns(real, true).get('Full CI')).toBe('pass');
+  test('pure: the recorded body reads `Full CI` and `Integration Tests` as pending whatever else is true of the commit', () => {
+    expect(collapsedRuns(real, REAL_SHA).get('Full CI')).toBe('pending');
+    expect(collapsedRuns(real, REAL_SHA).get('Integration Tests')).toBe('pending');
   });
 });
 
@@ -296,11 +315,11 @@ describe('readChecksOn over a recorded GitHub', () => {
       ],
     });
     w.github.set(STATUS, {
+      sha: SHA,
       state: 'failure',
       total_count: 1,
-      statuses: [{ id: 3, context: 'ci/legacy', state: 'error', updated_at: '2026-11-01T10:00:00Z' }],
+      statuses: [status(3, 'ci/legacy', 'error')],
     });
-    w.github.set(SUITES, { total_count: 1, check_suites: [suite(1, 'completed', 'failure')] });
     const out = await readChecksOn(w.client, SCOPE, SHA);
     expect(out.kind === 'read' && out.checks).toEqual([
       { name: 'build', sha: SHA, status: 'pending' },
@@ -314,7 +333,7 @@ describe('readChecksOn over a recorded GitHub', () => {
 
   test('a commit with nothing reported (every list answered, all empty) is a read of no checks', async () => {
     const w = world();
-    commit(w.github, [], []);
+    commit(w.github, []);
     const none = await readChecksOn(w.client, SCOPE, SHA);
     expect(none).toEqual({ kind: 'read', checks: [] });
   });
@@ -325,18 +344,134 @@ describe('readChecksOn over a recorded GitHub', () => {
     expect(missing.kind).toBe('unknown');
   });
 
-  test('skipped-only with a queued suite that has no runs yet is pending; with every suite completed it is a pass', async () => {
-    const skippedOnly = [run(5, 'Full CI', 'completed', 'skipped')];
-    const waiting = world();
-    commit(waiting.github, skippedOnly, [suite(1, 'completed', 'success'), suite(2, 'queued')]);
-    expect(checksOf(await readChecksOn(waiting.client, SCOPE, SHA))).toEqual(['Full CI:pending']);
-    const done = world();
-    commit(done.github, skippedOnly, [suite(1, 'completed', 'success'), suite(2, 'completed', 'skipped')]);
-    expect(checksOf(await readChecksOn(done.client, SCOPE, SHA))).toEqual(['Full CI:pass']);
-    // A suite whose status cannot be read has not completed.
-    const odd = world();
-    commit(odd.github, skippedOnly, [{ id: 3 }]);
-    expect(checksOf(await readChecksOn(odd.client, SCOPE, SHA))).toEqual(['Full CI:pending']);
+  test('a name whose only result is skipped is pending whatever the other runs say (a cancelled real run beside a no-op skip)', async () => {
+    const w = world();
+    commit(w.github, [
+      run(1, 'Quick Checks', 'completed', 'cancelled'),
+      run(2, 'Integration Tests', 'completed', 'skipped'),
+    ]);
+    expect(checksOf(await readChecksOn(w.client, SCOPE, SHA))).toEqual([
+      'Integration Tests:pending',
+      'Quick Checks:fail',
+    ]);
+  });
+
+  test('the same check seen before and after its real run appeared: skipped-only is pending, a later failure is a fail', async () => {
+    const before = world();
+    commit(before.github, [run(1, 'Integration Tests', 'completed', 'skipped')]);
+    expect(checksOf(await readChecksOn(before.client, SCOPE, SHA))).toEqual(['Integration Tests:pending']);
+    const after = world();
+    commit(after.github, [
+      run(1, 'Integration Tests', 'completed', 'skipped'),
+      run(2, 'Integration Tests', 'completed', 'failure'),
+    ]);
+    expect(checksOf(await readChecksOn(after.client, SCOPE, SHA))).toEqual(['Integration Tests:fail']);
+  });
+
+  test('a run counted twice across pages is one run: total_count 2 over one distinct run is unknown', async () => {
+    const w = world();
+    commit(w.github, []);
+    const next = `<https://api.github.com/repos/octo/demo/commits/${SHA}/check-runs?per_page=100&page=2>; rel="next"`;
+    const same = run(1, 'unit', 'completed', 'success');
+    w.github.on('GET', `/repos/octo/demo/commits/${SHA}/check-runs`, ({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: { total_count: 2, check_runs: [same] } }
+        : { status: 200, body: { total_count: 2, check_runs: [same] }, headers: { link: next } },
+    );
+    expect((await readChecksOn(w.client, SCOPE, SHA)).kind).toBe('unknown');
+  });
+
+  test('a check-run body with total_count "1" and no runs is unknown, not a pass from the status list', async () => {
+    const w = world();
+    commit(w.github, []);
+    w.github.set(RUNS, { total_count: '1', check_runs: [] });
+    w.github.set(STATUS, { sha: SHA, total_count: 1, statuses: [status(5, 'unit', 'success')] });
+    expect((await readChecksOn(w.client, SCOPE, SHA)).kind).toBe('unknown');
+  });
+
+  test('a next link that does not parse (or leaves the API host) is unknown, not a read of the first page', async () => {
+    for (const link of [
+      '<invalid-url>; rel="next"',
+      '<https://evil.example/x?page=2>; rel="next"',
+      '<http://api.github.com/x>; rel="next"',
+    ]) {
+      const w = world();
+      commit(w.github, []);
+      w.github.on('GET', `/repos/octo/demo/commits/${SHA}/check-runs`, () => ({
+        status: 200,
+        body: { total_count: 1, check_runs: [run(1, 'unit', 'completed', 'success')] },
+        headers: { link },
+      }));
+      expect([link, (await readChecksOn(w.client, SCOPE, SHA)).kind]).toEqual([link, 'unknown']);
+    }
+  });
+
+  test('a status with no id or no valid timestamp is unknown: it must not sort to zero beside a success', async () => {
+    for (const bad of [
+      { context: 'unit', state: 'failure' },
+      { id: 6, context: 'unit', state: 'failure', updated_at: 'not a date' },
+      { context: 'unit', state: 'failure', updated_at: 'not a date' },
+    ]) {
+      const w = world();
+      commit(w.github, []);
+      w.github.set(STATUS, { sha: SHA, total_count: 2, statuses: [status(5, 'unit', 'success'), bad] });
+      expect([JSON.stringify(bad), (await readChecksOn(w.client, SCOPE, SHA)).kind]).toEqual([
+        JSON.stringify(bad),
+        'unknown',
+      ]);
+    }
+  });
+
+  test('the latest status of a context is by timestamp then id, whichever page lists it: same time, higher id (a failure on page 1) wins', async () => {
+    const w = world();
+    commit(w.github, []);
+    const next = `<https://api.github.com/repos/octo/demo/commits/${SHA}/status?per_page=100&page=2>; rel="next"`;
+    w.github.on('GET', `/repos/octo/demo/commits/${SHA}/status`, ({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: { sha: SHA, total_count: 2, statuses: [status(5, 'unit', 'success')] } }
+        : {
+            status: 200,
+            body: { sha: SHA, total_count: 2, statuses: [status(6, 'unit', 'failure')] },
+            headers: { link: next },
+          },
+    );
+    expect(checksOf(await readChecksOn(w.client, SCOPE, SHA))).toEqual(['unit:fail']);
+    // A later timestamp beats a higher id.
+    const w2 = world();
+    commit(w2.github, []);
+    w2.github.set(STATUS, {
+      sha: SHA,
+      total_count: 2,
+      statuses: [
+        status(9, 'unit', 'failure', '2026-11-01T10:00:00Z'),
+        status(2, 'unit', 'success', '2026-11-01T11:00:00Z'),
+      ],
+    });
+    expect(checksOf(await readChecksOn(w2.client, SCOPE, SHA))).toEqual(['unit:pass']);
+  });
+
+  test("a pagination link to another commit's list cannot stamp that commit's green on this sha", async () => {
+    const other = 'b'.repeat(40);
+    const w = world();
+    commit(w.github, []);
+    const link = `<https://api.github.com/repositories/123/commits/${other}/check-runs?per_page=100&page=2>; rel="next"`;
+    w.github.on('GET', `/repos/octo/demo/commits/${SHA}/check-runs`, () => ({
+      status: 200,
+      body: { total_count: 2, check_runs: [run(1, 'lint', 'completed', 'success')] },
+      headers: { link },
+    }));
+    w.github.on('GET', `/repositories/123/commits/${other}/check-runs`, () => ({
+      status: 200,
+      body: { total_count: 2, check_runs: [{ ...run(2, 'unit', 'completed', 'success'), head_sha: other }] },
+    }));
+    expect((await readChecksOn(w.client, SCOPE, SHA)).kind).toBe('unknown');
+  });
+
+  test('a status body naming another commit is unknown', async () => {
+    const w = world();
+    commit(w.github, [run(1, 'unit', 'completed', 'success')]);
+    w.github.set(STATUS, { sha: 'b'.repeat(40), total_count: 0, statuses: [] });
+    expect((await readChecksOn(w.client, SCOPE, SHA)).kind).toBe('unknown');
   });
 
   test('a failed, malformed or incomplete list from ANY source is unknown, never a partial read that certifies a pass', async () => {
@@ -346,7 +481,7 @@ describe('readChecksOn over a recorded GitHub', () => {
         'check runs 404 beside a green status',
         w => {
           commit(w.github, passed);
-          w.github.set(STATUS, { statuses: [{ id: 1, context: 'unit', state: 'success' }] });
+          w.github.set(STATUS, { total_count: 1, statuses: [status(1, 'unit', 'success')] });
           w.github.fail(RUNS, 404);
         },
       ],
@@ -355,7 +490,7 @@ describe('readChecksOn over a recorded GitHub', () => {
         w => {
           commit(w.github, passed);
           w.github.set(RUNS, { total_count: 1 });
-          w.github.set(STATUS, { statuses: [{ id: 1, context: 'unit', state: 'success' }] });
+          w.github.set(STATUS, { total_count: 1, statuses: [status(1, 'unit', 'success')] });
         },
       ],
       [
@@ -388,27 +523,6 @@ describe('readChecksOn over a recorded GitHub', () => {
         w => {
           commit(w.github, passed);
           w.github.set(STATUS, { state: 'success', total_count: 1 });
-        },
-      ],
-      [
-        'check suites 404',
-        w => {
-          commit(w.github, passed);
-          w.github.fail(SUITES, 404);
-        },
-      ],
-      [
-        'check suites 200 without check_suites',
-        w => {
-          commit(w.github, passed);
-          w.github.set(SUITES, { total_count: 1 });
-        },
-      ],
-      [
-        'check suites 500',
-        w => {
-          commit(w.github, passed);
-          w.github.fail(SUITES, 500);
         },
       ],
     ];
@@ -446,8 +560,8 @@ describe('readChecksOn over a recorded GitHub', () => {
     );
     w.github.on('GET', `/repos/octo/demo/commits/${SHA}/check-runs`, ({ query }) => {
       const page = Number(query.get('page') ?? '1');
-      // No total_count: the bound alone must refuse the cut list.
-      const body = { check_runs: all.slice((page - 1) * 100, page * 100) };
+      // The page bound alone must refuse the cut list: its own total_count is not what stops it.
+      const body = { total_count: 1, check_runs: all.slice((page - 1) * 100, page * 100) };
       return page * 100 < total
         ? {
             status: 200,
