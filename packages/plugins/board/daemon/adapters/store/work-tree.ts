@@ -17,12 +17,15 @@
  *   reset.
  */
 import type { DbResult } from '@ferretry/kernel/worker-db';
-import { type Task, MAX_FIND_DELTA, topicKey } from '../../../contract/index.ts';
+import { type Task, type TaskId, MAX_FIND_DELTA, topicKey } from '../../../contract/index.ts';
 import { BoardError, BoardUnavailableError } from '../../lib/board/index.ts';
 import type { BoardDb } from './lazy-db.ts';
 
 /** Edges from a top task to its deepest task, at most: the ancestor walk of a read (`neighbourhood`). */
 const MAX_TREE_DEPTH = 64;
+
+/** Ancestors a read walks up from a task: one indexed read a level, and a chain longer than this has no readable top (no topic). */
+const MAX_ANCESTOR_WALK = 1000;
 
 /** Nodes from a task up to its top, itself included; the walk is capped one past the limit, so a loop ends too. */
 const CHAIN_UP = `up(id, parent, n) AS (
@@ -109,6 +112,25 @@ export class WorkTree {
       'invalid',
       `&${task.id} cannot sit under &${parent}: a task tree is at most ${MAX_TREE_DEPTH} levels deep, and this would make it ${above + below}. Put it under a task nearer the top.`,
     );
+  }
+
+  /**
+   * Adds the ancestors of `card` to `seen`, nearest first: the parent chain on this machine, one indexed read per level.
+   * A tree stored before the depth cap can be deeper than a new one may be, so the walk reaches its top however deep it
+   * is (to {@link MAX_ANCESTOR_WALK}); a loop ends it, and a chain that never reaches a top has no topic (`effectiveTopicOf`).
+   */
+  async walkUp(
+    card: Task,
+    seen: Map<TaskId, Task>,
+    many: (ids: readonly TaskId[]) => Promise<readonly Task[]>,
+  ): Promise<void> {
+    let parent = this.localParent(card) as TaskId | undefined;
+    for (let depth = 0; parent !== undefined && !seen.has(parent) && depth < MAX_ANCESTOR_WALK; depth += 1) {
+      const up = (await many([parent]))[0];
+      if (up === undefined) break;
+      seen.set(up.id, up);
+      parent = this.localParent(up) as TaskId | undefined;
+    }
   }
 
   private async read(sql: string, id: string): Promise<readonly Record<string, unknown>[]> {

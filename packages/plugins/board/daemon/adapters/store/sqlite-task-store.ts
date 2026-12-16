@@ -87,8 +87,6 @@ const SCAN_PAGE = 25;
 const IN_CHUNK = 25;
 /** Cards a neighbourhood gathers at most: a card with more live descendants than this is not drawn whole. */
 const MAX_NEIGHBOURS = 5_000;
-/** Ancestors a read walks up from a task: one indexed read a level, and a chain longer than this has no readable top (no topic). */
-const MAX_ANCESTOR_WALK = 1000;
 /** Events one child page holds at most (it is also capped by bytes: a page that is too large is halved). */
 const MAX_EVENTS_PAGE = 100;
 /** The newest events of any kind a task read carries beside its structural ones, by default. */
@@ -302,16 +300,7 @@ export class SqliteTaskStore implements BoardStore {
     });
     if (card === undefined) return [];
     const seen = new Map<TaskId, Task>([[id, card]]);
-    // Ancestors: the parent chain on this machine, one indexed read per level. A tree stored before the depth cap can be
-    // deeper than a new one may be, so the walk reaches its top however deep it is (to a hard stop); a loop ends it, and a
-    // chain that never reaches a top has no topic (`effectiveTopicOf`).
-    let parent = card.parent !== null && this.local(card.parent.machineId) ? card.parent.id : undefined;
-    for (let depth = 0; parent !== undefined && !seen.has(parent) && depth < MAX_ANCESTOR_WALK; depth += 1) {
-      const up = (await this.many([parent]))[0];
-      if (up === undefined) break;
-      seen.set(up.id, up);
-      parent = up.parent !== null && this.local(up.parent.machineId) ? up.parent.id : undefined;
-    }
+    await this.tree.walkUp(card, seen, ids => this.many(ids));
     // Live descendants, level by level; a loop in `parent` is walked once.
     let level: readonly TaskId[] = [id];
     while (level.length > 0 && seen.size < MAX_NEIGHBOURS) {

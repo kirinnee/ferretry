@@ -64,6 +64,7 @@ import {
   withEvent,
 } from './task-actions.ts';
 import { queueBehindClashes } from './clash-queue.ts';
+import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
@@ -912,14 +913,12 @@ export class BoardService {
   }
 
   /**
-   * Moves the tasks of the lanes a lane edit removed to the lanes it named (`moves`: removed → kept),
-   * after the edited set is stored (U3's `TaskRelocator`). Safe to repeat: a task no longer in a removed
-   * lane of this project is left alone. The direction of such a move is not defined — its lane is gone —
-   * so it is recorded as `by`'s move that says why: `reason`, else that the lane was removed. `by` is the
-   * owner for their own edit or their Accept of a proposal; anyone else is the daemon, which never closes a
-   * task here: a move into a closed lane is left undone and said in the diagnostics (the lane service already
-   * refused any gate it would pass). A Work task is never moved: its lane is derived from its stage, so a project lane
-   * going away changes nothing about where it stands. Returns the tasks it moved.
+   * Moves the tasks of the lanes a lane edit removed to the lanes it named (`moves`: removed → kept), after the edited
+   * set is stored (U3's `TaskRelocator`). Safe to repeat: a task no longer in a removed lane of this project is left
+   * alone, and a Work task is never moved (`relocationTarget`). Its lane is gone, so the move has no direction: it is
+   * recorded as `by`'s move that says why: `reason`, else that the lane was removed. `by` is the owner for their own
+   * edit or their Accept of a proposal; anyone else is the daemon, which never closes a task here: a move into a closed
+   * lane is left undone and said in the diagnostics (the lane service refused any gate). Returns the tasks it moved.
    */
   async relocate(
     projectId: BoardProjectId,
@@ -930,7 +929,7 @@ export class BoardService {
     const refused =
       by.kind === 'owner' ? new Map<string, string>() : await this.refusedRelocations(projectId, moves, by);
     const pending = (await this.ports.store.read()).cards.filter(task => {
-      if (task.projectId !== projectId || task.work !== undefined || moves[task.laneId] === undefined) return false;
+      if (relocationTarget(task, projectId, moves) === undefined) return false;
       const why = refused.get(task.laneId);
       if (why === undefined) return true;
       this.ports.diagnostics.warn(
@@ -941,10 +940,8 @@ export class BoardService {
     const moved: TaskId[] = [];
     for (const { id } of pending) {
       const task = await this.write(id, async current => {
-        const to = current === undefined || current.projectId !== projectId ? undefined : moves[current.laneId];
-        // Re-checked inside the serialized write: the task may have become a Work task since the scan.
-        if (current === undefined || current.work !== undefined || to === undefined || to === current.laneId)
-          return { task: null, result: null };
+        const to = relocationTarget(current, projectId, moves);
+        if (current === undefined || to === undefined || to === current.laneId) return { task: null, result: null };
         const next = withEvent(
           current,
           {
