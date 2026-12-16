@@ -2,7 +2,14 @@
  * Work wiring E4, fix round 2: one test per case the second review named (3487 round 2), over the pure rules.
  */
 import { describe, expect, test } from 'bun:test';
-import { BoardIndex, applyAction, type TaskContext, targetEvents } from '../../../daemon/lib/board/index.ts';
+import {
+  BoardIndex,
+  applyAction,
+  blockedBy,
+  danglingBy,
+  type TaskContext,
+  targetEvents,
+} from '../../../daemon/lib/board/index.ts';
 import { type NonCardBlock, type Task, factsOf, openNonCardBlocks } from '../../../contract/index.ts';
 import { freeWorldBlock, putExternalWait, putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
@@ -126,5 +133,78 @@ describe('a typed unblock of a wait a file claim wrote', () => {
   test('a wait a person wrote (no claim) is still freed by a typed unblock', () => {
     const task = f1({ dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
     expect(run(task, { action: 'unblock', kind: 'build-after', on: { id: 'F2' } }).dependsOn).toEqual([]);
+  });
+});
+
+describe('a block whose target can no longer produce its event (3487 round 2, 6)', () => {
+  const sets2 = new Map([[PROJECT, lanes(PROJECT)]]);
+  const waits = (until: string, freedBy?: string) =>
+    f1({ dependsOn: [{ task: { id: 'F2' }, until, ...(freedBy === undefined ? {} : { freedBy }) }] });
+  const view = (until: string, target: Task, freedBy?: string) => {
+    const waiter = waits(until, freedBy);
+    const all = new BoardIndex([waiter, target], MACHINE);
+    return { held: blockedBy(waiter, all, sets2).length, dangling: danglingBy(waiter, all, sets2).length };
+  };
+
+  test.each([
+    ['act', 'build-after', { kind: 'act', stage: 'done' }],
+    ['find-out', 'proven-after', { kind: 'find-out', stage: 'done' }],
+    ['find-out', 'build-after', { kind: 'find-out', stage: 'done' }],
+    ['make done with no proof', 'proven-after', { stage: 'done', milestones: { builtAt: NOW } }],
+    ['make done never built', 'build-after', { stage: 'done' }],
+  ] as const)('%s + %s holds the waiter and is reported dangling', (_name, until, work) => {
+    expect(view(until, workTask(work, { id: 'F2' }))).toEqual({ held: 1, dangling: 1 });
+  });
+
+  test('the cases that CAN still happen stay open, and the ones that happened are freed', () => {
+    expect(view('proven-after', workTask({ stage: 'built', milestones: { builtAt: NOW } }, { id: 'F2' }))).toEqual({
+      held: 1,
+      dangling: 0,
+    });
+    expect(view('release-after', workTask({ stage: 'done', milestones: { builtAt: NOW } }, { id: 'F2' }))).toEqual({
+      held: 1,
+      dangling: 0,
+    });
+    expect(view('done-after', workTask({ kind: 'act', stage: 'done' }, { id: 'F2' }))).toEqual({
+      held: 0,
+      dangling: 0,
+    });
+    expect(
+      view('proven-after', workTask({ stage: 'done', milestones: { builtAt: NOW, provenAt: NOW } }, { id: 'F2' })),
+    ).toEqual({
+      held: 0,
+      dangling: 0,
+    });
+  });
+
+  test.each([
+    ['act', 'build-after', undefined, 'is an act: it will never be built'],
+    ['act', 'proven-after', undefined, 'is an act: it will never be proven'],
+    ['find-out', 'proven-after', undefined, 'is a find-out: it will never be proven'],
+    ['find-out', 'build-after', undefined, 'is a find-out: it will never be built'],
+    ['act', 'legal-review', 'built', 'is an act: it will never be built'],
+    ['act', 'shipped', 'built', 'is an act: it will never be built'],
+  ] as const)('a block on %s with %s (freed by %s) is refused when written', (kind, until, freedBy, sentence) => {
+    const target = workTask({ kind, stage: 'work' }, { id: 'F2' });
+    expect(() =>
+      run(f1(), { action: 'block', reason: 'x', kind: until, on: { id: 'F2' }, ...(freedBy ? { freedBy } : {}) }, [
+        target,
+      ]),
+    ).toThrow(sentence);
+  });
+
+  test('what an act or find-out CAN produce, a make task, and the older spellings are accepted', () => {
+    const act = workTask({ kind: 'act', stage: 'work' }, { id: 'F2' });
+    const make = workTask({ stage: 'work' }, { id: 'F2' });
+    expect(
+      run(f1(), { action: 'block', reason: 'x', kind: 'done-after', on: { id: 'F2' } }, [act]).dependsOn,
+    ).toHaveLength(1);
+    expect(
+      run(f1(), { action: 'block', reason: 'x', kind: 'proven-after', on: { id: 'F2' } }, [make]).dependsOn,
+    ).toHaveLength(1);
+    expect(run(f1(), { action: 'depend', task: { id: 'F2' }, until: 'shipped' }, [act]).dependsOn).toHaveLength(1);
+    expect(
+      run(f1(), { action: 'depend', task: { id: 'F2' }, until: 'shipped' }, [boardTask({ id: 'F2' })]).dependsOn,
+    ).toHaveLength(1);
   });
 });

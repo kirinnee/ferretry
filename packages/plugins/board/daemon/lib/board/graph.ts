@@ -185,6 +185,7 @@ const targetFactsOf = (
   laneSets: LaneSets,
 ): TargetFacts => ({
   ended: blocker.dropped !== null || endedUnbuilt(blocker),
+  settled: blocker.work?.stage === 'done',
   happened: happenedFor(blocker, until, freedBy, laneSets, isReleased(blocker, laneSets)),
 });
 

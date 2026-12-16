@@ -150,6 +150,19 @@ export const freeWorldBlock = (
   };
 };
 
+/**
+ * Refuses a wait for an event the task can never produce: an act or a find-out is never BUILT or PROVEN (a make task is).
+ * The older `shipped` / `released` spellings with no `freedBy` keep their old reading (a finished act is shipped), so they pass.
+ */
+export const requireEventPossible = (target: Task, until: string, freedBy: string | undefined): void => {
+  const kind = target.work?.kind;
+  if (kind === undefined || kind === 'make' || (freedBy === undefined && isStoredUntil(until))) return;
+  const event = freedEventOf(until, freedBy);
+  if (event !== 'built' && event !== 'proven') return;
+  const article = kind === 'act' ? 'an act' : 'a find-out';
+  throw new BoardError('invalid', `${ref(target)} is ${article}: it will never be ${event}`);
+};
+
 const sameTask = (left: TaskRef, right: TaskRef, machineId: string): boolean =>
   left.id === right.id && (left.machineId ?? machineId) === (right.machineId ?? machineId);
 

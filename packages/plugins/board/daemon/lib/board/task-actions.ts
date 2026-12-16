@@ -78,6 +78,7 @@ import {
   freeWorldBlock,
   putExternalWait,
   putWorldBlock,
+  requireEventPossible,
   waitsOnExternal,
 } from '../work/blocks-service.ts';
 import { laneFromFacts } from './lane-facts.ts';
@@ -610,6 +611,7 @@ const depend = (
   const ref = formatTaskRef(boardTask);
   const blocker = requireLocalTask(context.index, action.task, 'dependency');
   if (blocker.id === boardTask.id) throw new BoardError('invalid', `${ref} cannot depend on itself`);
+  requireEventPossible(blocker, action.until, action.freedBy);
   const override =
     action.override === undefined
       ? undefined

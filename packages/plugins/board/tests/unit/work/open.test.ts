@@ -15,8 +15,9 @@ const NONE: TargetEvents = {
   released: false,
   merged: false,
 };
-const target = (happened: Partial<TargetEvents> = {}, ended = false): TargetFacts => ({
+const target = (happened: Partial<TargetEvents> = {}, ended = false, settled = false): TargetFacts => ({
   ended,
+  settled,
   happened: { ...NONE, ...happened },
 });
 const card = (freedBy: string, freedAt?: string) => ({ on: 'F2', freedBy, freedAt });
@@ -81,5 +82,21 @@ describe('freedEventOf', () => {
   test('a named event beats the kind, and a kind with no default is freed by hand', () => {
     expect(freedEventOf('build-after', 'merged')).toBe('merged');
     expect(freedEventOf('legal-review', undefined)).toBe('by-hand');
+  });
+});
+
+describe('a block on a settled task whose event never came is dangling (3487 round 2, 6)', () => {
+  test.each(['approved', 'built', 'proven'] as const)('%s that has not happened by done will not: dangling', event => {
+    expect(blockStatus(card(event), target({ done: true }, false, true))).toBe('dangling');
+    expect(isOpen(card(event), target({ done: true }, false, true))).toBe(true);
+  });
+
+  test.each(['released', 'merged'] as const)('%s can still arrive after done: open', event => {
+    expect(blockStatus(card(event), target({ done: true }, false, true))).toBe('open');
+  });
+
+  test('an event that happened frees it, settled or not, and an event the board cannot see stays open', () => {
+    expect(blockStatus(card('built'), target({ built: true }, false, true))).toBe('freed');
+    expect(blockStatus(card('legal-signed'), target({ done: true }, false, true))).toBe('open');
   });
 });

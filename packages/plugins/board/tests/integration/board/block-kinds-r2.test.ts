@@ -144,3 +144,49 @@ describe('proven-after through the service', () => {
     should(proven.card.blockedBy.map(ref => ref.id)).eql(['F2']);
   });
 });
+
+describe('a block whose target can no longer produce its event, through the service on SQLite (round 2, 6)', () => {
+  it('should show a stored build-after on a done act as blocked AND dangling, in the All view and the point read', async () => {
+    // Arrange: stored by an older write (the wait exists; the target finished without ever being built)
+    const { service, seed } = await open();
+    await seed(workTask({ kind: 'act', stage: 'done' }, { id: 'F2' }));
+    await seed(workTask({ stage: 'work' }, { id: 'F1', dependsOn: [dep('F2', 'build-after')] }));
+
+    // Act
+    const all = await service.board({ state: 'all', limit: 50 } as never);
+    const point = await service.card('F1' as TaskId);
+
+    // Assert
+    const badges = (all.cards.find(card => card.id === 'F1') as unknown as { badges: string[] }).badges;
+    should(badges).containEql('dangling');
+    should(point.card.blockedBy.map(ref => ref.id)).eql(['F2']);
+    should((point.card as unknown as { badges: string[] }).badges).containEql('dangling');
+  });
+
+  it('should refuse a block for an event the target can never produce, naming why, and store nothing', async () => {
+    // Arrange
+    const { service, seed, rig } = await open();
+    await seed(workTask({ kind: 'act', stage: 'work' }, { id: 'F2' }));
+    await seed(workTask({ kind: 'find-out', stage: 'work' }, { id: 'F3' }));
+    await seed(boardTask({ id: 'F1' }));
+
+    // Act
+    const refusals = await Promise.all(
+      [
+        ['build-after', 'F2'],
+        ['proven-after', 'F3'],
+      ].map(
+        async ([kind, on]) =>
+          await service.act('F1', act({ action: 'block', reason: 'x', kind, on: { id: on as string } }), owner).then(
+            () => undefined,
+            (error: unknown) => (error as Error).message,
+          ),
+      ),
+    );
+
+    // Assert
+    should(refusals[0]).containEql('is an act: it will never be built');
+    should(refusals[1]).containEql('is a find-out: it will never be proven');
+    should((await rig.store.get('F1' as TaskId))?.dependsOn).eql([]);
+  });
+});

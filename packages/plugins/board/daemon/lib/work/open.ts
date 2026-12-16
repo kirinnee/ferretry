@@ -6,7 +6,9 @@
  * `proven`, `done`, `released`, `merged`); any other event, and every block on the world, is freed by a person (`freedAt`).
  *
  * A block on a task that is gone, dropped, superseded or failed can never be freed by it: it is DANGLING, which still
- * holds the waiter back (it is never silently open) and is reported so the lead can remove it on purpose.
+ * holds the waiter back (it is never silently open) and is reported so the lead can remove it on purpose. So is a block on a
+ * task that is SETTLED (a Work task at done) whose `approved`, `built` or `proven` never happened: it will not happen now.
+ * `released` and `merged` can still arrive after done, so those stay open.
  */
 import { BY_HAND_EVENT, type CardBlockEvent, isCardBlockEvent, kindOfUntil } from '../../../contract/index.ts';
 import { defaultFreedBy } from './blocks.ts';
@@ -17,6 +19,8 @@ export type TargetEvents = Readonly<Record<CardBlockEvent, boolean>>;
 export interface TargetFacts {
   /** The task ended without finishing its work (dropped, superseded, failed): nothing it did frees a waiter. */
   readonly ended: boolean;
+  /** The task finished its work (a Work task at done): an event that has not happened by now, and is not a late one, never will. */
+  readonly settled: boolean;
   readonly happened: TargetEvents;
 }
 
@@ -37,8 +41,13 @@ export const blockStatus = (block: BlockInput, target: TargetFacts | undefined):
   if (block.freedAt !== undefined) return 'freed';
   if (block.on === null) return 'open';
   if (target === undefined || target.ended) return 'dangling';
-  return isCardBlockEvent(block.freedBy) && target.happened[block.freedBy] ? 'freed' : 'open';
+  if (!isCardBlockEvent(block.freedBy)) return 'open';
+  if (target.happened[block.freedBy]) return 'freed';
+  return target.settled && !LATE_EVENTS.has(block.freedBy) ? 'dangling' : 'open';
 };
+
+/** The events that can still arrive after a task is done: a release and a merge follow the work. */
+const LATE_EVENTS: ReadonlySet<string> = new Set<CardBlockEvent>(['released', 'merged']);
 
 /** Whether the block still holds its waiter back: open and dangling both do. */
 export const isOpen = (block: BlockInput, target: TargetFacts | undefined): boolean =>
