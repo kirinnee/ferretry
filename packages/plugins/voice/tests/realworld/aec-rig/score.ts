@@ -198,6 +198,14 @@ const STOP_WORDS_REPLY = [
   'She took it for a long walk by the river, and they were home before dark.',
 ] as const;
 
+/** A reply that never says a stop word, as ONE line (the scene plays a reply's first line only). */
+const ONE_LINE_REPLY = [
+  'I looked at the login redirect and found the bug. The session cookie was written after the redirect, so the page never saw it. I moved the write before the redirect, and the tests pass now.',
+] as const;
+
+/** {@link STOP_WORDS_REPLY} as ONE line: its "stop" and "wait" are in its first 6 s. */
+const ONE_LINE_STOP_WORDS_REPLY = [STOP_WORDS_REPLY.slice(1).join(' ')] as const;
+
 /** A cell that has no person: the reply on its own (its pauses and cuts are all false). */
 const isEchoCell = (id: string): boolean => id === 'echo' || id.endsWith('-echo');
 
@@ -220,10 +228,17 @@ export const CELLS: readonly Cell[] = [
   { id: 'sw-echo', reply: STOP_WORDS_REPLY },
   { id: 'sw-stop@5.5s', words: 'Stop.', atS: 5.5, reply: STOP_WORDS_REPLY },
   { id: 'sw-wait@5.5s', words: 'Wait.', atS: 5.5, reply: STOP_WORDS_REPLY },
-  // A short "Stop." over a reply (one that never says it, and the stop-words one) on a busy machine (stop P0, 3454 follow-up).
-  { id: 'load-stop@5.5s', words: 'Stop.', atS: 5.5, load: true },
-  { id: 'load-sw-stop@5.5s', words: 'Stop.', atS: 5.5, reply: STOP_WORDS_REPLY, load: true },
-  { id: 'load-sw-echo', reply: STOP_WORDS_REPLY, load: true },
+  // A short "Stop." over a reply that is STILL PLAYING (stop P0): each reply is ONE line, since in this scene only a reply's first
+  // line plays ("Welcome!", 0.8 s), so every cell above meets a silent reply at 5.5 s and its "Stop." is an ordinary turn. One that
+  // never says stop, and the stop-words one (the person at 9 s, past its own "stop" and "wait"); quiet and under CPU load.
+  ...[false, true].flatMap(load => {
+    const tag = load ? 'load' : 'line';
+    return [
+      { id: `${tag}-stop@5.5s`, words: 'Stop.', atS: 5.5, reply: ONE_LINE_REPLY, load },
+      { id: `${tag}-sw-stop@9s`, words: 'Stop.', atS: 9, reply: ONE_LINE_STOP_WORDS_REPLY, load },
+      { id: `${tag}-sw-echo`, reply: ONE_LINE_STOP_WORDS_REPLY, load },
+    ];
+  }),
 ];
 
 /** The numbers of one cell over its runs. */
