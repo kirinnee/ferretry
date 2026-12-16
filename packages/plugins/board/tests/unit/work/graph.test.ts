@@ -43,6 +43,18 @@ describe('input parsing', () => {
     should(ghost.ok).equal(false);
   });
 
+  it('refuses the same card listed twice as running', () => {
+    const twice = parseScheduleInput(
+      input([card('a', { state: 'running' })], {
+        running: [
+          { card: 'a', as: 'helper' },
+          { card: 'a', as: 'helper' },
+        ],
+      }),
+    );
+    should(twice.ok).equal(false);
+  });
+
   it('refuses a malformed card with a sentence', () => {
     const bad = parseScheduleInput({ cards: [{ id: '' }], projects: {}, machine: { maxRunning: -1 }, running: [] });
     should(bad.ok).equal(false);

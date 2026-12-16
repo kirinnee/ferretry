@@ -65,6 +65,11 @@ const SchedulerCardSchema = z.object({
   state: SchedulerStateSchema,
   /** A leaf goes to a helper ferret; a card with children stays with the lead. */
   leaf: z.boolean(),
+  /**
+   * The topic whose lead ferret holds this card when it is a parent. Optional: absent means the top of the
+   * card's own tree stands in for it, so cards of one tree share one lead and capacity counts that lead once.
+   */
+  topic: z.string().min(1).optional(),
   deadline: InstantSchema.nullable(),
   blocks: z.array(SchedulerBlockSchema),
   createdAt: InstantSchema,
@@ -82,7 +87,10 @@ const CapacitySchema = z.object({
 });
 export type Capacity = z.infer<typeof CapacitySchema>;
 
-/** One card that a ferret is working right now. One card, one slot: a ferret never holds two. */
+/**
+ * One card that a ferret is working right now. A helper holds one card and one slot. A lead holds every parent
+ * card of its topic under ONE slot (and none while each of those parents still waits on unfinished children).
+ */
 const RunningEntrySchema = z.object({
   card: CardIdSchema,
   as: z.enum(['helper', 'lead']),
@@ -103,9 +111,12 @@ const ScheduleInputSchema = z
       if (ids.has(card.id)) ctx.addIssue({ code: 'custom', message: `duplicate task id ${card.id}` });
       ids.add(card.id);
     }
+    const running = new Set<string>();
     for (const entry of input.running) {
       if (!ids.has(entry.card))
         ctx.addIssue({ code: 'custom', message: `running task ${entry.card} is not a task in this input` });
+      if (running.has(entry.card)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
+      running.add(entry.card);
     }
   });
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;

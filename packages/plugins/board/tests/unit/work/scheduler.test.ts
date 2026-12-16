@@ -73,7 +73,7 @@ describe('plan: next card ordering', () => {
       card('other'),
     ];
     const p = plan(
-      input(cards, { projects: { p: cap(2) }, machine: cap(2), running: [{ card: 'top', as: 'lead' }] }),
+      input(cards, { projects: { p: cap(1) }, machine: cap(1), running: [{ card: 'top', as: 'lead' }] }),
       NOW,
     );
     should(assigned(p)).eql(['child']);
@@ -286,5 +286,103 @@ describe('plan: emergencies', () => {
     const p = plan(input(cards, { projects: { p: cap(1) }, running: running('lo') }), NOW);
     should(p.preempt).eql([]);
     should(p.assign).eql([]);
+  });
+});
+
+describe('plan: capacity counts ferrets, not cards', () => {
+  const lead = (...ids: string[]): ScheduleInput['running'] => ids.map(card => ({ card, as: 'lead' as const }));
+
+  it('under cap 1 a running lead that waits on its leaf does not hold the only slot', () => {
+    const cards = [card('A', { leaf: false, state: 'running' }), card('A1', { parent: 'A' })];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running: lead('A') }), NOW);
+    should(p.assign).eql([{ card: 'A1', to: 'helper' }]);
+    should(p.stalled).eql([]);
+  });
+
+  it('under cap 1 a parent and its leaf in one plan both start: the plan does not build the deadlock', () => {
+    const cards = [card('A', { leaf: false, age: 5 }), card('A1', { parent: 'A', age: 1 })];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1) }), NOW);
+    should(p.assign).eql([
+      { card: 'A', to: 'lead' },
+      { card: 'A1', to: 'helper' },
+    ]);
+    should(p.stalled).eql([]);
+  });
+
+  it('under cap 2 A -> B -> B1 (A and B held by one lead) still runs the leaf', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('B', { leaf: false, state: 'running', parent: 'A' }),
+      card('B1', { parent: 'B' }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(2) }, machine: cap(2), running: lead('A', 'B') }), NOW);
+    should(p.assign).eql([{ card: 'B1', to: 'helper' }]);
+    should(p.stalled).eql([]);
+  });
+
+  it('a lead that can work (all its children done) holds one slot, so a helper stalls under cap 1', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('A1', { parent: 'A', state: 'done' }),
+      card('X', { project: 'p' }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: lead('A') }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['X']);
+  });
+
+  it('a second parent of the same lead takes no new slot; another topic’s lead does', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running', topic: 't1' }),
+      card('A2', { leaf: false, topic: 't1', age: 2 }),
+      card('Z', { leaf: false, topic: 't2', age: 1 }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: lead('A') }), NOW);
+    should(p.assign).eql([{ card: 'A2', to: 'lead' }]);
+    should(p.stalled.map(s => s.card)).eql(['Z']);
+  });
+
+  it('cap 0 still stalls a waiting parent: nothing may run', () => {
+    const cards = [card('A', { leaf: false }), card('A1', { parent: 'A' })];
+    const p = plan(input(cards, { projects: { p: cap(0) } }), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['A', 'A1']);
+  });
+
+  it('an emergency never pauses the lead that holds its own parent', () => {
+    const cards = [
+      card('P', { leaf: false, state: 'running', priority: 'low' }),
+      card('E', { parent: 'P', emergency: true }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running: lead('P') }), NOW);
+    should(p.preempt).eql([]);
+    should(p.assign).eql([{ card: 'E', to: 'helper' }]);
+  });
+
+  it('is total: a running id that is no card is skipped, not a crash', () => {
+    const p = plan(input([card('a')], { running: [{ card: 'zz', as: 'helper' }] }), NOW);
+    should(p.assign.map(a => a.card)).eql(['a']);
+  });
+
+  it('a project named like an Object.prototype key has no capacity unless it is listed', () => {
+    const p = plan(input([card('a', { project: 'constructor' }), card('b', { project: 'toString' })]), NOW);
+    should(p.assign).eql([]);
+    should(p.stalled.map(s => s.card)).eql(['a', 'b']);
+  });
+});
+
+describe('plan: one lead per tree when no topic is named', () => {
+  it('a child parent of a working lead shares its slot, even through a corrupt parent loop', () => {
+    const cards = [
+      card('A', { leaf: false, state: 'running' }),
+      card('B', { leaf: false, parent: 'A' }),
+      card('x', { leaf: false, parent: 'y', age: 2 }),
+      card('y', { leaf: false, parent: 'x', age: 1 }),
+    ];
+    const running = [{ card: 'A', as: 'lead' as const }];
+    const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1), running }), NOW);
+    // B shares A's lead; x and y wait on each other (a loop ends the walk) and hold no slot.
+    should(assigned(p)).eql(['x', 'y', 'B']);
+    should(p.stalled).eql([]);
   });
 });
