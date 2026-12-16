@@ -251,9 +251,10 @@ export function createVoiceOutput(
         attempt.cancel();
       };
       const run = async (): Promise<void> => {
-        let connection: LoopbackConnection | 'expired';
+        let connection: LoopbackConnection;
         try {
-          connection = await Promise.race([attempt, expired]);
+          // The attempt carries the same deadline itself (it rejects `loopback-timeout`), so it settles before `expired` can.
+          connection = await attempt;
         } catch (code: unknown) {
           if (mine !== generation) return;
           // Refused or timed out before the element was moved: it still plays Direct.
@@ -261,12 +262,6 @@ export function createVoiceOutput(
           abandon = null;
           report(typeof code === 'string' ? code : 'loopback-refused');
           endWindow(mineWindow);
-          return;
-        }
-        if (connection === 'expired') {
-          // A pair that comes up after the deadline is never used.
-          void attempt.then(late => late.close(), ignore);
-          if (mine === generation) goDirect('loopback-fallback');
           return;
         }
         if (mine !== generation) {

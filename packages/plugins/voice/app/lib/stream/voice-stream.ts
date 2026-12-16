@@ -29,7 +29,7 @@ import {
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { replyHeard } from './pausable-player.ts';
+import { replyHeard, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
@@ -89,7 +89,7 @@ export interface MicSource {
 }
 
 /** The machine's sound for a reply line, played as it arrives: 40 ms Opus packets, in order, with no gap the machine did not make. */
-export interface ReplyPlayer {
+export interface ReplyPlayer extends ReplyRoute {
   /**
    * The packets of one downlink unit, decoded here, in order. `samples` is how much of them is sound (the last frame of a line is
    * zero padded). `line` is the id the machine gave the line this sound belongs to.
@@ -104,16 +104,6 @@ export interface ReplyPlayer {
   stop(): void;
   /** How much sound is still waiting to be heard, in milliseconds. */
   remainingMs(): number;
-  /**
-   * How much sound is still waiting to be HEARD by the person, in milliseconds: `remainingMs` on the direct route, and on the
-   * loopback the same window moved to when the sound is audible (what barge-in arming and the mic's `heard` mark read).
-   */
-  heardMs?(): number;
-  /**
-   * Non-null while the output is still choosing its route (voice mode is not ready yet): lines waiting for the stream are sent when
-   * it settles, so no reply can exist while the route changes. `null`/absent: ready now (the direct route, always).
-   */
-  ready?(): Promise<void> | null;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
   /** How many pieces of sound were actually scheduled to play since this player was made; 0 means nothing was ever heard, whatever else was said. */
@@ -357,18 +347,10 @@ export function openVoiceStream(
       onOpen: () => {
         // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
         transmit(JSON.stringify({ ...start, timeline: 1 }));
-        const flush = (): void => {
-          opened = true;
-          const waiting = held;
-          held = [];
-          for (const line of waiting) sendLine(line.id, line.text);
-        };
-        const routing = options.player?.ready?.() ?? null;
-        if (routing === null) flush();
-        else
-          void routing.then(() => {
-            if (!ended) flush();
-          });
+        whenRouteReady(options.player, () => {
+          opened = !ended;
+          for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
+        });
         const micFailed = (cause: unknown): void => {
           events.onMicFailed(cause);
           handle.stop();

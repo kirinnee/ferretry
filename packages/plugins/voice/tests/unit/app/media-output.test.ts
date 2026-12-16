@@ -354,6 +354,58 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
     expect(r.element.srcObject).toBe(r.stream);
   });
 
+  test('a pair that connects in the same breath as a release is closed and never used', async () => {
+    const { r, l, environment } = withLoopback({ autoConnect: false });
+    const output = createVoiceOutput(environment);
+    output?.start();
+    output?.reopen();
+    await later();
+    // The connect resolves the attempt, and the release comes before the start sees it: cancelling a settled attempt does nothing.
+    l.connect();
+    output?.release();
+    await later();
+    expect(l.log.closed).toBe(2);
+    expect(r.element.srcObject).toBe(r.stream);
+  });
+
+  test('a settings storage that refuses reads leaves the route direct, in the browser\u2019s own environment', async () => {
+    const r = rig();
+    const g = globalThis as unknown as Record<string, unknown>;
+    const names = ['RTCPeerConnection', 'AudioContext', 'document', 'localStorage'];
+    const saved = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+    let peers = 0;
+    const put = (name: string, value: unknown): void => {
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    };
+    put('RTCPeerConnection', function Peer() {
+      peers += 1;
+    });
+    put('AudioContext', function Context() {
+      return r.environment.createContext();
+    });
+    put('document', { createElement: () => r.environment.createElement(), body: { append: () => undefined } });
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new Error('storage refused');
+      },
+    });
+    try {
+      forgetVoiceOutput();
+      unlockVoiceOutput();
+      await reopenVoiceOutput();
+      expect(sharedOutputContext()).not.toBeNull();
+      expect(peers).toBe(0);
+      expect(r.element.srcObject).toBe(r.stream);
+    } finally {
+      forgetVoiceOutput();
+      for (const [name, descriptor] of saved) {
+        if (descriptor === undefined) delete g[name];
+        else Object.defineProperty(globalThis, name, descriptor);
+      }
+    }
+  });
+
   test('no peer connections in the browser: loopback chosen, direct played, nothing thrown', async () => {
     const r = rig();
     const output = createVoiceOutput({ ...r.environment, route: () => 'loopback' });

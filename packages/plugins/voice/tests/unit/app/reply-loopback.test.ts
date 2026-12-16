@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { loopbackRig } from '../../support/app/loopback-env.ts';
-import { NOMINAL_DELAY_S, openLoopback } from '../../../app/lib/stream/reply-loopback.ts';
+import { NOMINAL_DELAY_S, browserPeerFactory, openLoopback } from '../../../app/lib/stream/reply-loopback.ts';
 
 /** The reply's local loopback: A -> B in the same page, no ICE servers, nothing sent anywhere. */
 
@@ -98,5 +98,61 @@ describe('openLoopback: cancel and loss (fix round 1)', () => {
       expect(lost).toBe(1);
       loop.close();
     }
+  });
+});
+
+describe('openLoopback: candidates, closing and the browser pair', () => {
+  test('a candidate from either end is handed to the other end; a missing candidate is not', async () => {
+    const r = loopbackRig({ autoConnect: false });
+    const attempt = openLoopback(r.stream, r.factory, 1000);
+    r.peers[0]?.onicecandidate?.({ candidate: { c: 1 } });
+    r.peers[1]?.onicecandidate?.({ candidate: { c: 2 } });
+    r.peers[0]?.onicecandidate?.({ candidate: null });
+    r.peers[1]?.onicecandidate?.({ candidate: null });
+    expect(r.log.candidates).toBe(2);
+    attempt.cancel();
+    await expect(attempt).rejects.toBe('loopback-cancelled');
+  });
+
+  test('an end that refuses a candidate refuses the whole pair, whichever end handed it over', async () => {
+    for (const from of [0, 1]) {
+      const r = loopbackRig({ autoConnect: false });
+      const attempt = openLoopback(r.stream, r.factory, 1000);
+      const to = r.peers[1 - from];
+      if (to === undefined) throw new Error('no peer');
+      to.addIceCandidate = async () => {
+        throw new Error('bad candidate');
+      };
+      r.peers[from]?.onicecandidate?.({ candidate: { c: 1 } });
+      await expect(attempt).rejects.toBe('loopback-refused');
+    }
+  });
+
+  test('an end that throws on close does not keep the other end open', async () => {
+    const r = loopbackRig();
+    const loop = await openLoopback(r.stream, r.factory, 1000);
+    const [first] = r.peers;
+    if (first === undefined) throw new Error('no peer');
+    first.close = () => {
+      throw new Error('already closed');
+    };
+    loop.close();
+    expect(r.log.closed).toBe(1);
+  });
+
+  test('the browser pair is made with no ICE servers', () => {
+    const seen: unknown[] = [];
+    const real = (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection;
+    (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection = class {
+      constructor(config: unknown) {
+        seen.push(config);
+      }
+    };
+    try {
+      browserPeerFactory();
+    } finally {
+      (globalThis as { RTCPeerConnection?: unknown }).RTCPeerConnection = real;
+    }
+    expect(seen).toEqual([{ iceServers: [] }]);
   });
 });
