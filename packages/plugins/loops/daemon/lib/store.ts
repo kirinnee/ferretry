@@ -67,7 +67,7 @@ export type WriteRefusal = 'stale' | 'exists';
 const LOOP_COLUMNS = `id, seq, slug, project, state, next_at AS nextAt, fail_class AS failClass,
   fail_streak AS failStreak, config_etag AS configEtag, creator`;
 
-const unwrap = <T>(result: DbResult<T>): T => {
+export const unwrap = <T>(result: DbResult<T>): T => {
   if (!result.ok) throw new LoopsStoreError(result.error);
   return result.value;
 };
@@ -82,7 +82,7 @@ const asRecord = (row: unknown): LoopRecord => {
  * by its run id.
  */
 export interface ChangeKey {
-  readonly entity: 'loop' | 'run';
+  readonly entity: 'loop' | 'run' | 'round';
   readonly id: string;
 }
 

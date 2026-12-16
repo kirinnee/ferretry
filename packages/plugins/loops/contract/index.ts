@@ -11,3 +11,4 @@ export * from './round/index.ts';
 export * from './state.ts';
 export * from './templates.ts';
 export * from './wire.ts';
+export * from './rounds.ts';

@@ -1,0 +1,33 @@
+/** The words `fy round` prints: the answer first, short lines, ids a reviewer can copy back. */
+import type { FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
+
+export const renderFindings = (answer: FindingsAnswer): string =>
+  `${[
+    `${String(answer.findings.length)} finding${answer.findings.length === 1 ? '' : 's'} recorded on ${answer.task} round ${String(answer.round)}`,
+    ...answer.findings.map(finding => `  ${finding.id}  issue ${finding.issue}  ${finding.severity} ${finding.lens}`),
+  ].join('\n')}\n`;
+
+export const renderVerdict = (answer: VerdictAnswer): string =>
+  `${answer.verdict.verdict} on ${answer.verdict.sha} recorded for ${answer.task} round ${String(answer.round)}\n`;
+
+export const renderRound = (answer: RoundsAnswer): string => {
+  const round = answer.round;
+  if (round === null) return `${answer.task} has no round yet\n`;
+  const lines = [
+    `${answer.task} round ${String(round.n)} of ${String(answer.rounds.length)}  ${round.state}${round.missed ? '  (missed)' : ''}`,
+    `head     ${round.headSha ?? 'not set yet'}`,
+    `roles    ${round.roles.length === 0 ? 'none' : round.roles.map(role => `${role.role} ${role.ferret}`).join(', ')}`,
+    `verdicts ${round.verdicts.length === 0 ? 'none' : round.verdicts.map(v => `${v.reviewer} ${v.verdict}@${v.sha.slice(0, 8)}`).join(', ')}`,
+    `issues   ${answer.issues.length === 0 ? 'none' : answer.issues.map(issue => `${issue.id} (round ${String(issue.firstRound)})`).join(', ')}`,
+    `rulings  ${answer.rulings.length === 0 ? 'none' : answer.rulings.map(r => `${r.finding.issue} by ${r.ruledBy}`).join(', ')}`,
+    round.findings.length === 0 ? 'findings none' : 'findings',
+    ...round.findings.map(finding => {
+      const place =
+        finding.file === undefined
+          ? ''
+          : ` ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`;
+      return `  ${finding.id}  ${finding.issue}  ${finding.severity} ${finding.lens}${place}  by ${finding.reviewer}\n    ${finding.text}`;
+    }),
+  ];
+  return `${lines.join('\n')}\n`;
+};
