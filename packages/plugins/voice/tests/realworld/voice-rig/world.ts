@@ -162,7 +162,15 @@ const RIG_CLASS: LinkClass = 'a';
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
 export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
 
-export function startBridge(engines: Engines, scene: { css: string; js: string }, onLoopEvent?: () => void): Bridge {
+/** What the stream logs (its own codes and counts, never a word), for a rig that keeps a log. */
+export type StreamLog = (message: string, fields?: Record<string, string | number | boolean>) => void;
+
+export function startBridge(
+  engines: Engines,
+  scene: { css: string; js: string },
+  onLoopEvent?: () => void,
+  streamLog?: StreamLog,
+): Bridge {
   let stamps = freshStamps();
   let streamId = 'rig';
   let rows: { n: number; id: string; text: string }[] = [];
@@ -226,7 +234,7 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
           recordSent: () => undefined,
           claimFerret: () => () => undefined,
           onEnd: () => undefined,
-          log: { info: () => undefined },
+          log: { info: (message, fields) => streamLog?.(message, fields) },
         });
         streams.set(ws, stream);
         // A speak frame arms the next reply sound to be stamped as the first one out.

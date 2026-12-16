@@ -37,6 +37,12 @@ const TURNS_KEPT = 8;
 
 export type BargeAction = 'pause' | 'resume' | 'stop';
 
+/**
+ * Why a turn's words did not stop the reply: no reply was playing, it was already stopped, the machine has not placed the turn,
+ * the turn began before the reply's first sound, or the words are too few (one real word that is not a stop word).
+ */
+type BargeDecline = 'no_reply' | 'already_stopped' | 'not_placed' | 'before_reply' | 'too_few_words';
+
 interface BargeUnit {
   readonly now: number;
   /** Which microphone unit this is, from the stream's first (0): the count the machine's `began` is in. */
@@ -58,6 +64,8 @@ export interface BargeConfirm {
   began(turn: number, unit: number): void;
   /** A whole revision of a turn's words. `stop` when they prove the person is talking over the reply. */
   words(turn: number, text: string): BargeAction | undefined;
+  /** Why {@link words} would not stop the reply on these words now, or `undefined` when it would. */
+  declined(turn: number, text: string): BargeDecline | undefined;
   /** The stream ends or the microphone goes away: a pause is given back. */
   release(): BargeAction | undefined;
   readonly paused: boolean;
@@ -76,6 +84,14 @@ export function createBargeConfirm(): BargeConfirm {
   let stopped = false;
   /** Where each recent turn's speech began, in microphone units. */
   const onsets = new Map<number, number>();
+  const declined = (turn: number, text: string): BargeDecline | undefined => {
+    const onset = onsets.get(turn);
+    if (heardAt === undefined) return 'no_reply';
+    if (stopped) return 'already_stopped';
+    if (onset === undefined) return 'not_placed';
+    if (onset < heardAt) return 'before_reply';
+    return stopsSpeech(text) ? undefined : 'too_few_words';
+  };
   const give = (): BargeAction => {
     paused = undefined;
     return 'resume';
@@ -113,13 +129,12 @@ export function createBargeConfirm(): BargeConfirm {
       // WORDS STOP A REPLY ON THEIR OWN: the energy rule is only the immediate pause, and soft or short speech can be
       // recognized without ever reaching it. So a reply that is playing (paused or not) is stopped by the words alone, when the
       // speech they are of began over it.
-      const onset = onsets.get(turn);
-      if (stopped || heardAt === undefined || onset === undefined || onset < heardAt) return undefined;
-      if (!stopsSpeech(text)) return undefined;
+      if (declined(turn, text) !== undefined) return undefined;
       paused = undefined;
       stopped = true;
       return 'stop';
     },
+    declined,
     release: () => (paused === undefined ? undefined : give()),
   };
 }
