@@ -6,8 +6,9 @@ import {
   REPLY_AUDIO_SAMPLES,
   SPEAK_FRAME_BYTES,
   type StreamSnapshot,
+  UNIT_SAMPLES,
 } from '../../../contract/index.ts';
-import { silentMic } from '../../../app/lib/stream/mic-source.ts';
+import { createReplyPlayer, PLAYBACK_LEAD_S, type PlayerContext } from '../../../app/lib/stream/reply-player.ts';
 import { createLiveLines } from '../../../app/lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../../../app/lib/voice-mode/machine-speaker.ts';
 import {
@@ -55,12 +56,17 @@ function fakePlayer() {
 }
 
 /** Streams the way the panel opens them: each opens a socket whose frames and listeners the test holds; the newest is the shared one. */
-function session(sinks: {
-  onSpeech: VoiceStreamEvents['onSpeech'];
-  onHeardCut: VoiceStreamEvents['onHeardCut'];
-  onLineWords?: VoiceStreamEvents['onLineWords'];
-}) {
-  const { player, state } = fakePlayer();
+function session(
+  sinks: {
+    onSpeech: VoiceStreamEvents['onSpeech'];
+    onHeardCut: VoiceStreamEvents['onHeardCut'];
+    onLineWords?: VoiceStreamEvents['onLineWords'];
+  },
+  real?: ReplyPlayer,
+) {
+  const fake = fakePlayer();
+  const state = fake.state;
+  const player = real ?? fake.player;
   let current: VoiceStreamHandle | undefined;
   const opened: { sent: (string | Uint8Array)[]; listeners: PluginSocketListeners }[] = [];
   const open = (): void => {
@@ -76,7 +82,8 @@ function session(sinks: {
     current = openVoiceStream(
       client,
       { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
-      silentMic(),
+      // A microphone that is never heard from and never fails: a failed one would end the stream before the test drops it.
+      { start: async () => undefined, setMuted: () => undefined, stop: () => undefined },
       {
         onSnapshot: () => undefined,
         onWords: () => undefined,
@@ -107,15 +114,18 @@ function session(sinks: {
   };
 }
 
-function reading() {
+function reading(real?: ReplyPlayer) {
   let tick: (() => void) | undefined;
   const events: SpeakerEvent[] = [];
   const holder: { speaker?: ReturnType<typeof createMachineSpeaker> } = {};
-  const s = session({
-    onSpeech: event => holder.speaker?.onSpeech(event),
-    onHeardCut: heard => holder.speaker?.onStreamCut(heard),
-    onLineWords: words => holder.speaker?.onWords(words),
-  });
+  const s = session(
+    {
+      onSpeech: event => holder.speaker?.onSpeech(event),
+      onHeardCut: heard => holder.speaker?.onStreamCut(heard),
+      onLineWords: words => holder.speaker?.onWords(words),
+    },
+    real,
+  );
   holder.speaker = createMachineSpeaker({
     stream: s.stream,
     replyState: () => 'ready',
@@ -192,31 +202,35 @@ describe('a reconnect inside the playback lead (the reading)', () => {
   });
 });
 
-describe('a reconnect inside the playback lead (a live line)', () => {
-  function live() {
-    let tick: (() => void) | undefined;
-    const holder: { lines?: ReturnType<typeof createLiveLines> } = {};
-    const s = session({
+function live(real?: ReplyPlayer) {
+  let tick: (() => void) | undefined;
+  const holder: { lines?: ReturnType<typeof createLiveLines> } = {};
+  const s = session(
+    {
       onSpeech: event => holder.lines?.onSpeech(event),
       onHeardCut: heard => holder.lines?.onStreamCut(heard),
+      onLineWords: words => holder.lines?.onWords(words),
+    },
+    real,
+  );
+  const make = () =>
+    createLiveLines({
+      stream: s.stream,
+      replyState: () => 'ready',
+      player: s.playerView,
+      every: fn => {
+        tick = fn;
+        return () => {
+          tick = undefined;
+        };
+      },
+      after: () => () => undefined,
     });
-    const make = () =>
-      createLiveLines({
-        stream: s.stream,
-        replyState: () => 'ready',
-        player: s.playerView,
-        every: fn => {
-          tick = fn;
-          return () => {
-            tick = undefined;
-          };
-        },
-        after: () => () => undefined,
-      });
-    holder.lines = make();
-    return { s, holder, make, tick: () => tick?.() };
-  }
+  holder.lines = make();
+  return { s, holder, make, tick: () => tick?.() };
+}
 
+describe('a reconnect inside the playback lead (a live line)', () => {
   test('a line only scheduled is carried to the next stream, not told played', () => {
     const l = live();
     l.s.open();
@@ -250,5 +264,173 @@ describe('a reconnect inside the playback lead (a live line)', () => {
     l.s.drop(0);
     expect(told).toEqual(['played']);
     expect(l.holder.lines?.takePending()).toEqual([]);
+  });
+});
+
+/**
+ * The REAL reply player on an audio clock the test holds, with a decoder that answers only when the test lets it: the player decodes
+ * asynchronously and sounds each piece 150 ms after it is scheduled, so what was heard is what the player itself says, never a fake.
+ */
+function realPlayer() {
+  const clock = { time: 10 };
+  const scheduled: number[] = [];
+  const context: PlayerContext = {
+    get currentTime() {
+      return clock.time;
+    },
+    state: 'running',
+    destination: {},
+    resume: async () => undefined,
+    close: async () => undefined,
+    createBuffer: (_channels, length, rate) => ({ duration: length / rate, copyToChannel: () => undefined }),
+    createBufferSource: () => ({
+      buffer: undefined,
+      connect: () => undefined,
+      onended: null,
+      start: at => void scheduled.push(at),
+      stop: () => undefined,
+    }),
+  };
+  /** Packets waiting to be decoded: each is answered when the test calls `decode`. */
+  const waiting: (() => void)[] = [];
+  const player = createReplyPlayer(context, async () => ({
+    engine: 'wasm',
+    decode: () => new Promise<Float32Array>(resolve => waiting.push(() => resolve(new Float32Array(UNIT_SAMPLES)))),
+    close: () => undefined,
+  }));
+  /** Lets every packet handed over so far be decoded and scheduled. */
+  const decode = async (): Promise<void> => {
+    for (let round = 0; round < 40; round += 1) {
+      for (const answer of waiting.splice(0)) answer();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  };
+  /** Moves the audio clock to `ms` after the first piece was scheduled to sound. */
+  const at = (ms: number): void => {
+    clock.time = (scheduled[0] ?? clock.time) + ms / 1000;
+  };
+  return { player, clock, scheduled, decode, at };
+}
+
+/** "One two three." with "three" starting at 300 ms: the first 200 ms unit holds "One" and "two" only. */
+const THREE_WORDS: NonNullable<StreamSnapshot['line']> = {
+  id: 0,
+  offset: 0,
+  total: 14,
+  text: 'One two three.',
+  wordsMs: [0, 100, 300],
+};
+
+describe('a drop after the sound drained, before the rest of the line arrived (the real player)', () => {
+  test('the reading goes on from the word after the last heard', async () => {
+    const p = realPlayer();
+    const r = reading(p.player);
+    r.s.open();
+    r.tick();
+    expect(r.s.spoken(0)).toEqual(['One two three.']);
+    r.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false }, line: THREE_WORDS });
+    await p.decode();
+    expect(p.scheduled.length).toBeGreaterThan(0);
+    // The whole first unit was heard ("One two") and the link died before "three." arrived; the drop is noticed late.
+    p.at(400);
+    r.tick();
+    r.s.drop(0);
+    r.s.open();
+    r.tick();
+    r.tick();
+    expect(r.s.spoken(1)).toEqual(['three.']);
+    expect(r.events.map(event => event.type)).not.toContain('end');
+  });
+
+  test('the live line goes on from the word after the last heard, and is not told played', async () => {
+    const p = realPlayer();
+    const l = live(p.player);
+    l.s.open();
+    const told: string[] = [];
+    l.holder.lines?.say({ id: 'a', text: 'One two three.', kind: 'first' }, o => told.push(o));
+    l.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: false }, line: THREE_WORDS });
+    await p.decode();
+    p.at(400);
+    l.tick();
+    l.s.drop(0);
+    expect(told).toEqual([]);
+    const pending = l.holder.lines?.takePending() ?? [];
+    expect(pending.map(each => each.line.text)).toEqual(['three.']);
+    l.holder.lines?.dispose();
+    l.s.open();
+    l.holder.lines = l.make();
+    l.holder.lines.adopt(pending);
+    expect(l.s.spoken(1)).toEqual(['three.']);
+    expect(told).toEqual([]);
+  });
+
+  test('a line whose last sound arrived and was all heard is not said again', async () => {
+    const p = realPlayer();
+    const r = reading(p.player);
+    r.s.open();
+    r.tick();
+    r.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true }, line: THREE_WORDS });
+    await p.decode();
+    p.at(400);
+    r.tick();
+    expect(r.events.map(event => event.type)).toContain('end');
+    r.s.drop(0);
+    r.s.open();
+    r.tick();
+    expect(r.s.spoken(1)).toEqual([]);
+  });
+});
+
+describe('a one-unit live line whose sound is still decoding (the real player)', () => {
+  test('it is not told played until its sound has really played', async () => {
+    const p = realPlayer();
+    const l = live(p.player);
+    l.s.open();
+    const told: string[] = [];
+    l.holder.lines?.say({ id: 'a', text: 'Done.', kind: 'first' }, o => told.push(o));
+    // Its one unit arrives with `last`: everything of it is handed over, none of it is decoded yet.
+    l.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    l.tick();
+    expect(told).toEqual([]);
+    await p.decode();
+    // Scheduled, 150 ms from sounding: still not played.
+    l.tick();
+    expect(told).toEqual([]);
+    p.at(REPLY_AUDIO_SAMPLES / 16 + 1);
+    l.tick();
+    expect(told).toEqual(['played']);
+    // Heard to its end: a drop now says nothing again.
+    l.s.drop(0);
+    expect(l.holder.lines?.takePending()).toEqual([]);
+  });
+
+  test('a drop while it decodes, or inside the playback lead, says it again on the next stream, once', async () => {
+    for (const decodeFirst of [false, true]) {
+      const p = realPlayer();
+      const l = live(p.player);
+      l.s.open();
+      const told: string[] = [];
+      l.holder.lines?.say({ id: 'a', text: 'Done.', kind: 'first' }, o => told.push(o));
+      l.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+      l.tick();
+      if (decodeFirst) {
+        await p.decode();
+        // 100 ms after it was scheduled: the 150 ms lead has not run out, nothing was heard.
+        p.at(-PLAYBACK_LEAD_S * 1000 + 100);
+        l.tick();
+      }
+      l.s.drop(0);
+      expect(told).toEqual([]);
+      const pending = l.holder.lines?.takePending() ?? [];
+      expect(pending.map(each => each.line.text)).toEqual(['Done.']);
+      l.holder.lines?.dispose();
+      l.s.open();
+      l.holder.lines = l.make();
+      l.holder.lines.adopt(pending);
+      expect(l.s.spoken(1)).toEqual(['Done.']);
+      // The first stream's decode finishing late never sounds it: the stop forgot it.
+      await p.decode();
+      expect(told).toEqual([]);
+    }
   });
 });

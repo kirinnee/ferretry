@@ -104,7 +104,7 @@ export interface ReplyPlayer extends ReplyRoute {
   position(): SampleCut | undefined;
   /** Silences everything queued at once. */
   stop(): void;
-  /** How much sound is still waiting to be heard, in milliseconds. */
+  /** How much sound is still waiting to be heard, in milliseconds: sound handed over and still being decoded counts. */
   remainingMs(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
@@ -267,6 +267,9 @@ export function openVoiceStream(
   const assembler = new UnitAssembler(downlinkUnitBytesOf(linkClass));
   const sentAt = new Map<number, number>();
   const began = new Set<number>();
+  /** The samples of each line handed to the player so far, and the lines whose last sound has arrived: what "heard to its end" needs. */
+  const handed = new Map<number, number>();
+  const lastIn = new Set<number>();
   /** Lines taken back before any sound was heard: whatever of theirs still arrives is not played. */
   const droppedIds = new Set<number>();
   /** Sound of a line numbered below this is from before a hush and is never played. */
@@ -324,6 +327,7 @@ export function openVoiceStream(
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
     if (packets.length > 0) {
       options.player?.play(packets, audio.samples, audio.id);
+      handed.set(audio.id, (handed.get(audio.id) ?? 0) + audio.samples);
       if (!began.has(audio.id)) {
         began.add(audio.id);
         notify(firstLineListeners, audio.id);
@@ -337,7 +341,10 @@ export function openVoiceStream(
     }
     if (audio.failed !== undefined) events.onSpeech?.({ id: audio.id, event: 'failed', code: audio.failed });
     else if (audio.last) events.onSpeech?.({ id: audio.id, event: 'finished' });
-    if (audio.last) sentAt.delete(audio.id);
+    if (audio.last) {
+      sentAt.delete(audio.id);
+      lastIn.add(audio.id);
+    }
   };
 
   /** Sends one line to be spoken; its first sound is timed from now, when it really left. */
@@ -346,11 +353,16 @@ export function openVoiceStream(
     transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
-  /** A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. */
+  /**
+   * A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. The
+   * line the ears are in (or last were in) is wholly heard only once its LAST sound arrived and every sample of it was heard: a line
+   * whose sound drained before the rest of it reached this device is half heard, and goes on from the word after the last heard.
+   */
   const heardCut = (player: ReplyPlayer): HeardCut => {
     const at = player.position();
     if (at === undefined) return { through: -1 };
-    return player.remainingMs() <= 0 ? { through: at.id } : { through: at.id - 1, into: at };
+    const whole = player.remainingMs() <= 0 && lastIn.has(at.id) && at.samples >= (handed.get(at.id) ?? 0);
+    return whole ? { through: at.id } : { through: at.id - 1, into: at };
   };
 
   const finish = (code: number | undefined, reason: string): void => {
