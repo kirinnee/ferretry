@@ -46,11 +46,11 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   const [speaker, setSpeaker] = useState<SpeakerSnapshot | undefined>(undefined);
   /** The question ids answered on THIS stream (the machine counts its questions up from 0 on each stream). */
   const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
-  /** The unavailable note: shown once for the whole voice-mode session, so a reopened stream does not say it again. */
   /** The person answered "It's me" on this stream and the lock has not locked again: it is learning their voice anew. */
   const [relearning, setRelearning] = useState(false);
   /** The machine has said `learning` since that answer (the lock only ends the re-learning by locking again after it). */
   const relearnSeen = useRef(false);
+  /** The unavailable note: shown once for the whole voice-mode session, so a reopened stream does not say it again. */
   const [note, setNote] = useState<NoteState>('idle');
   const reply = useRef<ReplyState | undefined>(undefined);
   const spoken = useRef(new Set<number>());

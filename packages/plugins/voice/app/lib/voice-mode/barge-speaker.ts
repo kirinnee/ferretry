@@ -79,10 +79,14 @@ export function createSpeakerBarge(): SpeakerBarge {
       hearing = state === 'hearing' ? turn : undefined;
       const verdict = speaker?.verdict;
       if (verdict === undefined) return NONE;
+      // EDGE, not level: the machine keeps a turn's verdict until the next turn opens and re-sends it every tick, so only the
+      // tick on which the verdict BECOMES `other` gives a paused reply back. Later ticks must not undo a pause the person's
+      // own sound makes over the reply after that turn ended.
+      const was = verdicts.get(turn);
       keep(verdicts, turn, verdict);
       if (verdict === 'other') {
         held.delete(turn);
-        return { resume: true, release: [] };
+        return was === 'other' ? NONE : { resume: true, release: [] };
       }
       const text = held.get(turn);
       if (verdict !== 'me' || text === undefined) return NONE;

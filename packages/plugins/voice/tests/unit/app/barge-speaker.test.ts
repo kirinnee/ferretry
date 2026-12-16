@@ -112,6 +112,30 @@ describe('createSpeakerBarge: the lock states', () => {
     expect(s.holdsPause).toBe(false); // the turn is over: the next sound is a new turn
     expect(s.words(6, 'please change')).toBe('drop');
   });
+
+  test('the same verdict twice on a turn is one resume (edge, not level)', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 7, speaker: locked() });
+    expect(s.snapshot({ state: 'hearing', turn: 7, speaker: locked('other') })).toEqual({ resume: true, release: [] });
+    expect(s.snapshot({ state: 'hearing', turn: 7, speaker: locked('other') })).toEqual({ resume: false, release: [] });
+    expect(s.snapshot({ state: 'listening', turn: 7, speaker: locked('other') })).toEqual({
+      resume: false,
+      release: [],
+    });
+    // the next turn judged other is a new edge
+    expect(s.snapshot({ state: 'hearing', turn: 8, speaker: locked('other') })).toEqual({ resume: true, release: [] });
+  });
+
+  test('a verdict for turn N is not applied to the words of turn N+1', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 6, speaker: locked('other') });
+    s.snapshot({ state: 'listening', turn: 6, speaker: locked('other') });
+    expect(s.words(6, 'please change')).toBe('drop');
+    expect(s.words(7, 'please change')).toBe('wait');
+    expect(s.words(7, 'Stop.')).toBe('go');
+    s.snapshot({ state: 'hearing', turn: 7, speaker: locked() });
+    expect(s.holdsPause).toBe(false);
+  });
 });
 
 describe('barge-in while locked', () => {
@@ -127,6 +151,23 @@ describe('barge-in while locked', () => {
     r.feed(SPEECH, 100); // it keeps talking: no new pause either
     r.feed(ROOM, 100);
     expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('a verdict kept after the turn ends is not a new verdict: the owner’s instant pause over the reply is not given back every tick', () => {
+    const r = rig();
+    r.hearing(locked());
+    r.feed(SPEECH, 10);
+    r.update(locked('other'));
+    r.feed(SPEECH, 40);
+    // the TV's turn 3 is over; the machine keeps its verdict and re-sends it every tick until the next turn opens
+    r.wiring.snapshot({ state: 'listening', turn: 3, speaker: locked('other') });
+    r.feed(ROOM, 60);
+    r.effects.length = 0;
+    r.feed(SPEECH, 10);
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.snapshot({ state: 'listening', turn: 3, speaker: locked('other') });
+    r.feed(SPEECH, 20);
+    expect(r.effects).toEqual(['pause']);
   });
 
   test('a turn judged other before the sound is 300 ms long makes no pause at all', () => {
