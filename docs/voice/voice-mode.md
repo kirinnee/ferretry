@@ -342,6 +342,16 @@ Proof: `tests/integration/app/machine-voice-step.visual.test.ts` over a fake mac
 Done and Skip in the footer (Skip calls nothing on the machine), no sideways scroll, 44 px controls. The embedded set-up itself is
 proved by `voice-mode-setup.visual.test.ts`.
 
+### Speaker lock: the page's half (owner order 2026-12-15)
+
+Voice mode sends only the voice that started the call. The wire is `contract/speaker.ts` (the machine's half is `daemon/lib/speaker/`); the page's half is one folder, `app/features/speaker-lock/`, which fills the `banner` slot and Settings › Voice mode and touches the runner in one line.
+
+- **Setting.** Settings › Voice mode › **Speaker lock**, on by default, per device (`speakerLock` in `live-settings.ts`): "Only your voice is sent. Other voices, like a TV, are ignored." The stream's start record always carries `speaker: 'on' | 'off'` from it, which is also what makes the machine put a `speaker` key in every snapshot. It is read when a stream starts, so a change applies the next time voice mode is turned on.
+- **Status.** A quiet line: `learning` → "Learning your voice…", `locked` → "Locked to your voice", `off` → nothing. `unavailable` → one dismissable note, once per voice-mode session (not once per stream): "Speaker lock can't run on this machine, so every voice is heard."
+- **Dropped turns stay greyed.** A turn that ended `dropped` with `other_speaker` or `speaker_unsure` keeps its words in the live draft (`draft.ts`, `notSent`): dashed edge, muted and struck-through words, and the reason under them ("Not sent — another voice" / "Not sent — too short to tell"). It is never a message and never has a send id. The last two stay; the next message that sends takes them away.
+- **The question.** While `speaker.ask` is set: "Someone else is talking. Is that you?" with **It's me** (`me`), **Let them in** (`admit`) and **Ignore them** (`ignore`), each a 44 px target. A tap sends `{ t: 'speaker', ask, answer }` (`VoiceStreamHandle.answerSpeaker`) and hides the question at once; the answered id stays hidden on this stream even if the next snapshot still carries it (ids restart from 0 on each stream). The machine speaks the question when its voice is the reply voice; when the phone's own voice is (the setting, or no machine voice), the page says it through the live-lines sink, once per id.
+- **Old behaviour.** A snapshot with no `speaker` key draws nothing of this.
+
 ### Sounds: "I heard you" and "it is speaking"
 
 Two short, quiet sounds make voice mode feel instant (V-4). Both are made in WebAudio on this device (no file), at most **once per turn** each, and never while Mute is on:

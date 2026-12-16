@@ -227,6 +227,24 @@
 .fy-voice-draft[data-live-draft-final='true'] {
   color: var(--fg);
 }
+/* A turn the speaker lock did not send: no fill, a dashed edge, the words muted and struck through, the reason under them in plain
+   words (colour is never the only cue). Two classes, so a final text does not turn it back into a normal draft. */
+.fy-voice-draft.fy-voice-draft--not-sent {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fy-voice-draft__words {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.fy-voice-draft__why {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+}
 @keyframes fy-voice-draft-in {
   from {
     opacity: 0;

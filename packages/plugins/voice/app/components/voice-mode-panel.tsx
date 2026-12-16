@@ -57,8 +57,7 @@ import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
-import type { LinkClass } from '../../contract/index.ts';
+import type { LinkClass, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
@@ -547,6 +546,7 @@ function VoiceModeSession({
         ferretId,
         session,
         style: voicePicks.current.pauseStyle,
+        speaker: voicePicks.current.speakerLock ? 'on' : 'off',
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,

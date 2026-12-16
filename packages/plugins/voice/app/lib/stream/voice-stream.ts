@@ -10,6 +10,7 @@ import {
   type LinkClass,
   type ReplyState,
   type SampleCut,
+  type SpeakerAnswer,
   STREAM_CLOSES,
   StreamProtocolError,
   type StreamControl,
@@ -24,6 +25,7 @@ import {
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
+  encodeSpeakerFrame,
   encodeUplinkUnit,
   fitSpeakText,
   framesFor,
@@ -215,6 +217,8 @@ export interface VoiceStreamHandle {
    * and the words it did not, and the machine builds the same note from them.
    */
   interrupt(said?: TextCut): void;
+  /** The person's answer to the machine's speaker question `ask` (`speaker.ts`): "me", "admit" or "ignore". Sent only while the stream is open. */
+  answerSpeaker(ask: number, answer: SpeakerAnswer): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
@@ -469,6 +473,9 @@ export function openVoiceStream(
         if (waiting !== -1) held.splice(waiting, 1);
         else if (opened) transmit(encodeDropFrame(id));
       }
+    },
+    answerSpeaker: (ask, answer) => {
+      if (opened && !ended) transmit(encodeSpeakerFrame({ t: 'speaker', ask, answer }));
     },
     unitsSent: () => unitsSent,
     hush: () => hush(false),

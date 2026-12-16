@@ -1,0 +1,73 @@
+/* SPEAKER LOCK (speaker-lock.tsx): a quiet status line, one dismissable note, and the question's card. Theme tokens only, round-safe:
+   the card is a multi-line panel (panel radius and padding), the buttons are controls with a 44 px target on a phone. */
+.fy-speaker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin: 0 0 var(--gap-sm);
+}
+.fy-speaker p {
+  margin: 0;
+}
+.fy-speaker__status {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: var(--text-sm, 0.875rem);
+  gap: var(--gap-sm);
+}
+.fy-speaker__status svg {
+  flex: none;
+}
+.fy-speaker__ask {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  padding: var(--pad-panel, var(--gap-md));
+}
+.fy-speaker__ask p {
+  font-size: var(--text-base, 1rem);
+  font-weight: 600;
+}
+.fy-speaker__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-speaker__answers > button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+:root .fy-speaker__answers > button,
+:root .fy-speaker__note > button {
+  min-height: max(var(--target-floor, 0px), 44px);
+}
+.fy-speaker__note {
+  align-items: center;
+  background: var(--warn-bg);
+  border-radius: var(--radius-panel);
+  color: var(--warn);
+  display: flex;
+  font-size: var(--text-sm, 0.875rem);
+  gap: var(--gap-sm);
+  justify-content: space-between;
+  padding: var(--gap-sm) var(--pad-panel, var(--gap-md));
+}
+.fy-speaker__note > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fy-speaker__note > button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  min-width: 44px;
+}

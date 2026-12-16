@@ -254,6 +254,8 @@ describe('Voice mode inline: no overlay', () => {
             reply: 'machine',
             // the person's pause choice (Settings › Voice mode), quick unless they picked another
             style: 'quick',
+            // speaker lock, on unless the person turned it off
+            speaker: 'on',
             // the page speaks the audio timeline (review 3361)
             timeline: 1,
           });
