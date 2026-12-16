@@ -531,6 +531,12 @@ describe('Conversation tab previews', () => {
       // `seek` holds a moment, which is what the frames would have done.
       await tab.bringToFront();
       await tab.waitForFunction(() => document.visibilityState === 'visible');
+      expect(
+        await writes.evaluateAll(nodes =>
+          nodes.flatMap(node => node.getAnimations().map(animation => animation.playState)),
+        ),
+        'the hold is released: whatever is left of the play runs again',
+      ).toSatisfy(states => states.every(state => state === 'running'));
       await tab.evaluate(() => {
         for (const node of document.querySelectorAll('.fy-cvp-write')) {
           for (const animation of node.getAnimations()) animation.finish();
