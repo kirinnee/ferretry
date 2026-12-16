@@ -84,7 +84,7 @@ export const ENGINE_FILES: readonly EngineFile[] = [
  * speech before they existed is still ready, and the stream never needs them (no file, no spotter: today's path runs alone).
  * `keywords` is the model's own sample keyword file: the library insists on a keyword file that exists, and ours are given per stream.
  *
- * LICENCE (owner ruling needed before a release ships these): the weights are Apache-2.0 (the model’s page says `license: Apache License
+ * LICENCE (the owner ruled it fine for Ferretry as it is; revisit if it is ever sold): the weights are Apache-2.0 (the model’s page says `license: Apache License
  * 2.0`), which an AGPL-3.0-only product may redistribute with attribution. They were trained on GigaSpeech XL, whose AUDIO is gated to
  * "non-commercial research and educational purposes" (https://huggingface.co/datasets/speechcolab/gigaspeech; the GigaSpeech code is
  * Apache-2.0). Whether a data term reaches weights trained on the data is unsettled; the weights' own stated licence is Apache-2.0.
@@ -135,4 +135,4 @@ export const KWS_FILES: readonly EngineFile[] = [
 
 /** The credit and licence of the keyword model, said wherever the model is named (docs/voice/host.md carries the same words). */
 export const KWS_NOTICE =
-  'Keyword spotting uses k2-fsa sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; model page https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01), weights licensed Apache-2.0. It was trained on GigaSpeech, whose audio is gated to non-commercial research and educational use (https://huggingface.co/datasets/speechcolab/gigaspeech); whether that term reaches the weights is unsettled and awaits the owner’s ruling before any release ships it.';
+  'Keyword spotting uses k2-fsa sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models; model page https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01), weights licensed Apache-2.0. It was trained on GigaSpeech, whose audio is gated to non-commercial research and educational use (https://huggingface.co/datasets/speechcolab/gigaspeech); whether that term reaches the weights is unsettled; the owner ruled the licence fine for Ferretry as it is, to be revisited if it is ever sold.';

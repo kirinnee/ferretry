@@ -153,11 +153,21 @@ const LOAD_CHILDREN = Math.max(
 
 /** Starts the CPU load of a `load` cell: busy-loop children this rig owns, each stopped by its own handle (never by name). */
 function startLoad(): () => void {
-  const children = Array.from({ length: LOAD_CHILDREN }, () =>
-    Bun.spawn([process.execPath, '-e', 'for (;;) {}'], { stdout: 'ignore', stderr: 'ignore' }),
+  // At most 8 loops, at the lowest priority (nice 19), as children of THIS process: the rig's own exit ends them too.
+  const children = Array.from({ length: Math.min(8, LOAD_CHILDREN) }, () =>
+    Bun.spawn(['nice', '-n', '19', process.execPath, '-e', 'for (;;) {}'], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+      killSignal: 'SIGKILL',
+    }),
   );
-  return () => {
+  const stop = (): void => {
     for (const child of children) child.kill();
+  };
+  process.once('exit', stop);
+  return () => {
+    process.off('exit', stop);
+    stop();
   };
 }
 

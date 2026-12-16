@@ -15,7 +15,8 @@ import { SECOND } from './samples.ts';
  * heard a stop word late or not at all). A hit with NO turn open is a bare-stop turn of its own, and that is the path the reply's own
  * echo can fool (the spotter heard "Stop." in the echo of a reply that says no stop word), so it also needs the person's voice to
  * have been LOUD where the keyword began ({@link NEAR_RMS}: the phone's canceller leaves the reply's echo far quieter than a voice).
- * Every hit is dropped when the reply's own audio said the word within the echo window (3454's rule, here as well as on the page).
+ * A no-turn hit is also dropped when the reply's own audio said the word within the echo window (3454's rule, here as well as on the page,
+ * whose word clock still judges every hit that reaches it).
  */
 
 /** A keyword the spotter ended on: its label and how long before the end of the audio just heard it began. */
@@ -145,7 +146,6 @@ export class ReplyKeywords {
       level: Math.round(quiet.level * 1000) / 1000,
       echo,
     });
-    if (echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
       this.quietUntil = host.clock.nowMs() + QUIET_MS;
@@ -153,7 +153,8 @@ export class ReplyKeywords {
       host.keyword(words, onsetUnit);
       return;
     }
-    if (phase !== 'idle' || !quiet.loud) return;
+    // No turn open: only a loud voice that is not the reply's own word is a stop. (In a turn the page's word clock judges the words.)
+    if (phase !== 'idle' || !quiet.loud || echo) return;
     this.quietUntil = host.clock.nowMs() + QUIET_MS;
     host.keyword(words, onsetUnit);
   }

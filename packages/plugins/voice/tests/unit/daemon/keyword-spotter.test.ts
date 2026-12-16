@@ -198,34 +198,42 @@ describe('the guards on a hit', () => {
     expect(heard).toHaveLength(0);
   });
 
-  test('a keyword the reply’s own audio said in the echo window is the reply, not the person (3454’s rule)', async () => {
-    const { port, hear, heard, logged } = await rig({
-      phase: 'hearing',
-      echo: ['we', 'will', 'stop', 'the', 'server'],
-    });
+  test('with no turn open, a keyword the reply’s own audio said in the echo window is the reply, not the person (3454’s rule)', async () => {
+    const { port, hear, heard, logged } = await rig({ phase: 'idle', echo: ['we', 'will', 'stop', 'the', 'server'] });
+    await hear(LOUD);
     port.next = STOP;
     await hear(LOUD);
     expect(heard).toHaveLength(0);
     expect(logged.at(-1)).toMatchObject({ echo: true });
   });
 
+  test('inside a turn the same words go to the page, whose word clock judges them', async () => {
+    const { port, hear, heard } = await rig({ phase: 'hearing', echo: ['we', 'will', 'stop', 'the', 'server'] });
+    port.next = STOP;
+    await hear(LOUD);
+    expect(heard.map(item => item.words)).toEqual(['Stop.']);
+  });
+
   test('"hold on" is the reply’s only when it said both words', async () => {
-    const half = await rig({ phase: 'hearing', echo: ['hold', 'the', 'line'] });
+    const half = await rig({ phase: 'idle', echo: ['hold', 'the', 'line'] });
+    await half.hear(LOUD);
     half.port.next = { keyword: 'HOLD_ON', agoS: 0.1 };
     await half.hear(LOUD);
     expect(half.heard.map(item => item.words)).toEqual(['Hold on.']);
-    const both = await rig({ phase: 'hearing', echo: ['hold', 'on', 'a', 'second'] });
+    const both = await rig({ phase: 'idle', echo: ['hold', 'on', 'a', 'second'] });
+    await both.hear(LOUD);
     both.port.next = { keyword: 'HOLD_ON', agoS: 0.1 };
     await both.hear(LOUD);
     expect(both.heard).toHaveLength(0);
   });
 
   test('a rejected hit does not start the quiet window: the next real word is still heard', async () => {
-    const { port, hear } = await rig({ phase: 'hearing', echo: ['stop'] });
+    const { port, hear } = await rig({ phase: 'idle', echo: ['stop'] });
+    await hear(LOUD);
     port.next = STOP;
     await hear(LOUD);
     await hear(LOUD);
-    expect(port.fed).toHaveLength(2);
+    expect(port.fed).toHaveLength(3);
   });
 });
 
