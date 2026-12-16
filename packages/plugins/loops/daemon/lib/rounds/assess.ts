@@ -11,10 +11,12 @@
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import {
+  CI_NAMESPACE,
   type BreakerTrip,
   type DampenedRound,
   type Finding,
   type JudgeOutcome,
+  type Lens,
   type MakeSpecChecks,
   type PerformanceSpec,
   PerformanceSpecSchema,
@@ -60,6 +62,13 @@ export const reviewPlanOf = (facts: TaskFacts): Result<ReviewPlan, string> => {
   return ok(reviewPlan(facts.size, facts.risk, tags, performance.value));
 };
 
+/**
+ * The lenses ONE reviewer looks through: the plan's lens list split across its reviewers, round-robin by slot, so the union is
+ * every lens and no two reviewers share one (work-model: "each a different lens; widen, never intersect").
+ */
+export const lensesFor = (lenses: readonly Lens[], slot: number, reviewers: number): readonly Lens[] =>
+  lenses.filter((_, index) => index % reviewers === slot);
+
 // ── what the checks say ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ChecksVerdict =
@@ -95,13 +104,17 @@ export const gatherChecks = (input: {
     notes.push(
       `branch protection cannot be read with this account (${protection.why}): judged on the spec's own checks`,
     );
-  if (protection?.kind === 'required') for (const name of protection.names) names.add(name);
+  if (protection?.kind === 'required') for (const name of protection.names) names.add(`${CI_NAMESPACE}${name}`);
   if (input.ci?.kind === 'unknown') return { kind: 'wait', why: `CI results could not be read (${input.ci.why})` };
   const remote = input.ci?.kind === 'read' ? input.ci.checks : [];
   return {
     kind: 'ready',
     required: [...names],
-    checks: [...input.local, ...remote.map(check => ({ name: check.name, sha: check.sha, status: check.status }))],
+    // CI results live in the `ci:` namespace and the runner's own in `local:`, so no name can be both.
+    checks: [
+      ...input.local,
+      ...remote.map(check => ({ name: `${CI_NAMESPACE}${check.name}`, sha: check.sha, status: check.status })),
+    ],
     notes,
   };
 };

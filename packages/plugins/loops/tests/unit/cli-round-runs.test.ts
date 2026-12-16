@@ -11,6 +11,7 @@ const ROW = {
   reason: null,
   config: CONFIG,
   startedAt: 1,
+  generation: 1,
   endedAt: null,
 };
 

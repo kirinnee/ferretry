@@ -3,6 +3,9 @@ import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel
 import { ok, err } from '@ferretry/std';
 import { commandsAdapter, gitAdapter } from '../../daemon/lib/rounds/adapters.ts';
 
+/** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
+const PASS_THROUGH = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) } as never;
+
 /** A work root that fences everything under `/work/lead`, as the real handle does. */
 const root: RootHandle = {
   resolve: (name: string) =>
@@ -137,7 +140,7 @@ describe('the checkpoint command runner', () => {
       spawn,
       clock: manualClock().clock,
       work: () => root,
-      placement: () => undefined,
+      placement: () => PASS_THROUGH,
     });
     const result = await commands.run({ lead: 'fy-lead', folder: '/work/lead', command: 'x', timeoutMs: 1 });
     expect(result.exitCode).toBeNull();
@@ -157,5 +160,27 @@ describe('reading the head', () => {
       false,
     );
     expect((await git({ exitCode: 0, stdout: sha, stderr: '' }).head('fy-lead', '/etc')).ok).toBe(false);
+  });
+});
+
+describe('a command with no limits to run in', () => {
+  test('is not run at all: never in the daemon’s own slice', async () => {
+    let started = false;
+    const spawn = {
+      start: () => {
+        started = true;
+        throw new Error('must not start');
+      },
+    } as unknown as SpawnPort;
+    const commands = commandsAdapter({
+      spawn,
+      clock: manualClock().clock,
+      work: () => root,
+      placement: () => undefined,
+    });
+    const result = await commands.run({ lead: 'fy-lead', folder: '/work/lead', command: 'x', timeoutMs: 1 });
+    expect(started).toBe(false);
+    expect(result.exitCode).toBeNull();
+    expect(result.tail).toContain('limits are not available');
   });
 });

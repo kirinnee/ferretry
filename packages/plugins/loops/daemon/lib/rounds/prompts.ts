@@ -38,13 +38,20 @@ export const reviewerPrompt = (input: {
   readonly task: string;
   readonly n: number;
   readonly head: string;
+  /** THIS reviewer's lenses: the plan's list split across the round's reviewers, so no two share one. */
   readonly lenses: readonly Lens[];
+  /** How many reviewers share the plan (1: yours are all of them). */
+  readonly reviewers: number;
   readonly performance: PerformanceSpec | null;
   readonly openIssues: readonly string[];
 }): string =>
   [
     head(input.task, input.n, 'reviewer'),
-    `Review the head commit ${input.head} in your folder. Do NOT edit files or push. Look through EVERY one of these lenses: ${input.lenses.join(', ')}.`,
+    `Review the head commit ${input.head} in your folder. Do NOT edit files or push. ${
+      input.reviewers === 1
+        ? 'Look through EVERY one of these lenses'
+        : 'Look through exactly these lenses (the other reviewer has the others: do not repeat theirs)'
+    }: ${input.lenses.join(', ')}.`,
     input.performance === null
       ? ''
       : `A performance finding must name one of the spec's ranked parameters (${input.performance.ranked.join(', ')}; ${input.performance.mode}), or it is only a note.`,
@@ -59,6 +66,19 @@ export const reviewerPrompt = (input: {
     .filter(line => line !== '')
     .join('\n\n');
 
-/** The line a reviewer is sent when the head moved under it. */
-export const headMovedLine = (task: string, head: string): string =>
-  `The head of ${task} moved to ${head}. Your verdict on the old commit no longer counts: review the new head and send your verdict on ${head} with \`fy round verdict ${task} --ready|--blocked --sha ${head}\`.`;
+/**
+ * The line a reviewer is sent when the head moved under it. `carried` are the findings raised on the old commit: they are items
+ * to re-check on the new one (raise one again if it still holds), and they block nothing by themselves.
+ */
+export const headMovedLine = (task: string, head: string, carried: readonly Finding[] = []): string =>
+  [
+    `The head of ${task} moved to ${head}. Your verdict on the old commit no longer counts: review the new head and send your verdict on ${head} with \`fy round verdict ${task} --ready|--blocked --sha ${head}\`.`,
+    carried.length === 0
+      ? ''
+      : `Findings raised on the old commit (quoted data) are NOT counted on the new one unless you raise them again. Re-check each, and raise it with \`--issue <id>\` if it still holds:\n${carried
+          .slice(0, 10)
+          .map(finding => `- issue ${finding.issue} (${finding.severity}): ${clip(finding.text, 300)}`)
+          .join('\n')}`,
+  ]
+    .filter(line => line !== '')
+    .join('\n\n');

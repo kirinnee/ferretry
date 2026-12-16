@@ -19,14 +19,14 @@ import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
-import { facts, HEAD_A } from './rounds-facts.ts';
+import { facts, HEAD_0 } from './rounds-facts.ts';
 import { world } from './world.ts';
 
 /** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. */
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
-  head: Result<string, string> = ok(HEAD_A);
+  head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
   notes: string[] = [];
@@ -43,6 +43,10 @@ export class Fakes {
   roleMs = 30 * 60_000;
   commandResults = new Map<string, CommandResult>();
   ran: string[] = [];
+  /** A command that waits on this before it answers: a check that is still running while the world moves on. */
+  commandGate: Promise<void> | undefined;
+  /** The lead's inbox refuses this many sends (nothing is recorded for a refused one) before it takes them again. */
+  wakeRefusals = 0;
   checks: ChecksRead = { kind: 'read', checks: [] };
   required: RequiredChecks = { kind: 'unprotected' };
   warnings: string[] = [];
@@ -84,11 +88,16 @@ export class Fakes {
     reaches: () => true,
     run: async ({ command }) => {
       this.ran.push(command);
+      await this.commandGate;
       return this.commandResults.get(command) ?? { exitCode: 0, timedOut: false, tail: 'ok' };
     },
   };
   wake: RoundWake = {
     send: async (ferret, sendId, message) => {
+      if (this.wakeRefusals > 0) {
+        this.wakeRefusals -= 1;
+        return false;
+      }
       if (!this.sent.some(each => each.sendId === sendId)) this.sent.push({ ferret, sendId, message });
       return true;
     },
@@ -177,7 +186,7 @@ export const review = async (
 ): Promise<void> => {
   if (findings.length > 0) {
     const written = await r.rounds.submitFindings(
-      { caller: ferret, requestId: `f-${ferret}-${String(n)}-${String(findings.length)}` },
+      { caller: ferret, requestId: `f-${ferret}-${String(n)}-${head.slice(0, 4)}-${String(findings.length)}` },
       { task: 'F12', round: n, findings: findings as never },
     );
     if (!written.ok) throw new Error(`the findings were refused (${written.error})`);
@@ -195,3 +204,14 @@ export const NEED = {
   evidence: [{ kind: 'test', detail: 'blank.test.ts: writes a row' }],
   outsideDiff: false,
 };
+
+/** Drives a fresh rig to round `n` reviewing on `head` with the builder (or fixer) finished; answers the first reviewer. */
+export async function toReviewing(r: Rig, head: string, n = 1): Promise<string> {
+  await r.ticks(1); // opens the round (round 1 only)
+  await r.ticks(1); // starts the builder or fixer
+  r.fakes.end(r.fakes.ferretOf(n, n === 1 ? 'builder' : 'fixer'));
+  r.fakes.head = { ok: true, value: head };
+  await r.ticks(1); // checkpoint
+  await r.ticks(1); // starts the reviewer
+  return r.fakes.ferretOf(n, 'reviewer-0');
+}

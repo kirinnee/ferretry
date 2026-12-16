@@ -16,6 +16,9 @@ import { HEAD_A, facts } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
 
+/** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
+const PASS_THROUGH = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) } as never;
+
 const spec = (done: string, built: string): string => `## Done when\n\n${done}\n\n## Built check\n\n${built}\n`;
 
 describe('the spec reader refuses what is too big', () => {
@@ -43,6 +46,7 @@ describe('what each role is told', () => {
       task: 'F12',
       n: 1,
       head: HEAD_A,
+      reviewers: 1,
       lenses: ['spec-fit', 'performance'],
       performance: { ranked: ['latency', 'cost'], mode: 'absolute' },
       openIssues: ['iss-1'],
@@ -65,6 +69,7 @@ describe('the status words', () => {
       config: { folder: '/w', runtimes: { builder: 'a', reviewers: ['b'] } },
       startedAt: 1,
       endedAt: 2,
+      generation: 1,
     };
     const verbs = buildRunVerbs(
       { call: async () => row } as never,
@@ -154,7 +159,7 @@ describe('the runner on rows that are not what it wrote', () => {
       { ...NEED, evidence: [{ kind: 'code-reading', detail: 'looks off' }] },
     ]);
     await r.ticks(2);
-    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:1:pass');
+    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.message).toContain('was NOT moved to built (the Board has no stage move yet)');
     expect(told?.message).toContain('1 finding(s) were code reading only');
   });
@@ -347,7 +352,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
         },
       }),
     } as unknown as SpawnPort;
-    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => undefined });
+    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
     const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers[0]?.(); // the timeout: its kill throws and is ignored
@@ -373,7 +378,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
         kill: (s: string) => void killed.push(s),
       }),
     } as unknown as SpawnPort;
-    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => undefined });
+    const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
     const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1000 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers.at(-1)?.(); // the pipe grace runs out

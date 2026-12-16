@@ -15,7 +15,7 @@
  * (`fnd-12`, `iss-3`), never by a reviewer and never by a read-then-write.
  */
 import { ApiError } from '@ferretry/kernel/contract';
-import { DB_LIMITS, requestDigest, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
+import { DB_LIMITS, requestDigest, SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { err, ok, type Result } from '@ferretry/std';
 import { z } from 'zod';
 import {
@@ -38,11 +38,14 @@ import { type LoopsStore, LoopsStoreError, type WriteRefusal, unwrap } from './s
 export interface RoundRecord {
   readonly task: string;
   readonly n: number;
+  /** The head under review; while the round is `building`, the head its worker STARTED from (the baseline a new commit is measured against). */
   readonly headSha: string | null;
   readonly state: RoundState;
   readonly startedAt: number;
   readonly endedAt: number | null;
   readonly missed: boolean;
+  /** How many writes this row has taken: a guarded write names the one it read (compare and swap). */
+  readonly rev: number;
   readonly checkpoint: unknown;
 }
 
@@ -53,6 +56,8 @@ export interface RoleRecord {
   readonly role: RoundRole;
   readonly lead: string;
   readonly startedAt: number;
+  /** When the runner saw this role's ferret no longer live; `null` while it may still be. */
+  readonly endedAt?: number | null;
 }
 
 /** What may change on a round row. Only the keys named are written. */
@@ -63,6 +68,21 @@ export interface RoundPatch {
   readonly missed?: boolean;
   readonly checkpoint?: unknown;
 }
+
+/**
+ * WHO MAY WRITE, for the runner. A guarded write lands only while the task's run is still ACTIVE with this generation (a stop
+ * or a restart fences every write of the run it ended) and, on a round row, only while the row is still at the `rev` the writer
+ * read and not closed (a late result never lands over a later step, and a closed round never reopens). A refused write
+ * changes nothing and answers `false`.
+ */
+export interface RunGuard {
+  readonly generation: number;
+}
+export interface RoundGuard extends RunGuard {
+  readonly rev: number;
+}
+
+const ACTIVE_RUN = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`;
 
 /** What a finding write answers for each finding: the engine's two ids, nothing of the words. */
 export interface FindingReceipt {
@@ -127,6 +147,8 @@ const ROW_OVERHEAD = 512;
 const SIZES_PAGE = 500;
 /** Rows with no long text are read this many at a time (the biggest is under 200 bytes of JSON). */
 const SMALL_PAGE = 500;
+/** The most roles one ceiling check reads: a machine does not run more live loop ferrets than this. */
+const UNENDED_ROLES_MAX = 1000;
 
 interface FindingRow {
   readonly seq: number;
@@ -286,27 +308,44 @@ export class RoundStore {
 
   // ── rounds ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Starts round `n` of a task. Starting it again is a no-op: the first row stands. */
+  /** Starts round `n` of a task. Starting it again is a no-op: the first row stands. Under a guard, only for the run it names. */
   async openRound(
     requestId: string,
     input: { readonly task: string; readonly n: number; readonly startedAt: number; readonly headSha?: string },
+    guard?: RunGuard,
   ): Promise<void> {
     await this.store.writeSelf(
       requestId,
       input,
       [
         {
-          sql: `INSERT INTO rounds (task, n, head_sha, state, started_at) VALUES (?, ?, ?, 'building', ?)
-                  ON CONFLICT (task, n) DO NOTHING`,
-          params: [input.task, input.n, input.headSha ?? null, input.startedAt],
+          sql: `INSERT INTO rounds (task, n, head_sha, state, started_at) SELECT ?, ?, ?, 'building', ?
+                  WHERE ${guard === undefined ? '1' : ACTIVE_RUN} ON CONFLICT (task, n) DO NOTHING`,
+          params: [
+            input.task,
+            input.n,
+            input.headSha ?? null,
+            input.startedAt,
+            ...(guard === undefined ? [] : [input.task, guard.generation]),
+          ],
         },
       ],
       { entity: 'round', id: input.task },
     );
   }
 
-  /** Changes the named keys of a round. A round that is not there is left alone (the statement matches no row). */
-  async updateRound(requestId: string, task: string, n: number, given: RoundPatch): Promise<void> {
+  /**
+   * Changes the named keys of a round, and counts the write in its `rev`. A round that is not there is left alone (the statement
+   * matches no row). Under a `guard` the write lands only for the run and the `rev` it names, on a round that is not closed:
+   * `false` says it did not (and nothing was written, the request stamp included). Without one it is the caller's own write.
+   */
+  async updateRound(
+    requestId: string,
+    task: string,
+    n: number,
+    given: RoundPatch,
+    guard?: RoundGuard,
+  ): Promise<boolean> {
     let patch = given;
     const sets: string[] = [];
     const params: unknown[] = [];
@@ -340,13 +379,26 @@ export class RoundStore {
       patch = { ...given, checkpoint: kept };
       put('checkpoint', encoded);
     }
-    if (sets.length === 0) return;
-    await this.store.writeSelf(
-      requestId,
-      { task, n, patch },
-      [{ sql: `UPDATE rounds SET ${sets.join(', ')} WHERE task = ? AND n = ?`, params: [...params, task, n] }],
+    if (sets.length === 0) return true;
+    const where =
+      guard === undefined
+        ? { sql: 'task = ? AND n = ?', params: [task, n] }
+        : {
+            sql: `task = ? AND n = ? AND rev = ? AND state != 'closed' AND ${ACTIVE_RUN}`,
+            params: [task, n, guard.rev, task, guard.generation],
+          };
+    const written = await this.store.write(
+      { caller: SELF_CALLER, requestId, payload: { task, n, patch, guard } },
+      [
+        {
+          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${where.sql}`,
+          params: [...params, ...where.params],
+          ...(guard === undefined ? {} : { expectChanges: 1 }),
+        },
+      ],
       { entity: 'round', id: task },
     );
+    return written.ok;
   }
 
   async round(task: string, n: number): Promise<RoundRecord | undefined> {
@@ -389,18 +441,59 @@ export class RoundStore {
 
   // ── roles: who the engine started, and under which lead ─────────────────────────────────────────────────────────
 
-  async addRole(requestId: string, role: RoleRecord): Promise<void> {
+  /**
+   * Records a role the runner started. Under a guard it is recorded only for the run it names; `false` says the run is over
+   * (the caller stops the ferret it just started, which nothing else knows).
+   */
+  async addRole(requestId: string, role: RoleRecord, guard?: RunGuard): Promise<boolean> {
     await this.store.writeSelf(
       requestId,
       role,
       [
         {
-          sql: `INSERT INTO round_roles (task, round, ferret, role, lead, started_at) VALUES (?, ?, ?, ?, ?, ?)
-                  ON CONFLICT (task, round, ferret) DO NOTHING`,
-          params: [role.task, role.round, role.ferret, role.role, role.lead, role.startedAt],
+          sql: `INSERT INTO round_roles (task, round, ferret, role, lead, started_at) SELECT ?, ?, ?, ?, ?, ?
+                  WHERE ${guard === undefined ? '1' : ACTIVE_RUN} ON CONFLICT (task, round, ferret) DO NOTHING`,
+          params: [
+            role.task,
+            role.round,
+            role.ferret,
+            role.role,
+            role.lead,
+            role.startedAt,
+            ...(guard === undefined ? [] : [role.task, guard.generation]),
+          ],
         },
       ],
       { entity: 'round', id: role.task },
+    );
+    return (await this.roleOf(role.task, role.round, role.ferret)) !== undefined;
+  }
+
+  /** Every role whose ferret was not yet seen ended, oldest first, with the project of the run it belongs to. */
+  async unendedRoles(): Promise<readonly (RoleRecord & { readonly project: string })[]> {
+    return unwrap(
+      await this.db.page<RoleRecord & { readonly project: string }>(
+        `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.role AS role, r.lead AS lead,
+                  r.started_at AS startedAt, p.project AS project
+             FROM round_roles r JOIN round_runs p ON p.task = r.task
+             WHERE r.ended_at IS NULL ORDER BY r.started_at LIMIT ?`,
+        [UNENDED_ROLES_MAX],
+      ),
+    );
+  }
+
+  /** Marks a role's ferret as seen no longer live, once: the ceilings stop counting it. */
+  async roleEnded(task: string, round: number, ferret: string, at: number): Promise<void> {
+    await this.store.writeSelf(
+      `role-ended:${ferret}`,
+      { task, round, ferret },
+      [
+        {
+          sql: 'UPDATE round_roles SET ended_at = ? WHERE task = ? AND round = ? AND ferret = ? AND ended_at IS NULL',
+          params: [at, task, round, ferret],
+        },
+      ],
+      { entity: 'round', id: task },
     );
   }
 
@@ -507,9 +600,10 @@ export class RoundStore {
       if (issue !== undefined)
         return [
           {
-            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json)
-                    SELECT ?, ?, id, ?, ?, ?, ? FROM issues WHERE id = ? AND task = ? AND ${room} AND ${reviewing}`,
-            params: [task, round, ...common, issue, task, ...guard],
+            sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
+                    SELECT ?, ?, id, ?, ?, ?, ?, (SELECT head_sha FROM rounds WHERE task = ? AND n = ?)
+                      FROM issues WHERE id = ? AND task = ? AND ${room} AND ${reviewing}`,
+            params: [task, round, ...common, task, round, issue, task, ...guard],
             expectChanges: 1,
           },
         ];
@@ -520,10 +614,11 @@ export class RoundStore {
           expectChanges: 1,
         },
         {
-          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json)
-                  SELECT ?, ?, id, ?, ?, ?, ? FROM issues WHERE seq = (SELECT max(seq) FROM issues)
+          sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
+                  SELECT ?, ?, id, ?, ?, ?, ?, (SELECT head_sha FROM rounds WHERE task = ? AND n = ?)
+                    FROM issues WHERE seq = (SELECT max(seq) FROM issues)
                     AND ${room} AND ${reviewing}`,
-          params: [task, round, ...common, ...guard],
+          params: [task, round, ...common, task, round, ...guard],
           expectChanges: 1,
         },
       ];
@@ -565,11 +660,14 @@ export class RoundStore {
     );
   }
 
-  /** A round's findings in the order they were raised, to the last one. */
-  async findings(task: string, round: number): Promise<readonly Finding[]> {
+  /**
+   * A round's findings in the order they were raised, to the last one. `onHead` keeps only the ones raised while the round's head
+   * was that commit (a finding is about the head it was raised on: the judge counts only the current head's).
+   */
+  async findings(task: string, round: number, onHead?: string): Promise<readonly Finding[]> {
     const rows = await this.drainByBytes<FindingRow>(
-      async (after, limit) => await this.findingSizes(task, round, after, limit),
-      async (after, upTo, limit) => await this.findingRows(task, round, after, upTo, limit),
+      async (after, limit) => await this.findingSizes(task, round, after, limit, onHead),
+      async (after, upTo, limit) => await this.findingRows(task, round, after, upTo, limit, onHead),
     );
     return rows.map(findingOf);
   }
@@ -584,12 +682,18 @@ export class RoundStore {
     return { rows: page.rows.map(findingOf), next: page.next };
   }
 
-  private async findingSizes(task: string, round: number, after: number, limit: number): Promise<readonly Sized[]> {
+  private async findingSizes(
+    task: string,
+    round: number,
+    after: number,
+    limit: number,
+    onHead?: string,
+  ): Promise<readonly Sized[]> {
     return unwrap(
       await this.db.page<Sized>(
         `SELECT seq, octet_length(json) + octet_length(json_quote(reviewer)) + octet_length(json_quote(issue)) AS bytes FROM findings
-           WHERE task = ? AND round = ? AND seq > ? ORDER BY seq LIMIT ?`,
-        [task, round, after, limit],
+           WHERE task = ? AND round = ? AND seq > ? AND (? IS NULL OR sha = ?) ORDER BY seq LIMIT ?`,
+        [task, round, after, onHead ?? null, onHead ?? null, limit],
       ),
     );
   }
@@ -600,12 +704,13 @@ export class RoundStore {
     after: number,
     upTo: number,
     limit: number,
+    onHead?: string,
   ): Promise<readonly FindingRow[]> {
     return unwrap(
       await this.db.page<FindingRow>(
         `SELECT ${FINDING_COLUMNS} FROM findings WHERE task = ? AND round = ? AND seq > ? AND seq <= ?
-           ORDER BY seq LIMIT ?`,
-        [task, round, after, upTo, limit],
+           AND (? IS NULL OR sha = ?) ORDER BY seq LIMIT ?`,
+        [task, round, after, upTo, onHead ?? null, onHead ?? null, limit],
       ),
     );
   }
@@ -825,13 +930,14 @@ interface RoundMetaRow {
   readonly startedAt: number;
   readonly endedAt: number | null;
   readonly missed: number;
+  readonly rev: number;
 }
 interface RoundRecordRow extends RoundMetaRow {
   readonly checkpoint: string | null;
 }
 
-const META_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed FROM rounds`;
-const ROUND_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, checkpoint FROM rounds`;
+const META_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, rev FROM rounds`;
+const ROUND_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, rev, checkpoint FROM rounds`;
 
 const roundOf = (row: RoundRecordRow): RoundRecord => ({
   ...row,

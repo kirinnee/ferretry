@@ -94,6 +94,8 @@ export const RoundRunRowSchema = z.strictObject({
   config: RoundRunConfigSchema,
   startedAt: z.number().int(),
   endedAt: z.number().int().nullable(),
+  /** How many times the task's run was started (1, 2, ...): a restart is a new generation, and what an old one writes is dropped. */
+  generation: z.number().int().min(1),
 });
 export type RoundRunRow = z.infer<typeof RoundRunRowSchema>;
 

@@ -21,29 +21,49 @@ const CheckpointCommandSchema = z.strictObject({
   tail: z.string(),
 });
 
+/**
+ * One line said to the lead about this checkpoint (what the judgement waits on, a note). It has its own `id` (counted by
+ * `nextSaid`, never by the length of the kept list), and `noted` / `sent` say what of it is done: a line whose wake the lead's
+ * inbox refused is sent again with the SAME id until it lands (or `tries` runs out), never recorded as delivered.
+ */
+const SaidSchema = z.strictObject({
+  id: z.number().int().min(1),
+  line: z.string().min(1),
+  noted: z.boolean(),
+  sent: z.boolean(),
+  tries: z.number().int().min(0),
+});
+export type Said = z.infer<typeof SaidSchema>;
+
 export const CheckpointSchema = z.strictObject({
   head: z.string().min(1),
   at: z.number().int(),
+  /** Which checkpoint of the round this is (1, 2, ...): a head visited twice is two visits, so nothing keyed on it repeats. */
+  visit: z.number().int().min(1),
   commands: z.array(CheckpointCommandSchema),
-  /** What the judgement is waiting for now, so the lead is told once and a restart does not tell again. */
-  waiting: z.string().nullable(),
   /** The open issues the reviewers were handed at this checkpoint (so a replayed start sends the same words). */
   openIssues: z.array(z.string()).default([]),
-  /** Notes already said to the lead for this head (each is said once). */
-  said: z.array(z.string()),
+  /** What was said to the lead for this checkpoint (each line once), the newest {@link KEEP_SAID} kept. */
+  said: z.array(SaidSchema),
+  /** The id the next line said gets: it only grows, so the 21st line of a checkpoint is not mistaken for the 1st. */
+  nextSaid: z.number().int().min(1),
 });
 export type Checkpoint = z.infer<typeof CheckpointSchema>;
 
 /** The tail of each command's output that is kept: enough to read a failure, small enough that 30 commands fit a round's row. */
 const KEEP_TAIL = 2500;
 
-const emptyCheckpoint = (head: string, at: number): Checkpoint => ({
+/** How many said lines a checkpoint keeps: its row is bounded (`MAX_CHECKPOINT_BYTES`). */
+export const KEEP_SAID = 20;
+
+const emptyCheckpoint = (head: string, at: number, visit: number): Checkpoint => ({
   head,
   at,
+  visit,
   commands: [],
-  waiting: null,
   openIssues: [],
   said: [],
+  nextSaid: 1,
 });
 
 /** Runs every `run:` check of the spec on `head`, one after another (they share a working tree). */
@@ -54,6 +74,8 @@ export async function runCheckpoint(input: {
   readonly head: string;
   readonly commands: RoundCommands;
   readonly nowMs: number;
+  /** Which checkpoint of the round this is (1 for the first). */
+  readonly visit: number;
   /** The wall clock one command may have; never more than {@link ROUND_TIMES.commandMs}. */
   readonly commandMs?: number;
 }): Promise<Checkpoint> {
@@ -75,7 +97,7 @@ export async function runCheckpoint(input: {
       tail: result.tail.slice(-KEEP_TAIL),
     });
   }
-  return { ...emptyCheckpoint(input.head, input.nowMs), commands: done };
+  return { ...emptyCheckpoint(input.head, input.nowMs, input.visit), commands: done };
 }
 
 /** The commands' results as the judge's check list, every one about the commit the checkpoint was made on. */

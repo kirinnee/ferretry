@@ -17,6 +17,7 @@ Refuse a blank name.
 - check: lint (proves G2)
 `;
 
+export const HEAD_0 = '0'.repeat(40);
 export const HEAD_A = 'a'.repeat(40);
 export const HEAD_B = 'b'.repeat(40);
 export const HEAD_C = 'c'.repeat(40);

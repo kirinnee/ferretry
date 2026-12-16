@@ -16,7 +16,7 @@ describe('readMakeSpec', () => {
     if (!read.ok) return;
     expect(read.value.goals.map(goal => goal.id)).toEqual(['G1', 'G2']);
     expect(read.value.goals[0]?.text).toBe('the refusal writes no row');
-    expect(read.value.checks.map(checkName)).toEqual(['run: bun test packages/x', 'lint']);
+    expect(read.value.checks.map(checkName)).toEqual(['local:bun test packages/x', 'ci:lint']);
     expect(read.value.checks[0]?.proves).toEqual(['G1']);
   });
 
@@ -60,5 +60,33 @@ describe('readMakeSpec', () => {
   test('a command with a control character or no words is refused', () => {
     const read = readMakeSpec(spec('- G1: a', '- run: `   `\n- run: echo \u0007 (proves G1)'));
     expect(read.ok).toBe(false);
+  });
+});
+
+describe('a goal is never dropped (R1: G10)', () => {
+  test('a top-level item in Done when that is not a well-formed goal is refused with a sentence', () => {
+    const read = readMakeSpec(spec('- G1: a\n- G2: b\n- Existing records still open', '- run: x (proves G1, G2)'));
+    expect(read.ok).toBe(false);
+    if (!read.ok) {
+      expect(read.error).toHaveLength(1);
+      expect(read.error[0]).toContain('not a goal');
+      expect(read.error[0]).toContain('Existing records still open');
+    }
+  });
+
+  test('an id with too many digits, or a goal-like word, is refused too', () => {
+    const read = readMakeSpec(spec('- G1: a\n- G1234: too long an id\n1. Goals: none', '- run: x (proves G1)'));
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.error.filter(problem => problem.includes('not a goal'))).toHaveLength(2);
+  });
+
+  test('an indented item is a detail of the goal above it, and prose between items is not a list item', () => {
+    const read = readMakeSpec(
+      spec(
+        'Every goal below is proved.\n\n- G1: a\n  - detail: the empty name\n  - detail: the blank name',
+        '- run: x (proves G1)',
+      ),
+    );
+    expect(read.ok).toBe(true);
   });
 });

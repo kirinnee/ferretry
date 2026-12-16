@@ -31,8 +31,8 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
 const pass = (name: string, sha = HEAD_A): CheckResult => ({ name, sha, status: 'pass' });
 const READY = {
   kind: 'ready' as const,
-  required: ['run: bun test packages/x', 'lint'],
-  checks: [pass('run: bun test packages/x'), pass('lint')],
+  required: ['local:bun test packages/x', 'ci:lint'],
+  checks: [pass('local:bun test packages/x'), pass('ci:lint')],
   notes: [],
 };
 
@@ -69,15 +69,15 @@ describe('what the checks say', () => {
     const verdict = gatherChecks({
       spec,
       head: HEAD_A,
-      local: [pass('run: bun test packages/x')],
+      local: [pass('local:bun test packages/x')],
       protection: { kind: 'required', names: ['build', 'lint'] },
       ci: { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] },
     });
     expect(verdict.kind).toBe('ready');
     if (verdict.kind !== 'ready') return;
-    expect([...verdict.required].sort()).toEqual(['build', 'lint', 'run: bun test packages/x']);
+    expect([...verdict.required].sort()).toEqual(['ci:build', 'ci:lint', 'local:bun test packages/x']);
     // `build` is required and has not reported: it is unsettled, never a pass
-    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['build']);
+    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['ci:build']);
   });
 
   test('a protection read or a CI read that did not answer waits: never an empty set', () => {
@@ -116,15 +116,15 @@ describe('what the checks say', () => {
     const verdict = gatherChecks({
       spec,
       head: HEAD_A,
-      local: [pass('run: bun test packages/x')],
+      local: [pass('local:bun test packages/x')],
       protection: undefined,
       ci: { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pending' }] },
     });
     if (verdict.kind !== 'ready') throw new Error('ready expected');
-    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['lint']);
+    expect(unsettledChecks(verdict, HEAD_A)).toEqual(['ci:lint']);
     expect(
       unsettledChecks(
-        { ...verdict, checks: [pass('run: bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' }] },
+        { ...verdict, checks: [pass('local:bun test packages/x'), { name: 'ci:lint', sha: HEAD_A, status: 'fail' }] },
         HEAD_A,
       ),
     ).toEqual([]);
@@ -136,8 +136,10 @@ describe('what the checks say', () => {
       { id: 'G2', provedOn: HEAD_A },
     ]);
     // a green check on an older commit proves nothing about this one
-    expect(goalProofs(spec, [pass('run: bun test packages/x', HEAD_B), pass('lint')], HEAD_A)[0]?.provedOn).toBeNull();
-    expect(goalProofs(spec, [{ name: 'lint', sha: HEAD_A, status: 'fail' }], HEAD_A)[1]?.provedOn).toBeNull();
+    expect(
+      goalProofs(spec, [pass('local:bun test packages/x', HEAD_B), pass('ci:lint')], HEAD_A)[0]?.provedOn,
+    ).toBeNull();
+    expect(goalProofs(spec, [{ name: 'ci:lint', sha: HEAD_A, status: 'fail' }], HEAD_A)[1]?.provedOn).toBeNull();
   });
 });
 
@@ -241,7 +243,7 @@ describe('the judgement', () => {
     expect(judgeRound({ ...base, rounds: same, verdicts: [ready] }).outcome.outcome).toBe('stop');
     const red = {
       ...READY,
-      checks: [pass('run: bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' as const }],
+      checks: [pass('local:bun test packages/x'), { name: 'lint', sha: HEAD_A, status: 'fail' as const }],
     };
     expect(
       judgeRound({ ...base, checks: red, rounds: [{ n: 1, findings: [], missed: false }], verdicts: [ready] }).outcome

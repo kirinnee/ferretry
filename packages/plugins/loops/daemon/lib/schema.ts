@@ -126,6 +126,8 @@ export const LOOPS_SCHEMA: readonly string[] = [
   'CREATE INDEX rulings_task ON rulings (task, seq)',
   // E10 (appended): the make tasks the round runner is driving, one row each. `config` is the lead's start request as parsed
   // (folder, runtimes, repo), so a restart resumes from rows alone. Append more BELOW this line.
+  // `generation` counts the STARTS of the task's run (1, 2, ...): every request id the runner mints carries it, so a restarted
+  // run is a new actor and never replays the old run's ending, and a write of an old run is dropped (see `RoundGuard`).
   `CREATE TABLE round_runs (
      task TEXT PRIMARY KEY,
      project TEXT NOT NULL,
@@ -134,6 +136,15 @@ export const LOOPS_SCHEMA: readonly string[] = [
      reason TEXT,
      config TEXT NOT NULL,
      started_at INTEGER NOT NULL,
-     ended_at INTEGER) WITHOUT ROWID`,
+     ended_at INTEGER,
+     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
   'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
+  // `rev` counts the accepted writes of a round row: a runner write names the rev it read and lands only if it is still that
+  // one, and its request id carries it, so the same head visited twice (A, B, A) is two different writes.
+  'ALTER TABLE rounds ADD COLUMN rev INTEGER NOT NULL DEFAULT 0',
+  // The head a finding was raised on (the round's head at the time): the judge counts only the current head's findings.
+  'ALTER TABLE findings ADD COLUMN sha TEXT',
+  // When the runner saw a role's ferret no longer live (never cleared): the ceilings scan only roles with no `ended_at`.
+  'ALTER TABLE round_roles ADD COLUMN ended_at INTEGER',
+  'CREATE INDEX round_roles_unended ON round_roles (started_at) WHERE ended_at IS NULL',
 ];

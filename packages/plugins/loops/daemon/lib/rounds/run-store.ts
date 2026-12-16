@@ -21,9 +21,10 @@ interface Stored {
   readonly config: string;
   readonly startedAt: number;
   readonly endedAt: number | null;
+  readonly generation: number;
 }
 
-const COLUMNS = `task, project, lead, state, reason, config, started_at AS startedAt, ended_at AS endedAt`;
+const COLUMNS = `task, project, lead, state, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
 /** The most runs one tick drives: a machine does not run more rounds than this at once (the ceiling is far lower). */
 const MAX_ACTIVE = 200;
 
@@ -75,7 +76,8 @@ export class RunStore {
           sql: `INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at)
                   VALUES (?, ?, ?, 'active', NULL, ?, ?, NULL)
                   ON CONFLICT (task) DO UPDATE SET project = excluded.project, lead = excluded.lead, state = 'active',
-                    reason = NULL, config = excluded.config, started_at = excluded.started_at, ended_at = NULL
+                    reason = NULL, config = excluded.config, started_at = excluded.started_at, ended_at = NULL,
+                    generation = round_runs.generation + 1
                     WHERE round_runs.state != 'active'`,
           params: [input.task, input.project, input.lead, JSON.stringify(input.config), input.at],
           expectChanges: 1,
@@ -86,23 +88,30 @@ export class RunStore {
     return stamped.ok;
   }
 
-  /** Ends an ACTIVE run in `state`. A run that already ended keeps its first ending. */
+  /**
+   * Ends the ACTIVE run of generation `generation` in `state`. A run that already ended keeps its first ending, and a run that
+   * was restarted since (a newer generation) is not ended by the old one. The request id carries the generation, so a restart's
+   * ending is never a replay of the previous run's.
+   */
   async end(
-    requestId: string,
     task: string,
+    generation: number,
     state: Exclude<RoundRunState, 'active'>,
     reason: string,
     at: number,
-  ): Promise<void> {
-    await this.store.write(
-      { caller: SELF_CALLER, requestId, payload: { task, state, reason } },
+  ): Promise<boolean> {
+    const stamped = await this.store.write(
+      { caller: SELF_CALLER, requestId: `run-end:${task}:${String(generation)}`, payload: { task, generation } },
       [
         {
-          sql: `UPDATE round_runs SET state = ?, reason = ?, ended_at = ? WHERE task = ? AND state = 'active'`,
-          params: [state, reason, at, task],
+          sql: `UPDATE round_runs SET state = ?, reason = ?, ended_at = ? WHERE task = ? AND state = 'active' AND generation = ?`,
+          params: [state, reason, at, task, generation],
+          expectChanges: 1,
         },
       ],
       { entity: 'round', id: task },
     );
+    // A replay of this generation's ending is somebody else's ending (a stop racing a pass): not ours.
+    return stamped.ok && !stamped.value.replayed;
   }
 }

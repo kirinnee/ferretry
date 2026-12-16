@@ -188,7 +188,7 @@ export interface HostDeps {
   readonly clock: Clock;
   /** The lead's own work folder, as a fenced root handle. */
   readonly work: (ferret: FerretId) => RootHandle;
-  /** Terminals' Placement: the argv to exec so a command runs inside the ferret's limits. Absent: it runs as given (still sealed, still bounded). */
+  /** Terminals' Placement: the argv to exec so a command runs inside the ferret's limits. Absent: a command is not run. */
   readonly placement: () => PlacementApi | undefined;
 }
 
@@ -229,7 +229,11 @@ export function commandsAdapter(host: HostDeps): RoundCommands {
         const cwd = underRoot(host.work(lead as FerretId), folder);
         if (!cwd.ok) return failed(cwd.error);
         const argv = ['sh', '-c', command];
-        const placed = (await host.placement()?.place(lead as FerretId, argv)) ?? ok(argv);
+        // No Placement means no limits to run in: the command is NOT run (never in the daemon's own slice).
+        const placement = host.placement();
+        if (placement === undefined)
+          return failed('the command was not run: the lead’s limits are not available (Terminals is off)');
+        const placed = await placement.place(lead as FerretId, argv);
         if (!placed.ok || placed.value.length === 0)
           return failed(placed.ok ? 'the command could not be placed' : placed.error);
         const [program, ...args] = placed.value as readonly [string, ...string[]];

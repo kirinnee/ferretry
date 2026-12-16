@@ -31,7 +31,7 @@ describe('one round, end to end', () => {
     expect((await r.run())?.state).toBe('passed');
     expect((await r.round())?.state).toBe('closed');
     expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_A }]);
-    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:1:pass');
+    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.ferret).toBe('fy-lead');
     expect(told?.message).toContain('Auto-merge is not armed');
     expect(told?.message).toContain(HEAD_A);
@@ -124,6 +124,7 @@ describe('a push, a restart and the checks', () => {
     await r.ticks(3, again); // the builder is still live: nothing happens
     expect(r.fakes.started.length).toBe(before);
     r.fakes.end(r.fakes.ferretOf(1, 'builder'));
+    r.fakes.head = { ok: true, value: HEAD_A };
     await r.ticks(2, again);
     expect((await r.round())?.state).toBe('reviewing');
     await r.ticks(1, again);

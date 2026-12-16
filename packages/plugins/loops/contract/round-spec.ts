@@ -3,6 +3,8 @@
  * as DATA, and refuses to start rounds when it cannot read them (a task whose checks nobody can read proves nothing):
  *
  *  - `## Done when`: the goals. A goal is a list item that starts with its id (`G1`, `G2`, ...): `- G1: the refusal writes no row`.
+ *    A top-level list item that is NOT a goal is refused, never skipped (a dropped criterion is one nobody proves); an
+ *    indented item is a detail of the goal above it.
  *  - `## Built check`: what says the work is built. One item per line, in one of two forms, each optionally ending in
  *    `(proves G1, G2)` to name the goals it proves:
  *      `- run: bun test packages/x`            a command the RUNNER runs on the head (as the lead, see `checkpoint.ts`);
@@ -38,8 +40,13 @@ export interface MakeSpecChecks {
   readonly checks: readonly BuiltCheck[];
 }
 
-/** The name a check is judged under: a CI check by its own name, a command as `run: <command>` (so the two never collide). */
-export const checkName = (check: BuiltCheck): string => (check.kind === 'run' ? `run: ${check.command}` : check.name);
+/** The namespaces a check is judged under: what the runner ran here, and what CI reported. A name in one is never one in the other. */
+export const LOCAL_NAMESPACE = 'local:';
+export const CI_NAMESPACE = 'ci:';
+
+/** The name a check is judged under: `local:<command>` for a command the runner runs, `ci:<name>` for a CI check. They never collide. */
+export const checkName = (check: BuiltCheck): string =>
+  check.kind === 'run' ? `${LOCAL_NAMESPACE}${check.command}` : `${CI_NAMESPACE}${check.name}`;
 
 const ITEM = /^\s*(?:[-*]|[0-9]+[.)])\s+(.*\S)\s*$/u;
 const GOAL = /^(G[0-9]+)\b[\s:.)—–-]*(.*)$/u;
@@ -60,8 +67,14 @@ const readGoals = (text: string | undefined, problems: string[]): readonly SpecG
   const goals: SpecGoal[] = [];
   for (const line of text.split('\n')) {
     const item = ITEM.exec(line)?.[1];
-    const goal = item === undefined ? undefined : GOAL.exec(unticked(item));
-    if (goal?.[1] === undefined) continue;
+    if (item === undefined || /^\s/u.test(line)) continue;
+    const goal = GOAL.exec(unticked(item));
+    if (goal?.[1] === undefined || !GOAL_ID.test(goal[1])) {
+      problems.push(
+        `a \`Done when\` item is not a goal: start it with its id, like \`- G1: ...\`, not: ${item.slice(0, 120)}`,
+      );
+      continue;
+    }
     if (goals.some(known => known.id === goal[1])) problems.push(`goal ${goal[1]} is listed twice in \`Done when\``);
     else goals.push({ id: goal[1], text: (goal[2] ?? '').trim() });
   }
