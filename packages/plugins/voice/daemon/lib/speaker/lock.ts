@@ -5,31 +5,53 @@ import {
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
 import { stopsSpeech } from '../../../contract/backchannel.ts';
+import { labelOf, type WindowLabel } from './reading.ts';
 import { SPEAKER_THRESHOLDS, type SpeakerThresholds } from './thresholds.ts';
 import { cosine, normalised, weightedMean } from './vectors.ts';
 
 /**
- * THE SPEAKER LOCK: whose voice a finished turn is. PURE: no I/O, no clock (the caller passes the time), no logging. The
+ * THE SPEAKER LOCK: whose voice a stretch of speech is. PURE: no I/O, no clock (the caller passes the time), no logging. The
  * voiceprint lives in this object only, is never written or logged, and is gone when the stream drops the object.
  *
- * LEARNING. The turns after Talk are the caller by definition: each is accepted and its voice learned until
- * `enrolSeconds` of speech is held, then the lock is `locked`. A voiceprint is the duration-weighted mean of its embeddings.
+ * IT JUDGES WINDOWS. {@link observe} takes each window of an open turn as it is embedded (1.5 s, every 0.75 s) and says `me`,
+ * `other` or `unsure` (`reading.ts` turns a row of them into a turn's words); {@link judge} settles the turn once it is over.
  *
- * MATCHING. An utterance's score is the cosine to the nearest voiceprint (the caller's, and any voice let in).
- *  - at least `longSeconds` of speech: accepted at `acceptScore`, else `other`;
- *  - shorter ("yeah", "stop"): too little audio to judge, so accepted on a strong score, or just after an accepted turn, or when
- *    it is a stop word said over the reply; otherwise `unsure`. Only a turn accepted on its VOICE moves the "just after" clock, so
- *    a video's run of short blips cannot keep itself in.
- *  - the voiceprint adapts only from long, strong turns, and its weight is capped so it keeps adapting.
+ * LEARNING. The windows after Talk are the caller by definition: each is learned until `enrolSeconds` of windows are held, then
+ * the lock is `locked`. A voiceprint is the duration-weighted mean of its windows.
  *
- * ASKING. Turns rejected as `other` are remembered for `askWindowMs`; enough of them open ONE question (ids count up from 0)
- * unless the person already said ignore. While it is open the other voice stays dropped (the person's own turns are still
- * matched as usual) and no second question opens.
+ * MATCHING. A window's score is the cosine to the nearest voiceprint (the caller's, and any voice let in). A `me` window scoring
+ * `updateScore` or more adapts the voiceprint, but only when the whole turn was the caller's clear voice (no `other`, no `unsure`
+ * window), and never so far that the enrolment is under `enrolShareMin` of it.
+ *
+ * A TURN is the caller's when some of its words are. Under `longSeconds` of speech ("yeah", "stop") it is too little audio to
+ * judge on windows: it is accepted on a strong score, or just after an accepted turn, or when it is a stop word said over the
+ * reply; otherwise `unsure`. Only a turn accepted on its VOICE moves the "just after" clock, so a video's run of short blips
+ * cannot keep itself in.
+ *
+ * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
+ * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
+ * person's own turns are still matched as usual) and no second question opens.
  */
 
-export interface Utterance {
-  /** The voice in the turn, as a unit vector. */
+/** A window of an open turn, embedded: its voice, the seconds of NEW audio it stands for, and when (stream clock). */
+export interface WindowObservation {
   readonly embedding: Float32Array;
+  readonly seconds: number;
+  readonly atMs: number;
+}
+
+export interface ObservedWindow {
+  readonly label: WindowLabel;
+  /** The cosine to the nearest voiceprint; 1 while the voice is only being learned. */
+  readonly score: number;
+}
+
+/** A turn that is over, as the lock needs it. */
+export interface TurnSummary {
+  /** Some of the turn is the caller's (`readTurn`). */
+  readonly hasMe: boolean;
+  /** The best window score in the turn. */
+  readonly best: number;
   /** Seconds of speech in the turn. */
   readonly seconds: number;
   /** When the turn ended, on the stream clock. */
@@ -44,36 +66,39 @@ export interface Judgement {
   readonly verdict: SpeakerVerdict;
   /** Set when the turn is not let through. */
   readonly code?: SpeakerDropCode;
-  /** The score the verdict rests on; absent while the voice is only being learned. */
-  readonly score?: number;
   /** The id of the question THIS turn opened. */
   readonly asked?: number;
 }
 
 interface Voiceprint {
-  /** The weighted sum of the unit vectors it is made of. */
-  sum: Float32Array;
-  /** Seconds it stands for. */
-  weight: number;
-  /** `sum`, normalised: what a score is taken against. */
+  /** The enrolment: the weighted sum of the windows it was made from, and the seconds they stand for. Never changes once locked. */
+  base: Float32Array;
+  baseWeight: number;
+  /** What has been adapted in since (a rolling sum): its weight never passes the enrolment's share. */
+  adapt: Float32Array;
+  adaptWeight: number;
+  /** `base + adapt`, normalised: what a score is taken against. */
   unit: Float32Array;
 }
 
-interface Rejection {
+interface RejectedWindow {
   readonly embedding: Float32Array;
   readonly seconds: number;
   readonly atMs: number;
 }
 
-/** Every embedding weighs at least this many seconds, so a voiceprint never has zero weight. */
+/** Every window weighs at least this many seconds, so a voiceprint never has zero weight. */
 const MIN_WEIGHT = 0.1;
-/** The most rejected turns remembered: a window of one-second turns holds about this many at most. */
-const REJECTIONS_KEPT = 64;
+/** The most rejected windows remembered: a minute of 0.75 s hops is 80. */
+const REJECTED_KEPT = 120;
+/** The most dropped turns remembered. */
+const TURNS_KEPT = 32;
 
-/** A voiceprint is made from its first embedding. */
 const voiceprintOf = (embedding: Float32Array, weight: number): Voiceprint => ({
-  sum: embedding.map(value => value * weight),
-  weight,
+  base: embedding.map(value => value * weight),
+  baseWeight: weight,
+  adapt: new Float32Array(embedding.length),
+  adaptWeight: 0,
   unit: normalised(embedding),
 });
 
@@ -82,8 +107,15 @@ export class SpeakerLock {
   /** Voiceprints the person said were not them (`me`): kept only to recognise that voice again while learning. */
   private thrown: Float32Array[] = [];
   private learned = 0;
+  /** The turn now ending had windows learned as the caller (so it is the caller's whatever they scored). */
+  private learnedThisTurn = false;
+  /** The turn now ending had a window that was not the caller's clear voice (`other` or `unsure`): no adapting from it. */
+  private mixedTurn = false;
+  /** The windows of the open turn that are clear enough to adapt the voiceprint from, once the turn proves clean. */
+  private adaptable: { readonly unit: Float32Array; readonly seconds: number }[] = [];
   private lastAcceptedEnd: number | undefined;
-  private rejections: Rejection[] = [];
+  private rejectedWindows: RejectedWindow[] = [];
+  private droppedTurns: number[] = [];
   private openAsk: number | undefined;
   private nextAsk = 0;
   private ignored = false;
@@ -104,25 +136,77 @@ export class SpeakerLock {
     return this.voiceprints.length;
   }
 
-  /**
-   * The provisional verdict for a turn that is still open and already long enough to judge: nothing is learned, remembered or
-   * asked. While learning the caller is whoever is speaking.
-   */
-  peek(embedding: Float32Array): SpeakerVerdict {
+  /** What a window with this voice would be, changing nothing. While learning the caller is whoever talks (but not the thrown-away voice). */
+  label(embedding: Float32Array): ObservedWindow {
     const unit = normalised(embedding);
-    if (this.state === 'learning') return this.sameAsThrown(unit) ? 'other' : 'me';
-    return this.best(unit) >= this.t.acceptScore ? 'me' : 'other';
+    if (this.state === 'learning') {
+      const thrown = this.thrownScore(unit);
+      return thrown >= this.t.thrownScore ? { label: 'other', score: thrown } : { label: 'me', score: 1 };
+    }
+    const score = this.best(unit);
+    return { label: labelOf(score, this.t), score };
+  }
+
+  /** A window of the open turn has been embedded: label it, and learn from it or remember it as another voice. */
+  observe(window: WindowObservation): ObservedWindow {
+    const unit = normalised(window.embedding);
+    const seen = this.label(unit);
+    if (this.state === 'learning') {
+      if (seen.label === 'me') {
+        this.enrol(unit, window.seconds);
+        this.learned += window.seconds;
+        this.learnedThisTurn = true;
+        return { label: 'me', score: this.voiceprints.length > 1 ? this.best(unit) : 1 };
+      }
+    } else if (seen.label === 'me' && seen.score >= this.t.updateScore) {
+      this.adaptable.push({ unit, seconds: window.seconds });
+    }
+    if (seen.label !== 'me') this.mixedTurn = true;
+    if (seen.label === 'other')
+      this.rejectedWindows = [
+        ...this.rejectedSince(window.atMs),
+        { embedding: unit, seconds: window.seconds, atMs: window.atMs },
+      ].slice(-REJECTED_KEPT);
+    return seen;
   }
 
   /** The verdict on a finished turn, and what it changes. */
-  judge(turn: Utterance): Judgement {
-    const unit = normalised(turn.embedding);
-    return this.state === 'learning' ? this.whileLearning(turn, unit) : this.whileLocked(turn, unit);
+  judge(turn: TurnSummary): Judgement {
+    const t = this.t;
+    const learning = this.learnedThisTurn;
+    this.learnedThisTurn = false;
+    const adaptable = this.mixedTurn ? [] : this.adaptable;
+    this.adaptable = [];
+    this.mixedTurn = false;
+    let accepted = learning || (turn.seconds >= t.longSeconds ? turn.hasMe : turn.best >= t.shortStrongScore);
+    if (accepted) {
+      this.lastAcceptedEnd = turn.atMs;
+      // Only a turn that was the caller's clear voice from end to end adapts the print: a mixed turn is how a TV got in.
+      for (const each of adaptable) {
+        const nearest = this.nearest(each.unit);
+        if (nearest !== undefined) this.adapt(nearest, each.unit, each.seconds);
+      }
+    } else if (turn.seconds < t.longSeconds) {
+      // Too short to judge: let through just after the caller, or as a stop word said over the reply; never a reason to ask.
+      // (A short turn that scores as another voice is not let through by the clock: the end of a cut-off TV is a short turn too.)
+      const justAfter =
+        this.lastAcceptedEnd !== undefined &&
+        turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs &&
+        turn.best >= t.otherScore;
+      accepted = justAfter || (turn.overReply && stopsSpeech(turn.words));
+      return accepted ? { verdict: 'me' } : { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure };
+    }
+    const asked = this.asking(turn.atMs, !accepted);
+    return {
+      verdict: accepted ? 'me' : 'other',
+      ...(accepted ? {} : { code: SPEAKER_DROP_CODES.other }),
+      ...(asked === undefined ? {} : { asked }),
+    };
   }
 
   /**
    * The person's answer to the open question. A stale id (not the open one) changes nothing and returns `false`.
-   * `me` starts learning again from the NEXT turns; `admit` accepts the voice of the last minute's rejected turns as well;
+   * `me` starts learning again from the NEXT windows; `admit` accepts the voice of the last minute's `other` windows as well;
    * `ignore` keeps dropping it and never asks again.
    */
   answer(ask: number, answer: SpeakerAnswer, nowMs: number): boolean {
@@ -130,12 +214,11 @@ export class SpeakerLock {
     this.openAsk = undefined;
     if (answer === 'ignore') this.ignored = true;
     else if (answer === 'me') {
-      // The dropped turns are never learned from, and a voice that matches the thrown-away print is the TV that enrolled first.
+      // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
       this.thrown = this.voiceprints.map(voiceprint => voiceprint.unit);
       this.voiceprints = [];
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
-      this.rejections = [];
     } else {
       const recent = this.rejectedSince(nowMs);
       const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
@@ -146,89 +229,62 @@ export class SpeakerLock {
             recent.reduce((sum, each) => sum + each.seconds, 0),
           ),
         );
-      this.rejections = [];
     }
+    this.rejectedWindows = [];
+    this.droppedTurns = [];
     return true;
   }
 
-  private whileLearning(turn: Utterance, unit: Float32Array): Judgement {
-    if (this.sameAsThrown(unit)) return this.reject(turn, unit, this.thrownScore(unit));
-    this.learn(unit, turn.seconds);
-    this.learned += turn.seconds;
-    this.lastAcceptedEnd = turn.atMs;
-    return { verdict: 'me' };
-  }
-
-  private whileLocked(turn: Utterance, unit: Float32Array): Judgement {
-    const score = this.best(unit);
+  /** Opens the question when enough of another voice has been heard: `other` turns dropped, or seconds of `other` windows. */
+  private asking(atMs: number, dropped: boolean): number | undefined {
     const t = this.t;
-    if (turn.seconds >= t.longSeconds) {
-      if (score < t.acceptScore) return this.reject(turn, unit, score);
-      this.accept(turn, unit, score);
-      return { verdict: 'me', score };
-    }
-    if (score >= t.shortStrongScore) {
-      this.accept(turn, unit, score);
-      return { verdict: 'me', score };
-    }
-    const justAfter = this.lastAcceptedEnd !== undefined && turn.atMs - this.lastAcceptedEnd <= t.shortGraceMs;
-    if (justAfter || (turn.overReply && stopsSpeech(turn.words))) return { verdict: 'me', score };
-    return { verdict: 'unsure', code: SPEAKER_DROP_CODES.unsure, score };
+    if (dropped)
+      this.droppedTurns = [...this.droppedTurns.filter(at => at >= atMs - t.askWindowMs), atMs].slice(-TURNS_KEPT);
+    const turns = this.droppedTurns.filter(at => at >= atMs - t.askWindowMs).length;
+    const seconds = this.rejectedSince(atMs).reduce((sum, each) => sum + each.seconds, 0);
+    if (this.ignored || this.openAsk !== undefined || this.voiceprints.length >= t.voiceprintsMax) return undefined;
+    if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
+    this.openAsk = this.nextAsk;
+    this.nextAsk += 1;
+    return this.openAsk;
   }
 
-  /** A turn accepted on its voice: it moves the "just after" clock and may adapt the voiceprint it matched. */
-  private accept(turn: Utterance, unit: Float32Array, score: number): void {
-    this.lastAcceptedEnd = turn.atMs;
-    if (turn.seconds < this.t.updateSeconds || score < this.t.updateScore) return;
-    const nearest = this.voiceprints.reduce((a, b) => (cosine(b.unit, unit) > cosine(a.unit, unit) ? b : a));
-    this.learn(unit, turn.seconds, nearest);
-  }
-
-  /** Adds a voice to a voiceprint (a new one when none is given), capping its weight so it keeps adapting. */
-  private learn(unit: Float32Array, seconds: number, into?: Voiceprint): void {
-    const weight = Math.min(Math.max(seconds, MIN_WEIGHT), this.t.weightCapSeconds);
+  /** Adds a window to the enrolment (a new voiceprint when none is held yet). Only while learning. */
+  private enrol(unit: Float32Array, seconds: number): void {
+    const weight = Math.max(seconds, MIN_WEIGHT);
+    const into = this.voiceprints[0];
     if (into === undefined) {
-      const existing = this.voiceprints[0];
-      if (existing === undefined) this.voiceprints.push(voiceprintOf(unit, weight));
-      else this.learn(unit, seconds, existing);
+      this.voiceprints.push(voiceprintOf(unit, weight));
       return;
     }
-    const keep = Math.min(1, Math.max(0, (this.t.weightCapSeconds - weight) / into.weight));
-    const sum = new Float32Array(into.sum.length);
-    for (let index = 0; index < sum.length; index += 1)
-      sum[index] = (into.sum[index] ?? 0) * keep + (unit[index] ?? 0) * weight;
-    into.sum = sum;
-    into.weight = into.weight * keep + weight;
-    into.unit = normalised(sum);
+    into.base = into.base.map((value, index) => value + (unit[index] ?? 0) * weight);
+    into.baseWeight += weight;
+    into.unit = normalised(into.base.map((value, index) => value + (into.adapt[index] ?? 0)));
   }
 
-  private reject(turn: Utterance, unit: Float32Array, score: number): Judgement {
-    const t = this.t;
-    this.rejections = [
-      ...this.rejectedSince(turn.atMs),
-      { embedding: unit, seconds: turn.seconds, atMs: turn.atMs },
-    ].slice(-REJECTIONS_KEPT);
-    const seconds = this.rejections.reduce((sum, each) => sum + each.seconds, 0);
-    const asking =
-      !this.ignored &&
-      this.openAsk === undefined &&
-      this.voiceprints.length < t.voiceprintsMax &&
-      (this.rejections.length >= t.askTurns || seconds >= t.askSeconds);
-    if (asking) {
-      this.openAsk = this.nextAsk;
-      this.nextAsk += 1;
-    }
-    return {
-      verdict: 'other',
-      code: SPEAKER_DROP_CODES.other,
-      score,
-      ...(asking ? { asked: this.openAsk } : {}),
-    };
+  /**
+   * Adapts a voiceprint toward a window. What is adapted in is a rolling sum whose weight never passes the enrolment's share, so
+   * however long the call, the enrolment stays at least `enrolShareMin` of the print and the voice cannot drift away from it.
+   */
+  private adapt(into: Voiceprint, unit: Float32Array, seconds: number): void {
+    const room = (into.baseWeight * (1 - this.t.enrolShareMin)) / this.t.enrolShareMin;
+    const weight = Math.min(Math.max(seconds, MIN_WEIGHT), room);
+    const keep = into.adaptWeight === 0 ? 0 : Math.min(1, Math.max(0, (room - weight) / into.adaptWeight));
+    into.adapt = into.adapt.map((value, index) => value * keep + (unit[index] ?? 0) * weight);
+    into.adaptWeight = into.adaptWeight * keep + weight;
+    into.unit = normalised(into.base.map((value, index) => value + (into.adapt[index] ?? 0)));
   }
 
-  /** The rejected turns of the last `askWindowMs` before `nowMs` (the list is trimmed as it is read, so it stays small). */
-  private rejectedSince(nowMs: number): Rejection[] {
-    return this.rejections.filter(each => each.atMs >= nowMs - this.t.askWindowMs);
+  /** The `other` windows of the last `askWindowMs` before `nowMs`. */
+  private rejectedSince(nowMs: number): RejectedWindow[] {
+    return this.rejectedWindows.filter(each => each.atMs >= nowMs - this.t.askWindowMs);
+  }
+
+  private nearest(unit: Float32Array): Voiceprint | undefined {
+    return this.voiceprints.reduce<Voiceprint | undefined>(
+      (top, each) => (top === undefined || cosine(each.unit, unit) > cosine(top.unit, unit) ? each : top),
+      undefined,
+    );
   }
 
   private best(unit: Float32Array): number {
@@ -237,9 +293,5 @@ export class SpeakerLock {
 
   private thrownScore(unit: Float32Array): number {
     return this.thrown.reduce((top, each) => Math.max(top, cosine(each, unit)), -1);
-  }
-
-  private sameAsThrown(unit: Float32Array): boolean {
-    return this.thrownScore(unit) >= this.t.thrownScore;
   }
 }

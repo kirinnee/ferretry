@@ -12,6 +12,7 @@ import {
 import { newWords, packUnit } from '../../../daemon/lib/stream/units.ts';
 import {
   CALLER,
+  NEAR,
   FakeEmbedder,
   OTHER,
   THIRD,
@@ -40,9 +41,12 @@ describe('speaker lock: the call locks onto whoever starts it', () => {
 
     await turn(r, fake, OTHER, 3_000);
     expect(r.sent).toHaveLength(1);
-    expect(r.snapshot().last).toMatchObject({ turn: 2, outcome: 'dropped', code: 'other_speaker' });
-    expect(r.snapshot().speaker).toMatchObject({ lock: 'locked', verdict: 'other' });
-    const greyed = r.snapshots().filter(snapshot => snapshot.words?.turn === 2 && snapshot.words.final);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    expect(r.snapshots().some(snapshot => snapshot.speaker?.verdict === 'other')).toBe(true);
+    // Its final words went down for the page to grey.
+    const greyed = r
+      .snapshots()
+      .filter(snapshot => snapshot.words?.final === true && snapshot.words.text.includes('buy now'));
     expect(greyed.length).toBeGreaterThan(0);
 
     await turn(r, fake, CALLER);
@@ -63,10 +67,11 @@ describe('speaker lock: the call locks onto whoever starts it', () => {
   test('a short "yeah" in the other voice just after the caller is let through, and later it is not', async () => {
     const { r, fake } = await started({ words: voice => (voice === CALLER ? 'please check the build' : 'yeah') });
     await turn(r, fake, CALLER);
-    await turn(r, fake, OTHER, 700);
+    // Not clearly another voice (a short turn scores low even for the caller), and just after the caller.
+    await turn(r, fake, NEAR, 700);
     expect(r.sent).toHaveLength(2);
     await r.talk(12_000);
-    await turn(r, fake, OTHER, 700);
+    await turn(r, fake, NEAR, 700);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'speaker_unsure' });
     expect(r.sent).toHaveLength(2);
   });
@@ -78,15 +83,16 @@ describe('speaker lock: the early verdict for barge-in', () => {
     await turn(r, fake, CALLER);
     fake.voice = OTHER;
     await r.talk(600, true);
-    expect(r.snapshot().speaker?.verdict).toBeUndefined(); // under a second of speech: nothing to judge
-    await r.talk(2_000, true);
-    expect(r.snapshot()).toMatchObject({ state: 'hearing', turn: 2, speaker: { verdict: 'other' } });
+    expect(r.snapshot().speaker?.verdict).toBeUndefined(); // not yet a full window
+    await r.talk(1_300, true);
+    expect(r.snapshot()).toMatchObject({ turn: 2, speaker: { verdict: 'other' } });
     await r.talk(1_500);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped' });
     // The caller's next turn does not show the other voice's verdict.
     fake.voice = CALLER;
     await r.talk(800, true);
-    expect(r.snapshot()).toMatchObject({ state: 'hearing', turn: 3 });
+    expect(r.snapshot().state).toBe('hearing');
+    expect(r.snapshot().turn).toBeGreaterThan(2);
     expect(r.snapshot().speaker?.verdict).toBeUndefined();
     await r.talk(2_500, true);
     expect(r.snapshot().speaker?.verdict).toBe('me');
@@ -334,5 +340,53 @@ describe('speaker lock: held words', () => {
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]).toContain('Our budget for dinner is');
     expect(r.sent[0]).not.toContain('buy now');
+  });
+});
+
+describe('speaker lock: one turn with two voices in it', () => {
+  /** What the engine heard: four words of the caller in the first 3.3 s, then two of the other voice. */
+  const timed = [
+    ['please', 200],
+    ['check', 1_000],
+    ['the', 2_000],
+    ['build', 3_000],
+    ['buy', 4_200],
+    ['now', 4_800],
+  ] as [string, number][];
+
+  test("the other voice cannot hold the turn open, and only the caller's words are sent", async () => {
+    const { r, fake } = await started({ timed });
+    await turn(r, fake, CALLER); // the lock is on the caller
+    expect(r.sent).toHaveLength(1);
+    fake.voice = CALLER;
+    await r.talk(3_800, true);
+    fake.voice = OTHER; // the video starts talking and never stops
+    await r.talk(4_000, true);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('please check the build');
+    expect(r.sent[1]).not.toContain('buy');
+  });
+
+  test('a turn that is all another voice from its first window is dropped at once, however long it goes on', async () => {
+    const { r, fake } = await started({ words: voice => (voice === CALLER ? 'please check the build' : 'buy now') });
+    await turn(r, fake, CALLER);
+    fake.voice = THIRD;
+    await r.talk(3_500, true);
+    // The video is still talking: the first turn of it has been dropped already, and nothing was sent.
+    expect(r.snapshots().some(snapshot => snapshot.last?.outcome === 'dropped')).toBe(true);
+    expect(r.sent).toHaveLength(1);
+    await r.talk(8_000, true);
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test('the caller goes on being heard after the video has been cut off', async () => {
+    const { r, fake } = await started({ words: voice => (voice === CALLER ? 'please check the build' : 'buy now') });
+    await turn(r, fake, CALLER);
+    fake.voice = THIRD;
+    await r.talk(3_500, true);
+    await r.talk(1_500);
+    await turn(r, fake, CALLER);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]).toContain('please check the build');
   });
 });

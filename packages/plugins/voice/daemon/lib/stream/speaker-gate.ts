@@ -1,5 +1,5 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import type { StreamStart } from '../../../contract/index.ts';
+import type { HeardWord, StreamStart } from '../../../contract/index.ts';
 import {
   SPEAKER_ASK_SENTENCE,
   type SpeakerDropCode,
@@ -10,13 +10,17 @@ import {
   type SpeakerVerdict,
 } from '../../../contract/speaker.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
-import { TurnEmbedding, type TurnVoice } from '../speaker/turn-embedding.ts';
+import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
+import { SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
+import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
+import { SECOND } from './samples.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (the matcher in
- * `../speaker/`), the one embed queue of the stream and the open turn's accumulator, and answers four questions the session
- * has: "feed this audio" (while a turn is open), "embed the rest" (beside the decode), "is this turn the caller's" and "what does
- * the snapshot say". Chat streams only. Off, or not available on this machine: every call is a no-op and every turn is heard.
+ * `../speaker/`), the one embed queue of the stream and the open turn's windows, and answers the session's questions: "feed this
+ * audio" (while a turn is open), "where does the caller's voice end" (so another voice cannot hold a turn open), "embed the rest"
+ * (beside the decode), "which of these words are the caller's", "is this turn the caller's" and "what does the snapshot say".
+ * Chat streams only. Off, or not available on this machine: every call is a no-op and every turn is heard.
  *
  * Nothing here logs a word or a vector: counts and codes only. The voiceprint dies with this object.
  */
@@ -46,11 +50,15 @@ export class SpeakerGate {
   private speaks = false;
   private ready: Promise<void> = Promise.resolve();
   private queue: Promise<unknown> = Promise.resolve();
-  private current: TurnEmbedding | undefined;
+  private current: WindowEmbedder | undefined;
   private verdict: { readonly turn: number; readonly verdict: SpeakerVerdict } | undefined;
-  /** The open turn: its number, and whether it began while the reply was playing. */
+  /** The open turn: its number, whether it began while the reply was playing, its scored windows and its audio's length. */
   private turn = 0;
   private overReply = false;
+  private windows: ScoredWindow[] = [];
+  private audioMs = 0;
+  /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
+  private reading: TurnReading | undefined;
   private failures = 0;
   private embedMs = 0;
 
@@ -85,23 +93,36 @@ export class SpeakerGate {
     );
   }
 
-  /** A turn is open: its audio is fed here as it is heard. */
+  /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
   openTurn(turn: number, overReply: boolean): void {
-    this.current?.cancel();
-    this.current = undefined;
+    this.cancelTurn();
     if (this.mode !== 'active') return;
     this.verdict = undefined;
     this.turn = turn;
     this.overReply = overReply;
-    this.current = new TurnEmbedding(
+    this.windows = [];
+    this.reading = undefined;
+    this.audioMs = 0;
+    this.current = new WindowEmbedder(
       samples => this.embed(samples),
-      voice => this.early(turn, voice),
+      window => this.windowDone(turn, window),
     );
   }
 
   /** More of the open turn's audio. */
   feed(samples: Float32Array): void {
     this.current?.push(samples);
+  }
+
+  /**
+   * Where the speech of the open turn ends, given where the voice detector says it ends (`end`) and where the turn began (both
+   * sample offsets). Once the lock is locked, a newest window that is another voice counts as silence: the speech ends where the
+   * caller's last window did, so a TV cannot hold a turn open and a turn whose first windows are all another voice ends at once.
+   */
+  limit(end: number, turnStart: number): number {
+    if (this.current === undefined || this.lock?.state !== 'locked') return end;
+    const caller = callerEndMs(this.windows);
+    return caller === undefined ? end : Math.min(end, turnStart + Math.round((caller / 1000) * SECOND));
   }
 
   /** The open turn is given up (it failed). */
@@ -117,44 +138,63 @@ export class SpeakerGate {
   }
 
   /**
-   * The audio of the turn not handed over yet, then its end: the turn's voice. Runs beside the decode. `undefined` when the lock
-   * is not running or the embedder failed (the turn is then heard as it was before the lock existed).
+   * The audio of the turn not handed over yet, then its end: the windows still to embed. Runs beside the decode. When the
+   * embedder fails the turn is heard as it was before the lock existed.
    */
-  async embedRest(rest: Float32Array): Promise<TurnVoice | undefined> {
+  async embedRest(rest: Float32Array): Promise<void> {
     const current = this.current;
     this.current = undefined;
-    if (current === undefined) return undefined;
+    if (current === undefined) return;
     const began = this.parts.clock.nowMs();
     try {
-      const voice = await current.finish(rest);
+      await current.finish(rest);
       this.failures = 0;
       this.embedMs = this.parts.clock.nowMs() - began;
-      return this.mode === 'active' ? voice : undefined;
+      this.audioMs = current.seconds * 1000;
     } catch {
-      if (this.mode !== 'active') return undefined;
+      this.windows = [];
+      if (this.mode !== 'active') return;
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, code: 'embed_failed' });
       this.failures += 1;
       if (this.failures >= FAILURES_MAX) this.giveUp('embed_failed');
-      return undefined;
     }
+  }
+
+  /**
+   * The words of the turn that are the caller's, from the words the engine heard (with their times when it has them): the whole
+   * text when the turn is all the caller's, or all another voice's (`judge` drops that one, and the page greys its words).
+   */
+  mine(heard: { readonly text: string; readonly words?: readonly HeardWord[] | undefined }): string {
+    this.reading = undefined;
+    if (this.mode !== 'active' || this.windows.length === 0) return heard.text;
+    this.reading = readTurn(this.windows, this.audioMs, heard.words);
+    const kept = this.reading.kept;
+    return !this.reading.hasMe || this.reading.allMe || kept === undefined
+      ? heard.text
+      : kept.map(word => word.text).join(' ');
   }
 
   /**
    * The drop code of the turn that just ended (at `atMs` on the stream clock, with these final words) when the lock does not let
    * it through; `undefined` lets it through.
    */
-  judge(voice: TurnVoice | undefined, atMs: number, words: string): SpeakerDropCode | undefined {
+  judge(atMs: number, words: string): SpeakerDropCode | undefined {
     const lock = this.lock;
-    if (voice === undefined || lock === undefined || this.mode !== 'active') return undefined;
-    const seconds = Math.max(0, voice.seconds - MARGIN_SECONDS);
-    const judgement = lock.judge({ embedding: voice.embedding, seconds, atMs, overReply: this.overReply, words });
+    const reading = this.reading;
+    this.reading = undefined;
+    if (lock === undefined || reading === undefined || this.mode !== 'active') return undefined;
+    const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
+    const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
+    const judgement = lock.judge({ hasMe: reading.hasMe, best, seconds, atMs, overReply: this.overReply, words });
     this.verdict = { turn: this.turn, verdict: judgement.verdict };
     this.parts.log.info('voice.stream.speaker', {
       stream: this.parts.streamId,
       turn: this.turn,
       lock: lock.state,
       verdict: judgement.verdict,
-      ...(judgement.score === undefined ? {} : { score: Math.round(judgement.score * 100) / 100 }),
+      score: Math.round(best * 100) / 100,
+      windows: this.windows.length,
+      other: this.windows.filter(window => window.label === 'other').length,
       ms: this.embedMs,
     });
     if (judgement.asked !== undefined) {
@@ -190,10 +230,20 @@ export class SpeakerGate {
     };
   }
 
-  /** The early verdict for the open turn, from what has been heard so far. */
-  private early(turn: number, voice: TurnVoice): void {
-    if (this.lock === undefined || this.mode !== 'active') return;
-    this.verdict = { turn, verdict: this.lock.peek(voice.embedding) };
+  /** A window of the open turn is embedded: the lock labels it (and learns from it, or remembers another voice). */
+  private windowDone(turn: number, window: EmbeddedWindow): void {
+    if (this.lock === undefined || this.mode !== 'active' || turn !== this.turn) return;
+    const seen = this.lock.observe({
+      embedding: window.embedding,
+      seconds: window.seconds,
+      atMs: this.parts.clock.nowMs(),
+    });
+    this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
+    // The early verdict, for barge-in: the label of the first full window (an `unsure` one is decided at the lone bar).
+    if (this.windows.length === 1) {
+      const me = seen.label === 'me' || (seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
+      this.verdict = { turn, verdict: me ? 'me' : 'other' };
+    }
   }
 
   /** Every embed of the stream goes through here, one at a time, after the model has loaded. */

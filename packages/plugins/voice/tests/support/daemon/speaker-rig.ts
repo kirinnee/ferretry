@@ -37,6 +37,8 @@ const unit = (degrees: number): Float32Array =>
 export const CALLER = unit(0);
 export const OTHER = unit(90);
 export const THIRD = unit(180);
+/** Not the caller, not clearly another voice either: cosine 0.34 to the caller. */
+export const NEAR = unit(70);
 
 export class FakeEmbedder implements SpeakerEmbedder {
   voice: Float32Array = CALLER;
@@ -70,6 +72,8 @@ export async function rig(
     speaker?: SpeakerEmbedder | undefined;
     /** The words a voice is heard as (the engine decodes as the turn goes, so the words follow the voice, not a count). */
     words?: (voice: Float32Array) => string;
+    /** The words the engine heard WITH their times (ms from the turn's start): the text is then these words. */
+    timed?: readonly [text: string, startMs: number][];
     reply?: StreamParts['reply'];
     decode?: () => Promise<void>;
   } = {},
@@ -99,7 +103,14 @@ export async function rig(
         await options.decode?.();
         const text =
           options.words?.((options.speaker as FakeEmbedder | undefined)?.voice ?? CALLER) ?? 'please check the build';
-        return { text, decodeMs: 1, realTimeFactor: 0 };
+        if (options.timed === undefined) return { text, decodeMs: 1, realTimeFactor: 0 };
+        const words = options.timed.map(([word, startMs]) => ({
+          text: word,
+          startMs,
+          lastMs: startMs,
+          endMs: startMs + 300,
+        }));
+        return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
       }),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),

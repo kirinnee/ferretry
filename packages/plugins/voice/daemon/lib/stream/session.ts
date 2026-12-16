@@ -457,7 +457,8 @@ export class VoiceStream implements SocketHandler {
     const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
     this.seenLength = at;
     const last = spans[spans.length - 1];
-    if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
+    const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
+    this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
@@ -509,8 +510,7 @@ export class VoiceStream implements SocketHandler {
     if (this.samples.length > BACKLOG_KEEP) this.samples.dropBefore(this.samples.length - BACKLOG_KEEP);
     this.seenLength = 0;
     const flushStartMs = this.parts.clock.nowMs();
-    // The voice is embedded beside the decode, so the verdict is ready when the words are.
-    const [heard, voice] = await Promise.all([
+    const [heard] = await Promise.all([
       decodeWithin(
         this.parts.clock,
         () => this.stream(),
@@ -523,8 +523,8 @@ export class VoiceStream implements SocketHandler {
     const marks = { speechEndMs, flushStartMs, flushEndMs: this.parts.clock.nowMs() };
     // A phone that died or pressed End during the decode must not send.
     if (this.ended) return;
-    // Noise the model wrote as punctuation (".") is not words either.
-    const text = applyGlossary(heard.text.trim()).slice(0, WORDS_MAX_CHARS);
+    // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
+    const text = applyGlossary(this.speaker.mine(heard).trim()).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Said over the reply, a backchannel ("mm-hm"), a bare "Stop." (the cut itself) and the reply's own words coming back through
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
@@ -533,7 +533,7 @@ export class VoiceStream implements SocketHandler {
     if (drop === 'stop_word') this.deliverer.bareStopped();
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, and it is never sent, kept or joined to held words.
-    const other = this.speaker.judge(voice, speechEndMs, text);
+    const other = this.speaker.judge(speechEndMs, text);
     if (other !== undefined) {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });

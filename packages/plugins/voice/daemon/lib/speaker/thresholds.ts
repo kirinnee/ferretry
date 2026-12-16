@@ -1,35 +1,44 @@
 /**
  * EVERY NUMBER THE SPEAKER LOCK DECIDES WITH, in one place, so the rig gate (PR D) can retune them by editing this file.
  *
- * Where the starting values come from: the lead's LibriSpeech measurements with TitaNet-small (cosine between an utterance and the
- * speaker's voiceprint): the equal-error threshold is about 0.37 overall and moves with the length of the utterance (0.33 at 1 s,
- * 0.38 at 1.5 s, 0.41 at 2.5 s). The accept bar starts at the 1 s value, the lowest, because a wrongly dropped turn of the
- * person costs more than a TV turn let through (the TV's next turns are dropped, and a run of them asks).
+ * THE LOCK JUDGES WINDOWS, NOT TURNS. A TV that never stops keeps the voice detector's turn open, so the owner and the TV (or a
+ * second person) merge into ONE turn whose mean embedding passes. Each 1.5 s window of an open turn is therefore scored on its own
+ * and labelled `me`, `other` or `unsure`; an `unsure` window takes its neighbours' label; and what the person said is the words
+ * that fall in `me` windows.
+ *
+ * Where the starting values come from: the gate's first numbers with the real stream, Parakeet and TitaNet on LibriSpeech with a
+ * room simulation: the other voices' best window scored 0.35 (a TV at -12 dB 0.32), the owner's 1 s windows scored at least 0.45
+ * at the 5th percentile and 0.48 at the lowest for 2.5 s. The bars sit between them.
  */
 export interface SpeakerThresholds {
-  /** Seconds of turn audio embedded before the lock leaves `learning` (those turns are the caller by definition). */
+  /** Seconds of window audio embedded before the lock leaves `learning` (those windows are the caller by definition). */
   readonly enrolSeconds: number;
-  /** An utterance of at least {@link longSeconds} is accepted when its score is at least this. */
-  readonly acceptScore: number;
-  /** The shortest utterance judged on its score alone; shorter ones follow the short-turn rules. */
+  /** A window scoring at least this is `me` ... */
+  readonly meScore: number;
+  /** ... one scoring under this is `other`; between the two it is `unsure`. */
+  readonly otherScore: number;
+  /** An `unsure` window with no `me` or `other` neighbour at all is decided at this bar (the old whole-turn accept bar). */
+  readonly loneScore: number;
+  /** A turn of at least this much speech is judged by its windows; a shorter one ("yeah", "stop") by the short-turn rules. */
   readonly longSeconds: number;
-  /** A short utterance is accepted on its score alone when it is at least this strong. */
+  /** A short turn is accepted on its score alone when it is at least this strong. */
   readonly shortStrongScore: number;
-  /** A short utterance within this long after the last accepted turn ended is accepted (a "yeah" in the middle of talking). */
+  /** A short turn within this long after the last accepted turn ended is accepted (a "yeah" in the middle of talking). */
   readonly shortGraceMs: number;
-  /** The voiceprint adapts only from turns at least this long ... */
-  readonly updateSeconds: number;
-  /** ... that score at least this ... */
+  /**
+   * The voiceprint adapts only from `me` windows scoring at least this, and only from a turn that had no `other` and no `unsure`
+   * window: owner-over-TV windows have a median near 0.51, and a print that adapted from mixed turns is how a TV got in ...
+   */
   readonly updateScore: number;
-  /** ... and its total weight never passes this many seconds, so it keeps adapting. */
-  readonly weightCapSeconds: number;
-  /** The window rejected turns are counted in, and that an `admit` takes its voiceprint from. */
+  /** ... and whatever it adapts, the enrolment stays at least this share of the print (so one call cannot move it far). */
+  readonly enrolShareMin: number;
+  /** The span rejected turns and `other` window-seconds are counted in, and that an `admit` takes its voiceprint from. */
   readonly askWindowMs: number;
-  /** Rejected turns inside the window that open the question ... */
+  /** Turns dropped as `other` inside the span that open the question ... */
   readonly askTurns: number;
-  /** ... or this many seconds of rejected speech. */
+  /** ... or this many seconds of `other` windows. */
   readonly askSeconds: number;
-  /** After `me`, a turn that scores at least this against the voiceprint thrown away is that voice again (the TV): not learned from. */
+  /** After `me`, a window scoring at least this against the voiceprint thrown away is that voice again (the TV): not learned from. */
   readonly thrownScore: number;
   /** The most voiceprints held (the caller's and the voices let in); the question is not asked when they are full. */
   readonly voiceprintsMax: number;
@@ -37,40 +46,35 @@ export interface SpeakerThresholds {
 
 export const SPEAKER_THRESHOLDS: SpeakerThresholds = {
   enrolSeconds: 3,
-  acceptScore: 0.33,
+  meScore: 0.4,
+  otherScore: 0.3,
+  loneScore: 0.33,
   longSeconds: 1,
   shortStrongScore: 0.45,
   shortGraceMs: 8_000,
-  updateSeconds: 1.5,
-  updateScore: 0.5,
-  weightCapSeconds: 30,
+  updateScore: 0.55,
+  enrolShareMin: 0.5,
   askWindowMs: 60_000,
   askTurns: 2,
   askSeconds: 4,
-  thrownScore: 0.5,
+  thrownScore: 0.4,
   voiceprintsMax: 4,
 };
 
 /**
- * How a turn's audio is cut for embedding, so the end of a turn waits for almost nothing (measured, one thread: 15 ms per 1 s of
- * audio, 31 ms per 2.5 s, 49 ms per 4 s).
+ * How an open turn's audio is cut into windows while the person talks (measured, one thread: about 21 ms per 1.5 s window, so one
+ * embed in flight keeps up with a window every 0.75 s with room to spare).
  */
 export interface EmbeddingWindows {
-  /** While a turn is open, audio is embedded in windows of about this many seconds. */
   readonly windowSeconds: number;
-  /**
-   * The first window is cut as soon as this much audio is heard, so barge-in has a verdict early. It is 1 s of speech plus the
-   * 0.3 s the stream keeps on each side of the voice.
-   */
-  readonly earlySeconds: number;
-  /** A remainder shorter than this is not embedded alone: the last {@link tailSeconds} are, overlapping what was already embedded. */
-  readonly remainderSeconds: number;
+  /** A window starts this long after the one before it (they overlap by `windowSeconds - hopSeconds`). */
+  readonly hopSeconds: number;
+  /** At the end of a turn, audio no window has covered yet is given a last window (the end of the turn) when it is this long. */
   readonly tailSeconds: number;
 }
 
 export const EMBEDDING_WINDOWS: EmbeddingWindows = {
-  windowSeconds: 3,
-  earlySeconds: 1.6,
-  remainderSeconds: 1,
-  tailSeconds: 1.5,
+  windowSeconds: 1.5,
+  hopSeconds: 0.75,
+  tailSeconds: 0.3,
 };

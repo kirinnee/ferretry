@@ -1,6 +1,6 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { VoiceTurn } from '../../../contract/index.ts';
+import type { HeardWord, VoiceTurn } from '../../../contract/index.ts';
 import { StreamTimeout } from './refusals.ts';
 import { SECOND } from './samples.ts';
 
@@ -19,7 +19,7 @@ export async function decodeWithin(
   giveUp: () => void,
   audio: Float32Array,
   turnSamples: number,
-): Promise<{ readonly text: string }> {
+): Promise<{ readonly text: string; readonly words?: readonly HeardWord[] | undefined }> {
   let timer: (() => void) | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = clock.after(milliseconds(finalBudget(turnSamples)), () => reject(new StreamTimeout()));
