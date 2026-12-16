@@ -29,6 +29,8 @@ function rig() {
   const effects: Effect[] = [];
   /** Every final revision that decided nothing over a playing reply, and why. */
   const notActed: { turn: number; why: string }[] = [];
+  /** The turn each stop names: the spoken turn whose words stopped the reply, or none when sound alone did. */
+  const stops: (number | undefined)[] = [];
   const at: number[] = [];
   let units = 0;
   /** Where the person's ears are in the reply (the player's audible place): moves one unit on with every unit fed, once placed. */
@@ -41,7 +43,10 @@ function rig() {
   const wiring = createBargeWiring({
     pause: () => note('pause'),
     resume: () => note('resume'),
-    stop: () => note('stop'),
+    stop: turn => {
+      note('stop');
+      stops.push(turn);
+    },
     interruptWork: () => note('interruptWork'),
     notActed: (turn, why) => notActed.push({ turn, why }),
   });
@@ -82,6 +87,7 @@ function rig() {
   return {
     effects,
     notActed,
+    stops,
     at,
     wiring,
     feed,
@@ -163,6 +169,7 @@ describe('words decide', () => {
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual(['pause', 'stop']);
+    expect(r.stops).toEqual([3]); // the stop names the turn whose words made it, so the machine ties its "wait" to THIS stop
   });
 
   test('words stop a playing reply on their own: 280 ms of sound (under the 300 ms rule, so NO pause) and a recognized "Stop."', () => {
@@ -597,6 +604,7 @@ describe('one word acts only as a stop word the reply is not saying', () => {
       r.wiring.words({ turn: 3, text });
       r.wiring.words({ turn: 3, text });
       expect(r.effects).toContain('stop');
+      expect(new Set(r.stops)).toEqual(new Set([3])); // speech wins names the turn too
       expect(escs(r)).toBe(1);
     },
   );

@@ -477,7 +477,7 @@ function VoiceModeSession({
     const barge = createBargeWiring({
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
-      stop: cutSpeech,
+      stop: turn => (turn === undefined ? cutSpeech() : opened.voiced(turn, cutSpeech)), // a voiced stop names its turn
       // The ferret's turn is stopped as speech wins (its unsaid rest dropped, the speech stopped too): Claude Code rewinds the cancelled
       // words into the box, and only this stop's rewind is the daemon's to finish (a person's Interrupt leaves them as their draft).
       interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),

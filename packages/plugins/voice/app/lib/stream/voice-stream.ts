@@ -171,6 +171,11 @@ export interface VoiceStreamHandle {
    * and the words it did not, and the machine builds the same note from them.
    */
   interrupt(said?: TextCut): void;
+  /**
+   * Runs `stop`, the person's stop made by the words of spoken turn `turn` (a "Stop." judged theirs): a person's hush it makes names
+   * that turn, so the machine tells the ferret to wait for THAT stop only. Hushes made after it returns name none (a tap, a mute).
+   */
+  voiced(turn: number, stop: () => void): void;
   /** The person's answer to the machine's speaker question `ask` (`speaker.ts`): "me", "admit" or "ignore". Sent only while the stream is open. */
   answerSpeaker(ask: number, answer: SpeakerAnswer): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
@@ -216,6 +221,8 @@ export function openVoiceStream(
   /** Sound of a line numbered below this is from before a hush and is never played. */
   let hushedBelow = 0;
   let nextLine = 0;
+  /** The spoken turn whose words are stopping the reply, only while {@link VoiceStreamHandle.voiced} runs its stop. */
+  let voicedTurn: number | undefined;
   /** Whether the start record has gone: a line spoken before then waits in `held`, since the transport drops it. */
   let opened = false;
   let held: { readonly id: number; readonly text: string }[] = [];
@@ -394,7 +401,7 @@ export function openVoiceStream(
     began.clear();
     // Lines still held never reached the machine: dropping them is the whole hush.
     held = [];
-    if (wantsReply && opened) transmit(encodeHushFrame(cut));
+    if (wantsReply && opened) transmit(encodeHushFrame(cut, cut === undefined ? undefined : voicedTurn));
   };
 
   const handle: VoiceStreamHandle = {
@@ -435,6 +442,14 @@ export function openVoiceStream(
     unitsSent: () => unitsSent,
     hush: () => hush(false),
     interrupt: said => hush(true, said),
+    voiced: (turn, stop) => {
+      voicedTurn = turn;
+      try {
+        stop();
+      } finally {
+        voicedTurn = undefined;
+      }
+    },
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.

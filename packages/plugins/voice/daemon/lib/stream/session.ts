@@ -173,7 +173,7 @@ export class VoiceStream implements SocketHandler {
       streamId: parts.streamId,
       log: parts.log,
       ended: () => this.ended,
-      noteSoon: ms => this.deliverer.noteSoon(ms),
+      noteSoon: (ms, voiced) => this.deliverer.cut(ms, voiced),
       pauseMs: () => (this.doneSamples / SECOND) * 1000,
       encode: async samples => {
         const codec = this.codec;
@@ -417,8 +417,7 @@ export class VoiceStream implements SocketHandler {
     if (cut > 0) this.samples.dropBefore(cut);
     this.seenLength = at - cut;
     if (first === undefined) return false;
-    // The onset on the phone's capture clock (`capture.ts`), never by when this scan got to it: a slow scan or a run of muted units
-    // cannot move the speech against the held words' deadline.
+    // The onset on the phone's capture clock (`capture.ts`): a slow scan or muted units cannot move it against the held deadline.
     const began = this.samples.unitAt(first.start);
     const onsetMs = began === undefined ? undefined : this.capture.at(began);
     if (onsetMs !== undefined && startsAfter(onsetMs, deadlineMs)) return true;
@@ -434,7 +433,6 @@ export class VoiceStream implements SocketHandler {
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
-    this.deliverer.turnOpened();
     return false;
   }
 
@@ -506,12 +504,8 @@ export class VoiceStream implements SocketHandler {
     // the microphone are not messages; the same words said once it is over ("yes" to a question) are sent as always.
     const onset = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
     const drop = this.replyOut.dropOver({ text, purpose: this.start?.purpose, over: this.overReply, onset, turn });
-    if (drop === 'stop_word') {
-      // Only the page can tell the person's "Stop." from the reply's own "stop" coming back (its word clock), and it cuts on the
-      // turn's words: they go down FINAL with the drop, so the cut never rests on an interim decode happening to land in time.
-      this.setWords(text, true);
-      this.deliverer.bareStopped();
-    }
+    if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
+    if (drop === 'stop_word') this.deliverer.bareStopped(turn);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
     const words = this.held.join(text);
@@ -599,18 +593,11 @@ export class VoiceStream implements SocketHandler {
   }
 
   private settle(outcome: TurnOutcome): void {
-    // Every turn heard and not sent says why (a code, never a word), so a lost "Stop." is diagnosable from the log.
-    if (outcome.outcome === 'dropped')
-      this.parts.log.info('voice.stream.dropped', {
-        stream: this.parts.streamId,
-        turn: outcome.turn,
-        code: outcome.code ?? '',
-      });
     this.opened = undefined;
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
-    if (outcome.outcome !== 'sent') this.deliverer.noteSoon(0);
+    if (outcome.outcome !== 'sent') this.deliverer.notSent(outcome);
   }
 
   private failTurn(code: string): void {

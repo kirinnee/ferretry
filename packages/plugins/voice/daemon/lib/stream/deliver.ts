@@ -64,6 +64,8 @@ export class Deliverer {
   private readonly sentTurns = new Set<number>();
   /** The person's spoken bare stop is why the waiting note goes alone: it carries the instruction to wait (a mute or a tap does not). */
   private bareStop = false;
+  /** The turn last dropped as a bare stop: a cut the page names it in is that stop's own (never a later tap's, which names none). */
+  private stopTurn: number | undefined;
 
   constructor(private readonly host: DeliverHost) {}
 
@@ -96,6 +98,7 @@ export class Deliverer {
     host.said.delivered(sending);
     // Words went out after the stop: a note sent again later must not tell the ferret they said nothing else.
     this.bareStop = false;
+    this.stopTurn = undefined;
     if (announce) host.announcer.announced();
     parts.recordSent(ferretId);
     // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
@@ -122,16 +125,31 @@ export class Deliverer {
   }
 
   /**
-   * The person's turn was a bare stop over the reply: the note for its cut goes with the instruction to wait, whether it is waiting
-   * already (the page cut on an interim word) or comes in a moment (the page cuts on the final words that go down with the drop).
+   * Turn `turn` was a bare stop over the reply: the note for its cut goes with the instruction to wait, when it is waiting already
+   * (the page cut on an interim word) or when the page's cut NAMES this turn ({@link cut}). Only the page can tell the person's
+   * "Stop." from the reply's own "stop" heard back (its word clock), and it judges the FINAL words that go down with the drop: when
+   * it takes them for the reply's, no cut names the turn, and a later tap's note is the plain one.
    */
-  bareStopped(): void {
-    this.bareStop = true;
+  bareStopped(turn: number): void {
+    this.stopTurn = turn;
+    this.bareStop = this.host.said.note() !== undefined;
   }
 
-  /** The person speaks again: a bare stop whose cut never came (the page took it for the reply's own "stop") tells a later note nothing. */
-  turnOpened(): void {
-    if (this.host.said.note() === undefined) this.bareStop = false;
+  /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */
+  cut(ms: number, voiced: number | undefined): void {
+    if (voiced !== undefined && voiced === this.stopTurn) this.bareStop = true;
+    this.noteSoon(ms);
+  }
+
+  /** A turn ended unsent: a dropped one says why (a code, never a word, so a lost "Stop." is diagnosable); a waiting note may go. */
+  notSent(outcome: TurnOutcome): void {
+    if (outcome.outcome === 'dropped')
+      this.host.parts.log.info('voice.stream.dropped', {
+        stream: this.host.parts.streamId,
+        turn: outcome.turn,
+        code: outcome.code ?? '',
+      });
+    this.noteSoon(0);
   }
 
   /**
@@ -157,6 +175,7 @@ export class Deliverer {
           if (sent?.ok === true) {
             host.said.delivered(sending);
             this.bareStop = false;
+            this.stopTurn = undefined;
             parts.recordSent(ferretId);
           } else {
             host.said.failed(sending);
