@@ -111,7 +111,7 @@ import {
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
-import { useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
+import { createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
@@ -465,13 +465,14 @@ function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
+    const workStop = createWorkStop(setInterrupted, () => disposed);
     const cutSpeech = (): void => {
       reader.stop('person');
       lines?.hush();
       // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
       deviceLive.hush();
       store.cutLive(ferretId);
-      setInterrupted(true);
+      workStop.cut();
     };
     const barge = createBargeWiring({
       pause: () => player?.pause?.(),
@@ -480,7 +481,7 @@ function VoiceModeSession({
       // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
       // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
       // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
-      interruptWork: () => void interruptNow.current?.(ferretId, 'speech-wins'),
+      interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),
     });
     bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.

@@ -266,6 +266,87 @@ describe('send path: stopActiveTurn presses the harness stop under shouldPressSt
     expect(keys(world)).toEqual(['Escape']);
   });
 
+  it('3449 r1: no stop (voice barge-in included) presses Escape at an open question form, and says why', async () => {
+    // The REAL form frame (Claude 2.1.327): idle, so an interactive Claude's harmless-when-idle Escape would be pressed
+    // — and Escape there cancels the question before the watch has stored it.
+    const world = subject();
+    world.server.modal = fixtureText('composer', 'claude-2.1.327-question-form-queued');
+    world.server.modalReplacesComposer = true;
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    // A frame that also reads as working: the status line drawn ABOVE the form, since an open form is the last thing
+    // Claude draws (every recorded form ends with its footer; the fake's `working` would draw it below).
+    world.server.transcript = 'the last frame\n✻ Lollygagging… (34s · ⚒ 2.1k tokens · esc to interrupt)';
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false })).toMatchObject({
+      working: true,
+      pressed: false,
+      questionOpen: true,
+    });
+    expect(keys(world)).toEqual([]);
+  });
+
+  it('3449 r2: no stop presses Escape at the REAL form whose footer a 40-column pane wrapped mid-hint', async () => {
+    // Claude 2.1.327 at 40 columns: the navigation hint spans two rows, so no single row is a whole footer.
+    const world = subject();
+    world.server.modal = fixtureText('composer', 'claude-2.1.327-question-form-queued').replace(
+      'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+      'Enter to select · Tab/Arrow keys to\nnavigate · Esc to cancel',
+    );
+    expect(world.server.modal).toContain('keys to\nnavigate');
+    world.server.modalReplacesComposer = true;
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    expect(keys(world)).toEqual([]);
+  });
+
+  it('3449 fix4: no stop presses Escape at the real vim free-text footer or the review page with no "Ready to submit" line', async () => {
+    const queued = fixtureText('composer', 'claude-2.1.327-question-form-queued');
+    const vim = (footer: string[]) =>
+      queued.replace('Enter to select · Tab/Arrow keys to navigate · Esc to cancel', footer.join('\n'));
+    const frames = [
+      vim(['-- INSERT -- · Enter to select · ↑/↓ to navigate · ctrl+g to edit in Vim']),
+      vim(['-- INSERT -- · Enter', 'to select ·', 'Tab/Arrow keys to', 'navigate · ctrl+g to', 'edit in nano']),
+      queued
+        .slice(0, queued.indexOf('←  ☐ Colour'))
+        .concat(
+          '←  ☒ Colour  ☒ Size  ✔ Submit  →\n\nReview your answers\n\n ● Which colour?\n   → Red\n ● Which size?\n   → Small\n\n❯ 1. Submit answers\n  2. Cancel\n',
+        ),
+    ];
+    for (const frame of frames) {
+      const world = subject();
+      world.server.modal = frame;
+      world.server.modalReplacesComposer = true;
+      expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+        pressed: false,
+        questionOpen: true,
+      });
+      expect(keys(world)).toEqual([]);
+    }
+  });
+
+  it('3449 fix5: no stop presses Escape at a clipped review page (8 and 5 rows) or the older Ready-to-submit frame', async () => {
+    const answers = ' ● Which colour?\n   → Red\n ● Which size?\n   → Small\n\n❯ 1. Submit answers\n';
+    const frames = [
+      `Review your answers\n\n${answers}`,
+      answers.split('\n').slice(1).join('\n'),
+      'Ready to submit your answers?\n\n❯ 1. Submit answers\n  2. Cancel\n',
+    ];
+    for (const frame of frames) {
+      const world = subject();
+      world.server.modal = frame;
+      world.server.modalReplacesComposer = true;
+      expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+        pressed: false,
+        questionOpen: true,
+      });
+      expect(keys(world)).toEqual([]);
+    }
+  });
+
   it('a hold refuses the stop and presses nothing', async () => {
     const world = subject();
     world.server.working = true;

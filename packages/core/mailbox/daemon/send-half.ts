@@ -50,7 +50,6 @@ import {
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
   turnInstruction,
-  authorizeSend,
   SendDraftRefused,
   SendPending,
   SendRefused,
@@ -72,6 +71,7 @@ import {
   type HarnessGate,
   INTERRUPT_UNAVAILABLE,
   MaybeTyped,
+  authorizeOrAwaitQuestion,
   PaneBusy,
   SEND_PATH_UNWIRED,
   SEND_UNAVAILABLE,
@@ -710,7 +710,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const refuseWhileAsking = async (ferret: SessionId): Promise<void> => {
     try {
-      authorizeSend(await readTarget(ferret), []);
+      // The question alone is `QuestionPending`: a wait the queue retries once it is answered, never a failure.
+      authorizeOrAwaitQuestion(await readTarget(ferret));
     } catch (error) {
       sendRefusal(error);
     }

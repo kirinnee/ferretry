@@ -72,6 +72,22 @@ describe('interrupt (the harness stop, behind the session layer’s own refusals
     should(after.status).equal('interrupted');
   });
 
+  it('3449 r1: refuses, changing nothing, when the harness withheld its key at a question form the watch has not stored', async () => {
+    // Voice's speech-wins stop of an interactive Claude: the record has no question yet, the pane already draws one.
+    const { service, repository } = parts(target({ mode: 'interactive', status: 'awaiting_user' }), {
+      pressed: false,
+      working: false,
+      questionOpen: true,
+    });
+    const refused = await service.interrupt(ID).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    should(refused).be.instanceOf(SendUnavailable);
+    should(repository.transitions).be.empty();
+    should((await repository.read())?.status).equal('awaiting_user');
+  });
+
   it('hands an interactive terminal back to its human rather than marking it interrupted forever', async () => {
     const { service, repository } = parts(target({ mode: 'interactive' }), { pressed: true, working: false });
     const after = await service.interrupt(ID);
