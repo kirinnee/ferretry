@@ -123,6 +123,14 @@ export interface SpeechLineEvent {
   readonly firstSoundMs?: number;
 }
 
+/** What the person had heard when a stream ended: read BEFORE its player is silenced, because a stopped player knows nothing. */
+export interface HeardCut {
+  /** Every line up to this id was wholly heard; `-1`: none was. */
+  readonly through: number;
+  /** The line the ears were in and how many of its samples were heard (a line sent to the player but still 150 ms from sounding is at 0). Every later line was not heard. */
+  readonly into?: SampleCut;
+}
+
 /** One piece of a line the machine speaks: what it says, where it starts in the line's text, and where each word starts in the line's sound. */
 export interface LineWordsEvent {
   readonly id: number;
@@ -138,6 +146,8 @@ export interface VoiceStreamEvents {
   readonly onReply?: (state: ReplyState) => void;
   /** One line's progress. Only a stream that asked for the reply voice. */
   readonly onSpeech?: (line: SpeechLineEvent) => void;
+  /** The stream is ending: what had really been heard, told before the owners of its lines learn it is over. Only a stream that asked for the reply voice. */
+  readonly onHeardCut?: (heard: HeardCut) => void;
   /** The estimated start of each word of a piece of a line the machine is speaking, with the piece's sound. Only a stream that asked for the reply voice. */
   readonly onLineWords?: (words: LineWordsEvent) => void;
   /** Every snapshot, as it arrives. */
@@ -336,9 +346,17 @@ export function openVoiceStream(
     transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
+  /** A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. */
+  const heardCut = (player: ReplyPlayer): HeardCut => {
+    const at = player.position();
+    if (at === undefined) return { through: -1 };
+    return player.remainingMs() <= 0 ? { through: at.id } : { through: at.id - 1, into: at };
+  };
+
   const finish = (code: number | undefined, reason: string): void => {
     if (ended) return;
     ended = true;
+    if (options.player !== undefined) events.onHeardCut?.(heardCut(options.player));
     options.player?.stop();
     mic.stop();
     events.onEnded({ code, reason, ...(sentence === undefined ? {} : { sentence }) });

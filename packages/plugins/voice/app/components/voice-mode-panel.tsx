@@ -560,6 +560,11 @@ function VoiceModeSession({
           speaker?.onSpeech(line);
           lines?.onSpeech(line);
         },
+        // What was really heard when the stream ends, told before anyone learns it is over: a line the player had not yet sounded is read again.
+        onHeardCut: heard => {
+          speaker?.onStreamCut(heard);
+          lines?.onStreamCut(heard);
+        },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
           barge.spoken(words.text);

@@ -1,0 +1,254 @@
+import { describe, expect, test } from 'bun:test';
+import type { PluginSocketListeners } from '@ferretry/kernel/manifest';
+import {
+  decodeSpeakFrame,
+  framesFor,
+  REPLY_AUDIO_SAMPLES,
+  SPEAK_FRAME_BYTES,
+  type StreamSnapshot,
+} from '../../../contract/index.ts';
+import { silentMic } from '../../../app/lib/stream/mic-source.ts';
+import { createLiveLines } from '../../../app/lib/voice-mode/live-lines.ts';
+import { createMachineSpeaker } from '../../../app/lib/voice-mode/machine-speaker.ts';
+import {
+  openVoiceStream,
+  type ReplyPlayer,
+  type VoiceStreamEvents,
+  type VoiceStreamHandle,
+} from '../../../app/lib/stream/voice-stream.ts';
+import type { SpeakerEvent } from '../../../app/lib/voice-chat/ports.ts';
+import { downUnit } from '../../support/app/stream-wire.ts';
+
+/**
+ * A reconnect inside the 150 ms playback lead. The real stream hands a line's packets to the player (`started`) long before the
+ * player sounds them; if the socket drops in that gap, nobody heard the line, and the replacement stream must be given it again.
+ * The reading and the live lines are wired to the real stream exactly as the voice-mode panel wires them.
+ */
+
+const NONCE = 'bbbbbbbbbbbbbbbb';
+const unit = (patch: Partial<StreamSnapshot>): Uint8Array =>
+  downUnit(
+    { nonce: NONCE, ...patch },
+    Array.from({ length: framesFor(patch.audio?.samples ?? 0) }, () => new Uint8Array(160).fill(5)),
+  );
+
+/** A player whose ears the test moves; like the real one, a stop forgets everything. */
+function fakePlayer() {
+  const state: { at: { id: number; samples: number } | undefined; remaining: number } = {
+    at: undefined,
+    remaining: 0,
+  };
+  const player: ReplyPlayer = {
+    play: () => {
+      // The sound is scheduled 150 ms ahead: nothing has been heard of it yet.
+      state.remaining = 350;
+    },
+    position: () => state.at,
+    stop: () => {
+      state.at = undefined;
+      state.remaining = 0;
+    },
+    remainingMs: () => state.remaining,
+    close: () => undefined,
+  };
+  return { player, state };
+}
+
+/** Streams the way the panel opens them: each opens a socket whose frames and listeners the test holds; the newest is the shared one. */
+function session(sinks: {
+  onSpeech: VoiceStreamEvents['onSpeech'];
+  onHeardCut: VoiceStreamEvents['onHeardCut'];
+  onLineWords?: VoiceStreamEvents['onLineWords'];
+}) {
+  const { player, state } = fakePlayer();
+  let current: VoiceStreamHandle | undefined;
+  const opened: { sent: (string | Uint8Array)[]; listeners: PluginSocketListeners }[] = [];
+  const open = (): void => {
+    const sent: (string | Uint8Array)[] = [];
+    const slot = { sent, listeners: undefined as unknown as PluginSocketListeners };
+    opened.push(slot);
+    const client = {
+      socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+        slot.listeners = given;
+        return { send: (frame: string | Uint8Array) => void sent.push(frame), close: () => undefined };
+      },
+    };
+    current = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      silentMic(),
+      {
+        onSnapshot: () => undefined,
+        onWords: () => undefined,
+        onEnded: () => {
+          current = undefined;
+        },
+        onMicFailed: () => undefined,
+        ...sinks,
+      },
+      { player },
+    );
+    slot.listeners.onOpen?.();
+  };
+  return {
+    open,
+    player: state,
+    playerView: player,
+    stream: () => current,
+    /** The speak frames the nth stream sent, as the machine would read them. */
+    spoken: (nth: number) =>
+      (opened[nth]?.sent ?? [])
+        .filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES)
+        .map(frame => decodeSpeakFrame(frame))
+        .map(frame => ('text' in frame ? frame.text : '')),
+    /** The machine's sound for a line reaches the page. */
+    sound: (nth: number, snapshot: Partial<StreamSnapshot>) => opened[nth]?.listeners.onFrame?.(unit(snapshot)),
+    drop: (nth: number) => opened[nth]?.listeners.onClose?.('lost', 1006),
+  };
+}
+
+function reading() {
+  let tick: (() => void) | undefined;
+  const events: SpeakerEvent[] = [];
+  const holder: { speaker?: ReturnType<typeof createMachineSpeaker> } = {};
+  const s = session({
+    onSpeech: event => holder.speaker?.onSpeech(event),
+    onHeardCut: heard => holder.speaker?.onStreamCut(heard),
+    onLineWords: words => holder.speaker?.onWords(words),
+  });
+  holder.speaker = createMachineSpeaker({
+    stream: s.stream,
+    replyState: () => 'ready',
+    player: s.playerView,
+    every: fn => {
+      tick = fn;
+      return () => {
+        tick = undefined;
+      };
+    },
+    after: () => () => undefined,
+  });
+  holder.speaker.speak({ segments: ['One two three.'], rate: 1, voice: null, language: 'en-US' }, event =>
+    events.push(event),
+  );
+  return { s, events, tick: () => tick?.() };
+}
+
+describe('a reconnect inside the playback lead (the reading)', () => {
+  test('a line whose sound was only scheduled is said again by the replacement stream, and the reading does not end', () => {
+    const r = reading();
+    r.s.open();
+    r.tick();
+    expect(r.s.spoken(0)).toEqual(['One two three.']);
+    r.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    // The socket drops before the first sample sounds: the ears are at the very start of the line.
+    r.s.player.at = { id: 0, samples: 0 };
+    r.s.drop(0);
+    r.tick();
+    expect(r.events.map(event => event.type)).not.toContain('end');
+    r.s.open();
+    r.tick();
+    r.tick();
+    expect(r.s.spoken(1)).toEqual(['One two three.']);
+    r.s.sound(1, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    r.s.player.at = { id: 0, samples: 24000 };
+    r.s.player.remaining = 0;
+    r.tick();
+    expect(r.events.map(event => event.type)).toContain('end');
+  });
+
+  test('a line heard to its end before the drop is not said again', () => {
+    const r = reading();
+    r.s.open();
+    r.tick();
+    r.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    r.s.player.at = { id: 0, samples: 24000 };
+    r.s.player.remaining = 0;
+    r.s.drop(0);
+    r.s.open();
+    r.tick();
+    r.tick();
+    expect(r.s.spoken(1)).toEqual([]);
+    expect(r.events.map(event => event.type)).toContain('end');
+  });
+
+  test('a line heard in part goes on from the word after the last one heard', () => {
+    const r = reading();
+    r.s.open();
+    r.tick();
+    r.s.sound(0, {
+      reply: 'ready',
+      audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true },
+      line: { id: 0, offset: 0, total: 14, text: 'One two three.', wordsMs: [0, 500, 1000] },
+    });
+    // 600 ms into the line: "two" is sounding.
+    r.s.player.at = { id: 0, samples: 600 * 16 };
+    r.s.player.remaining = 900;
+    r.s.drop(0);
+    r.s.open();
+    r.tick();
+    r.tick();
+    expect(r.s.spoken(1)).toEqual(['three.']);
+  });
+});
+
+describe('a reconnect inside the playback lead (a live line)', () => {
+  function live() {
+    let tick: (() => void) | undefined;
+    const holder: { lines?: ReturnType<typeof createLiveLines> } = {};
+    const s = session({
+      onSpeech: event => holder.lines?.onSpeech(event),
+      onHeardCut: heard => holder.lines?.onStreamCut(heard),
+    });
+    const make = () =>
+      createLiveLines({
+        stream: s.stream,
+        replyState: () => 'ready',
+        player: s.playerView,
+        every: fn => {
+          tick = fn;
+          return () => {
+            tick = undefined;
+          };
+        },
+        after: () => () => undefined,
+      });
+    holder.lines = make();
+    return { s, holder, make, tick: () => tick?.() };
+  }
+
+  test('a line only scheduled is carried to the next stream, not told played', () => {
+    const l = live();
+    l.s.open();
+    const told: string[] = [];
+    expect(l.holder.lines?.say({ id: 'a', text: 'Checking the build.', kind: 'first' }, o => told.push(o))).toBe(true);
+    expect(l.s.spoken(0)).toEqual(['Checking the build.']);
+    l.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    l.s.player.at = { id: 0, samples: 0 };
+    l.s.drop(0);
+    l.tick();
+    expect(told).toEqual([]);
+    // The panel's reopen: the old lines hand over what is pending, the new stream's lines adopt it.
+    const pending = l.holder.lines?.takePending() ?? [];
+    expect(pending.map(each => each.line.text)).toEqual(['Checking the build.']);
+    l.holder.lines?.dispose();
+    l.s.open();
+    l.holder.lines = l.make();
+    l.holder.lines.adopt(pending);
+    expect(l.s.spoken(1)).toEqual(['Checking the build.']);
+    expect(told).toEqual([]);
+  });
+
+  test('a line heard to its end before the drop is told played', () => {
+    const l = live();
+    l.s.open();
+    const told: string[] = [];
+    l.holder.lines?.say({ id: 'a', text: 'Done.', kind: 'first' }, o => told.push(o));
+    l.s.sound(0, { reply: 'ready', audio: { id: 0, samples: REPLY_AUDIO_SAMPLES, last: true } });
+    l.s.player.at = { id: 0, samples: 24000 };
+    l.s.player.remaining = 0;
+    l.s.drop(0);
+    expect(told).toEqual(['played']);
+    expect(l.holder.lines?.takePending()).toEqual([]);
+  });
+});

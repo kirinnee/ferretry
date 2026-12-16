@@ -31,7 +31,13 @@
  */
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest, SpokenWord } from '../voice-chat/ports.ts';
-import type { LineWordsEvent, ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type {
+  HeardCut,
+  LineWordsEvent,
+  ReplyPlayer,
+  SpeechLineEvent,
+  VoiceStreamHandle,
+} from '../stream/voice-stream.ts';
 import { createLineTimings, type LineTimings } from './line-timings.ts';
 
 type StreamView = Pick<VoiceStreamHandle, 'speak' | 'hush' | 'interrupt' | 'drop'>;
@@ -68,6 +74,8 @@ interface HeardWord {
 export interface MachineSpeaker extends SpeakerPort {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
+  /** Feed the stream's `onHeardCut` event here: what was really heard when it ended, so a line that had only been handed to the player is read again. */
+  onStreamCut(heard: HeardCut): void;
   /** Feed every `onLineWords` event of the stream here: the estimated word starts of the pieces of the lines being read. */
   onWords(words: LineWordsEvent): void;
   /** The word sounding now, or `undefined` when the machine is not reading, the sound's place is not known, or its line has no word timings. */
@@ -346,6 +354,22 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       reading.timed.add(words);
     },
     heardWord,
+    onStreamCut(heard) {
+      const reading = current;
+      if (reading === null) return;
+      // A line counts as begun only if sound of it was heard: one still inside the playback lead is read again with the later lines.
+      reading.at = undefined;
+      for (const id of reading.lines.keys()) {
+        if (id <= heard.through) continue;
+        if (heard.into?.id !== id || heard.into.samples <= 0) {
+          reading.begun.delete(id);
+          continue;
+        }
+        const sounding = reading.timed.at(id, heard.into.samples);
+        if (sounding !== undefined) reading.at = { line: id, charEnd: sounding.charEnd };
+      }
+      rehome(reading, undefined);
+    },
     onSpeech(event) {
       const reading = current;
       const line = reading?.lines.get(event.id);
