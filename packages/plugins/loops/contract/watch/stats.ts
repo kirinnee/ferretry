@@ -22,10 +22,13 @@ export interface WatchStats extends Previous {
   readonly quietRun: number;
   /** When that quiet run began: the first check after the last wake. */
   readonly quietSince?: Instant | undefined;
+  /** When the last check FINISHED. */
   readonly lastRunAt?: Instant | undefined;
+  /** The SCHEDULED start of the last tick that ran: the watch's place on its grid (see `Schedule`). */
+  readonly lastTickAt?: Instant | undefined;
   /**
-   * When the watch began. The daemon should pass it to {@link emptyStats} so a long outage at the start is visible to
-   * the window's coverage check; otherwise it is the first check's time.
+   * When the watch began: the first tick of its grid. The daemon should pass it to {@link emptyStats} so a long outage at
+   * the start is visible to the window's coverage check; otherwise it is the first tick's time.
    */
   readonly startedAt?: Instant | undefined;
   /** Set when the lead or the owner stopped the watch. */
@@ -43,8 +46,17 @@ export const emptyStats = (startedAt?: Instant): WatchStats => ({
 /** The outcome of a check as far as the counter cares. */
 export type CheckOutcome = 'quiet' | 'wake';
 
-/** Folds one finished check into the counter. A wake restarts the quiet run; a probe failure never resets the fingerprint. */
-export const recordCheck = (stats: WatchStats, observation: Observation, outcome: CheckOutcome): WatchStats => {
+/**
+ * Folds one finished check into the counter. A wake restarts the quiet run; a probe failure never resets the fingerprint.
+ * `tickAt` is the SCHEDULED start of the tick this check answers (what `dueTick` returned); without it the check's own
+ * time stands in, which is only right for a caller that does not run on the grid.
+ */
+export const recordCheck = (
+  stats: WatchStats,
+  observation: Observation,
+  outcome: CheckOutcome,
+  tickAt: Instant = observation.at,
+): WatchStats => {
   const good = observation.status === 'ok';
   const quiet = outcome === 'quiet';
   return {
@@ -56,7 +68,8 @@ export const recordCheck = (stats: WatchStats, observation: Observation, outcome
     failuresInARow: good ? 0 : stats.failuresInARow + 1,
     lastFingerprint: good && observation.fingerprint !== undefined ? observation.fingerprint : stats.lastFingerprint,
     lastRunAt: observation.at,
-    startedAt: stats.startedAt ?? observation.at,
+    lastTickAt: tickAt,
+    startedAt: stats.startedAt ?? tickAt,
   };
 };
 

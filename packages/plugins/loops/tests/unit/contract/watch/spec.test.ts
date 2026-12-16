@@ -29,10 +29,11 @@ describe('WatchSpecSchema', () => {
     should(refused({ everySec: 30, probe: { kind: 'command', target: 'true', timeoutSec: 31 } })).be.false();
   });
 
-  test('refuses an unknown key, an unknown rule, a bad regex and a bad ferret ref', () => {
+  test('refuses an unknown key, an unknown rule, the old regex kind and a bad ferret ref', () => {
     should(refused({ extra: 1 })).be.false();
     should(refused({ rules: [{ kind: 'vibes' }] })).be.false();
     should(refused({ rules: [{ kind: 'regex', pattern: '(' }] })).be.false();
+    should(refused({ rules: [{ kind: 'contains', text: 'x', extra: 1 }] })).be.false();
     should(refused({ wake: 'not a ferret!' })).be.false();
   });
 
@@ -54,9 +55,17 @@ describe('WatchSpecSchema', () => {
     should(refused({ rules: [], decisionApi: true })).be.true();
   });
 
-  test('a regex rule defaults to wake-on-match', () => {
-    const parsed = spec({ rules: [{ kind: 'regex', pattern: 'ERROR' }] });
-    should(parsed.rules[0]).eql({ kind: 'regex', pattern: 'ERROR', on: 'match' });
+  test('a text rule is case-sensitive unless it says otherwise', () => {
+    const parsed = spec({
+      rules: [
+        { kind: 'contains', text: 'ERROR' },
+        { kind: 'not-contains', text: 'ok', ignoreCase: true },
+      ],
+    });
+    should(parsed.rules).eql([
+      { kind: 'contains', text: 'ERROR', ignoreCase: false },
+      { kind: 'not-contains', text: 'ok', ignoreCase: true },
+    ]);
   });
 });
 
@@ -69,13 +78,28 @@ describe('an omitted window end', () => {
 
 describe('the wake target', () => {
   const ok = (wake: string) => WatchSpecSchema.safeParse({ ...base, wake }).success;
-  test('is a ferret name or id as Ferrets defines them, with or without a colon', () => {
-    for (const wake of [':jonas', 'jonas', ':Watch Rules', ':bad_name', ':c65-watch', `:${'a'.repeat(100)}`, ':7zip']) {
+  test('is a name with an optional colon, or a bare id, as Ferrets defines them', () => {
+    for (const wake of [
+      ':jonas',
+      'jonas',
+      ':Watch Rules',
+      ':bad_name',
+      ':c65-watch',
+      ':7zip',
+      'a'.repeat(100),
+      'mxpvreg7-fca33917',
+    ]) {
       should(ok(wake)).be.true();
     }
   });
+  test('a colon belongs to a name only: a prefixed id is not an address', () => {
+    // 100 characters is a good id and too long for a name, so ':<id>' names no one.
+    should(ok(':' + 'a'.repeat(100))).be.false();
+    should(ok(':' + 'a'.repeat(64))).be.true();
+    should(ok(':' + 'a'.repeat(65))).be.false();
+  });
   test('refuses what is neither', () => {
-    for (const wake of ['', ':', '::jonas', ': jonas', ':jonas!', ':-lead', `:${'a'.repeat(129)}`, ':Watch  Rules\n']) {
+    for (const wake of ['', ':', '::jonas', ': jonas', ':jonas!', ':-lead', 'a'.repeat(129), ':Watch  Rules\n']) {
       should(ok(wake)).be.false();
     }
   });

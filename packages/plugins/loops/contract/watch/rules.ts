@@ -4,7 +4,6 @@
  * "fine": the chain wakes on it unless a confident filter says otherwise.
  */
 import type { Observation } from './observation.ts';
-import { matchesWithin } from './regex-safety.ts';
 import type { Previous } from './stats.ts';
 import type { WatchRule } from './spec.ts';
 
@@ -16,6 +15,10 @@ export type RuleVerdict =
 const PASS: RuleVerdict = { kind: 'pass' };
 const DOUBT: RuleVerdict = { kind: 'doubt' };
 const hit = (detail: string): RuleVerdict => ({ kind: 'hit', detail });
+
+/** Exact substring; with `ignoreCase` both sides are lowercased first. No pattern, no backtracking, no clock. */
+const includes = (text: string, phrase: string, ignoreCase: boolean): boolean =>
+  ignoreCase ? text.toLowerCase().includes(phrase.toLowerCase()) : text.includes(phrase);
 
 export const evaluateRule = (rule: WatchRule, observation: Observation, previous: Previous): RuleVerdict => {
   switch (rule.kind) {
@@ -29,16 +32,17 @@ export const evaluateRule = (rule: WatchRule, observation: Observation, previous
       const past = rule.op === 'above' ? value > rule.limit : value < rule.limit;
       return past ? hit(`${rule.op === 'above' ? 'over' : 'under'} ${rule.limit}`) : PASS;
     }
-    case 'regex': {
+    case 'contains':
+    case 'not-contains': {
       if (observation.text === undefined) return DOUBT;
-      const found = matchesWithin(rule.pattern, observation.text);
-      // A pattern that could not be run, or gave up, proves nothing either way.
-      if (found === undefined) return DOUBT;
-      // A clipped reading only settles a match: the missing tail may hold what the pattern wants, or lack what it needs.
-      if (found && rule.on === 'match') return hit('the text matched a rule');
-      if (observation.truncated === true) return rule.on === 'absent' && found ? PASS : DOUBT;
-      if (rule.on === 'match') return PASS;
-      return found ? PASS : hit('the text did not match a rule');
+      const found = includes(observation.text, rule.text, rule.ignoreCase);
+      if (rule.kind === 'contains' && found) return hit('the text held a watched phrase');
+      // A clipped reading settles only a phrase that was found where the rule wakes on it. Everything else about it is
+      // doubt: the missing tail may hold the phrase (so no phrase can be called absent, and a
+      // phrase found is only proof for the rule that wakes on finding it), and this file does not argue about tails.
+      if (observation.truncated === true) return DOUBT;
+      if (rule.kind === 'contains') return PASS;
+      return found ? PASS : hit('the text lacked a watched phrase');
     }
     case 'changed': {
       if (observation.fingerprint === undefined) return DOUBT;

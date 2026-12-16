@@ -9,7 +9,6 @@
 import { FerretIdSchema, FerretNameSchema } from '@ferretry/core-ferrets/contract';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { unsafeRegexReason } from './regex-safety.ts';
 
 /** A probe cannot run more often than this: below it the timer is a busy loop, not a watch. */
 export const MIN_EVERY_SEC = 30;
@@ -36,53 +35,42 @@ export const ProbeSchema = z
   });
 export type Probe = z.infer<typeof ProbeSchema>;
 
-/** Longest regex a rule may carry; a long pattern is a program, not a rule. */
-export const MAX_PATTERN_LENGTH = 200;
+/** Longest phrase a text rule may carry; a long phrase is a document, not a rule. */
+export const MAX_PHRASE_LENGTH = 200;
 
-const validPattern = (pattern: string): boolean => {
-  try {
-    new RegExp(pattern, 'u');
-    return true;
-  } catch {
-    return false;
-  }
-};
+const PhraseSchema = z.string().min(1).max(MAX_PHRASE_LENGTH);
 
-/** The fixed rules (point 3): each is decided by the code, never by a model. */
+/**
+ * The fixed rules (point 3): each is decided by the code, never by a model. The text rules are LITERAL: an exact
+ * substring, optionally ignoring case. Anything fuzzier is the decision API's or the model filter's job, so no rule can
+ * run away on probe output and none needs a clock.
+ */
 export const WatchRuleSchema = z.discriminatedUnion('kind', [
   /** Wakes when a command probe exits non-zero. */
   z.strictObject({ kind: z.literal('exit-nonzero') }),
   /** Wakes when the observed number is past the limit (equal to the limit passes). */
   z.strictObject({ kind: z.literal('threshold'), op: z.enum(['above', 'below']), limit: z.number().finite() }),
-  /** Wakes when the probe text matches (`on: 'match'`, the default) or fails to match (`on: 'absent'`). */
-  z.strictObject({
-    kind: z.literal('regex'),
-    pattern: z
-      .string()
-      .min(1)
-      .max(MAX_PATTERN_LENGTH)
-      .refine(validPattern, 'not a valid regular expression')
-      .superRefine((pattern, ctx) => {
-        const reason = validPattern(pattern) ? unsafeRegexReason(pattern) : undefined;
-        if (reason !== undefined) ctx.addIssue({ code: 'custom', message: `pattern refused: ${reason}` });
-      }),
-    on: z.enum(['match', 'absent']).default('match'),
-  }),
+  /** Wakes when the probe text contains the phrase. */
+  z.strictObject({ kind: z.literal('contains'), text: PhraseSchema, ignoreCase: z.boolean().default(false) }),
+  /** Wakes when the probe text does NOT contain the phrase. */
+  z.strictObject({ kind: z.literal('not-contains'), text: PhraseSchema, ignoreCase: z.boolean().default(false) }),
   /** Wakes when the observation's fingerprint differs from the last good check's. */
   z.strictObject({ kind: z.literal('changed') }),
 ]);
 export type WatchRule = z.infer<typeof WatchRuleSchema>;
 
 /**
- * The one ferret that hears the wake: `:name` as the owner writes it, a bare name, or an id. What a good name or id
- * looks like is Ferrets' (`FerretNameSchema`, `FerretIdSchema`), asked here and never restated, so a ferret the
- * machine can name is a ferret a watch can wake. Named `WakeTargetSchema` because the board's `FerretRefSchema` is
- * a different, looser fact.
+ * The one ferret that hears the wake, written the way Ferrets resolves an address (`resolveAgentAddress`): a NAME with
+ * an optional leading `:` (the composer's `:aniya`), or a bare session ID. The colon belongs to the name branch only: an
+ * id never carries one, so `:<id>` is a name that no ferret holds, and is refused unless it is also a good name. What a
+ * good name or id looks like is Ferrets' (`FerretNameSchema`, `FerretIdSchema`), asked here and never restated.
+ * Named `WakeTargetSchema` because the board's `FerretRefSchema` is a different, looser fact.
  */
 export const WakeTargetSchema = z.string().refine(value => {
-  const bare = value.startsWith(':') ? value.slice(1) : value;
-  return (bare === bare.trim() && FerretNameSchema.safeParse(bare).success) || FerretIdSchema.safeParse(bare).success;
-}, 'a ferret name or id, optionally after ":"');
+  const name = value.startsWith(':') ? value.slice(1) : value;
+  const isName = name === name.trim() && FerretNameSchema.safeParse(name).success;
+  return isName || FerretIdSchema.safeParse(value).success;
+}, 'a ferret name (after an optional ":") or a ferret id');
 
 /**
  * Until an instant, or for ever. `forever` never passes: only a stop ends it. `{}` (no end) is the same as

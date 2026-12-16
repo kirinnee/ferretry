@@ -5,7 +5,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
-/** Probe text kept for a regex rule. Beyond it the daemon clips (see {@link clipObservationText}). */
+/** Probe text kept for a text rule. Beyond it the daemon clips (see {@link clipObservationText}). */
 export const MAX_OBSERVATION_TEXT = 16 * 1024;
 
 /**
@@ -18,8 +18,38 @@ export const clipObservationText = (raw: string): { readonly text: string; reado
     ? { text: raw, truncated: false }
     : { text: raw.slice(0, MAX_OBSERVATION_TEXT), truncated: true };
 
-/** A metric name or unit as one token: `p99`, `ms`, `req/s`, `%`. No spaces, so it cannot carry a sentence. */
-const METRIC_TOKEN = /^[A-Za-z0-9%][A-Za-z0-9._%/-]{0,31}$/u;
+/**
+ * What a reading may be CALLED in the wake line. A fixed list owned here, never text from the probe: the wake line is read
+ * by a ferret, so a name the probe chose could say anything. A label or unit outside these lists still parses (the
+ * reading is real) and is printed as a plain number.
+ */
+export const METRIC_LABELS = [
+  'p50',
+  'p90',
+  'p95',
+  'p99',
+  'latency',
+  'duration',
+  'errors',
+  'failures',
+  'requests',
+  'count',
+  'size',
+  'age',
+] as const;
+export const METRIC_UNITS = ['ms', 's', 'percent', 'count', 'bytes', 'errors'] as const;
+export type MetricLabel = (typeof METRIC_LABELS)[number];
+export type MetricUnit = (typeof METRIC_UNITS)[number];
+
+/** The label, only when it is one of {@link METRIC_LABELS}. */
+export const knownMetricLabel = (label: string | undefined): MetricLabel | undefined =>
+  METRIC_LABELS.find(known => known === label);
+/** The unit, only when it is one of {@link METRIC_UNITS}. */
+export const knownMetricUnit = (unit: string | undefined): MetricUnit | undefined =>
+  METRIC_UNITS.find(known => known === unit);
+
+/** Longest label or unit an observation carries; it is data about the probe, never printed unless it is known. */
+const MAX_METRIC_NAME = 64;
 
 export const ObservationSchema = z.strictObject({
   /** When the check finished. */
@@ -30,11 +60,11 @@ export const ObservationSchema = z.strictObject({
   /** The number a threshold rule reads (a p99, a count). */
   value: z.number().finite().optional(),
   /**
-   * What `value` is, for the wake line: `p99`. One short token, never a phrase: it comes from outside and is printed
-   * in the wake line, so the schema keeps it a metric name.
+   * What `value` is called and measured in. The wake line prints them only when they are in {@link METRIC_LABELS} and
+   * {@link METRIC_UNITS}; anything else is carried but never shown.
    */
-  label: z.string().regex(METRIC_TOKEN, 'a label is one short token such as p99').optional(),
-  unit: z.string().regex(METRIC_TOKEN, 'a unit is one short token such as ms').optional(),
+  label: z.string().min(1).max(MAX_METRIC_NAME).optional(),
+  unit: z.string().min(1).max(MAX_METRIC_NAME).optional(),
   text: z.string().max(MAX_OBSERVATION_TEXT).optional(),
   /** True when `text` is only the start of what the probe printed (see {@link clipObservationText}). */
   truncated: z.boolean().optional(),

@@ -6,7 +6,7 @@ import { at, seen, spec } from './support.ts';
 const windowed = spec({ window: { until: '2026-12-16T18:00:00Z' } });
 const before = at('2026-12-16T17:30:00Z');
 const after = at('2026-12-16T18:00:00Z');
-/** n quiet checks a minute apart from 17:00: a 17:00-18:00 window at a 60 s cadence expects 60. */
+/** n quiet checks a minute apart from 17:00: a 17:00-18:00 window at a 60 s cadence holds 60 ticks (the end is exclusive). */
 const quietChecks = (n: number) => {
   let stats = emptyStats(at('2026-12-16T17:00:00Z'));
   for (let i = 0; i < n; i++) {

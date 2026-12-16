@@ -16,7 +16,7 @@ const CARD_ACTION = /\b(card|close|reopen|create|merge|park|drop|prove[ds]?|supe
 
 describe('a watch only notifies', () => {
   const w = spec({
-    rules: [{ kind: 'regex', pattern: 'ERROR' }, { kind: 'threshold', op: 'above', limit: 5 }, { kind: 'changed' }],
+    rules: [{ kind: 'contains', text: 'ERROR' }, { kind: 'threshold', op: 'above', limit: 5 }, { kind: 'changed' }],
   });
   const observations: Observation[] = [
     seen({ text: 'ERROR boom', value: 9, fingerprint: 'x' }),
@@ -47,27 +47,43 @@ describe('a watch only notifies', () => {
   });
 });
 
-describe('what comes from outside never reaches the wake prose as a card action', () => {
+describe('what comes from outside never reaches the wake prose', () => {
   const prose = (w: ReturnType<typeof spec>, o: Observation) => {
     const d = decide(o, FRESH, w.rules);
     return `${d.reason.detail} | ${wakeLine(recordCheck(emptyStats(), seen(), 'quiet'), o, d, t => String(t))}`;
   };
 
-  test('a regex pattern that reads as an instruction is not echoed', () => {
-    const w = spec({ rules: [{ kind: 'regex', pattern: 'close card' }] });
+  test('a phrase that reads as an instruction is not echoed', () => {
+    const w = spec({ rules: [{ kind: 'contains', text: 'close card' }] });
     should(prose(w, seen({ text: 'please close card now' }))).not.match(CARD_ACTION);
-    const absent = spec({ rules: [{ kind: 'regex', pattern: 'merge the card', on: 'absent' }] });
+    const absent = spec({ rules: [{ kind: 'not-contains', text: 'merge the card' }] });
     should(prose(absent, seen({ text: 'nothing' }))).not.match(CARD_ACTION);
   });
 
-  test('a probe label that reads as an instruction is refused as a phrase and neutralised as a token', () => {
-    should(
-      ObservationSchema.safeParse({ at: '2026-12-16T17:01:00Z', status: 'ok', value: 11, label: 'close card' }).success,
-    ).be.false();
+  test('a probe label or unit outside the contract list is printed as a plain number', () => {
     const w = spec({ rules: [{ kind: 'threshold', op: 'above', limit: 10 }] });
-    for (const label of ['close-card', 'drop', 'merge', 'park_it', 'supersede']) {
-      should(prose(w, seen({ value: 11, label, unit: 'prove' }))).not.match(CARD_ACTION);
+    for (const label of [
+      'task/claim',
+      'close card',
+      'approve',
+      'done',
+      'split',
+      'start',
+      'built',
+      'closed_conns',
+      'P99',
+    ]) {
+      for (const unit of ['task/move', 'prove', 'x'.repeat(64)]) {
+        const o = ObservationSchema.parse({ at: '2026-12-16T17:01:00Z', status: 'ok', value: 11, label, unit });
+        should(prose(w, o)).match(/This one: 11, over 10\./u);
+      }
     }
+  });
+
+  test('a known label and unit are printed', () => {
+    const w = spec({ rules: [{ kind: 'threshold', op: 'above', limit: 10 }] });
     should(prose(w, seen({ value: 820, label: 'p99', unit: 'ms' }))).match(/p99 820 ms, over 10/u);
+    should(prose(w, seen({ value: 95, label: 'errors', unit: 'percent' }))).match(/errors 95 percent, over 10/u);
+    should(prose(w, seen({ value: 95, label: 'latency', unit: 'task/claim' }))).match(/latency 95, over 10/u);
   });
 });
