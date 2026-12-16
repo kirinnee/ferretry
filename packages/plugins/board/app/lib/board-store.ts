@@ -45,6 +45,7 @@ import {
   type TaskView,
   boardErr,
   boardOk,
+  WORK_LANES,
   type LaneCategory,
   type LaneSet,
   type LaneSetActionRequestInput,
@@ -479,8 +480,11 @@ export class DaemonBoardStore {
     // A lane with nothing in it is not asked for (the counts say so): a board of 30 lanes reads the handful that hold tasks.
     const countable = query.state === 'open' || query.state === 'closed';
     for (const [project, laneSet] of laneSets) {
-      if (laneSet === null || (query.project !== null && project !== query.project)) continue;
-      for (const lane of laneSet.lanes) {
+      if (query.project !== null && project !== query.project) continue;
+      // The lane set's own lanes, then the nine Work lanes a Work task is stored under (the lane set names none of them).
+      const own = laneSet?.lanes ?? [];
+      const lanes = [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
+      for (const lane of lanes) {
         if (query.laneIds !== null ? !query.laneIds.includes(lane.id) : !showsCategory(query.state, lane.category))
           continue;
         // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none. They

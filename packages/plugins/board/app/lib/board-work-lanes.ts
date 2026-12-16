@@ -1,0 +1,156 @@
+/**
+ * THE NINE WORK LANES AS THE BOARD DRAWS THEM: which tasks stand in which lane, how many each lane holds, and the words
+ * a task wears for its kind, stage and badges. Plain values in, plain values out: the daemon decided the lane
+ * (`TaskView.lane`, from `workLaneOf`), and this file only groups by it. It never works a lane out of a stage.
+ *
+ * A board is a WORK board when every task on it carries `lane`. An older daemon sends none, and its board is drawn from
+ * its own lane set exactly as before: one decision, taken per project, never per task, so a board is never half one
+ * and half the other.
+ */
+
+import {
+  type CardStage,
+  type LaneCategory,
+  type LaneSet,
+  type TaskView,
+  type WorkBadge,
+  type WorkKind,
+  type WorkLaneId,
+  WORK_LANES,
+  WORK_LANE_IDS,
+  workLaneCategory,
+  workLaneOfOldLane,
+} from '../../contract/index.ts';
+
+/** A lane of a Work board: the fixed nine, in board order. */
+export interface WorkColumn<T> {
+  readonly id: WorkLaneId;
+  readonly name: string;
+  readonly category: LaneCategory;
+  /** The tasks read so far, in the caller's order. */
+  readonly cards: readonly T[];
+  /** How many tasks the lane holds, whatever pages were read. */
+  readonly total: number;
+  /** Some page that feeds this lane has not been read. */
+  readonly more: boolean;
+}
+
+/** Whether a project's board is drawn as the nine Work lanes: it holds a task and every task says its lane. */
+export const isWorkBoard = (tasks: readonly Pick<TaskView, 'lane'>[]): boolean =>
+  tasks.length > 0 && tasks.every(task => task.lane !== undefined);
+
+/** What a read of the board knows about the lanes it was paged by: the daemon's counts and which lane has another page. */
+export interface WorkSources {
+  readonly laneSet: Pick<LaneSet, 'lanes'> | null;
+  /** The tasks each lane the daemon pages holds, by that lane's own id. */
+  readonly counts: ReadonlyMap<string, number> | undefined;
+  /** Whether the lane the daemon pages by that id has another page. */
+  readonly hasMore: (sourceLane: string) => boolean;
+}
+
+const isWorkLaneId = (id: string): id is WorkLaneId => (WORK_LANE_IDS as readonly string[]).includes(id);
+
+/**
+ * The Work lane a page the daemon reads by `sourceLane` feeds: an old lane feeds the lane its category reads as (the
+ * same map the daemon uses for a task that was never marked), and a Work lane id feeds itself. `null` for a lane this
+ * build does not know.
+ */
+export const workLaneFed = (sourceLane: string, laneSet: Pick<LaneSet, 'lanes'> | null): WorkLaneId | null => {
+  const old = laneSet?.lanes.find(lane => lane.id === sourceLane);
+  if (old !== undefined) return workLaneOfOldLane(old.category, { parked: false, dropped: false });
+  return isWorkLaneId(sourceLane) ? sourceLane : null;
+};
+
+/**
+ * The nine lanes of a Work board with its tasks. A lane's `total` is what was read plus what the daemon says is still
+ * unread in the pages that feed it; a lane the page filtered down (`mine`, a date range) is never counted above what it
+ * shows once every page was read. Every lane is returned, empty or not, so the board always shows the same nine.
+ */
+export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane' | 'laneId'> }>(
+  members: readonly T[],
+  sources: WorkSources,
+  compare: (left: T, right: T) => number,
+): readonly WorkColumn<T>[] => {
+  const readFrom = new Map<string, number>();
+  for (const member of members) readFrom.set(member.task.laneId, (readFrom.get(member.task.laneId) ?? 0) + 1);
+  const unread = new Map<WorkLaneId, number>();
+  const unreadMore = new Set<WorkLaneId>();
+  for (const [sourceLane, count] of sources.counts ?? []) {
+    if (!sources.hasMore(sourceLane)) continue;
+    const fed = workLaneFed(sourceLane, sources.laneSet);
+    if (fed === null) continue;
+    unreadMore.add(fed);
+    unread.set(fed, (unread.get(fed) ?? 0) + Math.max(0, count - (readFrom.get(sourceLane) ?? 0)));
+  }
+  for (const sourceLane of readFrom.keys()) {
+    const fed = workLaneFed(sourceLane, sources.laneSet);
+    if (fed !== null && sources.hasMore(sourceLane)) unreadMore.add(fed);
+  }
+  return WORK_LANES.map(lane => {
+    const cards = members.filter(member => member.task.lane === lane.id).sort(compare);
+    return {
+      id: lane.id,
+      name: lane.name,
+      category: lane.category,
+      cards,
+      total: cards.length + (unread.get(lane.id) ?? 0),
+      more: unreadMore.has(lane.id),
+    };
+  });
+};
+
+/** The category the board reads a task's Work lane as: what its counts, closed lane and stale check ask. */
+export const categoryOfWorkLane = (lane: WorkLaneId | undefined): LaneCategory | null =>
+  lane === undefined ? null : workLaneCategory(lane);
+
+/** The words for a Work kind: what the task IS. */
+export const WORK_KIND_LABEL: Readonly<Record<WorkKind, string>> = {
+  'find-out': 'find out',
+  make: 'make',
+  act: 'act',
+  watch: 'watch',
+};
+
+/** One plain sentence per kind, for the tooltip. */
+export const WORK_KIND_HINT: Readonly<Record<WorkKind, string>> = {
+  'find-out': 'Find out an answer',
+  make: 'Make something that is kept',
+  act: 'Do something in the world',
+  watch: 'Watch a probe over a window',
+};
+
+/** The words for a stage, as the task face shows them next to its lane. */
+export const STAGE_LABEL: Readonly<Record<CardStage, string>> = {
+  triage: 'triage',
+  discovery: 'discovery',
+  spec: 'spec',
+  plans: 'plans',
+  work: 'work',
+  built: 'built',
+  proven: 'proven',
+  done: 'done',
+  parked: 'parked',
+  superseded: 'superseded',
+  dropped: 'dropped',
+  stalled: 'stalled',
+  failed: 'failed',
+};
+
+/**
+ * What a badge says. `stalled` says what the board says about it ("waiting for a slot"); `tone` is how the segment is
+ * coloured (the same words the rest of the face uses).
+ */
+export const BADGE_TEXT: Readonly<
+  Record<
+    WorkBadge,
+    { readonly text: string; readonly title: string; readonly tone: 'warn' | 'err' | 'accent' | 'quiet' | 'pend' }
+  >
+> = {
+  blocked: { text: 'blocked', title: 'Something holds it back; it keeps its place', tone: 'warn' },
+  stalled: { text: 'waiting for a slot', title: 'Over capacity: it keeps its place in the queue', tone: 'pend' },
+  'needs-you': { text: 'needs you', title: 'An open ask waits for you', tone: 'accent' },
+  deadline: { text: 'deadline', title: 'It has a deadline and fails when it passes', tone: 'warn' },
+  failed: { text: 'failed', title: 'It failed, and the history says why', tone: 'err' },
+  superseded: { text: 'superseded', title: 'A newer spec replaced it', tone: 'quiet' },
+  dropped: { text: 'dropped', title: 'It was dropped', tone: 'quiet' },
+};

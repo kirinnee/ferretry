@@ -23,7 +23,7 @@ import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { navigateTo, replaceTo } from '../lib/navigate.ts';
-import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../lib/paths.ts';
+import { boardTaskPath, boardPath, taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
 import { LaneEditorPage } from './lane-editor.tsx';
@@ -111,17 +111,8 @@ const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
         store={runtime.store}
       />
     );
-    if (named === undefined || openTask !== null) return page;
-    return (
-      <>
-        <p data-board-lanes-link={named}>
-          <RouteLink onNavigate={navigateTo} to={projectLanesPath(named)}>
-            Edit lanes
-          </RouteLink>
-        </p>
-        {page}
-      </>
-    );
+    // The nine Work lanes are fixed, so a project's board offers no "Edit lanes" link; the editor stays at `?lanes=1` until it is retired.
+    return page;
   };
 
 /** One task on a page of its own: `/task/:id`, and `/card/:id` while it moves the address. */

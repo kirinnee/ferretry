@@ -1503,6 +1503,14 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
   tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
   triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
+- **The app draws the nine lanes** (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked) whenever every task of a
+  project's board says its `lane`; an older daemon sends none, and its board is drawn from its own lane set as before. A task
+  stands in the lane the daemon says (the app never works a lane out of a stage), and the lanes are the same on a laptop
+  (columns, scrolling sideways) and a phone (a strip of lane chips with counts, one lane at a time). A task face names a
+  Work task's kind and stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`,
+  `blocked`, and `failed`, `superseded`, `dropped` in Done). A lane page is read by a Work lane id too (`GET /v1/board/find?lane=doing`),
+  because a Work task is stored under its Work lane, which no project's lane set names. The board shows no "Edit lanes" link;
+  the lane editor stays at `?lanes=1` until it is retired.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
   triage, stage moves and the spec arrive in the next Work pieces.
 
