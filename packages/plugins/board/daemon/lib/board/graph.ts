@@ -14,7 +14,11 @@ import {
   type LaneSet,
   laneOf,
   type ReleasedIn,
+  type DependencyUntil,
   type TaskRef,
+  workBlockerDone,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 
 export type LaneSets = ReadonlyMap<BoardProjectId, LaneSet>;
@@ -66,6 +70,9 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 
 /** The category of the lane a task sits in, or `undefined` when its board has no lanes this build knows. */
 export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | undefined => {
+  // A Work task stands in a Work lane (derived from its stage), whatever lanes its project has.
+  const work = workLaneOfTask(task);
+  if (work !== undefined) return workLaneCategory(work);
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return undefined;
   const category = categoryOf(laneSet, task.laneId);
@@ -81,9 +88,14 @@ export const shippedIn = (task: Task): ReleasedIn | null => {
   return earliest;
 };
 
-/** Whether a task is in a release: a PR shipped in one, or its lane is the one a release moves it into. */
+/**
+ * Whether a task is in a release: a PR shipped in one, or (a task with no `work` block) its lane is the one a release moves
+ * it into. A Work task is released by a linked release ONLY: its project's legacy lanes never decide it, so a lane that
+ * happens to share its id with a release lane frees nothing.
+ */
 const isReleased = (task: Task, laneSets: LaneSets): boolean => {
   if (shippedIn(task) !== null) return true;
+  if (task.work !== undefined) return false;
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return false;
   const lane = laneOf(laneSet, task.laneId);
@@ -91,8 +103,31 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
 };
 
 /**
+ * Whether a blocker no longer holds back what waits on it, for what the dependency waits for (`until`). ONE decision for
+ * every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
+ *
+ * - a Work task answers from its Work facts (`workBlockerDone`): a build recorded, a release linked, a finished find-out;
+ *   its display lane never decides, and a task that ended unbuilt never frees anything;
+ * - any other task answers from the category of the lane it sits in, as before;
+ * - a blocker on a board with no lanes this build knows is not done (it still blocks).
+ *
+ * `released` is the caller's answer to "is it in a release", when it already has one.
+ */
+export const blockerDone = (
+  blocker: Task,
+  until: DependencyUntil,
+  laneSets: LaneSets,
+  released: boolean = isReleased(blocker, laneSets),
+): boolean => {
+  const byWork = workBlockerDone(blocker, until, released);
+  if (byWork !== undefined) return byWork;
+  const category = taskCategory(blocker, laneSets);
+  return category !== undefined && isBlockerDone(category, until, released);
+};
+
+/**
  * The dependencies still holding a task back: not overridden, and the blocker not done per
- * `isBlockerDone`. A blocker this machine cannot read — on another machine, quarantined, or on a board
+ * {@link blockerDone}. A blocker this machine cannot read — on another machine, quarantined, or on a board
  * with no lanes — still blocks, and so does a dropped one: its work will never ship, and the dependent's
  * ferret has to remove the dependency on purpose.
  */
@@ -101,9 +136,7 @@ export const blockedBy = (task: Task, index: BoardIndex, laneSets: LaneSets): re
     .filter(dependency => {
       if (dependency.override !== undefined) return false;
       const blocker = index.get(dependency.task);
-      if (blocker === undefined || blocker.dropped !== null) return true;
-      const category = taskCategory(blocker, laneSets);
-      return category === undefined || !isBlockerDone(category, dependency.until, isReleased(blocker, laneSets));
+      return blocker === undefined || blocker.dropped !== null || !blockerDone(blocker, dependency.until, laneSets);
     })
     .map(dependency => dependency.task);
 

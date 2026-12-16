@@ -46,6 +46,10 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   const [speaker, setSpeaker] = useState<SpeakerSnapshot | undefined>(undefined);
   /** The question ids answered on THIS stream (the machine counts its questions up from 0 on each stream). */
   const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
+  /** The person answered "It's me" on this stream and the lock has not locked again: it is learning their voice anew. */
+  const [relearning, setRelearning] = useState(false);
+  /** The machine has said `learning` since that answer (the lock only ends the re-learning by locking again after it). */
+  const relearnSeen = useRef(false);
   /** The unavailable note: shown once for the whole voice-mode session, so a reopened stream does not say it again. */
   const [note, setNote] = useState<NoteState>('idle');
   const reply = useRef<ReplyState | undefined>(undefined);
@@ -60,17 +64,25 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   useEffect(() => {
     setSpeaker(undefined);
     setAnswered(new Set());
+    setRelearning(false);
+    relearnSeen.current = false;
     reply.current = undefined;
     spoken.current = new Set();
     if (stream === null) return undefined;
     return stream.onSnapshot(snapshot => {
       if (snapshot.reply !== undefined) reply.current = snapshot.reply;
       setSpeaker(snapshot.speaker);
+      const lock = snapshot.speaker?.lock;
+      if (lock === 'learning') relearnSeen.current = true;
+      else if (lock !== 'locked' || relearnSeen.current) {
+        relearnSeen.current = false;
+        setRelearning(false);
+      }
       if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
     });
   }, [stream]);
 
-  const view = speakerView(speaker, answered);
+  const view = speakerView(speaker, answered, relearning);
   const ask = view.ask;
   // The question is spoken ONCE per id, by the phone's voice only (the machine's voice speaks it itself).
   useEffect(() => {
@@ -85,6 +97,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
   const answer = (id: number, choice: SpeakerAnswer): void => {
     stream?.answerSpeaker(id, choice);
     setAnswered(previous => new Set(previous).add(id));
+    if (choice === 'me') setRelearning(true);
   };
   const showNote = note === 'shown' && view.unavailable;
   if (view.status === null && ask === null && !showNote) return null;
