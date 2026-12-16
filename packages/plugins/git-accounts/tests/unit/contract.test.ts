@@ -210,15 +210,17 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the sixteen routes, each governed by an existing capability (no new one)', () => {
+  test('declares the nineteen routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
+      'DELETE /v1/git-accounts/merge-grants/:ferret',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/:id/backup',
       'GET /v1/git-accounts/:id/backup/restore',
       'GET /v1/git-accounts/:provider/device/:flowId',
       'GET /v1/git-accounts/merge-consent/:project',
+      'GET /v1/git-accounts/merge-grants',
       'GET /v1/git-accounts/project-keys',
       'POST /v1/git-accounts/:id/backup/restore',
       'POST /v1/git-accounts/:id/keys',
@@ -228,6 +230,7 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/ssh/check',
       'POST /v1/git-accounts/ssh/pushed',
       'PUT /v1/git-accounts/:id/backup/:owner',
+      'PUT /v1/git-accounts/merge-grants/:ferret',
     ]);
     for (const route of byKey.values()) expect(route.capability?.axis).toBeDefined();
     // Ferretry's gh (B9): a ferret calls it on its own credential; a paired device needs secrets.use.
@@ -265,12 +268,25 @@ describe('git-accounts manifest', () => {
       byKey.get('GET /v1/git-accounts/merge-consent/:project')?.capability?.axis,
       byKey.get('GET /v1/git-accounts/merge-consent/:project')?.caller,
     ]).toEqual(['use', 'person']);
+    // The owner's merge grants (point 21): person only, and a write is the same `secrets.configure` as the merge itself.
+    for (const key of ['PUT /v1/git-accounts/merge-grants/:ferret', 'DELETE /v1/git-accounts/merge-grants/:ferret'])
+      expect([byKey.get(key)?.capability, byKey.get(key)?.caller]).toEqual([
+        { capability: 'secrets', axis: 'configure' } as never,
+        'person',
+      ]);
+    expect([
+      byKey.get('GET /v1/git-accounts/merge-grants')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/merge-grants')?.caller,
+    ]).toEqual(['use', 'person']);
   });
   test('the CLI verbs are `fy git account add|ls|rm`, and Ferretry’s `fy gh` with its pane check (B10)', () => {
     expect(manifest.actions.cli.map(verb => verb.verb)).toEqual([
       'git-ssh',
       'gh',
       'gh-doctor',
+      'merge grant',
+      'merge revoke',
+      'merge grants',
       'git account add',
       'git account ls',
       'git account rm',
@@ -283,7 +299,13 @@ describe('git-accounts manifest', () => {
       '*.actions.githubusercontent.com',
       '*.blob.core.windows.net',
     ]);
-    expect(manifest.privacy?.private).toEqual(['tokens.json', 'keys.json', 'merge-claims', 'merge-requests']);
+    expect(manifest.privacy?.private).toEqual([
+      'tokens.json',
+      'keys.json',
+      'merge-claims',
+      'merge-requests',
+      'merge-grants',
+    ]);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
       'cliEnvReads',

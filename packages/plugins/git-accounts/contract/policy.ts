@@ -25,6 +25,9 @@ export const GIT_ACCOUNT_AUDIT = {
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
   mergeIntent: 'git-account.merge.intent',
+  /** The owner let a lead ferret merge in a project for its session (point 21), and later took it back: ferret and project ids. */
+  mergeGranted: 'git-account.merge.granted',
+  mergeRevoked: 'git-account.merge.revoked',
   /** The project-settings backup was turned on or off for an owner (the account id and the owner). */
   backupOn: 'git-account.backup-on',
   backupOff: 'git-account.backup-off',
@@ -64,4 +67,9 @@ export const GIT_ACCOUNT_GH_GUARD = {
 /** The merge-consent read answers the setting, a repository name, and a line of the repository's own CLAUDE.md with its commit. */
 export const GIT_ACCOUNT_MERGE_GUARD = {
   none: 'a merge setting, repository names and the one CLAUDE.md or AGENTS.md line that gives ferrets leave, with its commit; never a token',
+} as const satisfies GuardDeclaration;
+
+/** A merge grant names a ferret id, a project id and who gave it: ids only. */
+export const GIT_ACCOUNT_GRANT_GUARD = {
+  none: 'ferret ids, project ids, who gave a grant and when; never a token or a ferret’s text',
 } as const satisfies GuardDeclaration;
