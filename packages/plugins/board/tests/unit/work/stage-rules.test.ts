@@ -7,7 +7,9 @@ import {
   type WorkBlock,
   type WorkDiscoveryRecord,
 } from '../../../contract/index.ts';
+import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
 import {
+  childTitle,
   recordedDiscovery,
   stagedWork,
   triageChildOf,
@@ -37,8 +39,14 @@ const triaged = (record: TriageRecord, stage: CardStage, work: Partial<WorkBlock
   return boardTask({ work: { ...decided.value.work, stage, ...work } });
 };
 
-const staged = (task: Task, stage: CardStage, extra: { discovery?: WorkDiscoveryRecord; reason?: string } = {}) =>
-  stagedWork(task, { stage, ...extra }, NOW);
+const staged = (
+  task: Task,
+  stage: CardStage,
+  extra: { discovery?: WorkDiscoveryRecord; reason?: string } = {},
+  waiting: readonly Waiting[] = [],
+) => stagedWork(task, { stage, ...extra }, NOW, waiting);
+
+const waitingOn = (id: string, mitigation = false): Waiting => ({ ref: { id }, mitigation });
 
 describe('triagedWork', () => {
   it('should give a task with no work block its first one: kind, stage triage, the record and the tracked list', () => {
@@ -67,6 +75,42 @@ describe('triagedWork', () => {
     // Assert
     should(result.ok && result.value.route).equal('mitigate-first');
     should(result.ok && result.value.work.emergency).equal(true);
+  });
+
+  it('should keep the emergency of a task made to mitigate one, whatever the record says, and route it by clarity alone', () => {
+    // Arrange
+    const child = workTask({
+      kind: 'act',
+      stage: 'triage',
+      emergency: true,
+      priority: 'urgent',
+      origin: { kind: 'mitigation', of: 'F1' },
+    });
+
+    // Act
+    const asEmergency = triagedWork(child, triage({ kind: 'act', emergency: true }), FREE);
+    const plain = triagedWork(child, triage({ kind: 'act' }), FREE);
+    const vague = triagedWork(
+      child,
+      triage({
+        kind: 'act',
+        clarity: clarity({ doneCheckable: false, noBlockingUnknowns: false }, true),
+        assumptions: [{ text: 'the goal is unclear', blocking: true }],
+        discovery: ['scoping'],
+      }),
+      FREE,
+    );
+
+    // Assert
+    for (const result of [asEmergency, plain]) {
+      should(result.ok && result.value.route).equal('spec');
+      should(result.ok && result.value.work).containEql({
+        emergency: true,
+        priority: 'urgent',
+        origin: { kind: 'mitigation', of: 'F1' },
+      });
+    }
+    should(vague.ok && vague.value.route).equal('scoping-with-owner');
   });
 
   it('should keep what is not triage: priority, deadline and the topic stay when a task is triaged again', () => {
@@ -276,7 +320,7 @@ describe('stagedWork: the moves go through part A', () => {
     should(!result.ok && result.error.message).containEql('no blocking assumption left open');
   });
 
-  it('should keep a fanned-out discovery where it is, and then let it end clear (D8)', () => {
+  it('should keep a fanned-out discovery where it is, hold it while a child is open, and then let it end clear (D8)', () => {
     // Arrange
     const task = triaged(partly(), 'discovery');
     const fanned: WorkDiscoveryRecord = {
@@ -284,21 +328,161 @@ describe('stagedWork: the moves go through part A', () => {
       settle: [],
       add: [],
     };
+    const clear: WorkDiscoveryRecord = { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'], add: [] };
+    const inconclusive: WorkDiscoveryRecord = {
+      outcome: { outcome: 'inconclusive', learned: 'not yet', options: ['park'] },
+      settle: [],
+      add: [],
+    };
 
     // Act
     const stays = staged(task, 'discovery', { discovery: fanned });
-    const refused = stays.ok && staged({ ...task, work: stays.value.work }, 'spec');
-    const cleared =
-      stays.ok &&
-      staged({ ...task, work: stays.value.work }, 'discovery', {
-        discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'], add: [] },
-      });
+    const fannedTask = { ...task, work: stays.ok ? stays.value.work : task.work };
+    const refused = staged(fannedTask, 'spec');
+    const heldClear = staged(fannedTask, 'discovery', { discovery: clear }, [waitingOn('F3')]);
+    const heldInconclusive = staged(fannedTask, 'discovery', { discovery: inconclusive }, [
+      waitingOn('F2'),
+      waitingOn('F3'),
+    ]);
+    const unrelated = staged(fannedTask, 'discovery', { discovery: clear }, [waitingOn('F9')]);
+    const cleared = staged(fannedTask, 'discovery', { discovery: clear });
 
     // Assert
     should(stays.ok && stays.value.work.stage).equal('discovery');
     should(stays.ok && stays.value.work.discovery?.outcome).deepEqual(fanned.outcome);
-    should(refused && !refused.ok).equal(true);
-    should(cleared && cleared.ok && cleared.value.work.discovery?.outcome).deepEqual({ outcome: 'clear' });
+    should(!refused.ok).equal(true);
+    should(!heldClear.ok && heldClear.error.code).equal('blocked-by');
+    should(!heldClear.ok && heldClear.error.message).containEql('&F3');
+    should(!heldInconclusive.ok && heldInconclusive.error.message).containEql('&F2, &F3');
+    should(unrelated.ok).equal(true);
+    should(cleared.ok && cleared.value.work.discovery?.outcome).deepEqual({ outcome: 'clear' });
+  });
+
+  it('should keep every child a second fan-out names beside the first ones, so no wait is forgotten', () => {
+    // Arrange
+    const task = triaged(partly(), 'discovery');
+    const fan = (children: string[]): WorkDiscoveryRecord => ({
+      outcome: { outcome: 'fanned-out', children },
+      settle: [],
+      add: [],
+    });
+
+    // Act
+    const first = staged(task, 'discovery', { discovery: fan(['F2', 'F3']) });
+    const second = staged({ ...task, work: first.ok ? first.value.work : task.work }, 'discovery', {
+      discovery: fan(['F3', 'F4']),
+    });
+
+    // Assert
+    should(second.ok && second.value.work.discovery?.outcome).deepEqual({
+      outcome: 'fanned-out',
+      children: ['F2', 'F3', 'F4'],
+    });
+  });
+
+  it('should not let an emergency leave triage for discovery or the spec while its mitigation is open', () => {
+    // Arrange
+    const clear = triaged(triage({ emergency: true }), 'triage');
+    const some = triaged(partly({ emergency: true }), 'triage');
+    const waiting = [waitingOn('F2', true)];
+
+    // Act
+    const spec = staged(clear, 'spec', {}, waiting);
+    const discovery = staged(some, 'discovery', {}, waiting);
+    const parked = staged(clear, 'parked', {}, waiting);
+    const done = staged(clear, 'spec', {}, [waitingOn('F2')]);
+
+    // Assert
+    should(!spec.ok && spec.error.code).equal('blocked-by');
+    should(!spec.ok && spec.error.message).containEql('mitigation &F2');
+    should(!discovery.ok && discovery.error.message).containEql('mitigation &F2');
+    should(parked.ok).equal(true);
+    should(done.ok).equal(true);
+    should(staged(clear, 'spec').ok).equal(true);
+  });
+
+  it('should refuse to start the work, or leave it, while a dependency is open, with the one rule for every stage move', () => {
+    // Arrange
+    const spec = triaged(triage(), 'spec');
+    const built = triaged(triage(), 'work');
+
+    // Act
+    const work = staged(spec, 'work', {}, [waitingOn('F2'), waitingOn('F4')]);
+    const done = staged(built, 'built', {}, [waitingOn('F2')]);
+
+    // Assert
+    should(!work.ok && work.error.code).equal('blocked-by');
+    should(!work.ok && work.error.message).containEql('&F2, &F4');
+    should(!done.ok && done.error.message).containEql('cannot start built');
+  });
+
+  it("should start tracking triage's assumptions when the block holds none, and never drop a stored one on a move", () => {
+    // Arrange: a block with no discovery facts (a task stored before they were written)
+    const record = partly();
+    const bare = boardTask({ work: { kind: 'make', stage: 'discovery', triage: record } });
+    const kept = boardTask({
+      work: {
+        kind: 'make',
+        stage: 'triage',
+        triage: partly(),
+        discovery: {
+          outcome: null,
+          assumptions: [
+            { text: 'the queue is the cause', blocking: true, status: 'open' },
+            { text: 'found later', blocking: false, status: 'open' },
+          ],
+        },
+      },
+    });
+
+    // Act
+    const clearEmpty = staged(bare, 'discovery', {
+      discovery: { outcome: { outcome: 'clear' }, settle: [], add: [] },
+    });
+    const settled = staged(bare, 'discovery', {
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'], add: [] },
+    });
+    const parked = staged(kept, 'parked');
+
+    // Assert
+    should(!clearEmpty.ok && clearEmpty.error.message).containEql('no blocking assumption left open');
+    should(settled.ok && settled.value.work.discovery?.assumptions).deepEqual([
+      { text: 'the queue is the cause', blocking: true, status: 'settled' },
+    ]);
+    should(parked.ok && parked.value.work.discovery?.assumptions.map(each => each.text)).deepEqual([
+      'the queue is the cause',
+      'found later',
+    ]);
+  });
+
+  it('should refuse a move on a tracked list that lacks an assumption triage raised, and a list too long to start', () => {
+    // Arrange
+    const short = boardTask({
+      work: {
+        kind: 'make',
+        stage: 'discovery',
+        triage: partly(),
+        discovery: { outcome: null, assumptions: [] },
+      },
+    });
+    const huge = boardTask({
+      work: {
+        kind: 'make',
+        stage: 'discovery',
+        triage: {
+          ...partly(),
+          assumptions: Array.from({ length: 65 }, (_, at) => ({ text: `a${at}`, blocking: false })),
+        },
+      },
+    });
+
+    // Act
+    const lacking = staged(short, 'discovery', { discovery: { outcome: { outcome: 'clear' }, settle: [], add: [] } });
+    const long = staged(huge, 'parked');
+
+    // Assert
+    should(!lacking.ok && lacking.error.message).containEql('triage raised "the queue is the cause"');
+    should(!long.ok && long.error.message).containEql('at most 64 assumptions');
   });
 
   it('should refuse a discovery record at any other stage', () => {
@@ -454,7 +638,7 @@ describe('recordedDiscovery', () => {
 });
 
 describe('triageChildOf', () => {
-  const task = { title: 'Fix the login page for everyone today please', ask: { text: 'x', source: 'owner' } };
+  const task = { id: 'F1', title: 'Fix the login page for everyone today please' } as const;
 
   it('should make an emergency mitigation of at most five words, marked emergency', () => {
     // Act
@@ -464,6 +648,31 @@ describe('triageChildOf', () => {
     should(child).containEql({ purpose: 'mitigate', kind: 'act', emergency: true });
     should(child?.title.split(/\s+/u).length).be.belowOrEqual(5);
     should(child?.title.startsWith('Mitigate: ')).equal(true);
+    should(child?.origin).deepEqual({ kind: 'mitigation', of: 'F1' });
+    should(child?.brief).containEql('Fix the login page for everyone today please');
+  });
+
+  it('should fit a generated title to the title schema: five words, 200 characters, cut at a word boundary', () => {
+    // Arrange
+    const oneWord = 'x'.repeat(200);
+    const twoLong = `${'a'.repeat(100)} ${'b'.repeat(100)}`;
+
+    // Act
+    const single = childTitle('Mitigate:', oneWord);
+    const cut = childTitle('Scope:', twoLong);
+    const short = childTitle('Scope:', '  make   it nicer  ');
+    const wide = childTitle('Scope:', 'a b c d e f g');
+    const astral = childTitle('Scope:', '😀'.repeat(150));
+
+    // Assert
+    should(single.length).be.belowOrEqual(200);
+    should(single).equal(`Mitigate: ${'x'.repeat(190)}`);
+    should(cut).equal(`Scope: ${'a'.repeat(100)}`);
+    should(short).equal('Scope: make it nicer');
+    should(wide).equal('Scope: a b c d');
+    should(astral.length).be.belowOrEqual(200);
+    should(astral.isWellFormed()).equal(true);
+    should(triageChildOf({ id: 'F1', title: oneWord }, 'mitigate-first')?.title.length).be.belowOrEqual(200);
   });
 
   it('should make a scoping find-out for a vague task, and nothing for the spec and discovery routes', () => {

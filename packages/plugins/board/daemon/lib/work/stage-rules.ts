@@ -17,13 +17,16 @@ import {
   type CardStage,
   CARD_PHASES,
   discoveryDone,
+  formatTaskRef,
   isDone,
+  MAX_TASK_TITLE_LENGTH,
   moveTo,
   phaseContextOf,
   routeAfterTriage,
   trackAssumptions,
   type TrackedAssumption,
   type Task,
+  type TaskId,
   type TriageRecord,
   type TriageRoute,
   type WorkBlock,
@@ -31,6 +34,7 @@ import {
   type WorkDiscoveryRecord,
   type WorkKind,
 } from '../../../contract/index.ts';
+import type { Waiting } from './dependencies.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -86,15 +90,18 @@ export const triagedWork = (
     );
   const tracked = trackAssumptions(record.assumptions);
   if (!tracked.ok) return refuse(tracked.error.reason);
+  // A task made to mitigate an emergency IS the emergency's first step: its own triage keeps the emergency whatever the
+  // record says, and routes by clarity alone, so it never makes a mitigation of its own (one child, not a chain).
+  const mitigation = task.work?.origin?.kind === 'mitigation';
   const work: WorkBlock = {
     ...(task.work === undefined ? {} : withoutTriageFacts(task.work)),
     kind: record.kind,
     stage: 'triage',
     triage: record,
     discovery: { outcome: null, assumptions: [...tracked.value] },
-    ...(record.emergency ? { emergency: true } : {}),
+    ...(record.emergency || mitigation ? { emergency: true } : {}),
   };
-  return boardOk({ work, route: routeAfterTriage(record) });
+  return boardOk({ work, route: routeAfterTriage(mitigation ? { ...record, emergency: false } : record) });
 };
 
 /** Which of the facts a spec holds a move reads. E3 fills this from the parsed spec; until a spec can be written, neither holds. */
@@ -127,7 +134,14 @@ export const recordedDiscovery = (
   const assumptions: readonly TrackedAssumption[] = added.value.map(assumption =>
     settle.has(assumption.text) ? { ...assumption, status: 'settled' as const } : assumption,
   );
-  const outcome = record.outcome ?? discovery.outcome;
+  // A second fan-out adds to the first: every task discovery fanned into stays named, so none of its waits is forgotten.
+  const outcome =
+    record.outcome?.outcome === 'fanned-out' && discovery.outcome?.outcome === 'fanned-out'
+      ? {
+          outcome: 'fanned-out' as const,
+          children: [...new Set([...discovery.outcome.children, ...record.outcome.children])],
+        }
+      : (record.outcome ?? discovery.outcome);
   if (record.outcome?.outcome === 'clear' && !discoveryDone(assumptions))
     return refuse(
       'a clear discovery has no blocking assumption left open: settle each one (by its text) in the same record, or end it inconclusive',
@@ -145,6 +159,32 @@ export interface StageChange {
 
 const PHASES_WITH_OUTCOME: readonly CardStage[] = ['discovery'];
 
+/** The stages whose entry needs every dependency done: the work itself and what follows it. */
+const NEEDS_UNBLOCKED: readonly CardStage[] = ['work', 'built', 'proven', 'done'];
+
+/**
+ * The tracked list a move starts from: what is stored, or (a task whose block never held one) triage's own assumptions,
+ * all open. A stored list that lacks an assumption triage raised is refused with a sentence: a move writes the list it
+ * reads back, so moving on a short list would lose the assumption for good.
+ */
+const trackedDiscovery = (
+  task: Task,
+  work: WorkBlock,
+  triage: TriageRecord,
+): BoardResult<WorkDiscovery, WorkRefusal> => {
+  if (work.discovery === undefined) {
+    const started = trackAssumptions(triage.assumptions);
+    return started.ok ? boardOk({ outcome: null, assumptions: [...started.value] }) : refuse(started.error.reason);
+  }
+  const have = new Set(work.discovery.assumptions.map(assumption => assumption.text));
+  const lost = triage.assumptions.find(assumption => !have.has(assumption.text));
+  return lost === undefined
+    ? boardOk(work.discovery)
+    : refuse(
+        `&${task.id} tracks too few assumptions: triage raised "${lost.text}" and the tracked list does not hold it, so it is not moved; ask the owner to repair the task`,
+      );
+};
+
 const kindWord = (kind: WorkKind): string => `${kind} task`;
 
 /**
@@ -159,6 +199,7 @@ export const stagedWork = (
     readonly discovery?: WorkDiscoveryRecord | undefined;
   },
   now: string,
+  waiting: readonly Waiting[] = [],
 ): BoardResult<StageChange, WorkRefusal> => {
   const work = task.work;
   if (work === undefined) return refuse(`&${task.id} has not been triaged: write its triage first (fy task triage)`);
@@ -168,10 +209,22 @@ export const stagedWork = (
   if (forbidden !== undefined) return refuse(forbidden);
   const from = work.stage;
   const reason = request.reason ?? null;
-  let discovery: WorkDiscovery = work.discovery ?? { outcome: null, assumptions: [] };
+  const tracked = trackedDiscovery(task, work, work.triage);
+  if (!tracked.ok) return tracked;
+  let discovery: WorkDiscovery = tracked.value;
+  const open = new Set(waiting.map(each => each.ref.id));
   if (request.discovery !== undefined) {
     if (!PHASES_WITH_OUTCOME.includes(from))
       return refuse(`discovery is recorded while a task stands in discovery; &${task.id} is at ${from}`);
+    // A discovery that fanned out ends only when the tasks it fanned into are done: until then it is neither clear nor inconclusive.
+    const ends = request.discovery.outcome?.outcome;
+    const fanned = discovery.outcome?.outcome === 'fanned-out' ? discovery.outcome.children : [];
+    const holding = fanned.filter(child => open.has(child));
+    if ((ends === 'clear' || ends === 'inconclusive') && holding.length > 0)
+      return refuse(
+        `&${task.id} fanned out into ${holding.map(child => `&${child}`).join(', ')}, which ${holding.length === 1 ? 'is' : 'are'} not done: record ${ends} when they are`,
+        'blocked-by',
+      );
     const recorded = recordedDiscovery(discovery, request.discovery);
     if (!recorded.ok) return recorded;
     discovery = recorded.value;
@@ -190,6 +243,17 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  const mitigating = waiting.find(each => each.mitigation);
+  if (from === 'triage' && (to === 'discovery' || to === 'spec') && mitigating !== undefined)
+    return refuse(
+      `&${task.id} is an emergency: it does not leave triage until its mitigation ${formatTaskRef(mitigating.ref)} is done (mitigate first, then investigate)`,
+      'blocked-by',
+    );
+  if (NEEDS_UNBLOCKED.includes(to) && waiting.length > 0)
+    return refuse(
+      `&${task.id} cannot start ${to} while it waits on ${waiting.map(each => formatTaskRef(each.ref)).join(', ')}`,
+      'blocked-by',
+    );
   const milestones = {
     ...work.milestones,
     ...(to === 'built' && work.milestones?.builtAt === undefined ? { builtAt: now } : {}),
@@ -224,33 +288,53 @@ export interface TriageChild {
   readonly title: string;
   readonly emergency: boolean;
   readonly brief: string;
+  /** Stored on the child: why it exists (a mitigation names the task whose emergency it stops). */
+  readonly origin?: { readonly kind: 'mitigation'; readonly of: TaskId };
 }
 
-const words = (text: string, count: number): string => text.trim().split(/\s+/u).slice(0, count).join(' ');
+/** The most words a task title holds (the title schema's rule). */
+const MAX_TITLE_WORDS = 5;
+
+/**
+ * `prefix` (one word) and as much of the parent's title as the title schema takes: at most five words in all and
+ * {@link MAX_TASK_TITLE_LENGTH} characters, cut at a word boundary. A first word that alone is too long is cut at the limit,
+ * the one place there is no boundary to cut at. The full parent title goes in the child's brief.
+ */
+export const childTitle = (prefix: string, parentTitle: string): string => {
+  const room = MAX_TASK_TITLE_LENGTH - prefix.length - 1;
+  const [first = '', ...rest] = parentTitle.trim().split(/\s+/u);
+  const letters = Array.from(first);
+  while (letters.join('').length > room) letters.pop();
+  let body = letters.join('');
+  for (const word of rest.slice(0, MAX_TITLE_WORDS - 2)) {
+    if (body.length + 1 + word.length > room) break;
+    body = `${body} ${word}`;
+  }
+  return `${prefix} ${body}`;
+};
 
 /**
  * The child a route calls for, if any. An emergency goes first whatever the clarity (`routeAfterTriage`): its mitigation is
  * an `act` child marked emergency. A vague task gets a `find-out` child of inquiry `scoping`, the lead being its owner.
  */
-export const triageChildOf = (task: Pick<Task, 'title' | 'ask'>, route: TriageRoute): TriageChild | null => {
+export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRoute): TriageChild | null => {
   switch (route) {
     case 'mitigate-first':
       return {
         purpose: 'mitigate',
         kind: 'act',
-        title: `Mitigate: ${words(task.title, 4)}`,
+        title: childTitle('Mitigate:', task.title),
         emergency: true,
-        brief:
-          'Stop the harm first: mitigate, then investigate, then make the real fix. Write the steps (each with its check and its undo) in the spec.',
+        origin: { kind: 'mitigation', of: task.id },
+        brief: `Parent task: ${task.title}\n\nStop the harm first: mitigate, then investigate, then make the real fix. Write the steps (each with its check and its undo) in the spec.`,
       };
     case 'scoping-with-owner':
       return {
         purpose: 'scope',
         kind: 'find-out',
-        title: `Scope: ${words(task.title, 4)}`,
+        title: childTitle('Scope:', task.title),
         emergency: false,
-        brief:
-          'Inquiry: scoping. The goal is unclear: find out with the owner what is in and out, the smallest useful slice and the open choices. The parent task waits for the answer.',
+        brief: `Parent task: ${task.title}\n\nInquiry: scoping. The goal is unclear: find out with the owner what is in and out, the smallest useful slice and the open choices. The parent task waits for the answer.`,
       };
     case 'spec':
     case 'discovery':

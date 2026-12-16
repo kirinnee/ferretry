@@ -36,6 +36,7 @@ import {
   type PrObservation,
   type PrUpdate,
 } from '../board/index.ts';
+import { mayBeBuiltByMerge } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   taskCategory,
@@ -45,7 +46,7 @@ import {
   jittered,
   MAX_COMPARES_PER_TICK,
   MAX_REPOSITORIES_PER_TICK,
-  needsPoll,
+  needsPollFor,
   PROJECT_REMOTES_TTL_MS,
   pollDelay,
   prKey,
@@ -320,7 +321,7 @@ export class GitHubWatcher {
       return created;
     };
     for (const task of watched) {
-      for (const pr of task.links.prs.filter(needsPoll)) {
+      for (const pr of task.links.prs.filter(each => needsPollFor(task, each))) {
         const poll = entry(pr.repo);
         poll.numbers.add(pr.number);
         if (pr.state !== 'open') poll.releases = true;
@@ -513,7 +514,9 @@ export class GitHubWatcher {
       index,
       laneSets,
     });
-    return dry.task !== null;
+    // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
+    // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more.
+    return dry.task !== null || mayBeBuiltByMerge(task);
   }
 
   /** Writes one task's update and queues its nudges. `true` when the task was written. */

@@ -83,22 +83,34 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     expect(child).toMatch(/^F[1-9][0-9]*$/);
 
     const stored = await store.get(child as never);
-    expect(stored?.work).toEqual({ kind: 'act', stage: 'triage', emergency: true, priority: 'urgent' });
+    expect(stored?.work).toEqual({
+      kind: 'act',
+      stage: 'triage',
+      emergency: true,
+      priority: 'urgent',
+      origin: { kind: 'mitigation', of: made.id },
+    });
     expect(stored?.parent).toEqual({ id: made.id });
     const parent = await store.get(made.id as never);
     expect(parent?.dependsOn.map(each => each.task.id)).toEqual([child]);
 
-    // The parent may not start while the mitigation is open.
-    for (const stage of ['spec']) {
-      const ok = await host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: { stage }, ...owner });
-      expect(ok.status).toBe(200);
-    }
+    // The parent does not leave triage while the mitigation is open: mitigate first, then investigate.
     const blocked = await host.request('POST', `/v1/board/tasks/${made.id}/stage`, {
-      body: { stage: 'work' },
+      body: { stage: 'spec' },
       ...owner,
     });
     expect(blocked.status).toBe(409);
     expect(blocked.json<{ code: string }>().code).toBe('blocked-by');
+    expect(blocked.json<{ error: string }>().error).toContain('mitigation');
+
+    // The mitigation's own triage keeps its emergency and makes no mitigation of its own.
+    const again = await host.request('POST', `/v1/board/tasks/${child}/triage`, {
+      body: { triage: { ...CLEAR, kind: 'act' } },
+      ...owner,
+    });
+    expect(again.status).toBe(200);
+    expect(again.json<Answer>().made).toEqual([]);
+    expect((await store.get(child as never))?.work?.emergency).toBe(true);
   });
 
   test('refusals are answered with their code: a bad body, a missing task, a stage the table refuses, failed', async () => {
@@ -140,6 +152,87 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
       headers: as('ferret:f1'),
     });
     expect(holder.status).toBe(200);
+  });
+
+  test('a triage that is refused leaves no child, and one that is accepted makes exactly one (clear, then emergency)', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const triage = (body: unknown, id = 'a') =>
+      host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
+        body: body as never,
+        headers: { ...as('owner'), 'x-fy-request-id': id },
+      });
+
+    expect((await triage({ triage: CLEAR }, 'clear')).status).toBe(200);
+    const emergency = await triage({ triage: { ...CLEAR, emergency: true } }, 'emergency');
+
+    expect(emergency.status).toBe(200);
+    expect(emergency.json<Answer>().made.length).toBe(1);
+    const parent = await store.get(made.id as never);
+    expect(parent?.dependsOn.length).toBe(1);
+    expect((await store.childrenOf([made.id as never])).length).toBe(1);
+
+    // The same two requests again answer the FIRST write each time, whatever was triaged since.
+    const replayClear = await triage({ triage: CLEAR }, 'clear');
+    expect(replayClear.json<Answer>().route).toBe('spec');
+    expect(replayClear.json<Answer>().made).toEqual([]);
+    const replayEmergency = await triage({ triage: { ...CLEAR, emergency: true } }, 'emergency');
+    expect(replayEmergency.json<Answer>().route).toBe('mitigate-first');
+    expect(replayEmergency.json<Answer>().made).toEqual(emergency.json<Answer>().made);
+    expect((await store.childrenOf([made.id as never])).length).toBe(1);
+  });
+
+  test('a one-word 200-character title still makes its child: the generated title fits the title schema', async () => {
+    const { host } = await boot();
+    const long = 'x'.repeat(200);
+    const made = await makeTask(host, { title: long });
+
+    const emergency = await host.request('POST', `/v1/board/tasks/${made.id}/triage`, {
+      body: { triage: { ...CLEAR, emergency: true } },
+      ...owner,
+    });
+
+    expect(emergency.status).toBe(200);
+    const child = emergency.json<Answer>().made[0]?.id ?? '';
+    const read = await host.request('GET', `/v1/board/tasks/${child}`, owner);
+    expect(read.json<{ task: { title: string } }>().task.title.length).toBeLessThanOrEqual(200);
+  });
+
+  test('a discovery that fanned out waits on its own children, and a task that is not its own is refused', async () => {
+    const { host, store } = await boot();
+    const made = await makeTask(host);
+    const stranger = await makeTask(host, { title: 'Somebody else' });
+    const kid = await makeTask(host, { title: 'Add logging', parent: { id: made.id } });
+    const partly = {
+      ...CLEAR,
+      clarity: {
+        ...CLEAR.clarity,
+        answers: { ...CLEAR.clarity.answers, approachKnown: false, noBlockingUnknowns: false },
+      },
+      assumptions: [{ text: 'the queue is the cause', blocking: true }],
+      discovery: ['investigation'],
+    };
+    const post = (path: string, body: unknown) =>
+      host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body: body as never, ...owner });
+    await post('triage', { triage: partly });
+    expect((await post('stage', { stage: 'discovery' })).status).toBe(200);
+    const fan = (children: string[]) => ({
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'fanned-out', children } },
+    });
+
+    const refused = await post('stage', fan([stranger.id]));
+    const fanned = await post('stage', fan([kid.id]));
+    const clear = await post('stage', {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'] },
+    });
+
+    expect(refused.status).toBe(400);
+    expect(fanned.status).toBe(200);
+    expect((await store.get(made.id as never))?.dependsOn).toEqual([{ task: { id: kid.id }, until: 'shipped' }]);
+    expect(clear.status).toBe(409);
+    expect(clear.json<{ code: string }>().code).toBe('blocked-by');
   });
 
   test('a retried request carrying the same id answers the first one and writes nothing more', async () => {

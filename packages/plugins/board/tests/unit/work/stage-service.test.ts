@@ -13,6 +13,9 @@ const STRANGER: BoardCaller = { kind: 'ferret', ferret: 'stranger' };
 
 const F1 = 'F1' as TaskId;
 const F2 = 'F2' as TaskId;
+const F3 = 'F3' as TaskId;
+const F4 = 'F4' as TaskId;
+const F8 = 'F8' as TaskId;
 
 const vague: TriageRecord = triage({
   clarity: clarity({ doneCheckable: false, noBlockingUnknowns: false }, true),
@@ -107,7 +110,13 @@ describe('WorkService.triage', () => {
     should(answer.made).deepEqual([{ id: 'F2' }]);
     should(child.title).equal('Mitigate: Login is down');
     should(child.kind).equal('feature');
-    should(child.work).deepEqual({ kind: 'act', stage: 'triage', emergency: true, priority: 'urgent' });
+    should(child.work).deepEqual({
+      kind: 'act',
+      stage: 'triage',
+      emergency: true,
+      priority: 'urgent',
+      origin: { kind: 'mitigation', of: 'F1' },
+    });
     should(child.parent).deepEqual({ id: 'F1' });
     should(child.owner).equal('lead');
     should(child.visibility).equal('private');
@@ -200,25 +209,27 @@ describe('WorkService.triage', () => {
     should(again.made).deepEqual([{ id: 'F2' }]);
   });
 
-  it('should make ONE child when the parent write failed after the child was made and the call is made again', async () => {
+  it('should leave no child behind when the parent write fails, and make exactly one when the call is made again', async () => {
     // Arrange: the first attempt cannot store the parent
     const world = workWorld([boardTask()]);
     const real = world.store.write.bind(world.store);
     let failing = true;
-    world.store.write = async (id, decide, stamp) => {
+    world.store.write = async (id, decide, stamp, options) => {
       if (failing && id === F1) {
         failing = false;
         throw new Error('the disk went away');
       }
-      return await real(id, decide, stamp);
+      return await real(id, decide, stamp, options);
     };
 
     // Act
     const first = await refusalOrError(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+    const afterFirst = [...world.store.cards.keys()];
     const second = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
 
     // Assert
     should(first.message).equal('the disk went away');
+    should(afterFirst).deepEqual(['F1']);
     should([...world.store.cards.keys()].toSorted()).deepEqual(['F1', 'F2']);
     should(second.made).deepEqual([{ id: 'F2' }]);
     should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
@@ -374,24 +385,102 @@ describe('WorkService.move', () => {
     ]);
   });
 
-  it('should refuse a fan-out into a task that is not there or into itself', async () => {
+  const own = (id: string, overrides: Partial<Task> = {}): Task =>
+    boardTask({ id: id as TaskId, parent: { id: F1 }, ...overrides });
+  const fan = (children: string[]): WorkStageRequest => ({
+    stage: 'discovery',
+    discovery: { outcome: { outcome: 'fanned-out', children }, settle: [], add: [] },
+  });
+
+  it('should refuse a fan-out into a task that is not there, into itself, or into one that is not its own', async () => {
     // Arrange
-    const world = workWorld([at('discovery', partly), boardTask({ id: 'F3' })]);
-    const fan = (children: string[]): WorkStageRequest => ({
-      stage: 'discovery',
-      discovery: { outcome: { outcome: 'fanned-out', children }, settle: [], add: [] },
-    });
+    const world = workWorld([at('discovery', partly), own('F3'), boardTask({ id: 'F4' })]);
 
     // Act
     const missing = await refusal(world.work.move(F1, fan(['F9']), OWNER));
     const itself = await refusal(world.work.move(F1, fan(['F1']), OWNER));
+    const stranger = await refusal(world.work.move(F1, fan(['F3', 'F4']), OWNER));
     const fine = await world.work.move(F1, fan(['F3']), OWNER);
 
     // Assert
     should(missing.message).containEql('&F9');
     should(itself.message).containEql('itself');
+    should(stranger.message).containEql('&F4 is not under &F1');
     should(fine.card.work?.stage).equal('discovery');
     should(fine.card.work?.discovery?.outcome).deepEqual({ outcome: 'fanned-out', children: ['F3'] });
+  });
+
+  it('should hold a fanned-out discovery on each child in the same write: clear and inconclusive wait until the children are done (D8)', async () => {
+    // Arrange
+    const world = workWorld([at('discovery', partly), own('F3'), own('F4')]);
+    const clear: WorkStageRequest = {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'clear' }, settle: ['the queue is the cause'], add: [] },
+    };
+    const inconclusive: WorkStageRequest = {
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'inconclusive', learned: 'not yet', options: ['park'] }, settle: [], add: [] },
+    };
+
+    // Act
+    await world.work.move(F1, fan(['F3', 'F4']), OWNER);
+    const waits = stored(world, F1).dependsOn;
+    const heldClear = await refusal(world.work.move(F1, clear, OWNER));
+    const heldInconclusive = await refusal(world.work.move(F1, inconclusive, OWNER));
+    const heldMove = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
+    world.store.cards.set(F3, workTask({ kind: 'act', stage: 'done' }, { id: F3, parent: { id: F1 } }));
+    const half = await refusal(world.work.move(F1, clear, OWNER));
+    world.store.cards.set(F4, workTask({ kind: 'act', stage: 'done' }, { id: F4, parent: { id: F1 } }));
+    await world.work.move(F1, clear, OWNER);
+    const moved = await world.work.move(F1, { stage: 'spec' }, OWNER);
+
+    // Assert
+    should(waits).deepEqual([
+      { task: { id: 'F3' }, until: 'shipped' },
+      { task: { id: 'F4' }, until: 'shipped' },
+    ]);
+    should(stored(world, F1).history.filter(event => event.type === 'depended').length).equal(2);
+    should(heldClear.code).equal('blocked-by');
+    should(heldClear.message).containEql('&F3, &F4');
+    should(heldInconclusive.code).equal('blocked-by');
+    should(heldMove.code).equal('invalid');
+    should(half.message).containEql('&F4');
+    should(moved.card.work?.stage).equal('spec');
+  });
+
+  it('should add no second wait for a child it already waits on, and refuse a dropped child and a loop', async () => {
+    // Arrange
+    const gone = own('F5', { dropped: { reason: 'not needed', at: NOW } });
+    const loop = own('F6', { dependsOn: [{ task: { id: 'F1' }, until: 'shipped' as const }] });
+    const world = workWorld([at('discovery', partly), own('F3'), gone, loop]);
+
+    // Act
+    await world.work.move(F1, fan(['F3']), OWNER);
+    await world.work.move(F1, fan(['F3']), OWNER);
+    const dropped = await refusal(world.work.move(F1, fan(['F5']), OWNER));
+    const looped = await refusal(world.work.move(F1, fan(['F6']), OWNER));
+
+    // Assert
+    should(stored(world, F1).dependsOn.length).equal(1);
+    should(dropped.message).containEql('&F5 is dropped');
+    should(looped.message).containEql('close a loop');
+  });
+
+  it('should refuse a fan-out that would pass the dependency limit, and write nothing', async () => {
+    // Arrange
+    const crowded = at('discovery', partly);
+    const full = {
+      ...crowded,
+      dependsOn: Array.from({ length: 128 }, (_, at) => ({ task: { id: `F${at + 100}` }, until: 'shipped' as const })),
+    };
+    const world = workWorld([full, own('F3')]);
+
+    // Act
+    const error = await refusal(world.work.move(F1, fan(['F3']), OWNER));
+
+    // Assert
+    should(error.code).equal('invalid');
+    should(stored(world, F1)).equal(full);
   });
 
   it('should let the ferret holding a task move it, and refuse one that only reads it', async () => {
@@ -449,5 +538,299 @@ describe('WorkService.move', () => {
 
     // Assert
     should(asked).deepEqual(['spec>ready']);
+  });
+});
+
+describe('WorkService.triage: the record, the child and the wait are ONE write', () => {
+  it('should leave no child when card.moving vetoes the lane move, and keep the task as it was', async () => {
+    // Arrange
+    const world = workWorld([boardTask()], { moving: async () => ({ allow: false, reason: 'not now' }) });
+    const before = stored(world, F1);
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+
+    // Assert
+    should(error.message).equal('not now');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
+    should(stored(world, F1)).equal(before);
+  });
+
+  it('should leave no child when the parent already waits on 128 tasks (the dependency limit)', async () => {
+    // Arrange
+    const crowded = {
+      ...boardTask(),
+      dependsOn: Array.from({ length: 128 }, (_, at) => ({ task: { id: `F${at + 100}` }, until: 'shipped' as const })),
+    };
+    const world = workWorld([crowded]);
+
+    // Act
+    const emergency = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD));
+    const scoping = await refusal(world.work.triage(F1, { triage: vague }, LEAD));
+
+    // Assert
+    should(emergency.code).equal('invalid');
+    should(scoping.code).equal('invalid');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
+    should(stored(world, F1)).equal(crowded);
+  });
+
+  it('should let a clear task be triaged again as an emergency while it has no work under it: one child, one record', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    await world.work.triage(F1, { triage: triage() }, LEAD, 'first');
+
+    // Act
+    const second = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'second');
+
+    // Assert
+    should(second.route).equal('mitigate-first');
+    should(second.made).deepEqual([{ id: 'F2' }]);
+    should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
+    should(stored(world, F2).work?.origin).deepEqual({ kind: 'mitigation', of: 'F1' });
+  });
+
+  it('should fit the child title to the title schema for a one-word 200-character title, and keep the whole one in the brief', async () => {
+    // Arrange
+    const long = 'x'.repeat(200);
+    const world = workWorld([boardTask({ title: long }), boardTask({ id: 'F5', title: long })]);
+
+    // Act
+    const emergency = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+    const scoping = await world.work.triage('F5' as TaskId, { triage: vague }, LEAD);
+
+    // Assert
+    should(emergency.made.length + scoping.made.length).equal(2);
+    for (const made of [...emergency.made, ...scoping.made]) {
+      const child = stored(world, made.id as TaskId);
+      should(child.title.length).be.belowOrEqual(200);
+      should(child.brief).containEql(long);
+    }
+  });
+});
+
+describe('WorkService: a task made to mitigate an emergency', () => {
+  it('should keep its emergency and urgency through its own triage, with or without --emergency, and make no mitigation of its own', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+
+    // Act
+    const plain = await world.work.triage(F2, { triage: triage({ kind: 'act' }) }, LEAD);
+    const again = await world.work.triage(F2, { triage: triage({ kind: 'act', emergency: true }) }, LEAD);
+
+    // Assert
+    should([...world.store.cards.keys()].toSorted()).deepEqual(['F1', 'F2']);
+    should([plain.route, again.route]).deepEqual(['spec', 'spec']);
+    should(stored(world, F2).work).containEql({
+      kind: 'act',
+      stage: 'triage',
+      emergency: true,
+      priority: 'urgent',
+      origin: { kind: 'mitigation', of: 'F1' },
+    });
+  });
+
+  it('should keep the parent in triage while its mitigation is open: not to discovery, not to the spec', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ id: 'F1' }), boardTask({ id: 'F7' })]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+    await world.work.triage('F7' as TaskId, { triage: partly }, LEAD);
+    await world.work.triage('F7' as TaskId, { triage: { ...partly, emergency: true } }, LEAD);
+
+    // Act
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+    const discovery = await refusal(world.work.move('F7' as TaskId, { stage: 'discovery' }, LEAD));
+    // the mitigation of F1 is the first task the counter issues after F7: F8
+    world.store.cards.set(
+      F8,
+      workTask(
+        { kind: 'act', stage: 'done', origin: { kind: 'mitigation', of: 'F1' } },
+        { id: F8, parent: { id: F1 } },
+      ),
+    );
+    const moved = await world.work.move(F1, { stage: 'spec' }, LEAD);
+
+    // Assert
+    should(spec.code).equal('blocked-by');
+    should(spec.message).containEql('mitigation &F8');
+    should(discovery.message).containEql('mitigation');
+    should(moved.card.work?.stage).equal('spec');
+  });
+});
+
+describe('WorkService: a replayed request answers the first one', () => {
+  it('should answer a triage replay with ITS OWN route and children, not the newest triage’s', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    const first = await world.work.triage(F1, { triage: triage() }, LEAD, 'clear');
+    await world.work.triage(F1, { triage: partly }, LEAD, 'partly');
+
+    // Act
+    const again = await world.work.triage(F1, { triage: triage() }, LEAD, 'clear');
+
+    // Assert
+    should(first.route).equal('spec');
+    should(again.route).equal('spec');
+    should(again.made).deepEqual([]);
+    should(stored(world, F1).history.filter(event => event.type === 'triaged').length).equal(2);
+  });
+
+  it('should answer a stage replay with no route, even after a triage answered another route', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    await world.work.triage(F1, { triage: triage() }, LEAD);
+    const first = await world.work.move(F1, { stage: 'spec' }, LEAD, 'to-spec');
+
+    // Act
+    const again = await world.work.move(F1, { stage: 'spec' }, LEAD, 'to-spec');
+
+    // Assert
+    should(first.route).equal(undefined);
+    should(again.route).equal(undefined);
+    should(again.made).deepEqual([]);
+    should(stored(world, F1).history.filter(event => event.type === 'staged').length).equal(1);
+  });
+
+  it('should answer a stage replay before checks that can change after the commit: a dependency added later', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage() } }]);
+    await world.work.move(F1, { stage: 'work' }, OWNER, 'start');
+    const started = stored(world, F1);
+    world.store.cards.set(F1, { ...started, dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] });
+    world.store.cards.set('F9' as TaskId, boardTask({ id: 'F9' }));
+
+    // Act
+    const again = await world.work.move(F1, { stage: 'work' }, OWNER, 'start');
+
+    // Assert
+    should(again.card.work?.stage).equal('work');
+  });
+
+  it('should refuse the same request id with another body', async () => {
+    // Arrange
+    const world = workWorld([boardTask()]);
+    await world.work.triage(F1, { triage: triage() }, LEAD, 'k');
+
+    // Act / Assert
+    await should(world.work.triage(F1, { triage: partly }, LEAD, 'k')).rejected();
+  });
+});
+
+describe('WorkService.move: the dependency rule is read inside the write', () => {
+  it('should refuse the work when a dependency was added after the caller looked and before the write', async () => {
+    // Arrange
+    const world = workWorld([
+      { ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage() } },
+      boardTask({ id: 'F2' }),
+    ]);
+    const real = world.store.write.bind(world.store);
+    world.store.write = async (id, decide, stamp, options) => {
+      const held = world.store.cards.get(id);
+      if (held !== undefined)
+        world.store.cards.set(id, { ...held, dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
+      return await real(id, decide, stamp, options);
+    };
+
+    // Act
+    const error = await refusal(world.work.move(F1, { stage: 'work' }, OWNER));
+
+    // Assert
+    should(error.code).equal('blocked-by');
+    should(stored(world, F1).work?.stage).equal('spec');
+  });
+});
+
+describe('WorkService.move: tracked assumptions', () => {
+  it('should start tracking triage’s assumptions when none are stored, so a clear with nothing settled is refused', async () => {
+    // Arrange
+    const task = boardTask({ work: { kind: 'make', stage: 'discovery', triage: partly } });
+    const world = workWorld([task]);
+
+    // Act
+    const error = await refusal(
+      world.work.move(
+        F1,
+        { stage: 'discovery', discovery: { outcome: { outcome: 'clear' }, settle: [], add: [] } },
+        OWNER,
+      ),
+    );
+
+    // Assert
+    should(error.message).containEql('no blocking assumption left open');
+    should(stored(world, F1)).equal(task);
+  });
+
+  it('should refuse a move on a tracked list that is missing an assumption triage raised', async () => {
+    // Arrange
+    const world = workWorld([
+      boardTask({
+        work: { kind: 'make', stage: 'discovery', triage: partly, discovery: { outcome: null, assumptions: [] } },
+      }),
+    ]);
+
+    // Act
+    const error = await refusal(world.work.move(F1, { stage: 'parked' }, OWNER));
+
+    // Assert
+    should(error.message).containEql('tracks too few assumptions');
+  });
+});
+
+describe('WorkService: a task that changes under a write, and a request that races its own replay', () => {
+  it('should refuse a triage whose route changed between the first look and the write, and make nothing', async () => {
+    // Arrange: between the look and the write the task became a mitigation, whose triage makes no mitigation of its own
+    const world = workWorld([boardTask()]);
+    const real = world.store.write.bind(world.store);
+    world.store.write = async (id, decide, stamp, options) => {
+      const held = world.store.cards.get(id) as Task;
+      world.store.cards.set(id, {
+        ...held,
+        work: { kind: 'act', stage: 'triage', origin: { kind: 'mitigation', of: 'F9' } },
+      });
+      return await real(id, decide, stamp, options);
+    };
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage({ kind: 'act', emergency: true }) }, LEAD));
+
+    // Assert
+    should(error.code).equal('version-conflict');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
+  });
+
+  it('should answer a triage that lost the race to its own replay with the first write’s route and children', async () => {
+    // Arrange: the same request is written twice inside the store: the second is the replay
+    const world = workWorld([boardTask()]);
+    const real = world.store.write.bind(world.store);
+    world.store.write = async (id, decide, stamp, options) => {
+      await real(id, decide, stamp, options);
+      return await real(id, decide, stamp, options);
+    };
+
+    // Act
+    const answer = await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD, 'race');
+
+    // Assert
+    should(answer.route).equal('mitigate-first');
+    should(answer.made).deepEqual([{ id: 'F2' }]);
+    should([...world.store.cards.keys()].toSorted()).deepEqual(['F1', 'F2']);
+  });
+
+  it('should answer a stage move that lost the race to its own replay with the task and no route', async () => {
+    // Arrange
+    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
+    const real = world.store.write.bind(world.store);
+    world.store.write = async (id, decide, stamp, options) => {
+      await real(id, decide, stamp, options);
+      return await real(id, decide, stamp, options);
+    };
+
+    // Act
+    const answer = await world.work.move(F1, { stage: 'spec' }, OWNER, 'race');
+
+    // Assert
+    should(answer.route).equal(undefined);
+    should(answer.card.work?.stage).equal('spec');
   });
 });

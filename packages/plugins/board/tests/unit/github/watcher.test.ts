@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
+import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
 import should from 'should';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import {
@@ -27,6 +27,7 @@ import {
   withHistory,
   world,
 } from '../board/support.ts';
+import { triage } from '../work/fixtures.ts';
 import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
@@ -1052,5 +1053,76 @@ describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
     });
     await ticks(subject, 3);
     should(subject.stored().laneId).equal('implement');
+  });
+});
+
+describe('GitHubWatcher: a Work task whose build waits on a green merge', () => {
+  const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nShip it.\n\n## Built check\n\nmerged green\n' });
+  const mergedLink = (overrides: Partial<PrLink> = {}): PrLink =>
+    link(940, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+      ...overrides,
+    });
+  const work = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
+    withLinks(prs, {
+      laneId: 'doing',
+      work: { kind: 'make', stage: 'work', triage: triage(), spec: SPEC },
+      ...overrides,
+    });
+  const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+
+  it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
+    // Arrange
+    const subject = rig({ cards: [work([mergedLink()])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should keep asking about a merged PR of a task at work even after its release was seen, until the checks decide', async () => {
+    // Arrange: merged with a release, checks still pending in the cache; GitHub now says they passed
+    const pending = mergedLink({ checks: 'pending', releasedIn: RELEASE });
+    const subject = rig({ cards: [work([pending])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(subject.gh.polls()).equal(1);
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().links.prs[0]?.checks).equal('passing');
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should leave a task alone whose spec asks for more, and one that is not at work, without writing', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const subject = rig({
+      cards: [
+        work([mergedLink()], { work: { kind: 'make', stage: 'work', triage: triage(), spec: more } }),
+        work([mergedLink({ url: prUrl(941), number: 941 })], {
+          id: 'F2',
+          work: { kind: 'make', stage: 'spec', triage: triage(), spec: SPEC },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).not.containEql('F2');
+    should(subject.stored().work?.stage).equal('work');
+    should(subject.stored('F2').work?.stage).equal('spec');
   });
 });

@@ -1,10 +1,22 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { type PrLink, type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
-import { asksMergedGreen, githubMoved } from '../../../daemon/lib/work/github-moves.ts';
+import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
+import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon/lib/work/github-moves.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
+import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { triage } from './fixtures.ts';
+
+const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof BoardError) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
 
 const SPEC = [
   '# Make spec',
@@ -16,7 +28,7 @@ const SPEC = [
   '## Built check',
   '',
   '<!-- the command that says it is built -->',
-  'The change is merged green.',
+  'merged green',
   '',
   '## Proven check',
   '',
@@ -46,14 +58,14 @@ const makeTask = (work: Partial<WorkBlock> = {}, prs: readonly PrLink[] = [pr()]
 };
 
 const context = { now: NOW, actor: { kind: 'daemon' } as const };
-const moved = (task: Task, applied: { task: Task | null } = { task: null }) =>
-  githubMoved(task, { ...applied, nudges: [] }, context);
+const moved = async (task: Task, applied: { task: Task | null } = { task: null }, waiting: readonly Waiting[] = []) =>
+  await githubMoved(task, { ...applied, nudges: [] }, context, async () => waiting);
 
 describe('asksMergedGreen', () => {
   it('should read the phrase from the Built check section only, ignoring comments', () => {
     // Arrange
-    const elsewhere = SPEC.replace('The change is merged green.', 'Run the suite.').replace('none', 'merged green');
-    const commented = SPEC.replace('The change is merged green.', '<!-- merged green -->\nRun the suite.');
+    const elsewhere = SPEC.replace('merged green', 'Run the suite.').replace('none', 'merged green');
+    const commented = SPEC.replace('merged green', '<!-- merged green -->\nRun the suite.');
 
     // Act / Assert
     should(asksMergedGreen(SPEC)).equal(true);
@@ -62,15 +74,32 @@ describe('asksMergedGreen', () => {
     should(asksMergedGreen(undefined)).equal(false);
     should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(true);
   });
+
+  it('should ask for the merge ONLY when the section says exactly that: another check, a negation or other words leave it to a person', () => {
+    // Arrange
+    const section = (words: string): string => SPEC.replace('merged green', words);
+
+    // Act / Assert
+    should(asksMergedGreen(section('  merged green  '))).equal(true);
+    should(asksMergedGreen(section('MERGED GREEN'))).equal(true);
+    should(asksMergedGreen(section('Do not mark built when merged green. Run the local smoke test first.'))).equal(
+      false,
+    );
+    should(asksMergedGreen(section('merged green\nand the smoke test passes'))).equal(false);
+    should(asksMergedGreen(section('not merged green'))).equal(false);
+    should(asksMergedGreen(section('The change is merged green.'))).equal(false);
+    should(asksMergedGreen(section('```\nmerged green\n```'))).equal(false);
+    should(asksMergedGreen(SPEC.replace('## Built check', '## Something else'))).equal(false);
+  });
 });
 
 describe('githubMoved', () => {
-  it('should move a make task at work to built when every PR is merged green and the spec asks for it', () => {
+  it('should move a make task at work to built when every PR is merged green and the spec asks for it', async () => {
     // Arrange
     const task = makeTask();
 
     // Act
-    const outcome = moved(task);
+    const outcome = await moved(task);
 
     // Assert
     const next = outcome.task;
@@ -81,13 +110,18 @@ describe('githubMoved', () => {
     should(next?.history.at(-1)?.actor).deepEqual({ kind: 'daemon' });
   });
 
-  it('should build on the task the watcher already changed, and keep what the watcher decided', () => {
+  it('should build on the task the watcher already changed, and keep what the watcher decided', async () => {
     // Arrange
     const task = makeTask();
     const noted = { ...task, title: 'changed by the watcher' };
 
     // Act
-    const outcome = githubMoved(task, { task: noted, nudges: [{ reason: 'ci-failing', message: 'x' }] }, context);
+    const outcome = await githubMoved(
+      task,
+      { task: noted, nudges: [{ reason: 'ci-failing', message: 'x' }] },
+      context,
+      async () => [],
+    );
 
     // Assert
     should(outcome.task?.title).equal('changed by the watcher');
@@ -95,7 +129,7 @@ describe('githubMoved', () => {
     should(outcome.nudges.length).equal(1);
   });
 
-  it('should leave the outcome alone unless all of it holds', () => {
+  it('should leave the outcome alone unless all of it holds', async () => {
     // Arrange
     const cases: readonly Task[] = [
       makeTask({}, [pr({ checks: 'failing' })]),
@@ -111,26 +145,52 @@ describe('githubMoved', () => {
     ];
 
     // Act
-    const results = cases.map(task => moved(task).task);
+    const results = (await Promise.all(cases.map(async task => await moved(task)))).map(outcome => outcome.task);
 
     // Assert
     should(results).deepEqual(cases.map(() => null));
   });
 
-  it('should let go of a PR closed without merging, so the rest decides', () => {
+  it('should let go of a PR closed without merging, so the rest decides', async () => {
     // Arrange
     const task = makeTask({}, [pr({ state: 'closed', mergedAt: null, mergeSha: null }), pr({ number: 3, url: 'u3' })]);
 
     // Act / Assert
-    should(moved(task).task?.work?.stage).equal('built');
+    should((await moved(task)).task?.work?.stage).equal('built');
   });
 
-  it('should not move a task that has no work block', () => {
+  it('should not move a task that has no work block', async () => {
     // Arrange
     const legacy = { ...makeTask(), work: undefined } as Task;
 
     // Act / Assert
-    should(moved(legacy).task).equal(null);
+    should((await moved(legacy)).task).equal(null);
+  });
+});
+
+describe('githubMoved: what the task still waits on', () => {
+  it('should leave the task at work while the shared dependency rule says it still waits on something, and move it once it does not', async () => {
+    // Arrange
+    const waiting: readonly Waiting[] = [{ ref: { id: 'F2' }, mitigation: false }];
+
+    // Act
+    const held = await moved(makeTask(), { task: null }, waiting);
+    const free = await moved(makeTask());
+
+    // Assert
+    should(held.task).equal(null);
+    should(free.task?.work?.stage).equal('built');
+  });
+});
+
+describe('mayBeBuiltByMerge', () => {
+  it('should say a make task at work with every PR merged and green may be built, and nothing else may', () => {
+    // Act / Assert
+    should(mayBeBuiltByMerge(makeTask())).equal(true);
+    should(mayBeBuiltByMerge(makeTask({}, [pr({ checks: 'pending' })]))).equal(false);
+    should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
+    should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
+    should(mayBeBuiltByMerge({ ...makeTask(), work: undefined } as Task)).equal(false);
   });
 });
 
@@ -167,6 +227,34 @@ describe('the watcher write', () => {
     should(task?.links.prs[0]?.state).equal('merged');
     should(task?.history.filter(event => event.type === 'staged').length).equal(1);
     should(again.task).equal(null);
+  });
+
+  it('should leave the stage when the spec asks for more than a green merge, however green it is', async () => {
+    // Arrange
+    const spec = SPEC.replace('merged green', 'Do not mark built when merged green. Run the local smoke test first.');
+    const world = workWorld([
+      { ...open(), work: { ...open().work!, spec: workSpecOf({ version: 1, markdown: spec }) } },
+    ]);
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+  });
+
+  it('should leave the stage while the task still waits on a task that is not done, the way the stage move does', async () => {
+    // Arrange
+    const waiting = { ...open(), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
+    const world = workWorld([waiting, workTask({ kind: 'act', stage: 'work' }, { id: 'F2' })]);
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+    const stage = await refusal(world.work.move('F1' as TaskId, { stage: 'built' }, { kind: 'owner' }));
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(stage.code).equal('blocked-by');
   });
 
   it('should record the merge and leave the stage while the checks are not green', async () => {

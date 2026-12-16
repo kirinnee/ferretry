@@ -56,6 +56,7 @@ import {
   type LaneRef,
   type LeasedBoardEffect,
   type TaskPage,
+  type WriteOptions,
   type WriteStamp,
 } from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
@@ -360,6 +361,11 @@ export class SqliteTaskStore implements BoardStore {
     return seen === undefined || seen.id === '' ? undefined : (seen.id as TaskId);
   }
 
+  async replayed(stamp: WriteStamp): Promise<{ readonly answer: unknown } | undefined> {
+    const seen = await this.replayOf(stamp);
+    return seen === undefined ? undefined : { answer: seen.answer };
+  }
+
   async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
     const window = scope === 'open' ? OPEN_WINDOW : ALL_WINDOW;
     const cards: Task[] = [];
@@ -388,8 +394,9 @@ export class SqliteTaskStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    options: WriteOptions = {},
   ): Promise<T> {
     return await this.options.serial.run(`board:card:${id}`, async () => {
       if (stamp !== undefined) {
@@ -399,50 +406,108 @@ export class SqliteTaskStore implements BoardStore {
           return undefined as T;
         }
       }
-      const loaded = await this.load(id, DEFAULT_TAIL);
-      const decision = await decide(loaded?.task);
-      if (decision.task === null) return decision.result;
-      if (decision.task.id !== id)
-        throw new BoardUnavailableError(`a write to ${id} tried to store ${decision.task.id}`);
-      const parsed = CardSchema.parse(decision.task);
-      const known = loaded?.task.history ?? [];
-      if (
-        parsed.history.length < known.length ||
-        known.some((event, index) => JSON.stringify(event) !== JSON.stringify(parsed.history[index]))
-      )
-        throw new BoardUnavailableError(`a write to ${id} rewrote history that was already stored`);
-      // The facts the card keeps move forward with the events this write adds, from the facts it was read with: never
-      // from a caller's copy, and never from the window.
-      const added = parsed.history.slice(known.length);
-      const task: Task = {
-        ...parsed,
-        facts: applyEvents(loaded === undefined ? factsFromHistory([]) : factsOf(loaded.task), added),
-      };
-      const category = await this.options.categoryOf(task);
-      const links = linkRows(task, this.local);
-      const linksChanged =
-        loaded === undefined || JSON.stringify(linkRows(loaded.task, this.local)) !== JSON.stringify(links);
-      const version = (loaded?.version ?? 0) + 1;
-      // The daemon's own write is named by the card and the version it moves from: deterministic, never random.
-      const request = stamp === undefined ? self(`write:${id}:v${version}`) : stampOf(stamp, { id, version });
-      const own = [...this.cardStatements(task, loaded, category), ...specStatements(task, loaded?.task)];
-      const tree = this.tree.statements(task, loaded?.task, own.length);
-      const sent = await this.db.mutate({
-        request,
-        statements: [
-          ...own,
-          ...tree.statements,
-          ...added.map(eventStatement(id)),
-          ...(linksChanged ? linkStatements(id, links) : []),
-        ],
-        changes: [{ entity: 'card', id, tombstone: false }],
-        outbox: outboxOf(decision.effects),
+      const creates = options.creates ?? [];
+      // Ids are reserved under the counters' own section, taken inside the task's (never the other way round), and held to
+      // the end of the mutation: no create can take the same number between the read and the insert.
+      if (creates.length === 0) return await this.writeHeld(id, decide, stamp, []);
+      return await this.options.serial.run('board:counters', async () => {
+        const counted = new Map<string, number>();
+        const reserved: { readonly id: TaskId; readonly prefix: string; readonly next: number }[] = [];
+        for (const kind of creates) {
+          const prefix = TASK_KIND_PREFIX[kind];
+          const next = counted.get(prefix) ?? (await this.nextOf(prefix));
+          if (next > MAX_COUNTER) throw new BoardUnavailableError(`the ${prefix} id counter is exhausted`);
+          counted.set(prefix, next + 1);
+          reserved.push({ id: `${prefix}${next}` as TaskId, prefix, next });
+        }
+        return await this.writeHeld(id, decide, stamp, reserved);
       });
-      await this.tree.refuse(sent, task, tree.depthAt);
-      // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
-      if (this.unwrap(sent).replayed) throw staleError();
-      return decision.result;
     });
+  }
+
+  /** The body of {@link write}, inside the task's section (and the counters', when it reserved ids). */
+  private async writeHeld<T>(
+    id: TaskId,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
+    stamp: WriteStamp | undefined,
+    reserved: readonly { readonly id: TaskId; readonly prefix: string; readonly next: number }[],
+  ): Promise<T> {
+    const loaded = await this.load(id, DEFAULT_TAIL);
+    const decision = await decide(
+      loaded?.task,
+      reserved.map(each => each.id),
+    );
+    const born = decision.created ?? [];
+    if (decision.task === null) {
+      if (born.length > 0) throw new BoardUnavailableError(`a write to ${id} created tasks and stored nothing`);
+      return decision.result;
+    }
+    if (decision.task.id !== id) throw new BoardUnavailableError(`a write to ${id} tried to store ${decision.task.id}`);
+    if (born.length !== reserved.length || reserved.some((each, at) => born[at]?.id !== each.id))
+      throw new BoardUnavailableError(`a write to ${id} did not create exactly the tasks it reserved`);
+    const parsed = CardSchema.parse(decision.task);
+    const known = loaded?.task.history ?? [];
+    if (
+      parsed.history.length < known.length ||
+      known.some((event, index) => JSON.stringify(event) !== JSON.stringify(parsed.history[index]))
+    )
+      throw new BoardUnavailableError(`a write to ${id} rewrote history that was already stored`);
+    // The facts the card keeps move forward with the events this write adds, from the facts it was read with: never
+    // from a caller's copy, and never from the window.
+    const added = parsed.history.slice(known.length);
+    const task: Task = {
+      ...parsed,
+      facts: applyEvents(loaded === undefined ? factsFromHistory([]) : factsOf(loaded.task), added),
+    };
+    const category = await this.options.categoryOf(task);
+    const links = linkRows(task, this.local);
+    const linksChanged =
+      loaded === undefined || JSON.stringify(linkRows(loaded.task, this.local)) !== JSON.stringify(links);
+    const version = (loaded?.version ?? 0) + 1;
+    // The daemon's own write is named by the card and the version it moves from: deterministic, never random.
+    const request =
+      stamp === undefined
+        ? self(`write:${id}:v${version}`)
+        : stampOf(stamp, { id, version, ...(decision.answer === undefined ? {} : { answer: decision.answer }) });
+    const counters = reserved.map(each => counterStatement(each.prefix, each.next));
+    const own = [...this.cardStatements(task, loaded, category), ...specStatements(task, loaded?.task)];
+    const tree = this.tree.statements(task, loaded?.task, counters.length + own.length);
+    const statements = [
+      ...counters,
+      ...own,
+      ...tree.statements,
+      ...added.map(eventStatement(id)),
+      ...(linksChanged ? linkStatements(id, links) : []),
+    ];
+    const guards: { readonly task: Task; readonly depthAt: number | undefined }[] = [{ task, depthAt: tree.depthAt }];
+    for (const each of born) {
+      const child: Task = (() => {
+        const checked = CardSchema.parse(each);
+        return { ...checked, facts: factsFromHistory(checked.history) };
+      })();
+      const childOwn = [
+        ...this.cardStatements(child, undefined, await this.options.categoryOf(child)),
+        ...specStatements(child, undefined),
+      ];
+      const childTree = this.tree.statements(child, undefined, statements.length + childOwn.length);
+      statements.push(
+        ...childOwn,
+        ...childTree.statements,
+        ...child.history.map(eventStatement(child.id)),
+        ...linkStatements(child.id, linkRows(child, this.local)).slice(1),
+      );
+      guards.push({ task: child, depthAt: childTree.depthAt });
+    }
+    const sent = await this.db.mutate({
+      request,
+      statements,
+      changes: [id, ...born.map(each => each.id)].map(each => ({ entity: 'card', id: each, tombstone: false })),
+      outbox: outboxOf(decision.effects),
+    });
+    for (const guard of guards) await this.tree.refuse(sent, guard.task, guard.depthAt);
+    // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
+    if (this.unwrap(sent).replayed) throw staleError();
+    return decision.result;
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -679,7 +744,7 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The answer stored for this stamp, or `undefined` when it was never answered; another digest under its id is refused. */
-  private async replayOf(stamp: WriteStamp): Promise<{ readonly id: string } | undefined> {
+  private async replayOf(stamp: WriteStamp): Promise<{ readonly id: string; readonly answer: unknown } | undefined> {
     const seen = this.unwrap(
       await this.db.read<{ digest: string; result: string }>(
         'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
@@ -689,8 +754,8 @@ export class SqliteTaskStore implements BoardStore {
     if (seen === undefined) return undefined;
     if (seen.digest !== stamp.digest)
       throw new BoardError('invalid', `request ${stamp.requestId} was already used for another request`);
-    const answered = JSON.parse(seen.result) as { id?: unknown } | null;
-    return { id: typeof answered?.id === 'string' ? answered.id : '' };
+    const answered = JSON.parse(seen.result) as { id?: unknown; answer?: unknown } | null;
+    return { id: typeof answered?.id === 'string' ? answered.id : '', answer: answered?.answer ?? undefined };
   }
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
@@ -876,7 +941,10 @@ const parseEvent = (data: string): TaskEvent | undefined => {
 };
 
 /** The request row of a stamped write: its small answer (the card id and the version it reached), never the card. */
-const stampOf = (stamp: WriteStamp, answer: { readonly id: string; readonly version: number }) => ({
+const stampOf = (
+  stamp: WriteStamp,
+  answer: { readonly id: string; readonly version: number; readonly answer?: unknown },
+) => ({
   caller: stamp.caller,
   requestId: stamp.requestId,
   digest: stamp.digest,

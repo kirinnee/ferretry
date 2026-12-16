@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
-import { WorkKindSchema } from './work/kinds.ts';
+import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
@@ -115,6 +115,12 @@ export const WorkBlockSchema = z
     priority: WorkPrioritySchema.optional(),
     /** Marks the task an emergency: it may pause one lower running task to take its slot. */
     emergency: z.boolean().optional(),
+    /**
+     * Why the task exists, when a triage route made it: a mitigation child names the task whose emergency it stops. It is
+     * stored once, at birth, and no later write changes it: it is how a task made for `mitigate-first` is told from one a
+     * person made, so its own triage keeps its emergency and makes no mitigation of its own.
+     */
+    origin: z.strictObject({ kind: z.literal('mitigation'), of: WorkCardIdSchema }).optional(),
     deadline: BoardInstantSchema.optional(),
     /**
      * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),

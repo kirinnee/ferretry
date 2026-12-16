@@ -170,21 +170,28 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
   return { text, inComment: open };
 };
 
+/** What a spec holds under one `## Section`: whether any words are there, and the lines outside comments, in order. */
+interface SectionRead {
+  readonly filled: boolean;
+  readonly lines: readonly string[];
+}
+
 /**
- * The `## Sections` of a spec: name (lower-cased) -> whether it has any words under it. A line counts as words when it
- * is not blank, not a comment and not a fence delimiter: an empty code block is not filling, and a code block that
- * holds text is. A fence closes only on its own character at its own length or longer, and an unclosed one runs to the
- * end, so a heading shown inside a code block is never read as a heading.
+ * The `## Sections` of a spec: name (lower-cased) -> whether it has any words under it, and its lines. A line counts as
+ * words when it is not blank, not a comment and not a fence delimiter: an empty code block is not filling, and a code
+ * block that holds text is. A fence closes only on its own character at its own length or longer, and an unclosed one
+ * runs to the end, so a heading shown inside a code block is never read as a heading.
  */
-const readSections = (markdown: string): ReadonlyMap<string, boolean> => {
-  const sections = new Map<string, boolean>();
-  let current: string | null = null;
+const scanSections = (markdown: string): ReadonlyMap<string, SectionRead> => {
+  const sections = new Map<string, { filled: boolean; lines: string[] }>();
+  let current: { filled: boolean; lines: string[] } | null = null;
   let fence: Fence | null = null;
   let inComment = false;
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
+      if (current !== null) current.lines.push(raw);
       if (closesFence(raw, fence)) fence = null;
-      else if (current !== null && raw.trim() !== '') sections.set(current, true);
+      else if (current !== null && raw.trim() !== '') current.filled = true;
       continue;
     }
     const stripped = stripComments(raw, inComment);
@@ -194,21 +201,36 @@ const readSections = (markdown: string): ReadonlyMap<string, boolean> => {
     // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
     if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
       fence = { char: opener[1].slice(0, 1), length: opener[1].length };
+      current?.lines.push(line);
       continue;
     }
     const heading = HEADING.exec(line);
     if (heading?.[1] !== undefined) {
-      current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
-      sections.set(current, sections.get(current) ?? false);
+      const name = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
+      current = sections.get(name) ?? { filled: false, lines: [] };
+      sections.set(name, current);
       continue;
     }
     if (ANY_HEADING.test(line)) {
       current = null;
       continue;
     }
-    if (current !== null && line.trim() !== '') sections.set(current, true);
+    if (current !== null) {
+      current.lines.push(line);
+      if (line.trim() !== '') current.filled = true;
+    }
   }
   return sections;
+};
+
+/**
+ * The words under one `## Section` of a spec (its name read without case), outside comments, trimmed: what the spec
+ * SAYS there, for a rule that must read a criterion and not just see that one exists. `undefined` when the spec has no
+ * such section. A fence's delimiter lines stay in the text, so a criterion shown in a code block is not the bare phrase.
+ */
+export const sectionText = (markdown: string, name: string): string | undefined => {
+  const found = scanSections(markdown).get(name.toLowerCase());
+  return found === undefined ? undefined : found.lines.join('\n').trim();
 };
 
 /**
@@ -221,6 +243,6 @@ export const validateSpec = (
   markdown: string,
   options: SpecOptions = {},
 ): readonly string[] => {
-  const have = readSections(markdown);
-  return requiredSections(kind, depth, options).filter(name => have.get(name.toLowerCase()) !== true);
+  const have = scanSections(markdown);
+  return requiredSections(kind, depth, options).filter(name => have.get(name.toLowerCase())?.filled !== true);
 };

@@ -86,6 +86,7 @@ import type {
   WriteStamp,
   BoardThreads,
   BoardWrite,
+  WriteOptions,
   DoneNotice,
   DoneNotifier,
   LaneSetSource,
@@ -96,6 +97,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
+import { waitingOn } from '../work/dependencies.ts';
 import { githubMoved } from '../work/github-moves.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
@@ -303,14 +305,15 @@ export class BoardService {
    */
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    options?: WriteOptions,
   ): Promise<T> {
     let landed: Omit<TaskMoveInput, 'by'> | undefined;
     const result = await this.ports.store.write(
       id,
-      async current => {
-        const decision = await decide(current);
+      async (current, reserved) => {
+        const decision = await decide(current, reserved);
         const next = decision.task;
         landed = undefined;
         if (next === null || current === undefined || next.laneId === current.laneId) return decision;
@@ -322,6 +325,7 @@ export class BoardService {
         return decision;
       },
       stamp,
+      options,
     );
     if (landed !== undefined) {
       try {
@@ -905,7 +909,9 @@ export class BoardService {
       async current => {
         const boardTask = this.requireCard(current, id);
         const context = await this.context(boardTask, caller);
-        const applied = githubMoved(boardTask, applyPrUpdate(boardTask, update, context), context);
+        const applied = await githubMoved(boardTask, applyPrUpdate(boardTask, update, context), context, held =>
+          waitingOn(held, this.ports),
+        );
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };
       },

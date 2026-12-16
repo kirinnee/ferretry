@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WORK_KINDS, requiredSections, specTemplate, validateSpec } from '../../../contract/index.ts';
+import { WORK_KINDS, requiredSections, sectionText, specTemplate, validateSpec } from '../../../contract/index.ts';
 
 /** A run of backticks: a code fence delimiter. */
 const bt = (count: number): string => '`'.repeat(count);
@@ -200,5 +200,30 @@ describe('validateSpec', () => {
     for (const kind of ['find-out', 'act', 'watch'] as const) {
       expect(validateSpec(kind, 'full', fill(requiredSections(kind, 'full')))).toEqual([]);
     }
+  });
+});
+
+describe('sectionText', () => {
+  test('is what the spec says under one heading: comments out, trimmed, the name read without case', () => {
+    const spec = '# T\n## Goal\nx\n## Built check\n<!-- hint -->\n  merged green  \n\n## Rollback\nundo\n';
+    expect(sectionText(spec, 'Built check')).toBe('merged green');
+    expect(sectionText(spec, 'built CHECK')).toBe('merged green');
+    expect(sectionText(spec, 'Rollback')).toBe('undo');
+  });
+
+  test('is undefined for a section the spec has not got, and empty for a heading with nothing under it', () => {
+    expect(sectionText('## Goal\nx\n', 'Built check')).toBeUndefined();
+    expect(sectionText('## Built check\n<!-- only a hint -->\n## Goal\nx\n', 'Built check')).toBe('');
+  });
+
+  test('keeps a fence and its lines in the text, and never reads a heading inside a fence as a heading', () => {
+    const spec = `## Built check\n${bt(3)}\n## Goal\nmerged green\n${bt(3)}\n`;
+    expect(sectionText(spec, 'Built check')).toBe(`${bt(3)}\n## Goal\nmerged green\n${bt(3)}`);
+    expect(sectionText(spec, 'Goal')).toBeUndefined();
+  });
+
+  test('joins a heading written twice, and stops at a title or a section of the same level', () => {
+    const spec = '## Built check\none\n# Next title\nnot here\n## Built check\ntwo\n';
+    expect(sectionText(spec, 'Built check')).toBe('one\ntwo');
   });
 });
