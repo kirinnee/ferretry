@@ -13,9 +13,10 @@ import {
   type LaneCategory,
   type LaneSet,
   laneOf,
-  endedUnbuilt,
   type ReleasedIn,
+  type DependencyUntil,
   type TaskRef,
+  workBlockerDone,
   workLaneCategory,
   workLaneOfTask,
 } from '../../../contract/index.ts';
@@ -97,21 +98,40 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
 };
 
 /**
+ * Whether a blocker no longer holds back what waits on it, for what the dependency waits for (`until`). ONE decision for
+ * every reader (the dependency walk, the clash queue, the merge gate, the sweep's nudge):
+ *
+ * - a Work task answers from its Work facts (`workBlockerDone`): a build recorded, a release linked, a finished find-out;
+ *   its display lane never decides, and a task that ended unbuilt never frees anything;
+ * - any other task answers from the category of the lane it sits in, as before;
+ * - a blocker on a board with no lanes this build knows is not done (it still blocks).
+ *
+ * `released` is the caller's answer to "is it in a release", when it already has one.
+ */
+export const blockerDone = (
+  blocker: Task,
+  until: DependencyUntil,
+  laneSets: LaneSets,
+  released: boolean = isReleased(blocker, laneSets),
+): boolean => {
+  const byWork = workBlockerDone(blocker, until, released);
+  if (byWork !== undefined) return byWork;
+  const category = taskCategory(blocker, laneSets);
+  return category !== undefined && isBlockerDone(category, until, released);
+};
+
+/**
  * The dependencies still holding a task back: not overridden, and the blocker not done per
- * `isBlockerDone`. A blocker this machine cannot read — on another machine, quarantined, or on a board
+ * {@link blockerDone}. A blocker this machine cannot read — on another machine, quarantined, or on a board
  * with no lanes — still blocks, and so does a dropped one: its work will never ship, and the dependent's
- * ferret has to remove the dependency on purpose. A Work task that failed, was dropped or was superseded never shipped
- * either: its stage reads as the finished `closed` category, which must not free what waits on it, whatever the
- * dependency waits for.
+ * ferret has to remove the dependency on purpose.
  */
 export const blockedBy = (task: Task, index: BoardIndex, laneSets: LaneSets): readonly TaskRef[] =>
   task.dependsOn
     .filter(dependency => {
       if (dependency.override !== undefined) return false;
       const blocker = index.get(dependency.task);
-      if (blocker === undefined || blocker.dropped !== null || endedUnbuilt(blocker)) return true;
-      const category = taskCategory(blocker, laneSets);
-      return category === undefined || !isBlockerDone(category, dependency.until, isReleased(blocker, laneSets));
+      return blocker === undefined || blocker.dropped !== null || !blockerDone(blocker, dependency.until, laneSets);
     })
     .map(dependency => dependency.task);
 

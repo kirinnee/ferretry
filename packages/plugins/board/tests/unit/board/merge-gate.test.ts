@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema } from '../../../contract/index.ts';
 import should from 'should';
+import { workTask } from '../../support/work.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
@@ -46,6 +47,20 @@ describe('mergeGateOf', () => {
     // Assert
     should(answer?.unit).eql([{ id: 'F20' }]);
     should(answer?.waits).eql([{ card: { id: 'F20' }, on: { id: 'F18' }, until: 'shipped' }]);
+  });
+
+  it.each([
+    {
+      name: 'a make task shown as Built with its build recorded',
+      block: { stage: 'built', milestones: { builtAt: NOW } },
+      waits: 0,
+    },
+    { name: 'a make task shown as Built that nothing built', block: { stage: 'built' }, waits: 1 },
+    { name: 'a find-out that is done', block: { kind: 'find-out', stage: 'done' }, waits: 0 },
+    { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, waits: 1 },
+  ] as const)('should read the wait on $name from its Work facts', ({ block, waits }) => {
+    const tasks = [workTask(block, { id: 'F18' }), boardTask({ id: 'F20', ...linking(prLink(42)), ...waitsOn('F18') })];
+    should(gate(tasks)?.waits.length).equal(waits);
   });
 
   it('should match the PR whatever the case of its repository', () => {

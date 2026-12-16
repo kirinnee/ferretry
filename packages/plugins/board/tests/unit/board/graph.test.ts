@@ -186,37 +186,135 @@ describe('blocked by', () => {
     should(refs.length > 0).equal(blocks);
   });
 
-  describe('a Work task that ended without shipping', () => {
-    const work = (stage: WorkBlock['stage'], extra: Partial<Task> = {}) => workTask({ stage }, { id: 'F2', ...extra });
+  describe('a Work task is shipped and released by its Work facts, never by its display lane', () => {
+    const BUILT = '2026-01-01T00:00:00Z';
+    const RELEASE = { version: '1.2.3', tag: 'v1.2.3', at: BUILT } as const;
+    const work = (block: Partial<WorkBlock>, extra: Partial<Task> = {}) => workTask(block, { id: 'F2', ...extra });
+    const built = { milestones: { builtAt: BUILT } } as const;
+    const released = { links: { prs: [pr({ releasedIn: RELEASE })], branch: null, commits: [], docs: [] } } as const;
+    const live = { proof: { via: 'stage-run', since: BUILT } } as const;
 
     it.each([
-      { stage: 'failed', until: 'shipped', blocks: true },
-      { stage: 'failed', until: 'released', blocks: true },
-      { stage: 'dropped', until: 'shipped', blocks: true },
-      { stage: 'dropped', until: 'released', blocks: true },
-      { stage: 'superseded', until: 'shipped', blocks: true },
-      { stage: 'superseded', until: 'released', blocks: true },
-      { stage: 'work', until: 'shipped', blocks: true },
-      { stage: 'parked', until: 'shipped', blocks: true },
-      { stage: 'built', until: 'shipped', blocks: false },
-      { stage: 'built', until: 'released', blocks: true },
-      { stage: 'proven', until: 'released', blocks: false },
-      { stage: 'done', until: 'shipped', blocks: false },
-    ] as const)('should decide stage $stage awaited until $until: blocks $blocks', ({ stage, until, blocks }) => {
-      // Arrange
-      const waiting = dependent(until);
+      // make: shipped = a build recorded and not ended unbuilt; released = shipped and a release linked
+      {
+        name: 'a make task at built with a live proof and no release',
+        block: { stage: 'built', ...built, ...live },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task at built with a recorded build and a linked release',
+        block: { stage: 'built', ...built },
+        extra: released,
+        shipped: true,
+        released: true,
+      },
+      {
+        name: 'a make task at built with no build recorded',
+        block: { stage: 'built' },
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task done with a build and no release',
+        block: { stage: 'done', ...built },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task proven with a build and a release',
+        block: { stage: 'proven', ...built },
+        extra: released,
+        shipped: true,
+        released: true,
+      },
+      { name: 'a make task done with no build recorded', block: { stage: 'done' }, shipped: false, released: false },
+      {
+        name: 'a make task parked after it was built',
+        block: { stage: 'parked', resumeTo: 'built', ...built },
+        shipped: true,
+        released: false,
+      },
+      {
+        name: 'a make task parked before it was built',
+        block: { stage: 'parked', resumeTo: 'work' },
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task failed after it was built',
+        block: { stage: 'failed', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task dropped after it was built',
+        block: { stage: 'dropped', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      {
+        name: 'a make task superseded after it was built',
+        block: { stage: 'superseded', ...built },
+        extra: released,
+        shipped: false,
+        released: false,
+      },
+      { name: 'a make task still working', block: { stage: 'work' }, shipped: false, released: false },
+      // find-out, act, watch: both satisfied exactly at done
+      {
+        name: 'a find-out done without any build',
+        block: { kind: 'find-out', stage: 'done' },
+        shipped: true,
+        released: true,
+      },
+      { name: 'a find-out still working', block: { kind: 'find-out', stage: 'work' }, shipped: false, released: false },
+      { name: 'a find-out failed', block: { kind: 'find-out', stage: 'failed' }, shipped: false, released: false },
+      { name: 'an act done', block: { kind: 'act', stage: 'done' }, shipped: true, released: true },
+      {
+        name: 'an act parked',
+        block: { kind: 'act', stage: 'parked', resumeTo: 'work' },
+        shipped: false,
+        released: false,
+      },
+      { name: 'a watch done', block: { kind: 'watch', stage: 'done' }, shipped: true, released: true },
+      { name: 'a watch still running', block: { kind: 'watch', stage: 'work' }, shipped: false, released: false },
+    ] as {
+      readonly name: string;
+      readonly block: Partial<WorkBlock>;
+      readonly extra?: Partial<Task>;
+      readonly shipped: boolean;
+      readonly released: boolean;
+    }[])(
+      'should decide $name: shipped $shipped, released $released',
+      ({ block, extra, shipped, released: isReleased }) => {
+        // Arrange
+        const found = work(block, extra);
 
-      // Act
-      const refs = blockedBy(waiting, new BoardIndex([waiting, work(stage)], MACHINE), laneSets);
+        // Act
+        const byShipped = blockedBy(
+          dependent('shipped'),
+          new BoardIndex([dependent('shipped'), found], MACHINE),
+          laneSets,
+        );
+        const byReleased = blockedBy(
+          dependent('released'),
+          new BoardIndex([dependent('released'), found], MACHINE),
+          laneSets,
+        );
 
-      // Assert
-      should(refs.length > 0).equal(blocks);
-    });
+        // Assert
+        should(byShipped.length === 0).equal(shipped);
+        should(byReleased.length === 0).equal(isReleased);
+      },
+    );
 
     it('should block even when the legacy dropped field is empty, and free a legacy task that ships', () => {
       // Arrange
       const waiting = dependent('shipped');
-      const failed = work('failed', { dropped: null });
+      const failed = work({ stage: 'failed', ...built }, { dropped: null });
       const merged = blocker({ laneId: 'merged' });
 
       // Act

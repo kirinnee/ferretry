@@ -8,7 +8,7 @@
  * Blocked, stalled, failed and the rest are BADGES on a task, never lanes ({@link workBadges}).
  */
 import { z } from 'zod';
-import type { LaneCategory } from './lanes.ts';
+import type { DependencyUntil, LaneCategory } from './lanes.ts';
 import type { CardStage } from './work/phases.ts';
 import type { WorkBlock } from './work-wire.ts';
 
@@ -103,6 +103,30 @@ export const UNBUILT_ENDS: ReadonlySet<CardStage> = new Set<CardStage>(['failed'
 /** Whether a task ended without shipping: a Work task whose stage is failed, dropped or superseded. */
 export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): boolean =>
   task.work !== undefined && UNBUILT_ENDS.has(task.work.stage);
+
+/**
+ * Whether a Work task no longer holds back what waits on it, decided from its WORK FACTS and never from its display lane
+ * (the lane is a view: Built and Proving are shown for a built task whether or not anything shipped).
+ *
+ * - **make**: `shipped` = a build was recorded (`milestones.builtAt`) and the task did not end unbuilt (failed, dropped or
+ *   superseded: it will never ship). A task parked after it was built stays shipped. `released` = shipped AND a linked
+ *   release is recorded (`released`, the caller's answer from the task's PRs): nothing about the lane says a release happened.
+ * - **find-out, act, watch**: nothing is built or released; both are satisfied exactly when the stage is `done`.
+ *
+ * `undefined` for a task with no `work` block: the caller keeps the legacy lane rule for it. ONE decision, used by the
+ * dependency walk, the clash queue and the merge gate alike.
+ */
+export const workBlockerDone = (
+  task: { readonly work?: WorkBlock | undefined },
+  until: DependencyUntil,
+  released: boolean,
+): boolean | undefined => {
+  const work = task.work;
+  if (work === undefined) return undefined;
+  if (work.kind !== 'make') return work.stage === 'done';
+  const shipped = work.milestones?.builtAt !== undefined && !endedUnbuilt(task);
+  return until === 'shipped' ? shipped : shipped && released;
+};
 
 /**
  * The lane of a task with no `work` block, from the category of the lane it sits in. It is a pure read: nothing is

@@ -343,7 +343,7 @@ export class BoardService {
       ...snapshot.cards.map(task => task.projectId),
       ...(query.project === undefined ? [] : [query.project]),
     ]);
-    const index = new BoardIndex(snapshot.cards, this.ports.machineId() ?? '');
+    const index = await this.reads.indexOf(snapshot.cards, open);
     const derivation = await gatherDerivation(snapshot.cards, index, laneSets, this.ports);
     const scoped = snapshot.cards
       .map(task => ({ view: deriveView(task, derivation), category: taskCategory(task, laneSets) }))

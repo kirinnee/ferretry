@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import {
   CardSchema,
   CardViewSchema,
+  addAssumptions,
+  DISCOVERY_ROOM,
+  MAX_ASSUMPTION_TEXT,
   MAX_ASSUMPTIONS,
+  MAX_TRIAGE_ASSUMPTIONS,
   MAX_WORK_SPEC_BYTES,
   TriageRecordSchema,
   WorkBlockSchema,
@@ -132,47 +136,89 @@ describe('a live proof', () => {
   });
 });
 
-describe('the assumptions limit, one for triage, tracking and storage', () => {
-  const assumptions = (count: number) =>
-    Array.from({ length: count }, (_, n) => ({ text: `assumption ${n}`, blocking: false }));
+describe('the assumptions limits: triage 48, storage 64, so Discovery always has room', () => {
+  const assumptions = (count: number, from = 0) =>
+    Array.from({ length: count }, (_, n) => ({ text: `assumption ${n + from}`, blocking: false }));
   const partly = (count: number) =>
     triage({
       clarity: clarity({ approachKnown: false }),
       discovery: ['survey'],
       assumptions: assumptions(count),
     });
-
-  test('a triage at the limit parses, is tracked whole and stores whole with the discovery block', () => {
-    const record = TriageRecordSchema.parse(partly(MAX_ASSUMPTIONS));
-    const tracked = trackAssumptions(record.assumptions);
-    const block = {
+  const tracked = (list: ReturnType<typeof assumptions>) => {
+    const result = trackAssumptions(list);
+    if (!result.ok) throw new Error(result.error.reason);
+    return result.value;
+  };
+  const stored = (list: readonly unknown[], record: unknown = partly(MAX_TRIAGE_ASSUMPTIONS)) =>
+    WorkBlockSchema.safeParse({
       kind: 'make',
       stage: 'discovery',
       triage: record,
-      discovery: { outcome: null, assumptions: tracked },
-    };
-    expect(tracked).toHaveLength(MAX_ASSUMPTIONS);
-    expect(WorkBlockSchema.safeParse(block).success).toBe(true);
+      discovery: { outcome: null, assumptions: list },
+    }).success;
+
+  test('the limits leave Discovery sixteen places after a full triage', () => {
+    expect(MAX_TRIAGE_ASSUMPTIONS).toBe(48);
+    expect(MAX_ASSUMPTIONS).toBe(64);
+    expect(DISCOVERY_ROOM).toBe(16);
   });
 
-  test('a triage over the limit is refused, and tracking one is a refusal too, never a cut', () => {
-    expect(TriageRecordSchema.safeParse(partly(MAX_ASSUMPTIONS + 1)).success).toBe(false);
-    expect(() => trackAssumptions(assumptions(MAX_ASSUMPTIONS + 1))).toThrow(RangeError);
+  test('a full triage parses, is tracked whole, and what Discovery finds is added and stored with it', () => {
+    const record = TriageRecordSchema.parse(partly(MAX_TRIAGE_ASSUMPTIONS));
+    const started = tracked(record.assumptions);
+    const added = addAssumptions(started, assumptions(DISCOVERY_ROOM, 100));
+
+    expect(started).toHaveLength(MAX_TRIAGE_ASSUMPTIONS);
+    expect(added.ok && added.value).toHaveLength(MAX_ASSUMPTIONS);
+    expect(stored(added.ok ? added.value : [], record)).toBe(true);
   });
 
-  test('storage refuses a tracked list over the same limit', () => {
-    const over = trackAssumptions(assumptions(MAX_ASSUMPTIONS)).concat({
-      text: 'one more',
-      blocking: false,
-      status: 'open',
-    });
+  test('one distinct assumption Discovery finds fits after a full triage', () => {
+    const record = TriageRecordSchema.parse(partly(MAX_TRIAGE_ASSUMPTIONS));
+    const added = addAssumptions(tracked(record.assumptions), [{ text: 'a new thing found', blocking: true }]);
+
+    expect(added.ok && added.value.at(-1)).toEqual({ text: 'a new thing found', blocking: true, status: 'open' });
+    expect(stored(added.ok ? added.value : [], record)).toBe(true);
+  });
+
+  test('a triage over 48 is refused, and so is an assumption longer than the text limit', () => {
+    expect(TriageRecordSchema.safeParse(partly(MAX_TRIAGE_ASSUMPTIONS + 1)).success).toBe(false);
     expect(
-      WorkBlockSchema.safeParse({ kind: 'make', stage: 'discovery', discovery: { outcome: null, assumptions: over } })
-        .success,
+      TriageRecordSchema.safeParse(
+        triage({ assumptions: [{ text: 'x'.repeat(MAX_ASSUMPTION_TEXT + 1), blocking: false }] }),
+      ).success,
     ).toBe(false);
+    expect(
+      TriageRecordSchema.safeParse(
+        triage({ assumptions: [{ text: 'x'.repeat(MAX_ASSUMPTION_TEXT), blocking: false }] }),
+      ).success,
+    ).toBe(true);
+  });
+
+  test('tracking more than storage holds is a typed refusal, never a throw and never a cut', () => {
+    const refused = trackAssumptions(assumptions(MAX_ASSUMPTIONS + 1));
+
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toMatchObject({ code: 'too-many', limit: MAX_ASSUMPTIONS, count: 65 });
+    expect(trackAssumptions(assumptions(MAX_ASSUMPTIONS)).ok).toBe(true);
+  });
+
+  test('adding past the storage limit is refused whole, and an assumption already tracked is not added twice', () => {
+    const full = tracked(assumptions(MAX_ASSUMPTIONS));
+    const over = addAssumptions(full, [{ text: 'one more', blocking: false }]);
+    const again = addAssumptions(full, assumptions(1));
+
+    expect(over.ok).toBe(false);
+    expect(!over.ok && over.error.count).toBe(MAX_ASSUMPTIONS + 1);
+    expect(again.ok && again.value).toHaveLength(MAX_ASSUMPTIONS);
+  });
+
+  test('storage refuses a tracked list over the limit', () => {
+    const over = [...tracked(assumptions(MAX_ASSUMPTIONS)), { text: 'one more', blocking: false, status: 'open' }];
+    expect(stored(over, partly(1))).toBe(false);
   });
 });
-
 describe('topicKey', () => {
   test('is the ask key the topic column indexes', () => {
     expect(topicKey(TOPIC)).toBe('lead/A7');

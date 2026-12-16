@@ -12,17 +12,15 @@
  */
 import {
   applyEvent,
-  endedUnbuilt,
   factsOf,
   type TaskActor,
   type Task,
   type TaskEvent,
   formatTaskRef,
-  isBlockerDone,
   MAX_BOARD_DEPENDENCIES,
   type TaskRef,
 } from '../../../contract/index.ts';
-import { type BoardIndex, taskCategory, dependencyCycle, type LaneSets } from './graph.ts';
+import { type BoardIndex, blockerDone, dependencyCycle, type LaneSets } from './graph.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
 /** How much of each path a note quotes, so two long paths still fit in one note. */
@@ -79,8 +77,7 @@ export interface ClashPlan {
  */
 const inQueue = (task: Task, laneSets: LaneSets): boolean => {
   if (task.dropped !== null) return false;
-  const category = taskCategory(task, laneSets);
-  return category === undefined || !isBlockerDone(category, 'shipped');
+  return !blockerDone(task, 'shipped', laneSets);
 };
 
 /** Whether the task's ferret already took this task out of its queue on purpose (`fy task undepend`). */
@@ -112,8 +109,7 @@ const unitWaits = (index: BoardIndex, laneSets: LaneSets, units: ShippingUnits):
     for (const dependency of task.dependsOn) {
       const blocker = index.get(dependency.task);
       if (dependency.override !== undefined || blocker === undefined) continue;
-      const category = taskCategory(blocker, laneSets);
-      if (category !== undefined && isBlockerDone(category, dependency.until) && !endedUnbuilt(blocker)) continue;
+      if (blockerDone(blocker, dependency.until, laneSets)) continue;
       for (const from of units.rides(task)) addEdge(edges, from, units.key(blocker));
     }
   }

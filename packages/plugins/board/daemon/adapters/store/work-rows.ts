@@ -8,10 +8,21 @@
  * - **A topic is stored on a top task only.** A task that has a parent never keeps one: it reads its top task's. The body
  *   is written without it, so reparenting clears it at the storage boundary whatever the caller handed over.
  */
-import type { Task, WorkBlock } from '../../../contract/index.ts';
-import { BoardUnavailableError } from '../../lib/board/index.ts';
+import { specBytes, type Task, type WorkBlock, WorkSpecSchema } from '../../../contract/index.ts';
+import { BoardError, BoardUnavailableError } from '../../lib/board/index.ts';
 
-export const SELECT_SPEC_SQL = 'SELECT version, markdown FROM work_specs WHERE task_id = ? LIMIT 1';
+/**
+ * The spec text as columns of the task's OWN point read: two subselects in the one statement, so the summary in the row and
+ * the text beside it come from one snapshot, whatever commits between two statements.
+ */
+export const SPEC_COLUMNS =
+  '(SELECT version FROM work_specs WHERE task_id = tasks.id) AS spec_version, (SELECT markdown FROM work_specs WHERE task_id = tasks.id) AS spec_markdown';
+
+/** What a point read hands back of the spec table: both null when the task has no text row. */
+export interface SpecText {
+  readonly spec_version: number | null;
+  readonly spec_markdown: string | null;
+}
 const UPSERT_SPEC_SQL =
   'INSERT INTO work_specs (task_id, version, markdown) VALUES (?, ?, ?) ON CONFLICT (task_id) DO UPDATE SET version = excluded.version, markdown = excluded.markdown';
 const DELETE_SPEC_SQL = 'DELETE FROM work_specs WHERE task_id = ?';
@@ -48,18 +59,33 @@ export const specStatements = (
   if (spec.markdown === undefined) {
     if (was === undefined || was.version !== spec.version)
       throw new BoardUnavailableError(`a write to ${task.id} changed its spec without the spec's text`);
+    // A summary alone must still describe the text that is stored: its size is derived from that text, never taken on trust.
+    if (was.markdown === undefined)
+      throw new BoardError(
+        'invalid',
+        `&${task.id} has no stored text for spec version ${spec.version}, so its summary cannot be checked`,
+      );
+    const stored = specBytes(was.markdown);
+    if (stored !== spec.bytes)
+      throw new BoardError(
+        'invalid',
+        `&${task.id} names a spec of ${spec.bytes} bytes, but the stored text of version ${spec.version} is ${stored} bytes`,
+      );
     return [];
   }
   if (was?.version === spec.version && was.markdown === spec.markdown) return [];
   return [{ sql: UPSERT_SPEC_SQL, params: [task.id, spec.version, spec.markdown] }];
 };
 
-/** The task with its spec text put back, when the stored text is the one its summary names; otherwise the task as it is. */
-export const withSpecText = (
-  task: Task,
-  row: { readonly version: number; readonly markdown: string } | undefined,
-): Task => {
+/**
+ * The task with its spec text put back from the same snapshot as its row, or `undefined` when the two cannot be one spec:
+ * the text row is missing, is another version, or its size is not the summary's. The reconstructed spec is parsed with the
+ * spec's own schema, so a task is never served with a summary that disagrees with the words beside it.
+ */
+export const withSpecText = (task: Task, text: SpecText): Task | undefined => {
   const spec = task.work?.spec;
-  if (task.work === undefined || spec === undefined || row === undefined || row.version !== spec.version) return task;
-  return { ...task, work: { ...task.work, spec: { ...spec, markdown: row.markdown } } };
+  if (task.work === undefined || spec === undefined) return task;
+  if (text.spec_version !== spec.version || text.spec_markdown === null) return undefined;
+  const whole = WorkSpecSchema.safeParse({ ...spec, markdown: text.spec_markdown });
+  return whole.success ? { ...task, work: { ...task.work, spec: whole.data } } : undefined;
 };

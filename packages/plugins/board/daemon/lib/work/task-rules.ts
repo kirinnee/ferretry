@@ -4,15 +4,23 @@
  * Pure: each takes a task and returns a task (or a sentence).
  */
 import { BoardError } from '../board/errors.ts';
-import { formatTaskRef, type Task } from '../../../contract/index.ts';
+import { formatTaskRef, isTerminalStage, type Task } from '../../../contract/index.ts';
 
 /**
  * A task dropped by the existing `drop`: a Work task is finished at stage `dropped` (lane Done, badge dropped) in the same
  * write that records the old `dropped` reason, so the stage, the lane and the badge can never disagree. A live proof
  * ends with the task (a proof is live only on a built one). A task with no block is returned as it came.
+ *
+ * Part A's rule is asked, never copied: a task at a TERMINAL stage (done, superseded, dropped) is finished for good and
+ * nothing moves it any more, so dropping it is refused with a sentence. A failed, proven, parked or stalled task may drop.
  */
 export const stageDropped = (task: Task): Task => {
   if (task.work === undefined) return task;
+  if (isTerminalStage(task.work.stage))
+    throw new BoardError(
+      'invalid',
+      `${formatTaskRef(task)} is ${task.work.stage}: a finished task is not dropped (a new task is a new task)`,
+    );
   const { proof: _ended, ...work } = task.work;
   return { ...task, work: { ...work, stage: 'dropped' } };
 };

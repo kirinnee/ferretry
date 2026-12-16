@@ -24,13 +24,12 @@ import {
   type BoardMergeGateResponse,
   type BoardMergeWait,
   type Task,
-  isBlockerDone,
   type PrLink,
   prUrlParts,
   type TaskRef,
 } from '../../../contract/index.ts';
 import { claimsClash } from './clash-queue.ts';
-import { type BoardIndex, blockedBy, taskCategory, type LaneSets } from './graph.ts';
+import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 
 /** Whether a PR link names this PR: the same repository (any case) and number. */
@@ -112,8 +111,7 @@ const clashWaits = (
   const holding = (key: string): Task | undefined => {
     const target = board.index.get({ id: key as Task['id'] });
     if (target === undefined || target.dropped !== null) return undefined;
-    const category = taskCategory(target, board.laneSets);
-    return category !== undefined && isBlockerDone(category, 'shipped') ? undefined : target;
+    return blockerDone(target, 'shipped', board.laneSets) ? undefined : target;
   };
   for (const [key, tasks] of others) {
     const target = holding(key);
