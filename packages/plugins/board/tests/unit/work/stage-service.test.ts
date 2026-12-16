@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { type Task, type TaskId, type TriageRecord, type WorkStageRequest } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, FakeLanes, NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -133,6 +133,18 @@ describe('WorkService.triage', () => {
     should(child.brief).containEql('Inquiry: scoping');
     should(child.owner).equal('lead');
     should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
+  });
+
+  it('should refuse an emergency on a project with no lanes, and make nothing', async () => {
+    // Arrange
+    const world = workWorld([boardTask()], { lanes: new FakeLanes(new Map()) });
+
+    // Act
+    const error = await refusal(world.work.triage(F1, { triage: triage({ emergency: true }) }, OWNER));
+
+    // Assert
+    should(error.code).equal('no-lane-set');
+    should([...world.store.cards.keys()]).deepEqual(['F1']);
   });
 
   it('should make no child for a clear or a partly clear task', async () => {

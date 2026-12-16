@@ -375,6 +375,17 @@ describe('stagedWork: the moves go through part A', () => {
     should(finish.ok && finish.value.work.stage).equal('done');
   });
 
+  it('should refuse done for a built make task that records no build (isDone reads the milestones)', () => {
+    // Arrange: a block that says built but never recorded when
+    const task = triaged(triage(), 'built');
+
+    // Act
+    const result = staged(task, 'done');
+
+    // Assert
+    should(!result.ok && result.error.message).containEql('is done after it is built');
+  });
+
   it('should move a task of another kind work → done without a build', () => {
     // Arrange
     const task = triaged(triage({ kind: 'act' }), 'work');
