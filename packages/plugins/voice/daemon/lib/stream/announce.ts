@@ -39,7 +39,9 @@ export class Announcer {
   claim(): boolean {
     const { ferretId, session } = this;
     if (ferretId === undefined || session === undefined) return false;
-    const carry = this.part === undefined ? !this.told : this.part.claim(ferretId, session);
+    // The shared record is asked every time so it renews for a reconnect, but a stream that already carried the marker never carries it again.
+    const shared = this.part?.claim(ferretId, session) ?? true;
+    const carry = !this.told && shared;
     if (carry) this.told = true;
     return carry;
   }

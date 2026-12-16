@@ -2101,6 +2101,26 @@ describe('voice mode on and off sends nothing; the first spoken turn carries the
     expect(again.sent[0]?.message).toStartWith('(voice) ');
   });
 
+  test('one open stream that stays quiet past the registry lease and then speaks again does not carry the marker again', async () => {
+    const registry = new StreamRegistry();
+    const r = await rig({ registry });
+    r.start(chat);
+    await speakThenPause(r);
+    expect(r.sent.map(each => each.message.startsWith(ON))).toEqual([true]);
+    // 3,601 s of silence on the same socket, the phone echoing every nonce: past the registry's one-hour lease.
+    for (let second = 0; second < 3_601; second += 1) {
+      await r.clock.advance(1_000);
+      const latest = r.frames.at(-1);
+      r.stream.fromClient(uplink('clean', { loud: false, control: 'none', echo: latest && snapshotOf(latest).nonce }));
+    }
+    await settle();
+    expect(r.closes).toEqual([]);
+    await speakThenPause(r);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toStartWith('(voice) ');
+    expect(r.sent[1]?.message.startsWith(ON)).toBe(false);
+  }, 60_000);
+
   test('a new session carries the marker again', async () => {
     const registry = new StreamRegistry();
     const first = await rig({ registry });
