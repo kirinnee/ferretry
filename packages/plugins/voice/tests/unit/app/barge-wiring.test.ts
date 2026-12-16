@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { type SampleCut, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
-import { createBargeWiring, playbackLateMs, UNKNOWN_LATE_MS } from '../../../app/lib/voice-mode/barge-wiring.ts';
-import { createVoiceOutput } from '../../../app/lib/stream/media-output.ts';
+import { createBargeWiring, UNKNOWN_LATE_MS } from '../../../app/lib/voice-mode/barge-wiring.ts';
+import { lateMs } from '../../../app/lib/voice-mode/playback-late.ts';
+import { createVoiceOutput, forgetVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
 import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 
 /**
@@ -14,7 +15,7 @@ import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
 type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
 /** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
-/** `late`: how late the place may be (`playbackLateMs`); 0 unless given: a browser that reports its latency, nothing measured. */
+/** `late`: how late the place may be (`lateMs`, the canceller's measured delay); 0 unless given: measured at nothing. */
 type Feed = {
   armed?: boolean;
   working?: boolean;
@@ -1035,7 +1036,7 @@ describe('a stop-word turn is the reply’s only when the whole turn is what it 
 // 3454 fix 3 (review r3): a stop PHRASE is the reply's only as a phrase, and the window reaches back over the playback delay the
 // player's clock does not hold. The scenes are `/tmp/ferretry-3454-r3-extra-replay.ts`'s, through the REAL player and the media
 // element route: the place each unit carries is `player.position()`, the echo arrives `speakerDelay + captureDelay` after the
-// sound was scheduled, and `late` is what the panel would hand the wiring (`playbackLateMs`).
+// sound was scheduled, and `late` is what the panel would hand the wiring (`lateMs`: the canceller's measured delay, if any).
 describe('a stop phrase is matched as a phrase, and the window covers the real playback delay (3454 fix 3)', () => {
   interface Scene {
     readonly outputLatencyMs?: number;
@@ -1047,6 +1048,11 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
     readonly text?: string;
     /** What the panel hands the wiring; left out, the wiring is not told (`UNKNOWN_LATE_MS`). */
     readonly late?: number;
+    /**
+     * The microphone's capture block (ms; 2,048 samples at 16 kHz is 128): every unit of one block carries the place the player said
+     * at the block's start (`mic-source.ts`). Left out, each 40 ms unit is placed on its own.
+     */
+    readonly blockMs?: number;
   }
   const play = async (scene: Scene): Promise<string[]> => {
     let clockSeconds = 3;
@@ -1117,7 +1123,11 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
     const speech = level(scene.speech === undefined ? 0.1 : 0.005);
     for (let at = -3_000; at < end + 240; at += UNIT_MS) {
       const present = at >= 0;
-      clockSeconds = scheduledAt + at / 1000;
+      const stamp =
+        scene.blockMs === undefined || at < 0
+          ? at
+          : Math.floor(at / scene.blockMs) * scene.blockMs + (scene.outputLatencyMs ?? 0);
+      clockSeconds = scheduledAt + stamp / 1000;
       if (at === 0) wiring.spoken(line, { id: 1, offset: 0, text: line, wordsMs: [...starts] });
       if (at === start) wiring.snapshot({ state: 'hearing', turn: 3, began: (at + 3_000) / UNIT_MS });
       const place = present ? player.position() : undefined;
@@ -1140,6 +1150,36 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
     expect(await play(scene)).toEqual(CUT);
   });
 
+  // 3454 fix 4 (review r4, 1): adjacency is the reply's own word order, never adjacency among the moments sampled.
+  test('“Hold on” over “hold [it] on” is the person even where a 128 ms capture block steps over the 80 ms “it”', async () => {
+    const scene = {
+      speakerDelay: 0,
+      outputLatencyMs: 20,
+      line: 'I can hold it on the edge',
+      starts: [0, 200, 400, 560, 640, 1_000, 1_200],
+      speech: [560, 880] as const,
+      text: 'Hold on.',
+      late: 0,
+    };
+    expect(await play({ ...scene, blockMs: 128 })).toEqual(CUT);
+    expect(await play(scene)).toEqual(CUT);
+    expect(await play({ ...scene, blockMs: 128, late: undefined })).toEqual(CUT);
+  });
+
+  test('a reply that really says “hold on” is still the reply at 128 ms capture blocks', async () => {
+    const effects = await play({
+      speakerDelay: 0,
+      outputLatencyMs: 20,
+      blockMs: 128,
+      line: 'I can hold on to the edge',
+      starts: [0, 200, 400, 640, 800, 1_000, 1_200],
+      speech: [560, 880],
+      text: 'Hold on.',
+      late: 0,
+    });
+    expect(effects).toEqual([]);
+  });
+
   test('“Hold on” over a reply that says “hold on” itself is the reply', async () => {
     const effects = await play({
       speakerDelay: 0,
@@ -1153,25 +1193,51 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
   });
 
   test('an echo 300 ms late on an output that reports nothing (+ a 96 ms capture loop) neither cuts nor interrupts (r3 finding 2)', async () => {
-    expect(playbackLateMs(undefined, undefined)).toBeUndefined();
     expect(await play({ speakerDelay: 300, captureDelay: 96 })).toEqual([]);
   });
 
   test('the same echo once the canceller has measured the path (300 ms on top of nothing reported) is the reply', async () => {
-    expect(await play({ speakerDelay: 300, captureDelay: 96, late: playbackLateMs(undefined, 300) })).toEqual([]);
+    expect(await play({ speakerDelay: 300, captureDelay: 96, late: 300 })).toEqual([]);
   });
 
   test('150 ms reported + 250 ms the element buffers (+ 96 ms loop): the measured 250 ms keeps the echo the reply’s', async () => {
     const scene = { outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96 };
-    expect(await play({ ...scene, late: playbackLateMs(0.15, 250) })).toEqual([]);
+    expect(await play({ ...scene, late: 250 })).toEqual([]);
     expect(await play(scene)).toEqual([]);
   });
 
-  test('DECLARED: element buffering not yet measured, behind a reported latency, is not covered (the echo counts)', async () => {
-    // Before the canceller converges nothing says the element holds 250 ms more, so the echo is judged as the person's.
-    expect(
-      await play({ outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96, late: playbackLateMs(0.15, undefined) }),
-    ).toEqual(CUT);
+  // 3454 fix 4 (review r4, 2): a reported latency alone never shrinks a cold window.
+  test('a cold canceller behind 150 ms reported + 250 ms the element buffers (+ 96 ms loop) neither cuts nor interrupts', async () => {
+    const scene = { outputLatencyMs: 150, speakerDelay: 400, captureDelay: 96 };
+    // The page's shared output reports its 150 ms; the canceller has measured nothing. What the panel hands is "not known", whatever
+    // the browser reports, so the default back edge stands.
+    unlockVoiceOutput({
+      createContext: () =>
+        ({
+          currentTime: 0,
+          outputLatency: 0.15,
+          state: 'running',
+          destination: {},
+          createMediaStreamDestination: () => ({ stream: {} }),
+          resume: async () => {},
+          close: async () => {},
+        }) as never,
+      createElement: () => ({
+        srcObject: undefined,
+        paused: false,
+        setAttribute() {},
+        play: async () => {},
+        pause() {},
+      }),
+    });
+    try {
+      expect(lateMs()).toBeUndefined();
+      expect(await play({ ...scene, late: lateMs() })).toEqual([]);
+    } finally {
+      forgetVoiceOutput();
+    }
+    // What round 3 handed here (0: "reported, so nothing to add") cut the reply and interrupted the work.
+    expect(await play({ ...scene, late: 0 })).toEqual(CUT);
   });
 
   test('a 300 ms latency the browser reports (+ 96 ms loop) needs nothing more', async () => {
@@ -1188,17 +1254,7 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
     expect(UNKNOWN_LATE_MS).toBe(500);
     const scene = { speakerDelay: 0, speech: [1_960, 2_200] as const, text: 'Stop.' };
     expect(await play(scene)).toEqual([]);
-    // With the latency reported, it is the person.
+    // With the delay measured (none beyond what is reported), it is the person.
     expect(await play({ ...scene, late: 0 })).toEqual(CUT);
-  });
-
-  test.each<[string, number | undefined, number | undefined, number | undefined]>([
-    ['measured wins (it is on top of what is reported)', 0.15, 250, 250],
-    ['measured, nothing reported', undefined, 300, 300],
-    ['reported, nothing measured: nothing known to add', 0.02, undefined, 0],
-    ['nothing reported (0 counts as nothing) and nothing measured: unknown', 0, undefined, undefined],
-    ['neither: unknown', undefined, undefined, undefined],
-  ])('playbackLateMs: %s', (_name, reported, measured, late) => {
-    expect(playbackLateMs(reported, measured)).toBe(late);
   });
 });
