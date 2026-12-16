@@ -9,6 +9,7 @@ import {
   GOOGLE_WORKER_URL,
   OPUS_WORKER_URL,
   REPLY_WORKER_URL,
+  SPEAKER_WORKER_URL,
   SPEECH_WORKER_URL,
   VOICE_HOST_URL,
 } from './adapters/voice-host-client.ts';
@@ -33,6 +34,7 @@ export default implementDaemon(manifest, {
     reply: REPLY_WORKER_URL,
     google: GOOGLE_WORKER_URL,
     opus: OPUS_WORKER_URL,
+    speaker: SPEAKER_WORKER_URL,
     bulk: BULK_WORKER_URL,
     'voice-host': VOICE_HOST_URL,
   },

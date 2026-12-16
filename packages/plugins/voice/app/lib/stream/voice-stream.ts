@@ -7,7 +7,6 @@
  * every carrier. It is never stored.
  */
 import {
-  type LinkClass,
   type ReplyState,
   type SampleCut,
   type SpeakerAnswer,
@@ -31,64 +30,12 @@ import {
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { replyHeard, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
+import { replyHeard, replyPlace, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
+import type { MicSource, MicState, MicUnit } from './mic-types.ts';
+
+export type { MicSource, MicState, MicUnit };
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
-
-/**
- * One 40 ms unit of the microphone: the 640 samples (barge-in listens to them) and the one constant-size Opus packet they were
- * encoded to, in the microphone's own code, where the audio is captured.
- */
-export interface MicUnit {
-  readonly samples: Int16Array;
-  readonly packet: Uint8Array;
-  /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
-  readonly local?: Int16Array;
-  /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
-  readonly heard?: boolean;
-  /** Echo RMS expected left in `samples` (voice mode's canceller, never `Infinity`); 0 with no reply playing or no canceller. */
-  readonly echo?: number;
-  /** The same unit BEFORE the canceller, only where the canceller changed it (never sent): barge-in's no-canceller baseline. */
-  readonly raw?: Int16Array;
-}
-
-/**
- * Whether the microphone is paused (V-11): the capture went quiet (the system took it, the page was hidden and stopped delivering samples)
- * while the stream stays open. `failure` is why a reopen did not work, in a sentence for the person.
- */
-export type MicState = { readonly paused: false } | { readonly paused: true; readonly failure?: string };
-
-/** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
-export interface MicSource {
-  /**
-   * Opens the microphone; each call of `onUnit` is exactly one 40 ms unit, in order. Rejects if it is refused. `linkClass` is the
-   * class the stream named, which sets the packet size. `onFailed` is told once if the encoder fails after the start.
-   * `onState` is told each time the microphone pauses or comes back; the panel then mutes the stream, so a paused microphone sends exactly what Mute sends.
-   */
-  start(
-    onUnit: (unit: MicUnit) => void,
-    linkClass: LinkClass,
-    onFailed: (cause: unknown) => void,
-    onState?: (state: MicState) => void,
-  ): Promise<void>;
-  /** Opens the capture again after a pause (the person's Resume, or the page coming back). Never rejects: a failure is told to `onState`. */
-  resume?(): Promise<void>;
-  /**
-   * Told at each mute edge: from then on the microphone makes silence where it captures (before any buffering or encoding), and a
-   * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
-   */
-  setMuted(muted: boolean): void;
-  /** The question asked AT CAPTURE of each block: is the reply heard now? Its answer rides the units as `heard` (none: never marked). */
-  markHeard?(heardNow: () => boolean): void;
-  /**
-   * LOCAL ONLY (V3, under the phone's own voice): units still come every 40 ms with the real sound in `local`, but what is sent is
-   * silence, and the last 600 ms of real units are kept. Leaving it without `release` drops what was kept.
-   */
-  setLocalOnly?(on: boolean): void;
-  /** Ends local-only and sends the kept real units in order, then live audio (barge-in fired). Nothing is sent unless it is called. */
-  release?(): void;
-  stop(): void;
-}
 
 /** The machine's sound for a reply line, played as it arrives: 40 ms Opus packets, in order, with no gap the machine did not make. */
 export interface ReplyPlayer extends ReplyRoute {
@@ -174,9 +121,16 @@ export interface VoiceStreamOptions {
   /**
    * Told every unit as it is SENT (silence while muted): barge-in hears what the machine hears, never a muted person. `local`:
    * the real sound under the phone's own voice, where `pcm` is silence (never sent). Keep neither (the microphone's buffers).
-   * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`: {@link MicUnit}.
+   * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`, `place`: {@link MicUnit}.
    */
-  readonly onMicUnit?: (pcm: Int16Array, local?: Int16Array, heard?: boolean, echo?: number, raw?: Int16Array) => void;
+  readonly onMicUnit?: (
+    pcm: Int16Array,
+    local?: Int16Array,
+    heard?: boolean,
+    echo?: number,
+    raw?: Int16Array,
+    place?: SampleCut,
+  ) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -391,6 +345,7 @@ export function openVoiceStream(
           handle.stop();
         };
         mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
+        mic.markPlace?.(() => replyPlace(options.player)); // at capture too: the word the reply was saying when it was heard
         mic
           .start(
             unit => {
@@ -407,7 +362,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw);
+              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },

@@ -27,13 +27,17 @@ import {
 } from './score.ts';
 
 /** The reply, one `<voice>` line each: the first word alone, then the rest (the reply of 3423's echo gate, so the two are comparable). */
-const REPLY = [
+const STANDARD_REPLY = [
   'Welcome!',
   'I looked at the login redirect and found the bug.',
   'The session cookie was written after the redirect, so the page never saw it.',
   'I moved the write before the redirect, and the tests pass now.',
 ] as const;
 const RATE = 16_000;
+/** The lines the cell's reply is spoken in. */
+const replyOf = (cell: Cell): readonly string[] => cell.reply ?? STANDARD_REPLY;
+const replyMsOf = (shared: { readonly replyMs: ReadonlyMap<string, number> }, cell: Cell): number =>
+  shared.replyMs.get(replyOf(cell).join('|')) ?? 0;
 /** How loud the person is, against the clip's own level (`FY_VOICE_AEC_PERSON_GAIN`; 3423's echo gate uses 0.5). */
 const PERSON_GAIN = Number(process.env.FY_VOICE_AEC_PERSON_GAIN ?? '0.5');
 /** The control run: a person alone, to read how long the loop and the page take to carry a sound (not a cell of the matrix). */
@@ -89,7 +93,8 @@ interface Shared {
   readonly loop: Loop;
   readonly tools: Tools;
   readonly clips: ReadonlyMap<string, { readonly samples: Float32Array; readonly onsetMs: number }>;
-  readonly replyMs: number;
+  /** How long each reply runs (ms), by the reply's lines joined: the standard one and any cell's own. */
+  readonly replyMs: ReadonlyMap<string, number>;
   readonly muteReply: boolean;
 }
 
@@ -142,7 +147,11 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
     const opened = epoch();
     let replyAt: number | undefined;
     if (withReply) {
-      bridge.agentSays(REPLY.map(line => `<voice>${line}</voice>`).join('\n'));
+      bridge.agentSays(
+        replyOf(cell)
+          .map(line => `<voice>${line}</voice>`)
+          .join('\n'),
+      );
       for (let tick = 0; tick < 90_000 / 30 && replyAt === undefined; tick += 1) {
         replyAt =
           ((await tab.evaluate(() => {
@@ -165,8 +174,8 @@ async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boole
     }
     const endAt =
       nominalAt === undefined
-        ? (replyAt ?? opened) + shared.replyMs
-        : Math.min((replyAt ?? opened) + shared.replyMs, nominalAt + 7_500);
+        ? (replyAt ?? opened) + replyMsOf(shared, cell)
+        : Math.min((replyAt ?? opened) + replyMsOf(shared, cell), nominalAt + 7_500);
     await sleepUntil(endAt + 300);
     const page = (await tab.evaluate(() => {
       const rig = (globalThis as unknown as { __rig: { uplink: unknown; audio: unknown } }).__rig;
@@ -221,8 +230,12 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
     bridge = startBridge(engines, scene);
     loop = await startLoop(options.tools);
     // The reply's length (the bridge speaks the same lines), and each person's clip, at the person's level.
-    let seconds = 0;
-    for (const line of REPLY) seconds += (await engines.reply.speak(line)).samples.length / RATE;
+    const replyMs = new Map<string, number>();
+    for (const reply of new Set([STANDARD_REPLY, ...CELLS.map(replyOf)])) {
+      let seconds = 0;
+      for (const line of reply) seconds += (await engines.reply.speak(line)).samples.length / RATE;
+      replyMs.set(reply.join('|'), seconds * 1000 + 4_000);
+    }
     const clips = new Map<string, { samples: Float32Array; onsetMs: number }>();
     for (const cell of [...CELLS, CONTROL]) {
       if (cell.words === undefined || clips.has(cell.words)) continue;
@@ -236,7 +249,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
       loop,
       tools: options.tools,
       clips,
-      replyMs: seconds * 1000 + 4_000,
+      replyMs,
       muteReply: options.muteReply === true,
     };
     const wanted = CELLS.filter(cell => options.cells === undefined || options.cells.includes(cell.id));
