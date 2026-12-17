@@ -68,7 +68,7 @@
  * is never worked out. The words of the reply are given already read by {@link echoWordsOf}; the caller keeps the window of
  * them (the reply heard in the last {@link ECHO_TAIL_MS}, at most {@link ECHO_WORDS_KEPT} words).
  */
-import { hasStopWord, isStopWordOnly, wordsOf } from './backchannel.ts';
+import { FILLERS, hasStopWord, isStopWordOnly, wordsOf } from './backchannel.ts';
 
 /**
  * The phrases the matcher reads as one locked unit. Local to the matcher: what stops a reply is `backchannel.ts`, which this
@@ -123,8 +123,6 @@ export function isEchoOf(heard: string, spoken: readonly string[]): boolean {
   return false;
 }
 
-/** What recognition writes for a hesitation; it is neither echo nor not-echo. */
-export const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
 /** Joining words: left over beside the reply's words they carry no meaning of their own, so they need no evidence of echo. */
 const JOINING: ReadonlySet<string> = new Set('a an the and or of to in on at for with so it is are'.split(' '));
 /** Words that turn the meaning round: locked, never matched by sound and never passed over in the reply. */
