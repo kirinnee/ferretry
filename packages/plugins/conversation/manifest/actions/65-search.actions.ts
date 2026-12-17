@@ -17,7 +17,12 @@ export default fragment({
         { flag: '--open', help: 'only work still to do' },
         { flag: '--project <name>', help: "only this project's tasks (agenda items are kept)" },
         { flag: '--all', help: 'also find closed, dropped and addressed work older than 30 days' },
+        {
+          flag: '--topic <agenda id>',
+          help: 'only the work of one agenda item, e.g. A12 (its tasks, and the item itself)',
+        },
         { flag: '--limit <n>', help: 'at most this many hits (default 20)' },
+        { flag: '--offset <n>', help: 'skip this many hits: the next page starts at offset + limit' },
         { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
         { flag: '--json', help: 'print the daemon response as JSON' },
       ],

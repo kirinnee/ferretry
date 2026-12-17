@@ -86,7 +86,13 @@ export class AsksStore implements AsksStorePort {
   }
 
   async rows<Row>(plan: Plan): Promise<readonly Row[]> {
-    return unwrap(await this.db.page<Row>(plan.sql, plan.params));
+    return unwrap(
+      await this.db.page<Row>(
+        plan.sql,
+        plan.params,
+        plan.deadlineMs === undefined ? undefined : { deadlineMs: plan.deadlineMs },
+      ),
+    );
   }
 
   async one<Row>(plan: Plan): Promise<Row | undefined> {

@@ -1,0 +1,95 @@
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { Glob } from 'bun';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
+import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
+import { TaskSearch, taskSearchSql } from '../../../daemon/adapters/store/task-search.ts';
+import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
+import { boardTask } from '../../support/board.ts';
+
+/**
+ * THE TASK SEARCH BENCH (Work wiring E22): 5,000 tasks in the REAL `board.sqlite` on its REAL
+ * worker thread, searched through the REAL `TaskSearch`. The gate is a p99 of 50 ms per query, and every plan names the
+ * full-text index and scans no table.
+ *
+ *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/task-search.perf.test.ts
+ */
+const TASKS = 5_000;
+const P99_MS = 50;
+const CALLS = 200;
+const WARMUP = 30;
+const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
+const KINDS = ['B', 'F', 'I', 'C'] as const;
+
+let home = '';
+let rig: BoardDbRig;
+
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), 'fy-board-search-'));
+  rig = await boardDbRig(home);
+  const opened = await rig.db.read('SELECT count(*) AS n FROM tasks');
+  if (!opened.ok) throw new Error('the board file did not open');
+  let path = '';
+  for await (const found of new Glob('**/board.sqlite').scan({ cwd: home, absolute: true })) path = found;
+  await rig.dispose();
+  const db = new Database(path);
+  db.run('PRAGMA busy_timeout = 30000');
+  db.transaction(() => {
+    for (let n = 1; n <= TASKS; n += 1) {
+      const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
+      const task = boardTask({
+        id: `${KINDS[n % 4] as string}${n}` as never,
+        title: `Task ${pick(0)} ${pick(1)} number${n}`,
+        summary: `summary ${pick(2)}`,
+        brief: `the brief ${pick(3)} ${pick(4)} and more words to make a real body `.repeat(8),
+      });
+      db.run(INSERT_TASK_SQL, cardParams(cardRow(task, n % 3 === 0 ? 'closed' : 'active', () => true)) as never);
+    }
+  })();
+  db.close();
+  rig = await boardDbRig(home);
+}, 600_000);
+afterAll(async () => await rig.dispose());
+
+const p99Of = (samples: readonly number[]): number =>
+  [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
+
+describe('the task search at 5,000 tasks', () => {
+  test('answers a word, two words, a prefix and filtered searches at p99 <= 50 ms', async () => {
+    const search = new TaskSearch(rig.db);
+    const queries = [
+      { q: 'word12' },
+      { q: 'word12 word33' },
+      { q: 'numb' },
+      { q: 'brief word5', open: true },
+      { q: 'summary', closedSince: '2000-01-01T00:00:00.000Z', limit: 50 },
+    ];
+    const samples: number[] = [];
+    for (let n = 0; n < WARMUP + CALLS; n += 1) {
+      const started = performance.now();
+      await search.find({ open: false, limit: 20, ...(queries[n % queries.length] as { q: string }) });
+      if (n >= WARMUP) samples.push(performance.now() - started);
+    }
+    const p99 = p99Of(samples);
+    console.log(`GATE task search p99: ${p99.toFixed(2)} ms (limit ${String(P99_MS)})`);
+    expect(p99).toBeLessThanOrEqual(P99_MS);
+  });
+
+  test('plans every statement through the full-text index, never a scan of the tasks', async () => {
+    for (const request of [{}, { open: true }, { project: 'p' }, { closedSince: 'x' }, { topic: 'A7' }]) {
+      const sql = taskSearchSql({ q: 'word1', open: false, limit: 5, ...request }, '"word1"*');
+      for (const [statement, params] of [
+        [sql.page, [...sql.params, 5]],
+        [sql.count, sql.params],
+      ] as const) {
+        const answered = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, params);
+        const text = answered.ok ? answered.value.map(row => row.detail).join('\n') : '';
+        expect(text).toContain('VIRTUAL TABLE INDEX');
+        expect(text).not.toMatch(/SCAN tasks\b(?!_)/u);
+      }
+    }
+  });
+});

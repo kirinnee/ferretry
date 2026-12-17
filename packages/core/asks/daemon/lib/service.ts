@@ -62,7 +62,7 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
 } from '../../contract/v2/index.ts';
-import { FindReader } from '../find/index.ts';
+import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
@@ -159,10 +159,12 @@ export class AsksService {
   readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
   readonly #reader: FindReader;
+  readonly #search: AskSearch;
 
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
     this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
+    this.#search = new AskSearch({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -178,6 +180,8 @@ export class AsksService {
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
       find: query => this.find(caller, query),
+      // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
+      search: query => this.#search.search(query),
       show: ref => this.show(ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],

@@ -1,10 +1,10 @@
 import { AskIdSchema, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
-import type { WorkSource } from '../lib/service.ts';
+import type { WorkSource, WorkSourceAnswer, WorkSourceSearch } from '../../../contract/index.ts';
 
 /** What work search needs of Asks: one page of summary rows at a time. */
-export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show'>;
+export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show' | 'search'>;
 
 /** A query that is an ask's own reference (`^A12`, `A12`, `!A12`): it names ONE ask. */
 const NAMED = /^[!^]?A([1-9][0-9]{0,8})$/iu;
@@ -20,7 +20,7 @@ const standing = (ask: AskRow): string =>
   ask.state === 'open' ? 'open' : ask.state === 'answered' ? 'answered' : 'closed';
 
 /** An ask as work: its title and the one-line summary its row carries (the body is a point read, never a list's). */
-const asWork = (ask: AskRow): RawWork => ({
+const asWork = (ask: AskRow, found: RawWork['fields'] = []): RawWork => ({
   key: askKey(ask.id),
   kind: 'ask',
   updatedAtMs: instantMs(ask.at),
@@ -37,6 +37,7 @@ const asWork = (ask: AskRow): RawWork => ({
     ['id', ask.id],
     ['title', ask.title],
     ...(ask.summary === undefined ? [] : [['summary', ask.summary] as const]),
+    ...found,
   ],
 });
 
@@ -68,6 +69,32 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
   const kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
   return {
     id: 'asks',
+    holds: 'ask',
+    // The agenda's own full-text index finds the candidates, in a bounded read: a search never lists the asks.
+    ...(asks.search === undefined
+      ? {}
+      : {
+          // read-scoped: none — Asks answers masked text; the service masks every candidate again before it shows or ranks it
+          search: async (request: WorkSourceSearch): Promise<WorkSourceAnswer> => {
+            const answer = await (asks.search?.({
+              q: request.q,
+              open: request.open,
+              ...(request.closedSince === undefined ? {} : { closedSince: request.closedSince }),
+              ...(request.topic === undefined ? {} : { topic: request.topic }),
+              limit: request.limit,
+            }) ?? Promise.resolve({ hits: [], total: 0, more: false }));
+            return {
+              works: answer.hits.map(hit =>
+                asWork(hit.ask, [
+                  ['body', hit.body],
+                  ['note', hit.tabs],
+                ]),
+              ),
+              total: answer.total,
+              more: answer.more,
+            };
+          },
+        }),
     lookup: async query => {
       const number = NAMED.exec(query.trim())?.[1];
       if (number === undefined) return [];

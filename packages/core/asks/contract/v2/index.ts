@@ -10,6 +10,7 @@ export * from './ids.ts';
 export * from './input.ts';
 export * from './page.ts';
 export * from './receipts.ts';
+export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';
 

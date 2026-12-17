@@ -1,3 +1,5 @@
+import { TASK_SEARCH_SCHEMA } from './task-search-schema.ts';
+
 /**
  * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
  * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
@@ -74,4 +76,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX tasks_topic ON tasks (topic) WHERE topic IS NOT NULL',
   // Work wiring E1 (appended): a spec's TEXT, one row per task, so a page of tasks never reads it (the row holds its summary).
   'CREATE TABLE work_specs (task_id TEXT PRIMARY KEY, version INTEGER NOT NULL, markdown TEXT NOT NULL) WITHOUT ROWID',
+  // Work wiring E22 (appended): the full-text index of tasks, its backfill and the triggers that keep it current.
+  ...TASK_SEARCH_SCHEMA,
 ];

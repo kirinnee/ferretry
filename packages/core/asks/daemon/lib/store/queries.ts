@@ -4,6 +4,8 @@ import type { AskFindParsed } from '../../../contract/v2/index.ts';
 export interface Plan {
   readonly sql: string;
   readonly params: readonly unknown[];
+  /** A read that must answer sooner than the worker's own deadline (a search): late, it fails like any unavailable read. */
+  readonly deadlineMs?: number;
 }
 
 /** A word search looks at most this many rows of the (already indexed, ordered) candidate set; A2 replaces it with FTS. */

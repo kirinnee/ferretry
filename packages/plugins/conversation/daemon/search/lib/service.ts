@@ -25,9 +25,15 @@ import {
   type WorkSearchQuery,
   type WorkSearchResponse,
   type WorkSource,
+  type WorkSourceAnswer,
+  WORK_SEARCH_CLOSED_WINDOW_DAYS,
 } from '../../../contract/index.ts';
 import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
 import { type UnaskedRarity, WorkIndex } from './work-index.ts';
+
+/** The most candidates one indexed source is asked for in one search, whatever the page. */
+const MAX_CANDIDATES = 300;
+const NO_ANSWER: WorkSourceAnswer = { works: [], total: 0, more: true };
 
 /** How stale a sweep of every source may grow before a search starts the next. */
 export const WORK_SEARCH_SWEEP_MS = 5_000;
@@ -100,24 +106,62 @@ export class WorkSearchService {
     );
   }
 
+  /**
+   * A search asks every INDEXED source (one with `search`) for its candidates, in parallel, each in a bounded read of its own
+   * index: a search never lists the work it searches. Sources without one are read through the in-memory index as before.
+   * Every candidate is then masked now and judged again on the masked text, and ranked, whichever way it was found.
+   */
   // read-scoped: none — the scope is opened inside: every hit is re-judged in one redaction read, on text scrubbed now
   async search(query: WorkSearchQuery): Promise<WorkSearchResponse> {
-    await this.current();
-    await this.adoptNamed(query.q);
     const nowMs = this.ports.now();
-    const keys = this.index.matchingKeys(query);
+    const reachable = this.sources().filter(
+      source => source.holds === undefined || query.kind === undefined || source.holds === query.kind,
+    );
+    const asked = reachable.filter(source => source.search !== undefined);
+    const listed = this.sources().filter(source => source.search === undefined);
+    const answers = await Promise.all(asked.map(async source => await this.candidates(source, query, nowMs)));
+    let keys: readonly string[] = [];
+    if (listed.length > 0) {
+      await this.current();
+      await this.adoptNamed(query.q);
+      const held = new Set(listed.flatMap(source => [...(this.seen.get(source.id)?.keys() ?? [])]));
+      keys = this.index.matchingKeys(query).filter(key => held.has(key));
+    }
     // The read opens for every query, matched or not, so a redaction that fails refuses them all the same way.
     const { hits, total, olderHidden } = await this.ports.redaction.batch(async scrub => {
       const now = new WorkIndex();
       for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
+      for (const { works } of answers) for (const work of works) now.put(await scrubbedWorkDocument(work, scrub));
       return now.search(query, nowMs);
     });
+    const counted = answers.reduce((sum, answer) => sum + answer.total, 0);
+    const more = answers.some(answer => answer.more) || total > query.offset + query.limit;
     return {
       hits: [...hits],
-      total,
+      total: answers.length === 0 ? total : Math.max(total, counted),
       indexed: this.index.size,
       ...(query.all === undefined ? {} : { olderHidden }),
+      ...(more ? { more } : {}),
     };
+  }
+
+  /** One indexed source's candidates for a search; a source that fails is said once and counts as "there is more". */
+  private async candidates(source: WorkSource, query: WorkSearchQuery, nowMs: number): Promise<WorkSourceAnswer> {
+    try {
+      return await (source.search?.({
+        q: query.q,
+        open: query.open,
+        ...(query.all === true
+          ? {}
+          : { closedSince: new Date(nowMs - WORK_SEARCH_CLOSED_WINDOW_DAYS * 86_400_000).toISOString() }),
+        ...(query.project === undefined ? {} : { project: query.project }),
+        ...(query.topic === undefined ? {} : { topic: query.topic }),
+        limit: Math.min(query.offset + query.limit + 1, MAX_CANDIDATES),
+      }) ?? Promise.resolve(NO_ANSWER));
+    } catch (error) {
+      this.ports.warn(`work search could not search ${source.id}: ${message(error)}`);
+      return NO_ANSWER;
+    }
   }
 
   async related(request: WorkRelatedRequest): Promise<WorkRelatedResponse> {
@@ -166,7 +210,7 @@ export class WorkSearchService {
    */
   private async adoptNamed(text: string): Promise<void> {
     for (const source of this.sources()) {
-      if (source.lookup === undefined) continue;
+      if (source.lookup === undefined || source.search !== undefined) continue;
       let named: readonly RawWork[];
       try {
         named = await source.lookup(text);

@@ -27,3 +27,22 @@ test('the schema list builds on an empty file, in order, and seeds the two count
 test('no statement is repeated: a list that is only ever appended to has each once', () => {
   expect(new Set(ASKS_SCHEMA).size).toBe(ASKS_SCHEMA.length);
 });
+
+test('the full-text index is an appended tail: a file that already holds asks and tabs is filled when it runs', () => {
+  const db = new Database(':memory:');
+  try {
+    const at = ASKS_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE asks_fts'));
+    for (const statement of ASKS_SCHEMA.slice(0, at)) db.run(statement);
+    db.run(
+      "INSERT INTO asks (id, kind, title, why, about_kind, raised_by, raiser, raised_at, summary, wording) VALUES (7, 'yesno', 'Old agenda', 'old why', 'machine', 'daemon', 'p', '2026-12-01T00:00:00.000Z', 's', 'w')",
+    );
+    db.run("INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (7, 'Plan', 0, 'the okapi plan')");
+    for (const statement of ASKS_SCHEMA.slice(at)) db.run(statement);
+    const found = db
+      .query<{ id: number }, [string]>('SELECT rowid AS id FROM asks_fts WHERE asks_fts MATCH ?')
+      .all('"okapi"');
+    expect(found).toEqual([{ id: 7 }]);
+  } finally {
+    db.close();
+  }
+});

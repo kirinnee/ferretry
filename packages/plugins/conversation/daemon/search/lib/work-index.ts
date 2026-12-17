@@ -214,7 +214,7 @@ export class WorkIndex {
       total: ranked.length,
       olderHidden: candidates.length - visible.length,
       hits: ranked
-        .slice(0, query.limit)
+        .slice(query.offset, query.offset + query.limit)
         .map(({ indexed, score }) => hitOf(indexed.document, score, tokens, scores.get(indexed.document.key) ?? 0)),
     };
   }

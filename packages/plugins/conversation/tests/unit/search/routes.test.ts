@@ -173,3 +173,83 @@ describe('buildSearch', () => {
     await expect(search.service.search(query('relay'))).rejects.toThrow('the vault will not say');
   });
 });
+
+describe('the search over an agenda with its own index', () => {
+  const seen: unknown[] = [];
+  const indexed = buildSearch({
+    asks: {
+      find: async () => {
+        throw new Error('a search never lists the asks');
+      },
+      show: async () => undefined,
+      search: async (request: unknown) => {
+        seen.push(request);
+        return {
+          hits: [
+            {
+              ask: {
+                id: 'A12',
+                ref: '^A12',
+                type: 'choice',
+                state: 'open',
+                title: 'Pick a search backend',
+                urgency: 1,
+                waiting: 'owner',
+                about: { kind: 'machine' },
+                from: 'lead',
+                raisedBy: 'agent',
+                at: '2026-10-30T09:00:00.000Z',
+              },
+              body: 'we need hunter2 to decide',
+              tabs: 'Notes the first draft',
+            },
+          ],
+          total: 3,
+          more: true,
+        };
+      },
+    } as never,
+    redaction: {
+      read: async fn => await fn({ text: s => s.replaceAll('hunter2', '[redacted]'), cells: g => g, lines: l => l }),
+    },
+    now: () => NOW_MS,
+    warn: () => undefined,
+  });
+
+  test('GET /v1/search asks the agenda for candidates, with the topic as a bare id and the page', async () => {
+    seen.length = 0;
+    const response = await indexed.routes['GET /v1/search'](
+      get({ q: 'backend', kind: 'agenda', topic: '^A12', offset: '0', limit: '5' }),
+    );
+    const body = JSON.parse(response.body) as { hits: { id: string; kind: string }[]; total: number; more: boolean };
+    expect(body).toMatchObject({ total: 3, more: true });
+    expect(body.hits.map(hit => hit.id)).toEqual(['A12']);
+    expect(seen[0]).toMatchObject({ q: 'backend', topic: 'A12', open: false, limit: 6 });
+  });
+
+  test('finds an ask by the words of its body or its tabs, masked', async () => {
+    const body = JSON.parse((await indexed.routes['GET /v1/search'](get({ q: 'draft' }))).body) as {
+      hits: { match: { field: string; line: string } }[];
+    };
+    expect(body.hits[0]?.match).toEqual({ field: 'note', line: 'Notes the first draft' });
+    const masked = JSON.parse((await indexed.routes['GET /v1/search'](get({ q: 'decide' }))).body) as {
+      hits: { match: { line: string } }[];
+    };
+    expect(masked.hits[0]?.match.line).toBe('we need [redacted] to decide');
+  });
+
+  test('a topic that is not an agenda item, and an offset past the bound, are a 400', async () => {
+    await expect(indexed.routes['GET /v1/search'](get({ q: 'x', topic: 'F12' }))).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(indexed.routes['GET /v1/search'](get({ q: 'x', offset: '9999' }))).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
+  test('a query for tasks never asks the agenda', async () => {
+    seen.length = 0;
+    await indexed.routes['GET /v1/search'](get({ q: 'x', kind: 'task' }));
+    expect(seen).toEqual([]);
+  });
+});

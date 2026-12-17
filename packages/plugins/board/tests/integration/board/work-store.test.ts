@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import { TASK_SEARCH_SCHEMA } from '../../../daemon/adapters/store/task-search-schema.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import { COLUMN_LIST } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { boardTask } from '../../support/board.ts';
@@ -112,12 +113,14 @@ describe('a Work task on board.sqlite', () => {
 
 describe('the appended columns on a file that already holds tasks', () => {
   const TAIL = 4;
+  // The statements E22 appended after E1's: they are not part of the tail this test applies.
+  const SEARCH = TASK_SEARCH_SCHEMA.length;
   const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
 
   it('should apply to the existing rows without touching them, and index new ones', () => {
     // Arrange: a file built by the schema as it stood before E1, holding one pre-block task
     const db = new Database(':memory:');
-    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL)) db.run(statement);
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL - SEARCH)) db.run(statement);
     const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), 'active', () => true));
     const keep = (row: readonly unknown[]) =>
       row.filter(
@@ -130,7 +133,7 @@ describe('the appended columns on a file that already holds tasks', () => {
     const before = db.query('SELECT * FROM tasks WHERE id = ?').get('F1');
 
     // Act: the kernel runs only the new tail
-    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL)) db.run(statement);
+    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL - SEARCH, -SEARCH)) db.run(statement);
 
     // Assert
     const after = db.query('SELECT * FROM tasks WHERE id = ?').get('F1') as Record<string, unknown>;

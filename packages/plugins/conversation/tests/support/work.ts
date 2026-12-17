@@ -1,5 +1,11 @@
 import type { Instant } from '@ferretry/std';
-import { WorkSearchQuerySchema, type WorkSearchQuery } from '../../contract/index.ts';
+import {
+  WorkSearchQuerySchema,
+  type WorkKind,
+  type WorkSearchQuery,
+  type WorkSourceAnswer,
+  type WorkSourceSearch,
+} from '../../contract/index.ts';
 import { askKey, cardKey, workDocument, type RawWork, type WorkDocument } from '../../daemon/search/lib/documents.ts';
 import type { WorkField } from '../../daemon/search/lib/documents.ts';
 import type { WorkRedaction, WorkSource } from '../../daemon/search/lib/service.ts';
@@ -97,5 +103,30 @@ export class FakeRedaction implements WorkRedaction {
 
   async epoch(): Promise<string> {
     return String(this.generation);
+  }
+}
+
+/**
+ * A source with its own index: a search asks it for candidates and never lists it. `found` is what its index answers (the
+ * test's to set); `asked` records every request, so a test can say what the service sent.
+ */
+export class IndexedSource extends FakeSource {
+  readonly asked: WorkSourceSearch[] = [];
+  found: WorkSourceAnswer;
+  searchFails = false;
+
+  constructor(
+    id: string,
+    readonly holds?: WorkKind,
+    works: readonly RawWork[] = [],
+  ) {
+    super(id, works);
+    this.found = { works, total: works.length, more: false };
+  }
+
+  async search(request: WorkSourceSearch): Promise<WorkSourceAnswer> {
+    this.asked.push(request);
+    if (this.searchFails) throw new Error('the index is unreadable');
+    return this.found;
   }
 }

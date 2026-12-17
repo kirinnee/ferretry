@@ -195,6 +195,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       if (kind !== undefined && kind !== 'task' && kind !== 'card' && kind !== 'ask')
         throw new Usage('--kind is one of task | ask');
       const limit = number(invocation, 'limit');
+      const offset = number(invocation, 'offset');
+      const topic = option(invocation, 'topic');
       const answer = await client.call<WorkSearchResponse>('GET /v1/search', {
         query: {
           q: query,
@@ -202,7 +204,9 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
           ...(flag(invocation, 'open') ? { open: 'true' } : {}),
           ...(flag(invocation, 'all') ? { all: 'true' } : {}),
           ...(option(invocation, 'project') === undefined ? {} : { project: option(invocation, 'project') as string }),
+          ...(topic === undefined ? {} : { topic }),
           ...(limit === undefined ? {} : { limit: String(limit) }),
+          ...(offset === undefined ? {} : { offset: String(offset) }),
         },
       });
       if (flag(invocation, 'json')) return print(JSON.stringify(answer, null, 2));
@@ -216,10 +220,11 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
         const subject = kind === 'card' || kind === 'task' ? 'tasks' : kind === 'ask' ? 'asks' : 'tasks or asks';
         return print([`No ${subject} match “${query}”.`, ...older].join('\n'));
       }
+      const shown = (offset ?? 0) + answer.hits.length;
       const more =
-        answer.total > answer.hits.length
+        answer.more === true || answer.total > shown
           ? [
-              `Showing ${String(answer.hits.length)} of ${String(answer.total)}; narrow it with --kind, --open or --project, or raise --limit.`,
+              `Showing ${String((offset ?? 0) + 1)}-${String(shown)} of ${String(answer.total)}${answer.more === true && answer.total <= shown ? '+' : ''}; the next page is --offset ${String(shown)}, or narrow it with --kind, --open, --topic or --project.`,
             ]
           : [];
       print([...renderHits(answer.hits, option(invocation, 'ferret')), ...more, ...older].join('\n'));

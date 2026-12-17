@@ -17,7 +17,7 @@ export interface WorkSearchSubsystem {
   related(request: WorkRelatedRequest): Promise<WorkRelatedResponse>;
 }
 
-const TEXT_FIELDS = ['q', 'kind', 'project'] as const;
+const TEXT_FIELDS = ['q', 'kind', 'project', 'topic'] as const;
 
 /** The search, from the URL's query string. A field given empty is a field not given. */
 // read-scoped: none — reads the query string only; it shows no text
@@ -31,8 +31,10 @@ const searchQueryOf = (call: Parameters<RouteHandler>[0]): WorkSearchQuery => {
     const value = queryValue(call.request, flag);
     if (value !== undefined && value !== '') input[flag] = value === 'true' ? true : value === 'false' ? false : value;
   }
-  const limit = queryValue(call.request, 'limit');
-  if (limit !== undefined && limit !== '') input.limit = /^[0-9]+$/u.test(limit) ? Number(limit) : limit;
+  for (const count of ['limit', 'offset'] as const) {
+    const value = queryValue(call.request, count);
+    if (value !== undefined && value !== '') input[count] = /^[0-9]+$/u.test(value) ? Number(value) : value;
+  }
   const parsed = WorkSearchQuerySchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];

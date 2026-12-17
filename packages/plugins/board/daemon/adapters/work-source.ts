@@ -1,11 +1,20 @@
 import { instantFromEpochMs } from '@ferretry/std';
-import type { RawWork, WorkSource } from '@ferretry/plugin-conversation/contract';
+import type { RawWork, WorkSource, WorkSourceAnswer, WorkSourceSearch } from '@ferretry/plugin-conversation/contract';
 import type { Task, LaneSet } from '../../contract/index.ts';
 import type { LaneSets } from '../lib/board/index.ts';
 
 /** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
 export interface BoardTasks {
   snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+}
+
+/** What Board's INDEXED search reads: the tasks whose text holds the words, then those tasks and their boards' lanes. */
+export interface BoardSearch {
+  find(
+    request: WorkSourceSearch,
+  ): Promise<{ readonly ids: readonly string[]; readonly total: number; readonly more: boolean }>;
+  tasks(ids: readonly string[]): Promise<readonly Task[]>;
+  laneSets(projects: readonly string[]): Promise<LaneSets>;
 }
 
 const joined = (texts: readonly (string | null | undefined)[]): string =>
@@ -71,9 +80,34 @@ export class BoardWorkSource implements WorkSource {
   readonly id = 'board';
   /** Read on every search: the store is in memory and the identity-stable works make the re-index cheap, so a task made a moment ago is found. */
   readonly cheap = true;
+  readonly holds = 'card' as const;
   private readonly kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
 
-  constructor(private readonly board: BoardTasks) {}
+  /**
+   * The candidates of a search, from the full-text index and never by listing the board: the matching ids, then only those
+   * tasks. Absent without an index: the source is then listed, as before.
+   */
+  readonly search: ((request: WorkSourceSearch) => Promise<WorkSourceAnswer>) | undefined;
+
+  constructor(
+    private readonly board: BoardTasks,
+    indexed?: BoardSearch,
+  ) {
+    this.search =
+      indexed === undefined
+        ? undefined
+        : async request => {
+            const hits = await indexed.find(request);
+            const found = new Map((await indexed.tasks(hits.ids)).map(task => [task.id, task] as const));
+            const tasks = hits.ids.flatMap(id => found.get(id) ?? []);
+            const laneSets = await indexed.laneSets([...new Set(tasks.map(task => task.projectId))]);
+            return {
+              works: tasks.map(task => taskWork(task, laneSets.get(task.projectId))),
+              total: hits.total,
+              more: hits.more,
+            };
+          };
+  }
 
   async list(): Promise<readonly RawWork[]> {
     const { cards: tasks, laneSets } = await this.board.snapshot();

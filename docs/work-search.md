@@ -66,6 +66,40 @@ Old closed work stays in the index; the window is applied when a search is answe
 answer as before. `fy search` and `search_work` print it as a last line, `N older closed items hidden`, with the
 flag to retry with.
 
+## Indexed search (5.0, Work wiring E22)
+
+**A search never lists what it searches.** Each store keeps its own SQLite full-text index (FTS5), current inside the
+very write that changes a task, an agenda item or one of its tabs, and a search asks that index for candidates:
+
+| Store                  | Index       | What is indexed                                                                                                                    |
+| ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed. |
+| Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and the first 8 tabs (each cut at 2,000 characters).                   |
+
+Both are **appended schema statements** (the backfill of a file that already holds rows is one statement of the appended
+tail), so there is no format step. Every column is cut, so one huge item cannot make the index or a candidate read huge.
+
+- **Filtered and paged.** `kind` (`task` | `agenda`), `open`, `all` (the 30-day window), `project`, `topic` (an agenda
+  item, `A12`: its top tasks, every task under them, and the item itself) and `offset` (the next page starts at
+  `offset + limit`; at most 250). `fy search <words> [--kind] [--topic] [--open] [--offset]`.
+- **Ranked.** The store ranks candidates by BM25 (title above summary above body above notes); the service then ranks the
+  page's candidates as before (an exact id first, open and recent work lifted).
+- **Bounded.** Every index statement carries a row cap (300 candidates) and a 400 ms deadline on the store's worker. A
+  statement that answers late, or finds the worker busy, answers no hits and `more: true`, never an error and never a
+  wait: narrow the search. A match count stops at 1,000. A statement already inside SQLite cannot be stopped (the
+  worker's declared gap), so the cap, not the clock, is what keeps one query small.
+- **Masked.** The index holds the STORED text. A candidate's text is read, masked by the vault, and kept only while its
+  masked text still holds every word, so a hit never says that a secret appears in an item. `more` and the count come
+  from the index, so they can include candidates the masked judgement drops: declared gap, they say how much matched
+  the stored text, not what the reader may read.
+- **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks
+  and 2,000 agenda items the p99 of a search is under 50 ms (`tests/perf/…/task-search.perf.test.ts`,
+  `asks-search.perf.test.ts`).
+
+The in-memory index below still serves the **related check** (it needs every item's words to say how rare each is) and any
+source that has no index of its own (a test stub). **Declared gaps:** kind `topic` as an object of its own arrives with
+the topic page (E7); messages of an ask, spec text of a task and a task's older notes are not indexed.
+
 ## Where it is asked
 
 - **`fy search`, `search_work`, ⌘K:** the routes above.

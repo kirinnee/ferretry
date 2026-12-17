@@ -66,6 +66,7 @@ import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
+import { TaskSearch } from './adapters/store/task-search.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
@@ -782,11 +783,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  const taskSearch = new TaskSearch(cardsDb);
+
   return {
     service,
     find,
     counts,
-    workSource: new BoardWorkSource(service),
+    workSource: new BoardWorkSource(service, {
+      find: async request => await taskSearch.find(request),
+      tasks: async ids => await store.many(ids as readonly TaskId[]),
+      laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
+    }),
     lanes,
     switches,
     gates,

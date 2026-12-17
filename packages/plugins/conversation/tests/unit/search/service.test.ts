@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { WorkSearchService, WORK_SEARCH_SWEEP_MS } from '../../../daemon/search/lib/service.ts';
-import { askWork, taskWork, FakeRedaction, FakeSource, NOW_MS, query } from '../../support/work.ts';
+import {
+  askWork,
+  DAY_MS,
+  FakeRedaction,
+  FakeSource,
+  IndexedSource,
+  NOW_MS,
+  query,
+  taskWork,
+} from '../../support/work.ts';
 
 const build = (sources: readonly FakeSource[], options: { redaction?: FakeRedaction; clock?: { ms: number } } = {}) => {
   const warnings: string[] = [];
@@ -321,5 +330,113 @@ describe('a point lookup that fails or finds what is already indexed', () => {
     failing = false;
     expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
     expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
+  });
+});
+
+describe('a source with its own index', () => {
+  test('is asked for candidates and never listed by a search', async () => {
+    const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Relay carrier' })]);
+    const { service } = build([tasks]);
+    const answer = await service.search(query('relay'));
+    expect(answer.hits.map(hit => hit.id)).toEqual(['F1']);
+    expect(tasks.reads).toBe(0);
+    expect(tasks.asked).toHaveLength(1);
+  });
+
+  test('is told the words, the filters and a candidate count that covers the page', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    const { service } = build([tasks]);
+    await service.search(query('relay', { open: true, project: 'p9', topic: '^A12', limit: 5, offset: 10 }));
+    expect(tasks.asked[0]).toEqual({
+      q: 'relay',
+      open: true,
+      closedSince: new Date(NOW_MS - 30 * DAY_MS).toISOString(),
+      project: 'p9',
+      topic: 'A12',
+      limit: 16,
+    });
+  });
+
+  test('is told no closed window when the search asks for all, and never more than the candidate cap', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    const { service } = build([tasks]);
+    await service.search(query('relay', { all: true, limit: 50, offset: 250 }));
+    expect(tasks.asked[0]).toMatchObject({ limit: 300 });
+    expect(tasks.asked[0]).not.toHaveProperty('closedSince');
+  });
+
+  test('is skipped by a search for the other kind', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    const asks = new IndexedSource('asks', 'ask');
+    const { service } = build([tasks, asks]);
+    await service.search(query('relay', { kind: 'ask' }));
+    expect(tasks.asked).toHaveLength(0);
+    expect(asks.asked).toHaveLength(1);
+  });
+
+  test('has its candidates masked and judged again on the masked text', async () => {
+    const redaction = new FakeRedaction();
+    redaction.values = ['hunter2'];
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({ id: 'F1', title: 'Login', fields: { summary: 'the password is hunter2' } }),
+      taskWork({ id: 'F2', title: 'Other login', fields: { summary: 'a note' } }),
+    ]);
+    const { service } = build([tasks], { redaction });
+    // The stored text of F1 holds the secret, so the index finds it; masked, it no longer holds the word.
+    expect((await service.search(query('hunter2'))).hits).toEqual([]);
+    const other = await service.search(query('password'));
+    expect(other.hits[0]?.match.line).toBe('the password is [redacted]');
+  });
+
+  test('is paged by the offset over its ranked candidates, and says there is more', async () => {
+    const works = ['F1', 'F2', 'F3'].map(id => taskWork({ id, title: `Relay ${id}` }));
+    const tasks = new IndexedSource('cards', 'card', works);
+    tasks.found = { works, total: 3, more: false };
+    const { service } = build([tasks]);
+    const first = await service.search(query('relay', { limit: 2 }));
+    expect(first.hits).toHaveLength(2);
+    expect(first.more).toBe(true);
+    const second = await service.search(query('relay', { limit: 2, offset: 2 }));
+    expect(second.hits).toHaveLength(1);
+    expect(second).not.toHaveProperty('more');
+  });
+
+  test('counts the larger of what its index counted and what survived the judgement', async () => {
+    const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Relay' })]);
+    tasks.found = { works: tasks.found.works, total: 40, more: true };
+    const { service } = build([tasks]);
+    expect(await service.search(query('relay'))).toMatchObject({ total: 40, more: true });
+  });
+
+  test('that fails is said once and answers "more" with what the others found', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    tasks.searchFails = true;
+    const asks = new IndexedSource('asks', 'ask', [askWork({ id: 'A1', title: 'Relay question' })]);
+    const { service, warnings } = build([tasks, asks]);
+    const answer = await service.search(query('relay'));
+    expect(answer.hits.map(hit => hit.id)).toEqual(['A1']);
+    expect(answer.more).toBe(true);
+    expect(warnings.filter(line => line.includes('cards'))).toHaveLength(1);
+  });
+
+  test('beside a source with no index: the search still lists that one, and only that one', async () => {
+    const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Relay carrier' })]);
+    const asks = new FakeSource('asks', [askWork({ id: 'A1', title: 'Relay question' })]);
+    const { service } = build([tasks, asks]);
+    const answer = await service.search(query('relay'));
+    expect(answer.hits.map(hit => hit.id).sort()).toEqual(['A1', 'F1']);
+    expect(asks.reads).toBeGreaterThan(0);
+  });
+
+  test('is not read for a named ask: the ask point lookup is for sources without an index', async () => {
+    const asks = new IndexedSource('asks', 'ask');
+    let looked = 0;
+    (asks as { lookup?: unknown }).lookup = async () => {
+      looked += 1;
+      return [];
+    };
+    const { service } = build([asks]);
+    await service.search(query('A12'));
+    expect(looked).toBe(0);
   });
 });

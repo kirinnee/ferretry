@@ -8,6 +8,7 @@ export const MAX_WORK_SEARCH_QUERY_LENGTH = 200;
 export const MAX_WORK_SEARCH_LIMIT = 50;
 export const DEFAULT_WORK_SEARCH_LIMIT = 20;
 export const WORK_SEARCH_CLOSED_WINDOW_DAYS = 30;
+export const MAX_WORK_SEARCH_OFFSET = 250;
 export const MAX_WORK_RELATED_TEXT_LENGTH = 4000;
 export const MAX_WORK_RELATED_HITS = 5;
 
@@ -40,13 +41,26 @@ export const WorkFieldSchema = z.enum([
   'resolution',
 ]);
 
+const TOPIC = /^[\^!&]?(?:[^\s/]+\/)?(A[1-9][0-9]{0,8})$/iu;
+
+/** A topic is one agenda item, named by its id: `A12`, `^A12` or `lead/A12`; it is read as the bare, upper-case id. */
+export const WorkTopicSchema = z
+  .string()
+  .trim()
+  .regex(TOPIC, 'a topic is an agenda item: A12, ^A12 or lead/A12')
+  .transform(topic => (TOPIC.exec(topic)?.[1] ?? topic).toUpperCase());
+
 export const WorkSearchQuerySchema = z.strictObject({
   q: z.string().trim().min(1).max(MAX_WORK_SEARCH_QUERY_LENGTH),
   kind: WorkKindInputSchema.optional(),
   open: z.boolean().default(false),
   all: z.boolean().optional(),
   project: z.string().min(1).optional(),
+  /** Only the work of one agenda item: its tasks (and theirs) and the item itself. */
+  topic: WorkTopicSchema.optional(),
   limit: z.number().int().min(1).max(MAX_WORK_SEARCH_LIMIT).default(DEFAULT_WORK_SEARCH_LIMIT),
+  /** Hits skipped: the next page of the same search starts at `offset + limit`. */
+  offset: z.number().int().min(0).max(MAX_WORK_SEARCH_OFFSET).default(0),
 });
 export type WorkSearchQuery = z.infer<typeof WorkSearchQuerySchema>;
 
@@ -75,6 +89,8 @@ export const WorkSearchResponseSchema = z.strictObject({
   total: NonNegativeInteger,
   indexed: z.strictObject({ cards: NonNegativeInteger, asks: NonNegativeInteger }),
   olderHidden: NonNegativeInteger.optional(),
+  /** There is more than this answer holds: another page, or a search that ran out of its time and answered what it had. */
+  more: z.boolean().optional(),
 });
 export type WorkSearchResponse = z.infer<typeof WorkSearchResponseSchema>;
 
@@ -122,12 +138,41 @@ export interface RawWork {
   readonly fields: readonly (readonly [z.infer<typeof WorkFieldSchema>, string | null | undefined])[];
 }
 
+/** What an INDEXED source is asked: the candidates for one search, best first. The words are the source's to find, never to judge. */
+export interface WorkSourceSearch {
+  readonly q: string;
+  readonly open: boolean;
+  /** Closed work last touched before this instant is left out; absent: none is. */
+  readonly closedSince?: string;
+  readonly project?: string;
+  /** A bare agenda id (`A12`). */
+  readonly topic?: string;
+  /** How many candidates, best first. */
+  readonly limit: number;
+}
+
+/** An indexed source's candidates: the pieces of work whose stored text holds the words (the service judges them on masked text). */
+export interface WorkSourceAnswer {
+  readonly works: readonly RawWork[];
+  /** How many pieces of work match (a source may cap the count). */
+  readonly total: number;
+  /** More match than `works` holds, or the source ran out of its time. */
+  readonly more: boolean;
+}
+
 /** Where some of the work comes from (Board hands over its cards through `search.sources`). */
 export interface WorkSource {
   readonly id: string;
   /** Read on every search (a source held in memory) rather than only when it changed or a sweep runs. */
   readonly cheap?: true;
+  /** The one kind of work it holds, so a search for the other kind never asks it. */
+  readonly holds?: WorkKind;
   list(): Promise<readonly RawWork[]>;
+  /**
+   * Finds the candidates of a search in the source's own index, in a bounded read. A source that has it is NEVER listed for
+   * a search (it may be listed for the related check): a search must not read the whole of what it searches.
+   */
+  search?(request: WorkSourceSearch): Promise<WorkSourceAnswer>;
   /** The pieces of work a query NAMES by id, read directly: an id finds its work at any age, however far `list` reads. */
   lookup?(query: string): Promise<readonly RawWork[]>;
 }
