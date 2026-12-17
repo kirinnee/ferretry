@@ -124,7 +124,13 @@ describe('the view', () => {
     expect(draw(restarting, { slow: true })).toContain('taking longer than usual');
     expect(draw(restarting, { slow: true })).toContain('fy daemon restart');
     // No switch can be pressed while the machine restarts.
-    expect(draw(restarting).match(/<button[^>]*role="switch"[^>]*disabled/gu)).toHaveLength(2);
+    // `disabled=""` is the attribute; the class `disabled:cursor-not-allowed` is on every switch and proves nothing.
+    expect(draw(restarting).match(/<button[^>]*role="switch"[^>]*disabled=""/gu)).toHaveLength(2);
+    expect(draw(FRESH).match(/<button[^>]*role="switch"[^>]*disabled=""/gu)).toBeNull();
+    // An open confirm is not shown while the machine restarts, so its button cannot send a switch.
+    const confirm = { plugin: 'voice', to: 'off' as const, sentence: 'x', ids: ['streaming'] };
+    expect(draw(FRESH, { confirm })).toContain('data-plugins-confirm');
+    expect(draw(restarting, { confirm })).not.toContain('data-plugins-confirm');
     expect(draw({ ...FRESH, phase: 'applied' })).toContain('Applied');
   });
 });

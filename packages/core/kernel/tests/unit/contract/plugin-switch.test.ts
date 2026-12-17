@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildPluginGraph,
+  inEffectSays,
   parsePluginsFile,
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
@@ -129,6 +130,23 @@ describe('the plugins.yaml text a switch leaves', () => {
     expect(switchedPluginsText('', ['board'], 'off')).toEqual({ kind: 'same' });
     const off = switchedPluginsText('work: on\n', ['board'], 'off');
     expect(off.kind === 'text' ? off.text : '').toContain('board: off');
+  });
+});
+
+describe('what the version in effect already says', () => {
+  test('is true only when every id already has the state asked for', () => {
+    const written = { plugins: { top: 'off', mid: 'off' } };
+    expect(inEffectSays(written, ['top'], 'off')).toBe(true);
+    expect(inEffectSays(written, ['top', 'mid'], 'off')).toBe(true);
+    expect(inEffectSays(written, ['top'], 'on')).toBe(false);
+    expect(inEffectSays(written, ['top', 'extra'], 'off')).toBe(false);
+  });
+  test('says Work on only when work is on, and nothing for what is not a plugins file', () => {
+    expect(inEffectSays({ work: 'on' }, ['board'], 'on')).toBe(true);
+    expect(inEffectSays({ work: 'off' }, ['board'], 'on')).toBe(false);
+    expect(inEffectSays(undefined, ['top'], 'on')).toBe(true);
+    expect(inEffectSays(undefined, ['top'], 'off')).toBe(false);
+    expect(inEffectSays('nonsense', ['top'], 'off')).toBe(false);
   });
 });
 

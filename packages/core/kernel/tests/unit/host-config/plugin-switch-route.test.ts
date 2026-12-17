@@ -248,6 +248,28 @@ describe('what a switch writes', () => {
     expect(w.files.writer().held()).toHaveLength(1);
   });
 
+  test('a held edit that is SOME OTHER change does not make this switch pending: the version in effect already says it', async () => {
+    const w = world({ running: { streaming: true, speaker: true } });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  streaming: off\n  speaker: off\n', {
+      confirmedLoosening: true,
+    });
+    // Another change (Speaker back on) loosens and is held, so the file has a held edit that is not about Live replies.
+    const other = await w.files
+      .writer()
+      .write({ plugin: 'kernel', def: PluginsConfig } as never, 'plugins:\n  streaming: off\n  speaker: on\n', {
+        confirmedLoosening: false,
+      });
+    expect(other.kind).toBe('held');
+    // Live replies off is in effect already: not pending; the daemon still runs it, so a restart is what applies it.
+    expect(json(await w.post({ id: 'streaming', to: 'off' }))).toMatchObject({
+      outcome: 'unchanged',
+      restartNeeded: true,
+    });
+    // Speaker on IS the held part: still pending.
+    expect(json(await w.post({ id: 'speaker', to: 'on' }))).toMatchObject({ outcome: 'pending', restartNeeded: false });
+  });
+
   test('"behind" is judged by what is written: Board on with an agenda: off line starts no Agenda', async () => {
     const w = world({ running: { board: true, agenda: false } });
     await w.files.reload();
