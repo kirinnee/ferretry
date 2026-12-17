@@ -16,6 +16,16 @@ const COPILOT_CONFIG_FILE = 'config.json';
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** The CLI's config.json as it stands: its keys, or nothing when the file is missing, unreadable or not a JSON object. */
+async function readConfig(home: RootHandle, at: FencedPath): Promise<Record<string, JsonValue>> {
+  try {
+    const parsed: JsonValue = JSON.parse(await home.readText(at));
+    return record(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Launch parts use the shared MCP shape; Copilot's `mcp-config.json` names `local` and `http` servers and the tools each exposes. */
 function mcpServer(value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('Copilot received an unsupported MCP server');
@@ -78,10 +88,23 @@ export function copilotHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const mcp = config(COPILOT_FACTS.mcp.file);
       await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
       // The work folder is trusted up front (measured, 1.0.121: without it the TUI opens on "Confirm folder trust" and the
-      // start fails asking a person to answer it). `trustedFolders` lives in config.json in the Copilot home, which is this
-      // ferret's private home, so the trust reaches nothing else.
+      // start fails asking a person to answer it). This is the SAME rule the other harnesses follow: the folder is the one a
+      // person chose by starting this ferret there, and Ferretry pre-trusts exactly that launch folder and nothing else —
+      // Claude Code seeds `projects[<folder>].hasTrustDialogAccepted` (packages/plugins/claude-code/daemon/lib/runtimes-kit/
+      // fixed-layer.ts, wrapper.ts) and Codex passes `projects={"<folder>"={trust_level="trusted"}}` (packages/plugins/codex/
+      // daemon/lib/runtimes-kit/fixed-layer.ts, wrapper.ts). What stays a person's answer is a harness's own hook trust
+      // (docs/harness-dialogs.md). `trustedFolders` lives in config.json in the Copilot home, this ferret's private home, so
+      // the trust reaches nothing else.
+      // config.json is the CLI's own file (it keeps plugin registrations and settings there), so it is read, the folder is
+      // added to `trustedFolders` once, and every other key is written back as it was; a file that is missing, unreadable or
+      // not a JSON object has nothing to keep and is made fresh.
       const settings = config(COPILOT_CONFIG_FILE);
-      await home.writeText(settings, `${JSON.stringify({ trustedFolders: [spec.folder] }, null, 2)}\n`);
+      const existing = await readConfig(home, settings);
+      const folders = Array.isArray(existing.trustedFolders) ? existing.trustedFolders : [];
+      const next = folders.includes(spec.folder)
+        ? existing
+        : { ...existing, trustedFolders: [...folders, spec.folder] };
+      await home.writeText(settings, `${JSON.stringify(next, null, 2)}\n`);
       return { files: [instruction, mcp, settings], args: [] };
     },
   };

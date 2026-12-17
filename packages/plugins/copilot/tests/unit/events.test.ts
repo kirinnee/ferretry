@@ -35,7 +35,8 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
     {
       turn: 1,
       model: 'claude-sonnet-5.5',
-      inputTokens: 1200,
+      // Copilot's 1200 includes the 900 read from cache: the turn's own input is the 300 left.
+      inputTokens: 300,
       outputTokens: 40,
       cacheReadTokens: 900,
       cacheWriteTokens: 0,
@@ -63,7 +64,7 @@ test('1.0.121: each session.usage_record is one turn (real capture; the file has
       turn: 2,
       at: '2026-12-17T04:36:18.677Z',
       model: 'glm-4.7',
-      inputTokens: 15910,
+      inputTokens: 102,
       outputTokens: 8,
       cacheReadTokens: 15808,
       cacheWriteTokens: 0,
@@ -71,18 +72,69 @@ test('1.0.121: each session.usage_record is one turn (real capture; the file has
   ] as never);
 });
 
-test('a file with usage records reads only those, never an assistant.usage beside them, and skips a record without usage', () => {
-  const line = (id: string, type: string, data: unknown) =>
-    JSON.stringify({ id, type, timestamp: '2026-12-17T04:36:16.000Z', data });
-  const events = decodeEvents(
-    [
-      line('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
-      line('b', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
-      line('c', 'session.usage_record', { usage: ['not', 'a', 'record'] }),
-      line('d', 'session.usage_record', {}),
-    ].join('\n'),
+const usageLine = (id: string, type: string, data: unknown, at = '2026-12-17T04:36:16.000Z') =>
+  JSON.stringify({ id, type, timestamp: at, data });
+const usageOf = (...lines: string[]) =>
+  eventUsage(decodeEvents(lines.join('\n'))).map(turn => [turn.inputTokens, turn.outputTokens]);
+
+test('older and new records are both read: an upgrade mid-session loses no earlier usage', () => {
+  expect(
+    usageOf(
+      usageLine('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
+      usageLine('b', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
+      usageLine('c', 'assistant.usage', { inputTokens: 9, outputTokens: 3 }),
+    ),
+  ).toEqual([
+    [5, 1],
+    [7, 2],
+    [9, 3],
+  ]);
+});
+
+test('one malformed new record neither suppresses valid older ones nor is itself counted', () => {
+  expect(
+    usageOf(
+      usageLine('a', 'assistant.usage', { inputTokens: 5, outputTokens: 1 }),
+      usageLine('b', 'session.usage_record', { usage: { inputTokens: 'many', outputTokens: 2 } }),
+      usageLine('c', 'session.usage_record', { usage: ['not', 'a', 'record'] }),
+      usageLine('d', 'session.usage_record', {}),
+      usageLine('e', 'session.usage_record', { usage: { inputTokens: 7, outputTokens: 2 } }),
+    ),
+  ).toEqual([
+    [5, 1],
+    [7, 2],
+  ]);
+});
+
+test('the older and the new record of the same model call are one turn; two equal calls of one format stay two', () => {
+  const same = { model: 'm', inputTokens: 50, outputTokens: 4, cacheReadTokens: 10, cacheWriteTokens: 0 };
+  const turns = eventUsage(
+    decodeEvents(
+      [
+        usageLine('a', 'assistant.usage', same),
+        usageLine('b', 'session.usage_record', { usage: same }),
+        usageLine('c', 'session.usage_record', { usage: same }),
+        usageLine('d', 'assistant.usage', { ...same, model: 'other' }),
+      ].join('\n'),
+    ),
   );
-  expect(eventUsage(events).map(turn => [turn.inputTokens, turn.outputTokens])).toEqual([[7, 2]]);
+  expect(turns.map(turn => [turn.turn, turn.model])).toEqual([
+    [1, 'm'],
+    [2, 'm'],
+    [3, 'other'],
+  ]);
+});
+
+test('input is the uncached part only: Copilot counts cache reads and writes inside inputTokens', () => {
+  const turn = (data: unknown) => eventUsage(decodeEvents(usageLine('a', 'assistant.usage', data)))[0];
+  expect(turn({ inputTokens: 100, outputTokens: 1, cacheReadTokens: 60, cacheWriteTokens: 30 })).toMatchObject({
+    inputTokens: 10,
+    cacheReadTokens: 60,
+    cacheWriteTokens: 30,
+  });
+  // A report whose cache exceeds its input cannot make the uncached count negative.
+  expect(turn({ inputTokens: 20, outputTokens: 1, cacheReadTokens: 60 })?.inputTokens).toBe(0);
+  expect(turn({ inputTokens: 20, outputTokens: 1 })?.inputTokens).toBe(20);
 });
 
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {

@@ -9,9 +9,58 @@ test('an unrecognised screen is unreadable and working: no composer is guessed',
   });
 });
 
-test('the folder-trust question is waiting for a person, never a prompt', () => {
-  const read = copilotScreen.read({ visible: 'Confirm folder trust\nDo you trust the files in this folder?' });
-  expect(read).toEqual({ working: false, atPrompt: false, composer: null });
+const WAITING = { working: false, atPrompt: false, composer: null };
+const RULE = '─'.repeat(80);
+const BOX_TOP = `╭${'─'.repeat(78)}╮`;
+const BOX_BOTTOM = `╰${'─'.repeat(78)}╯`;
+/** The folder-trust dialog as a framed block at the bottom of the screen (hand-built: no recording of it exists yet). */
+const dialog = (top: readonly string[], border: readonly [string, string] = [BOX_TOP, BOX_BOTTOM]): string =>
+  [
+    ...top,
+    border[0],
+    '│ Confirm folder trust │',
+    '│ Do you trust the files in this folder? │',
+    '│ ❯ 1. Yes   2. No │',
+    border[1],
+  ].join('\n');
+
+test('the framed folder-trust dialog at the bottom is waiting for a person, never a prompt', () => {
+  expect(copilotScreen.read({ visible: dialog(['GitHub Copilot']) })).toEqual(WAITING);
+  // A full-width rule frame, with the footer hint the composer frame also carries below it.
+  expect(
+    copilotScreen.read({ visible: `${dialog(['GitHub Copilot'], [RULE, RULE])}\n ↑↓ move · enter select` }),
+  ).toEqual(WAITING);
+});
+
+test('trust-dialog wording anywhere but the live bottom frame is text, not a dialog', async () => {
+  // A reply quoting the dialog sits above the live composer, which stays readable.
+  const lines = (await Bun.file(new URL('../fixtures/tui-1.0.121-idle.txt', import.meta.url)).text())
+    .replace(/\n$/u, '')
+    .split('\n');
+  const quoted = [
+    ...lines.slice(0, 30),
+    ' Confirm folder trust',
+    ' Do you trust the files in this folder?',
+    ...lines.slice(32),
+  ];
+  expect(copilotScreen.read({ visible: quoted.join('\n'), cursorX: 2, cursorY: 37 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: '', placeholder: false, pasted: false },
+  });
+  // Typing the words into the framed composer is typed text, not the dialog.
+  const typed = [...lines.slice(0, 37), '❯ Confirm folder trust', ...lines.slice(38)].join('\n');
+  expect(
+    copilotScreen.read({ visible: typed, cursorX: 2 + 'Confirm folder trust'.length, cursorY: 37 }).composer?.text,
+  ).toBe('Confirm folder trust');
+  // A closed dialog that scrolled up with more output below it is history too.
+  expect(
+    copilotScreen.read({ visible: `${dialog([])}\nthen some output\nand more output`, cursorX: 2, cursorY: 6 }),
+  ).not.toEqual(WAITING);
+  // Words with no frame at all are not the dialog.
+  expect(copilotScreen.read({ visible: 'Confirm folder trust\nDo you trust the files in this folder?' }).working).toBe(
+    true,
+  );
 });
 
 test('start failures are fixed sentences that never quote the screen', () => {

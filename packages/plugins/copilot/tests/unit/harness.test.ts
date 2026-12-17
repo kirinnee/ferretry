@@ -261,6 +261,37 @@ describe('Copilot private launches', () => {
     expect(f.runner.starts).toBe(0);
   });
 
+  test('trust is read-modify-write: every key the CLI kept survives, the folder is added once, bad files are replaced', async () => {
+    const f = await fixture();
+    const config = () => JSON.parse(f.host.rootText('agent-homes', 'f1/config.json') ?? 'null');
+    const cliOwned = { plugins: [{ name: 'x', enabled: true }], model: 'gpt-6', trustedFolders: ['/other', 7] };
+    f.host.putRoot('agent-homes', 'f1/config.json', JSON.stringify(cliOwned));
+    await f.harness.prepareHome(f.spec);
+    expect(config()).toEqual({ ...cliOwned, trustedFolders: ['/other', 7, f.spec.folder] });
+    // A resume prepares again: nothing is added twice and nothing else changes.
+    await f.harness.prepareHome(f.spec);
+    expect(config()).toEqual({ ...cliOwned, trustedFolders: ['/other', 7, f.spec.folder] });
+    // A folder already trusted leaves the file as the CLI wrote it, plugin registrations included.
+    const trusted = { plugins: ['p'], trustedFolders: [f.spec.folder] };
+    f.host.putRoot('agent-homes', 'f1/config.json', JSON.stringify(trusted));
+    await f.harness.prepareHome(f.spec);
+    expect(config()).toEqual(trusted);
+    // No trustedFolders yet, or one that is not a list: it is made, the other keys stay.
+    f.host.putRoot('agent-homes', 'f1/config.json', JSON.stringify({ model: 'm' }));
+    await f.harness.prepareHome(f.spec);
+    expect(config()).toEqual({ model: 'm', trustedFolders: [f.spec.folder] });
+    f.host.putRoot('agent-homes', 'f1/config.json', JSON.stringify({ model: 'm', trustedFolders: 'nope' }));
+    await f.harness.prepareHome(f.spec);
+    expect(config()).toEqual({ model: 'm', trustedFolders: [f.spec.folder] });
+    // A file that is not a JSON object has nothing to keep.
+    for (const bad of ['{ half', '[1,2]', 'null', '']) {
+      f.host.putRoot('agent-homes', 'f1/config.json', bad);
+      await f.harness.prepareHome(f.spec);
+      expect(config()).toEqual({ trustedFolders: [f.spec.folder] });
+    }
+    await f.host.stop();
+  });
+
   test('start names its session, skips prompts, isolates COPILOT_HOME and never unsets the Vault token', async () => {
     const f = await fixture();
     let run: RunSpec | undefined;

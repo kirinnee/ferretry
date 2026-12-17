@@ -12,6 +12,8 @@ const UNKNOWN: HarnessScreenReading = { working: true, atPrompt: false, composer
  * remains an owner-sign-in validation gap.
  */
 const TRUST = /confirm folder trust|do you trust the files in this folder/iu;
+/** One border row of a framed block: a full-width rule, or a box's top or bottom edge. */
+const BORDER = /^[╭╰┌└]?─{8,}[╮╯┐┘]?$/u;
 const DIALOG = /choose|select|confirm|allow|permission|sign in|log in/iu;
 const PROMPT = /^[>❯](?: (.*))?$/u;
 const INPUT_COLUMN = 2;
@@ -33,6 +35,25 @@ function framed(lines: readonly string[], first: number, cursorY: number): 'work
   const footer = lines.slice(cursorY + 2).filter(line => line.trim() !== '');
   if (footer.length !== 1) return undefined;
   return WORKING.test(footer[0] ?? '') ? 'working' : 'ready';
+}
+
+/**
+ * The live folder-trust dialog is identified by its LAYOUT: a framed block (two border rows) at the very bottom of the
+ * screen, with at most one footer hint row under it, whose frame holds the trust wording and is not a composer (its first
+ * row is not a prompt row). The same words in the agent's reply, in a closed dialog with output below it, or typed into the
+ * composer are text, never the dialog — a whole-screen word scan hid the live composer and stalled queued input.
+ */
+function trustDialogAtBottom(lines: readonly string[]): boolean {
+  const drawn = lines.map(line => line.trimEnd());
+  while (drawn.length > 0 && drawn.at(-1) === '') drawn.pop();
+  let bottom = drawn.length - 1;
+  if (bottom >= 0 && !BORDER.test(drawn[bottom] ?? '')) bottom--; // the one footer hint row
+  if (bottom < 0 || !BORDER.test(drawn[bottom] ?? '')) return false;
+  let top = bottom - 1;
+  while (top >= 0 && !BORDER.test(drawn[top] ?? '')) top--;
+  if (top < 0) return false;
+  const inside = drawn.slice(top + 1, bottom).filter(line => line.trim() !== '');
+  return !PROMPT.test(inside[0] ?? '') && TRUST.test(inside.join('\n'));
 }
 
 /** The composer ending on the cursor's row: a prompt row, then rows indented under it. `undefined` if none. */
@@ -63,7 +84,8 @@ function composerAt(
 export const copilotScreen: HarnessScreenReader = {
   key: 'copilot',
   read({ visible, attributed, cursorX, cursorY }) {
-    if (TRUST.test(visible)) return { working: false, atPrompt: false, composer: null };
+    if (trustDialogAtBottom(visible.replaceAll('\r\n', '\n').split('\n')))
+      return { working: false, atPrompt: false, composer: null };
     if (attributed !== undefined && stripVTControlCharacters(attributed) !== visible) return UNKNOWN;
     if (cursorY === undefined || cursorX === undefined || cursorX < INPUT_COLUMN) return UNKNOWN;
     const lines = visible.replaceAll('\r\n', '\n').split('\n');
