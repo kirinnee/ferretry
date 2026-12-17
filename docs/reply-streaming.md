@@ -148,8 +148,9 @@ ferret. Ferrets owns the rest: the `?draft=1` flag, the sampler, the per-socket 
 
 - **Where to switch it.** `fy plugin off streaming` / `fy plugin on streaming`, or the line `streaming: off` under
   `plugins:` in `config/plugins.yaml` (person-only; turning it on again is held for the owner, like any plugin). The daemon
-  picks its plugins at boot, so the change takes a restart (`fy plugin` does it). Settings has no plugin list yet, so
-  there is no toggle in the app today.
+  picks its plugins at boot, so the change takes a restart (`fy plugin` does it). In the app, Settings › General ›
+  Plugins has the Live replies row: the page says "Restart to apply" and offers Restart now
+  (`docs/design/plugin-system.md` §4.4).
 - **Off is today's behaviour exactly.** Ferrets offers the hook `ferrets.reply-drafts` and the plugin fills it; with no
   provider a `?draft=1` stream starts no sampler and sends no `draft` frame, and no harness's `replyDraft` is ever
   called, so no pane is captured for a draft. A reply appears when the transcript has it.
