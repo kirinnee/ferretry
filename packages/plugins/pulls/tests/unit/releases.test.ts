@@ -4,6 +4,7 @@ import type { Log } from '@ferretry/kernel/contract';
 import { MemoryStateFolder, testHost } from '@ferretry/kernel/testing';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
+  MAX_COMPARE_COMMITS,
   MAX_READY_PULLS,
   NO_SECRET_FIELDS,
   PULLS_CACHE,
@@ -54,10 +55,7 @@ function serve(
   github.set(`/repos/octo/${name}`, { default_branch: branch });
   if (parts.release !== undefined) github.set(`/repos/octo/${name}/releases/latest`, parts.release);
   const commits = parts.commits ?? [];
-  github.set(`/repos/octo/${name}/compare/v1%2E2%2E0%2E%2E%2E${branch}?per_page=100`, {
-    ahead_by: parts.ahead ?? commits.length,
-    commits: commits.map(commit),
-  });
+  github.setCompare(`/repos/octo/${name}/compare/v1%2E2%2E0%2E%2E%2E${branch}`, commits.map(commit), parts.ahead);
 }
 
 describe('which PR a commit message names', () => {
@@ -134,10 +132,7 @@ describe('the release state of a repository', () => {
     const w = world();
     w.github.set('/repos/octo/slashes', { default_branch: 'trunk/main' });
     w.github.set('/repos/octo/slashes/releases/latest', { ...RELEASE, tag_name: 'rel/1.0', name: null });
-    w.github.set('/repos/octo/slashes/compare/rel%2F1%2E0%2E%2E%2Etrunk%2Fmain?per_page=100', {
-      ahead_by: 0,
-      commits: [],
-    });
+    w.github.setCompare('/repos/octo/slashes/compare/rel%2F1%2E0%2E%2E%2Etrunk%2Fmain', []);
     const [entry] = await readReleases(w.client, [scopeOf('slashes')], () => NOW_MS);
     expect(entry).toMatchObject({
       state: 'read',
@@ -145,6 +140,16 @@ describe('the release state of a repository', () => {
       ready: { branch: 'trunk/main', commits: 0, pulls: [] },
     });
     expect(entry?.state === 'read' && entry.latest !== undefined && 'name' in entry.latest).toBe(false);
+  });
+
+  test('a tag with a slash is one encoded segment of the compare path GitHub is asked for', async () => {
+    const w = world();
+    w.github.set('/repos/octo/demo', { default_branch: 'main' });
+    w.github.set('/repos/octo/demo/releases/latest', { ...RELEASE, tag_name: 'release/1.2' });
+    w.github.setCompare('/repos/octo/demo/compare/release%2F1%2E2%2E%2E%2Emain', ['Add it (#5)'].map(commit));
+    const [entry] = await readReleases(w.client, [scopeOf('demo')], () => NOW_MS);
+    expect(entry).toMatchObject({ state: 'read', latest: { tag: 'release/1.2' }, ready: { commits: 1 } });
+    expect(w.github.seen.map(call => call.path)).toContain('/repos/octo/demo/compare/release%2F1%2E2%2E%2E%2Emain');
   });
 
   test('a release with no published time falls back to its creation time', async () => {
@@ -174,6 +179,20 @@ describe('the release state of a repository', () => {
     expect(ready?.morePulls).toBe(40 - MAX_READY_PULLS);
   });
 
+  test('past the most GitHub lists, the newest commits are the ones read, not the oldest', async () => {
+    const w = world();
+    const all = Array.from({ length: 300 }, (_, at) => `Change ${at + 1} (#${at + 1})`);
+    serve(w.github, 'huge', { release: RELEASE, commits: all, ahead: 300 });
+    const [entry] = await readReleases(w.client, [scopeOf('huge')], () => NOW_MS);
+    const ready = entry?.state === 'read' ? entry.ready : undefined;
+    expect(ready?.commits).toBe(300);
+    expect(ready?.capped).toBe(true);
+    // Newest first: #300 down. The oldest 50 (#1-#50) are the ones that fell off, not the newest.
+    expect(ready?.pulls[0]?.number).toBe(300);
+    expect((ready?.pulls.length ?? 0) + (ready?.morePulls ?? 0)).toBe(MAX_COMPARE_COMMITS);
+    expect(w.github.seen.every(call => !call.path.includes('per_page'))).toBe(true);
+  });
+
   test('a compare that cannot be read keeps the release and says why the count is missing', async () => {
     const w = world();
     w.github.set('/repos/octo/demo', { default_branch: 'main' });
@@ -188,7 +207,7 @@ describe('the release state of a repository', () => {
     const w = world();
     w.github.set('/repos/octo/demo', { default_branch: 'main' });
     w.github.set('/repos/octo/demo/releases/latest', RELEASE);
-    w.github.set('/repos/octo/demo/compare/v1%2E2%2E0%2E%2E%2Emain?per_page=100', { surprise: true });
+    w.github.set('/repos/octo/demo/compare/v1%2E2%2E0%2E%2E%2Emain', { surprise: true });
     const [entry] = await readReleases(w.client, [scopeOf('demo')], () => NOW_MS);
     expect(entry).toMatchObject({ state: 'read', readyCode: PULLS_CODES.github });
   });

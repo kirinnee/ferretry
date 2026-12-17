@@ -13,7 +13,7 @@ import daemon from '../../daemon/index.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
-const COMPARE = '/repos/octo/widgets/compare/v1%2E2%2E0%2E%2E%2Emain?per_page=100';
+const COMPARE = '/repos/octo/widgets/compare/v1%2E2%2E0%2E%2E%2Emain';
 
 const project = (over: Record<string, unknown> = {}) => ({
   id: P1,
@@ -104,10 +104,10 @@ describe('GET /v1/pulls/:project/releases over a loopback GitHub', () => {
       published_at: '2026-02-01T10:00:00Z',
       html_url: 'https://github.com/octo/widgets/releases/tag/v1.2.0',
     });
-    loopback.github.set(COMPARE, {
-      ahead_by: 2,
-      commits: [commit('Add the export button (#11)'), commit('Merge pull request #12 from octo/fix\n\nFix the retry')],
-    });
+    loopback.github.setCompare(COMPARE, [
+      commit('Add the export button (#11)'),
+      commit('Merge pull request #12 from octo/fix\n\nFix the retry'),
+    ]);
 
     const first = await host.request('GET', `/v1/pulls/${P1}/releases`);
     expect(first.status).toBe(200);

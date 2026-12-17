@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import {
-  MAX_COMPARE_COMMITS,
   MAX_READY_PULLS,
   PULLS_CODES,
   type PullsCode,
@@ -68,7 +67,7 @@ export function pullOfMessage(message: string): ReadyPull | undefined {
   return { number: Number(merge[1]), title: clip(title ?? `Pull request #${merge[1]}`) };
 }
 
-/** The PRs of a page of commits (oldest first, as GitHub lists a compare), newest first and each number once. */
+/** The PRs of the commits a compare lists (oldest first, as GitHub lists it), newest first and each number once. */
 export function pullsOfCommits(messages: readonly string[]): readonly ReadyPull[] {
   const seen = new Set<number>();
   const found: ReadyPull[] = [];
@@ -117,7 +116,7 @@ async function readRepo(github: Reader, scope: ReleaseScope, nowMs: () => number
   const compare = await github.get({
     project,
     account,
-    path: pathOf(scope, `/compare/${range}?per_page=${MAX_COMPARE_COMMITS}`),
+    path: pathOf(scope, `/compare/${range}`),
   });
   const checkedAt = new Date(nowMs()).toISOString();
   if (!compare.ok) return { state: 'read', repo, latest, readyCode: compare.error.code, checkedAt };

@@ -16,8 +16,11 @@ const Url = z.url().max(500);
 
 /** The most merged PRs one repository lists: a longer wait says how many more there are. */
 export const MAX_READY_PULLS = 30;
-/** The most commits the compare read takes in one page. More are counted (GitHub's own total) and never listed. */
-export const MAX_COMPARE_COMMITS = 100;
+/**
+ * The most commits GitHub lists in a compare that asks for no paging: the newest ones, the last being the head. More are
+ * counted (GitHub's own total) and never listed. A paging parameter would turn this round (page 1 is then the OLDEST).
+ */
+export const MAX_COMPARE_COMMITS = 250;
 /** The most repositories one answer holds (a project's watch holds no more). */
 export const MAX_RELEASE_REPOS = 50;
 
