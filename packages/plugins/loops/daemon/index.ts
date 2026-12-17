@@ -19,6 +19,8 @@ import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
+import { watchRoutes } from './routes-watch.ts';
+import { buildWatches } from './lib/watch/wiring.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.url);
@@ -98,6 +100,14 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         runtimes: () => uses.runtimes.current(),
       });
 
+      const watches = buildWatches({
+        kernel,
+        db: lazyDb(opening),
+        ferrets: needs.ferrets,
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+      });
+
       const api = createLoopsApi(service, store, nowMs);
       return {
         routes: {
@@ -109,6 +119,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           }),
           ...roundRoutes(roundsService),
           ...roundRunRoutes(runner.service),
+          ...watchRoutes(watches.service),
         },
         provides: { loops: api },
         beforeListen: async () => {

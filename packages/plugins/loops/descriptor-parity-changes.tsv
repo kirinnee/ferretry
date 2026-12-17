@@ -10,3 +10,7 @@ route	POST /v1/rounds/:task/verdict	added	new in 5.0 (E9, loops): a reviewer fer
 route	POST /v1/rounds/:task/start	added	new in 5.0 (E10, loops): the task's lead (or the owner naming one) puts a make task on rounds; it starts ferrets later, so it is held to what a start is; fleet configure
 route	POST /v1/rounds/:task/stop	added	new in 5.0 (E10, loops): the run's lead or the owner stops a task's rounds; live roles are asked to stop; fleet configure
 route	GET /v1/rounds/:task/run	added	new in 5.0 (E10, loops): where a task's rounds stand (active, passed, tripped, stopped, and why); reads only
+route	GET /v1/watches/:task	added	new in 5.0 (E12, loops): a watch, its digest, quiet counter and last checks; reads only
+route	POST /v1/watches/:task	added	new in 5.0 (E12, loops): start a watch; approved at once only when the asker may approve it (fleet configure, plus terminal use for a command or file probe), else it waits for approve; fleet use
+route	POST /v1/watches/:task/stop	added	new in 5.0 (E12, loops): stop a watch (owner, the ferret that started it, or its lead); fleet use
+route	POST /v1/watches/:task/approve	added	new in 5.0 (E12, loops): a person with fleet configure (plus terminal use for a command or file probe): approve exactly the spec digest read; fleet configure

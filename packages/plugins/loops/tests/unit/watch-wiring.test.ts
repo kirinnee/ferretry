@@ -1,0 +1,119 @@
+import { describe, expect, test } from 'bun:test';
+import type { ChildHandle, KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
+import { err, ok } from '@ferretry/std';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { emptyStats } from '../../contract/index.ts';
+import { specDigest } from '../../daemon/lib/watch/approval.ts';
+import { WatchStore } from '../../daemon/lib/watch/store.ts';
+import { buildWatches } from '../../daemon/lib/watch/wiring.ts';
+import { memoryDb } from '../support/memory-db.ts';
+import { folderRoot } from '../support/watch-probe-rig.ts';
+import { spec, virtualClock } from '../support/watch-rig.ts';
+
+const stream = (text: string) =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text));
+      controller.close();
+    },
+  });
+
+const spawn: SpawnPort = {
+  run: async () => {
+    throw new Error('not used');
+  },
+  runBytes: async () => {
+    throw new Error('not used');
+  },
+  start: () =>
+    ({
+      pid: 1,
+      stdout: stream('ERROR boom'),
+      stderr: stream(''),
+      write: () => undefined,
+      kill: () => undefined,
+      exited: Promise.resolve(0),
+      pipes: [],
+      closePipes: () => undefined,
+    }) satisfies ChildHandle,
+};
+
+type Sent = { lead: string; label: unknown; message: string; sendId: string };
+
+async function wired(conversation: (sent: Sent[]) => unknown) {
+  const time = virtualClock();
+  const db = memoryDb(() => time.clock.nowMs());
+  const warnings: { message: string; detail: unknown }[] = [];
+  const jobs: { id: string; schedule: unknown; run: () => Promise<void> }[] = [];
+  const stops: (() => unknown)[] = [];
+  const kernel = {
+    config: { file: () => undefined },
+    log: { warn: (message: string, detail: unknown) => warnings.push({ message, detail }) },
+    spawn,
+    clock: time.clock,
+    roots: { root: () => folderRoot('/w') },
+    jobs: { add: (job: (typeof jobs)[number]) => jobs.push(job) },
+    lifecycle: { onStop: (fn: () => unknown) => stops.push(fn) },
+  } as unknown as KernelPorts;
+  const sent: Sent[] = [];
+  const api = conversation(sent);
+  const watches = buildWatches({
+    kernel,
+    db,
+    ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
+    conversation: () => api as never,
+    placement: () => undefined,
+  });
+  const watch = spec({ everySec: 3600 });
+  await new WatchStore(db).start('owner', 'start-F1', {
+    task: 'F1',
+    spec: watch,
+    stats: emptyStats(time.clock.now()),
+    lead: 'fy-lead' as FerretId,
+    creator: 'owner',
+    approvedDigest: specDigest(watch),
+    approvedBy: 'owner',
+    startedAt: time.clock.nowMs(),
+  });
+  return { watches, db, jobs, stops, warnings, sent, time };
+}
+
+const unsent = (db: { rows: <Row>(sql: string) => readonly Row[] }) =>
+  db.rows<{ n: number }>('SELECT count(*) AS n FROM unsent_wakes')[0]?.n;
+
+describe('the watch wiring answers each timer question from the kernel ports', () => {
+  test('it registers one 15 s job and one stop hook, and the job runs the timer: a matching check wakes the lead', async () => {
+    const w = await wired(sent => ({
+      send: async (lead: string, _from: unknown, input: { message: string; sendId: string; label: string }) => {
+        sent.push({ lead, label: input.label, message: input.message, sendId: input.sendId });
+        return ok({});
+      },
+    }));
+    expect(w.jobs.map(job => job.id)).toEqual(['loops-watch']);
+    expect(w.stops).toHaveLength(1);
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]?.lead).toBe('fy-lead');
+    expect(w.sent[0]?.label).toBe('action');
+    expect(w.sent[0]?.sendId).toMatch(/^watch:F1:/u);
+    expect(unsent(w.db)).toBe(0);
+    await w.stops[0]!();
+  });
+
+  test('a conversation that refuses the wake is logged with its code and the wake is kept for a retry', async () => {
+    const w = await wired(() => ({ send: async () => err({ code: 'no-such-ferret' }) }));
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.warnings).toEqual([{ message: 'loops: a watch wake was refused', detail: { code: 'no-such-ferret' } }]);
+    expect(unsent(w.db)).toBe(1);
+  });
+
+  test('no conversation plugin means no send at all: the wake is kept, nothing throws', async () => {
+    const w = await wired(() => undefined);
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(unsent(w.db)).toBe(1);
+    expect(w.warnings).toEqual([]);
+  });
+});

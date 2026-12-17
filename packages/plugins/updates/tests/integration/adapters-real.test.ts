@@ -234,6 +234,7 @@ describe('the install facts, from real links and real programs', () => {
       checks: true,
       executable: async () => facts,
       launchUpdate: async () => ({ kind: 'started' }),
+      launchRestart: async () => ({ kind: 'started' }),
     };
     return { port, product: 'ferretry', homeDirectory: options.home, which: options.which ?? (() => undefined) };
   }

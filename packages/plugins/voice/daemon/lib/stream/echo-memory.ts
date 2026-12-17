@@ -110,7 +110,7 @@ const ONE_LETTER_WORDS: ReadonlySet<string> = new Set([...'aeiouyvwzk', ...'яи
  * is kept (a lone "5" is an answer), a word of two letters or more (`No.`, `Ok.`) is real, and so is a one-letter word of a language
  * the recogniser supports ({@link ONE_LETTER_WORDS}).
  */
-function isFragment(text: string): boolean {
+export function isFragment(text: string): boolean {
   const words = wordsOf(text);
   return words.length > 0 && words.every(word => /^\p{L}$/u.test(word) && !ONE_LETTER_WORDS.has(word.toLowerCase()));
 }

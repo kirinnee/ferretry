@@ -1,6 +1,6 @@
 import type { EngineFile } from './catalog.ts';
 import type { ReplyCall, ReplyReply } from '../reply/protocol.ts';
-import type { SpeechCall, SpeechReply } from './protocol.ts';
+import type { KeywordCall, KeywordReply, SpeechCall, SpeechReply } from './protocol.ts';
 
 /**
  * The downloaded files; a present file is one whose hash was checked before it was written. No file is ever read whole into
@@ -51,6 +51,9 @@ export interface RequestThread<Call, Reply> {
 
 /** One running speech thread, as the engine drives it. */
 export type SpeechThread = RequestThread<SpeechCall, SpeechReply & { readonly ok: true }>;
+
+/** One running keyword-spotter thread (the speech worker program, loaded with the spotter), as its engine drives it. */
+export type KeywordThread = RequestThread<KeywordCall, KeywordReply & { readonly ok: true }>;
 
 /** One running reply-voice thread, as its engine drives it. */
 export type ReplyThread = RequestThread<ReplyCall, ReplyReply & { readonly ok: true }>;

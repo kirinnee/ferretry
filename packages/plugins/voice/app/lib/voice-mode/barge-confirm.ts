@@ -109,7 +109,9 @@ export function createBargeConfirm(): BargeConfirm {
       // later does not move this (the reply is still being read).
       else if (heardAt === undefined && sounding) heardAt = unit;
       if (paused === undefined) {
-        if (heardAt === undefined || !fired) return undefined;
+        // A reply already stopped is not paused again: the page learns the reader stopped a few units after the stop, and the
+        // person's sound keeps firing the detector meanwhile (it fires every 300 ms of sound).
+        if (heardAt === undefined || stopped || !fired) return undefined;
         paused = { at: now, lastLoud: now };
         return 'pause';
       }
