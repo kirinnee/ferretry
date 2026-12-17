@@ -4,17 +4,14 @@ import { milliseconds } from '@ferretry/std';
 import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
 import type { ReplyOut } from './reply-out.ts';
+import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
 
-/**
- * HANDING A TURN TO THE FERRET, moved out of the dispatcher unchanged (V-0): the one send of a finished turn (its id is stable,
- * so even a repeat is one message) and the note that tells the ferret what was heard of a cut-off reply.
- */
-
+/** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
 const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
-/** What a send answers: the ferret has the message, or the machine could not hand it over (a code, never a sentence). */
+/** What a send answers: the ferret has it, or a code (never a sentence). */
 type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
@@ -72,9 +69,11 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
   private readonly stop: StopNote;
+  private readonly alone: StopAlone;
 
   constructor(private readonly host: DeliverHost) {
     this.stop = new StopNote(host.out, host.idle);
+    this.alone = new StopAlone(host, this.stop);
   }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
@@ -152,6 +151,7 @@ export class Deliverer {
   /** Turn `turn` was a bare stop over the reply (see {@link StopNote.stopped}). */
   bareStopped(turn: number): void {
     this.stop.stopped(turn, this.host.out.said.note() !== undefined);
+    this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 
   /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */
@@ -193,7 +193,7 @@ export class Deliverer {
         .then(sent => {
           if (sent?.ok === true) {
             host.out.said.delivered(sending);
-            this.stop.sent();
+            this.stop.noteSent();
             parts.recordSent(ferretId);
           } else {
             host.out.said.failed(sending);

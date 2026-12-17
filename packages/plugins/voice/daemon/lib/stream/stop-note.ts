@@ -37,9 +37,19 @@ export class StopNote {
     this.waits = noteWaits;
   }
 
+  /** Whether the stop dropped as `turn` is still owed: nothing was sent since, and no cut note has taken it on. */
+  owes(turn: number): boolean {
+    return this.turn === turn && !this.waits;
+  }
+
   /** The page cut the reply: the cut `voiced` (none for a tap or a mute) names is that stop's own when it is the turn dropped as a bare stop. */
   cut(voiced: number | undefined): void {
     if (voiced !== undefined && voiced === this.turn) this.waits = true;
+  }
+
+  /** A cut note went out alone: it settles the stop only when it went as the instruction to wait; a plain one leaves the stop owed. */
+  noteSent(): void {
+    if (this.waits) this.sent();
   }
 
   /** Words went out after the stop: a note sent again later must not tell the ferret they said nothing else. */

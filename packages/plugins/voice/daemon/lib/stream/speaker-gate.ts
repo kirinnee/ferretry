@@ -1,9 +1,10 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { HeardWord, StreamStart } from '../../../contract/index.ts';
+import { type HeardWord, isStopWordOnly, type StreamStart } from '../../../contract/index.ts';
 import { STREAM_SAMPLE_RATE } from '../../../contract/stream.ts';
 import {
   SPEAKER_ASK_SENTENCE,
+  SPEAKER_DROP_CODES,
   SPEAKER_RELEARN_SENTENCE,
   type SpeakerDropCode,
   type SpeakerEmbedder,
@@ -303,6 +304,16 @@ export class SpeakerGate {
     if (judgement.asked !== undefined) {
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, ask: judgement.asked });
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
+    }
+    // A bare stop word the lock is merely UNSURE of is let through (a lost stop lets the ferret's work run on; a false one costs little).
+    // A confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
+    if (judgement.code === SPEAKER_DROP_CODES.unsure && isStopWordOnly(words)) {
+      this.parts.log.info('voice.stream.speaker', {
+        stream: this.parts.streamId,
+        turn: this.turn,
+        stop_let_through: true,
+      });
+      return undefined;
     }
     return judgement.code;
   }

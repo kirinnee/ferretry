@@ -1623,6 +1623,19 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
   };
+  /** {@link talkThenPause}, but it stops the moment the turn's drop shows: a page's cut on it arrives within a round trip of it, not seconds later. */
+  const talkUntilDropped = async (r: Rig): Promise<void> => {
+    await r.talk(2_500, { loud: true });
+    for (let at = 0; at < 3_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40);
+  };
+  /** A bare stop the page never cut for: the machine sends the stop and wait itself, once, after its short bound. */
+  const expectStopAndWait = async (r: Rig, already = 0): Promise<void> => {
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(already + 1);
+    const message = r.sent[already]?.message ?? '';
+    expect(message).toContain('[interrupted: the person stopped you and said nothing else.');
+    expect(message).not.toContain('(voice');
+  };
   const decoding = (text: string) => ({
     engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
   });
@@ -1667,16 +1680,17 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   });
 
   test.each(['Stop.', 'wait', 'Hold on.'])(
-    'a bare %p over a playing reply is the cut itself: dropped, and the ferret is not sent it',
+    'a bare %p over a playing reply is the cut itself: dropped, never sent as words; the page cut nothing, so the stop and wait goes once after the bound',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
       r.start(chatWithVoice);
       await r.talk(600);
       say(r, LONG);
       await r.talk(1_000);
-      await talkThenPause(r);
+      await talkUntilDropped(r);
       expect(r.sent).toEqual([]);
       expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+      await expectStopAndWait(r);
     },
   );
 
@@ -1729,7 +1743,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000);
-    await talkThenPause(r);
+    await talkUntilDropped(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     expect(logs.find(each => each.message === 'voice.stream.dropped')?.fields).toMatchObject({ code: 'stop_word' });
     // The page cut on the final "Stop." it was just sent, and its hush names that turn.
@@ -1742,7 +1756,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(message).not.toContain('(voice)');
   });
 
-  test('a bare "stop" the page never cut on (the reply\'s own, heard back) tells a later tap-cut nothing about waiting', async () => {
+  test('a bare "stop" the page never cut on goes as the stop and wait itself, and tells a later tap-cut nothing about waiting', async () => {
     let said = 'Stop.';
     const r = await rig({
       engine: { transcribe: async () => ({ text: said, decodeMs: 1, realTimeFactor: 0 }) },
@@ -1752,26 +1766,26 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000);
-    await talkThenPause(r); // dropped as a bare stop; the page judged it the reply's own and did not cut
+    await talkUntilDropped(r); // dropped as a bare stop; the page did not cut
+    await expectStopAndWait(r); // so the machine sent the stop and wait itself
     said = 'Mm-hm.';
     await talkThenPause(r); // the person speaks again (a backchannel, dropped)
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // then a tap cuts the reply
     await r.talk(6_000);
-    expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
   });
 
-  test(`the reply's own "Stop." heard back (the page never cut on it), then a tap with NO turn between: the plain cut note, no wait`, async () => {
+  test(`a bare "Stop." the page never cut on, then a tap with NO turn between: the plain cut note goes, then the stop and wait still follows once`, async () => {
     const r = await rig({ ...decoding('Stop.'), reply: voice() });
     r.start(chatWithVoice);
     await r.talk(600);
     say(r, 'Stop. That is what the build printed before it hung on the last step of the run.');
     await r.talk(1_000);
-    await talkThenPause(r); // the reply's "Stop." comes back through the microphone: dropped, and the page judged it the reply's own
+    await talkUntilDropped(r); // the reply's "Stop." comes back through the microphone: dropped, and the page did not cut on it
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // a tap cuts the reply: its hush names no turn
-    await r.talk(6_000);
-    expect(r.sent).toHaveLength(1);
+    await expectStopAndWait(r, 1);
     expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
   });
 
@@ -1921,7 +1935,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000); // no interim words: the page has nothing to cut on until the final ones arrive
-    await talkThenPause(r);
+    await talkUntilDropped(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     const finals = r.snapshots().filter(snapshot => snapshot.words?.final === true);
     expect(finals.at(-1)?.words).toMatchObject({ turn: r.snapshot().last?.turn, text: 'Stop, er.', final: true });
@@ -2298,7 +2312,8 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     ['Mm-hm.', 'backchannel'],
   ])('%p over the reply is still dropped as %s, not as an echo', async (said, code) => {
     const r = await heardBack(said);
-    expect(r.sent).toEqual([]);
+    // A bare stop the page never cut on still reaches the ferret, once, as the stop and wait; a backchannel does not.
+    expect(r.sent.map(each => each.message.includes('[interrupted:'))).toEqual(code === 'stop_word' ? [true] : []);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
   });
 
