@@ -134,6 +134,19 @@ const conversation = (): Uint8Array => {
   return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
 };
 
+/** A Claude turn parked on a shell prompt: the newest call has no result yet. */
+const parkedOn = (command: string, extra: readonly object[] = []): Uint8Array => {
+  const call = (id: string, name: string, input: object) => ({
+    type: 'assistant',
+    uuid: `a-${id}`,
+    timestamp: stamp(5),
+    sessionId: 's1',
+    message: { id: `m-${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const lines = [...extra, call('tool-9', 'Bash', { command })];
+  return new TextEncoder().encode(`${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
+};
+
 interface World {
   readonly h: TestHost;
   readonly harness: FakeHarness;
@@ -169,6 +182,37 @@ async function boot(): Promise<World> {
 
 const get = async (w: World, route: string, query: Record<string, string> = {}) =>
   await w.h.request('GET', `/v1/ferrets/${w.id}/${route}`, { query });
+
+describe('the Warden’s pending shell call, through the real Ferrets and the real Conversation', () => {
+  test('answers the id, the tool and the masked command of the one unanswered shell call, and nothing else of the transcript', async () => {
+    const w = await boot();
+    const api = w.port.api as ConversationApi;
+    const ferret = ferretId(w.id);
+    w.harness.bytes.set(ferret, parkedOn('git status'));
+    expect(await api.pendingToolUse?.(ferret)).toEqual({
+      toolUseId: 'tool-9',
+      tool: 'Bash',
+      input: { command: 'git status' },
+    });
+    // A command with a secret reaches the Warden masked, never raw.
+    w.harness.bytes.set(ferret, parkedOn(`deploy --token ${SECRET}`));
+    const masked = await api.pendingToolUse?.(ferret);
+    expect(JSON.stringify(masked)).not.toContain(SECRET);
+    expect(masked?.input.command).toContain('*'.repeat(SECRET.length));
+    // A turn whose call already has its result has nothing pending.
+    w.harness.bytes.set(ferret, conversation());
+    expect(await api.pendingToolUse?.(ferret)).toBeUndefined();
+    await w.h.stop();
+  });
+
+  test('answers nothing for a ferret whose harness proves no transcript, or that nobody knows', async () => {
+    const w = await boot();
+    const api = w.port.api as ConversationApi;
+    expect(await api.pendingToolUse?.(ferretId(w.id))).toBeUndefined();
+    expect(await api.pendingToolUse?.(ferretId('ghost'))).toBeUndefined();
+    await w.h.stop();
+  });
+});
 
 describe('G162 a ferret’s transcript through the real Ferrets and the real Conversation', () => {
   test('G162 every route renders the tool call, the thinking and the image from the harness bytes, and masks the secret in all of them', async () => {

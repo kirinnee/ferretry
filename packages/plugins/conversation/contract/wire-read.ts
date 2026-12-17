@@ -71,6 +71,19 @@ export const TranscriptEventTailSchema = z.strictObject({
 export type TranscriptEventTail = z.infer<typeof TranscriptEventTailSchema>;
 
 /**
+ * The ONE shell tool call a ferret is waiting on, as its own transcript wrote it (`ConversationApi.pendingToolUse`):
+ * its id, its tool and the `command` field of its input, nothing else of the call and none of the conversation around
+ * it. The Warden's alone (`conversationFor`): a permission prompt's command is read from here, never from the screen.
+ * The command has been through the read-scoped redaction, so no secret value reaches the Warden through it.
+ */
+export const PendingToolUseSchema = z.strictObject({
+  toolUseId: z.string().min(1),
+  tool: z.string().min(1),
+  input: z.strictObject({ command: z.string() }),
+});
+export type PendingToolUse = z.infer<typeof PendingToolUseSchema>;
+
+/**
  * The newest events of a ferret's transcript as ONE masked text, every kind rendered as the operator's log reads it —
  * messages, reasoning, tool calls and results, usage, turn markers, compactions, errors, attachments
  * (`ConversationApi.transcriptLog`).

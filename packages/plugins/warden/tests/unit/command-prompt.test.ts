@@ -221,9 +221,10 @@ describe('a safe command is answered Yes', () => {
   it('never presses Yes on the "don’t ask again" row: the cursor must be on plain row 1', async () => {
     const run = stand({ cursor: 2 });
     const result = await run.prompts.handle([watched()]);
-    should(run.pressed).eql([]);
-    should(result).eql({ toTell: [], pressed: 0 });
-    should(run.acts).eql([]);
+    // Declined (Esc), never Yes: the prompt is not left parked in silence.
+    should(run.pressed).eql(['Escape']);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.acts.map(act => act.action)).eql(['refuse_command']);
   });
 });
 
@@ -364,7 +365,9 @@ describe('Yes is pressed only with the cursor on the plain Yes row', () => {
     should(yesIsSelected(frame, read)).equal(false);
     const run = stand({ command: 'ls', cursor: 2, selected: 1 });
     await run.prompts.handle([watched()]);
-    should(run.pressed).eql([]);
+    // Never Yes; the same prompt is declined the gentle way, not left parked in silence.
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
   });
 
   it('wants exactly one cursor row, right under the question, that says plain Yes', () => {
@@ -388,12 +391,13 @@ describe('Yes is pressed only with the cursor on the plain Yes row', () => {
     should(yesIsSelected({ visible: paneOf('ls'), blocking: false }, read)).equal(false);
   });
 
-  it('does nothing when Ferrets recorded another row, no row, or an option that is not a plain allow', async () => {
+  it('never says Yes when Ferrets recorded another row, no row, or an option that is not a plain allow: it declines', async () => {
     for (const over of [{ selected: 2 }, { selected: 'none' as const }, { firstKind: 'allow-always' }]) {
       const run = stand(over);
       const result = await run.prompts.handle([watched()]);
-      should(run.pressed).eql([]);
-      should(result).eql({ toTell: [], pressed: 0 });
+      should(run.pressed).eql(['Escape']);
+      should(result).eql({ toTell: [], pressed: 1 });
+      should(run.acts.map(act => act.action)).eql(['refuse_command']);
     }
   });
 });
@@ -415,10 +419,8 @@ describe('the record is read again before the key', () => {
       ['rg x shutdown now', 'rg\nx shutdown now'],
     ] as const) {
       const run = stand({ command: record, paneCommand: pane });
-      const result = await run.prompts.handle([watched()]);
-      should(run.pressed).eql([]);
-      should(result).eql({ toTell: [], pressed: 0 });
-      should(run.acts).eql([]);
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
     }
   });
 
@@ -482,9 +484,10 @@ describe('a command that is not safe is declined with one hint', () => {
   it('never presses Yes on a command that was clipped on the pane, whatever its start looks like', async () => {
     for (const what of ['ls some/long/pa…', `ls ${'a'.repeat(497)}`]) {
       const fake = stand({ command: undefined });
-      const adapter = ferretCommandPrompt({
-        prompt: async () => ({ permissionRequest: { id: ID, tool: 'Bash', what, question: QUESTION } }),
-      } as never);
+      const adapter = ferretCommandPrompt(
+        { prompt: async () => ({ permissionRequest: { id: ID, tool: 'Bash', what, question: QUESTION } }) } as never,
+        {},
+      );
       const run = stand({ command: undefined }, { read: adapter.read });
       await run.prompts.handle([watched()]);
       should(run.pressed).eql(['Escape']);
@@ -714,7 +717,7 @@ describe('the recorded prompt, as the adapter reads it', () => {
       command: 'ls -la',
       question: QUESTION,
     });
-    should(await ferretCommandPrompt(prompt(request) as never).read('s1')).eql({
+    should(await ferretCommandPrompt(prompt(request) as never, {}).read('s1')).eql({
       id: ID,
       provenance: 'pane',
       tool: 'Bash',

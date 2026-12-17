@@ -8,12 +8,13 @@
  *
  * ═══ WHAT IT DOES (one prompt = one episode) ═══
  *
- * The command comes from a {@link CommandPromptPorts.read} (the ferret's recorded prompt, with a provenance). The fixed rules
+ * The command comes from a {@link CommandPromptPorts.read} (the ferret's prompt, with a provenance: the exact input of its
+ * own transcript's pending tool call, or, when that cannot be had, the recorded pane). The fixed rules
  * (`command-judge.ts`, over the closed `run-allowlist.ts`; refuse is the default) judge it; nothing else is read. Then, for an AUTO ferret:
  *
- *   TRUSTED   → only a command whose provenance is `transcript` (Claude's own tool call) can be SAFE. Today the only source is
- *               the pane's recorded request (`pane`), so NOTHING is approved yet: an allowlisted command is declined with the
- *               gentle `untrusted` hint. The transcript source is the next slice and only has to supply the provenance.
+ *   TRUSTED   → only a command whose provenance is `transcript` (Claude's own tool call, read by the adapter and never copied
+ *               from data) can be SAFE. A command read off the pane (`pane`: the transcript could not be read, was ambiguous, or
+ *               named another call) is declined with the gentle `untrusted` hint, however plain it looks.
  *   SAFE      → read the record and the live frame again; the SAME prompt must still be up with exactly one cursor row,
  *               on `1. Yes`, which Ferrets recorded too; press Enter, guarded in the write path itself (the port re-reads and presses only if the frame still passes).
  *   NOT SAFE  → Esc (guarded the same way) and ONE hint to the ferret: a delete is told to use Ferretry's safe delete, a
@@ -43,6 +44,7 @@
 import { FAMILY_OF_KEY, type FormKey } from '@ferretry/core-ferrets/contract';
 import {
   type CommandJudgement,
+  UNTRUSTED,
   type CommandProvenance,
   judgeCommand,
   type RefusalKind,
@@ -70,6 +72,8 @@ export interface CommandPromptRead {
    */
   readonly provenance: CommandProvenance;
   readonly tool: string;
+  /** The transcript tool call this prompt was read for (`transcript` provenance only): it must be the same call at the press. */
+  readonly toolUseId?: string | undefined;
   /** The command as the ferret's record gives it; `undefined` when nothing could be read. */
   readonly command?: string | undefined;
   /** The description line Claude prints under the command, when it printed one. */
@@ -252,10 +256,15 @@ export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boole
   return cursors.length === 1 && cursors[0] === below[0] && YES_ROW.test(cursors[0] as string);
 }
 
+/** The same prompt read again: same source, same tool call. A judge on the transcript never presses on a pane record, or on another call. */
+const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean =>
+  fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId;
+
 /** Ferrets' own record must agree: the cursor on row 1 and row 1 a plain allow. Silence is a no. */
 const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 && read.firstKind === 'allow';
 
-type Pressed = 'sent' | 'failed' | 'stale';
+/** `unproven`: the very prompt is up, but a Yes cannot be proved safe on this frame (the approve checks fail): it is declined. */
+type Pressed = 'sent' | 'failed' | 'stale' | 'unproven';
 
 export class WardenCommandPrompts {
   private readonly queue = new SerialQueue();
@@ -324,13 +333,21 @@ export class WardenCommandPrompts {
   private async answer(
     watched: WatchedDialog,
     read: CommandPromptRead,
-    judged: CommandJudgement,
+    verdict: CommandJudgement,
     episode: string,
     next: Record<string, readonly string[]>,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
-    const result = await this.press(sessionId, read, judged.safe);
-    if (result === 'stale') return { tell: false, pressed: 0 };
+    let judged = verdict;
+    let result = await this.press(sessionId, read, judged.safe);
+    // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
+    // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
+    // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
+    if (result === 'unproven') {
+      judged = UNTRUSTED;
+      result = await this.press(sessionId, read, false);
+    }
+    if (result === 'stale' || result === 'unproven') return { tell: false, pressed: 0 };
     const action = judged.safe ? 'approve_command' : 'refuse_command';
     const kind: RefusalKind | 'safe' = judged.safe ? 'safe' : judged.kind;
     if (result === 'failed') {
@@ -367,11 +384,13 @@ export class WardenCommandPrompts {
    */
   private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
     const fresh = await this.ports.read(sessionId);
-    if (fresh === undefined || fresh.id !== read.id || episodeOf(fresh) !== episodeOf(read)) return 'stale';
+    if (fresh === undefined || fresh.id !== read.id || episodeOf(fresh) !== episodeOf(read) || !sameSource(fresh, read))
+      return 'stale';
     const stillOn = (live: ClearFrame): boolean =>
       showsPrompt(live, fresh, approve) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)));
     const before = await this.ports.frame(sessionId);
-    if (before === undefined || !stillOn(before)) return 'stale';
+    if (before === undefined) return 'stale';
+    if (!stillOn(before)) return approve && showsPrompt(before, fresh) ? 'unproven' : 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);

@@ -783,3 +783,26 @@ describe('parsePermissionPrompt — a Bash command cannot forge its own dialog h
     should(request?.tool).equal('Bash');
   });
 });
+
+/**
+ * A ticking countdown and the Warden's one-episode rule (`warden/daemon/lib/command-prompt.ts`, which folds countdowns out of its
+ * episode id). Warden's own tests cannot import this parser (a package reaches another only through its contract), so what the
+ * REAL parser does with a countdown is pinned here, where the parser lives.
+ */
+describe('a countdown on a Bash dialog, read by the real parser', () => {
+  const bash = fixture('claude-2.1.281-bash');
+
+  it('printed in the footer, it is not part of the recorded id, the question or the command', () => {
+    const first = parsePermissionPrompt(`${bash}\n Esc to cancel · auto-refuse in 1:52`);
+    const later = parsePermissionPrompt(`${bash}\n Esc to cancel · auto-refuse in 1:51`);
+    should(first).not.equal(undefined);
+    should(later?.id).equal(first?.id);
+    should(later?.question).equal('Do you want to proceed?');
+    should(later?.what).equal('curl -s https://example.com | head');
+  });
+
+  it('spelled INTO the question line, the frame is no prompt the parser reads (a declared gap: the notice path keeps it)', () => {
+    const inline = bash.replace('Do you want to proceed?', 'Do you want to proceed? (auto-refuse in 1:52)');
+    should(parsePermissionPrompt(inline)).equal(undefined);
+  });
+});

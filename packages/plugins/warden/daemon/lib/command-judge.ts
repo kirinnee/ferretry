@@ -97,6 +97,9 @@ export type CommandProvenance = 'pane' | 'transcript';
 
 const refused = (kind: RefusalKind): CommandJudgement => ({ safe: false, kind, hint: REFUSAL_HINTS[kind] });
 
+/** The gentle refusal for a command the rules would allow but a Yes cannot be proved for on this frame. */
+export const UNTRUSTED: CommandJudgement = refused('untrusted');
+
 /**
  * Judges one command. `command` is what the ferret's own record says it asked to run (`undefined`: nothing could be read);
  * `detail` is the line the record kept under it, when there was one. A second line could itself be command text (a command

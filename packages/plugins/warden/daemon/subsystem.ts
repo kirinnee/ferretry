@@ -574,7 +574,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     record: (type, data) => kernel.log.info(type, data),
   });
   const commandPrompts = new WardenCommandPrompts({
-    ...ferretCommandPrompt(ferrets),
+    ...ferretCommandPrompt(ferrets, conversation),
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,

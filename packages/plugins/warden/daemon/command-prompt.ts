@@ -1,3 +1,4 @@
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { COMMAND_SHOWN_LIMIT, type CommandPromptPorts, type CommandPromptRead } from './lib/index.ts';
 
@@ -11,13 +12,9 @@ function first(options: unknown): string | undefined {
 /**
  * What a ferret's recorded permission request says of a shell prompt, as the command prompt reads it.
  *
- * PROVENANCE: this reader is `pane` and nothing here is ever approved; a Yes needs a `transcript` source (the next slice).
- *
- * GAP(warden): the design reads the command from the ferret's own TRANSCRIPT (the `tool_use` of the call), not the screen.
- * Neither the masked transcript entries nor Ferrets' prompt carry a tool call's input, and the raw bytes are Conversation's
- * alone (a consumer-check test pins it), so this slice reads Ferrets' RECORDED permission request instead (`what`: the
- * command its turn watch took off the prompt). The port is the seam the transcript reader plugs into: nothing else changes.
- * A request without a command, or one so long it was cut, is read as no command at all, which the rules refuse.
+ * PROVENANCE: this reader is `pane`, and a command it reads is never approved (see {@link transcriptCommandPrompt}, which is the
+ * one source that can be). A request without a command, or one so long it was cut, is read as no command at all, which the
+ * rules refuse.
  */
 export async function recordedCommandPrompt(
   ferrets: Pick<FerretsApi, 'prompt'>,
@@ -43,7 +40,36 @@ export async function recordedCommandPrompt(
   };
 }
 
+/**
+ * The prompt of a ferret parked on a Claude shell prompt, with the command read from Claude's OWN record of the call.
+ *
+ * The ferret's recorded request supplies the dialog (id, question, cursor, options); Conversation's `pendingToolUse` supplies
+ * the command: the `command` field of the one unanswered shell `tool_use` that is the newest call of the ferret's transcript.
+ * PROVENANCE IS SET HERE, from where the command was read, and never from data: `transcript` only when that call was read and was
+ * a shell call. Anything else (no Conversation port, a transcript that cannot be read, none or several waiting calls, another
+ * tool) falls back to the recorded pane command, `pane`, which the rules refuse. The call's id travels with the read so the
+ * engine can see it change between judging and pressing. The command is the raw tool input, never anything derived from the
+ * screen: it is compared with the screen by the engine (`showsPrompt`), so a prompt that is not for this call is never answered.
+ *
+ * Codex has no command prompt path yet, so there is no Codex source: its prompts are not read here.
+ */
+export async function transcriptCommandPrompt(
+  ferrets: Pick<FerretsApi, 'prompt'>,
+  conversation: Pick<ConversationApi, 'pendingToolUse'>,
+  sessionId: string,
+): Promise<CommandPromptRead | undefined> {
+  const recorded = await recordedCommandPrompt(ferrets, sessionId);
+  if (recorded === undefined || recorded.tool !== 'Bash') return recorded;
+  const pending = await conversation.pendingToolUse?.(sessionId as FerretId).catch(() => undefined);
+  if (pending === undefined || pending.tool !== 'Bash') return recorded;
+  const { command: _pane, ...dialog } = recorded;
+  return { ...dialog, provenance: 'transcript', toolUseId: pending.toolUseId, command: pending.input.command };
+}
+
 /** The ports of the command prompt that read a ferret's record; the pane's own ports are `ferretClearPane`'s. */
-export function ferretCommandPrompt(ferrets: Pick<FerretsApi, 'prompt'>): Pick<CommandPromptPorts, 'read'> {
-  return { read: async sessionId => await recordedCommandPrompt(ferrets, sessionId) };
+export function ferretCommandPrompt(
+  ferrets: Pick<FerretsApi, 'prompt'>,
+  conversation: Pick<ConversationApi, 'pendingToolUse'>,
+): Pick<CommandPromptPorts, 'read'> {
+  return { read: async sessionId => await transcriptCommandPrompt(ferrets, conversation, sessionId) };
 }
