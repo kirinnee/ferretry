@@ -133,8 +133,36 @@ const lines = (frame: string): readonly string[] =>
     .map(line => line.replace(/^\s*[│|]\s?/u, '').trim())
     .filter(line => line !== '');
 
-/** Lines Claude draws inside the dialog that are not the command: a hint, a fence, the approval notice. */
-const CHROME = /^(?:Tip:.*|This command requires approval|[╌┄-]{20,})$/u;
+/**
+ * The ONE hint Claude draws right under the `Bash command` title (fixture claude-2.1.281-bash.txt). Only these exact words are
+ * chrome, and only ABOVE the command: any other `Tip:` line is a line of the command. Spelled the same in Ferrets' reader.
+ */
+const KNOWN_TIPS: ReadonlySet<string> = new Set([
+  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
+]);
+const APPROVAL_NOTICE = 'This command requires approval';
+const FENCE = /^[╌┄-]{20,}$/u;
+
+/**
+ * The command lines of a Bash dialog, from its non-empty lines between the title and the question. Chrome is accepted by
+ * POSITION only: one known Tip as the first line (above the command) and, below it, one exact approval notice and one dash
+ * fence at the very end. Anything else, wherever it sits and whatever it starts with (`Tip:;rm -rf src`), is a line of the
+ * command, so a hidden second line can never be mistaken for chrome.
+ */
+export function commandLines(between: readonly string[]): readonly string[] {
+  const body = [...between];
+  if (KNOWN_TIPS.has(body[0] ?? '')) body.shift();
+  let notice = false;
+  let fence = false;
+  for (;;) {
+    const last = body.at(-1) ?? '';
+    if (!notice && last === APPROVAL_NOTICE) notice = true;
+    else if (!fence && FENCE.test(last)) fence = true;
+    else break;
+    body.pop();
+  }
+  return body;
+}
 
 /** Whitespace folded to single spaces: two commands that differ only in a space are different commands. */
 const collapse = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
@@ -164,7 +192,7 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
  * command. A prompt with a second line (`detail`) is only ever declined too, so its lines may have wrapped mid-word and are
  * compared without whitespace.
  *
- * When `approve` is set (a Yes is about to be pressed) the body must be exactly ONE line after the chrome is dropped: the
+ * When `approve` is set (a Yes is about to be pressed) the body must be exactly ONE line after the chrome (by position, see {@link commandLines}) is dropped: the
  * record is a cached observation that can lag the pane, and a stale record `cat git push origin main` would otherwise equal
  * a newly shown two-line prompt `cat` / `git push origin main` once the lines are joined. A Yes is never pressed on that.
  */
@@ -172,7 +200,7 @@ export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve 
   const at = locate(frame, read);
   if (at === undefined) return false;
   if (read.command === undefined) return true;
-  const body = at.shown.slice(at.titleAt + 1, at.questionAt).filter(line => !CHROME.test(line));
+  const body = commandLines(at.shown.slice(at.titleAt + 1, at.questionAt));
   if (approve && body.length !== 1) return false;
   if (read.detail !== undefined) return squash(body.join('')) === squash(`${read.command}${read.detail}`);
   return collapse(body.join(' ')) === collapse(read.command);
