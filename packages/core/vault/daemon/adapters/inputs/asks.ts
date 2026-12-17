@@ -143,15 +143,18 @@ export class InputAsksAdapter implements InputAgendaPort {
   }
 
   /**
-   * Every request still open under `vault.input:` (its card, or the agenda made for it, whichever is left) that no pending request
-   * waits on is closed: one that expired or ended while the daemon was down, or whose close a crash stopped between its two halves.
-   * A request raised since this adapter was built is never one of them.
+   * Every request still open under `vault.input:` (its card, or the agenda made for it, whichever is left) whose Vault request is not
+   * pending (`pending` says by the request's id) is closed: one that expired or ended while the daemon was down, or whose close a
+   * crash stopped between its two halves. A request raised since this adapter was built is never one of them. Run after the
+   * inputs restore, so every request that is still pending is held again.
    */
-  async sweep(live: (id: AgendaId) => boolean): Promise<void> {
+  async sweep(pending: (requestId: string) => Promise<boolean>): Promise<void> {
     try {
-      for (const open of await openRequests(this.asks, INPUT_KEY_PREFIX, ['input'], await this.#line.cutoff()))
-        if (!live(open.id as string as AgendaId))
+      for (const open of await openRequests(this.asks, INPUT_KEY_PREFIX, ['input'], await this.#line.cutoff())) {
+        const request = requestOfInputKey(open.key);
+        if (request === undefined || !(await pending(request)))
           await closeRequest(this.asks, open.key, { reason: 'withdrawn' }, `vault.sweep:${open.id}`);
+      }
     } catch {
       // A sweep that cannot read Asks leaves the requests for the next restart; the owner's cards are never put at risk by it.
     }

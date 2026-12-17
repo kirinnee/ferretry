@@ -184,6 +184,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     new ScriptRecordOnState(state),
     sentence => log.warn(sentence),
   );
+  // Built here, before the service can raise anything: its restart sweep closes only the requests that existed by now.
+  const agenda = new InputAsksAdapter(ctx.needs.asks, journal);
   const acts = new HeardActs(observer, () => [...service.openSessions(), ...deps.quarantine.sessions()]);
   const service: InputRequestService = new InputRequestService({
     observer: acts.view(observer),
@@ -196,7 +198,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       // names, never returns one.
       deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore),
     ),
-    agenda: new InputAsksAdapter(ctx.needs.asks, journal),
+    agenda,
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
     journal,
     audit: new InputGateAudit(ctx.needs.gate),
@@ -243,6 +245,11 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     run: async () => {
       await scripts.load();
       await service.restore();
+      // A request that expired or ended while the daemon was down is not revived: its card and its small topic's agenda are closed.
+      await agenda.sweep(async request => {
+        const state = await service.requestState(request);
+        return state === 'pending' || state === 'delivering';
+      });
       await drainAnswers();
     },
   });

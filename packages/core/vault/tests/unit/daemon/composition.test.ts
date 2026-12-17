@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { type AsksApiV2, AskIdSchema, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { FakeGate, ferretStanding } from '@ferretry/core-gate/contract/testing';
 import {
@@ -186,6 +186,48 @@ describe('the composed Vault input half', () => {
     expect(await restarted.provided(VaultPort).inputState(id)).not.toBe('pending');
     const listed = await restarted.request('GET', `/v1/ferrets/${FERRET}/input-requests`);
     expect(listed.json<{ requests: InputRequest[] }>().requests).toEqual([]);
+  });
+  test('a restart closes the card and the small agenda of a request that ran out of time while the daemon was down, and finishes a close a crash stopped', async () => {
+    const { host, store, id, request, api } = await setup(undefined, withOneOff);
+    const view = store.view('vault');
+    const card = AskIdSchema.parse(request.agendaItemId);
+    const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
+    expect(await open(`vault.input:${id}`)).toBeDefined();
+    expect(await open(`oneoff:vault.input:${id}`)).toBeDefined();
+    // the daemon is down for longer than the request lives
+    await host.clock.advance(11 * 60 * 1000);
+    const restarted = await host.restart();
+    hosts.push(restarted);
+    await restarted.runJob('inputs-restore');
+    await restarted.settle();
+    expect(await restarted.provided(VaultPort).inputState(id)).not.toBe('pending');
+    expect(await open(`vault.input:${id}`)).toBeUndefined();
+    expect(await open(`oneoff:vault.input:${id}`)).toBeUndefined();
+    expect((await view.show(card))?.state).not.toBe('open');
+    expect(api).toBeDefined();
+  });
+  test('a restart closes the agenda whose card was already closed, and leaves a request that is still pending', async () => {
+    const { host, store, id, request } = await setup(undefined, withOneOff);
+    const view = store.view('vault');
+    const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
+    // the crash: the card closed, the request's agenda never did
+    await view.close(AskIdSchema.parse(request.agendaItemId), { reason: 'withdrawn' }, { requestId: 'crash-half' });
+    const restarted = await host.restart();
+    hosts.push(restarted);
+    await restarted.runJob('inputs-restore');
+    await restarted.settle();
+    expect(await open(`oneoff:vault.input:${id}`)).toBeUndefined();
+  });
+  test("a restart inside the request's time leaves its card and its agenda open", async () => {
+    const { host, store, id } = await setup(undefined, withOneOff);
+    const view = store.view('vault');
+    const restarted = await host.restart();
+    hosts.push(restarted);
+    await restarted.runJob('inputs-restore');
+    await restarted.settle();
+    expect(await restarted.provided(VaultPort).inputState(id)).toBe('pending');
+    expect((await view.find({ key: `vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
+    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
   });
   test('an answers feed that cannot be read is said and never thrown: the job and the wake-up still finish', async () => {
     const { host, api, id } = await setup(undefined, real => ({

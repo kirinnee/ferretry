@@ -179,8 +179,6 @@ export function world(options: WorldOptions = {}) {
   const cleared: ClearJob[] = [];
   const cards: InputCard[] = [];
   const closed: string[] = [];
-  /** The question each restart's sweep asked of the agenda: is this card one a pending request waits on? */
-  const swept: ((id: AgendaId) => boolean)[] = [];
   const notes: string[] = [];
   const events: InputEvent[] = [];
   const audits: InputAuditEntry[] = [];
@@ -295,7 +293,6 @@ export function world(options: WorldOptions = {}) {
       close: async (_session, closedId, note) => void closed.push(`${closedId}: ${note}`),
       promptOf: async () => 'GitHub login for the deploy console',
       note: async (_session, _id, _card, line) => void notes.push(line),
-      sweep: async live => void swept.push(live),
     },
     notifier: { tell: async (_session, _agenda, message) => void told.push(message) },
     journal: {
@@ -413,7 +410,6 @@ export function world(options: WorldOptions = {}) {
     cleared,
     cards,
     closed,
-    swept,
     notes,
     events,
     audits,

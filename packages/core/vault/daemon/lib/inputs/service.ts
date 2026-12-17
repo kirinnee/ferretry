@@ -1632,11 +1632,6 @@ export class InputRequestService {
       for (const event of requests.get(sessionId) ?? []) latest.set(event.requestId, event);
       for (const event of latest.values()) await this.revive(event, now);
     }
-    // A request that ended while the daemon was down (or ran out of time) kept its card and its small topic's agenda open: close them.
-    const waiting = new Set(
-      [...this.held.values()].filter(held => !isFinal(held.request)).map(held => held.request.agendaItemId),
-    );
-    await this.deps.agenda.sweep?.(id => waiting.has(id));
   }
 
   /**

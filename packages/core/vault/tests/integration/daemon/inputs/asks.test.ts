@@ -250,7 +250,7 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
     const { asks } = await raised();
     // the daemon restarts: its adapter is built over what is on the machine
     const restarted = new InputAsksAdapter(asks, { promptOf: async () => undefined });
-    await restarted.sweep(id => id === 'A3');
+    await restarted.sweep(async request => request === 'waiting');
     // A1 and A2 (ended while down) and A6 (the agenda whose ask a crash closed first) are closed; the pending request's two stay open
     expect(await states(asks, ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'])).toEqual([
       'dismissed',
@@ -267,12 +267,12 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
     const asks = withOneOff(store.view('vault'));
     const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
     await adapter.raise('f1', card('fresh'));
-    await adapter.sweep(() => false);
+    await adapter.sweep(async () => false);
     expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
     const broken = new InputAsksAdapter({ ...asks, find: () => Promise.reject(new Error('down')) } as never, {
       promptOf: async () => undefined,
     });
-    await broken.sweep(() => false);
+    await broken.sweep(async () => false);
     expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
   });
 });
