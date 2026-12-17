@@ -175,9 +175,9 @@ export class Deliverer {
     this.stop.turnOver();
   }
 
-  /** Turn `turn` was a bare stop over the reply: any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
-  bareStopped(turn: number, callers: boolean): void {
-    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined);
+  /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
+  bareStopped(turn: number, callers: boolean, idle = false): void {
+    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle);
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 

@@ -1663,9 +1663,10 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     expect(r.sent.map(item => item.message)).toEqual(['(voice mode on) (voice) Use the other file.']);
   });
 
-  test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it', async () => {
+  test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it, sent once as the stop and wait', async () => {
     const r = await overReply('.', { keyword: 'STOP', agoS: 0.1 });
-    expect(r.sent).toEqual([]);
+    expect(r.sent.map(item => item.sendId)).toEqual(['abc123:stop:1']); // the page cut nothing: the machine sends the stop itself (StopAlone)
+    expect(r.sent[0]?.message).toContain('[cut after: nothing] [interrupted: the person stopped you');
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
 

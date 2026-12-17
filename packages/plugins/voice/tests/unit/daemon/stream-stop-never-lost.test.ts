@@ -37,7 +37,7 @@ describe('(a) the speaker lock never drops an unsure bare stop', () => {
     const r = await later(BORDER, 'Stop.', 600);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(r.sent).toHaveLength(2);
-    expect(r.sent[1]).toContain('Stop.');
+    expect(r.sent[1]).toContain('[cut after: nothing] [interrupted: the person stopped you');
     expect(r.sentIds).toHaveLength(2);
     expect(new Set(r.sentIds).size).toBe(2);
   });
@@ -227,7 +227,7 @@ describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply 
   ])('a short "Stop." scoring %f against the print: sent = %p, nothing playing', async (score, sends) => {
     const r = await lockedThen(scoring(score), 'Stop.', 600, false);
     expect(r.sent).toHaveLength(sends ? 2 : 1);
-    if (sends) expect(r.sent[1]).toContain('Stop.');
+    if (sends) expect(r.sent[1]).toContain('[cut after: nothing] [interrupted: the person stopped you');
     expect(asked(r).map(each => each.fields?.sent)).toEqual([sends]);
   });
 

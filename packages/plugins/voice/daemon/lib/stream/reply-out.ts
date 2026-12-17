@@ -146,8 +146,10 @@ export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
-  /** Where (capture clock, ms) the keyword spotter's bare stop began, when a waiting note went with it: that stop-and-wait is sent. */
+  /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
   private spottedAt: number | undefined;
+  /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
+  sameStop = false;
   private readonly spokenQueue: { id: number; text: string }[] = [];
   private readonly outgoing: Outgoing[] = [];
   private outgoingSamples = 0;
@@ -232,11 +234,11 @@ export class ReplyOut {
   }
 
   /**
-   * The keyword spotter heard a bare stop that began at `onsetMs` (capture clock): with a cut reply's note waiting it goes as the
-   * stop-and-wait by itself, so the speech detector's own turn on the same audio is that stop, never a second one ({@link dropOver}).
+   * The keyword spotter heard a bare stop that began at `onsetMs` (capture clock): its own turn carries it (the cut note, or the
+   * machine's own send of it), so the speech detector's own turn on the same audio is that stop, never a second one ({@link dropOver}).
    */
   spotted(onsetMs: number | undefined): void {
-    this.spottedAt = this.said.note() === undefined ? undefined : onsetMs;
+    this.spottedAt = onsetMs;
   }
 
   /**
@@ -258,7 +260,8 @@ export class ReplyOut {
       this.spottedAt !== undefined &&
       turn.onset !== undefined &&
       Math.abs(turn.onset - this.spottedAt) <= SPOTTED_SLACK_MS;
-    if (same && turn.purpose === 'chat' && (isStopOnly(turn.text) || isStopWordOnly(turn.text))) return 'stop_word';
+    this.sameStop = same && turn.purpose === 'chat' && (isStopOnly(turn.text) || isStopWordOnly(turn.text));
+    if (this.sameStop) return 'stop_word';
     const input = {
       text: turn.text,
       chat: turn.purpose === 'chat',

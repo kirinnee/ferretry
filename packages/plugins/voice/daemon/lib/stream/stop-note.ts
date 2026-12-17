@@ -36,9 +36,11 @@ export class StopNote {
   /**
    * Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`.
    * Only when the lock vouches for it (`callers`): a stop it does not vouch for is never named, never waits, and leaves an earlier stop's state as it was,
-   * so the page's cut of the reply's audio sends a plain cut note and no stop and wait.
+   * so the page's cut of the reply's audio sends a plain cut note and no stop and wait. `idle`: a bare stop with nothing playing (never
+   * dropped, so its own turn carries it) is theirs too: it goes as the stop-and-wait message, not as the words.
    */
-  stopped(turn: number, callers: boolean, noteWaits: boolean): void {
+  stopped(turn: number, callers: boolean, noteWaits: boolean, idle = false): void {
+    if (idle) this.hushed = true;
     if (!callers) return;
     this.turn = turn;
     this.taken = undefined;
