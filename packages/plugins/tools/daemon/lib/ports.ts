@@ -1,0 +1,42 @@
+import type { SharedTree } from '@ferretry/kernel/contract';
+import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
+
+/** Why the service said no: a status the route turns into the response, and a sentence a person reads (never a value). */
+export class ToolsRefused extends Error {
+  override readonly name = 'ToolsRefused';
+  constructor(
+    readonly status: 400 | 404 | 409 | 503,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The packages as added: a manifest and its skill folder, kept once however many projects install it. */
+export interface PackageFiles {
+  /** The package and how many files its skill holds; `undefined` when none is stored (or it no longer checks). */
+  read(tool: string): Promise<{ readonly package: ToolPackage; readonly skillFiles: number } | undefined>;
+  list(): Promise<readonly string[]>;
+  /** Stores the package; the manifest lands last, so a package exists only once its skill is whole. */
+  put(pkg: ToolPackage, skill: readonly SkillFile[]): Promise<void>;
+  remove(tool: string): Promise<void>;
+  /** The skill folder, shared for this launch; `undefined` when the store does not hold it. */
+  tree(tool: string): Promise<SharedTree | undefined>;
+}
+
+/** The per-project install files, as the kernel's config writer holds them. */
+export interface InstallFiles {
+  /** Every project's file in effect, by project id. */
+  all(): ReadonlyMap<string, ProjectToolsFile>;
+  etag(project: string): Promise<string>;
+  /** Writes a project's whole file, or removes it (`undefined`). Throws {@link ToolsRefused} when the writer says no. */
+  write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<void>;
+}
+
+export interface KnownProject {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+}
+/** The registered projects; empty when the Projects plugin is off. */
+export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;

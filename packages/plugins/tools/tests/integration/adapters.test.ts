@@ -1,0 +1,217 @@
+/** The adapters' edges that a booted daemon does not reach: the config writer's other answers, a package store that was tampered with, and a package folder on a real disk. */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract';
+import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
+import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
+import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
+import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
+import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { manifest, skill } from '../unit/support.ts';
+
+const configWith = (outcome: ConfigWriteOutcome) =>
+  new ConfigInstallFiles({
+    collection: () => new Map(),
+    etag: async () => 'absent',
+    writeAsCaller: async () => outcome,
+    remove: async () => outcome,
+  });
+
+describe('the install files through the config writer', () => {
+  test('a write the kernel did not put into effect is a sentence with a status, never a value', async () => {
+    const refusal = async (
+      outcome: ConfigWriteOutcome,
+      file: Parameters<ConfigInstallFiles['write']>[1] = { tools: {} },
+    ) =>
+      (await configWith(outcome)
+        .write('p', file, 'absent')
+        .catch((error: unknown) => error)) as ToolsRefused;
+    expect(await refusal({ kind: 'conflict' })).toMatchObject({
+      status: 409,
+      message: expect.stringContaining('changed while this ran'),
+    });
+    expect(await refusal({ kind: 'held', etag: 'e', id: 'h', sentences: ['names a secret'] })).toMatchObject({
+      status: 409,
+      message: expect.stringContaining('waits for the owner'),
+    });
+    expect(
+      await refusal({ kind: 'refused', reason: 'schema', issues: [{ path: 'tools.aws', message: 'is not usable' }] }),
+    ).toMatchObject({
+      status: 400,
+      message: expect.stringContaining('tools.aws is not usable'),
+    });
+    expect((await refusal({ kind: 'refused', reason: 'yaml', issues: [] }, undefined)).message).toBe(
+      'the project’s tools file was refused',
+    );
+    await expect(
+      configWith({ kind: 'written', etag: 'e', loosened: [] }).write('p', { tools: {} }, 'absent'),
+    ).resolves.toBeUndefined();
+    await expect(
+      configWith({ kind: 'written', etag: 'e', loosened: [] }).write('p', undefined, 'e'),
+    ).resolves.toBeUndefined();
+    expect(await configWith({ kind: 'conflict' }).etag('p')).toBe('absent');
+    expect(configWith({ kind: 'conflict' }).all().size).toBe(0);
+  });
+});
+
+/** A state folder in memory: names are `<state>/<name>`, folders exist while a file lies under them. */
+function memoryState() {
+  const files = new Map<string, string>();
+  const key = (def: StateFileDef, name: string): string => `${def.name}/${name}`;
+  return {
+    files,
+    port: {
+      read: async (def: StateFileDef, name?: string) => ({
+        ok: true as const,
+        value: files.get(key(def, name as string)),
+      }),
+      write: async (def: StateFileDef, value: string, name?: string) => void files.set(key(def, name as string), value),
+      remove: async (def: StateFileDef, name?: string) => void files.delete(key(def, name as string)),
+      list: async (def: StateFileDef) => [
+        ...new Set(
+          [...files.keys()].filter(path => path.startsWith(`${def.name}/`)).map(path => path.split('/')[1] as string),
+        ),
+        'Not_A_Tool',
+      ],
+      stat: async (def: StateFileDef, name: string) =>
+        [...files.keys()].some(path => path.startsWith(`${def.name}/${name}/`))
+          ? { kind: 'directory' as const, modifiedMs: 0 }
+          : undefined,
+      removeEmptyDirectory: async () => {},
+    },
+  };
+}
+
+describe('the package store', () => {
+  const build = () => {
+    const state = memoryState();
+    const shared: string[] = [];
+    const store = new StatePackageFiles(
+      state.port as never,
+      {
+        share: async (request: { name: string }) => {
+          shared.push(request.name);
+          return { shared: request.name } as never;
+        },
+      } as never,
+    );
+    return { state, store, shared };
+  };
+
+  test('a stored package reads back, lists, shares its skill and goes away whole', async () => {
+    const { state, store, shared } = build();
+    await store.put(manifest(), skill());
+    expect(await store.read('aws')).toMatchObject({ package: { name: 'aws' }, skillFiles: 2 });
+    expect(await store.list()).toEqual(['aws']);
+    expect(await store.tree('aws')).toEqual({ shared: 'aws' } as never);
+    expect(shared).toEqual(['aws']);
+    await store.remove('aws');
+    expect(await store.read('aws')).toBeUndefined();
+    expect(await store.tree('aws')).toBeUndefined();
+    expect([...state.files.keys()]).toEqual([]);
+    expect(await store.read('Not_A_Tool')).toBeUndefined();
+    expect(await store.tree('Not_A_Tool')).toBeUndefined();
+    await store.remove('Not_A_Tool');
+  });
+
+  test('a manifest that was damaged, renamed, or written by hand reads as nothing', async () => {
+    const { state, store } = build();
+    await store.put(manifest(), skill());
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, '{ not json');
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, JSON.stringify(manifest({ name: 'other' })));
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.delete(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`);
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, JSON.stringify(manifest()));
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/files.json`, '{"not":"a list"}');
+    expect(await store.read('aws')).toMatchObject({ skillFiles: 0 });
+  });
+
+  test('a package that cannot read its state at all reads as nothing, and a binary file reads as text', async () => {
+    const { state, store } = build();
+    state.port.read = async () => {
+      throw new Error('io');
+    };
+    expect(await store.read('aws')).toBeUndefined();
+    state.port.read = (async () => ({ ok: false })) as never;
+    expect(await store.read('aws')).toBeUndefined();
+    state.port.read = (async () => ({
+      ok: true,
+      value: new TextEncoder().encode(JSON.stringify(manifest())),
+    })) as never;
+    expect(await store.read('aws')).toMatchObject({ package: { name: 'aws' } });
+    state.port.read = (async () => ({ ok: true, value: 7 })) as never;
+    expect(await store.read('aws')).toBeUndefined();
+    expect(TOOLS_SKILLS_STATE.name).toBe('skills');
+  });
+});
+
+const folders: string[] = [];
+afterEach(async () => {
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
+});
+const scratch = async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'fy-tools-folder-'));
+  folders.push(folder);
+  return folder;
+};
+
+describe('a package folder on disk', () => {
+  test('files and folders are told apart, and the skill is read with its relative paths', async () => {
+    const root = await scratch();
+    await mkdir(join(root, 'skill/references'), { recursive: true });
+    await writeFile(join(root, 'tool.yaml'), 'name: aws\n');
+    await writeFile(join(root, 'skill/SKILL.md'), 'hello');
+    await writeFile(join(root, 'skill/references/a.md'), 'a');
+    const disk = new DiskPackageFolder();
+    expect(await disk.isFolder(root)).toBe(true);
+    expect(await disk.isFolder(join(root, 'tool.yaml'))).toBe(false);
+    expect(await disk.isFolder(join(root, 'missing'))).toBe(false);
+    expect(await disk.text(join(root, 'tool.yaml'))).toBe('name: aws\n');
+    expect(await disk.text(join(root, 'skill'))).toBeUndefined();
+    expect(await disk.text(join(root, 'missing'))).toBeUndefined();
+    expect(await disk.files(join(root, 'skill'))).toEqual({
+      files: [
+        { path: 'SKILL.md', content: 'hello' },
+        { path: 'references/a.md', content: 'a' },
+      ],
+    });
+  });
+
+  test('a link, a file too large, a folder too deep, too many files and a folder that cannot be read are refused by name', async () => {
+    const root = await scratch();
+    const disk = new DiskPackageFolder();
+    await writeFile(join(root, 'real.md'), 'x');
+    await symlink(join(root, 'real.md'), join(root, 'link.md'));
+    expect(await disk.files(root)).toEqual({ refused: 'link.md is a link, and a skill holds plain files only' });
+
+    const big = await scratch();
+    await writeFile(join(big, 'SKILL.md'), 'x'.repeat(129 * 1024));
+    expect(await disk.files(big)).toEqual({ refused: 'SKILL.md makes the skill larger than a skill may be' });
+
+    const deep = await scratch();
+    await mkdir(join(deep, 'a/b/c/d/e/f/g/h/i'), { recursive: true });
+    expect(await disk.files(deep)).toEqual({ refused: 'a/b/c/d/e/f/g/h/i is nested too deep for a skill' });
+
+    const many = await scratch();
+    for (let index = 0; index < 101; index += 1) await writeFile(join(many, `f${String(index)}.md`), 'x');
+    expect(await disk.files(many)).toEqual({ refused: 'the skill holds more than 100 files' });
+
+    expect(await disk.files(join(root, 'missing'))).toEqual({ refused: `${join(root, 'missing')} cannot be read` });
+    const sum = await scratch();
+    for (let index = 0; index < 9; index += 1)
+      await writeFile(join(sum, `f${String(index)}.md`), 'x'.repeat(120 * 1024));
+    expect(await disk.files(sum)).toEqual({ refused: 'f8.md makes the skill larger than a skill may be' });
+  });
+});
+
+describe('a folder entry that is neither a file nor a folder', () => {
+  test('a named pipe is refused by name', async () => {
+    const root = await scratch();
+    await Bun.spawn(['mkfifo', join(root, 'pipe')]).exited;
+    expect(await new DiskPackageFolder().files(root)).toEqual({ refused: 'pipe is not a plain file' });
+  });
+});

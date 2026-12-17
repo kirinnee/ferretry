@@ -1,0 +1,78 @@
+import {
+  expiryWords,
+  type ToolAddAnswer,
+  type ToolInstallRow,
+  type ToolListAnswer,
+  type ToolPackageSummary,
+  type ToolRemoveAnswer,
+  type ToolShowAnswer,
+  type ToolUseAnswer,
+} from '../../contract/index.ts';
+
+const SIGN_IN_WORDS = { needed: 'sign-in needed', ok: 'signed in', skipped: 'sign-in skipped' } as const;
+
+const rowLine = (row: ToolInstallRow): string =>
+  `  ${row.label}  ${row.project.name}${row.default ? '  (default)' : ''}  ${SIGN_IN_WORDS[row.signIn]}  ${expiryWords(row.expiry)}${row.selfMaintaining ? ', renews itself' : ''}`;
+
+export function renderList(answer: ToolListAnswer): string {
+  if (answer.packages.length === 0)
+    return 'No tools added. Add one: fy tool add <package folder> --project <project> --as <name>\n';
+  const lines = [`Tools (${String(answer.packages.length)})`];
+  for (const pkg of answer.packages)
+    lines.push(`  ${pkg.name}  ${String(pkg.installs)} install${pkg.installs === 1 ? '' : 's'}  ${pkg.flake.ref}`);
+  lines.push('', answer.installs.length === 0 ? 'No installs.' : `Installs (${String(answer.installs.length)})`);
+  for (const row of answer.installs) lines.push(rowLine(row));
+  return `${lines.join('\n')}\n`;
+}
+
+function packageLines(pkg: ToolPackageSummary): string[] {
+  return [
+    `${pkg.title ?? pkg.name} (${pkg.name})`,
+    ...(pkg.describe === undefined ? [] : [`  ${pkg.describe}`]),
+    `  flake      ${pkg.flake.ref}  (locked ${pkg.flake.lock})`,
+    `  skill      ${String(pkg.skillFiles)} file${pkg.skillFiles === 1 ? '' : 's'}`,
+    `  sign-in    ${pkg.setup.kind}${pkg.setup.describe === undefined ? '' : `: ${pkg.setup.describe}`}`,
+    `  expiry     ${expiryWords(pkg.expiry)}${pkg.selfMaintaining ? ', the tool renews itself' : ''}`,
+    ...(pkg.timeLeft === undefined ? [] : [`  time left  ${pkg.timeLeft.command.join(' ')}`]),
+    ...(pkg.secrets.length === 0
+      ? ['  secrets    none']
+      : [
+          '  secrets',
+          ...pkg.secrets.map(secret => `    ${secret.name}${secret.required ? '' : ' (optional)'}  ${secret.describe}`),
+        ]),
+  ];
+}
+
+export function renderShow(answer: ToolShowAnswer): string {
+  const lines = packageLines(answer.package);
+  lines.push('', answer.installs.length === 0 ? 'No installs here.' : 'Installs');
+  for (const row of answer.installs) {
+    lines.push(rowLine(row));
+    for (const secret of row.secrets) lines.push(`      ${secret.slot} -> ${secret.reference}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function renderAdd(answer: ToolAddAnswer): string {
+  const row = answer.install;
+  const lines = [
+    `Installed ${row.label} in ${row.project.name}${row.default ? ' (it is the default for this tool)' : ''}.`,
+  ];
+  if (row.secrets.length > 0) {
+    lines.push('Its secrets point at these names in the secret store; set each value with `fy secret set <NAME>`:');
+    for (const secret of row.secrets) lines.push(`  ${secret.slot} -> ${secret.reference}`);
+  }
+  if (row.signIn === 'needed')
+    lines.push('Sign-in: needed. It waits on the sign-in list until you sign in (or skip it with --skip-sign-in).');
+  return `${lines.join('\n')}\n`;
+}
+
+export function renderRemove(answer: ToolRemoveAnswer): string {
+  const lines = [`Removed ${answer.tool} · ${answer.install} from ${answer.project.name}.`];
+  if (answer.defaultNow !== undefined) lines.push(`The default for ${answer.tool} is now ${answer.defaultNow}.`);
+  if (answer.packageRemoved) lines.push(`That was the last install, so ${answer.tool} and its skill were removed.`);
+  return `${lines.join('\n')}\n`;
+}
+
+export const renderUse = (answer: ToolUseAnswer): string =>
+  `Ferrets of ${answer.project.name} now use ${answer.tool} · ${answer.install} by default.\n`;

@@ -1,0 +1,94 @@
+import type { Instant } from '@ferretry/std';
+import { type ProjectToolsFile, type SkillFile, type ToolPackage } from '../../contract/index.ts';
+import { type InstallFiles, type KnownProject, type PackageFiles, ToolsRefused } from '../../daemon/lib/ports.ts';
+import { ToolsService } from '../../daemon/lib/service.ts';
+
+export const LOCK = `sha256-${'A'.repeat(43)}=`;
+export const ID_A = '11111111-1111-4111-8111-111111111111';
+export const ID_B = '22222222-2222-4222-8222-222222222222';
+export const NOW = '2026-12-17T12:00:00.000Z' as Instant;
+
+/** A package manifest that checks; `over` changes parts of it. */
+export const manifest = (over: Partial<ToolPackage> = {}): ToolPackage => ({
+  name: 'aws',
+  title: 'AWS',
+  describe: 'AWS command line, signed in with SSO',
+  flake: { ref: 'github:example/aws-login', lock: LOCK },
+  skill: 'skill',
+  setup: { kind: 'oauth', describe: 'SSO in the browser' },
+  secrets: [
+    { name: 'AWS_SSO_START_URL', describe: 'your SSO start address', required: true },
+    { name: 'AWS_PROFILE', describe: 'the profile to use', required: false },
+  ],
+  expiry: { every: '12h' },
+  timeLeft: { command: ['aws-time-left'] },
+  selfMaintaining: false,
+  ...over,
+});
+
+export const skill = (): SkillFile[] => [
+  { path: 'SKILL.md', content: '# AWS\nHow to use it.\n' },
+  { path: 'references/profiles.md', content: 'profiles\n' },
+];
+
+export const PROJECTS: readonly KnownProject[] = [
+  { id: ID_A, name: 'ferretry', path: '/work/ferretry' },
+  { id: ID_B, name: 'liftoff-infra', path: '/work/liftoff' },
+];
+
+class FakePackages implements PackageFiles {
+  readonly stored = new Map<string, { package: ToolPackage; skill: readonly SkillFile[] }>();
+  readonly shared: string[] = [];
+  failPut = false;
+  async read(tool: string) {
+    const found = this.stored.get(tool);
+    return found === undefined ? undefined : { package: found.package, skillFiles: found.skill.length };
+  }
+  async list() {
+    return [...this.stored.keys()];
+  }
+  async put(pkg: ToolPackage, files: readonly SkillFile[]) {
+    if (this.failPut) throw new Error('disk full');
+    this.stored.set(pkg.name, { package: pkg, skill: files });
+  }
+  async remove(tool: string) {
+    this.stored.delete(tool);
+  }
+  async tree(tool: string) {
+    this.shared.push(tool);
+    return this.stored.has(tool) ? ({ shared: tool } as never) : undefined;
+  }
+}
+
+class FakeInstalls implements InstallFiles {
+  files = new Map<string, ProjectToolsFile>();
+  writes = 0;
+  refuse: ToolsRefused | undefined;
+  all() {
+    return this.files;
+  }
+  async etag(project: string) {
+    return this.files.has(project) ? `etag-${String(this.writes)}` : 'absent';
+  }
+  async write(project: string, file: ProjectToolsFile | undefined) {
+    if (this.refuse !== undefined) throw this.refuse;
+    this.writes += 1;
+    if (file === undefined) this.files.delete(project);
+    else this.files.set(project, file);
+  }
+}
+
+export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
+  const packages = new FakePackages();
+  const installs = new FakeInstalls();
+  const service = new ToolsService({
+    packages,
+    installs,
+    projects: async () => (projects === 'off' ? undefined : projects),
+    now: () => NOW,
+  });
+  return { packages, installs, service };
+}
+
+export const addRequest = (over: Record<string, unknown> = {}) =>
+  ({ project: 'ferretry', as: 'personal', package: { manifest: manifest(), skill: skill() }, ...over }) as never;
