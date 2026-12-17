@@ -13,6 +13,7 @@
  *
  * `failed` is written ONLY here (A7): the stage route refuses it, so a deadline is judged by one reader of the clock.
  */
+import { InstantSchema } from '@ferretry/std';
 import {
   CardPhaseSchema,
   type CardStage,
@@ -23,6 +24,7 @@ import {
   phaseContextOf,
 } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
+import { isPastDeadline } from './scheduler.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -60,6 +62,17 @@ const written = (task: WorkTask, work: WorkBlock, note: string, now: string): Pl
   task: withEvent({ ...task, work }, { type: 'note', text: note }, { now, actor: SCHEDULER_ACTOR }),
 });
 
+/**
+ * Whether the task still stands as the plan SAW it: same stage, same way back, same deadline, still not dropped. A plan is made
+ * from a snapshot and written a moment later; between the two a person may have postponed the deadline, moved the stage or
+ * dropped the task. A write that fails the check stores nothing: the next tick plans from the new row.
+ */
+export const standsAsPlanned = (planned: WorkTask, current: WorkTask): boolean =>
+  planned.work.stage === current.work.stage &&
+  planned.work.resumeTo === current.work.resumeTo &&
+  planned.work.deadline === current.work.deadline &&
+  (planned.dropped === null) === (current.dropped === null);
+
 const without = ({ resumeTo: _resumeTo, ...rest }: WorkBlock): WorkBlock => rest;
 
 /** A ready task that did not fit waits: stage `stalled`, returning to the stage it left. */
@@ -73,12 +86,18 @@ export const stallWrite = (task: WorkTask, why: string, now: string): PlanWrite 
   return written(task, { ...work, stage: 'stalled', resumeTo: from }, `waiting for a slot: ${why}`, now);
 };
 
-/** The deadline passed: stage `failed`, with the reason and the deadline in the note. */
+/**
+ * The deadline passed: stage `failed`, with the reason and the deadline in the note. Decided on the row as it is NOW: a task
+ * whose deadline is absent or still ahead of `now` is never failed, whatever the plan saw (failing is the one write nobody
+ * can take back).
+ */
 export const failWrite = (task: WorkTask, now: string): PlanWrite => {
   const work = task.work;
   if (work.stage === 'failed') return { kind: 'same' };
   const move = moved(work, 'failed');
   if (!move.ok) return { kind: 'refused', why: move.why };
+  const due = work.deadline === undefined ? null : InstantSchema.parse(work.deadline);
+  if (!isPastDeadline(due, InstantSchema.parse(now))) return { kind: 'same' };
   const deadline = work.deadline === undefined ? '' : ` (it was due ${work.deadline})`;
   return written(task, { ...without(work), stage: 'failed' }, `failed: deadline passed${deadline}`, now);
 };

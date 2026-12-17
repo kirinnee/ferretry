@@ -1577,10 +1577,13 @@ scheduler who could run. **This build starts nothing.** The plan is written down
 piece). Two things ARE written onto the tasks, both only by this job:
 
 - **`failed`** when a deadline has passed, on a task that is ready, stalled or running. A note says `failed: deadline passed (it was due
-<time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline.
+<time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline. The decision and
+  the write are ONE step on the task's current row: the write asks again whether the deadline has passed on the row as it is now, and stores
+  nothing if the deadline, the stage or the drop state changed since the plan was read (a postponed deadline is never failed from the old picture).
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
-  it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault.
+  it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
+  `work` is this job's to clear.
 
 Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
 tick. A task with no triage record has no moves to read, so it is not written (the report names it). A task with no `work` block (an
@@ -1589,7 +1592,12 @@ unmarked legacy task) is not in the plan.
 **What a task is to the scheduler** (`daemon/lib/work/to-scheduler.ts`, one pure mapping): its state is derived from its stage and is
 never `blocked` (the blocks themselves decide, so a stored flag cannot drift); an emergency flag on a finished task counts for nothing;
 a decision block waits on its ask (`ask:<ferret>/<id>`), so one question that gates several tasks is one decision; its topic is the one
-stored on the top task; its project has a capacity of its own or the default.
+stored on the top task; its project has a capacity of its own or the default. A task is a parent only when a task of THIS machine names it
+(a parent reference to another machine's task, which may share the id, makes nothing here a parent). **A slot belongs to the ferret, not the
+stage:** a task that failed, was superseded or was dropped while its ferret is still live keeps counting against capacity until that ferret
+stops. Those tasks are closed, so the open-board scan drops them; the planner reads them by their live ferret instead. A running task is
+never one an emergency may pause unless it is really running. A topic shared across projects counts as a new lead in each project (accepted,
+B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
 
 **Capacity counts every ferret.** `usage(tree) = max(L, H + W)`: L is 1 when the tree's lead runs, H the **ferrets** its helpers run, W is 1 when
 the lead is working. A running task carries a weight `ferrets` (an integer of at least 1, 1 when absent): a make task in a round weighs
@@ -1611,9 +1619,19 @@ work:
 in with a number, Usage is not asked, and nothing stalls for money. Over a set limit the project's tasks stall with `spend limit: $X of
 $Y today` (X is what the day would hold once the task's cost is in); when the machine's and the project's are both passed, the lower
 limit is the one named. "Today" is the calendar day in the machine's own zone, as Usage reads it; a project's spend is the cost of the
-sessions that ran in its folder (or below it), the machine's is every session's, and the cost is Usage's `cost_usd` (the equivalent API
-cost, not a bill). A task's expected cost is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the
-plan is made without that figure and says so (`spendUnread`); dispatch must refuse to start on it.
+sessions whose folder is the project's folder or lies under `folder/` (never a sibling that only shares the prefix, such as `/work/p` and
+`/work/project2`, and a `*` or `?` in a folder name is that letter), the machine's is every session's, and the cost is Usage's equivalent API
+cost (not a bill). **Money is whole micro-dollars from Usage to the scheduler** (the config's dollars are turned into micros once, at the
+mapping), so sums are exact and a total exactly at the limit is not over it (three tasks of $0.10 fit a $0.30 limit). A task's expected cost
+is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the plan is made without that figure and says
+**spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
+deadlines and capacity are still decided. Dispatch must refuse to start on it.
+
+**Declared gap: Usage undercounts today's spend.** Usage's Insights hold one row per STOPPED ferret and put a session's whole cost on the day it
+was created, so `spentUsdToday` leaves out every running lead and helper, spend after midnight in an older session, and sessions it could not
+price. That is harmless while this job starts nothing; the job that starts ferrets (E6) must add the running sessions' live cost before it
+enforces a limit on this figure. The day is read in the host's zone; a zone set in Usage's own budget is a second owner of "the owner's day"
+that is not yet reconciled.
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
 Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value

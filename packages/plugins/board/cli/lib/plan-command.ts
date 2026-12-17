@@ -4,7 +4,7 @@ import type { BoardOutput } from './ports.ts';
 
 const ref = (id: string): string => formatTaskRef({ id });
 
-/** The plan in words, one line per fact, newest decision first; every id is a reference a person can click. */
+/** The plan in words, one line per fact: what would start, what would pause, what waits, what failed; every id is a reference a person can click. */
 export function planLines(report: WorkPlanReport): readonly string[] {
   if (report.plan === null) return [`no plan: ${report.problem ?? 'the board could not be read'}`];
   const { plan } = report;
@@ -15,7 +15,10 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...plan.failed.map(each => `${ref(each.card)} failed: ${each.why}`),
   ];
   return [
-    ...(report.spendUnread === true ? ["today's spend could not be read: the plan has no spend limit applied"] : []),
+    ...(report.spendUnread === true
+      ? ["spend unknown: today's spend could not be read, so the plan has no spend limit applied"]
+      : []),
+    ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
     ...(lines.length === 0 ? ['nothing to start, nothing waiting'] : lines),
   ];
 }

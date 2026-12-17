@@ -73,17 +73,18 @@ const SchedulerCardSchema = z.object({
   deadline: InstantSchema.nullable(),
   blocks: z.array(SchedulerBlockSchema),
   createdAt: InstantSchema,
-  /** What starting it is expected to spend today, in USD. Optional: absent means free for the budget check. */
-  costUsd: z.number().nonnegative().optional(),
+  /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
+  costMicros: z.number().int().nonnegative().optional(),
 });
 export type SchedulerCard = z.infer<typeof SchedulerCardSchema>;
 
 /** How much may run at once, and optionally how much may be spent in a day. */
 const CapacitySchema = z.object({
   maxRunning: z.number().int().nonnegative(),
-  usdPerDay: z.number().nonnegative().optional(),
-  /** What the caller says is already spent today (so the scheduler never reads a ledger). */
-  spentUsdToday: z.number().nonnegative().optional(),
+  /** The daily spend limit in whole USD MICROS: every money figure is an integer, so sums and the "exactly at the limit" test are exact. */
+  usdPerDayMicros: z.number().int().nonnegative().optional(),
+  /** What the caller says is already spent today, in micros (so the scheduler never reads a ledger). */
+  spentMicrosToday: z.number().int().nonnegative().optional(),
 });
 export type Capacity = z.infer<typeof CapacitySchema>;
 

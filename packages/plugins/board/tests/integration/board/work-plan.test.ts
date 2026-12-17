@@ -186,7 +186,13 @@ describe('the planning tick on board.sqlite', () => {
             asked.push(query ?? '');
             return {
               kind: 'aggregate',
-              results: [{ equivalentApiCostUsdMicros: { value: 5_000_000, known: 1, total: 1 }, sessions: 1 }],
+              results: [
+                {
+                  labels: { cwd: '/work/p' },
+                  equivalentApiCostUsdMicros: { value: 5_000_000, known: 1, total: 1 },
+                  sessions: 1,
+                },
+              ],
             } as never;
           },
         }),
@@ -200,5 +206,82 @@ describe('the planning tick on board.sqlite', () => {
     // Assert
     should(asked).have.length(2);
     should(report.plan?.stalled[0]?.code).equal('spend');
+  });
+
+  it('should keep a failed task’s slot while its ferret still runs, and free it when the ferret stops', async () => {
+    // Arrange: F1 failed (closed, so the open scan drops it) but ferret "a" is live; the project may run one
+    const live = new Set(['a']);
+    const { planner } = await world(
+      [named('F1', { stage: 'failed' }, { assignee: 'a' }), named('F2')],
+      { capacity: { defaultProject: { maxRunning: 1 } } },
+      { ferrets: { list: async () => [...live].map(id => ({ id })) as never } },
+    );
+
+    // Act
+    const held = await planner.tick();
+    const again = await planner.tick();
+    live.delete('a');
+    const freed = await planner.tick();
+
+    // Assert
+    should(held.stalled).deepEqual(['F2']);
+    should(again.stalled).deepEqual([]);
+    should(again.plan?.assign).deepEqual([]);
+    should(freed.resumed).deepEqual(['F2']);
+  });
+
+  it('should not fail a task whose deadline was postponed after the plan was read', async () => {
+    // Arrange: the plan sees F1 late; a person postpones it before the planner's write is taken
+    const { rig, needs } = await world([named('F1', { deadline: NOW })]);
+    const store = Object.create(rig.store, {
+      write: {
+        value: async (id: TaskId, decide: Parameters<typeof rig.store.write>[1]) => {
+          await rig.store.write(id, async current => ({
+            task: { ...current!, work: { ...current!.work!, deadline: '2026-12-01T00:00:00.000Z' } } as Task,
+            result: null,
+          }));
+          return await rig.store.write(id, decide);
+        },
+      },
+    }) as typeof rig.store;
+
+    // Act
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    // Assert
+    should(report.plan?.failed).deepEqual([{ card: 'F1', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    should(await row(rig, 'F1')).deepEqual({ stage: 'work', lane: 'ready' });
+  });
+
+  it('should keep a spend stall through a Usage outage', async () => {
+    // Arrange: a $1 machine limit, $1 spent, a task that costs $0.50: it stalls; then Usage goes down
+    const state = { down: false };
+    const { rig, planner } = await world(
+      [named('F1')],
+      { capacity: { machine: { usdPerDay: 1 } } },
+      {
+        usage: () => ({
+          insights: async () => {
+            if (state.down) throw new Error('usage is down');
+            return {
+              kind: 'aggregate',
+              results: [
+                { labels: {}, equivalentApiCostUsdMicros: { value: 1_000_000, known: 1, total: 1 }, sessions: 1 },
+              ],
+            } as never;
+          },
+        }),
+      },
+    );
+    await planner.tick();
+    state.down = true;
+
+    // Act
+    const down = await planner.tick();
+
+    // Assert
+    should(down).containDeep({ spendUnread: true, kept: ['F1'], resumed: [] });
+    should(await row(rig, 'F1')).deepEqual({ stage: 'stalled', lane: 'ready' });
   });
 });

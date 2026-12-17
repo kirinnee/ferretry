@@ -29,6 +29,8 @@ export const WorkPlanReportSchema = z.strictObject({
   /** A spend limit is set and today's spend could not be read: the plan was made without that figure. */
   spendUnread: z.literal(true).optional(),
   /** What the pass wrote: tasks it marked failed or stalled, and stalled ones it released. Empty for a preview. */
+  /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown (a stall is never cleared on a guess). */
+  kept: TaskIdList.default([]),
   failed: TaskIdList,
   stalled: TaskIdList,
   resumed: TaskIdList,

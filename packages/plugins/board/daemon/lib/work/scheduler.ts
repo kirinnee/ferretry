@@ -174,8 +174,12 @@ function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySe
 /** A card that would start if only a slot were free: the states a plan may assign. */
 const isWaitingForSlot = (card: SchedulerCard): boolean => card.state === 'ready' || card.state === 'stalled';
 
-function deadlinePassed(card: SchedulerCard, nowMs: number): boolean {
-  return card.deadline !== null && nowMs > epochMs(card.deadline);
+/**
+ * Whether a deadline has passed at `now`: strictly after it. The ONE reading of the clock against a deadline, shared by the
+ * plan (who is late) and by the write that fails a task (the task's CURRENT deadline, judged again at write time).
+ */
+export function isPastDeadline(deadline: Instant | null, now: Instant): boolean {
+  return deadline !== null && epochMs(now) > epochMs(deadline);
 }
 
 /** Money already reserved by cards assigned in this plan, per project and (under `null`) for the machine. */
@@ -224,7 +228,8 @@ interface Unfit {
   readonly why: string;
 }
 
-const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
+/** Micros as a sentence: whole money is kept in integers and turned into dollars only to be read. */
+const dollars = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
 
 /**
  * The spend limit `card` would pass, or `null`. A scope with no `usdPerDay` has no limit (never a default number). Of the
@@ -232,15 +237,15 @@ const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
  * what the day would hold once this card's cost is in.
  */
 function overSpend(card: SchedulerCard, project: Capacity, machine: Capacity, reserved: Reserved): Unfit | null {
-  const cost = card.costUsd ?? 0;
+  const cost = card.costMicros ?? 0;
   const passed = [
     { scope: card.project, capacity: project },
     { scope: null, capacity: machine },
   ]
     .flatMap(({ scope, capacity }) => {
-      if (capacity.usdPerDay === undefined) return [];
-      const would = (capacity.spentUsdToday ?? 0) + (reserved.get(scope) ?? 0) + cost;
-      return would > capacity.usdPerDay ? [{ would, limit: capacity.usdPerDay }] : [];
+      if (capacity.usdPerDayMicros === undefined) return [];
+      const would = (capacity.spentMicrosToday ?? 0) + (reserved.get(scope) ?? 0) + cost;
+      return would > capacity.usdPerDayMicros ? [{ would, limit: capacity.usdPerDayMicros }] : [];
     })
     .sort((a, b) => a.limit - b.limit);
   const tightest = passed[0];
@@ -262,7 +267,11 @@ const isSlotShortage = (unfit: Unfit): boolean => unfit.code === 'capacity';
 function victimFor(card: SchedulerCard, as: Held['as'], at: Situation): SchedulerCard | null {
   const above = new Set(ancestorsOf(card, at.tree).map(c => c.id));
   const rank = (c: SchedulerCard): number => PRIORITY_RANK[effectivePriority(c, at.tree.index)];
-  const running = at.held.filter(entry => at.input.running.some(r => r.card === entry.card.id));
+  // Only a card that is really RUNNING may be paused: a failed, dropped or superseded one whose ferret has not stopped yet
+  // still holds its slot (it is in `held`) but there is nothing left to pause.
+  const running = at.held.filter(
+    entry => entry.card.state === 'running' && at.input.running.some(r => r.card === entry.card.id),
+  );
   const choices = running
     .filter(entry => !at.paused.has(entry.card.id) && !at.failed.has(entry.card.id) && !above.has(entry.card.id))
     .filter(entry => effectivePriority(entry.card, at.tree.index) !== 'emergency')
@@ -277,7 +286,6 @@ function victimFor(card: SchedulerCard, as: Held['as'], at: Situation): Schedule
 
 /** Decide the next assignments. `now` is passed in; nothing here reads a clock. */
 export function plan(input: ScheduleInput, now: Instant): Plan {
-  const nowMs = epochMs(now);
   const tree = treeOf(input.cards);
   const { index } = tree;
   const dependents = waitedOnBy(input.cards);
@@ -285,7 +293,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
 
   const failedIds = new Set(
     input.cards
-      .filter(card => !isFinished(card) && deadlinePassed(card, nowMs))
+      .filter(card => !isFinished(card) && isPastDeadline(card.deadline, now))
       .filter(card => runningIds.has(card.id) || (isWaitingForSlot(card) && openBlocks(card).length === 0))
       .map(card => card.id),
   );
@@ -336,7 +344,8 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     }
     if (unfit === null) {
       held.push({ card, as, ferrets: 1 });
-      for (const scope of [card.project, null]) reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costUsd ?? 0));
+      for (const scope of [card.project, null])
+        reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costMicros ?? 0));
       assign.push({ card: card.id, to: as });
     } else {
       stalled.push({ card: card.id, code: unfit.code, why: unfit.why });

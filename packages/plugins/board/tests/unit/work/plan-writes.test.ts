@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
-import { failWrite, resumeWrite, SCHEDULER_ACTOR, stallWrite } from '../../../daemon/lib/work/plan-writes.ts';
+import {
+  failWrite,
+  resumeWrite,
+  SCHEDULER_ACTOR,
+  stallWrite,
+  standsAsPlanned,
+} from '../../../daemon/lib/work/plan-writes.ts';
 import type { WorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
@@ -55,8 +61,16 @@ describe('failing a task whose deadline passed', () => {
     expect(next.work?.resumeTo).toBeUndefined();
   });
 
-  test('a task with no deadline on it still fails with the reason', () => {
-    expect(stored(failWrite(task(), LATER)).history.at(-1)).toMatchObject({ text: 'failed: deadline passed' });
+  test('a task with no deadline on it is never failed: there is nothing to have passed', () => {
+    expect(failWrite(task(), LATER)).toEqual({ kind: 'same' });
+  });
+
+  test('a deadline still ahead of the clock when written is never failed, whatever the plan saw', () => {
+    expect(failWrite(task({ deadline: '2026-11-01T00:00:00.000Z' }), LATER)).toEqual({ kind: 'same' });
+  });
+
+  test('a deadline exactly at the clock has not passed', () => {
+    expect(failWrite(task({ deadline: LATER }), LATER)).toEqual({ kind: 'same' });
   });
 
   test('is idempotent: a task already failed is not written again', () => {
@@ -102,5 +116,23 @@ describe('releasing a stalled task', () => {
       discovery: { outcome: null, assumptions: [{ text: 'is it so', blocking: true, status: 'open' }] },
     });
     expect(resumeWrite(open, LATER)).toMatchObject({ kind: 'refused' });
+  });
+});
+
+describe('whether a task still stands as the plan saw it', () => {
+  const planned = task({ deadline: NOW });
+
+  test('is true for the same stage, way back, deadline and drop state', () => {
+    expect(standsAsPlanned(planned, task({ deadline: NOW }))).toBe(true);
+  });
+
+  test.each([
+    ['its deadline moved', task({ deadline: '2026-11-01T00:00:00.000Z' })],
+    ['its deadline went', task()],
+    ['its stage moved', task({ deadline: NOW, stage: 'built' })],
+    ['its way back moved', task({ deadline: NOW, stage: 'stalled', resumeTo: 'spec' })],
+    ['it was dropped', { ...task({ deadline: NOW }), dropped: { reason: 'no', at: NOW } as never } as WorkTask],
+  ])('is false when %s', (_what, current) => {
+    expect(standsAsPlanned(planned, current)).toBe(false);
   });
 });

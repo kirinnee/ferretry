@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../../contract/index.ts';
+import type { SpentToday } from '../../../daemon/lib/work/to-scheduler.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { type PlannerPorts, WorkPlanner } from '../../../daemon/lib/work/planner.ts';
-import { lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -43,7 +44,7 @@ const rig = (tasks: readonly Task[], work: unknown = {}, over: Partial<PlannerPo
     live: async () => set.live,
     roles: async () => set.roles,
     asks: async () => new Map(),
-    spent: async () => ({ machine: 1, byProject: new Map([[PROJECT, 1]]) }),
+    spent: async () => ({ machineMicros: 1_000_000, byProjectMicros: new Map([[PROJECT, 1_000_000]]) }),
     work: () => set.work,
     write: async (id, decide) => {
       writes.push(id);
@@ -191,7 +192,7 @@ describe('spend', () => {
       {
         spent: async () => {
           asked += 1;
-          return { machine: 99, byProject: new Map() };
+          return { machineMicros: 99_000_000, byProjectMicros: new Map() };
         },
       },
     );
@@ -207,7 +208,7 @@ describe('spend', () => {
       {
         spent: async scopes => {
           seen.push(scopes);
-          return { machine: undefined, byProject: new Map([[PROJECT, 1]]) };
+          return { machineMicros: undefined, byProjectMicros: new Map([[PROJECT, 1_000_000]]) };
         },
       },
     );
@@ -219,7 +220,7 @@ describe('spend', () => {
       {
         spent: async scopes => {
           seen.push(scopes);
-          return { machine: 1, byProject: new Map() };
+          return { machineMicros: 1_000_000, byProjectMicros: new Map() };
         },
       },
     );
@@ -232,7 +233,7 @@ describe('spend', () => {
       [named('F1')],
       { capacity: { projects: { [PROJECT]: { usdPerDay: 5 } } }, minCostUsd: 1 },
       {
-        spent: async () => ({ machine: undefined, byProject: new Map([[PROJECT, 4.5]]) }),
+        spent: async () => ({ machineMicros: undefined, byProjectMicros: new Map([[PROJECT, 4_500_000]]) }),
       },
     );
     const report = await r.planner.tick();
@@ -270,6 +271,166 @@ describe('spend', () => {
     );
     await r.planner.preview();
     expect(r.warnings[0]).toBe("the planner could not read today's spend: plain text");
+  });
+});
+
+describe('a task that changed after the plan was made is never failed or stalled from the old picture', () => {
+  /** A rig whose plan sees `seen` while the stored row (what the write reads) is `stored`. */
+  const stale = (seen: Task, stored: Task, work: unknown = {}) => {
+    const r = rig([stored], work, {
+      board: async () => ({ tasks: [seen], index: new BoardIndex([seen], MACHINE) }),
+    });
+    return r;
+  };
+
+  test('a deadline postponed between the plan and the write is not failed', async () => {
+    const seen = named('F1', { deadline: NOW });
+    const stored = named('F1', { deadline: '2026-12-01T00:00:00.000Z' });
+    const r = stale(seen, stored);
+    const report = await r.planner.tick();
+    expect(report.plan?.failed).toEqual([{ card: 'F1', why: 'deadline passed' }]);
+    expect(report.failed).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('work');
+    expect(r.changed).toEqual([]);
+  });
+
+  test('a deadline that is gone, or still ahead of the clock when written, is not failed either', async () => {
+    const seen = named('F1', { deadline: NOW });
+    const removed = stale(seen, named('F1'));
+    expect((await removed.planner.tick()).failed).toEqual([]);
+    const ahead = rig([named('F1', { deadline: NOW })], {}, { now: () => '2020-01-01T00:00:00.000Z' });
+    // the plan runs on the same clock, so nothing is late at all
+    expect((await ahead.planner.tick()).failed).toEqual([]);
+  });
+
+  test('a deadline that stays late is still failed when written', async () => {
+    const r = stale(named('F1', { deadline: NOW }), named('F1', { deadline: NOW }));
+    expect((await r.planner.tick()).failed).toEqual(['F1']);
+  });
+
+  test('a stage that moved between the plan and the write is left alone, for a stall and for a way back', async () => {
+    const crowded = { capacity: { defaultProject: { maxRunning: 1 } } };
+    const stall = rig([named('F1'), named('F2')], crowded, {
+      board: async () => {
+        const both = [named('F1'), named('F2')];
+        return { tasks: both, index: new BoardIndex(both, MACHINE) };
+      },
+    });
+    // F2 moved to built after the snapshot
+    stall.tasks.set('F2', named('F2', { stage: 'built' }));
+    expect((await stall.planner.tick()).stalled).toEqual([]);
+    expect(stageOf(stall, 'F2')).toBe('built');
+    const back = named('F3', { stage: 'stalled', resumeTo: 'work' });
+    const r = stale(back, named('F3', { stage: 'stalled', resumeTo: 'spec' }));
+    expect((await r.planner.tick()).resumed).toEqual([]);
+  });
+
+  test('a task dropped between the plan and the write is left alone', async () => {
+    const seen = named('F1', { deadline: NOW });
+    const r = stale(seen, { ...seen, dropped: { reason: 'no', at: NOW } as never });
+    expect((await r.planner.tick()).failed).toEqual([]);
+  });
+});
+
+describe('a spend that cannot be read keeps the last stall', () => {
+  const MACHINE_LIMIT = { capacity: { machine: { usdPerDay: 1 } } };
+  const spend =
+    (state: { micros: number | 'down' }): PlannerPorts['spent'] =>
+    async (): Promise<SpentToday> => {
+      if (state.micros === 'down') throw new Error('usage is down');
+      return { machineMicros: state.micros, byProjectMicros: new Map() };
+    };
+
+  test('an outage never clears a spend stall, and the report says spend is unknown', async () => {
+    const state = { micros: 1_000_000 as number | 'down' };
+    const r = rig([named('F1')], MACHINE_LIMIT, { spent: spend(state) });
+    expect((await r.planner.tick()).stalled).toEqual(['F1']);
+    state.micros = 'down';
+    const down = await r.planner.tick();
+    expect(down).toMatchObject({ spendUnread: true, kept: ['F1'], resumed: [] });
+    expect(stageOf(r, 'F1')).toBe('stalled');
+    state.micros = 1_000_000;
+    const back = await r.planner.tick();
+    expect(back).toMatchObject({ kept: [], resumed: [], stalled: [] });
+    expect(stageOf(r, 'F1')).toBe('stalled');
+  });
+
+  test('a stall IS cleared when the spend is read and has room', async () => {
+    const state = { micros: 1_000_000 as number | 'down' };
+    const r = rig([named('F1')], MACHINE_LIMIT, { spent: spend(state) });
+    await r.planner.tick();
+    state.micros = 0;
+    expect((await r.planner.tick()).resumed).toEqual(['F1']);
+  });
+
+  test('only a task a limit applies to is kept: another project without one still goes back', async () => {
+    const r = rig(
+      [
+        named('F1', { stage: 'stalled', resumeTo: 'work' }),
+        named('F2', { stage: 'stalled', resumeTo: 'work' }, { projectId: OTHER_PROJECT }),
+      ],
+      { capacity: { projects: { [PROJECT]: { usdPerDay: 5 } } } },
+      { spent: spend({ micros: 'down' }) },
+    );
+    const report = await r.planner.tick();
+    expect(report.kept).toEqual(['F1']);
+    expect(report.resumed).toEqual(['F2']);
+  });
+
+  test('deadlines and capacity are still decided while the spend is unknown', async () => {
+    const r = rig(
+      [named('F1', { deadline: NOW }), named('F2'), named('F3')],
+      { capacity: { machine: { usdPerDay: 1 }, defaultProject: { maxRunning: 1 } } },
+      { spent: spend({ micros: 'down' }) },
+    );
+    const report = await r.planner.tick();
+    expect(report).toMatchObject({ spendUnread: true, failed: ['F1'], stalled: ['F3'] });
+  });
+});
+
+describe('money is whole micros: exactly at the limit is not over it', () => {
+  test('three tasks of $0.10 fit under a $0.30 limit with nothing spent', async () => {
+    const r = rig(
+      [named('F1'), named('F2'), named('F3')],
+      { capacity: { machine: { usdPerDay: 0.3 } }, minCostUsd: 0.1 },
+      { spent: async () => ({ machineMicros: 0, byProjectMicros: new Map() }) },
+    );
+    const report = await r.planner.tick();
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2', 'F3']);
+    expect(report.stalled).toEqual([]);
+  });
+
+  test('one micro already spent stalls the third', async () => {
+    const r = rig(
+      [named('F1'), named('F2'), named('F3')],
+      { capacity: { machine: { usdPerDay: 0.3 } }, minCostUsd: 0.1 },
+      { spent: async () => ({ machineMicros: 1, byProjectMicros: new Map() }) },
+    );
+    expect((await r.planner.tick()).stalled).toEqual(['F3']);
+  });
+});
+
+describe('a failed task whose ferret is still live keeps its slot', () => {
+  const capOne = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } };
+
+  test('the next task waits until that ferret stops, whatever the stage says', async () => {
+    const r = rig([named('F1', { stage: 'failed' }, { assignee: 'a' }), named('F2')], capOne);
+    r.set.live.add('a');
+    const held = await r.planner.tick();
+    expect(held.stalled).toEqual(['F2']);
+    expect((await r.planner.tick()).stalled).toEqual([]);
+    expect(stageOf(r, 'F2')).toBe('stalled');
+    r.set.live.delete('a');
+    const freed = await r.planner.tick();
+    expect(freed.resumed).toEqual(['F2']);
+  });
+});
+
+describe("a stall another phase owns is not this job's to clear", () => {
+  test('a task stalled on its way back to spec is left stalled', async () => {
+    const r = rig([named('F1', { stage: 'stalled', resumeTo: 'spec' })]);
+    expect((await r.planner.tick()).resumed).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('stalled');
   });
 });
 
@@ -328,8 +489,9 @@ describe('what cannot be planned or written is said, never thrown', () => {
       },
     );
     const report = await r.planner.tick();
+    // it is not the task the plan saw, so the plan's decision is dropped silently and the next tick plans afresh
     expect(report.failed).toEqual([]);
-    expect(report.refused).toHaveLength(1);
+    expect(report.refused).toEqual([]);
   });
 
   test('a task that is gone, or became a legacy task, under the plan is left', async () => {

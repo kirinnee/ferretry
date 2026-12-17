@@ -22,7 +22,7 @@ const facts = (tasks: readonly Task[], over: Partial<PlanFacts> = {}): PlanFacts
   roles: new Map(),
   asks: new Map(),
   work: WorkConfigSchema.parse({}),
-  spent: { machine: undefined, byProject: new Map() },
+  spent: { machineMicros: undefined, byProjectMicros: new Map() },
   ...over,
 });
 
@@ -116,8 +116,31 @@ describe('the scheduler’s cards', () => {
     expect(cardOf(tasks, 'F2').parent).toBe('F1');
   });
 
-  test('a parent that is not a Work task, or is on another machine, is no parent', () => {
+  test('a parent on another machine is no parent', () => {
     expect(cardOf([make('F2', {}, { parent: { id: 'F1', machineId: 'elsewhere' } })], 'F2').parent).toBeNull();
+  });
+
+  test('a parent that is not a Work task (a legacy or missing one) is read as no parent', () => {
+    expect(cardOf([make('F2', {}, { parent: { id: 'GHOST' } })], 'F2').leaf).toBe(true);
+  });
+
+  test('a parent ref to another machine never makes a LOCAL task with the same id a non-leaf', () => {
+    // Arrange: F2's parent is "F1" on ANOTHER machine; the local F1 is an unrelated task.
+    const tasks = [make('F1'), make('F2', {}, { parent: { id: 'F1', machineId: 'elsewhere' } })];
+
+    // Act
+    const result = input(tasks);
+
+    // Assert: both are leaves for helpers, and neither is read as holding a child.
+    expect(result.cards.map(card => [card.id, card.leaf, card.parent])).toEqual([
+      ['F1', true, null],
+      ['F2', true, null],
+    ]);
+  });
+
+  test('a parent ref to THIS machine by name still makes the task a parent', () => {
+    const tasks = [make('F1'), make('F2', {}, { parent: { id: 'F1', machineId: MACHINE } })];
+    expect(cardOf(tasks, 'F1').leaf).toBe(false);
   });
 
   test('the topic is the one stored on the top task, for the whole tree', () => {
@@ -145,6 +168,24 @@ describe('what runs now', () => {
   test('a stopped ferret, or none, holds nothing', () => {
     expect(input([make('F1', {}, { assignee: 'gone' })], { live: new Set(['other']) }).running).toEqual([]);
     expect(input([make('F1')], { live: new Set(['ferret-1']) }).running).toEqual([]);
+  });
+
+  test.each(['failed', 'superseded'] as const)(
+    'a task that ended as %s while its ferret is still live keeps holding that ferret’s slot',
+    stage => {
+      const tasks = [make('F1', { stage }, { assignee: 'ferret-1' })];
+      const result = input(tasks, { live: new Set(['ferret-1']) });
+      expect(result.cards[0]!.state).toBe(stage);
+      expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
+      expect(input(tasks, { live: new Set() }).running).toEqual([]);
+    },
+  );
+
+  test('a dropped task whose ferret is still live keeps holding its slot', () => {
+    const tasks = [make('F1', {}, { assignee: 'ferret-1', dropped: { reason: 'no', at: NOW } as never })];
+    const result = input(tasks, { live: new Set(['ferret-1']) });
+    expect(result.cards[0]!.state).toBe('dropped');
+    expect(result.running).toEqual([{ card: 'F1', as: 'helper', ferrets: 1 }]);
   });
 
   test('a live ferret on a task that is not at work holds no slot', () => {
@@ -240,37 +281,43 @@ describe('capacity and spend, from the settings', () => {
   });
 
   test('with no limit set, no limit, no spent figure and no cost are passed: nothing can stall for money', () => {
-    const result = input([make('F1')], { spent: { machine: 99, byProject: new Map([[PROJECT, 99]]) } });
+    const result = input([make('F1')], {
+      spent: { machineMicros: 99_000_000, byProjectMicros: new Map([[PROJECT, 99_000_000]]) },
+    });
     expect(result.projects[PROJECT]).toEqual({ maxRunning: 6 });
     expect(result.machine).toEqual({ maxRunning: 12 });
-    expect(result.cards[0]!.costUsd).toBeUndefined();
+    expect(result.cards[0]!.costMicros).toBeUndefined();
   });
 
   test('a project limit passes that project’s limit and spend, and the minimum cost for its tasks only', () => {
     const tasks = [make('F1'), make('F2', {}, { projectId: OTHER_PROJECT })];
     const result = input(tasks, {
       work: work({ capacity: { projects: { [PROJECT]: { usdPerDay: 5 } } }, minCostUsd: 0.75 }),
-      spent: { machine: undefined, byProject: new Map([[PROJECT, 3.5]]) },
+      spent: { machineMicros: undefined, byProjectMicros: new Map([[PROJECT, 3_500_000]]) },
     });
-    expect(result.projects[PROJECT]).toEqual({ maxRunning: 6, usdPerDay: 5, spentUsdToday: 3.5 });
+    expect(result.projects[PROJECT]).toEqual({
+      maxRunning: 6,
+      usdPerDayMicros: 5_000_000,
+      spentMicrosToday: 3_500_000,
+    });
     expect(result.projects[OTHER_PROJECT]).toEqual({ maxRunning: 6 });
-    expect(result.cards.map(card => card.costUsd)).toEqual([0.75, undefined]);
+    expect(result.cards.map(card => card.costMicros)).toEqual([750_000, undefined]);
   });
 
   test('a limit whose spend was not read counts as nothing spent', () => {
     const result = input([make('F1')], { work: work({ capacity: { projects: { [PROJECT]: { usdPerDay: 5 } } } }) });
-    expect(result.projects[PROJECT]).toEqual({ maxRunning: 6, usdPerDay: 5, spentUsdToday: 0 });
+    expect(result.projects[PROJECT]).toEqual({ maxRunning: 6, usdPerDayMicros: 5_000_000, spentMicrosToday: 0 });
   });
 
   test('a machine limit passes the machine’s limit and spend, and the minimum cost for every task', () => {
     const result = input([make('F1')], {
       work: work({ capacity: { machine: { usdPerDay: 40 } } }),
-      spent: { machine: 12, byProject: new Map() },
+      spent: { machineMicros: 12_000_000, byProjectMicros: new Map() },
     });
-    expect(result.machine).toEqual({ maxRunning: 12, usdPerDay: 40, spentUsdToday: 12 });
-    expect(result.cards[0]!.costUsd).toBe(0.5);
+    expect(result.machine).toEqual({ maxRunning: 12, usdPerDayMicros: 40_000_000, spentMicrosToday: 12_000_000 });
+    expect(result.cards[0]!.costMicros).toBe(500_000);
     const unread = input([make('F1')], { work: work({ capacity: { machine: { usdPerDay: 40 } } }) });
-    expect(unread.machine.spentUsdToday).toBe(0);
+    expect(unread.machine.spentMicrosToday).toBe(0);
   });
 });
 

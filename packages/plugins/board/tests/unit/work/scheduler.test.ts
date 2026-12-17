@@ -3,6 +3,9 @@ import should from 'should';
 import { parseScheduleInput, plan, type ScheduleInput, type SchedulerCard } from '../../../daemon/lib/work/index.ts';
 import { at, cap, card, decision, input, NOW, waitsOn } from './support.ts';
 
+/** Money is whole micros past the config: a test spells dollars and converts. */
+const usd = (dollars: number): number => Math.round(dollars * 1_000_000);
+
 const assigned = (p: ReturnType<typeof plan>): string[] => p.assign.map(a => a.card);
 
 describe('plan: what may start', () => {
@@ -146,8 +149,11 @@ describe('plan: capacity', () => {
   });
 
   it('stalls a card that would pass the day’s money, but a cheaper one still fits', () => {
-    const cards = [card('big', { costUsd: 8, age: 2 }), card('small', { costUsd: 1, age: 1 })];
-    const p = plan(input(cards, { projects: { p: cap(5, { usdPerDay: 5, spentUsdToday: 3 }) } }), NOW);
+    const cards = [card('big', { costMicros: usd(8), age: 2 }), card('small', { costMicros: usd(1), age: 1 })];
+    const p = plan(
+      input(cards, { projects: { p: cap(5, { usdPerDayMicros: usd(5), spentMicrosToday: usd(3) }) } }),
+      NOW,
+    );
     should(assigned(p)).eql(['small']);
     should(p.stalled[0]).containEql({ card: 'big' });
     should(p.stalled[0]!.why).eql('spend limit: $11.00 of $5.00 today');
@@ -155,8 +161,8 @@ describe('plan: capacity', () => {
   });
 
   it('reserves money for cards assigned earlier in the same plan', () => {
-    const cards = [card('a', { costUsd: 3, age: 2 }), card('b', { costUsd: 3, age: 1 })];
-    const p = plan(input(cards, { machine: cap(5, { usdPerDay: 5 }) }), NOW);
+    const cards = [card('a', { costMicros: usd(3), age: 2 }), card('b', { costMicros: usd(3), age: 1 })];
+    const p = plan(input(cards, { machine: cap(5, { usdPerDayMicros: usd(5) }) }), NOW);
     should(assigned(p)).eql(['a']);
     should(p.stalled[0]!.why).eql('spend limit: $6.00 of $5.00 today');
   });
@@ -270,8 +276,11 @@ describe('plan: emergencies', () => {
   });
 
   it('does not pause for a spent budget: a pause would not free money', () => {
-    const cards = [card('lo', { state: 'running', priority: 'low' }), card('fire', { emergency: true, costUsd: 9 })];
-    const p = plan(input(cards, { projects: { p: cap(1, { usdPerDay: 5 }) }, running: running('lo') }), NOW);
+    const cards = [
+      card('lo', { state: 'running', priority: 'low' }),
+      card('fire', { emergency: true, costMicros: usd(9) }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1, { usdPerDayMicros: usd(5) }) }, running: running('lo') }), NOW);
     should(p.preempt).eql([]);
     should(p.stalled).have.length(1);
   });
@@ -606,7 +615,7 @@ describe('plan: ferret weights', () => {
 describe('plan: spend limits', () => {
   it('sets no limit by default: with no usdPerDay anywhere nothing ever stalls for money', () => {
     const p = plan(
-      input([card('a', { costUsd: 1_000_000 })], { projects: { p: cap(5, { spentUsdToday: 999 }) } }),
+      input([card('a', { costMicros: usd(1_000_000) })], { projects: { p: cap(5, { spentMicrosToday: usd(999) }) } }),
       NOW,
     );
     should(assigned(p)).eql(['a']);
@@ -614,16 +623,28 @@ describe('plan: spend limits', () => {
   });
 
   it('a project limit stalls only that project', () => {
-    const cards = [card('a', { project: 'p', costUsd: 1, age: 2 }), card('b', { project: 'q', costUsd: 1, age: 1 })];
-    const p = plan(input(cards, { projects: { p: cap(5, { usdPerDay: 5, spentUsdToday: 4.5 }), q: cap(5) } }), NOW);
+    const cards = [
+      card('a', { project: 'p', costMicros: usd(1), age: 2 }),
+      card('b', { project: 'q', costMicros: usd(1), age: 1 }),
+    ];
+    const p = plan(
+      input(cards, { projects: { p: cap(5, { usdPerDayMicros: usd(5), spentMicrosToday: usd(4.5) }), q: cap(5) } }),
+      NOW,
+    );
     should(assigned(p)).eql(['b']);
     should(p.stalled).eql([{ card: 'a', code: 'spend', why: 'spend limit: $5.50 of $5.00 today' }]);
   });
 
   it('a machine limit stalls every project', () => {
-    const cards = [card('a', { project: 'p', costUsd: 1, age: 2 }), card('b', { project: 'q', costUsd: 1, age: 1 })];
+    const cards = [
+      card('a', { project: 'p', costMicros: usd(1), age: 2 }),
+      card('b', { project: 'q', costMicros: usd(1), age: 1 }),
+    ];
     const p = plan(
-      input(cards, { projects: { p: cap(5), q: cap(5) }, machine: cap(9, { usdPerDay: 3, spentUsdToday: 3 }) }),
+      input(cards, {
+        projects: { p: cap(5), q: cap(5) },
+        machine: cap(9, { usdPerDayMicros: usd(3), spentMicrosToday: usd(3) }),
+      }),
       NOW,
     );
     should(assigned(p)).eql([]);
@@ -634,19 +655,19 @@ describe('plan: spend limits', () => {
   });
 
   it('when both are over, the tighter limit is the one named', () => {
-    const cards = [card('a', { costUsd: 1 })];
+    const cards = [card('a', { costMicros: usd(1) })];
     const projectTighter = plan(
       input(cards, {
-        projects: { p: cap(5, { usdPerDay: 2, spentUsdToday: 2 }) },
-        machine: cap(9, { usdPerDay: 8, spentUsdToday: 8 }),
+        projects: { p: cap(5, { usdPerDayMicros: usd(2), spentMicrosToday: usd(2) }) },
+        machine: cap(9, { usdPerDayMicros: usd(8), spentMicrosToday: usd(8) }),
       }),
       NOW,
     );
     should(projectTighter.stalled[0]!.why).eql('spend limit: $3.00 of $2.00 today');
     const machineTighter = plan(
       input(cards, {
-        projects: { p: cap(5, { usdPerDay: 8, spentUsdToday: 8 }) },
-        machine: cap(9, { usdPerDay: 2, spentUsdToday: 2 }),
+        projects: { p: cap(5, { usdPerDayMicros: usd(8), spentMicrosToday: usd(8) }) },
+        machine: cap(9, { usdPerDayMicros: usd(2), spentMicrosToday: usd(2) }),
       }),
       NOW,
     );
@@ -655,7 +676,9 @@ describe('plan: spend limits', () => {
 
   it('a limit that is not passed lets the card run, and a task with no cost is free for the check', () => {
     const p = plan(
-      input([card('a', { costUsd: 1 }), card('b')], { machine: cap(9, { usdPerDay: 5, spentUsdToday: 4 }) }),
+      input([card('a', { costMicros: usd(1) }), card('b')], {
+        machine: cap(9, { usdPerDayMicros: usd(5), spentMicrosToday: usd(4) }),
+      }),
       NOW,
     );
     should(assigned(p)).eql(['a', 'b']);
@@ -664,5 +687,43 @@ describe('plan: spend limits', () => {
   it('tags a project with no capacity entry', () => {
     const p = plan(input([card('a', { project: 'unknown' })]), NOW);
     should(p.stalled[0]!.code).eql('no-capacity');
+  });
+});
+
+describe('plan: money is exact', () => {
+  it('lets three $0.10 cards land exactly on a $0.30 limit: equal to the limit is not over it', () => {
+    const cards = [card('a', { age: 3 }), card('b', { age: 2 }), card('c', { age: 1 })].map(c => ({
+      ...c,
+      costMicros: usd(0.1),
+    }));
+    const p = plan(input(cards, { machine: cap(9, { usdPerDayMicros: usd(0.3), spentMicrosToday: 0 }) }), NOW);
+    should(assigned(p)).eql(['a', 'b', 'c']);
+    should(p.stalled).eql([]);
+  });
+
+  it('stalls the card that would pass the limit by one micro', () => {
+    const cards = [card('a', { age: 2, costMicros: 150_000 }), card('b', { age: 1, costMicros: 150_001 })];
+    const p = plan(input(cards, { machine: cap(9, { usdPerDayMicros: usd(0.3) }) }), NOW);
+    should(assigned(p)).eql(['a']);
+    should(p.stalled[0]!.code).eql('spend');
+  });
+
+  it('refuses a money figure that is not a whole number of micros', () => {
+    should(parseScheduleInput(input([card('a', { costMicros: 0.5 })])).ok).be.false();
+  });
+});
+
+describe('plan: a failed card whose ferret still runs', () => {
+  it('holds its slot, so the next card waits, and cannot be chosen to pause', () => {
+    const cards = [
+      card('late', { state: 'failed', deadline: at(-1), age: 5 }),
+      card('next', { age: 1 }),
+      card('fire', { emergency: true, age: 0 }),
+    ];
+    const p = plan(input(cards, { projects: { p: cap(1) }, running: [{ card: 'late', as: 'helper' }] }), NOW);
+    should(assigned(p)).eql([]);
+    should(p.preempt).eql([]);
+    should(p.stalled.map(s => s.card).sort()).eql(['fire', 'next']);
+    should(p.stalled[0]!.code).eql('capacity');
   });
 });

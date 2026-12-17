@@ -9,6 +9,7 @@ const empty = {
   stalled: [],
   resumed: [],
   refused: [],
+  kept: [],
 };
 
 describe('GET /v1/board/work/plan', () => {
@@ -27,5 +28,9 @@ describe('GET /v1/board/work/plan', () => {
     expect(WorkPlanReportSchema.safeParse({ ...empty, extra: 1 }).success).toBe(false);
     expect(WorkPlanReportSchema.safeParse({ ...empty, failed: ['nope'] }).success).toBe(false);
     expect(WorkPlanReportSchema.safeParse(empty).success).toBe(true);
+    // an older daemon says nothing of `kept`: it reads as none
+    const { kept: _kept, ...older } = empty;
+    expect(WorkPlanReportSchema.parse(older).kept).toEqual([]);
+    expect(WorkPlanReportSchema.safeParse({ ...empty, kept: ['F1'] }).success).toBe(true);
   });
 });

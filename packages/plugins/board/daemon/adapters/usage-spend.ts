@@ -5,9 +5,15 @@
  * "Today" is the calendar day in the machine's own time zone (`zone`), as the owner reads it: the query names the day as a
  * date range, which Usage reads in that zone. A project's spend is the cost of the sessions that ran in its folder
  * (its registered path, or a folder below it such as a worktree); the machine's is every session's. The cost is Usage's
- * `cost_usd`: the equivalent API cost, not a bill. A cost Usage could not price is left out (it stays unknown, never a guess).
+ * equivalent API cost (not a bill), kept in whole USD MICROS from Usage's own integer figure to the scheduler: no float is summed.
+ * A cost Usage could not price is left out (it stays unknown, never a guess).
+ *
+ * WHY the folder is matched here and not in the query: Usage's only way to say "under a folder" is a glob, and a glob of
+ * `<folder>*` also matches a sibling that shares the prefix (`/work/p` and `/work/project2`), while a folder that itself holds a
+ * `*` or `?` would widen it again. So the query only NARROWS (the glob is always a superset of the folder and what is below
+ * it) and groups by `cwd`; the sessions that count are then picked here: `cwd` is the folder, or is under `folder + '/'`.
  */
-import { type AnalyticsAggregateResult, type UsageApi, analyticsMetricValue } from '@ferretry/plugin-usage/contract';
+import type { AnalyticsAggregateResult, UsageApi } from '@ferretry/plugin-usage/contract';
 import type { BoardProjectId } from '../../contract/index.ts';
 import type { SpendScopes } from '../lib/work/planner.ts';
 import type { SpentToday } from '../lib/work/to-scheduler.ts';
@@ -27,12 +33,16 @@ export interface UsageSpendPorts {
   readonly zone: string;
 }
 
-const MICROS = 1e-6;
+/** The cost of one aggregate row in whole micros: its priced total, else what the priced sessions add up to. */
+const costOf = (row: AnalyticsAggregateResult): number => {
+  const cost = row.equivalentApiCostUsdMicros;
+  return Math.round(cost.value ?? cost.knownSum ?? 0);
+};
 
-/** The cost of one aggregate row in USD: its priced total, else what the priced sessions add up to. */
-const costOf = (row: AnalyticsAggregateResult | undefined): number => {
-  if (row === undefined) return 0;
-  return analyticsMetricValue(row, 'cost_usd') ?? (row.equivalentApiCostUsdMicros.knownSum ?? 0) * MICROS;
+/** Whether a session's folder is the project's folder or lies under it (never a sibling that merely shares the prefix). */
+export const isUnder = (cwd: string, folder: string): boolean => {
+  const root = folder.length > 1 && folder.endsWith('/') ? folder.slice(0, -1) : folder;
+  return cwd === root || cwd.startsWith(root === '/' ? '/' : `${root}/`);
 };
 
 export class UsageSpend {
@@ -41,19 +51,29 @@ export class UsageSpend {
   async spent(scopes: SpendScopes): Promise<SpentToday> {
     const day = dayIn(this.ports.zone, this.ports.nowMs());
     const range = `[${day}..${day}]`;
-    const read = async (selector: string): Promise<number> => {
+    const read = async (selector: string, grouped: boolean): Promise<readonly AnalyticsAggregateResult[]> => {
       const answer = await this.ports.usage.insights({
-        query: `sum(cost_usd) ${selector} ${range}`,
+        query: `sum(cost_usd)${grouped ? ' by (cwd)' : ''} ${selector} ${range}`,
         timeZone: this.ports.zone,
       });
-      return answer.kind === 'aggregate' ? costOf(answer.results[0]) : 0;
+      return answer.kind === 'aggregate' ? answer.results : [];
     };
-    const byProject = new Map<string, number>();
+    const byProjectMicros = new Map<string, number>();
     for (const project of scopes.projects) {
       const folder = await this.ports.folderOf(project);
       // A project with no folder has no sessions to count: it has spent nothing Usage can see.
-      byProject.set(project, folder === undefined ? 0 : await read(`{cwd=${JSON.stringify(`${folder}*`)}}`));
+      const rows = folder === undefined ? [] : await read(`{cwd=${JSON.stringify(`${folder}*`)}}`, true);
+      byProjectMicros.set(
+        project,
+        rows
+          .filter(row => folder !== undefined && isUnder(row.labels['cwd'] ?? '', folder))
+          .reduce((total, row) => total + costOf(row), 0),
+      );
     }
-    return { machine: scopes.machine ? await read('') : undefined, byProject };
+    const everything = scopes.machine ? await read('', false) : undefined;
+    return {
+      machineMicros: everything === undefined ? undefined : everything[0] === undefined ? 0 : costOf(everything[0]),
+      byProjectMicros,
+    };
   }
 }

@@ -9,6 +9,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   stalled: [],
   resumed: [],
   refused: [],
+  kept: [],
   ...over,
 });
 
@@ -36,9 +37,10 @@ describe('fy board plan', () => {
     ]);
   });
 
-  test('says when today’s spend could not be read', () => {
-    expect(planLines(report({ spendUnread: true }))).toEqual([
-      "today's spend could not be read: the plan has no spend limit applied",
+  test('says when today’s spend is unknown, and which stalled tasks stay stalled because of it', () => {
+    expect(planLines(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
+      "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
+      '&F7 stays stalled: spend unknown',
       'nothing to start, nothing waiting',
     ]);
   });

@@ -23,7 +23,7 @@ import {
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 import type { BoardDiagnostics, BoardWrite } from '../board/index.ts';
-import { type PlanWrite, failWrite, resumeWrite, stallWrite } from './plan-writes.ts';
+import { type PlanWrite, failWrite, resumeWrite, stallWrite, standsAsPlanned } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
 import { isWorkTask, type PlanFacts, type SpentToday, toScheduleInput, type WorkTask } from './to-scheduler.ts';
 import type { ScheduleInput } from './types.ts';
@@ -72,13 +72,16 @@ export interface WorkPlanReport {
   readonly problem?: string;
   /** A spend limit is set and Usage could not say what was spent: the plan was made without that figure. */
   readonly spendUnread?: true;
+  /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown: nothing clears a stall on a guess. */
+  readonly kept: readonly TaskId[];
   readonly failed: readonly TaskId[];
   readonly stalled: readonly TaskId[];
   readonly resumed: readonly TaskId[];
   readonly refused: readonly PlanRefusal[];
 }
 
-const EMPTY: Pick<WorkPlanReport, 'failed' | 'stalled' | 'resumed' | 'refused'> = {
+const EMPTY: Pick<WorkPlanReport, 'failed' | 'stalled' | 'resumed' | 'refused' | 'kept'> = {
+  kept: [],
   failed: [],
   stalled: [],
   resumed: [],
@@ -91,6 +94,10 @@ interface Computed {
   readonly byId: ReadonlyMap<TaskId, Task>;
   readonly spendUnread: boolean;
 }
+
+/** Whether a spend limit (the machine's or the project's) applies to tasks of this project. */
+const limited = (work: WorkConfig, project: string): boolean =>
+  work.capacity.machine.usdPerDay !== undefined || projectUsdPerDay(work, project) !== undefined;
 
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
@@ -115,7 +122,7 @@ export class WorkPlanner {
     const stalled: TaskId[] = [];
     const resumed: TaskId[] = [];
     const tried = (list: TaskId[], id: TaskId, make: (task: WorkTask, now: string) => PlanWrite): Promise<void> =>
-      this.apply(id, make, list, refused);
+      this.apply(id, byId.get(id) as WorkTask, make, list, refused);
 
     for (const each of made.failed) await tried(failed, each.card, failWrite);
     for (const each of made.stalled) {
@@ -123,15 +130,20 @@ export class WorkPlanner {
     }
     // A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or something else holds it.
     const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
+    const kept: TaskId[] = [];
+    const work = this.ports.work();
     for (const [id, task] of byId) {
-      if (task.work?.stage === 'stalled' && !waiting.has(id)) {
-        await tried(resumed, id, resumeWrite);
-      }
+      // Only a stall this job wrote (it returns to `work`) is this job's to clear; another phase's stall is theirs.
+      if (task.work?.stage !== 'stalled' || task.work.resumeTo !== 'work' || waiting.has(id)) continue;
+      // A spend limit that applies to this task and cannot be read keeps the LAST stall: an outage never clears a spend stall.
+      if (computed.spendUnread && limited(work, task.projectId)) kept.push(id);
+      else await tried(resumed, id, resumeWrite);
     }
     return {
       at,
       plan: made,
       ...(computed.spendUnread ? { spendUnread: true as const } : {}),
+      kept,
       failed,
       stalled,
       resumed,
@@ -171,7 +183,7 @@ export class WorkPlanner {
    * starts nothing, so no money is spent on the guess. A pass that starts ferrets (E6) must refuse to start on it.
    */
   private async spentIn(scopes: SpendScopes): Promise<{ readonly spent: SpentToday; readonly unread: boolean }> {
-    const none: SpentToday = { machine: undefined, byProject: new Map() };
+    const none: SpentToday = { machineMicros: undefined, byProjectMicros: new Map() };
     if (!scopes.machine && scopes.projects.length === 0) return { spent: none, unread: false };
     try {
       return { spent: await this.ports.spent(scopes), unread: false };
@@ -190,6 +202,7 @@ export class WorkPlanner {
    */
   private async apply(
     id: TaskId,
+    planned: WorkTask,
     make: (task: WorkTask, now: string) => PlanWrite,
     wrote: TaskId[],
     refused: PlanRefusal[],
@@ -197,7 +210,9 @@ export class WorkPlanner {
     try {
       const changed: Task[] = [];
       await this.ports.write(id, async current => {
-        if (current === undefined || !isWorkTask(current)) return { task: null, result: 'same' };
+        if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
+          return { task: null, result: 'same' };
+        }
         const result = make(current, this.ports.now());
         if (result.kind === 'refused') {
           refused.push({ task: id, why: result.why });

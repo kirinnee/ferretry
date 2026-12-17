@@ -19,6 +19,7 @@ import {
   type Task,
   type TaskId,
   type WorkConfig,
+  UNBUILT_ENDS,
   kindOfUntil,
   openNonCardBlocks,
   projectMaxRunning,
@@ -31,10 +32,13 @@ import { effectiveTopicOf } from './view-facts.ts';
 import { isOwnerDecisionKind } from './blocks.ts';
 import { parseScheduleInput, type ScheduleInput, type SchedulerState } from './types.ts';
 
-/** What was spent today, in USD, on the scopes a limit was set for (others are absent: they are never read). */
+/** Whole USD micros (1 USD = 1_000_000): every money figure past the config is an integer, so sums are exact. */
+const toMicros = (usd: number): number => Math.round(usd * 1_000_000);
+
+/** What was spent today, in USD MICROS, on the scopes a limit was set for (others are absent: they are never read). */
 export interface SpentToday {
-  readonly machine: number | undefined;
-  readonly byProject: ReadonlyMap<string, number>;
+  readonly machineMicros: number | undefined;
+  readonly byProjectMicros: ReadonlyMap<string, number>;
 }
 
 /** Every fact besides the tasks that the mapping reads. */
@@ -87,6 +91,14 @@ export const stateOfTask = (task: WorkTask, running: boolean): SchedulerState =>
 
 const FINISHED: readonly SchedulerState[] = ['done', 'superseded', 'dropped'];
 
+/**
+ * Whether a task's live ferret OCCUPIES a slot. It does while the task is in `work`, and also after the task was cut off
+ * from work (failed, superseded, dropped) until that ferret stops: the slot belongs to the ferret, not to the stage. A ferret
+ * on any other stage (a lead on a spec, a finished build) is not a runner the scheduler counts.
+ */
+const occupies = (task: WorkTask, held: boolean): boolean =>
+  held && (task.work.stage === 'work' || UNBUILT_ENDS.has(task.work.stage) || task.dropped !== null);
+
 /** The scheduler's blocks of a task: its dependencies (open unless freed), and the world's open blocks. */
 const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][number]['blocks'] => {
   const { index, laneSets } = facts;
@@ -119,13 +131,16 @@ const hasLimit = (work: WorkConfig, project: string): boolean =>
 export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Result<ScheduleInput, string> => {
   const { index, work } = facts;
   const workTasks = tasks.filter(isWorkTask);
-  const parents = new Set(workTasks.flatMap(task => (task.parent === null ? [] : [task.parent.id])));
+  // A parent counts only when it is THIS machine's task: the same id on another machine is a different task.
+  const parents = new Set(
+    workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
+  );
   const running: { card: TaskId; as: 'helper' | 'lead'; ferrets: number }[] = [];
   const cards = workTasks.map(task => {
     const held = task.assignee !== null && facts.live.has(task.assignee);
     const state = stateOfTask(task, held && task.work.stage === 'work');
     const leaf = !parents.has(task.id);
-    if (state === 'running') {
+    if (occupies(task, held)) {
       running.push({
         card: task.id,
         as: leaf ? 'helper' : 'lead',
@@ -145,7 +160,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       deadline: task.work.deadline ?? null,
       blocks: blocksOf(task, facts),
       createdAt: task.createdAt,
-      ...(hasLimit(work, task.projectId) ? { costUsd: work.minCostUsd } : {}),
+      ...(hasLimit(work, task.projectId) ? { costMicros: toMicros(work.minCostUsd) } : {}),
     };
   });
   const projects = [...new Set(cards.map(card => card.project))].sort();
@@ -160,7 +175,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
             maxRunning: projectMaxRunning(work, project),
             ...(limit === undefined
               ? {}
-              : { usdPerDay: limit, spentUsdToday: facts.spent.byProject.get(project) ?? 0 }),
+              : { usdPerDayMicros: toMicros(limit), spentMicrosToday: facts.spent.byProjectMicros.get(project) ?? 0 }),
           },
         ];
       }),
@@ -169,7 +184,10 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       maxRunning: work.capacity.machine.maxRunning,
       ...(work.capacity.machine.usdPerDay === undefined
         ? {}
-        : { usdPerDay: work.capacity.machine.usdPerDay, spentUsdToday: facts.spent.machine ?? 0 }),
+        : {
+            usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),
+            spentMicrosToday: facts.spent.machineMicros ?? 0,
+          }),
     },
     running,
   });
