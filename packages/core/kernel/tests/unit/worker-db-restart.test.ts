@@ -493,6 +493,37 @@ describe('a store that is down tries again every five minutes', () => {
     await db.close();
   });
 
+  test('a long healthy life ends probation even when the next restart is a stall, not an exit', async () => {
+    const { db, clock, worker } = await downThen(['open']);
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    expect(db.health().state).toBe('up'); // recovered, on probation
+    clock.advance(6 * 60 * 60 * 1000); // hours of healthy running
+    void db.read('select 1'); // never answered: the watchdog restarts the worker (a stall, not an exit)
+    clock.advance(DB_LIMITS.watchdogDeadlines * 2_000);
+    await flush();
+    expect(db.health().state).toBe('up');
+    clock.advance(1_000); // the new worker lives well under restartStableMs
+    worker.die();
+    await flush();
+    expect(db.health().state).not.toBe('down'); // the normal backoff, not five minutes down
+    expect(db.health().lastError ?? '').not.toContain('opened again after being down');
+    await db.close();
+  });
+
+  test('a quick death during probation (a short life) still goes straight back to down', async () => {
+    const { db, clock, worker } = await downThen(['open']);
+    clock.advance(DB_LIMITS.downRetryMs);
+    await flush();
+    expect(db.health().state).toBe('up');
+    clock.advance(DB_LIMITS.restartStableMs - 1);
+    worker.die();
+    await flush();
+    expect(db.health().state).toBe('down');
+    expect(db.health().lastError).toContain('opened again after being down');
+    await db.close();
+  });
+
   test('close() while waiting cancels the timer and leaves no worker', async () => {
     const { db, clock, worker } = await downThen(['open']);
     expect(clock.pending()).toBe(1);
