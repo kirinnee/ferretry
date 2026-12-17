@@ -284,6 +284,50 @@ jobs:
       - name: Counter gates
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
 
+  # THE PERF SCOPE: does this push reach any perf test? Decided on GitHub's free runner BEFORE the 4x8 below is requested, so
+  # a push that reaches none bills no Namespace minute for perf (docs/standards/ci-cd, "Performance Tests"). Only a pull
+  # request into rebuild/5.0-after without the `full-ci` label is ever scoped (the same gate as Quick's scope,
+  # scripts/ci/scope.ts); every other run - main, a dispatch, another base, the label - answers in seconds, with no Nix, that the
+  # whole tier runs. A scoped answer installs Nix and the workspace here (the graph imports the plugin manifests), which is
+  # free GitHub time. NON-BLOCKING and FAIL-OPEN like `proof`: a job that died before writing its output leaves `run`
+  # empty, and an empty `run` is a full perf run.
+  perf-scope:
+    name: Perf Scope
+    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      FY_SCOPE_EVENT: ${{ github.event_name }}
+      FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FY_SCOPE_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    outputs:
+      run: ${{ steps.decide.outputs.run || steps.gate.outputs.run }}
+      skip: ${{ steps.decide.outputs.skip }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: gate
+        name: Can this run be scoped at all?
+        run: ./scripts/ci/perf-scope-gate.sh
+      - name: Fetch the history the perf scope diffs
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/scope-fetch.sh
+      - if: ${{ steps.gate.outputs.scopable == 'true' }}
+        uses: ./.github/actions/install-nix
+      - name: Install the workspace
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun install --frozen-lockfile
+      - id: decide
+        name: Decide which perf tests this change reaches
+        if: ${{ steps.gate.outputs.scopable == 'true' }}
+        run: ./scripts/ci/in-devshell.sh bun scripts/ci/perf-scope.ts decide
+
   # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
   # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
@@ -296,7 +340,10 @@ jobs:
   # neighbour. The 4x8 also starts within seconds where an 8x16 queued a median ~5 minutes.
   perf:
     name: Performance Tests
-    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: perf-scope
+    # `needs.perf-scope.outputs.run` is 'false' ONLY when the perf scope proved the change reaches no perf test: an empty
+    # output (the scope job crashed, timed out or never wrote it) starts the job exactly as before the scope existed.
+    if: ${{ !cancelled() && needs.perf-scope.outputs.run != 'false' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -316,6 +363,8 @@ jobs:
         env:
           FY_CI_PERF_PARALLEL: '2'
           FY_PERF_REPORT_ONLY: ${{ github.event_name == 'pull_request' }}
+          # The perf files the scope left out (one path per line); empty runs every perf file.
+          FY_PERF_SKIP: ${{ needs.perf-scope.outputs.skip }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
       - name: Upload perf results
         if: always()
@@ -641,6 +690,7 @@ jobs:
         quick,
         static,
         counters,
+        perf-scope,
         perf,
         full-pending,
         int-shards,
