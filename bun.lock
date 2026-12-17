@@ -801,6 +801,25 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/plugin-host": {
+      "name": "@ferretry/plugin-plugin-host",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "react-dom": "^19.0.0",
+      },
+    },
     "packages/plugins/projects": {
       "name": "@ferretry/plugin-projects",
       "version": "5.0.0",
@@ -1257,6 +1276,8 @@
     "@ferretry/plugin-opencode": ["@ferretry/plugin-opencode@workspace:packages/plugins/opencode"],
 
     "@ferretry/plugin-packs": ["@ferretry/plugin-packs@workspace:packages/plugins/packs"],
+
+    "@ferretry/plugin-plugin-host": ["@ferretry/plugin-plugin-host@workspace:packages/plugins/plugin-host"],
 
     "@ferretry/plugin-projects": ["@ferretry/plugin-projects@workspace:packages/plugins/projects"],
 

@@ -1,0 +1,179 @@
+import { describe, expect, test } from 'bun:test';
+import { NotRunningError, Supervisor } from '../../daemon/lib/supervisor.ts';
+import { FakeLauncher, quietLog, TestClock } from './support.ts';
+
+const spec = (hash: string, version = '1.0.0') => ({
+  id: 'standup',
+  version,
+  hash,
+  entry: `/approved/standup/${hash}/daemon/index.ts`,
+});
+const request = { method: 'GET', path: '/v1/standup/x', query: '', headers: {} } as const;
+
+function build() {
+  const launcher = new FakeLauncher();
+  const clock = new TestClock();
+  const parked: string[] = [];
+  let changes = 0;
+  const supervisor = new Supervisor({
+    launcher,
+    clock,
+    log: quietLog as never,
+    changed: () => {
+      changes += 1;
+    },
+    parked: (id, reason) => parked.push(`${id}: ${reason}`),
+  });
+  return { supervisor, launcher, clock, parked, changes: () => changes };
+}
+
+const settle = async (): Promise<void> => {
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+};
+
+describe('the supervisor', () => {
+  test('starts a version, reports it, and answers requests through it', async () => {
+    const { supervisor, launcher, changes } = build();
+    await supervisor.activate(spec('a'));
+    expect(supervisor.status('standup')).toEqual({ running: { version: '1.0.0', hash: 'a' }, crashes: 0 });
+    const asked = supervisor.request('standup', request);
+    await settle();
+    launcher.started[0]!.channel.answerNext(200, 'ok');
+    expect((await asked).body).toBe('ok');
+    expect(changes()).toBeGreaterThan(0);
+    expect(supervisor.logs('standup')).toEqual([]);
+    expect(supervisor.logs('none')).toEqual([]);
+  });
+
+  test('a request for a plugin that is not running fails with a name for it', async () => {
+    await expect(build().supervisor.request('standup', request)).rejects.toBeInstanceOf(NotRunningError);
+  });
+
+  test('activating the version already running starts nothing', async () => {
+    const { supervisor, launcher } = build();
+    await supervisor.activate(spec('a'));
+    await supervisor.activate(spec('a'));
+    expect(launcher.started).toHaveLength(1);
+  });
+
+  test('a new version starts beside the old one and the old one is stopped only after', async () => {
+    const { supervisor, launcher } = build();
+    await supervisor.activate(spec('a'));
+    await supervisor.activate(spec('b', '1.1.0'));
+    expect(launcher.started).toHaveLength(2);
+    expect(supervisor.status('standup').running?.hash).toBe('b');
+    expect(launcher.started[0]!.channel.sent.at(-1)).toEqual({ t: 'stop' });
+    expect(launcher.started[1]!.channel.sent.some(message => message.t === 'stop')).toBe(false);
+    expect(supervisor.status('standup').crashes).toBe(0);
+  });
+
+  test('a new version that fails to start leaves the old one running, with the error on the row and no crash counted', async () => {
+    const { supervisor, launcher } = build();
+    await supervisor.activate(spec('a'));
+    launcher.failWith = 'no such file';
+    await supervisor.activate(spec('b', '1.1.0'));
+    launcher.failWith = undefined;
+    const status = supervisor.status('standup');
+    expect(status.running?.hash).toBe('a');
+    expect(status.error).toContain('version 1.1.0 did not start: no such file');
+    expect(status.crashes).toBe(0);
+    expect(launcher.started[0]!.channel.closedByHost).toBe(false);
+  });
+
+  test('a process that ends by itself is restarted after a delay', async () => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    launcher.started[0]!.channel.end('exit 1');
+    await settle();
+    expect(supervisor.status('standup')).toMatchObject({ crashes: 1, error: 'the plugin ended: exit 1' });
+    expect(supervisor.status('standup').running).toBeUndefined();
+    clock.tick(1000);
+    await settle();
+    expect(launcher.started).toHaveLength(2);
+    expect(supervisor.status('standup').running?.hash).toBe('a');
+  });
+
+  test('the third crash in ten minutes PARKS it, says why once, and does not restart it', async () => {
+    const { supervisor, launcher, clock, parked } = build();
+    await supervisor.activate(spec('a'));
+    for (let crash = 0; crash < 3; crash += 1) {
+      launcher.started.at(-1)!.channel.end(`exit ${String(crash)}`);
+      await settle();
+      clock.tick(1000);
+      await settle();
+    }
+    const status = supervisor.status('standup');
+    expect(status.parked).toContain('parked after 3 crashes in 10 minutes');
+    expect(parked).toHaveLength(1);
+    expect(launcher.started).toHaveLength(3);
+    expect(clock.pending).toBe(0);
+    await expect(supervisor.request('standup', request)).rejects.toBeInstanceOf(NotRunningError);
+  });
+
+  test('crashes older than the window are forgotten', async () => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    for (let crash = 0; crash < 2; crash += 1) {
+      launcher.started.at(-1)!.channel.end('x');
+      await settle();
+      clock.tick(1000);
+      await settle();
+    }
+    clock.tick(11 * 60_000);
+    launcher.started.at(-1)!.channel.end('x');
+    await settle();
+    expect(supervisor.status('standup').parked).toBeUndefined();
+    expect(supervisor.status('standup').crashes).toBe(1);
+  });
+
+  test('a newer approval clears a parking', async () => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    for (let crash = 0; crash < 3; crash += 1) {
+      launcher.started.at(-1)!.channel.end('x');
+      await settle();
+      clock.tick(1000);
+      await settle();
+    }
+    expect(supervisor.status('standup').parked).toBeDefined();
+    await supervisor.activate(spec('b', '1.1.0'));
+    expect(supervisor.status('standup').parked).toBeUndefined();
+    expect(supervisor.status('standup').running?.hash).toBe('b');
+  });
+
+  test('a start that fails with nothing running counts as a crash and is retried', async () => {
+    const { supervisor, launcher, clock } = build();
+    launcher.failWith = 'boom';
+    await supervisor.activate(spec('a'));
+    expect(supervisor.status('standup').crashes).toBe(1);
+    launcher.failWith = undefined;
+    clock.tick(1000);
+    await settle();
+    expect(supervisor.status('standup').running?.hash).toBe('a');
+  });
+
+  test('stop ends it, forgets it and cancels a restart that was waiting', async () => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    launcher.started[0]!.channel.end('x');
+    await settle();
+    expect(clock.pending).toBe(1);
+    await supervisor.stop('standup');
+    expect(clock.pending).toBe(0);
+    expect(supervisor.status('standup')).toEqual({ crashes: 0 });
+    await supervisor.stop('never-was');
+    await supervisor.activate(spec('a'));
+    await supervisor.stopAll();
+    expect(launcher.started.at(-1)!.channel.sent.at(-1)).toEqual({ t: 'stop' });
+  });
+
+  test('an old version that ends after a switch is not a crash', async () => {
+    const { supervisor, launcher } = build();
+    await supervisor.activate(spec('a'));
+    await supervisor.activate(spec('b', '1.1.0'));
+    launcher.started[0]!.channel.end('late');
+    await settle();
+    expect(supervisor.status('standup').crashes).toBe(0);
+    expect(supervisor.status('standup').running?.hash).toBe('b');
+  });
+});

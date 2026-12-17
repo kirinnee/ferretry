@@ -1,0 +1,245 @@
+import type { Cancel } from '@ferretry/kernel/contract';
+import type { Duration, Instant } from '@ferretry/std';
+import { InstantSchema } from '@ferretry/std';
+import { type ChannelListener, type HostMessage, type PluginChannel } from '../../daemon/lib/channel.ts';
+import type { FileSet } from '../../daemon/lib/files.ts';
+import { contentHash } from '../../daemon/lib/files.ts';
+import type {
+  ApprovalRecord,
+  ApprovedCopies,
+  Bundled,
+  ClientBundler,
+  Evaluated,
+  FolderRead,
+  ListSigner,
+  ManifestEvaluator,
+  OwnerAsks,
+  SourceFolders,
+} from '../../daemon/lib/ports.ts';
+import type { LaunchSpec, Launcher } from '../../daemon/lib/supervisor.ts';
+import type { ApprovedPlugin } from '../../contract/index.ts';
+
+const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+export const files = (entries: Readonly<Record<string, string>>): FileSet =>
+  new Map(Object.entries(entries).map(([path, text]) => [path, encode(text)]));
+export const sha256 = async (bytes: Uint8Array): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+export const hashOf = async (set: FileSet): Promise<string> => await contentHash(set, sha256);
+
+const NOW = InstantSchema.parse('2026-12-17T08:00:00.000Z');
+
+/** A clock the test drives: `after` fires only when `tick` passes its time. */
+export class TestClock {
+  #now = 1_000_000;
+  readonly #timers = new Map<number, { at: number; fn: () => void }>();
+  #next = 1;
+  nowMs = (): number => this.#now;
+  after = (delay: Duration, fn: () => void): Cancel => {
+    const id = this.#next;
+    this.#next += 1;
+    this.#timers.set(id, { at: this.#now + delay, fn });
+    return () => {
+      this.#timers.delete(id);
+    };
+  };
+  tick(ms: number): void {
+    this.#now += ms;
+    for (const [id, timer] of [...this.#timers]) {
+      if (timer.at <= this.#now) {
+        this.#timers.delete(id);
+        timer.fn();
+      }
+    }
+  }
+  get pending(): number {
+    return this.#timers.size;
+  }
+}
+
+export const quietLog = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  child() {
+    return quietLog;
+  },
+};
+
+/** A plugin process the test controls from the outside. */
+export class FakeChannel implements PluginChannel {
+  readonly sent: HostMessage[] = [];
+  closedByHost = false;
+  #listener: ChannelListener | undefined;
+  autoReady = true;
+  autoStop = true;
+  listen(listener: ChannelListener): void {
+    this.#listener = listener;
+    if (this.autoReady) queueMicrotask(() => listener.message({ t: 'ready' }));
+  }
+  send(message: HostMessage): void {
+    this.sent.push(message);
+    if (message.t === 'stop' && this.autoStop) queueMicrotask(() => this.end('stopped'));
+  }
+  close(): void {
+    this.closedByHost = true;
+    this.end('killed');
+  }
+  emit(message: Parameters<ChannelListener['message']>[0]): void {
+    this.#listener?.message(message);
+  }
+  end(reason: string): void {
+    this.#listener?.closed(reason);
+  }
+  answerNext(status = 200, body = ''): void {
+    const request = [...this.sent].reverse().find(message => message.t === 'req');
+    if (request?.t === 'req') this.emit({ t: 'res', id: request.id, status, headers: {}, body });
+  }
+}
+
+export class FakeLauncher implements Launcher {
+  readonly started: { spec: LaunchSpec; channel: FakeChannel }[] = [];
+  /** Per start, in order: what the next process does. */
+  readonly plan: ((channel: FakeChannel) => void)[] = [];
+  failWith: string | undefined;
+  async start(spec: LaunchSpec): Promise<PluginChannel> {
+    if (this.failWith !== undefined) throw new Error(this.failWith);
+    const channel = new FakeChannel();
+    this.plan.shift()?.(channel);
+    this.started.push({ spec, channel });
+    return channel;
+  }
+}
+
+export class MemoryFolders implements SourceFolders {
+  readonly folders = new Map<string, FileSet>();
+  readonly tooBig = new Map<string, string>();
+  readonly generated = new Map<string, string>();
+  removed: string[] = [];
+  reads = 0;
+  async ids(): Promise<readonly string[]> {
+    return [...new Set([...this.folders.keys(), ...this.tooBig.keys()])].sort();
+  }
+  async mark(id: string): Promise<string | undefined> {
+    const set = this.folders.get(id);
+    if (set === undefined) return this.tooBig.has(id) ? `big:${this.tooBig.get(id)}` : undefined;
+    return [...set].map(([path, bytes]) => `${path}:${new TextDecoder().decode(bytes)}`).join('\n');
+  }
+  async read(id: string): Promise<FolderRead | undefined> {
+    this.reads += 1;
+    if (this.tooBig.has(id)) return { ok: false, reason: this.tooBig.get(id) as string };
+    const set = this.folders.get(id);
+    return set === undefined ? undefined : { ok: true, files: new Map(set) };
+  }
+  async create(id: string, set: FileSet): Promise<boolean> {
+    if (this.folders.has(id)) return false;
+    this.folders.set(id, set);
+    return true;
+  }
+  async writeGenerated(id: string, name: string, text: string): Promise<void> {
+    this.generated.set(`${id}/${name}`, text);
+  }
+  async remove(id: string): Promise<void> {
+    this.folders.delete(id);
+    this.removed.push(id);
+  }
+  save(id: string, entries: Readonly<Record<string, string>>): void {
+    this.folders.set(id, files(entries));
+  }
+}
+
+export class MemoryCopies implements ApprovedCopies {
+  readonly copies = new Map<string, FileSet>();
+  pruned: string[] = [];
+  dir(id: string, hash: string): string {
+    return `/approved/${id}/${hash}`;
+  }
+  async write(id: string, hash: string, set: FileSet): Promise<string> {
+    this.copies.set(`${id}/${hash}`, new Map([...set].filter(([path]) => path !== 'plugin.yaml')));
+    return this.dir(id, hash);
+  }
+  async read(id: string, hash: string): Promise<FileSet | undefined> {
+    return this.copies.get(`${id}/${hash}`);
+  }
+  async prune(id: string, keep?: string): Promise<void> {
+    this.pruned.push(`${id}:${keep ?? '*'}`);
+    for (const key of [...this.copies.keys()])
+      if (key.startsWith(`${id}/`) && key !== `${id}/${keep}`) this.copies.delete(key);
+  }
+}
+
+export class MemoryApprovals implements ApprovalRecord {
+  record: Record<string, ApprovedPlugin> = {};
+  async all(): Promise<Readonly<Record<string, ApprovedPlugin>>> {
+    return { ...this.record };
+  }
+  async set(id: string, approved: ApprovedPlugin): Promise<void> {
+    this.record[id] = approved;
+  }
+  async delete(id: string): Promise<void> {
+    delete this.record[id];
+  }
+}
+
+/** Reads the manifest from a tiny JSON dialect so tests need not run Bun: the file `manifest.ts` holds JSON. */
+export class JsonEvaluator implements ManifestEvaluator {
+  evaluations = 0;
+  async evaluate(source: string): Promise<Evaluated> {
+    this.evaluations += 1;
+    try {
+      return { ok: true, manifest: JSON.parse(source) };
+    } catch {
+      return { ok: false, error: 'not JSON' };
+    }
+  }
+}
+
+export class FakeBundler implements ClientBundler {
+  builds: string[] = [];
+  result: Bundled = { ok: true, bytes: encode('export default 1;') };
+  async build(directory: string): Promise<Bundled> {
+    this.builds.push(directory);
+    return this.result;
+  }
+}
+
+export class FakeAsks implements OwnerAsks {
+  readonly raised: { input: Parameters<OwnerAsks['raise']>[0]; meta: Parameters<OwnerAsks['raise']>[1] }[] = [];
+  readonly closed: { ref: string; reason: string }[] = [];
+  failClose = false;
+  async raise(input: Parameters<OwnerAsks['raise']>[0], meta: Parameters<OwnerAsks['raise']>[1]) {
+    this.raised.push({ input, meta });
+    return 'A7' as never;
+  }
+  async close(ref: string, input: { reason: string }): Promise<void> {
+    if (this.failClose) throw new Error('closed already');
+    this.closed.push({ ref, reason: input.reason });
+  }
+}
+
+export class FakeSigner implements ListSigner {
+  signed: Uint8Array[] = [];
+  async sign(canonical: Uint8Array) {
+    this.signed.push(canonical);
+    return { publicKey: 'pk', signature: 'sig' };
+  }
+}
+
+/** A valid manifest as the JSON the evaluator fake reads. */
+export function manifestJson(id: string, overrides: Readonly<Record<string, unknown>> = {}): string {
+  return JSON.stringify({
+    id,
+    title: 'Standup',
+    version: '1.0.0',
+    api: 5,
+    core: false,
+    kinds: ['command'],
+    author: 'a person',
+    describe: 'Says hello.',
+    whatChanged: 'First version.',
+    actions: { routes: [{ key: `GET /v1/${id}/hello`, method: 'GET', path: `/v1/${id}/hello` }] },
+    ...overrides,
+  });
+}
+
+export const fixedNow = (): Instant => NOW;

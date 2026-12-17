@@ -196,6 +196,7 @@ import type {
   RouteHandler,
 } from '../contract/route.ts';
 import type { DoctorFinding } from '../contract/kernel.ts';
+import type { PluginInventoryEntry } from '../contract/ports/plugins.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
 import type { SocketAccept, SocketDownstream, SocketHandler } from '../contract/socket.ts';
 import type { DoctorRun, DaemonImplementation, HookInvoker, ToolHandler, ToolResult } from '../manifest/implement.ts';
@@ -378,6 +379,8 @@ export interface TestHostOptions {
   readonly vault?: Readonly<Record<string, string>>;
   /** The contract hash per package, as `kernel.contract.hash()` answers its own plugin (`surface` is `'member'` for the member-surface hash). Default: `unhashed`. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** What `kernel.plugins.inventory()` answers. Default: the halves under test, each on, with no client hash. */
+  readonly pluginInventory?: () => readonly PluginInventoryEntry[];
 }
 
 export interface TestResponse {
@@ -2882,6 +2885,11 @@ async function start(world: World): Promise<TestHost> {
           if (!usesBound.done) throw new Error('the post-build snapshot is not frozen during build');
           return snapshot;
         },
+      },
+      plugins: {
+        inventory: () =>
+          options.pluginInventory?.() ??
+          manifests.map(entry => ({ id: entry.id, version: entry.version, core: entry.core, on: true })),
       },
       lifecycle: {
         onStop: fn => {

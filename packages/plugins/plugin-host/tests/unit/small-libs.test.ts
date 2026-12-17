@@ -1,0 +1,181 @@
+import { describe, expect, test } from 'bun:test';
+import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/lib/proxy.ts';
+import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
+import { matchRoute } from '../../daemon/lib/route-match.ts';
+import { reviewAsk, reviewTitle } from '../../daemon/lib/review.ts';
+import { starterFiles } from '../../daemon/lib/starter.ts';
+import { pluginYaml } from '../../daemon/lib/plugin-yaml.ts';
+
+describe('what crosses to a plugin and back', () => {
+  test('only describing headers cross: never a credential, cookie or token', () => {
+    const headers = new Map([
+      ['authorization', 'Bearer secret'],
+      ['cookie', 'a=b'],
+      ['x-fy-session', 'token'],
+      ['content-type', 'application/json'],
+      ['accept', '*/*'],
+    ]);
+    expect(forwardedHeaders(headers)).toEqual({ accept: '*/*', 'content-type': 'application/json' });
+  });
+
+  test('the request is as matched, with the raw query and a body only when there is one', () => {
+    const query = new Map([
+      ['a', ['1', '2']],
+      ['b', ['x y']],
+    ]);
+    const request = proxyRequest({ method: 'post', path: '/v1/x/y', query, headers: new Map(), body: '{"k":1}' });
+    expect(request).toEqual({ method: 'POST', path: '/v1/x/y', query: 'a=1&a=2&b=x+y', headers: {}, body: '{"k":1}' });
+    expect('body' in proxyRequest({ method: 'GET', path: '/', query: new Map(), headers: new Map(), body: '' })).toBe(
+      false,
+    );
+    expect(
+      'body' in proxyRequest({ method: 'GET', path: '/', query: new Map(), headers: new Map(), body: undefined }),
+    ).toBe(false);
+  });
+
+  test('a plugin cannot set a cookie, a redirect or a security header', () => {
+    const answered = answeredHeaders({
+      status: 200,
+      body: '',
+      headers: {
+        'Set-Cookie': 'a=b',
+        Location: 'https://evil',
+        'Content-Type': 'text/plain',
+        ETag: '"1"',
+        'content-security-policy': 'none',
+      },
+    });
+    expect([...answered]).toEqual([
+      ['content-type', 'text/plain'],
+      ['etag', '"1"'],
+    ]);
+  });
+});
+
+describe('route matching', () => {
+  const route = (method: string, path: string) => ({ key: `${method} ${path}`, method, path }) as never;
+  const routes = [route('GET', '/v1/x'), route('GET', '/v1/x/:day/note'), route('GET', '/v1/x/files/*rest')];
+  test('literal, capture and trailing catch-all', () => {
+    expect(matchRoute(routes, 'get', '/v1/x')).toBe(routes[0]!);
+    expect(matchRoute(routes, 'GET', '/v1/x/monday/note')).toBe(routes[1]!);
+    expect(matchRoute(routes, 'GET', '/v1/x/files/a/b/c')).toBe(routes[2]!);
+    expect(matchRoute(routes, 'GET', '/v1/x/files')).toBe(routes[2]!);
+    expect(matchRoute(routes, 'GET', '/v1/x/file')).toBeUndefined();
+  });
+  test('a capture must be non-empty, the length must agree, and the method must match', () => {
+    expect(matchRoute(routes, 'GET', '/v1/x//note')).toBeUndefined();
+    expect(matchRoute(routes, 'GET', '/v1/x/monday/note/extra')).toBeUndefined();
+    expect(matchRoute(routes, 'GET', '/v1/x/monday')).toBeUndefined();
+    expect(matchRoute(routes, 'POST', '/v1/x')).toBeUndefined();
+  });
+});
+
+describe('the list', () => {
+  const inTree = [
+    { id: 'board', version: '5.0.0', core: false, on: true, clientHash: 'a'.repeat(64) },
+    { id: 'access', version: '5.0.0', core: false, on: true, clientHash: 'b'.repeat(64) },
+    { id: 'voice', version: '5.0.0', core: false, on: false },
+  ];
+  test('says each plugin once, sorted, with a client only where one is served', () => {
+    const entries = listEntries(inTree, [
+      { id: 'standup', version: '1.0.0', state: 'running', reason: undefined, clientHash: 'c'.repeat(64) },
+      { id: 'late', version: '0.1.0', state: 'parked', reason: 'crashed', clientHash: undefined },
+    ]);
+    expect(entries.map(entry => entry.id)).toEqual(['access', 'board', 'late', 'standup', 'voice']);
+    const byId = Object.fromEntries(entries.map(entry => [entry.id, entry]));
+    expect(byId.board?.client).toEqual({ hash: 'a'.repeat(64), url: clientUrl('board', 'a'.repeat(64)) });
+    expect(byId.access?.client).toBeUndefined();
+    expect(byId.voice).toMatchObject({ state: 'stopped', reason: 'turned off', origin: 'in-tree' });
+    expect(byId.standup).toMatchObject({
+      origin: 'added',
+      core: false,
+      chatSet: false,
+      client: { url: `/v1/plugins/standup/client/${'c'.repeat(64)}.js` },
+    });
+    expect(byId.late).toMatchObject({ state: 'parked', reason: 'crashed' });
+    expect(byId.late?.client).toBeUndefined();
+  });
+});
+
+describe('the review ask', () => {
+  const facts = {
+    id: 'standup',
+    version: '1.0.0',
+    author: 'a person',
+    changedBy: undefined,
+    whatChanged: 'First version.',
+    hookPoints: ['route GET /v1/standup/hello'],
+    programs: ['grafana-cli'],
+    osLimits: true,
+    stat: [
+      { path: 'a.ts', added: 2, removed: 1, binary: false },
+      { path: 'logo.png', added: 0, removed: 0, binary: true },
+    ],
+    diff: '+x',
+    replaces: undefined,
+    refusal: undefined,
+  };
+  test('puts what changed first, then the files, then who, and names every program and the OS limits request', () => {
+    const ask = reviewAsk(facts);
+    const context = ask.context as string;
+    const order = [
+      '## What changed',
+      '## Files changed',
+      '## Who changed it',
+      '## Where it hooks in',
+      '## Programs it can start',
+      '## OS limits',
+      '## What approving means',
+      '## Full diff',
+    ].map(heading => context.indexOf(heading));
+    expect(order.every((position, index) => position >= 0 && (index === 0 || position > order[index - 1]!))).toBe(true);
+    expect(context).toContain('- a.ts +2 −1');
+    expect(context).toContain('- logo.png (binary)');
+    expect(context).toContain('- grafana-cli');
+    expect(ask.title).toBe('Approve the new plugin standup 1.0.0?');
+    expect(ask.howToResolve).toContain('A ferret cannot approve');
+  });
+  test('a refusal replaces the note, an empty stat is said, a long diff is cut with the remedy, a fence cannot be closed early', () => {
+    const refused = reviewAsk({
+      ...facts,
+      refusal: 'bad id',
+      stat: [],
+      osLimits: false,
+      programs: [],
+      whatChanged: undefined,
+    });
+    expect(refused.context).toContain('## Why it cannot be reviewed yet\nbad id');
+    expect(refused.context).toContain('_no file changed_');
+    expect(refused.context).not.toContain('## OS limits');
+    const long = reviewAsk({ ...facts, diff: 'x'.repeat(70_000) });
+    expect((long.context as string).length).toBeLessThan(64_000);
+    expect(long.context).toContain('fy plugin show standup --diff');
+    const tricky = reviewAsk({ ...facts, diff: '+```\n+````' });
+    expect(tricky.context).toContain('`````diff');
+    expect(reviewAsk({ ...facts, changedBy: 'ferret-3', replaces: '0.9.0', whatChanged: 'More.' }).title).toContain(
+      'replaces 0.9.0',
+    );
+    expect(reviewTitle({ ...facts, version: undefined })).toBe('Approve the new plugin standup?');
+  });
+});
+
+describe('the starter', () => {
+  test('each shape writes the files it needs and nothing else', () => {
+    expect([...starterFiles('hello-there', 'daemon').keys()].sort()).toEqual(['daemon/index.ts', 'manifest.ts']);
+    expect([...starterFiles('hello-there', 'client').keys()].sort()).toEqual(['app/index.ts', 'manifest.ts']);
+    expect([...starterFiles('hello-there', 'both').keys()].sort()).toEqual([
+      'app/index.ts',
+      'daemon/index.ts',
+      'manifest.ts',
+    ]);
+    const manifest = new TextDecoder().decode(starterFiles('hello-there', 'both').get('manifest.ts'));
+    expect(manifest).toContain("id: 'hello-there'");
+    expect(manifest).toContain('Hello There');
+  });
+});
+
+describe('pluginYaml is exported for the generated listing', () => {
+  test('exists', () => {
+    expect(typeof pluginYaml).toBe('function');
+  });
+});

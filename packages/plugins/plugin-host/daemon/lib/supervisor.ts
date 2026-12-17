@@ -1,0 +1,201 @@
+import type { Clock, Log } from '@ferretry/kernel/contract';
+import { milliseconds, minutes } from '@ferretry/std';
+import type { PluginChannel } from './channel.ts';
+import { type ProxyRequest, type ProxyResponse, RunningVersion, type RunningOptions } from './running.ts';
+
+/** What starting one approved version needs: the folder it runs from is the approved copy, never the editable one. */
+export interface LaunchSpec {
+  readonly id: string;
+  readonly version: string;
+  readonly hash: string;
+  /** The approved copy's daemon entry, an absolute path. */
+  readonly entry: string;
+}
+
+/** Starts a plugin's process and hands back its channel. The Bun child is one adapter; a test's fake is another. */
+export interface Launcher {
+  start(spec: LaunchSpec): Promise<PluginChannel>;
+}
+
+export interface SupervisorDeps {
+  readonly launcher: Launcher;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
+  readonly log: Log;
+  /** Told whenever a plugin starts, switches version, stops or is parked: the list changed. */
+  readonly changed: () => void;
+  /** Told once when a plugin is parked, with the sentence the owner reads. */
+  readonly parked: (id: string, reason: string) => void;
+  readonly running?: RunningOptions;
+  /** Crashes inside `window` that park a plugin. Default 3 in 10 minutes. */
+  readonly crashes?: { readonly limit: number; readonly windowMs: number; readonly restartDelayMs: number };
+}
+
+const DEFAULT_CRASHES = { limit: 3, windowMs: minutes(10), restartDelayMs: 1000 } as const;
+
+export interface RuntimeStatus {
+  readonly running?: { readonly version: string; readonly hash: string };
+  /** The last start or run error, shown on the plugin's row while the old version keeps running. */
+  readonly error?: string;
+  /** Why the plugin stopped being restarted. */
+  readonly parked?: string;
+  readonly crashes: number;
+}
+
+interface Slot {
+  current?: { readonly spec: LaunchSpec; readonly version: RunningVersion };
+  error?: string;
+  parked?: string;
+  /** When each crash in the window happened. */
+  crashedAt: number[];
+  /** Serializes this plugin's starts and stops. */
+  queue: Promise<void>;
+  /** A restart waiting on its delay. */
+  restart?: () => void;
+}
+
+/** The plugin is not running: it has not been approved, it is parked, or its process ended. */
+export class NotRunningError extends Error {
+  override readonly name = 'NotRunningError';
+}
+
+/**
+ * THE LIFE OF EACH ADDED PLUGIN'S PROCESS (docs/code-plugins.md, "Own process").
+ *
+ *  - A new version starts BESIDE the old one, and only when it says `ready` is it switched in and the old one stopped, so
+ *    a reload never leaves a gap. A version that fails to start leaves the old one running, with the error on the row.
+ *  - A process that ends by itself is restarted; the third end inside ten minutes parks the plugin with a reason, and it
+ *    stays parked until the owner approves a newer version or removes it.
+ *
+ * Nothing here decides WHICH version runs: it is told. Only an approved hash is ever handed to `activate`.
+ */
+export class Supervisor {
+  readonly #deps: SupervisorDeps;
+  readonly #slots = new Map<string, Slot>();
+  readonly #crashes: NonNullable<SupervisorDeps['crashes']>;
+
+  constructor(deps: SupervisorDeps) {
+    this.#deps = deps;
+    this.#crashes = deps.crashes ?? DEFAULT_CRASHES;
+  }
+
+  #slot(id: string): Slot {
+    let slot = this.#slots.get(id);
+    if (slot === undefined) {
+      slot = { crashedAt: [], queue: Promise.resolve() };
+      this.#slots.set(id, slot);
+    }
+    return slot;
+  }
+
+  /** Runs `work` after this plugin's earlier starts and stops. */
+  #serial(id: string, work: () => Promise<void>): Promise<void> {
+    const slot = this.#slot(id);
+    const next = slot.queue.then(work, work);
+    slot.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  status(id: string): RuntimeStatus {
+    const slot = this.#slots.get(id);
+    return {
+      ...(slot?.current === undefined
+        ? {}
+        : { running: { version: slot.current.spec.version, hash: slot.current.spec.hash } }),
+      ...(slot?.error === undefined ? {} : { error: slot.error }),
+      ...(slot?.parked === undefined ? {} : { parked: slot.parked }),
+      crashes: slot?.crashedAt.length ?? 0,
+    };
+  }
+
+  logs(id: string): readonly string[] {
+    return this.#slots.get(id)?.current?.version.logs() ?? [];
+  }
+
+  /**
+   * Makes `spec` the running version of its plugin. A newer approval clears a parking: the owner said yes to different
+   * code. Resolves when the switch is done or the start failed (the failure is on {@link status}, not thrown).
+   */
+  activate(spec: LaunchSpec): Promise<void> {
+    return this.#serial(spec.id, async () => {
+      const slot = this.#slot(spec.id);
+      if (slot.current?.spec.hash === spec.hash) return;
+      slot.parked = undefined;
+      slot.crashedAt = slot.current === undefined ? [] : slot.crashedAt;
+      await this.#start(slot, spec);
+    });
+  }
+
+  async #start(slot: Slot, spec: LaunchSpec): Promise<void> {
+    let candidate: RunningVersion | undefined;
+    try {
+      candidate = new RunningVersion(await this.#deps.launcher.start(spec), this.#deps.clock, this.#deps.running);
+      await candidate.ready();
+    } catch (error) {
+      candidate?.kill();
+      const message = error instanceof Error ? error.message : String(error);
+      slot.error = `version ${spec.version} did not start: ${message}`;
+      this.#deps.log.warn('plugin version failed to start', { plugin: spec.id, version: spec.version });
+      // A start that fails with nothing running is a crash for the window; with an old version still serving it is not.
+      if (slot.current === undefined) this.#crashed(slot, spec, message);
+      this.#deps.changed();
+      return;
+    }
+    const previous = slot.current;
+    slot.current = { spec, version: candidate };
+    slot.error = undefined;
+    void candidate.ended.then(reason => this.#ended(slot, spec, candidate as RunningVersion, reason));
+    this.#deps.changed();
+    await previous?.version.stop();
+  }
+
+  #ended(slot: Slot, spec: LaunchSpec, version: RunningVersion, reason: string): void {
+    // Replaced or stopped on purpose: nothing to restart.
+    if (slot.current?.version !== version) return;
+    slot.current = undefined;
+    slot.error = `the plugin ended: ${reason}`;
+    this.#crashed(slot, spec, reason);
+    this.#deps.changed();
+  }
+
+  #crashed(slot: Slot, spec: LaunchSpec, reason: string): void {
+    const now = this.#deps.clock.nowMs();
+    slot.crashedAt = [...slot.crashedAt.filter(at => now - at < this.#crashes.windowMs), now];
+    if (slot.crashedAt.length >= this.#crashes.limit) {
+      slot.parked = `parked after ${String(slot.crashedAt.length)} crashes in ${String(this.#crashes.windowMs / 60_000)} minutes; the last: ${reason}`;
+      this.#deps.log.warn('plugin parked', { plugin: spec.id });
+      this.#deps.parked(spec.id, slot.parked);
+      return;
+    }
+    slot.restart = this.#deps.clock.after(milliseconds(this.#crashes.restartDelayMs), () => {
+      slot.restart = undefined;
+      if (slot.parked === undefined && slot.current === undefined)
+        void this.#serial(spec.id, async () => await this.#start(slot, spec));
+    });
+  }
+
+  /** Stops the plugin and forgets it (removal, or an approval taken back). */
+  stop(id: string): Promise<void> {
+    return this.#serial(id, async () => {
+      const slot = this.#slots.get(id);
+      if (slot === undefined) return;
+      slot.restart?.();
+      slot.restart = undefined;
+      const running = slot.current;
+      slot.current = undefined;
+      this.#slots.delete(id);
+      await running?.version.stop();
+      this.#deps.changed();
+    });
+  }
+
+  /** Stops every plugin (the daemon is stopping). */
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.#slots.keys()].map(async id => await this.stop(id)));
+  }
+
+  async request(id: string, request: ProxyRequest): Promise<ProxyResponse> {
+    const running = this.#slots.get(id)?.current;
+    if (running === undefined) throw new NotRunningError(`the plugin ${id} is not running`);
+    return await running.version.request(request);
+  }
+}

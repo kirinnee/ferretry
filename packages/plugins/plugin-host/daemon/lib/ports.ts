@@ -1,0 +1,73 @@
+import type { AskRef, RaiseInput, RaiseMeta, RequestMeta, CloseInput } from '@ferretry/core-asks/contract/v2';
+import type { ApprovedPlugin } from '../../contract/index.ts';
+import type { FileSet } from './files.ts';
+
+/** What the service needs from the world, as seams: every one has a real adapter and a test fake. */
+
+/** A folder read: its files, or why it cannot be reviewed as one. */
+export type FolderRead =
+  | { readonly ok: true; readonly files: FileSet }
+  | { readonly ok: false; readonly reason: string };
+
+/** `$FY_HOME/plugins/<id>/`: the folders an owner or a ferret edits. Nothing read here is ever run. */
+export interface SourceFolders {
+  /** The folder names, valid or not. */
+  ids(): Promise<readonly string[]>;
+  /** A cheap change mark of one folder (names, sizes, times), so an unchanged folder is not read again. `undefined` when it is gone. */
+  mark(id: string): Promise<string | undefined>;
+  /** The whole folder, read once: the bytes that are hashed are the bytes that are used. `undefined` when it is gone. */
+  read(id: string): Promise<FolderRead | undefined>;
+  /** Makes a new folder with these files; refuses a folder that exists. */
+  create(id: string, files: FileSet): Promise<boolean>;
+  /** Writes one generated file (`plugin.yaml`). */
+  writeGenerated(id: string, name: string, text: string): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
+/** The approved, content-addressed copies: what actually runs. Written only by an owner's approval. */
+export interface ApprovedCopies {
+  /** Writes the files under `<id>/<hash>/` and answers the folder's absolute path. */
+  write(id: string, hash: string, files: FileSet): Promise<string>;
+  /** Reads a copy back, to prove at boot that it still hashes to its name. */
+  read(id: string, hash: string): Promise<FileSet | undefined>;
+  /** The absolute path of a copy's folder. */
+  dir(id: string, hash: string): string;
+  /** Removes every copy of a plugin except `keep`, or all of them. */
+  prune(id: string, keep?: string): Promise<void>;
+}
+
+export interface ApprovalRecord {
+  all(): Promise<Readonly<Record<string, ApprovedPlugin>>>;
+  set(id: string, approved: ApprovedPlugin): Promise<void>;
+  delete(id: string): Promise<void>;
+}
+
+export type Evaluated =
+  | { readonly ok: true; readonly manifest: unknown }
+  | { readonly ok: false; readonly error: string };
+
+/** Evaluates a plugin's `manifest.ts` text to plain JSON, in a child process and a sealed context. Never in the daemon. */
+export interface ManifestEvaluator {
+  evaluate(source: string): Promise<Evaluated>;
+}
+
+export type Bundled =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly error: string };
+
+/** Builds a plugin's client half into one browser JS file from an approved copy's folder. */
+export interface ClientBundler {
+  build(directory: string): Promise<Bundled>;
+}
+
+/** The machine agenda, as this plugin uses it: one standing ask per plugin. */
+export interface OwnerAsks {
+  raise(input: RaiseInput, meta: RaiseMeta): Promise<AskRef>;
+  close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
+}
+
+/** SHA-256 and the identity signature, as the list needs them. */
+export interface ListSigner {
+  /** Signs the canonical bytes under the `plugin-list` kind; answers the key and the signature. */
+  sign(canonical: Uint8Array): Promise<{ readonly publicKey: string; readonly signature: string }>;
+}
