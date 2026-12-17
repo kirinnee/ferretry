@@ -129,8 +129,12 @@ describe('stopping the unit the terminal server was born in', () => {
     should(serverScope).match(/-tmux-[0-9a-f]+\.scope$/u);
     // A pane left directly in the unit's own cgroup (no scope of its own) is stopped with the unit.
     should(paneScope).not.equal(unit);
-    should(paneScope).match(/^tmux-spawn-[0-9a-f-]+\.scope$/u);
-    should(loadState).equal('loaded');
-    should(partOf).equal(serverScope);
+    // tmux sometimes leaves the pane in the server's own scope, which is safe (the stop never reaches it). Otherwise the
+    // pane has a scope of its own, and that scope must be tied to the server's.
+    if (paneScope !== serverScope) {
+      should(paneScope).match(/^tmux-spawn-[0-9a-f-]+\.scope$/u);
+      should(loadState).equal('loaded');
+      should(partOf).equal(serverScope);
+    }
   }, 60_000);
 });
