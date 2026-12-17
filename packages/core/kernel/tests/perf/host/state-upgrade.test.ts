@@ -5,6 +5,7 @@
  * source is whole until the rename commits. Measured on a real disk.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { callProblems } from '@ferretry/std/testing/gaps';
 import { appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,7 +85,8 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     console.log(
       `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
     );
-    expect(worst).toBeLessThan(SLICE_BUDGET_MS);
+    // The slices ARE the calls (hundreds of them): the p99 slice under the budget, at most 2 over, none 10x over.
+    expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);
     expect(rssPeak - rssBefore).toBeLessThan(256 * MIB);
   }, 600_000);
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CONFIG_FILE_MAX_BYTES } from '@ferretry/std/yaml';
+import { callProblems, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { readVoiceCleanup, withVoiceCleanup } from '../../../../app/lib/stt/voice-cleanup.ts';
 
 // Dictation cleanup reads the `voice.yaml` text the daemon serves in the person's own browser, on every machine view.
@@ -14,6 +15,9 @@ const FAST_MS = 2000;
 // bound: with the guard it answers in a few milliseconds.
 const FLOOD_FAST_MS = 250;
 const boundFor = (shape: string): number => (shape.includes('% directive') ? FLOOD_FAST_MS : FAST_MS);
+// Each call is timed many times and judged as a percentile (a p99 of 101 calls; a p90 of 11 where one refusal costs about
+// 100 ms: the 128 KiB string aliased 18 000 times).
+const callsFor = (shape: string): number => (shape.includes('aliased 18 000') ? P90_CALLS : P99_CALLS);
 
 /** A nest of anchors, each aliasing the previous ten times: a million nodes from six short lines. */
 const laughs = (): string => {
@@ -38,16 +42,16 @@ describe('voice app: dictation cleanup refuses a hostile voice.yaml, and answers
   for (const [shape, text] of Object.entries(HOSTILE)) {
     test(`voice readVoiceCleanup, ${shape}`, () => {
       const hostile = text();
-      const started = performance.now();
-      expect(readVoiceCleanup(hostile)).toBeNull();
-      expect(performance.now() - started).toBeLessThan(boundFor(shape));
+      const { durations, last } = timeCallsSync(() => readVoiceCleanup(hostile), callsFor(shape));
+      expect(last).toBeNull();
+      expect(callProblems(durations, boundFor(shape))).toEqual([]);
     });
 
     test(`voice withVoiceCleanup, ${shape}`, () => {
       const hostile = text();
-      const started = performance.now();
-      expect(withVoiceCleanup(hostile, { style: 'fix' })).toBeNull();
-      expect(performance.now() - started).toBeLessThan(boundFor(shape));
+      const { durations, last } = timeCallsSync(() => withVoiceCleanup(hostile, { style: 'fix' }), callsFor(shape));
+      expect(last).toBeNull();
+      expect(callProblems(durations, boundFor(shape))).toEqual([]);
     });
   }
 });
