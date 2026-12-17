@@ -449,6 +449,13 @@ describe('removing the model with the speech engine', () => {
     await test.speaker.remove();
   });
 
+  test('a size read that fails says it has none on disk, never a rejection', async () => {
+    const test = rig({ model: true });
+    expect(await test.speaker.bytesOnDisk()).toBe(MODEL.bytes);
+    test.files.sizeError = new Error('EIO: disk gone');
+    expect(await test.speaker.bytesOnDisk()).toBe(0);
+  });
+
   test('a download in flight is ended, the model does not land after the removal, and it holds nothing', async () => {
     const test = rig();
     let release: () => void = () => undefined;
