@@ -96,7 +96,13 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
   });
 }
 
-/** One turn per `assistant.usage` event: the tokens the model reported for that call. */
+/**
+ * One turn per `assistant.usage` event: the tokens the model reported for that call.
+ *
+ * ONE MEANING (`TurnUsage`): `inputTokens` is the UNCACHED input. Copilot's `inputTokens` counts everything sent, cache reads
+ * and writes included (docs/features/usage-and-billing.md#per-call-token-counts in the Copilot SDK), so both are
+ * subtracted here, never below zero, and the cache counts stand beside the result.
+ */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
   const turns: TurnUsage[] = [];
   for (const event of events) {
@@ -111,7 +117,10 @@ export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
       turn: turns.length + 1,
       at: at(event),
       ...(model === undefined ? {} : { model }),
-      inputTokens: input.data,
+      inputTokens: Math.max(
+        0,
+        input.data - (cacheRead.success ? cacheRead.data : 0) - (cacheWrite.success ? cacheWrite.data : 0),
+      ),
       outputTokens: output.data,
       ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
       ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),

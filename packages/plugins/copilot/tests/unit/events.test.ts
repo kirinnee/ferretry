@@ -35,7 +35,7 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
     {
       turn: 1,
       model: 'claude-sonnet-5.5',
-      inputTokens: 1200,
+      inputTokens: 300, // 1,200 sent in all, 900 of them read from the cache: ONE meaning, uncached only
       outputTokens: 40,
       cacheReadTokens: 900,
       cacheWriteTokens: 0,
@@ -43,6 +43,21 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
     { turn: 2, inputTokens: 1300, outputTokens: 20 },
   ]);
   expect(turns[1]).not.toHaveProperty('cacheReadTokens');
+});
+
+test('a reported input that includes the cache has the cache subtracted, never below zero', () => {
+  const line = (id: string, data: unknown) =>
+    JSON.stringify({ id, type: 'assistant.usage', timestamp: '2026-11-28T08:00:00.000Z', data });
+  const turns = eventUsage(
+    decodeEvents(
+      [
+        line('a', { inputTokens: 1000, outputTokens: 5, cacheReadTokens: 600, cacheWriteTokens: 250 }),
+        line('b', { inputTokens: 100, outputTokens: 5, cacheReadTokens: 900 }),
+      ].join('\n'),
+    ),
+  );
+  expect(turns.map(turn => turn.inputTokens)).toEqual([150, 0]);
+  expect(turns[0]).toMatchObject({ cacheReadTokens: 600, cacheWriteTokens: 250 });
 });
 
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {
