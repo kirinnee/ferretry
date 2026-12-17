@@ -36,8 +36,14 @@ export const DB_LIMITS = {
    */
   closeDeadlineMs: 2_000,
   exitDeadlineMs: 2_000,
-  /** The restart backoff: the first restart is at once, then 250 ms doubling up to this. */
+  /** The restart backoff: the first restart is at once, then 250 ms doubling up to this (kept across restarts while workers keep dying quickly). */
   restartBackoffMaxMs: 30_000,
+  /** A worker that ended within this long of opening is a quick death: it counts as a failed attempt, so the backoff keeps growing. One that lived this long resets it. */
+  restartStableMs: 30_000,
+  /** Quick deaths in a row after which the store stops restarting and is `down` (the doctor fails it). */
+  restartQuickDeaths: 5,
+  /** A restart is told to the log at most this often (the stop is always told). */
+  restartLogEveryMs: 60_000,
   /** Calls posted and not yet answered, per database; the next one answers `busy` at once. */
   queueMax: 64,
   /** Rows one sweep transaction removes. */

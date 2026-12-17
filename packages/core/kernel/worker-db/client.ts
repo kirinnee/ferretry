@@ -179,6 +179,13 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   let building = false;
   let upgradePercent = 0;
   let driving = 0;
+  /** Quick deaths in a row (a worker that ended within `restartStableMs` of opening), kept across restarts: the backoff and the cap read it. */
+  let deaths = 0;
+  /** When the current worker became ready; the next death is quick or not by how long ago. */
+  let upSince: number | undefined;
+  let toldAt: number | undefined;
+  let untrack: Cancel | undefined;
+  const store = options.name === undefined ? options.def.name : `${options.def.name}/${options.name}`;
 
   /** Resolves when `promise` does or after `ms`, whichever is first: a wait on a worker is never unbounded. */
   const bounded = (promise: Promise<unknown>, ms: number): Promise<void> =>
@@ -220,6 +227,14 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       await bounded(running.exit, exitDeadlineMs);
     })();
     return running.tearing;
+  };
+
+  /** One sentence to the host's log; a restart is told at most once a minute (a worker that keeps dying must not flood it), the stop always. */
+  const say = (sentence: string, always: boolean): void => {
+    const now = clock.nowMs();
+    if (!always && toldAt !== undefined && now - toldAt < DB_LIMITS.restartLogEveryMs) return;
+    toldAt = now;
+    options.workers.warn?.(store, sentence);
   };
 
   const disarm = (): void => {
@@ -312,7 +327,12 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     return undefined;
   }
 
-  /** Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff. */
+  /**
+   * Terminates the worker, fails what it held (`timeout`: the outcome is unknown) and opens a new one with a backoff.
+   * The backoff is kept across restarts: a worker that ended within `restartStableMs` of opening is a failed attempt even
+   * though it opened, so a worker that opens and then dies is never restarted in a tight loop; one that lived long enough
+   * forgives them. After `restartQuickDeaths` quick deaths in a row the store is `down` with a sentence, not restarted again.
+   */
   async function restart(reason: string): Promise<void> {
     if (state !== 'up') return;
     state = 'restarting';
@@ -320,14 +340,25 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     disarm();
     settleAll(waiting.values(), { kind: 'timeout' });
     waiting.clear();
+    deaths = upSince !== undefined && clock.nowMs() - upSince >= DB_LIMITS.restartStableMs ? 0 : deaths + 1;
+    upSince = undefined;
     await teardown(current);
-    for (let attempt = 0; ; attempt++) {
+    if (state !== 'restarting') return; // closed meanwhile
+    if (deaths >= DB_LIMITS.restartQuickDeaths) {
+      state = 'down';
+      lastError = `the database worker keeps dying: it ended ${deaths} times in a row within ${DB_LIMITS.restartStableMs / 1000} s of opening; the last time: ${reason}`;
+      say(lastError, true);
+      settleAll(parked.splice(0), failed(lastError));
+      return;
+    }
+    const first = Math.max(0, deaths - 1);
+    const waitFor = (attempt: number): number =>
+      attempt === 0 ? 0 : Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1));
+    say(`${reason}; opening it again${first === 0 ? ' at once' : ` in ${waitFor(first)} ms`}`, false);
+    for (let attempt = first; ; attempt++) {
       if (attempt > 0)
         await new Promise<void>(resolve => {
-          const cancel = clock.after(
-            milliseconds(Math.min(DB_LIMITS.restartBackoffMaxMs, 250 * 2 ** (attempt - 1))),
-            resolve,
-          );
+          const cancel = clock.after(milliseconds(waitFor(attempt)), resolve);
           backoff = () => {
             cancel();
             resolve();
@@ -343,6 +374,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       if (failure === undefined) {
         restarts += 1;
         state = 'up';
+        upSince = clock.nowMs();
         for (const wait of parked.splice(0)) if (!wait.settled) post(wait);
         if (upgrading || building) void drive(); // a killed worker resumes from its cursor row and its schema hash
         return;
@@ -394,6 +426,8 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     throw first;
   }
   state = 'up';
+  upSince = clock.nowMs();
+  untrack = options.workers.track?.(store, () => health());
 
   /**
    * The backfill of the file's format step (CORE-76b): one `upgrade` call per batch, each its own transaction on the
@@ -476,6 +510,17 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     }
   }
 
+  function health(): WorkerHealth {
+    return {
+      state,
+      restarts,
+      deadEffects,
+      ...(upgrading || building ? { upgrading: true as const } : {}),
+      ...(upgrading && !building ? { upgradePercent } : {}),
+      ...(lastError === undefined ? {} : { lastError }),
+    };
+  }
+
   return {
     read: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'point' }, o),
     page: (sql, params = [], o) => call({ op: 'read', sql, params, shape: 'page' }, o),
@@ -506,17 +551,11 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     changesSince: (since, limit, o) => call({ op: 'changes', since, limit }, o),
     sweep,
     inflight: () => waiting.size + parked.length,
-    health: () => ({
-      state,
-      restarts,
-      deadEffects,
-      ...(upgrading || building ? { upgrading: true as const } : {}),
-      ...(upgrading && !building ? { upgradePercent } : {}),
-      ...(lastError === undefined ? {} : { lastError }),
-    }),
+    health,
     close: async () => {
       if (state === 'closed') return;
       state = 'closed';
+      untrack?.();
       disarm();
       backoff?.();
       settleAll([...waiting.values(), ...parked.splice(0)], failed('the database is closed'));

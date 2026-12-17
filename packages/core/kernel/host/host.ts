@@ -153,6 +153,7 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
 import { doctorReport } from './doctor-report.ts';
+import { StoreWatch } from './store-watch.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
@@ -544,6 +545,8 @@ async function bootLocked(
   };
   const log = scopedLog(adapters.logSink, 'kernel');
   const clock = adapters.clock;
+  // The database workers every plugin's stores run on: the doctor names one that keeps dying, the log hears each restart.
+  const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
@@ -1045,26 +1048,30 @@ async function bootLocked(
         fn => lifecycle.onStop(fn),
         caller => receipts.unsettled(caller),
       ),
-      workers: workersFor(
-        adapters.workers,
-        () => {
-          const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
-          return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
-        },
-        {
-          plugin: manifest.id,
-          roots: rootsPort,
-          fetch: fetchPort,
-          declaresNetwork: declaredNetwork.length > 0,
-          mayReach: (hostname, host) => hostPermitted(declaredNetwork, items, hostname, resolversOf(manifest.id), host),
-          nowMs: () => clock.nowMs(),
-          flooded: plugin => log.warn('a worker flooded its grant channel, so the channel was closed', { plugin }),
-        },
-        { onStop: fn => lifecycle.onStop(fn), stopping: () => lifecycle.stopping() },
-        // GAP(kernel): this wiring itself is untested. Compiled-ness is this process's own module URL, so no unit test
-        // runs it compiled, and `fyd --check` in the release smoke starts only DECLARED workers: it proves no false
-        // refusal, and stays green if this line is deleted. `workersFor`'s rule is unit-tested (declared-workers.test.ts).
-        { urls: () => implementations.get(manifest.id)?.workers },
+      workers: storeWatch.portFor(
+        manifest.id,
+        workersFor(
+          adapters.workers,
+          () => {
+            const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
+            return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
+          },
+          {
+            plugin: manifest.id,
+            roots: rootsPort,
+            fetch: fetchPort,
+            declaresNetwork: declaredNetwork.length > 0,
+            mayReach: (hostname, host) =>
+              hostPermitted(declaredNetwork, items, hostname, resolversOf(manifest.id), host),
+            nowMs: () => clock.nowMs(),
+            flooded: plugin => log.warn('a worker flooded its grant channel, so the channel was closed', { plugin }),
+          },
+          { onStop: fn => lifecycle.onStop(fn), stopping: () => lifecycle.stopping() },
+          // GAP(kernel): this wiring itself is untested. Compiled-ness is this process's own module URL, so no unit test
+          // runs it compiled, and `fyd --check` in the release smoke starts only DECLARED workers: it proves no false
+          // refusal, and stays green if this line is deleted. `workersFor`'s rule is unit-tested (declared-workers.test.ts).
+          { urls: () => implementations.get(manifest.id)?.workers },
+        ),
       ),
       spawn: allowDetachedSpawn(
         manifest.id,
@@ -1501,6 +1508,7 @@ async function bootLocked(
         ...stateCheck.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
+        ...storeWatch.lines(),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1588,10 +1596,13 @@ async function bootLocked(
   // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
   // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
   let receiptOpening: Promise<SettlingWorkerDb> | undefined;
-  const receiptWorkers = workersFor(adapters.workers, () => () => ({
-    path: join(home, 'state', 'kernel', ReceiptsFile.path),
-    label: RECEIPT_FILE_NAME,
-  }));
+  const receiptWorkers = storeWatch.portFor(
+    'kernel',
+    workersFor(adapters.workers, () => () => ({
+      path: join(home, 'state', 'kernel', ReceiptsFile.path),
+      label: RECEIPT_FILE_NAME,
+    })),
+  );
   const receipts = new ExactlyOnce({
     // ExactlyOnce keeps a successful open and asks again after a failed one, so a repaired file heals without a restart.
     db: () =>
@@ -1792,6 +1803,7 @@ async function bootLocked(
       ...stateCheck.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
+      ...storeWatch.lines(),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],
