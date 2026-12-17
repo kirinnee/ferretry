@@ -23,7 +23,7 @@ import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../s
 import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
-import { SECOND } from './samples.ts';
+import { LEAD_IN, SECOND } from './samples.ts';
 import { bareStopFields, stopIsCallers } from './stop-verdict.ts';
 
 /**
@@ -75,6 +75,10 @@ export class SpeakerGate {
   private overReply = false;
   /** The turn began inside the reply's sound or within the echo tail after it (the reply may have been hushed an instant before). */
   private nearReply = false;
+  /** Whether a moment `offsetMs` from the turn's onset is inside the reply's sound or its echo tail (`undefined`: the onset could not be placed). */
+  private near: (offsetMs: number) => boolean | undefined = () => undefined;
+  /** How far before the onset the turn's audio begins (ms): a window's own time is the onset plus its start minus this. */
+  private leadMs = 0;
   /** When the last turn ended because of another voice (see `dropPoint`); the next turn may carry on its utterance. */
   private cutAt: number | undefined;
   /** The open turn carries on an utterance the stream cut short. */
@@ -139,7 +143,12 @@ export class SpeakerGate {
   }
 
   /** A turn is open: its audio is fed here as it is heard, and cut into windows. */
-  openTurn(turn: number, overReply: boolean, speechStart: number, nearReply = false): void {
+  openTurn(
+    turn: number,
+    overReply: boolean,
+    speechStart: number,
+    near: (offsetMs: number) => boolean | undefined = () => undefined,
+  ): void {
     this.cancelTurn();
     if (this.mode !== 'active') return;
     // Every turn starts clean: whatever became of the one before (no words, dropped over the reply, failed) leaves nothing in it.
@@ -153,7 +162,9 @@ export class SpeakerGate {
     this.opened += 1;
     this.turn = turn;
     this.overReply = overReply;
-    this.nearReply = nearReply;
+    this.near = near;
+    this.nearReply = near(0) === true;
+    this.leadMs = (Math.min(speechStart, LEAD_IN) / SECOND) * 1000;
     this.windows = [];
     this.embeds = [];
     this.reading = undefined;
@@ -466,8 +477,8 @@ export class SpeakerGate {
       seconds: window.seconds,
       atMs: this.parts.clock.nowMs(),
       levelDb: window.levelDb,
-      // The turn began over or near the reply: its windows may be the machine's own voice coming back, which must teach the lock nothing.
-      overReply: this.overReply || this.nearReply,
+      // THIS window was heard over or near the reply: it may be the machine's own voice coming back, which must teach the lock nothing.
+      overReply: this.nearTheReply(window),
     });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
@@ -476,6 +487,17 @@ export class SpeakerGate {
       const me = seen.label === 'me' || (seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
       this.verdict = { turn, verdict: me ? 'me' : 'other' };
     }
+  }
+
+  /**
+   * Whether a window's own sound falls inside the reply's sound or its echo tail, from when it was captured (the turn's onset plus the
+   * window's start or end): not from where the turn began, so a caller who answers a reply at once, or talks over it, is still learned
+   * from for every window clear of it. A turn whose onset could not be placed falls back to the whole turn's flag.
+   */
+  private nearTheReply(window: EmbeddedWindow): boolean {
+    const start = this.near(window.startMs - this.leadMs);
+    if (start === undefined) return this.overReply || this.nearReply;
+    return start || this.near(window.endMs - this.leadMs) === true;
   }
 
   /** Every embed of the stream goes through here, one at a time, after the model has loaded. */

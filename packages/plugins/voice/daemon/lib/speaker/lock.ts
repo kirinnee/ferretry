@@ -41,9 +41,11 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
  * loudness rule (a window counts unless it matches a thrown print). Every other window is `other` and its words are dropped. (The
  * first learning, at Talk, takes whatever is spoken.)
  *
- * THE REPLY'S ECHO. A window of a turn heard over or near the reply is labelled but not learned from: while learning it is not enrolled
- * (the machine's voice must never become the print) and once locked it is not remembered, nor adapted from, nor is its turn counted
- * as dropped, toward the question below. Declared GAP: a TV that talks only while the reply plays never opens that question.
+ * THE REPLY'S ECHO. A window heard over or near the reply (decided PER WINDOW from when it was captured: inside a run of the reply's
+ * sound or its echo tail) is labelled but not learned from: while learning it is not enrolled (the machine's voice must never become
+ * the print) and once locked it is not remembered, nor adapted from, toward the question below. A turn that BEGAN over or near the reply
+ * is not counted as dropped either, but its windows clear of the reply and its tail count like any other. Declared GAP: a TV that
+ * talks only while the reply plays never opens that question.
  *
  * ASKING. Turns dropped as `other`, and the seconds of `other` windows, are remembered for `askWindowMs`; enough of either opens
  * ONE question (ids count up from 0) unless the person already said ignore. While it is open the other voice stays dropped (the
@@ -58,8 +60,9 @@ export interface WindowObservation {
   /** The window's audio level (dB RMS), when known: re-learning is loudness-gated. */
   readonly levelDb?: number;
   /**
-   * The turn this window belongs to began over or near the reply: the machine's own voice coming back through the microphone (or a TV
-   * heard under it) is labelled like any window, but never ENROLLED while learning and never REMEMBERED toward a question.
+   * This window was heard over or near the reply (inside a run of its sound or its echo tail, by the window's own capture time): the
+   * machine's own voice coming back through the microphone (or a TV heard under it) is labelled like any window, but never ENROLLED
+   * while learning and never REMEMBERED toward a question. A window clear of the reply counts, whenever its turn began.
    */
   readonly overReply?: boolean;
 }
