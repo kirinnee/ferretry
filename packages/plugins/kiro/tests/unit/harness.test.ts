@@ -32,7 +32,8 @@ const RECORDS: readonly AcpRecord[] = [
   { v: 1, at: at(3), kind: 'usage', inputTokens: 5, outputTokens: 2 },
 ];
 
-function fakeAcp(options: { session?: string | undefined } = {}) {
+/** `runs: false` is an ACP runner that does not run the ferret asked about (a pane ferret): it answers as it does for any stranger. */
+function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {}) {
   const trusted: string[] = [];
   const environment: string[] = [];
   const sent: { ferret: string; text: string }[] = [];
@@ -40,6 +41,7 @@ function fakeAcp(options: { session?: string | undefined } = {}) {
     trust: names => void trusted.push(...names),
     trustEnvironment: names => void environment.push(...names),
     async send(ferret, text) {
+      if (options.runs === false) return 'unavailable';
       sent.push({ ferret, text });
       return 'handed';
     },
@@ -47,9 +49,9 @@ function fakeAcp(options: { session?: string | undefined } = {}) {
       return 'session' in options ? options.session : SESSION;
     },
     async records(_ferret, limit) {
-      return RECORDS.slice(-limit);
+      return options.runs === false ? [] : RECORDS.slice(-limit);
     },
-    draft: () => ({ id: 'f1:1', text: 'wri' }),
+    draft: () => (options.runs === false ? undefined : { id: 'f1:1', text: 'wri' }),
   };
   return { api, trusted, environment, sent };
 }
@@ -102,12 +104,19 @@ async function fixture(
     local?: boolean;
     nowhere?: boolean;
     acp?: boolean;
+    /** The runner the ferret's record names: `acp` for a ferret created on the ACP route, else a pane (`tmux`). Independent of `acp`, the live setting. */
+    route?: 'acp' | 'tmux';
+    /** Whether the ACP runner runs this ferret at all (a pane ferret is not one of its). */
+    acpRuns?: boolean;
     noAcp?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
   } = {},
 ) {
-  const acp = fakeAcp('session' in options ? { session: options.session } : {});
+  const acp = fakeAcp({
+    ...('session' in options ? { session: options.session } : {}),
+    ...(options.acpRuns === undefined ? {} : { runs: options.acpRuns }),
+  });
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
@@ -140,7 +149,10 @@ async function fixture(
   const harness = probe.harness();
   const { login: _none, ...base } = sampleLaunchSpec('kiro');
   const spec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
-  return { host, probe, harness, spec, calls, acp, runner: new FakeRunner() };
+  const runner = new FakeRunner();
+  // A ferret's launch follows the runner its record names, so a test names it here, apart from the live `acp` setting.
+  if (options.route === 'acp') Object.defineProperty(runner, 'key', { value: 'acp' });
+  return { host, probe, harness, spec, calls, acp, runner };
 }
 
 harnessConformance('registered Kiro', async () => {
@@ -372,7 +384,7 @@ describe('Kiro on the harness kit', () => {
     await f.host.stop();
   });
   test('without a captured conversation store it answers empty, not a guess, and delivery goes through Conversation', async () => {
-    const f = await fixture();
+    const f = await fixture({ acpRuns: false });
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
     expect(await f.harness.conversations.list()).toEqual([]);
@@ -403,14 +415,16 @@ describe('Kiro on the harness kit', () => {
 
 describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where this was built)', () => {
   test('by default it is a pane with no ACP block, and its transcript, usage and stop answer as before', async () => {
-    const f = await fixture();
+    const f = await fixture({ acpRuns: false });
     const { run } = await launched(f, 'start');
     expect(run.acp).toBeUndefined();
     expect(f.harness.runner).toBeUndefined();
     expect(f.harness.turnStop).toBeUndefined();
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
+    // A follow of a ferret the ACP runner does not run yields nothing, and ends when its reader stops.
     const abort = new AbortController();
+    setTimeout(() => abort.abort(), 20);
     for await (const _ of f.harness.transcript.follow(f.spec.ferret, abort.signal))
       throw new Error('nothing to follow');
     expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
@@ -420,7 +434,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await f.host.stop();
   });
   test('with acp: true a start runs `kiro-cli acp` on the ACP runner with its own model and effort options', async () => {
-    const f = await fixture({ acp: true });
+    const f = await fixture({ acp: true, route: 'acp' });
     f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
     const { answer, run } = await launched(f, 'start');
     expect(f.harness.runner).toBe('acp');
@@ -445,7 +459,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await f.host.stop();
   });
   test('a start with neither model nor effort sets no option; auto asks a person; a resume keeps its session', async () => {
-    const f = await fixture({ acp: true, permissionMode: 'auto', session: undefined });
+    const f = await fixture({ acp: true, route: 'acp', permissionMode: 'auto', session: undefined });
     const { model: _model, ...rest } = f.spec;
     f.spec = rest as typeof f.spec;
     const started = await launched(f, 'start');
@@ -457,7 +471,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await f.host.stop();
   });
   test('a model only, and the refusals: no runner, a bad effort, a bad model, a bad session, no program', async () => {
-    const f = await fixture({ acp: true });
+    const f = await fixture({ acp: true, route: 'acp' });
     const modelOnly = await launched(f, 'start');
     expect(modelOnly.run.acp?.config).toEqual({ model: 'auto' });
     const start = (patch: object) =>
@@ -467,11 +481,11 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), '--bad')).rejects.toThrow(
       'valid session ID',
     );
-    const none = await fixture({ acp: true, noAcp: true });
+    const none = await fixture({ acp: true, route: 'acp', noAcp: true });
     await expect(none.harness.start(none.spec, none.runner, emptyChildEnvironment())).rejects.toThrow(
       'ACP runner is not available',
     );
-    const missing = await fixture({ acp: true, binary: '/nonexistent/kiro-cli' });
+    const missing = await fixture({ acp: true, route: 'acp', binary: '/nonexistent/kiro-cli' });
     expect(await missing.harness.start(missing.spec, missing.runner, emptyChildEnvironment())).toEqual({
       ok: false,
       error: 'unavailable',
@@ -481,7 +495,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     await missing.host.stop();
   });
   test('the transcript, usage, a message and a stop come from the ACP session', async () => {
-    const f = await fixture({ acp: true });
+    const f = await fixture({ acp: true, route: 'acp' });
     const entries = await f.harness.transcript.read(f.spec.ferret);
     expect(entries.map(entry => entry.role)).toEqual(['user', 'assistant']);
     expect(await f.harness.transcript.find(f.spec.ferret, entries[1]?.id ?? '')).toEqual(entries[1]);
@@ -498,11 +512,35 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
       id: 'f1:1',
       text: 'wri',
     });
-    expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: true });
+    expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
     await f.host.stop();
   });
+  test('each ferret follows the runner its record names, not the live setting', async () => {
+    // Turned ON after a pane ferret started: it relaunches as the pane it is, and the ACP runner has nothing of it.
+    const pane = await fixture({ acp: true, acpRuns: false });
+    const paneRun = (await launched(pane, 'start')).run;
+    expect(paneRun.acp).toBeUndefined();
+    expect(paneRun.command).toContain('chat');
+    expect(paneRun.screenReader).toBeDefined();
+    expect(await pane.harness.transcript.read(pane.spec.ferret)).toEqual([]);
+    expect(await pane.harness.inject?.(pane.spec.ferret, 'hi')).toBe('unavailable');
+    expect(await pane.harness.replyDraft?.(pane.spec.ferret, new AbortController().signal)).toBeUndefined();
+    // Turned OFF after an ACP ferret started: it stays an ACP ferret and its conversation still reads.
+    const ferret = await fixture({ route: 'acp' });
+    const ferretRun = (await launched(ferret, 'resume', 'kiro-session-0002')).run;
+    expect(ferretRun.command.at(-1)).toBe('acp');
+    expect(ferretRun.acp?.resume).toBe('session/load');
+    expect((await ferret.harness.transcript.read(ferret.spec.ferret)).map(entry => entry.role)).toEqual([
+      'user',
+      'assistant',
+    ]);
+    expect(await ferret.harness.inject?.(ferret.spec.ferret, 'next')).toBe('handed');
+    expect(ferret.harness.runner).toBeUndefined();
+    await pane.host.stop();
+    await ferret.host.stop();
+  });
   test('without the ACP runner a message is unavailable', async () => {
-    const f = await fixture({ acp: true, noAcp: true });
+    const f = await fixture({ acp: true, route: 'acp', noAcp: true });
     expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('unavailable');
     await f.host.stop();
   });

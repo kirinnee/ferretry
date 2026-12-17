@@ -7,12 +7,12 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 
 ## Where the words come from
 
-| Harness                                  | Source                                                                      | Why                                                                                                                                                            |
-| ---------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ACP (Ferretry harness, dsh, Antigravity) | the agent's own message chunks, held in memory until the message ends       | native, every chunk                                                                                                                                            |
-| Copilot                                  | the `assistant.message_delta` pieces in its `events.jsonl`                  | native, in the file it already writes                                                                                                                          |
-| Claude Code, Codex                       | the harness's own reply as its TUI paints it in the pane (a **pane draft**) | their transcript files get a message only when it is finished                                                                                                  |
-| Kiro                                     | none yet (ACP is opt-in: `harness-kiro.yaml` `acp: true`)                   | its default run is still a pane whose conversation Ferretry cannot read; the ACP route (`kiro-cli acp`) streams like any ACP agent but was only fixture-tested |
+| Harness                     | Source                                                                                                                                      | Why                                                                                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                       | native, every chunk                                                                                                                                                                                                       |
+| Antigravity, Kiro           | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-antigravity.yaml` / `harness-kiro.yaml`); **none by default** | the default run is a pane whose conversation Ferretry cannot read, so there is nothing to grow. The ACP route streams like any ACP agent but has not run live (Antigravity: no verified-account run; Kiro: fixtures only) |
+| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                                                                                  | native, in the file it already writes                                                                                                                                                                                     |
+| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                 | their transcript files get a message only when it is finished                                                                                                                                                             |
 
 Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
 Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
@@ -24,20 +24,26 @@ It is only ever shown until the real message replaces it.
 
 ### Antigravity and Kiro
 
-**Antigravity** runs as `agy acp` on the ACP runner (F10086), so it has a chat transcript and, through the same ACP source as dsh,
-native streaming. A person gains the real conversation, streaming, ACP permission prompts and a resume after a relaunch; they lose
-the tmux terminal (the Console tab reads "Agent process", as for dsh). Measured on agy 1.5.24: `initialize` offers
-`loadSession`, `resume`, `close`, `list`, `fork` and `additionalDirectories`, `session/new` offers `model`, `thought_level` and
-`mode` options. **First-text time and chunk cadence were not measured**: the host Google account answers every prompt with one
-chunk, "Verification Required", until it is verified, so whether agy sends many chunks per message is still unknown.
+Both are **opt-in and chosen once per ferret**. `acp: true` (default `false`; turning it on is held for the owner) makes ferrets
+CREATED afterwards run on the ACP runner; the choice is the ferret's own `runner` in its record, and every launch, resume, message,
+draft and transcript read follows that record, never the live setting. A ferret that started as a pane stays one, and a ferret that
+started on ACP stays on ACP, whatever the setting says later.
+
+**Antigravity** (`agy acp`, F10086): with the route on, it has a chat transcript and, through the same ACP source as dsh, native
+streaming, ACP permission prompts and a resume after a relaunch; it loses the tmux terminal (the Console tab reads "Agent process").
+**By default it stays the pane route, with no transcript, until two things land:** the app's sign-in is shared into a ferret's
+private HOME (shared in place, never copied; an ACP ferret has no terminal to sign in from, so a home with no agy token is refused
+at start in one plain sentence), and a verified-account run shows real chunked streaming. Measured on agy 1.5.24 (the pin is 1.5.26):
+`initialize` offers `loadSession`, `resume`, `close`, `list`, `fork` and `additionalDirectories`, `session/new` offers `model`,
+`thought_level` and `mode` options. **First-text time and chunk cadence were not measured**: the host Google account answered every
+prompt with one chunk, "Verification Required", so whether agy sends many chunks per message is still unknown.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
-`session/set_config_option` for `model` and `effortLevel`). It is wired behind `acp: true` in `harness-kiro.yaml` and is **off by
-default**: it was only run against fixtures (no Kiro is installed on the machine it was built on), the runner's launch guard
-cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes from a `acp.agentEngine` setting and the folder is
-trusted, Kiro's documented ACP default), and the documented flags post-date the pinned 3.8.1. Turning it on is held for the owner.
-Without it Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would need a working Kiro TUI
-to fixture, which is out of scope.
+`session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
+on the machine it was built on), the runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes
+from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default), and the documented flags post-date the
+pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
+need a working Kiro TUI to fixture, which is out of scope.
 
 ## The wire
 
@@ -93,5 +99,5 @@ While the chat is open, the phone path above speaks the draft.
 ## Status
 
 Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry
-harness, dsh and Antigravity — F10086; Kiro only with `acp: true`). In flight under &F10067: the daemon's `draft` frames, the
+harness and dsh; Antigravity and Kiro only for a ferret created with `acp: true`). In flight under &F10067: the daemon's `draft` frames, the
 Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.

@@ -95,7 +95,11 @@ function world(options: Options = {}) {
   } as unknown as KernelPorts;
   const harness = antigravityHarness(
     kernel,
-    () => ({ permissionMode: 'skip', ...(options.configured === undefined ? {} : { binary: options.configured }) }),
+    () => ({
+      permissionMode: 'skip',
+      acp: false,
+      ...(options.configured === undefined ? {} : { binary: options.configured }),
+    }),
     () => undefined,
     install,
   );
