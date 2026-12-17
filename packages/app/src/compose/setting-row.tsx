@@ -237,8 +237,8 @@ export function SettingSwitch({ checked, onChange, labelledBy, describedBy, disa
         <span
           data-neo-switch-thumb=""
           className={cn(
-            'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full bg-fg transition-transform',
-            checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
+            'absolute left-0 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full transition-transform',
+            checked ? 'translate-x-[18px] bg-accent-fg dark:bg-fg' : 'translate-x-[2px] bg-fg',
           )}
         />
       </span>
