@@ -268,7 +268,7 @@ describe('the ports the sink hands the services', () => {
     await subject.service.run({ force: false });
 
     // Assert
-    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([['warden-auto-move', 'quiet']]);
+    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([['raise', 'warden-auto-move', 'quiet']]);
   });
 
   it('should hear the failed-list item of a move that errored, which buzzes unless the service says quiet', async () => {
@@ -285,7 +285,9 @@ describe('the ports the sink hands the services', () => {
     await subject.service.run({ force: false });
 
     // Assert
-    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([['warden:auto-move-failed', 'buzz']]);
+    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
+      ['list', 'warden:auto-move-failed', 'buzz'],
+    ]);
   });
 
   it('should record a failed move as quiet when the service says quiet, and a notice from the revive service as quiet', async () => {
@@ -318,10 +320,10 @@ describe('the ports the sink hands the services', () => {
     await revive.notifyOwner({ kind: 'cap', sessionId: 's3', title: 'capped', subject: 'one ferret', why: 'w' });
 
     // Assert
-    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([
-      ['warden:auto-move-failed', 'quiet'],
-      ['warden-revive-breaker', 'quiet'],
-      ['warden-revive-cap', 'quiet'],
+    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
+      ['list', 'warden:auto-move-failed', 'quiet'],
+      ['raise', 'warden-revive-breaker', 'quiet'],
+      ['raise', 'warden-revive-cap', 'quiet'],
     ]);
   });
 });

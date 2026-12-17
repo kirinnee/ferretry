@@ -140,9 +140,13 @@ class ObservedSweep extends WardenSweepService {
   }
 
   override async run(options: { readonly force: boolean }): ReturnType<WardenSweepService['run']> {
-    this.sink.swept();
+    this.sink.sweepStarted();
     this.tally.sweeps += 1;
-    return await super.run(options);
+    try {
+      return await super.run(options);
+    } finally {
+      this.sink.sweepEnded();
+    }
   }
 }
 

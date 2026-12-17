@@ -15,7 +15,7 @@ import type {
   WardenStuckInputPort,
 } from '../../../daemon/lib/index.ts';
 import type { QueuedMessage } from '../../../daemon/lib/protocol.ts';
-import { enabled, harness, NOW, session } from '../sweep-harness.ts';
+import { enabled, harness, no, NOW, session, triageable } from '../sweep-harness.ts';
 import {
   exactlyOneRequest,
   expectOwnerHeard,
@@ -235,6 +235,51 @@ describe('a scenario cannot hand the sweep a silent owner port', () => {
       should(() => expectOwnerHeard(subject, none())).throw(/more than one OwnerSink/);
     },
   );
+});
+
+describe('a scenario cannot ask who the owner heard before the Warden is done', () => {
+  // The messages-6 scene: the sweep's raise of one pinging request is its LAST step.
+  const escalating = enabled({ layers: { jev: true, llm: false } });
+
+  scene('should refuse the question while a sweep whose await was forgotten is still running', async () => {
+    // Arrange: a rate-limited ferret whose reset time has passed; the sweep's raise is its LAST step.
+    const subject = harness({
+      config: escalating,
+      fleet: [triageable('s1')],
+      guard: [{ answers: { finished_on_purpose: no(0.42) } }],
+    });
+
+    // Act: the await is forgotten.
+    const running = subject.service.run({ force: false });
+
+    // Assert: the question is refused, naming the cause; once the sweep is done the owner is heard to be buzzed.
+    should(() => expectOwnerHeard(subject, none())).throw(/sweep is still running/);
+    await running;
+    expectOwnerHeard(subject, exactlyOneRequest('quota_reset_passed'));
+    should(subject.sink.pushes).have.length(1);
+  });
+
+  it('should fail a test that ran a sweep after its last assertion, and pass once it asks again', async () => {
+    // Arrange: a quiet sweep, then a second sweep that proposes the ferret's move.
+    const scenario = (askAgain: boolean) => async (): Promise<void> => {
+      const subject = harness({ config: escalating, guard: [{ answers: { finished_on_purpose: no(0.42) } }] });
+      await subject.service.run({ force: false });
+      expectOwnerHeard(subject, none());
+
+      // Act: the owner's scene changes and the Warden acts again.
+      subject.setFleet([triageable('s1')]);
+      await subject.service.run({ force: false });
+
+      // Assert
+      if (askAgain) expectOwnerHeard(subject, exactlyOneRequest('quota_reset_passed'));
+    };
+
+    // Act and assert
+    await should(runProofTest('acts after the last assertion', scenario(false))).be.rejectedWith(
+      /read into after the last assertion/,
+    );
+    await runProofTest('asks again', scenario(true));
+  });
 });
 
 describe('what a proof scenario cannot do', () => {

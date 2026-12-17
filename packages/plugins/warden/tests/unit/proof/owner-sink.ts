@@ -80,6 +80,7 @@ export class OwnerSink {
   private readonly seen = new Map<string, Heard>();
   private consulted = 0;
   private readonly bypassed: string[] = [];
+  private sweeping = 0;
 
   constructor() {
     inFlight?.sinks.add(this);
@@ -101,9 +102,18 @@ export class OwnerSink {
     return this.consulted;
   }
 
-  /** A sweep ran under this sink (the harness reports it): the sink was wired in, even if the sweep told the owner nothing. */
-  swept(): void {
+  /**
+   * A sweep began under this sink (the harness reports it): the sink was wired in, even if the sweep told the owner
+   * nothing. Until {@link OwnerSink.sweepEnded}, no assertion may be made: the sweep can still reach the owner.
+   */
+  sweepStarted(): void {
+    this.sweeping += 1;
     this.touch();
+  }
+
+  /** The sweep that began under this sink has finished (or thrown): its last word to the owner has been said. */
+  sweepEnded(): void {
+    this.sweeping -= 1;
   }
 
   /** Counts one call of a wrapped port. */
@@ -273,6 +283,10 @@ export class OwnerSink {
 
   /** Fails, naming everything the owner heard, unless it is what the scenario expected. */
   assertHeard(expectation: OwnerExpectation): void {
+    if (this.sweeping > 0)
+      throw new Error(
+        'a sweep is still running under this sink: what the owner heard so far says nothing about what it will say next (a forgotten await?)',
+      );
     if (this.bypassed.length > 0)
       throw new Error(
         `the owner sink was bypassed (${this.bypassed.join(', ')}): a ready-built service tells the owner through ports the sink never sees, so a proof scenario cannot assert on it`,
@@ -315,7 +329,7 @@ export interface HasOwnerSink {
 }
 
 /** The test in flight, when it runs inside {@link proofTest}. */
-let inFlight: { asserted: boolean; readonly sinks: Set<OwnerSink> } | undefined;
+let inFlight: { asserted: boolean; readonly sinks: Set<OwnerSink>; readonly held: Map<OwnerSink, number> } | undefined;
 
 /**
  * The scenario's last line: `expectOwnerHeard(subject, none())`. Fails, naming everything the owner heard, when it
@@ -331,7 +345,6 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
       throw new Error(
         'this harness ran no sweep since the last assertion, so what the owner heard says nothing about it',
       );
-    subject.tally.asserted = subject.tally.sweeps;
   }
   const others = [...(inFlight?.sinks ?? [])].filter(other => other !== sink);
   if (others.length > 0)
@@ -339,6 +352,8 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
       'this test built more than one OwnerSink: share one with harness({ sink }), or what the other one heard is never asserted',
     );
   sink.assertHeard(expectation);
+  if (!(subject instanceof OwnerSink)) subject.tally.asserted = subject.tally.sweeps;
+  inFlight?.held.set(sink, sink.reads);
 };
 
 /**
@@ -346,7 +361,7 @@ export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation:
  * left out of a scenario by deleting or commenting out the line. Registered with the scenario's `proofScenario`.
  */
 export const runProofTest = async (name: string, body: () => Promise<void> | void): Promise<void> => {
-  const run = { asserted: false, sinks: new Set<OwnerSink>() };
+  const run = { asserted: false, sinks: new Set<OwnerSink>(), held: new Map<OwnerSink, number>() };
   inFlight = run;
   try {
     await body();
@@ -355,4 +370,9 @@ export const runProofTest = async (name: string, body: () => Promise<void> | voi
   }
   if (!run.asserted)
     throw new Error(`${name}: the test ended without asserting who the owner heard (expectOwnerHeard)`);
+  for (const [sink, held] of run.held)
+    if (sink.reads > held)
+      throw new Error(
+        `${name}: the owner sink was read into after the last assertion held, so the scenario acted after asking who the owner heard (a sweep or a wrapped port ran again): assert again, or end on the question`,
+      );
 };
