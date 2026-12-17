@@ -47,22 +47,24 @@ const put = (db: Database, task: Task, touched = 0, category: 'active' | 'closed
   db.run(INSERT_TASK_SQL, cardParams(cardRow(task, category, () => true)) as never);
   db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [iso(touched), task.id]);
 };
-const boardSource = (db: Database, latencyMs = 0) =>
-  new BoardWorkSource(noBoard, {
-    find: async request =>
-      await new TaskSearch(
-        {
-          page: async (sql, params) => {
-            if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
-            return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
-          },
-          // The index of an empty in-memory file is built as it stands, so the first search never fills it.
-          mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
-        },
-        { clock: systemClock() },
-      ).find(request),
+const boardSource = (db: Database, latencyMs = 0) => {
+  const search = new TaskSearch(
+    {
+      page: async (sql, params) => {
+        if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
+        return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
+      },
+      // The index of an empty in-memory file is built as it stands, so the first search never fills it.
+      mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
+    },
+    { clock: systemClock() },
+  );
+  return new BoardWorkSource(noBoard, {
+    find: async request => await search.find(request),
+    texts: async (ids, deadline) => await search.texts(ids, deadline),
     laneSets: async () => new Map(),
   });
+};
 
 const REACH = {
   // The ferret itself, or its lead (`lead` over `sub`): the rule of `mayTouch` in the agenda context.
@@ -804,5 +806,54 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
     expect((await hit('paprikacontext')).map(found => found.id)).toEqual([context as string]);
     // What it shows of the long text is the line the word is on, not nothing.
     expect((await hit('saffronmarigoldtail'))[0]?.match.line).toContain('saffronmarigoldtail');
+  });
+});
+
+describe('a long text, in each real store: read whole for the page, masked as a whole, then cut', () => {
+  const image = `data:image/png;base64,${'QUJD'.repeat(17_500)}`;
+  const pad = (words: number): string => 'padding '.repeat(words);
+  const redaction = (): FakeRedaction => {
+    const fake = new FakeRedaction();
+    fake.values = [SECRET];
+    return fake;
+  };
+  /** One task and one ask holding the same text in a long field. */
+  const both = async (title: string, text: string): Promise<{ db: Database; ask: string }> => {
+    const db = boardDb();
+    put(db, boardTask({ id: 'F700', title, brief: text }));
+    const [ask] = await seed(rig, 1, () => ({ title, why: 'plain', tabs: [{ name: 'Plan', body: text }] }));
+    return { db, ask: ask as string };
+  };
+
+  test('an inline image of 70,000 characters in a long tab never fails the search, and the line stays short', async () => {
+    const { db, ask } = await both('Sunflower plan', `before sunflowerdiagram ![x](${image}) after`);
+    const answer = await serviceOf(db, { redaction: redaction() }).search(query('sunflowerdiagram'));
+    expect(answer.hits.map(hit => hit.id).sort()).toEqual(['F700', ask].sort());
+    expect(answer).not.toHaveProperty('partial');
+    for (const hit of answer.hits) {
+      expect(hit.match.line).toContain('sunflowerdiagram');
+      expect(hit.match.line.length).toBeLessThanOrEqual(300);
+    }
+  });
+
+  test('two public words far apart in a long text, an unrelated secret before them: the hit stays (marigoldalpha marigoldbeta)', async () => {
+    const { db, ask } = await both('Probe', `${SECRET} ${pad(160)}marigoldalpha ${pad(700)}marigoldbeta`);
+    const service = serviceOf(db, { redaction: redaction() });
+    for (const q of ['marigoldalpha', 'marigoldbeta', 'marigoldalpha marigoldbeta'])
+      expect((await service.search(query(q))).hits.map(hit => hit.id).sort()).toEqual(['F700', ask].sort());
+  });
+
+  test('a secret that straddles where a cut would fall is shown in no part, in either store', async () => {
+    const { db } = await both('Straddle', `marigoldstraddle ${'k'.repeat(91)}${SECRET} ${pad(1_000)}`);
+    const answer = await serviceOf(db, { redaction: redaction() }).search(query('marigoldstraddle'));
+    expect(answer.hits).toHaveLength(2);
+    for (const hit of answer.hits)
+      for (let at = 0; at + 6 <= SECRET.length; at += 1) expect(hit.match.line).not.toContain(SECRET.slice(at, at + 6));
+  });
+
+  test('a word only the secret held reads like an absent word, in either store', async () => {
+    await both('Only secret', `the key is ${SECRET} ${pad(1_000)}`);
+    const service = serviceOf(boardDb(), { redaction: redaction() });
+    expect(await service.search(query(SECRET))).toEqual(await service.search(query('zzzzabsent')));
   });
 });

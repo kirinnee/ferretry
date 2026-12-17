@@ -59,8 +59,10 @@ const MATCH_LINE_LENGTH = 140;
 export const matchLine = (text: string, tokens: readonly string[]): string | undefined => {
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
-    const hit = [...line.matchAll(WORD)].find(word => tokens.some(token => normalizeToken(word[0]).startsWith(token)));
-    if (hit !== undefined) return around(line, hit.index ?? 0);
+    // The words are read one at a time and the first that begins a token ends the look: a text of 200,000 characters is never
+    // split into all its words to find the first.
+    for (const word of line.matchAll(WORD))
+      if (tokens.some(token => normalizeToken(word[0]).startsWith(token))) return around(line, word.index ?? 0);
   }
   return undefined;
 };

@@ -17,11 +17,18 @@
  * - **A candidate finder, not the answer.** It reads the STORED text of the tasks whose index holds the words. Whether a task
  *   still holds them with secrets masked is the caller's judgement (`WorkSearchService`), so a search is no way to guess a secret.
  */
-import { type Deadline, excerptSql, ftsMatch, milliseconds, searchTerms } from '@ferretry/std';
+import { type Deadline, ftsMatch, heldSql, longSql, milliseconds, searchTerms, wholeSql } from '@ferretry/std';
 import type { Clock } from '@ferretry/kernel/contract';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
-import { TASK_INDEX_BATCH, TASK_INDEX_BUILT, TASK_INDEX_FROM, taskIndexBatch } from './task-search-schema.ts';
+import {
+  TASK_INDEX_BATCH,
+  TASK_INDEX_BUILT,
+  TASK_INDEX_FROM,
+  TASK_INDEX_WEIGHT,
+  fillBatchOf,
+  taskIndexBatch,
+} from './task-search-schema.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
 
 /** The most candidates one search judges, whatever the page. */
@@ -59,6 +66,17 @@ export interface TaskCandidate {
   readonly title: string;
   readonly summary: string;
   readonly updated_at: string;
+  /** The indexed body, as the candidate carries it: whole when short, EMPTY when long (see `flong`). */
+  readonly fbody: string;
+  /** The indexed notes, the same. */
+  readonly fnotes: string;
+  /** 1 when `fbody` or `fnotes` is too long to travel with a candidate: its text is read whole for the answer's page, never cut here. */
+  readonly flong: 0 | 1;
+}
+
+/** The texts of one task, WHOLE: what the answer's page reads once a hit is on it. */
+export interface TaskTexts {
+  readonly id: string;
   readonly fbody: string;
   readonly fnotes: string;
 }
@@ -135,15 +153,23 @@ const NUMBER = '(SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = tasks.id)';
 
 /**
  * The task rows and the indexed texts of these ids (by primary key and rowid): no history, no event windows. The index holds a
- * long text whole; a read of it is bounded: a short text as it is, a long one as its head and the excerpt round the words
- * (`excerptSql`, which asks for the one `MATCH` expression twice, once for each text).
+ * long text whole; a candidate carries a short text as it is and NOTHING of a long one (`flong`): a long text is read whole for the
+ * answer's page only (`textsOf`), masked, and only then cut, so no cut ever lands inside a secret.
  */
-const candidatesOf = (ids: readonly string[], match: string): Statement => ({
+const candidatesOf = (ids: readonly string[]): Statement => ({
   sql: `SELECT id, project, lane, category, dropped, owner, title, summary, updated_at,
-       ${excerptSql('tasks_fts', 'body', 3, NUMBER)} AS fbody,
-       ${excerptSql('tasks_fts', 'notes', 4, NUMBER)} AS fnotes
+       ${heldSql('tasks_fts', 'body', NUMBER)} AS fbody,
+       ${heldSql('tasks_fts', 'notes', NUMBER)} AS fnotes,
+       ${longSql('tasks_fts', ['body', 'notes'], NUMBER)} AS flong
   FROM tasks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-  params: [match, match, ...ids],
+  params: ids,
+});
+
+/** The indexed texts of these ids, WHOLE (each is bounded by its field's limit in the contract). */
+const textsOf = (ids: readonly string[]): Statement => ({
+  sql: `SELECT id, ${wholeSql('tasks_fts', 'body', NUMBER)} AS fbody, ${wholeSql('tasks_fts', 'notes', NUMBER)} AS fnotes
+  FROM tasks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+  params: ids,
 });
 
 /** One match of the window: the task id and the index's BM25 rank (lower is better). */
@@ -200,7 +226,7 @@ export class TaskSearch {
     for (const row of [...(named.ok ? named.value : []), ...found.slice(0, request.limit)])
       if (!ranked.has(row.id)) ranked.set(row.id, row);
     if (ranked.size === 0) return { rows: [], more, partial: late };
-    const read = await this.#candidates([...ranked.keys()], match, request.deadline);
+    const read = await this.#candidates([...ranked.keys()], request.deadline);
     // The window's own order, the named task first: the same for every page.
     const rows = [...ranked.values()].flatMap(({ id, rank }): TaskHit[] => {
       const candidate = read.rows.get(id);
@@ -209,6 +235,26 @@ export class TaskSearch {
         : [{ ...candidate, relevance: Math.max(0, -rank), ...(namedIds.has(id) ? { named: true as const } : {}) }];
     });
     return { rows, more: more && rows.length > 0, partial: late || read.late };
+  }
+
+  /**
+   * The indexed texts of these tasks WHOLE, for the answer's page: the few rows a person is shown, each text bounded by its field's
+   * limit. A read that comes back too large for the worker's page is halved; a task whose text still does not fit, or whose read was
+   * late, is missing from the answer (its hit then shows its title), never an error and never a cut text.
+   */
+  async texts(ids: readonly string[], deadline: Deadline): Promise<ReadonlyMap<string, TaskTexts>> {
+    const found = new Map<string, TaskTexts>();
+    const take = async (chunk: readonly string[]): Promise<void> => {
+      const read = await this.#read<TaskTexts>(textsOf(chunk), deadline);
+      if (read.ok) {
+        for (const row of read.value) found.set(row.id, row);
+      } else if (read.kind === 'too-large' && chunk.length > 1) {
+        const half = Math.ceil(chunk.length / 2);
+        await Promise.all([take(chunk.slice(0, half)), take(chunk.slice(half))]);
+      }
+    };
+    await take(ids);
+    return found;
   }
 
   /** Waits for the fill in flight, if one is. For an orderly shutdown and for tests. */
@@ -255,9 +301,10 @@ export class TaskSearch {
   }
 
   /**
-   * The index from the tasks, in bounded batches that start where the last stopped (`TASK_INDEX_FROM`): read the next
-   * {@link TASK_INDEX_BATCH} board-order keys, fill them in ONE short transaction, give the worker back, and go on. A read queued
-   * behind the job waits for a batch, never for the board.
+   * The index from the tasks, in batches bounded by WORK that start where the last stopped (`TASK_INDEX_FROM`): take the next
+   * board-order keys until the text they index reaches FILL_BATCH_BYTES or they are {@link TASK_INDEX_BATCH}, whichever comes
+   * first ({@link fillBatchOf}), fill them in ONE short transaction, give the worker back, and go on. A read queued behind the job
+   * waits for one bounded batch, never for the board, however long the briefs are.
    */
   async #fill(): Promise<void> {
     const state = await this.#state<{ name: string; value: string }>(
@@ -267,12 +314,13 @@ export class TaskSearch {
     if (state.some(row => row.name === TASK_INDEX_BUILT)) return;
     let after = state.find(row => row.name === TASK_INDEX_FROM)?.value ?? '';
     for (;;) {
-      const keys = await this.#state<{ idk: string }>(
-        `SELECT idk FROM tasks WHERE archived_at IS NULL AND idk > ? ORDER BY idk LIMIT ${String(TASK_INDEX_BATCH)}`,
+      const rows = await this.#state<{ idk: string; weight: number }>(
+        `SELECT idk, ${TASK_INDEX_WEIGHT} AS weight FROM tasks WHERE archived_at IS NULL AND idk > ? ORDER BY idk LIMIT ${String(TASK_INDEX_BATCH)}`,
         [after],
       );
-      const last = keys.length < TASK_INDEX_BATCH;
-      const through = last ? undefined : keys[keys.length - 1]?.idk;
+      const taken = fillBatchOf(rows);
+      const last = taken.length === rows.length && rows.length < TASK_INDEX_BATCH;
+      const through = last ? undefined : taken[taken.length - 1]?.idk;
       const key = `task-index:${crypto.randomUUID()}`;
       const done = await this.db.mutate({
         request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
@@ -306,13 +354,12 @@ export class TaskSearch {
   /** The candidates, by id, in parallel chunks that are halved while one comes back too large; a chunk that is late is skipped. */
   async #candidates(
     ids: readonly string[],
-    match: string,
     deadline: Deadline,
   ): Promise<{ readonly rows: ReadonlyMap<string, TaskCandidate>; readonly late: boolean }> {
     const rows = new Map<string, TaskCandidate>();
     let late = false;
     const take = async (chunk: readonly string[]): Promise<void> => {
-      const read = await this.#read<TaskCandidate>(candidatesOf(chunk, match), deadline);
+      const read = await this.#read<TaskCandidate>(candidatesOf(chunk), deadline);
       if (read.ok) {
         for (const row of read.value) rows.set(row.id, row);
       } else if (read.kind === 'too-large' && chunk.length > 1) {

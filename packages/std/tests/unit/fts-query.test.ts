@@ -2,9 +2,10 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import {
   foldPlural,
-  EXCERPT_HEAD,
-  EXCERPT_HOLDS,
-  excerptSql,
+  HELD_CHARS,
+  heldSql,
+  longSql,
+  wholeSql,
   ftsMatch,
   holdsTerms,
   MAX_FTS_TERM_LENGTH,
@@ -140,50 +141,40 @@ describe('foldPlural', () => {
   });
 });
 
-describe('excerptSql', () => {
-  const read = (rows: ReadonlyMap<number, string>, q: string): string[] => {
+describe('heldSql, longSql and wholeSql', () => {
+  const read = (rows: ReadonlyMap<number, string>): { held: string; long: number; whole: string }[] => {
     const db = new Database(':memory:');
     try {
       db.run("CREATE VIRTUAL TABLE t USING fts5(a, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')");
       for (const [at, text] of rows) db.run('INSERT INTO t (rowid, a, body) VALUES (?, ?, ?)', [at, 'x', text]);
-      const match = ftsMatch(searchTerms(q)) ?? '';
       return db
-        .query<{ text: string }, [string, string]>(
-          `SELECT ${excerptSql('t', 'body', 1, 'r.rowid')} AS text FROM t r WHERE t MATCH ? ORDER BY r.rowid`,
+        .query<{ held: string; long: number; whole: string }, []>(
+          `SELECT ${heldSql('t', 'body', 'r.rowid')} AS held, ${longSql('t', ['a', 'body'], 'r.rowid')} AS long, ${wholeSql('t', 'body', 'r.rowid')} AS whole FROM t r ORDER BY r.rowid`,
         )
-        .all(match, match)
-        .map(row => row.text);
+        .all();
     } finally {
       db.close();
     }
   };
 
-  it('should read a short text whole', () => {
+  it('should carry a short text whole and say it is not long', () => {
     const short = 'plain text marigold';
-    expect(read(new Map([[1, short]]), 'marigold')).toEqual([short]);
+    expect(read(new Map([[1, short]]))).toEqual([{ held: short, long: 0, whole: short }]);
   });
 
-  it('should read a long text as its head and the excerpt round a word far past it, so the word is still shown', () => {
-    const long = `${'preflight '.repeat(2_000)}marigoldtail ${'cooldown '.repeat(2_000)}`;
-    const [text] = read(new Map([[1, long]]), 'marigoldtail');
-    expect(long.length).toBeGreaterThan(EXCERPT_HOLDS);
-    expect(text).toContain('marigoldtail');
-    expect(text?.startsWith(long.slice(0, EXCERPT_HEAD))).toBe(true);
-    expect(text?.length).toBeLessThan(EXCERPT_HOLDS);
+  it('should carry nothing of a long text, say it is long, and still read it whole when asked', () => {
+    const long = `${'preflight '.repeat(2_000)}marigoldtail`;
+    expect(long.length).toBeGreaterThan(HELD_CHARS);
+    expect(read(new Map([[1, long]]))).toEqual([{ held: '', long: 1, whole: long }]);
   });
 
-  it('should read only the head when the match is in another column', () => {
+  it('should say a row is long when any of the columns asked about is', () => {
     const db = new Database(':memory:');
     try {
       db.run('CREATE VIRTUAL TABLE t USING fts5(a, body)');
-      db.run('INSERT INTO t (rowid, a, body) VALUES (1, ?, ?)', ['marigold', 'word '.repeat(2_000)]);
-      const row = db
-        .query<{ text: string }, [string, string]>(
-          `SELECT ${excerptSql('t', 'body', 1, '1')} AS text FROM t WHERE t MATCH ?`,
-        )
-        .get('a: marigold', 'a: marigold');
-      expect(row?.text.startsWith('word word')).toBe(true);
-      expect(row?.text.length).toBeLessThan(EXCERPT_HOLDS);
+      db.run('INSERT INTO t (rowid, a, body) VALUES (1, ?, ?)', ['word '.repeat(2_000), 'short']);
+      const row = db.query<{ long: number }, []>(`SELECT ${longSql('t', ['a', 'body'], '1')} AS long`).get();
+      expect(row?.long).toBe(1);
     } finally {
       db.close();
     }

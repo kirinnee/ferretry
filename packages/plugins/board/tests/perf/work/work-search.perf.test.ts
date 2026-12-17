@@ -121,6 +121,7 @@ beforeAll(async () => {
         { snapshot: async () => ({ cards: [], laneSets: new Map() }) },
         {
           find: async request => await taskSearch.find(request),
+          texts: async (ids, deadline) => await taskSearch.texts(ids, deadline),
           laneSets: async () => new Map(),
         },
       ),

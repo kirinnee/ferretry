@@ -66,23 +66,24 @@ export const holdsTerms = (text: string, terms: readonly string[]): boolean => {
   });
 };
 
-/** An indexed column is read whole up to this many characters; longer text is read as its head and the excerpt the words sit in. */
-export const EXCERPT_HOLDS = 4_000;
-/** The characters of the start of a long text a search reads. */
-export const EXCERPT_HEAD = 1_000;
-/** The words of context FTS5 puts in the excerpt (its own limit is 64). */
-export const EXCERPT_TOKENS = 48;
+/** An indexed column travels with a candidate whole up to this many characters; a longer one does not travel at all (see {@link longSql}). */
+export const HELD_CHARS = 4_000;
 
 /**
- * SQL for the text of one indexed column as a SEARCH reads it, so an index can hold the text WHOLE while a read of its candidates
- * stays small: the text itself when it is short, else its first {@link EXCERPT_HEAD} characters and the excerpt of
- * {@link EXCERPT_TOKENS} words round the match (FTS5's own `snippet`), so a word far into a long text is still shown, and judged,
- * where it stands. The read of a candidate is bounded by this; what the index MATCHES is not clipped by anything.
+ * SQL for the text of one indexed column as a search READS a candidate: the text itself when it is short, else nothing. A long text
+ * is never cut by the store: a cut piece can hold half of a secret that the vault can only mask whole, so a long text is read WHOLE,
+ * for the page of an answer only, and masked before anything is cut from it (the search's second read, {@link wholeSql}). What the
+ * index MATCHES is not limited by any of this.
  *
- * `table` is the FTS5 table, `column` and `index` the column's name and position in it, `rowid` an SQL expression for the row. The
- * expression holds ONE `?`: the `MATCH` expression of the search, the one the index was asked with.
+ * `table` is the FTS5 table, `column` the column's name and `rowid` an SQL expression for the row.
  */
-export const excerptSql = (table: string, column: string, index: number, rowid: string): string =>
-  `(SELECT CASE WHEN length(f.${column}) <= ${String(EXCERPT_HOLDS)} THEN f.${column}
-      ELSE substr(f.${column}, 1, ${String(EXCERPT_HEAD)}) || ' … ' || coalesce((SELECT snippet(${table}, ${String(index)}, '', '', ' … ', ${String(EXCERPT_TOKENS)}) FROM ${table} WHERE ${table} MATCH ? AND rowid = f.rowid), '') END
-     FROM ${table} f WHERE f.rowid = ${rowid})`;
+export const heldSql = (table: string, column: string, rowid: string): string =>
+  `(SELECT CASE WHEN length(f.${column}) <= ${String(HELD_CHARS)} THEN f.${column} ELSE '' END FROM ${table} f WHERE f.rowid = ${rowid})`;
+
+/** SQL for 1 when any of these columns of the row is longer than {@link HELD_CHARS} (so {@link heldSql} gave nothing for it), else 0. */
+export const longSql = (table: string, columns: readonly string[], rowid: string): string =>
+  `(SELECT CASE WHEN ${columns.map(column => `length(f.${column}) > ${String(HELD_CHARS)}`).join(' OR ')} THEN 1 ELSE 0 END FROM ${table} f WHERE f.rowid = ${rowid})`;
+
+/** SQL for the text of one indexed column WHOLE: only for the few rows of an answer's page, bounded by the field's own limit in the contract. */
+export const wholeSql = (table: string, column: string, rowid: string): string =>
+  `(SELECT f.${column} FROM ${table} f WHERE f.rowid = ${rowid})`;

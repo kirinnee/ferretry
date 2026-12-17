@@ -3,11 +3,13 @@ import {
   type Deadline,
   deadlineIn,
   deadlineShare,
-  excerptSql,
   ftsMatch,
+  heldSql,
   holdsTerms,
+  longSql,
   raceDeadline,
   searchTerms,
+  wholeSql,
 } from '@ferretry/std';
 import { FERRET_NOTICE_SENTENCES } from '../../contract/ferret-notice.ts';
 import {
@@ -72,7 +74,13 @@ interface Match {
 }
 
 /** A candidate as read: the list columns, when it closed, and the INDEXED text it was found by. */
-type Candidate = FoundDb & { readonly closed_at: string | null; readonly fbody: string; readonly ftabs: string };
+type Candidate = FoundDb & {
+  readonly closed_at: string | null;
+  readonly fbody: string;
+  readonly ftabs: string;
+  /** 1 when the body or the tabs are too long to travel with a candidate (and are empty here). */
+  readonly flong: 0 | 1;
+};
 
 /** What a ferret caller's audience is made of: the boards it may read, and the ferrets whose asks it reads as notices. */
 export interface Audience {
@@ -104,6 +112,10 @@ export function searchPlans(
     const params: unknown[] = [...extra];
     if (query.state === 'open') where.push('open = 1');
     else if (query.state === 'closed') where.push('open = 0');
+    if (query.whole !== undefined) {
+      where.push('rowid IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(query.whole.map(id => Number(id.slice(1)))));
+    }
     if (query.topic !== undefined) {
       const board = query.topic.slice(0, query.topic.indexOf('/'));
       where.push('rowid = ?', '(board = ? OR about = ?)');
@@ -182,14 +194,19 @@ export function searchPlans(
 }
 
 /**
- * The ask rows and the indexed texts of these ids (by primary key and rowid). The index holds a long text whole; a read of it is
- * bounded: a short text as it is, a long one as its head and the excerpt round the words (`excerptSql`, which asks for the one
- * `MATCH` expression twice, once for each text).
+ * The ask rows and the indexed texts of these ids (by primary key and rowid). The index holds a long text whole; a candidate
+ * carries a short text as it is and NOTHING of a long one (`flong`): the store never cuts a text, because a cut can land inside a
+ * secret the vault can only mask whole. `whole` reads the texts uncut (the few asks of an answer's page, each text bounded by its
+ * contract limit), to be masked first and cut after.
  */
-const candidatesOf = (ids: readonly number[], match: string): Plan => ({
-  sql: `SELECT ${FIND_COLUMNS}, closed_at, ${excerptSql('asks_fts', 'body', 2, 'asks.id')} AS fbody, ${excerptSql('asks_fts', 'tabs', 3, 'asks.id')} AS ftabs FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-  params: [match, match, ...ids],
-});
+const candidatesOf = (ids: readonly number[], whole: boolean): Plan => {
+  const text = (column: string): string =>
+    whole ? wholeSql('asks_fts', column, 'asks.id') : heldSql('asks_fts', column, 'asks.id');
+  return {
+    sql: `SELECT ${FIND_COLUMNS}, closed_at, ${text('body')} AS fbody, ${text('tabs')} AS ftabs, ${longSql('asks_fts', ['body', 'tabs'], 'asks.id')} AS flong FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+    params: ids,
+  };
+};
 
 /** The distinct boards (ferrets) asks stand on (raised by one, or about one), one keyset page after `after`. */
 const boardsAfter = (after: string): Plan => ({
@@ -242,7 +259,7 @@ export class AskSearch {
       if (reached.audience.boards.length === 0) return late ? { hits: [], more: true, partial: true } : NONE;
       audience = reached.audience;
     }
-    const plans = searchPlans(query, terms, audience);
+    const plans = searchPlans(query, terms, audience, query.whole === undefined ? undefined : query.whole.length);
     const [window, named] = await Promise.all([
       this.#ids(plans.page, deadline),
       plans.named === undefined ? Promise.resolve({ matches: [], late: false }) : this.#ids(plans.named, deadline),
@@ -257,11 +274,11 @@ export class AskSearch {
         ? { rows: new Map<number, Candidate>(), late: false }
         : await this.#read(
             cut.map(m => m.id),
-            ftsMatch(terms, OWNER_COLUMNS) ?? '',
+            query.whole !== undefined,
             deadline,
           );
     late ||= read.late;
-    const kept = await this.#judged(cut, read.rows, namedIds, terms);
+    const kept = await this.#judged(cut, read.rows, namedIds, terms, query.whole !== undefined);
     // `more` says the window held asks beyond the page, or that a read ran out of time before they were all read.
     return {
       hits: kept.slice(0, query.limit),
@@ -276,6 +293,7 @@ export class AskSearch {
     rows: ReadonlyMap<number, Candidate>,
     namedIds: ReadonlySet<number>,
     terms: readonly string[],
+    whole: boolean,
   ): Promise<AskSearchHit[]> {
     const now = this.deps.clock.now();
     return await this.#masked(async scope => {
@@ -285,20 +303,28 @@ export class AskSearch {
         if (row === undefined) continue;
         const shown = match.notice === 1 ? projected(row) : row;
         const masked = maskRow(shown, scope);
-        const body = scope.text(shown.fbody);
-        const tabs = scope.text(shown.ftabs);
+        const body = await maskedText(scope, shown.fbody);
+        const tabs = await maskedText(scope, shown.ftabs);
         // Text the vault left exactly as stored is what the index matched, and a notice is fixed public words: only text the
-        // vault changed is judged again, and only to take a hit away.
+        // vault changed is judged again, and only to take a hit away. A hit with a long text (not carried here, so this is not
+        // all of its text) is never judged on what is here: it is kept, and judged on its whole text when it reaches a page (`whole`).
         const unchanged =
           match.notice === 1 || (masked.title === row.title && body === row.fbody && tabs === row.ftabs);
-        if (!unchanged && !holdsTerms(`A${match.id} ${masked.title} ${body} ${tabs}`, terms)) continue;
+        const gone =
+          (whole || row.flong === 0) &&
+          !unchanged &&
+          !holdsTerms(`A${match.id} ${masked.title} ${body} ${tabs}`, terms);
+        // A search drops it; a whole read says so, so the caller drops it from the page it is settling.
+        if (gone && !whole) continue;
         kept.push({
           ask: toRow(masked, now),
-          body,
-          tabs,
+          body: gone ? '' : body,
+          tabs: gone ? '' : tabs,
+          ...(gone ? { gone: true as const } : {}),
           updatedAt: row.closed_at ?? row.raised_at,
           relevance: Math.max(0, -match.rank),
           ...(namedIds.has(match.id) ? { named: true as const } : {}),
+          ...(row.flong === 1 ? { long: true as const } : {}),
         });
       }
       return kept;
@@ -407,7 +433,7 @@ export class AskSearch {
    */
   async #read(
     ids: readonly number[],
-    match: string,
+    whole: boolean,
     deadline: Deadline,
   ): Promise<{ readonly rows: ReadonlyMap<number, Candidate>; readonly late: boolean }> {
     const rows = new Map<number, Candidate>();
@@ -419,7 +445,7 @@ export class AskSearch {
         return;
       }
       try {
-        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk, match), deadlineMs: left }))
+        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk, whole), deadlineMs: left }))
           rows.set(row.id, row);
       } catch (error) {
         if (isTooLarge(error) && chunk.length > 1) {
@@ -464,4 +490,9 @@ const projected = (row: Candidate): Candidate => ({
   why_head: FERRET_NOTICE_SENTENCES.why,
   fbody: `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}`,
   ftabs: '',
+  flong: 0,
 });
+
+/** A text masked: a long one is sliced by work with the event loop handed back (the scope's `textAsync`), a short one is masked at once. */
+const maskedText = async (scope: RedactionScope, text: string): Promise<string> =>
+  scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);

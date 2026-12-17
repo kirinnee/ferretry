@@ -18,7 +18,7 @@
  *
  * The first search waits for the first full build; {@link warm} starts it at boot so it rarely has to.
  */
-import { type Deadline, deadlineIn, holdsTerms, raceDeadline, searchTerms } from '@ferretry/std';
+import { type Deadline, deadlineIn, raceDeadline, searchTerms } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
   MAX_WORK_SEARCH_REACH,
@@ -27,14 +27,14 @@ import {
   type WorkRelatedResponse,
   type WorkSearchQuery,
   type WorkSearchResponse,
-  type RankedWork,
   type WorkSource,
   type WorkSourceAnswer,
   type WorkSourceSearch,
   WORK_SEARCH_CLOSED_WINDOW_DAYS,
 } from '../../../contract/index.ts';
 import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
-import { type DirectHit, ID_SCORE, type UnaskedRarity, WorkIndex } from './work-index.ts';
+import { MAX_SETTLE_ROUNDS, hitsOf, judged, settle } from './direct.ts';
+import { type UnaskedRarity, WorkIndex } from './work-index.ts';
 
 /** The candidates one indexed source is asked for in one search: the same window for every page, so a page never changes what is ranked. */
 const MAX_CANDIDATES = 300;
@@ -157,10 +157,10 @@ export class WorkSearchService {
    */
   // read-scoped: none — the scope is opened inside: every hit is re-judged in one redaction read, on text scrubbed now
   async search(query: WorkSearchQuery, caller: WorkSearchCaller = {}): Promise<WorkSearchResponse> {
-    // A page after the first is judged at the instant its search began (the cursor carries it): the window of closed work and how
-    // recent a hit is must not move between pages, or a page repeats or skips what the one before it showed.
-    const now = this.ports.now();
-    const nowMs = query.asOf === undefined ? now : Math.min(query.asOf, now);
+    // ONE INSTANT for the whole walk: the first page fixes it (now) and every cursor carries it, and every page judges the window of
+    // closed work and how recent a hit is AT THAT INSTANT, never at the clock of the moment: a clock that was set back between two
+    // pages must not let in work the first page left out, or a page repeats or skips what the one before it showed.
+    const nowMs = query.asOf ?? this.ports.now();
     const deadline = deadlineIn(this.ports.budgetMs ?? WORK_SEARCH_BUDGET_MS);
     const reachable = this.sources().filter(
       source => source.holds === undefined || query.kind === undefined || source.holds === query.kind,
@@ -197,12 +197,27 @@ export class WorkSearchService {
       // What a store's index matched for THIS search is ranked where it stands (its relevance, then open and recent): it is never
       // matched again and never put into an index.
       const terms = searchTerms(query.q);
-      const direct = await masked(answers, scrub, terms);
-      const before = await masked(older, scrub, terms);
+      const asking = (list: readonly WorkSourceAnswer[]) =>
+        list.flatMap((answer, at) => (asked[at] === undefined ? [] : [{ source: asked[at], answer }]));
+      let direct = await judged(asking(answers), scrub, terms);
+      const before = await judged(asking(older), scrub, terms);
+      let found = now.search(query, nowMs, hitsOf(direct));
+      // A candidate's long text was not carried (a store never cuts a text): the ones on the page are read WHOLE, masked as a whole,
+      // judged, and only then cut into a line. A removal moves the ranking, so the page is settled again (a few rounds at most).
+      const read = async (source: WorkSource, ids: readonly string[]) =>
+        await this.textsOf(source, ids, query, caller, deadline);
+      for (let round = 0; round < MAX_SETTLE_ROUNDS; round += 1) {
+        const onPage = new Set(found.hits.map(hit => `${hit.kind}:${hit.id}`));
+        const settled = await settle(direct, onPage, { scrub, terms, read });
+        if (settled === undefined) break;
+        direct = settled.entries;
+        found = now.search(query, nowMs, hitsOf(direct));
+        if (!settled.removed) break;
+      }
       return {
-        found: now.search(query, nowMs, direct),
+        found,
         // The older matches are counted as they stand now (masked, and under the query's own filters), never by the window.
-        hidden: new WorkIndex().search({ ...query, all: true, offset: 0, limit: 1 }, nowMs, before).total,
+        hidden: new WorkIndex().search({ ...query, all: true, offset: 0, limit: 1 }, nowMs, hitsOf(before)).total,
       };
     });
     const partial = [...answers, ...older].some(answer => answer.partial) || topic.kind === 'late';
@@ -228,6 +243,32 @@ export class WorkSearchService {
       ...(building ? { building } : {}),
       ...(next === undefined ? {} : { next }),
     };
+  }
+
+  /**
+   * The WHOLE texts of some pieces of work of one source, by id: what its candidates did not carry. A source that cannot give them, a
+   * read that fails or one that comes back late reads as no text at all (said once); the hit then shows a line from its short texts.
+   */
+  private async textsOf(
+    source: WorkSource,
+    ids: readonly string[],
+    query: WorkSearchQuery,
+    caller: WorkSearchCaller,
+    deadline: Deadline,
+  ): Promise<ReadonlyMap<string, RawWork['fields'] | null>> {
+    try {
+      return (
+        (await source.texts?.({
+          ids,
+          q: query.q,
+          ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
+          deadline,
+        })) ?? new Map()
+      );
+    } catch (error) {
+      this.ports.warn(`work search could not read the texts of ${source.id}: ${message(error)}`);
+      return new Map();
+    }
   }
 
   /** The topic a search is filtered by, as a qualified key: a bare id is resolved against the asks store, as the caller may read it. */
@@ -490,52 +531,5 @@ export class WorkSearchService {
     await this.tail;
   }
 }
-
-/** What an answer's best match scores once its relevance is read against its own best: a store's BM25 is comparable only within the store. */
-const SCORE_SCALE = 10;
-
-/**
- * Every candidate the stores' indexes matched, masked with the values known now, each with the score its rank earned.
- *
- * The index is the one matcher: a candidate stays whether or not this function can read the words in it. The ONE judgement made
- * here is the secret guard: a candidate whose text the vault CHANGED (it held a secret value) must still hold every word once
- * masked, so a hit never tells that a secret appears in a piece of work. Text the vault left alone is never judged.
- */
-const masked = async (
-  answers: readonly WorkSourceAnswer[],
-  scrub: ScrubText,
-  terms: readonly string[],
-): Promise<DirectHit[]> => {
-  const hits: DirectHit[] = [];
-  for (const { works } of answers) {
-    const kept: Array<{ readonly ranked: RankedWork; readonly document: WorkDocument }> = [];
-    for (const ranked of works) {
-      const document = await scrubbedWorkDocument(ranked.work, scrub);
-      if (ranked.named !== true && changed(ranked.work, document) && !holdsTerms(textOf(document), terms)) continue;
-      kept.push({ ranked, document });
-    }
-    // Read against the best that SURVIVED, so a candidate the guard took away moves no other score: it reads like an absent one.
-    const best = Math.max(0, ...kept.map(({ ranked }) => ranked.relevance));
-    for (const { ranked, document } of kept)
-      hits.push({
-        document,
-        named: ranked.named === true,
-        score: ranked.named === true ? ID_SCORE : SCORE_SCALE * (best > 0 ? ranked.relevance / best : 1),
-      });
-  }
-  return hits;
-};
-
-/** Whether masking changed the title or any field of a piece of work. */
-const changed = (raw: RawWork, document: WorkDocument): boolean =>
-  raw.identity.title !== document.identity.title ||
-  raw.fields.some(([field, text]) => {
-    const trimmed = text?.trim() ?? '';
-    return trimmed.length > 0 && document.fields.find(candidate => candidate.field === field)?.text !== trimmed;
-  });
-
-/** The words of a document the guard reads: its id, its title and every field. */
-const textOf = (document: WorkDocument): string =>
-  [document.identity.id, document.identity.title, ...document.fields.map(field => field.text)].join(' ');
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

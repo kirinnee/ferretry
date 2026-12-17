@@ -1,8 +1,14 @@
 import { type Deadline, instantFromEpochMs, raceDeadline } from '@ferretry/std';
-import type { RawWork, WorkSource, WorkSourceAnswer, WorkSourceSearch } from '@ferretry/plugin-conversation/contract';
+import type {
+  RawWork,
+  WorkSource,
+  WorkSourceAnswer,
+  WorkSourceSearch,
+  WorkSourceTexts,
+} from '@ferretry/plugin-conversation/contract';
 import type { Task, LaneSet } from '../../contract/index.ts';
 import type { LaneSets } from '../lib/board/index.ts';
-import type { TaskCandidate, TaskHit } from './store/task-search.ts';
+import type { TaskCandidate, TaskHit, TaskTexts } from './store/task-search.ts';
 
 /** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
 export interface BoardTasks {
@@ -28,6 +34,8 @@ export interface BoardSearch {
     readonly building?: true;
   }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
+  /** The indexed texts of these tasks WHOLE, for an answer's page. A task not in the answer could not be read in time or does not fit a read. */
+  texts(ids: readonly string[], deadline: Deadline): Promise<ReadonlyMap<string, TaskTexts>>;
 }
 
 const joined = (texts: readonly (string | null | undefined)[]): string =>
@@ -138,6 +146,21 @@ export class BoardWorkSource implements WorkSource {
     private readonly board: BoardTasks,
     indexed?: BoardSearch,
   ) {
+    this.texts =
+      indexed === undefined
+        ? undefined
+        : async request => {
+            const read = await indexed.texts(request.ids, request.deadline);
+            return new Map(
+              [...read].map(([id, row]) => [
+                id,
+                [
+                  ['body', row.fbody],
+                  ['note', row.fnotes],
+                ],
+              ]),
+            );
+          };
     this.search =
       indexed === undefined
         ? undefined
@@ -165,6 +188,7 @@ export class BoardWorkSource implements WorkSource {
                 work: candidateWork(row, laneSets.get(row.project as never)),
                 relevance: row.relevance,
                 ...(row.named === true ? { named: true as const } : {}),
+                ...(row.flong === 1 ? { long: true as const } : {}),
               })),
               more: hits.more,
               partial: hits.partial,
@@ -172,6 +196,9 @@ export class BoardWorkSource implements WorkSource {
             };
           };
   }
+
+  /** The long texts the candidates did not carry, whole, for the answer's page: absent without an index. */
+  readonly texts: ((request: WorkSourceTexts) => Promise<ReadonlyMap<string, RawWork['fields']>>) | undefined;
 
   async list(): Promise<readonly RawWork[]> {
     const { cards: tasks, laneSets } = await this.board.snapshot();

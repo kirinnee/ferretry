@@ -120,9 +120,8 @@ describe('the board task search', () => {
       {
         page: async (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => {
           if (sql.includes('FROM tasks WHERE id IN')) {
-            // the two `MATCH` expressions come first, then the ids
-            sizes.push((params?.length ?? 0) - 2);
-            if ((params?.length ?? 0) - 2 > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
+            sizes.push(params?.length ?? 0);
+            if ((params?.length ?? 0) > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
           }
           return await rig.db.page(sql, params, options);
         },

@@ -791,6 +791,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     counts,
     workSource: new BoardWorkSource(service, {
       find: async request => await taskSearch.find(request),
+      texts: async (ids, deadline) => await taskSearch.texts(ids, deadline),
       laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
     }),
     lanes,

@@ -1,7 +1,7 @@
 import { AskIdSchema, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
-import type { WorkSource, WorkSourceAnswer, WorkSourceSearch } from '../../../contract/index.ts';
+import type { WorkSource, WorkSourceAnswer, WorkSourceSearch, WorkSourceTexts } from '../../../contract/index.ts';
 
 /** What work search needs of Asks: one page of summary rows at a time. */
 export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show' | 'search'>;
@@ -103,10 +103,41 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
                 ),
                 relevance: hit.relevance,
                 ...(hit.named === true ? { named: true as const } : {}),
+                ...(hit.long === true ? { long: true as const } : {}),
               })),
               more: answer.more,
               partial: answer.partial,
             };
+          },
+        }),
+    // The texts a candidate did not carry, whole, for the answer's page: the same search, for these asks, judged and authorized alike.
+    ...(search === undefined
+      ? {}
+      : {
+          // read-scoped: none — Asks answers masked text; the service masks it again before it cuts a line from it
+          texts: async (request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>> => {
+            const answer = await search(
+              {
+                q: request.q,
+                state: 'all',
+                limit: request.ids.length,
+                whole: [...request.ids],
+                ...(request.caller === undefined ? {} : { caller: request.caller }),
+              },
+              { deadline: request.deadline },
+            );
+            return new Map(
+              answer.hits.map(hit => [
+                hit.ask.id,
+                // Masked, the ask no longer holds the words: it reads like an ask that never matched.
+                hit.gone === true
+                  ? null
+                  : [
+                      ['body', hit.body],
+                      ['note', hit.tabs],
+                    ],
+              ]),
+            );
           },
         }),
     lookup: async query => {

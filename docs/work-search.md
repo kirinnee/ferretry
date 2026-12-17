@@ -85,13 +85,18 @@ very write that changes a task, an agenda item or one of its tabs, and a search 
 
 Both are **appended schema statements**, so there is no format step. **Nothing is cut in the index**: the contract bounds every field (a tab set is at
 most 200,000 characters, an agenda's context 64,000, a task's brief 64 KiB), so a word anywhere in what a person wrote is found. What a search READS of
-a long text is what is bounded: a candidate's text comes back whole when it is at most 4,000 characters, else as its first 1,000 characters and the
-excerpt FTS5 cuts round the match (`excerptSql`), so the read stays small and the word is still shown, and judged by the secret guard, where it stands.
+a long text is what is bounded, and **no store ever cuts a text**, because a cut can land inside a secret that the vault can only mask whole: a
+candidate carries a text whole when it is at most 4,000 characters (`heldSql`) and NOTHING of a longer one (the candidate says `long`). The few
+hits of the answer's PAGE then have their long texts read WHOLE (`WorkSource.texts`, each bounded by its field's limit, halved until a read fits), masked
+as a whole by the vault, and only then is a line cut from the masked text (at most `SNIPPET_MAX_CHARS` = 300 characters, never tokens: one long token, an
+inline image or a hash, is one token). A text that could not be read in time or does not fit one read leaves its hit as it stands (a line from its short
+texts, else its title); it is never cut from unmasked text.
 The Asks tail fills a file that already holds asks (`ASK_INDEX_REBUILD`, ids are integers). **The Board's tail reads no task**: it creates
 the table and the triggers, so a file whose old tasks are odd or damaged still OPENS. A file that already holds tasks is filled by a
-**background job** (`TaskSearch`, `taskIndexBatch`): 200 tasks per batch, one short transaction each, in the board's order, the worker given
+**background job** (`TaskSearch`, `taskIndexBatch`): a batch is bounded by WORK, not by the count of tasks: at most `FILL_BATCH_BYTES` (128 KiB) of indexed text
+and at most 200 tasks, whichever comes first (a task longer than that is a batch of its own), one short transaction each, in the board's order, the worker given
 back between batches, progress and completion marked in `tasks_fts_state`. **No search or read ever runs the fill, and none waits for it**: a point
-read behind the job waits for one batch (measured at 5,000 tasks with 5.8 KB briefs: the slowest of 53 reads taken during the fill was 56-66 ms), and until
+read behind the job waits for one bounded batch (measured with VARIED briefs, which is what costs: 5,000 tasks of 5.8 KB, and 600 of 23 KB with 20 of 64 KB; see the fill bench), and until
 the job finishes a search answers `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept. The first
 search starts the job; a batch that fails stops it, said in the log, and a later search (at least 30 s on) starts it again where it stopped. A task written
 while the job runs is indexed by its trigger and skipped by the job. The fill reads every shape of body as stored (a
@@ -129,8 +134,9 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   summary above body above notes), then the newest id. The service masks them and ranks them in ONE order (the index's rank read
   against that store's own best, then open and recent, then the key); a page is a slice of that order, so pages are disjoint and
   complete. An answer names the next page as `next`, a cursor only the search that made it accepts (another search's is a
-  400); `offset` (at most 250) is still taken. **A cursor carries the instant its search began** (`<offset>.<asOf>.<digest>`), and every page is judged at that
-  instant (the 30-day window of closed work, how recent a hit is), so a page never moves because time did. **A cursor is only ever issued from a complete
+  400); `offset` (at most 250) is still taken. **A cursor carries the instant its search began** (`<offset>.<asOf>.<digest>`): the first page fixes it, and EVERY page, the
+  first included, judges the window of closed work and how recent a hit is at that carried instant, never at the clock of the moment, so a page never moves because
+  time did, a clock set back or forward between two pages included. **A cursor is only ever issued from a complete
   page**: a partial answer (a store busy, late or still building) has no `next` and `more` is false, because a cursor into a ranking that lacks what was not read
   would repeat or skip hits; ask the same request again. **Cursors reach every candidate of every store** (300 per store, 600 for two): `total`
   counts exactly what the cursors can reach, and `more` and `next` are the same fact (another page exists and can be asked for), never
@@ -156,6 +162,11 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
   is what keeps one query small.
+- **Masked, whole first.** A hit whose long text was not carried is judged when it reaches the page, on its WHOLE masked text: it stays while that
+  text still holds every word (an unrelated secret elsewhere in it takes nothing away), and is taken from the answer, and every score is read again as if it
+  had never been a candidate, when masking took the words away. Residual, declared: such a candidate beyond the page counts in `total` until it reaches one.
+- **The command bar** shows `building` and `partial` as "Still indexing, showing what is ready…" with the rows that are ready, asks again after
+  2 s (at most 5 times, and only while those words own the bar), and never lists such an answer as a finished empty result.
 - **Masked.** The index holds the STORED text. A candidate's text is read and masked by the vault; text the vault left as stored
   is what the index matched, and text it CHANGED must still hold every word (`holdsTerms`, the secret guard: it only ever removes
   a hit), so a hit never says that a secret appears in an item; the service masks it once more and ranks it where it stands (no

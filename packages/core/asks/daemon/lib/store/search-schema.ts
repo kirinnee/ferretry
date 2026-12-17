@@ -8,7 +8,7 @@
  * - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE (its title, why, recommendation, how-to-resolve, context,
  *   and EVERY tab in full: the contract bounds them, at 200,000 characters of tabs and 64,000 of context, so nothing the owner
  *   wrote is out of reach of a word search). The owner and a device search these columns. What a search READS of a long one is
- *   another matter and is bounded where it is read (`excerptSql`), never here.
+ *   another matter and is bounded where it is read (`heldSql`, `wholeSql`), never here.
  * - the FERRET's projection of a Warden ask (`notice`): the three fixed sentences a ferret reads in place of the ask
  *   (`FERRET_NOTICE_SENTENCES`, the very words `projectedRow` serves), plus `ident` (an id is not a secret). A ferret never
  *   searches `title`, `body` or `tabs` of a Warden ask, so what it finds is exactly what a read gives it.

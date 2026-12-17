@@ -6,6 +6,7 @@ import {
   type RankedWork,
   type WorkSourceAnswer,
   type WorkSourceSearch,
+  type WorkSourceTexts,
 } from '../../contract/index.ts';
 import { askKey, cardKey, workDocument, type RawWork, type WorkDocument } from '../../daemon/search/lib/documents.ts';
 import type { WorkField } from '../../daemon/search/lib/documents.ts';
@@ -127,8 +128,20 @@ export interface FakeIndexAnswer {
  */
 export class IndexedSource extends FakeSource {
   readonly asked: WorkSourceSearch[] = [];
+  /** What the answer's page asked for whole, by request. */
+  readonly textsAsked: WorkSourceTexts[] = [];
+  /**
+   * The WHOLE texts of the pieces of work whose texts are too long to travel with a candidate, by id: such a candidate is carried
+   * as `found` holds it (its long text absent), said `long`, and matched on its whole text, as the real index does.
+   */
+  readonly whole = new Map<string, RawWork['fields']>();
   found: FakeIndexAnswer;
   searchFails = false;
+  textsFail = false;
+  /** The ids whose whole text the source cannot give (late, or too large for one read). */
+  readonly textsMissing = new Set<string>();
+  /** The ids the source judged on their masked whole text and found no longer holding the words (as Asks does). */
+  readonly textsGone = new Set<string>();
 
   constructor(
     id: string,
@@ -146,9 +159,16 @@ export class IndexedSource extends FakeSource {
     const works: RankedWork[] = [];
     for (const work of this.found.works) {
       const named = request.named !== undefined && work.identity.id === request.named;
-      if (!named && !holdsTerms(storedText(work), terms)) continue;
+      const whole = this.whole.get(work.identity.id);
+      const stored = whole === undefined ? work : { ...work, fields: [...work.fields, ...whole] };
+      if (!named && !holdsTerms(storedText(stored), terms)) continue;
       const inTitle = holdsTerms(work.identity.title, terms);
-      works.push({ work, relevance: inTitle ? 2 : 1, ...(named ? { named: true as const } : {}) });
+      works.push({
+        work,
+        relevance: inTitle ? 2 : 1,
+        ...(named ? { named: true as const } : {}),
+        ...(whole === undefined ? {} : { long: true as const }),
+      });
     }
     return {
       works,
@@ -156,5 +176,16 @@ export class IndexedSource extends FakeSource {
       partial: this.found.partial,
       ...(this.found.building === true ? { building: true as const } : {}),
     };
+  }
+
+  async texts(request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>> {
+    this.textsAsked.push(request);
+    if (this.textsFail) throw new Error('the texts are unreadable');
+    return new Map(
+      request.ids.flatMap((id): [string, RawWork['fields'] | null][] => {
+        const whole = this.whole.get(id);
+        return whole === undefined || this.textsMissing.has(id) ? [] : [[id, this.textsGone.has(id) ? null : whole]];
+      }),
+    );
   }
 }

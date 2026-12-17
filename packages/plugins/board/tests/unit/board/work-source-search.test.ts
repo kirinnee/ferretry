@@ -20,6 +20,7 @@ const row = (over: Partial<TaskHit> = {}): TaskHit => ({
   updated_at: '2026-12-01T10:00:00.000Z',
   fbody: 'the body',
   fnotes: 'a note',
+  flong: 0,
   ...over,
 });
 
@@ -40,6 +41,10 @@ const searching = (
       calls.push(`laneSets ${projects.join(',')}`);
       return await laneSets(projects);
     },
+    texts: async ids => {
+      calls.push(`texts ${ids.join(',')}`);
+      return new Map(ids.map(id => [id, { id, fbody: `whole ${id}`, fnotes: 'whole notes' }]));
+    },
   };
   return { source: new BoardWorkSource(noBoard, port), calls, requests };
 };
@@ -50,6 +55,26 @@ describe('Board as an indexed work source', () => {
     const source = new BoardWorkSource(noBoard);
     expect(source.holds).toBe('card');
     expect(source.search).toBeUndefined();
+    expect(source.texts).toBeUndefined();
+  });
+
+  it('should say a task is long when its text did not travel, and read the texts of a page whole', async () => {
+    const { source, calls } = searching([row({ id: 'F1', fbody: '', flong: 1 }), row({ id: 'F2' })]);
+    const answer = await source.search?.(ask);
+    expect(answer?.works.map(ranked => ranked.long)).toEqual([true, undefined]);
+    const texts = await source.texts?.({ ids: ['F1'], q: 'one', deadline: deadlineIn(5_000) });
+    expect(texts).toEqual(
+      new Map([
+        [
+          'F1',
+          [
+            ['body', 'whole F1'],
+            ['note', 'whole notes'],
+          ],
+        ],
+      ]),
+    );
+    expect(calls).toContain('texts F1');
   });
 
   it('should answer the candidates of a search, best first, from the rows the index read: nothing is hydrated', async () => {

@@ -11,7 +11,7 @@ import type { Task } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
-import { taskIndexBatch } from '../../../daemon/adapters/store/task-search-schema.ts';
+import { FILL_BATCH_BYTES, fillBatchOf, taskIndexBatch } from '../../../daemon/adapters/store/task-search-schema.ts';
 import {
   MAX_TASK_CANDIDATES,
   TaskSearch as RealTaskSearch,
@@ -491,6 +491,7 @@ describe('the search', () => {
     expect(hits).toMatchObject({ more: false, partial: false });
     expect(hits.rows[1]).toMatchObject({ id: 'F1', title: 'Other', owner: 'lead', dropped: 0 });
     expect(hits.rows[1]?.fbody).toContain('mentions cache once');
+    expect(hits.rows[1]?.flong).toBe(0);
   });
 
   it('should hold ONE window and ONE order: three equal cards come out the same however many are asked for', async () => {
@@ -641,9 +642,8 @@ describe('the search', () => {
       page: async (sql, params) => {
         const rows = db.query(sql).all(...((params ?? []) as never[]));
         if (sql.includes('FROM tasks WHERE id IN')) {
-          // the two `MATCH` expressions come first, then the ids
-          reads.push((params?.length ?? 0) - 2);
-          if ((params?.length ?? 0) - 2 > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
+          reads.push(params?.length ?? 0);
+          if ((params?.length ?? 0) > 2) return err({ kind: 'too-large', bytes: 9, cap: 1 });
         }
         return ok(rows as never);
       },
@@ -714,5 +714,98 @@ describe('the plan', () => {
       expect(plan).toMatch(/SEARCH tasks USING (?:COVERING )?INDEX tasks_topic \(topic=\?\)/u);
       expect(plan).not.toMatch(/SCAN (?:tasks|c)\b(?! USING)/u);
     }
+  });
+});
+
+/** A long text of distinct words, so its index cost follows its length (a repeated phrase hides what a long brief costs). */
+const longText = (words: number, seed = 1): string =>
+  Array.from({ length: words }, (_, k) => `w${((k * 7919 + seed) % 100003).toString(36)}`).join(' ');
+
+describe('the fill is bounded by WORK, not by the number of tasks', () => {
+  it('should take at most FILL_BATCH_BYTES of text in one batch, whatever the number of tasks, and a task longer than that alone', () => {
+    const row = (idk: string, weight: number) => ({ idk, weight });
+    expect(fillBatchOf([])).toEqual([]);
+    expect(fillBatchOf([row('a', 10), row('b', 10)])).toEqual([row('a', 10), row('b', 10)]);
+    const half = FILL_BATCH_BYTES / 2;
+    expect(fillBatchOf([row('a', half), row('b', half), row('c', 1)]).map(r => r.idk)).toEqual(['a', 'b']);
+    expect(fillBatchOf([row('a', FILL_BATCH_BYTES * 4), row('b', 1)]).map(r => r.idk)).toEqual(['a']);
+  });
+
+  it('should hand the worker back after every few long briefs, never after 200 of them: a point read waits for one bounded batch', async () => {
+    const { db, tail } = legacyFile();
+    // 60 tasks with a 60,000-character brief each: 200 of them in one batch would be 12 MB of text in one transaction.
+    for (let n = 1; n <= 60; n += 1)
+      legacyRow(
+        db,
+        `F${String(n).padStart(4, '0')}`,
+        `long ${String(n)}`,
+        JSON.stringify({ brief: longText(8_000, n) }),
+      );
+    tail();
+    const seen: number[] = [];
+    const search = realSearch(db, { pause: async () => void seen.push(indexed(db)) });
+    await search.find(request('long'));
+    await search.settled();
+    const steps = seen.map((count, at) => count - (seen[at - 1] ?? 0));
+    expect(indexed(db)).toBe(60);
+    expect(steps.length).toBeGreaterThan(10);
+    // Each batch indexed at most FILL_BATCH_BYTES of brief (60,000 characters a task: three at the most), and never 200 tasks.
+    expect(Math.max(...steps)).toBeLessThanOrEqual(Math.max(1, Math.floor(FILL_BATCH_BYTES / 60_000)) + 1);
+    expect((await search.find(request('long', { limit: 1 }))).rows).toHaveLength(1);
+  });
+
+  it('should still fill short tasks 200 to a batch', async () => {
+    const { db } = legacyTasks(450);
+    const seen: number[] = [];
+    const search = realSearch(db, { pause: async () => void seen.push(indexed(db)) });
+    await search.find(request('plain'));
+    await search.settled();
+    expect(seen).toEqual([200, 400]);
+  });
+});
+
+describe('a long text is never cut here: a candidate carries a short text whole and nothing of a long one', () => {
+  const brief = `${longText(1_500)} sunflowerdiagram ${'x'.repeat(70_000)} ${longText(1_500, 7)}`;
+
+  it('should say a task is long, carry no text of it, and still find it by a word in its long text', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Plain', brief }));
+    put(db, boardTask({ id: 'F2', title: 'Short one', brief: 'sunflowerdiagram in a short brief' }));
+    const hits = await find(db, 'sunflowerdiagram');
+    expect(hits.partial).toBe(false);
+    const long = hits.rows.find(row => row.id === 'F1');
+    const short = hits.rows.find(row => row.id === 'F2');
+    expect(long).toMatchObject({ fbody: '', flong: 1 });
+    expect(short?.fbody).toContain('sunflowerdiagram in a short brief');
+    expect(short?.flong).toBe(0);
+  });
+
+  it('should read the whole text of the tasks of a page, uncut', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Plain', brief }));
+    const texts = await new TaskSearch(portOf(db)).texts(['F1', 'F9'], deadlineIn(10_000));
+    expect([...texts.keys()]).toEqual(['F1']);
+    expect(texts.get('F1')?.fbody).toContain(brief);
+  });
+
+  it('should halve a read of texts that comes back too large, and leave out one text that alone is too large', async () => {
+    const db = open();
+    for (const n of [1, 2, 3]) put(db, boardTask({ id: `F${n}`, title: 'shared', brief: `word ${n}` }));
+    const sizes: number[] = [];
+    const halving = new TaskSearch({
+      page: async (sql, params) => {
+        sizes.push(params?.length ?? 0);
+        return (params?.length ?? 0) > 1
+          ? err({ kind: 'too-large', bytes: 9, cap: 1 })
+          : ok(db.query(sql).all(...((params ?? []) as never[])) as never);
+      },
+    });
+    const texts = await halving.texts(['F1', 'F2', 'F3'], deadlineIn(10_000));
+    expect([...texts.keys()].toSorted()).toEqual(['F1', 'F2', 'F3']);
+    expect(sizes[0]).toBe(3);
+    const alone = new TaskSearch({ page: async () => err({ kind: 'too-large', bytes: 9, cap: 1 }) });
+    expect((await alone.texts(['F1'], deadlineIn(10_000))).size).toBe(0);
+    const late = new TaskSearch({ page: async () => err({ kind: 'timeout' }) });
+    expect((await late.texts(['F1'], deadlineIn(10_000))).size).toBe(0);
   });
 });

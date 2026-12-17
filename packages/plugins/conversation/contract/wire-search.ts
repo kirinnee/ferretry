@@ -8,6 +8,8 @@ export const MAX_WORK_SEARCH_QUERY_LENGTH = 200;
 export const MAX_WORK_SEARCH_LIMIT = 50;
 export const DEFAULT_WORK_SEARCH_LIMIT = 20;
 export const WORK_SEARCH_CLOSED_WINDOW_DAYS = 30;
+/** The longest line a hit shows of the text it matched, in CHARACTERS (never tokens: one long token, an inline image or a hash, is one token). */
+export const SNIPPET_MAX_CHARS = 300;
 /** The furthest offset a caller may NAME (`offset`). A cursor is not bound by it: it reaches every candidate, see {@link MAX_WORK_SEARCH_REACH}. */
 export const MAX_WORK_SEARCH_OFFSET = 250;
 /**
@@ -170,7 +172,7 @@ const hitBase = {
   state: WorkStateSchema,
   standing: z.string().min(1),
   updatedAt: InstantSchema,
-  match: z.strictObject({ field: WorkFieldSchema, line: z.string() }),
+  match: z.strictObject({ field: WorkFieldSchema, line: z.string().max(SNIPPET_MAX_CHARS) }),
   score: z.number().nonnegative(),
 };
 export const WorkHitSchema = z.discriminatedUnion('kind', [
@@ -286,6 +288,12 @@ export interface RankedWork {
   readonly relevance: number;
   /** An exact id named it: it ranks above any text. */
   readonly named?: true;
+  /**
+   * A text of this work was too long to travel with the candidate and is NOT in `work.fields` (the store never cuts a text: a cut can
+   * land inside a secret). The service reads it whole for the answer's page ({@link WorkSource.texts}), masks it and only then cuts a line.
+   * Such a work's words were matched by the index; they are not judged against the text it carried, which is not all of it.
+   */
+  readonly long?: true;
 }
 
 /**
@@ -303,6 +311,16 @@ export interface WorkSourceAnswer {
   readonly building?: true;
 }
 
+/** The long texts of some pieces of work of one source, for an answer's page. */
+export interface WorkSourceTexts {
+  /** The ids of the pieces of work (`F303`, `A3`), as the source's own candidates named them. */
+  readonly ids: readonly string[];
+  readonly q: string;
+  /** The FERRET asking, as in {@link WorkSourceSearch}: what it may read applies here too. */
+  readonly caller?: string;
+  readonly deadline: Deadline;
+}
+
 /** Where some of the work comes from (Board hands over its cards through `search.sources`). */
 export interface WorkSource {
   readonly id: string;
@@ -316,6 +334,13 @@ export interface WorkSource {
    * a search (it may be listed for the related check): a search must not read the whole of what it searches.
    */
   search?(request: WorkSourceSearch): Promise<WorkSourceAnswer>;
+  /**
+   * The texts a search candidate did not carry ({@link RankedWork.long}), WHOLE, for the few pieces of work on an answer's page:
+   * each entry replaces the field of the same name. A piece whose text could not be read in time or does not fit a read is simply
+   * absent, and its hit then shows its title. `null`: the source judged the piece on its masked whole text and it no longer holds
+   * the words, so it is taken from the answer. Never cut by the source: the service masks the whole text first.
+   */
+  texts?(request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>>;
   /** The pieces of work a query NAMES by id, read directly: an id finds its work at any age, however far `list` reads. */
   lookup?(query: string): Promise<readonly RawWork[]>;
 }

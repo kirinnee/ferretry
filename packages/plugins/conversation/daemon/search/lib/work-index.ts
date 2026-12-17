@@ -22,7 +22,12 @@
  * found by its reference (`^A12`), which the service reads with a point `show` (`WorkSource.lookup`).
  */
 import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
-import { type WorkHit, type WorkSearchQuery, WORK_SEARCH_CLOSED_WINDOW_DAYS } from '../../../contract/index.ts';
+import {
+  SNIPPET_MAX_CHARS,
+  type WorkHit,
+  type WorkSearchQuery,
+  WORK_SEARCH_CLOSED_WINDOW_DAYS,
+} from '../../../contract/index.ts';
 import type { WorkDocument, WorkField } from './documents.ts';
 import { matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';
 
@@ -514,7 +519,7 @@ const boosted = (score: number, document: WorkDocument, nowMs: number): number =
 const hitOf = (document: WorkDocument, score: number, tokens: readonly string[], raw: number): WorkHit => {
   const match =
     raw >= ID_SCORE && tokens.length <= 1
-      ? { field: 'id' as const, line: document.identity.title }
+      ? { field: 'id' as const, line: snippetOf(document.identity.title) }
       : matchOf(document, tokens);
   return { ...document.identity, match, score: Math.round(score * 100) / 100 } as WorkHit;
 };
@@ -525,8 +530,12 @@ const matchOf = (document: WorkDocument, tokens: readonly string[]): WorkHit['ma
     const line = found === undefined ? undefined : matchLine(found.text, tokens);
     if (line !== undefined) return { field, line };
   }
-  return { field: 'title', line: document.identity.title };
+  return { field: 'title', line: snippetOf(document.identity.title) };
 };
+
+/** A line a hit shows, at most {@link SNIPPET_MAX_CHARS} characters whatever its words are (one long token is still one token). */
+const snippetOf = (line: string): string =>
+  line.length <= SNIPPET_MAX_CHARS ? line : `${line.slice(0, SNIPPET_MAX_CHARS - 1)}…`;
 
 /** The weight two token sets share over the weight of both together. */
 const weightedJaccard = (

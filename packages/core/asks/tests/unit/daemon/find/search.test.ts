@@ -27,6 +27,8 @@ const searcher = (secrets: readonly string[] = [SECRET], store = rig.store(), re
 const idsOf = async (q: string, more: Record<string, unknown> = {}): Promise<string[]> =>
   (await searcher().search({ q, ...more } as never)).hits.map(hit => hit.ask.id as string);
 const idNumber = (ref: string): number => Number(ref.slice(1));
+/** A value the vault knows that only the long-text cases write: the others search for `SECRET` and must not find these. */
+const LONG_SECRET = 'ghp_Q7xZk2Lm9Rt4Vb8Nc1Hd6Jf3Wp5Ys0Ga7Ke';
 
 describe('the agenda search', () => {
   test('finds an ask by its title, its why, its tabs and its id, and not by what it never said', async () => {
@@ -68,7 +70,7 @@ describe('the agenda search', () => {
     expect(await idsOf('needlecontext')).toEqual([deep as string]);
   });
 
-  test('reads a bounded excerpt of a long tab, the head and the words, never the whole tab, and still shows the word', async () => {
+  test('carries nothing of a long tab (the store never cuts a text), says it is long, and still finds the word in it', async () => {
     const [ref] = await seed(rig, 1, () => ({
       title: 'Whole tab',
       why: 'plain',
@@ -76,9 +78,84 @@ describe('the agenda search', () => {
     }));
     const answer = await searcher().search({ q: 'zephyrtail' });
     const hit = answer.hits.find(found => found.ask.id === ref);
-    expect(hit?.tabs).toContain('zephyrtail');
-    expect(hit?.tabs.length).toBeLessThan(4_000);
+    expect(hit).toMatchObject({ tabs: '', long: true });
     expect(answer.partial).toBe(false);
+  });
+
+  test('a tab with a 70,000-character inline image answers, whole and masked, and never fails the search', async () => {
+    const image = `data:image/png;base64,${'QUJD'.repeat(17_500)}`;
+    const [ref] = await seed(rig, 1, () => ({
+      title: 'Diagram',
+      why: 'plain',
+      tabs: [{ name: 'Plan', body: `sunflowerdiagram ![x](${image})` }],
+    }));
+    const found = await searcher().search({ q: 'sunflowerdiagram' });
+    expect(found).toMatchObject({ partial: false });
+    expect(found.hits.map(hit => hit.ask.id as string)).toEqual([ref as string]);
+    const read = await searcher().search({ q: 'sunflowerdiagram', whole: [ref as string], limit: 1 });
+    expect(read.partial).toBe(false);
+    const tabs = read.hits[0]?.tabs ?? '';
+    expect(tabs.startsWith('Plan sunflowerdiagram')).toBe(true);
+    expect(tabs.length).toBeGreaterThan(70_000);
+  });
+
+  test('masks the WHOLE text before anything is cut: a secret at the old cut point is never shown in part', async () => {
+    const [ref] = await seed(rig, 1, () => ({
+      title: 'Cut point',
+      why: 'plain',
+      // The value starts at character 980 of the tab: the point a head of 1,000 characters once cut it.
+      tabs: [{ name: 'T', body: `${'padding '.repeat(122)}marigoldcut ${LONG_SECRET} ${'padding '.repeat(2_000)}` }],
+    }));
+    const read = await searcher([LONG_SECRET]).search({ q: 'marigoldcut', whole: [ref as string], limit: 1 });
+    const tabs = read.hits[0]?.tabs ?? '';
+    expect(tabs).toContain('marigoldcut');
+    expect(tabs).toContain('[masked]');
+    expect(tabs).not.toContain(LONG_SECRET.slice(0, 10));
+    expect(tabs).not.toContain(LONG_SECRET.slice(-10));
+  });
+
+  test('never takes away a hit that matched on public words because of an unrelated secret in a long text', async () => {
+    const [ref] = await seed(rig, 1, () => ({
+      title: 'Probe',
+      why: `the key is ${LONG_SECRET}`,
+      tabs: [{ name: 'T', body: `${'padding '.repeat(160)}marigoldalpha ${'padding '.repeat(700)}marigoldbeta` }],
+    }));
+    const probe = async (q: string): Promise<string[]> =>
+      (await searcher([LONG_SECRET]).search({ q })).hits.map(hit => hit.ask.id as string);
+    expect(await probe('marigoldalpha')).toEqual([ref as string]);
+    expect(await probe('marigoldbeta')).toEqual([ref as string]);
+    expect(await probe('marigoldalpha marigoldbeta')).toEqual([ref as string]);
+    // A whole read of it, judged on the masked whole text: it still holds the words, so it is not gone; a word only the secret held is.
+    const whole = await searcher([LONG_SECRET]).search({ q: 'marigoldbeta', whole: [ref as string], limit: 1 });
+    expect(whole.hits[0]).not.toHaveProperty('gone');
+    const only = await seed(rig, 1, () => ({
+      title: 'Secret only',
+      why: 'plain',
+      tabs: [{ name: 'T', body: `${'padding '.repeat(900)}${LONG_SECRET}` }],
+    }));
+    const gone = await searcher([LONG_SECRET]).search({ q: 'ghp_Q7xZk2Lm9Rt4Vb8N', whole: only, limit: 1 });
+    expect(gone.hits[0]).toMatchObject({ gone: true, body: '', tabs: '' });
+  });
+
+  test('a whole read is judged and authorized like a search: a ferret reads only the asks of its own board, and the owner any', async () => {
+    const reach = {
+      mayTouch: async (caller: string, target: string) => caller === target,
+      startedByWarden: async () => false,
+    } as never;
+    const [mine, theirs] = await seed(rig, 2, n => ({
+      title: `Whole read ${n}`,
+      why: 'plain',
+      raisedBy: 'agent',
+      from: n === 1 ? 'wholer' : 'other-wholer',
+      tabs: [{ name: 'T', body: `${'padding '.repeat(900)}wholeprobe` }],
+    }));
+    const ask = { q: 'wholeprobe', whole: [mine as string, theirs as string], limit: 2 };
+    const ferret = await searcher(undefined, rig.store(), reach).search({ ...ask, caller: 'wholer' });
+    expect(ferret.hits.map(hit => hit.ask.id as string)).toEqual([mine as string]);
+    expect(ferret.hits[0]?.tabs).toContain('wholeprobe');
+    const owner = await searcher().search(ask);
+    expect(owner.hits.map(hit => hit.ask.id as string).sort()).toEqual([mine, theirs].sort() as string[]);
+    expect(AskSearchQuerySchema.safeParse({ q: 'x', whole: ['nope'] }).success).toBe(false);
   });
 
   test('folds a plural the way the final ranking does: "alert staging" finds "Alerts staging"', async () => {
@@ -459,9 +536,7 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
     for (const window of windows)
       expect(window.keys.filter(key => !['id', 'rank', 'notice'].includes(key))).toEqual([]);
     // The text (body, tabs) was read for the asks of `sub` and for no other ask: 810 matched, three are `sub`'s.
-    const reads = asked
-      .filter(statement => statement.sql.includes('ftabs'))
-      .flatMap(statement => statement.params.slice(2));
+    const reads = asked.filter(statement => statement.sql.includes('ftabs')).flatMap(statement => statement.params);
     expect(reads.map(Number).sort((a, b) => a - b)).toEqual(own.map(idNumber).sort((a, b) => a - b));
   });
 
