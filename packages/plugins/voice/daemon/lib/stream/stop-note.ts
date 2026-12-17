@@ -33,8 +33,13 @@ export class StopNote {
     this.hushed = false;
   }
 
-  /** Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`. */
-  stopped(turn: number, noteWaits: boolean): void {
+  /**
+   * Turn `turn` was a bare stop over the reply: the note goes with the instruction to wait when one waits already, or when a cut names `turn`.
+   * Only when the lock vouches for it (`callers`): a stop it does not vouch for is never named, never waits, and leaves an earlier stop's state as it was,
+   * so the page's cut of the reply's audio sends a plain cut note and no stop and wait.
+   */
+  stopped(turn: number, callers: boolean, noteWaits: boolean): void {
+    if (!callers) return;
     this.turn = turn;
     this.taken = undefined;
     this.waits = noteWaits;

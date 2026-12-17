@@ -210,6 +210,9 @@ describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply 
       await r.talk(STOP_ALONE_MS + 5_000);
       expect(r.sent).toHaveLength(1);
       expect(r.sentIds.filter(id => id.includes(':stop:'))).toEqual([]);
+      // Over the reply it was dropped as the cut itself (a bare stop word), not some other way.
+      const codes = r.logs.filter(each => each.message === 'voice.stream.dropped').map(each => each.fields?.code);
+      if (overReply) expect(codes.at(-1)).toBe('stop_word');
     },
   );
 
@@ -292,6 +295,62 @@ describe("B3: a cut that lands while the machine's own stop is in flight is not 
   });
 });
 
+describe("R1: cutting the reply AUDIO is always safe; stopping the ferret's WORK needs the lock to vouch", () => {
+  /** Locked on the caller; `voice` says "Stop." over a playing reply; the moment it is dropped the page cuts the reply (a hush naming that turn). */
+  const pageCuts = async (voice: Float32Array, options: { lock: boolean } = { lock: true }) => {
+    const fake = new FakeEmbedder();
+    let heard = 'please check the build';
+    const r = await rig({ speaker: fake, reply: spoken().reply, words: () => heard });
+    r.start({ ...chat, reply: 'machine', speaker: options.lock ? 'on' : 'off' });
+    await r.talk(1_500);
+    if (options.lock) {
+      await turn(r, fake, CALLER);
+      expect(r.sent).toHaveLength(1);
+    }
+    await r.talk(16_000);
+    heard = 'Stop.';
+    fake.voice = voice;
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+    await r.talk(1_000);
+    for (let at = 0; at < 6_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40, at < 600);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, r.snapshot().last?.turn));
+    await r.talk(STOP_ALONE_MS + 10_000);
+    return r;
+  };
+
+  test.each([
+    ['TV at 0.35', scoring(0.35)],
+    ['TV at 0.32', scoring(0.32)],
+    ['another voice (other)', OTHER],
+  ])(
+    '%s says "Stop." over the reply and the page cuts: ONE plain cut note, never a stop and wait',
+    async (_name, voice) => {
+      const r = await pageCuts(voice);
+      const after = r.sent.slice(1);
+      expect(after).toHaveLength(1);
+      expect(after[0]).toContain('[cut after:');
+      expect(after[0]).not.toContain('[interrupted:');
+      // The tuning line says what went out: the lock did not vouch, so no stop and wait.
+      expect(asked(r).map(each => each.fields?.sent)).toEqual([false]);
+      expect(r.sent.filter(each => each.includes('[interrupted:'))).toEqual([]);
+      expect(r.sentIds.filter(id => id.includes(':stop:'))).toEqual([]);
+    },
+  );
+
+  test('the caller at 0.42 over the reply, the page cuts: exactly ONE stop and wait', async () => {
+    const r = await pageCuts(scoring(0.42));
+    expect(asked(r).map(each => each.fields?.sent)).toEqual([true]);
+    expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test('the lock off: a stop over the reply the page cuts for is ONE stop and wait, as before', async () => {
+    const r = await pageCuts(CALLER, { lock: false });
+    expect(r.sent.filter(each => each.includes(STOPS))).toHaveLength(1);
+    expect(r.sent).toHaveLength(1);
+  });
+});
 describe('the one rule', () => {
   test('stopIsCallers: no lock is the caller; other is not; unsure needs bareStopScore exactly', () => {
     expect(SPEAKER_THRESHOLDS.bareStopScore).toBe(0.4);

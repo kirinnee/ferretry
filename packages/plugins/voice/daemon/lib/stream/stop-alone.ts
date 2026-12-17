@@ -37,7 +37,7 @@ export class StopAlone {
       if (host.ended() || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
       if (!this.stop.owes(turn)) return;
       // A note that waits is the page's cut: it goes with the instruction to wait, by its own path.
-      if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true);
+      if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true);
       this.stop.take(turn);
       void parts
         .send(ferretId, formatCutOnlyTurn(noteText([])), `${parts.streamId}:stop:${turn}`)
