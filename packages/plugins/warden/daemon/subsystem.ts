@@ -48,6 +48,7 @@ import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
+import { ferretCommandPrompt } from './command-prompt.ts';
 import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
@@ -71,6 +72,8 @@ import {
   parseAutoMoveMemory,
   waitingFerrets,
   WardenAutoMoveService,
+  COMMAND_PROMPT_REF,
+  WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
   type WardenAgentInventory,
@@ -570,11 +573,28 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const commandPrompts = new WardenCommandPrompts({
+    ...ferretCommandPrompt(ferrets),
+    ...ferretClearPane(ferrets),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    nowMs,
+    memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
+    acted: (sessionId, action, outcome, detail) => {
+      acted(sessionId, action, outcome);
+      void service
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .catch(error =>
+          kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
+        );
+    },
+    record: (type, data) => kernel.log.info(type, data),
+  });
   const dialogWatch = new WardenDialogWatch({
     dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
+    prompts: commandPrompts,
     record: (type, data) => kernel.log.info(type, data),
   });
 

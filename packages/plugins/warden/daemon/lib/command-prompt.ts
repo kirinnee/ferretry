@@ -1,0 +1,274 @@
+/**
+ * COMMAND PROMPT: a Claude Code ferret parked on "Do you want to proceed?" for a shell command is answered by Warden.
+ *
+ * ═══ WHY ═══
+ *
+ * In 14 days Claude asked 64 times and nobody decided 61: its own timer refused them, and every second of countdown
+ * text made a new prompt id, so a prompt became a card a second. Warden now judges the command and presses for the owner.
+ *
+ * ═══ WHAT IT DOES (one prompt = one episode) ═══
+ *
+ * The command comes from a {@link CommandPromptPorts.read} (the ferret's own record, not the screen). The fixed rules
+ * (`command-judge.ts`) judge it; nothing else is read. Then, for an AUTO ferret:
+ *
+ *   SAFE      → read the live frame again; the SAME prompt must still be up with the cursor on its plain "Yes" row;
+ *               press Enter, guarded in the write path itself (the port re-reads and presses only if the frame still passes).
+ *   NOT SAFE  → Esc (guarded the same way) and ONE hint to the ferret: a delete is told to use Ferretry's safe delete, a
+ *               script to split into plain commands, a command nobody could read to send it again in plain commands.
+ *
+ * An INTERACTIVE ferret (any ferret not known to be `auto`) is a session the owner drives, and Warden NEVER types into it
+ * in this slice: no Yes, no Esc, no hint. The prompt is handed back untouched ({@link CommandPromptResult.toTell}) to the
+ * notice path that already existed for it; this path raises nothing of its own. The proper interactive gate (answer a safe
+ * prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
+ *
+ * ═══ EPISODES ═══
+ *
+ * The id of an episode ignores Claude's countdown ("1:52", "in 90s"): one prompt is one episode however long it counts
+ * down. It is kept only while UNRESOLVED (keys that did not take): a prompt that is gone after
+ * our key is forgotten at once, so the next prompt of the same words in the same session is judged afresh — two unreadable
+ * prompts in one session are both refused and both nudged. Prompts make NO owner cards; one whose key failed is handed
+ * back to the notice path once ({@link CommandPromptResult.toTell}).
+ *
+ * ═══ PROOF LIMIT ═══
+ *
+ * A key press cannot prove the command. Yes approves what the prompt SHOWED when it was judged, not what then runs.
+ *
+ * Every Yes and every refusal is journalled and handed to {@link CommandPromptPorts.acted} (Warden Activity). Later
+ * deciders (a decision API, then the smart model) plug in through {@link CommandPromptPorts.later}, asked only where the
+ * rules have no opinion (`other`). Pure but for its ports.
+ */
+import { FAMILY_OF_KEY, type FormKey } from '@ferretry/core-ferrets/contract';
+import { type CommandJudgement, judgeCommand, type RefusalKind, refusalNudge } from './command-judge.ts';
+import type { ClearFrame } from './dialog-clear.ts';
+import type { WatchedDialog } from './dialog-watch.ts';
+import type { MachineMembersStore } from './machine-notices.ts';
+import { SerialQueue } from './serial-queue.ts';
+
+/** The key the unresolved episodes are kept under in the Warden's state file. */
+export const COMMAND_PROMPT_REF = 'warden:command-prompt';
+
+/** How long the pane gets to redraw after our key before it is read again. */
+const SETTLE_MS = 300;
+
+/** What a recorded Bash prompt says, read for one decision (pane/record words: never logged, stored or told). */
+export interface CommandPromptRead {
+  /** The id Ferrets recorded: it must be the dialog the look saw. */
+  readonly id: string;
+  readonly tool: string;
+  /** The command as the ferret's record gives it; `undefined` when nothing could be read. */
+  readonly command?: string | undefined;
+  /** The description line Claude prints under the command, when it printed one. */
+  readonly detail?: string | undefined;
+  readonly question: string;
+}
+
+/** What a later decider is asked (the ferret's task rides along for deciders that read it). */
+export interface CommandPromptInput {
+  readonly sessionId: string;
+  readonly command: string;
+  readonly task?: string | undefined;
+}
+
+export interface CommandPromptPorts {
+  /** The recorded prompt of a ferret, or `undefined` when it cannot be read. */
+  read(sessionId: string): Promise<CommandPromptRead | undefined>;
+  /** The ferret's task, for the deciders that read it. */
+  task?(sessionId: string): Promise<string | undefined>;
+  /** A decision API or smart model, asked only when the rules have no opinion. `undefined`: no opinion either. */
+  later?(input: CommandPromptInput): Promise<CommandJudgement | undefined>;
+  frame(sessionId: string): Promise<ClearFrame | undefined>;
+  /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
+  key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
+  /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
+  nudge(sessionId: string, text: string): void;
+  sleep(ms: number): Promise<void>;
+  nowMs(): number;
+  /** `[episode, state, ...]` per ferret whose prompt is still unresolved. */
+  readonly memory: MachineMembersStore;
+  /** Warden Activity: one line per Yes and per refusal. */
+  acted(
+    sessionId: string,
+    action: 'approve_command' | 'refuse_command',
+    outcome: 'done' | 'failed',
+    detail: string,
+  ): void;
+  record(type: string, data: Readonly<Record<string, string>>): void;
+}
+
+export interface CommandPromptResult {
+  /** The dialogs that stay the notice's: not a command prompt, an interactive one Warden may not answer, or keys that failed. */
+  readonly toTell: readonly WatchedDialog[];
+  /** How many keys were pressed this look. */
+  readonly pressed: number;
+}
+
+/** A countdown: `1:52`, `0:09:10`, `in 90s`, `2 minutes`. The only words of a prompt that change while it stands. */
+const COUNTDOWN = /\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|h|m|s)\b/giu;
+
+/** The text with every countdown folded to one mark, so a ticking prompt reads the same on every look. */
+export const withoutCountdown = (text: string): string => text.replaceAll(COUNTDOWN, '#');
+
+/** A short stable hash of folded text (FNV-1a), for the episode. */
+function fnv(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** One prompt = one episode: the command and the question, countdown folded away. Never the recorded id (it ticks). */
+export const episodeOf = (read: CommandPromptRead): string =>
+  fnv(`${read.tool}\u0000${read.command ?? ''}\u0000${withoutCountdown(read.question)}`);
+
+const lines = (frame: string): readonly string[] =>
+  frame
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map(line => line.replace(/^\s*[│|]\s?/u, '').trim())
+    .filter(line => line !== '');
+
+/** Lines Claude draws inside the dialog that are not the command: a hint, a fence, the approval notice. */
+const CHROME = /^(?:Tip:.*|This command requires approval|[╌┄-]{20,})$/u;
+
+/** A long command wraps on the pane, so commands are compared with their whitespace taken out. */
+const squash = (text: string): string => text.replaceAll(/\s+/gu, '');
+
+/**
+ * Whether the frame is the permission prompt the command was read for: its question is on it, and what sits between the
+ * dialog's title and that question IS the command (and its description), the whole of it. A prompt for `ls; rm -rf /` is
+ * not the prompt for `ls`, though it contains it. A prompt whose command was unreadable is judged on its title and question
+ * alone: it is only ever declined, and a decline needs no command.
+ */
+export function showsPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+  if (frame.blocking !== 'permission') return false;
+  const shown = lines(frame.visible);
+  const asked = withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
+  const questionAt = shown.findLastIndex(
+    line => asked !== '' && withoutCountdown(line).toLowerCase().startsWith(asked),
+  );
+  const titleAt = shown.findLastIndex((line, index) => index < questionAt && /^bash command$/iu.test(line));
+  if (questionAt < 0 || titleAt < 0) return false;
+  const body = shown.slice(titleAt + 1, questionAt).filter(line => !CHROME.test(line));
+  // No command could be read: nothing is claimed about it, and the only key ever pressed is the refusal.
+  return read.command === undefined || squash(body.join('')) === squash(`${read.command}${read.detail ?? ''}`);
+}
+
+/** Whether the cursor sits on a row that is exactly "Yes" and is row 1 (what Enter alone would pick). */
+export const yesIsSelected = (frame: ClearFrame): boolean =>
+  lines(frame.visible).some(line => /^[❯›>»▌]\s*1[.)]\s+Yes$/u.test(line));
+
+type Pressed = 'sent' | 'failed' | 'stale';
+
+export class WardenCommandPrompts {
+  private readonly queue = new SerialQueue();
+
+  constructor(private readonly ports: CommandPromptPorts) {}
+
+  /** Answer every Claude Bash prompt the rules judge; hand back what is still the notice's. */
+  handle(dialogs: readonly WatchedDialog[]): Promise<CommandPromptResult> {
+    return this.queue.run(async () => {
+      const memory = await this.ports.memory.read();
+      const next: Record<string, readonly string[]> = {};
+      const toTell: WatchedDialog[] = [];
+      let pressed = 0;
+      for (const watched of dialogs) {
+        const outcome = await this.one(watched, memory[watched.sessionId], next);
+        if (outcome.tell) toTell.push(watched);
+        pressed += outcome.pressed;
+      }
+      if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
+      return { toTell, pressed };
+    });
+  }
+
+  private async one(
+    watched: WatchedDialog,
+    kept: readonly string[] | undefined,
+    next: Record<string, readonly string[]>,
+  ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
+    const { sessionId } = watched;
+    const mine = { tell: false, pressed: 0 };
+    // The owner's terminal (or one not known to be autonomous) is never typed into: the notice path keeps it, as before.
+    if (
+      watched.mode !== 'auto' ||
+      watched.harness !== FAMILY_OF_KEY['claude-code'] ||
+      watched.dialog.kind !== 'permission'
+    )
+      return { ...mine, tell: true };
+    const read = await this.ports.read(sessionId);
+    // Not a shell prompt, or the record is of another prompt than the look saw: the notice's, or the next look's.
+    if (read === undefined || read.tool !== 'Bash') return { ...mine, tell: true };
+    if (read.id !== watched.dialog.id) return mine;
+    const episode = episodeOf(read);
+    const frame = await this.ports.frame(sessionId);
+    if (frame === undefined || !showsPrompt(frame, read)) return mine;
+
+    if (kept?.[0] === episode && kept[1] === 'failed') {
+      // Our key did not take, and the prompt is still up: told to the owner (one notice for the episode), pressed no more.
+      next[sessionId] = kept;
+      return { ...mine, tell: true };
+    }
+    const judged = await this.judge(sessionId, read, await this.ports.task?.(sessionId));
+    return await this.answer(watched, read, judged, episode, next);
+  }
+
+  private async judge(sessionId: string, read: CommandPromptRead, task: string | undefined): Promise<CommandJudgement> {
+    const ruled = judgeCommand(read.command);
+    if (ruled.safe || ruled.kind !== 'other' || read.command === undefined) return ruled;
+    return (await this.ports.later?.({ sessionId, command: read.command, task })) ?? ruled;
+  }
+
+  /** Press for the verdict, and say so. The prompt is forgotten once it is gone; kept as `failed` while it stays. */
+  private async answer(
+    watched: WatchedDialog,
+    read: CommandPromptRead,
+    judged: CommandJudgement,
+    episode: string,
+    next: Record<string, readonly string[]>,
+  ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
+    const { sessionId } = watched;
+    const result = await this.press(sessionId, read, judged.safe);
+    if (result === 'stale') return { tell: false, pressed: 0 };
+    const action = judged.safe ? 'approve_command' : 'refuse_command';
+    const kind: RefusalKind | 'safe' = judged.safe ? 'safe' : judged.kind;
+    if (result === 'failed') {
+      next[sessionId] = [episode, 'failed'];
+      this.ports.acted(
+        sessionId,
+        action,
+        'failed',
+        'The key for a command prompt did not take; the prompt is still up.',
+      );
+      this.ports.record('fleet.warden_command_prompt_failed', { sessionId, action, kind });
+      return { tell: true, pressed: 0 };
+    }
+    delete next[sessionId];
+    if (!judged.safe) this.ports.nudge(sessionId, refusalNudge(judged.kind));
+    this.ports.acted(
+      sessionId,
+      action,
+      'done',
+      judged.safe
+        ? 'Pressed Yes on a command prompt: a plain read-only command.'
+        : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
+    );
+    this.ports.record(judged.safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', {
+      sessionId,
+      kind,
+    });
+    return { tell: false, pressed: 1 };
+  }
+
+  /** One guarded key; then the pane is read again: still the same prompt means the key did not take. */
+  private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
+    const stillOn = (live: ClearFrame): boolean => showsPrompt(live, read) && (!approve || yesIsSelected(live));
+    const before = await this.ports.frame(sessionId);
+    if (before === undefined || !stillOn(before)) return 'stale';
+    if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';
+    await this.ports.sleep(SETTLE_MS);
+    const after = await this.ports.frame(sessionId);
+    return after !== undefined && showsPrompt(after, read) ? 'failed' : 'sent';
+  }
+}

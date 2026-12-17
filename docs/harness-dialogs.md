@@ -258,6 +258,31 @@ capability and keeps every ask version. So the notice says only fixed words: "<f
 <harness>; open its terminal to read and choose", sits on that ferret's own board (the link to the ferret and its
 terminal), and names no row. What the screen says is read in the terminal.
 
+## Shell-command prompts answered by Warden (5.0, Warden piece 3)
+
+An **autonomous** Claude ferret parked on "Do you want to proceed?" for a Bash command is answered by Warden
+(`packages/plugins/warden/daemon/lib/command-prompt.ts`), not by an owner ask. This is the one deliberate **grant** Warden
+makes, so it is a separate, narrowly typed path and not a dialog rule: the three never-grant guards above are untouched.
+
+- **Judged by fixed rules only** (`command-judge.ts`): the command must read as exactly one plain command and every part of
+  it must be `safe_to_kill` to the Moves classifier (read-only: no redirect, no expansion, no program handed to another
+  program, no in-place flag), with no network, install, delete, write, secret place or environment dump. Anything else, and
+  anything unknown, is **not safe**. Builds and tests are not safe in this slice. A decision API and then the smart model plug
+  in through `CommandPromptPorts.later`, asked only where the rules have no opinion.
+- **Safe**: the live frame must still be the SAME prompt (its title, question and the whole command), with the cursor on the plain "Yes"
+  row (never "Yes, and don't ask again"); then Enter, guarded in the write path by a fresh read of the pane.
+- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script: split it
+  into plain commands; a command nobody could read: send it again in plain commands).
+- **One prompt, one episode**: the episode ignores Claude's countdown text. Prompts raise no owner ask; keys that did not take
+  are handed back to the notice path once.
+- **Never in a ferret the owner drives** (this slice): nothing is pressed, declined or typed; the existing notice path keeps it.
+- **Every Yes and refusal** is in Warden Activity (`approve_command` / `refuse_command` actions) and the journal.
+- **Proof limit**: a key press cannot prove the command. Yes approves what the prompt showed, not what then runs.
+- **GAP**: the command is read from Ferrets' recorded permission request (`what`), not the ferret's transcript `tool_use`: neither
+  the masked transcript nor the prompt read carries a tool call's input, and the raw bytes are Conversation's alone. A command
+  that was clipped (500 characters, or a trailing `…`) is read as no command and refused. The interactive gate (answer a safe
+  prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
+
 ## Declared gaps
 
 - **Survey and feedback (Claude).** "How is Claude doing this session? (optional)" with `1: Bad  2: Fine  3: Good  0: Dismiss`, and its

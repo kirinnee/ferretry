@@ -55,6 +55,8 @@ export * from './triage.ts';
 export * from './triggers.ts';
 export * from './types.ts';
 export * from './verdicts.ts';
+export * from './command-judge.ts';
+export * from './command-prompt.ts';
 export * from './dialog-clear.ts';
 export * from './dialog-rules.ts';
 export * from './dialog-learn.ts';

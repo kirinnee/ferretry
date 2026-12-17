@@ -15,6 +15,7 @@ export {
 } from '@ferretry/kernel/contract';
 export * from './app-hooks.ts';
 export * from './callsign.ts';
+export * from './command-safety.ts';
 export * from './compaction-text.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';

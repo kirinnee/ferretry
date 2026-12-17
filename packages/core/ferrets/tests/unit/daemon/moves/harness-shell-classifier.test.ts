@@ -4,9 +4,9 @@ import {
   classifyAroundMoveRequest,
   classifyCommand,
   classifyProcessArgv,
-} from '../../../../daemon/lib/moves/command-classifier.ts';
-import { fySendHoldingFlags, fySendVerb, safeFyVerbLines } from '../../../../daemon/lib/moves/command-tables.ts';
-import { verdictBlocksMove } from '../../../../daemon/lib/moves/verdict.ts';
+} from '../../../../contract/command-safety/command-classifier.ts';
+import { fySendHoldingFlags, fySendVerb, safeFyVerbLines } from '../../../../contract/command-safety/command-tables.ts';
+import { verdictBlocksMove } from '../../../../contract/command-safety/verdict.ts';
 import { join } from 'node:path';
 
 /** Claude Code 2.1.317's Bash tool shell, character for character; only the payload and snapshot vary. */

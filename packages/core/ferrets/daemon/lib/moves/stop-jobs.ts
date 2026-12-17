@@ -28,7 +28,7 @@
 import { type AgentJob, blockingAgentJobs } from './agent-jobs.ts';
 import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
-import { verdictBlocksMove } from './verdict.ts';
+import { verdictBlocksMove } from '../../../contract/command-safety/verdict.ts';
 
 export type StopSignal = 'SIGTERM' | 'SIGKILL';
 

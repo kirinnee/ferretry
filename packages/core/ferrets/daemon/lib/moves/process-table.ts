@@ -1,4 +1,4 @@
-import { classifyProcessArgv } from './command-classifier.ts';
+import { classifyProcessArgv } from '../../../contract/command-safety/command-classifier.ts';
 import type { KnownProcess } from './harness-provenance.ts';
 import type { ProcessInfo } from './inflight-report.ts';
 
