@@ -346,23 +346,72 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: ./scripts/ci/full-status.sh pending
 
+  # THE INTEGRATION SCOPE (scripts/ci/int-scope.sh, docs/standards/ci-cd "Integration scope"): the changed-plugin decision of
+  # Quick, made once for the integration tier, for the shards, the judge and the verdict to read. A pull request into
+  # rebuild/5.0-after WITH the `full-ci` label (the only way this job runs on one) is SCOPED to the changed plugins, what
+  # depends on them and the platform integration tests; every other event, base or doubt is FULL. It also picks the matrix of
+  # `int-shards`: one 8x16 job running every group when the scoped set fits one, the full set's two jobs otherwise. A 2x4 is
+  # enough: it installs, diffs and writes a few KB. The complete proof stays on the base (int-after.yaml, never scoped).
+  int-scope:
+    name: Integration Scope
+    needs: proof
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      FY_SCOPE_EVENT: ${{ github.event_name }}
+      FY_SCOPE_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FY_SCOPE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      FY_SCOPE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FY_SCOPE_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-2x4-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      parts: ${{ steps.scope.outputs.parts }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Fetch the history the changed-plugin scope diffs
+        run: ./scripts/ci/scope-fetch.sh
+      - id: scope
+        name: Decide the integration scope and shape
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/int-scope.sh
+      - name: Upload the integration scope decision
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: int-scope
+          path: coverage/ci/scope-int.json
+          if-no-files-found: error
+
   # THE INTEGRATION SET IS A MATRIX OF TWO 8x16 JOBS (`part`: a, b), then one judge. Each `int-shards` job runs the five groups of
   # config/test-groups.json whose `job` is its part, side by side on its own 8x16 (the shape every job here already uses, five
   # streams each, so no more memory per runner than the six streams that ran before: ~2.1 GB a stream, 12.5 GB peak of ~16, run
   # 48607820690). Ten groups of ~1.8k s instead of six of ~2.6-3.1k s took the wall time from 45-58 min (60 cap, 3.1k s slowest shard,
   # over 3.5k s under load) to ~35 min per job: docs/standards/ci-cd, "Why the integration set is ten shards in two jobs".
   # The groups are balanced by measured per-file seconds; rebalance from the `integration-parts` artifacts, not by guessing.
+  # A SCOPED set (`int-scope`) that fits one job is the matrix `["all"]`: ONE 8x16 runs every group, six streams at a time,
+  # the groups with no file left ending in seconds. Anything bigger, and every FULL run, is the two parts above.
   int-shards:
     name: Integration Shards (${{ matrix.part }})
-    needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: [proof, int-scope]
+    if: ${{ !cancelled() && needs.int-scope.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 60
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b]
+        part: ${{ fromJSON(needs.int-scope.outputs.parts) }}
     runs-on:
       [
         nscloud-ubuntu-24.04-amd64-8x16-with-cache,
@@ -375,7 +424,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      - name: Download the integration scope decision
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: int-scope
+          path: coverage/ci/int-scope
       - name: Run this part's integration groups
+        env:
+          FY_INT_SCOPE_FILE: coverage/ci/int-scope/scope-int.json
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()
@@ -402,8 +458,8 @@ jobs:
   # when a part was. It also re-uploads the merged `coverage-int` the Strict Guarantees job reads.
   int:
     name: Integration Tests
-    needs: [proof, int-shards]
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    needs: [proof, int-scope, int-shards]
+    if: ${{ !cancelled() && needs.int-scope.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -424,7 +480,14 @@ jobs:
           pattern: coverage-int-*
           merge-multiple: true
           path: coverage/int
+      - name: Download the integration scope decision
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: int-scope
+          path: coverage/ci/int-scope
       - name: Judge every group (ledger, guarantees, parity ticks)
+        env:
+          FY_INT_SCOPE_FILE: coverage/ci/int-scope/scope-int.json
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh ledger
       - name: Upload the merged integration coverage
         if: always()
@@ -452,7 +515,7 @@ jobs:
   # job whatever its result, so even a failed setup step or the timeout cannot turn Full CI red.
   strict-guarantees:
     name: Strict Guarantees
-    needs: [quick, int, proof]
+    needs: [quick, int, int-scope, proof]
     if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     permissions:
@@ -488,9 +551,19 @@ jobs:
         with:
           name: coverage-int
           path: coverage/int
+      # A SCOPED integration run (`int-scope`) ran only part of the integration tests, so the rows tested only there are
+      # proved by existence: the count says SCOPED and is NOT the complete strict count (int-after on the base is).
+      - name: Download the integration scope decision
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: int-scope
+          path: coverage/ci/int-scope
       - name: Count the kept rows without a passing id-named test
         # Non-blocking unless the workflow-level switch says 'true'; `continue-on-error` also covers a crash of the script itself.
         continue-on-error: ${{ env.FY_STRICT_GUARANTEES_BLOCKING != 'true' }}
+        env:
+          FY_INT_SCOPE_FILE: coverage/ci/int-scope/scope-int.json
         run: ./scripts/ci/in-devshell.sh bash -c './scripts/ci/setup.sh && bun scripts/ci/strict-guarantees.ts --results coverage/unit --results coverage/scripts --results coverage/int'
 
   # Knip (twice): the gates that need more than 4GB, so they are not in Quick's
@@ -643,6 +716,7 @@ jobs:
         counters,
         perf,
         full-pending,
+        int-scope,
         int-shards,
         int,
         strict-guarantees,
@@ -677,4 +751,6 @@ jobs:
           PROOF_DECIDED: ${{ needs.proof.outputs.decided }}
           PROOF_REUSED: ${{ needs.proof.outputs.proved }}
           PROOF_URL: ${{ needs.proof.outputs.proof }}
+          # What the integration tier ran (scripts/ci/int-scope.sh): only a FULL integration run may claim a proved tree.
+          INT_SCOPE_MODE: ${{ needs.int-scope.outputs.mode }}
         run: ./scripts/ci/full-status.sh verdict

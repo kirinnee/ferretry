@@ -109,9 +109,9 @@ if [[ -n ${group} ]]; then
   rm -f "${group_list}"
   coverage_file="coverage/${mode}/groups/${group}/lcov.info"
   if [[ ${#files[@]} -eq 0 ]]; then
-    # group-files.sh succeeded with no file: only a SCOPED unit run can do that. Leave an empty ledger and a marker, so
-    # the ledger and the timings report the group as scoped out instead of missing.
-    if [[ ${mode} == unit && -n ${FY_CI_SCOPE_FILE:-} ]]; then
+    # group-files.sh succeeded with no file: only a SCOPED run (unit or integration) can do that. Leave an empty ledger and a
+    # marker, so the ledger and the timings report the group as scoped out instead of missing.
+    if [[ -n ${FY_CI_SCOPE_FILE:-} ]]; then
       mkdir -p "${coverage_file%/*}"
       : >"${coverage_file}"
       echo "scoped out" >"${coverage_file%/*}/scoped-out"

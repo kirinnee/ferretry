@@ -7,9 +7,10 @@ set -euo pipefail
 #
 #   group-files.sh <unit|int> <group>
 #
-# THE CHANGED-PLUGIN SCOPE (scripts/ci/scope.ts): quick.sh exports FY_CI_SCOPE_FILE only for a SCOPED decision, and the
-# unit tier is the only tier it ever narrows. Test files of the plugins the decision SKIPPED are dropped; every other
-# file (the selected plugins' and every platform package's) is kept. The count is printed so the run says what it was.
+# THE CHANGED-PLUGIN SCOPE (scripts/ci/scope.ts): FY_CI_SCOPE_FILE is exported only for a SCOPED decision - by quick.sh for
+# the unit tier, by integration.sh (the `int-scope` job's decision) for the integration tier; one run holds one tier's file.
+# Test files of the plugins the decision SKIPPED are dropped; every other file (the selected plugins' and every platform
+# package's, and the source-tree readers the decision keeps) is kept. The count is printed so the run says what it was.
 
 mode="${1:?usage: $0 <unit|int> <group>}"
 group="${2:?usage: $0 <unit|int> <group>}"
@@ -40,7 +41,7 @@ if ! {
 fi
 mapfile -t files <"${work}/files"
 
-if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
+if [[ -n ${FY_CI_SCOPE_FILE:-} ]]; then
   [[ -f ${FY_CI_SCOPE_FILE} && "$(jq -r '.mode' "${FY_CI_SCOPE_FILE}")" == "scoped" ]] ||
     { echo "❌ FY_CI_SCOPE_FILE (${FY_CI_SCOPE_FILE}) is not a SCOPED decision" >&2 && exit 1; }
   all_files=${#files[@]}
@@ -49,13 +50,13 @@ if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
     echo "❌ the scope filter failed for ${mode} test group ${group}; refusing to treat that as 'scoped out'" >&2 && exit 1
   fi
   mapfile -t files <"${work}/filtered"
-  echo "📝 SCOPED unit run, group ${group}: ${#files[@]} of ${all_files} unit test files ($((all_files - ${#files[@]})) belong to plugins the scope skipped)" |
+  echo "📝 SCOPED ${mode} run, group ${group}: ${#files[@]} of ${all_files} ${mode} test files ($((all_files - ${#files[@]})) belong to plugins the scope skipped)" |
     tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" >&2
   # A group whose EVERY file belongs to a skipped plugin has nothing left to run: that is the scope's decision, said
-  # out loud, and the only empty group that is not a failure. It prints no file; test.sh records the group as
-  # scoped out. A group that held no file BEFORE the scope (all_files 0) still fails below.
+  # out loud, and the only empty group that is not a failure (a unit or an integration group alike). It prints no file;
+  # test.sh records the group as scoped out. A group that held no file BEFORE the scope (all_files 0) still fails below.
   if [[ ${#files[@]} -eq 0 && ${all_files} -gt 0 ]]; then
-    echo "📝 SCOPED: unit group ${group} has no test file left (all ${all_files} belong to plugins the scope skipped)" |
+    echo "📝 SCOPED: ${mode} group ${group} has no test file left (all ${all_files} belong to plugins the scope skipped)" |
       tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" >&2
     exit 0
   fi

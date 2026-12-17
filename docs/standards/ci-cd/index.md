@@ -283,6 +283,66 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
     shares the PR's concurrency group with cancel-in-progress, so it supersedes the old base's run and the new base's rules apply (a
     retarget to `main` is FULL). `scripts/test/ci-sets.ts` holds the event list and the condition.
   - `FY_CI_QUICK_DRY_RUN=1 ./scripts/ci/quick.sh` decides and prints what a run would do (unit files, parts, proofs) without testing.
+- **Integration scope (`full-ci` proof of a plugin-only PR).** The label forces Quick's unit tier FULL, and until now it forced the
+  integration tier FULL too: the two `int-shards` jobs (8x16 each, ~27-31 min) were ~470 of the ~513 unit-minutes (1 unit-minute =
+  1 vCPU x 1 min) a plugin-only `full-ci` proof cost. The integration tier now applies **the same decision** (same allowlist,
+  same hubs, same source-tree readers, same "any doubt = FULL") to a pull request into exactly `rebuild/5.0-after` WITH the
+  `full-ci` label. The label is what turns the tier on, so on the integration tier it is no reason for FULL; every other rule
+  holds. The unit tier stays FULL under the label. `int-after.yaml` (a push to `rebuild/5.0-after`) is **never scoped**: the complete
+  proof stays on the base.
+  - **Measured** (int-after run 50013978349, per-test seconds summed per package, `scripts/ci/int-weights.json`): 14,319 test-seconds
+    over 1,206 files. The platform is 7,068 s (49.4 %: app 6,177 = 43.1 %, core/ferrets 455, core/kernel 307, cli 116, the rest 13) and
+    always runs. The plugins are the other 50.6 %: conversation 7.1 %, runtimes 6.2, onboarding 5.6, browsers 5.5, projects 5.0, voice
+    4.3, access 4.0, logins 1.9, relocate 1.7, every other plugin under 1.2 %. So the plugin-level rule alone cuts the integration
+    tier about in half for a small plugin, and the platform half is a deliberate floor: **a later PR may scope app integration
+    files by their import closure; this one does not.**
+  - **Expected after.** One small plugin (an unlisted plugin is counted at 151 s): ~7,070 + 150 = **~7,200 test-seconds instead of
+    14,319** (50 %), e.g. an antigravity-only change. The largest single plugin, conversation: ~8,090 s (56 %).
+  - **The shape follows the size.** `scope.ts int-shape` adds the selected plugins' measured seconds to the platform's; at or under
+    **8,600 s** (60 % of the set) the whole scoped set runs in **ONE 8x16 job** running every group through the six-stream pool
+    (`integration.sh shards all`; the groups left with no file end in seconds with an empty ledger, the group with the most files
+    left starts first): 7,200 s / 6 streams = ~1,200 s, ~24 min with setup, ~190 unit-minutes against ~470. Above 8,600 s (several
+    big plugins) it keeps the full set's two jobs (`["a","b"]`), because one job at six streams would pass ~25 min of tests and
+    ~35 min wall. The weights are only the SHAPE: a stale table changes cost and wall time, never which tests run. Estimate for the
+    whole `full-ci` proof of a one-plugin PR: ~513 -> ~250 unit-minutes (integration ~190 + the new 2x4 scope job ~8 + the rest
+    unchanged), under the 300 target; measure it from the first scoped run and correct this line.
+  - **How.** A small job, `int-scope` (`scripts/ci/int-scope.sh`, a 2x4), decides once with `FY_SCOPE_TIER=int`, writes
+    `coverage/ci/scope-int.json`, uploads it as the `int-scope` artifact, and outputs `mode` and the matrix `parts`. The shards, the
+    judge and the strict count download that one file (`FY_INT_SCOPE_FILE`), so they cannot disagree; `integration.sh` exports it as
+    `FY_CI_SCOPE_FILE` only for a SCOPED decision, and `group-files.sh`, `test.sh` and `coverage-ledger.sh` read it as they do for the
+    unit tier. `int-shards` and `Integration Tests` start only when `int-scope` succeeded, and `Full CI` needs it. A named decision
+    file that cannot be read is a failure, never a quiet FULL.
+  - **Integration readers.** The reader detection used to skip integration files (nothing narrowed them). It now reads them too: an
+    integration test that reads the source tree by path is kept inside a skipped plugin, like a unit one, and the decision log lists
+    each tier's readers under its own tier.
+  - **What a scoped integration run does NOT prove, and says so.** The decision opens the shard log and the step summary with
+    `Integration scope: SCOPED - n of m plugins run, k skipped; ...` (or `Integration scope: FULL - <reason>. Every integration test runs.`),
+    and `integration.sh ledger` prints `SCOPED coverage ledger ... NOT the complete int production ledger`, never the
+    complete-ledger sentence. It judges the platform and the selected plugins only (a platform adapter only a skipped plugin's
+    integration test imports is left out, as for unit); the guarantee proof is `--existence-only` (a skipped plugin's rows are
+    proved to have a test, not to have passed) and the parity ticks are by title. `Strict Guarantees` reads the same decision and
+    prints `SCOPED integration run ... NOT the complete strict count`. A scoped run is a proof of the changed plugins and the
+    platform, and the base's int-after run is the proof of the rest.
+  - **A scoped run never lets `main` skip.** `Full CI` writes `; tree <hex>` into its status only when `INT_SCOPE_MODE` (the
+    `int-scope` job's `mode`) is `full`; a scoped, unknown or empty mode writes `integration scope <mode>, so no tree is claimed`.
+    `proof-reuse.sh` demands a tree, and reads only PRs merged into `main`, which are never scoped (their base is not
+    `rebuild/5.0-after`).
+  - **Today the decision is FULL for every plugin (measured 2026-12-17 on `rebuild/5.0-after` at `999ee6eebe`, `readGraph` over all 42
+    plugins, unit tier AND integration tier).** The saving above is what the rule allows, not what it yields yet. Two things in the
+    graph stand in the way, and both are the existing rule working as written ("any doubt = FULL"): (1) `packages/plugins/conversation`
+    has computed `import()` calls in 8 test files (unit `durian-asks`, `durian-text-width`; integration `hypermedia-*`,
+    `voice-line` visual tests, `import(join(durian, 'scripts/build-css.ts'))`), so it "may depend on anything" and depends on all 50
+    packages; (2) conversation is a **hub** (`app` depends on it, as on connections, layouts, logins and voice; `fy` on updates,
+    runtimes, chatgpt-signin, ferretry-harness and board), so any plugin whose dependents reach a hub - which is every plugin once (1)
+    holds - is FULL. Removing (1) alone is not enough on this tree: the hub rule then still reaches a hub from every plugin. Making
+    the scope save anything is a change to the graph or to the hub rule (an allowlist loosening for the owner), not to this tier's
+    plumbing, which is done, tested and starts saving the moment a decision comes out SCOPED.
+  - **Declared GAP.** An integration test of a SKIPPED plugin that boots the whole host and so loads a changed plugin through the
+    generated registries (excluded from the graph: a change to them is FULL) is not selected by the graph. The unit scope shares
+    the gap for source it reads dynamically; the int-after run on the base is where it would be caught.
+  - Tests: `scripts/ci/int-scope.test.ts` (gate, selection, wording, shape and its boundary, `int-scope.sh` in a real git repository,
+    `group-files.sh`, the ledger, the judge), the `strict-guarantees.test.ts` additions, and `scripts/test/ci-sets.ts` (the job graph,
+    the matrix, and the verdict's no-tree rule).
 - **The guarantee proof reads the JUnit reports.** After its last part, Quick runs
   `bun scripts/gen/check.ts guarantees --strict --tier unit --results coverage/unit --results coverage/scripts`, and the
   Integration job ends with `bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int`: every kept

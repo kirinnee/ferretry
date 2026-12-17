@@ -16,12 +16,13 @@
 # an intersection hid real misses when measured. A file only covered across groups therefore fails
 # here, naming the groups, and the remedy is a test for its missed lines in the group that owns it.
 #
-# A SCOPED RUN (scripts/ci/scope.ts): quick.sh exports FY_CI_SCOPE_FILE for a pull request whose unit tests were narrowed
-# to the changed plugins. The unit ledger is then judged for the packages that RAN only - every platform package and the
-# selected plugins - and the plugins the scope skipped are left out of both the source list and the judged records
-# (their lib files are loaded, but not fully exercised, by the platform tests). A PLATFORM file (outside packages/plugins/) that
-# is under 100% and that no test which ran imports is exercised only by those skipped tests, so it is left out too. It says so in its last line, which is
-# NEVER the complete-ledger sentence: a scoped ledger must not pass for a complete one. int is never scoped.
+# A SCOPED RUN (scripts/ci/scope.ts): FY_CI_SCOPE_FILE is exported for a pull request whose unit tests (quick.sh) or whose
+# integration tests (integration.sh, the `int-scope` job's decision) were narrowed to the changed plugins. The ledger of that
+# tier is then judged for the packages that RAN only - every platform package and the selected plugins - and the plugins
+# the scope skipped are left out of both the source list and the judged records (their files are loaded, but not fully
+# exercised, by the platform tests). A PLATFORM file (outside packages/plugins/) that is under 100% and that no test OF THIS TIER
+# which ran imports is exercised only by those skipped tests, so it is left out too. It says so in its last line, which is
+# NEVER the complete-ledger sentence: a scoped ledger must not pass for a complete one. The base's int-after run is never scoped.
 #
 # Only POSIX tools (bash, awk, grep, find, sort, comm), so the CI ledger job runs without a nix shell. The scope file is
 # JSON, read with jq like config/test-groups.json above.
@@ -59,7 +60,7 @@ done
 scope="lib/"
 [[ ${mode} == "int" ]] && scope="adapters/"
 skipped_rels=()
-if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
+if [[ -n ${FY_CI_SCOPE_FILE:-} ]]; then
   [[ -f ${FY_CI_SCOPE_FILE} && "$(jq -r '.mode' "${FY_CI_SCOPE_FILE}")" == "scoped" ]] ||
     { echo "❌ FY_CI_SCOPE_FILE (${FY_CI_SCOPE_FILE}) is not a SCOPED decision" >&2 && exit 1; }
   mapfile -t skipped_rels < <(jq -r '.skipped[].rel' "${FY_CI_SCOPE_FILE}")
@@ -73,10 +74,12 @@ owned="$(mktemp)"
 exempt_list="$(mktemp)"
 trap 'rm -f "${source_list:-}" "${coverage_list:-}" "${judged:-}" "${owned}" "${exempt_list}"' EXIT
 if [[ ${#skipped_rels[@]} -gt 0 ]]; then
+  # The tests that RAN are this tier's: the integration tier owns the files under tests/integration/, the unit tier
+  # (as it always has) every test file outside a skipped plugin, and the kept readers of its own tier.
   {
-    jq -r '.alwaysRun[].file' "${FY_CI_SCOPE_FILE}"
+    jq -r --arg mode "${mode}" '.alwaysRun[].file | select(test("(^|/)tests/integration/") == ($mode == "int"))' "${FY_CI_SCOPE_FILE}"
     find packages -path '*/node_modules' -prune -o -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) -print |
-      awk -v skips="${skipped_alternation}" '$0 !~ ("^(" skips ")/")'
+      awk -v skips="${skipped_alternation}" -v mode="${mode}" '$0 !~ ("^(" skips ")/") && (mode != "int" || $0 ~ /\/tests\/integration\//)'
   } |
     xargs grep -ohE "['\"][^'\"]*/[^'\"/]+['\"]" 2>/dev/null |
     sed -E "s/^.*\/([^\/'\"]+)['\"]$/\1/; s/\.(m|c)?[jt]sx?$//" | sort -u >"${owned}" || true

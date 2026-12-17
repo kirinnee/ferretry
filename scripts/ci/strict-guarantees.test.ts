@@ -1,9 +1,10 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Fixture, fixture } from '../gen/tests/fixture.ts';
 import { contextFor } from '../gen/lib/check.ts';
-import { byOwner, NO_OWNER, ownerOf, strictFindings, summary } from './strict-guarantees.ts';
+import { byOwner, NO_OWNER, ownerOf, scopedIntegration, strictFindings, summary } from './strict-guarantees.ts';
 
 const miss = (where: string, message: string) => ({ check: 'guarantees', where, message });
 const NO_TEST = (id: string, owner: string) => miss(id, `kept row owned by ${owner} has no test named "${id} …"`);
@@ -165,4 +166,32 @@ test('strictFindings is every finding of both checks: the two together, none fil
   const found = await strictFindings(ctx);
   expect(found.map(finding => `${finding.check}:${finding.where}`)).toEqual(['guarantee-owner:G1']);
   expect(found[0]?.message).toContain('resolves to no symbol in alpha');
+});
+
+test('a SCOPED integration run says so in the strict count and is never the complete count', () => {
+  const text = summary([], false, true);
+  expect(text).toContain('SCOPED integration run');
+  expect(text).toContain('NOT the complete strict count');
+  expect(text).toContain('0 missing');
+  expect(text).toContain('(SCOPED: existence only');
+  expect(summary([], false)).not.toContain('SCOPED');
+});
+
+test('only a readable SCOPED integration decision scopes the count: unset, missing, FULL or malformed do not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'strict-scope-'));
+  try {
+    const write = (name: string, text: string) => {
+      const file = join(dir, name);
+      writeFileSync(file, text);
+      return file;
+    };
+    expect(scopedIntegration(write('scoped.json', '{"mode":"scoped"}'))).toBe(true);
+    expect(scopedIntegration(write('full.json', '{"mode":"full"}'))).toBe(false);
+    expect(scopedIntegration(write('bad.json', 'not json'))).toBe(false);
+    expect(scopedIntegration(join(dir, 'nowhere.json'))).toBe(false);
+    expect(scopedIntegration('')).toBe(false);
+    expect(scopedIntegration(undefined)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

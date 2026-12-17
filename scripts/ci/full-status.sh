@@ -41,7 +41,7 @@ verdict | judge)
     fi
   elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" '
     . as $needs |
-    ["quick", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
+    ["quick", "static", "counters", "int-scope", "int-shards", "int", "full-gates", "compile", "smoke"]
       + (if $event == "pull_request" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($strict == "false" or $needs["strict-guarantees"].result == "success")
@@ -56,7 +56,11 @@ verdict | judge)
     # commit (github.sha), exactly the tree every job tested, not the PR head's own tree. `main` reads it back
     # (proof-reuse.sh) to skip a second run of the identical suite. No tree is no claim: the status stays
     # success without one and is simply never reused.
-    if [[ ${EVENT_NAME:-} == pull_request ]]; then
+    # ONLY A FULL INTEGRATION RUN PROVED A TREE. A SCOPED one (scripts/ci/int-scope.sh, INT_SCOPE_MODE=scoped) ran part of the
+    # integration set, so main must never skip its own run on the strength of it; an unknown mode (empty) is no claim either.
+    if [[ ${EVENT_NAME:-} == pull_request && ${INT_SCOPE_MODE:-} != full ]]; then
+      description="${description}; integration scope ${INT_SCOPE_MODE:-unknown}, so no tree is claimed"
+    elif [[ ${EVENT_NAME:-} == pull_request ]]; then
       if tested_tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" && [[ ${tested_tree} =~ ^[0-9a-f]{40}$ ]]; then
         description="${description}; tree ${tested_tree}"
       else

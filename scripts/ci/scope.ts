@@ -31,6 +31,14 @@
  *      graph edges (or `all`: always kept). `scope.ts check` verifies every declaration on EVERY run, before any
  *      filtering, and fails on one that names nothing that exists.
  *
+ *   7. THE INTEGRATION TIER (`FY_SCOPE_TIER=int`, the `int-scope` job of ci.yaml): the same decision, the same allowlist,
+ *      hubs and readers, applied to the integration set of a pull request into `rebuild/5.0-after` WITH the `full-ci`
+ *      label. Rule 1 differs in exactly one way: the label is what turns the integration tier on, so it is not a
+ *      reason to run FULL there (the unit tier stays FULL under it). The groups then run the selected plugins' integration
+ *      files, every platform integration file (core, app, cli, std) and the source-tree readers kept by rule 6 (integration
+ *      files are read for it too). `intShape` picks how many 8x16 jobs the scoped set needs. The complete proof stays on the
+ *      base: `int-after.yaml` (a push to `rebuild/5.0-after`) is never scoped.
+ *
  * `selectScope` is pure; the git and file-system reads are below it, and every failure there ends in FULL.
  */
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -116,8 +124,17 @@ const cleanPath = (path: string): boolean =>
   !path.includes('\\') &&
   path.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
 
-/** Rule 1: FULL unless the event, base and labels allow a scope at all. Needs no repository to answer. */
-export function gate(input: Pick<ScopeInput, 'event' | 'baseRef' | 'labels'>): Decision | undefined {
+/** The test tier a decision is for: the unit tier (Quick) or the integration tier (`int-scope`). */
+export type Tier = 'unit' | 'int';
+
+/**
+ * Rule 1: FULL unless the event, base and labels allow a scope at all. Needs no repository to answer. The integration
+ * tier only ever runs WITH the `full-ci` label, so for it the label is no reason for FULL.
+ */
+export function gate(
+  input: Pick<ScopeInput, 'event' | 'baseRef' | 'labels'>,
+  tier: Tier = 'unit',
+): Decision | undefined {
   if (input.event !== 'pull_request')
     return full(
       `the event is ${input.event === undefined ? 'not a CI event' : `"${input.event}"`}, not a pull request`,
@@ -126,12 +143,13 @@ export function gate(input: Pick<ScopeInput, 'event' | 'baseRef' | 'labels'>): D
     return full(
       `the base ref is ${input.baseRef === undefined ? 'unknown' : `"${input.baseRef}"`}; only ${SCOPED_BASE_REF} is scoped`,
     );
-  if (input.labels.includes(FULL_LABEL)) return full(`the pull request carries the ${FULL_LABEL} label`);
+  if (tier === 'unit' && input.labels.includes(FULL_LABEL))
+    return full(`the pull request carries the ${FULL_LABEL} label`);
   return undefined;
 }
 
-export function selectScope(input: ScopeInput): Decision {
-  const closed = gate(input);
+export function selectScope(input: ScopeInput, tier: Tier = 'unit'): Decision {
+  const closed = gate(input, tier);
   if (closed !== undefined) return closed;
   if (input.changed === undefined)
     return full(`the changed files could not be computed (${input.changedError ?? 'no reason given'})`);
@@ -223,22 +241,89 @@ export const isSkippedFile = (file: string, skipped: readonly { readonly rel: st
   return skipped.some(pkg => path.startsWith(`${pkg.rel}/`));
 };
 
-/** The decision as the log lines every run prints at the top of Quick (and in the step summary). */
-export function describe(decision: Decision, pluginCount: number): string[] {
+/** Whether a test file path is an integration test (the tier the scope narrows second). */
+export const isIntegrationFile = (file: string): boolean => /(^|\/)tests\/integration\//.test(file);
+
+/** The decision as the log lines every run prints at the top of Quick or of an integration shard (and in the step summary). */
+export function describe(decision: Decision, pluginCount: number, tier: Tier = 'unit'): string[] {
+  if (tier === 'int') {
+    if (decision.mode === 'full') return [`Integration scope: FULL - ${decision.reason}. Every integration test runs.`];
+    const lines = [
+      `Integration scope: SCOPED - ${decision.selected.length} of ${pluginCount} plugins run, ${decision.skipped.length} skipped; the platform integration tests (core, app, cli, std) always run in full.`,
+      `Changed files: ${decision.changed.length}. This is NOT the full integration set and NOT the complete integration production ledger (the complete proof is int-after on the base).`,
+    ];
+    return [...lines, ...detail(decision, tier)];
+  }
   if (decision.mode === 'full') return [`CI scope: FULL - ${decision.reason}. Every unit test runs.`];
   const lines = [
     `CI scope: SCOPED - ${decision.selected.length} of ${pluginCount} plugins run, ${decision.skipped.length} skipped; the platform packages (core, app, cli, std) always run in full.`,
     `Changed files: ${decision.changed.length}. This is NOT the full unit set and NOT the complete production ledger.`,
   ];
+  return [...lines, ...detail(decision, tier)];
+}
+
+/** The per-plugin lines of a SCOPED decision: what runs, what is skipped, and the readers kept anyway (of this tier). */
+function detail(decision: Extract<Decision, { mode: 'scoped' }>, tier: Tier): string[] {
+  const lines: string[] = [];
   for (const pkg of decision.selected) lines.push(`  run  ${pkg.rel} (${pkg.why})`);
   for (const pkg of decision.skipped) lines.push(`  skip ${pkg.rel}`);
-  if (decision.alwaysRun.length > 0) {
+  const readers = decision.alwaysRun.filter(test => isIntegrationFile(test.file) === (tier === 'int'));
+  if (readers.length > 0) {
     lines.push(
-      `Source-tree readers: ${decision.alwaysRun.length} test file(s) inside skipped plugins still run, because a test that reads files by path has an input the import graph cannot see:`,
+      `Source-tree readers: ${readers.length} test file(s) inside skipped plugins still run, because a test that reads files by path has an input the import graph cannot see:`,
     );
-    for (const test of decision.alwaysRun) lines.push(`  keep ${test.file} (${test.why})`);
+    for (const test of readers) lines.push(`  keep ${test.file} (${test.why})`);
   }
   return lines;
+}
+
+// ─── the integration tier's shape ─────────────────────────────────────────────────────────────────────────────────
+
+/** Measured test-seconds of the integration set (docs/standards/ci-cd, "Integration scope"): scripts/ci/int-weights.json. */
+export interface IntWeights {
+  /** int-after run 50013978349. */
+  readonly measuredFrom: string;
+  /** Every package, every file: the FULL set. */
+  readonly totalSeconds: number;
+  /** core + app + cli + std: always run. */
+  readonly platformSeconds: number;
+  /** A plugin the table does not list (a new one): the largest of the small ones, so it is never under-counted. */
+  readonly unlistedPluginSeconds: number;
+  readonly plugins: Readonly<Record<string, number>>;
+}
+
+/**
+ * The most test-seconds ONE 8x16 job takes: it runs six streams at once (the memory-measured ceiling,
+ * `FY_INT_MAX_STREAMS`), so 8,600 s is ~1,430 s a stream (~24 min) plus ~4 min of setup, under the ~35 min the two full
+ * jobs take. A bigger scoped set keeps the two jobs of the full set.
+ */
+export const SINGLE_JOB_MAX_SECONDS = 8600;
+
+export interface IntShape {
+  /** The matrix of `int-shards`: `["all"]` is ONE job running every group, `["a","b"]` is the full set's two jobs. */
+  readonly parts: readonly string[];
+  /** Estimated test-seconds the scoped set runs; undefined for FULL. */
+  readonly estimateSeconds: number | undefined;
+  readonly reason: string;
+}
+
+/** The jobs a decision needs. FULL (and every doubt) is the full set's two jobs. */
+export function intShape(decision: Decision, weights: IntWeights): IntShape {
+  if (decision.mode === 'full')
+    return { parts: ['a', 'b'], estimateSeconds: undefined, reason: 'FULL: the two jobs of the full set' };
+  let estimate = weights.platformSeconds;
+  for (const pkg of decision.selected)
+    estimate += weights.plugins[pkg.rel.slice(pkg.rel.lastIndexOf('/') + 1)] ?? weights.unlistedPluginSeconds;
+  const single = estimate <= SINGLE_JOB_MAX_SECONDS;
+  return {
+    parts: single ? ['all'] : ['a', 'b'],
+    estimateSeconds: estimate,
+    reason: `~${estimate} of ${weights.totalSeconds} test-seconds (${Math.round((100 * estimate) / weights.totalSeconds)}%): ${
+      single
+        ? `one job runs every group, six streams`
+        : `over ${SINGLE_JOB_MAX_SECONDS} s, so the two jobs of the full set`
+    }`,
+  };
 }
 
 // ─── reading the repository ───────────────────────────────────────────────────────────────────────────────────────
@@ -372,8 +457,8 @@ export async function readGraph(root: string): Promise<{
     if (owner === undefined) continue;
     const declaration = declarationOf(readFileSync(join(root, file), 'utf8'));
     if (declaration === undefined) {
-      // Only the unit tier is ever narrowed (group-files.sh), so only unit files can be silently skipped.
-      if (/\/tests\/(integration|sit|realworld)\//.test(file)) continue;
+      // The unit and integration tiers are narrowed (group-files.sh), so both are read; SIT and realworld never are.
+      if (/\/tests\/(sit|realworld)\//.test(file)) continue;
       const why = readersOf(ws, join(root, file), cache);
       if (why.length > 0) readers.set(file, `reads the source tree: ${why[0]}`);
       continue;
@@ -490,6 +575,7 @@ const parseLabels = (raw: string | undefined): string[] => {
 
 /** Reads the CI environment, decides, prints the decision and writes it to `out`. Never throws: a failure is FULL. */
 export async function decide(root: string, env: Record<string, string | undefined>, out: string): Promise<Decision> {
+  const tier: Tier = env.FY_SCOPE_TIER === 'int' ? 'int' : 'unit';
   let decision: Decision;
   let pluginCount = 0;
   try {
@@ -497,30 +583,36 @@ export async function decide(root: string, env: Record<string, string | undefine
     const baseRef = env.FY_SCOPE_BASE_REF;
     const labels = parseLabels(env.FY_SCOPE_LABELS);
     // Cheap exits first: a push, a dispatch, another base or the label never read the repository.
-    const closed = gate({ event, baseRef, labels });
+    const closed = gate({ event, baseRef, labels }, tier);
     if (closed !== undefined) decision = closed;
     else {
       const changed = changedFiles(root, env.FY_SCOPE_BASE_SHA ?? '', env.FY_SCOPE_HEAD_SHA ?? '');
       const graph = await readGraph(root);
       pluginCount = graph.packages.filter(isPlugin).length;
-      decision = selectScope({
-        event,
-        baseRef,
-        labels,
-        changed: 'files' in changed ? changed.files : undefined,
-        ...('error' in changed ? { changedError: changed.error } : {}),
-        packages: graph.packages,
-        dependsOn: graph.dependsOn,
-        opaque: graph.opaque,
-        readers: graph.readers,
-      });
+      decision = selectScope(
+        {
+          event,
+          baseRef,
+          labels,
+          changed: 'files' in changed ? changed.files : undefined,
+          ...('error' in changed ? { changedError: changed.error } : {}),
+          packages: graph.packages,
+          dependsOn: graph.dependsOn,
+          opaque: graph.opaque,
+          readers: graph.readers,
+        },
+        tier,
+      );
     }
   } catch (error) {
     decision = full(`the scope could not be computed (${error instanceof Error ? error.message : String(error)})`);
   }
-  const lines = describe(decision, pluginCount);
+  const lines = describe(decision, pluginCount, tier);
   for (const line of lines) console.log(line);
-  appendFileSync(env.GITHUB_STEP_SUMMARY ?? '/dev/null', `\n### Quick scope\n\n\`\`\`\n${lines.join('\n')}\n\`\`\`\n`);
+  appendFileSync(
+    env.GITHUB_STEP_SUMMARY ?? '/dev/null',
+    `\n### ${tier === 'int' ? 'Integration' : 'Quick'} scope\n\n\`\`\`\n${lines.join('\n')}\n\`\`\`\n`,
+  );
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(decision, null, 2)}\n`);
   return decision;
@@ -545,12 +637,35 @@ if (import.meta.main) {
     console.log('scope-deps declarations: all name something that exists');
   } else if (command === 'decide') {
     await decide(root, process.env, file ?? 'coverage/ci/scope.json');
+  } else if (command === 'describe' && file !== undefined) {
+    // The decision's lines again (a shard's log top, a judge's summary); the plugin count is the decision's own.
+    const decision = JSON.parse(readFileSync(file, 'utf8')) as Decision;
+    const count = decision.mode === 'scoped' ? decision.selected.length + decision.skipped.length : 0;
+    for (const line of describe(decision, count, process.argv[4] === 'int' ? 'int' : 'unit')) console.log(line);
+  } else if (command === 'int-shape' && file !== undefined) {
+    // Reads the decision, writes the matrix JSON on stdout. Any failure to read is the full set's two jobs.
+    let shape: IntShape;
+    try {
+      const decision = JSON.parse(readFileSync(file, 'utf8')) as Decision;
+      const weights = JSON.parse(readFileSync(join(root, 'scripts/ci/int-weights.json'), 'utf8')) as IntWeights;
+      shape = intShape(decision, weights);
+    } catch (error) {
+      shape = {
+        parts: ['a', 'b'],
+        estimateSeconds: undefined,
+        reason: `FULL: the shape could not be read (${error instanceof Error ? error.message : String(error)})`,
+      };
+    }
+    console.error(`Integration shape: ${shape.reason}`);
+    console.log(JSON.stringify(shape.parts));
   } else if (command === 'filter' && file !== undefined) {
     const decision = JSON.parse(readFileSync(file, 'utf8')) as Decision;
     const files = (await Bun.stdin.text()).split('\n').filter(line => line !== '');
     for (const kept of filterFiles(decision, files)) console.log(kept);
   } else {
-    console.error('usage: scope.ts check | scope.ts decide [<out.json>] | scope.ts filter <scope.json> < files');
+    console.error(
+      'usage: scope.ts check | decide [<out.json>] | describe <scope.json> [unit|int] | int-shape <scope.json> | filter <scope.json> < files',
+    );
     process.exit(2);
   }
 }
