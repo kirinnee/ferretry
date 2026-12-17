@@ -16,6 +16,7 @@ import type {
   RuntimeStartSource,
   StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
+import { windowOf } from '@ferretry/core-ferrets/contract';
 import { LoginIdSchema, type LoginsApi } from '@ferretry/plugin-logins/contract';
 import { instantFromEpochMs, minutes } from '@ferretry/std';
 import {
@@ -78,6 +79,15 @@ const ownerCopyNote = (source: HarnessInstallSource | undefined): string | undef
     : source === 'path'
       ? "This is the copy on your PATH, not Ferretry's pinned copy."
       : undefined;
+/**
+ * What a runtime's own model list states for one model, asked of the ONE window function (`windowOf`) so this file keeps
+ * no spelling of the rule: the list's FULL window, or its USABLE part (what a catalog choice carries). Absent states none.
+ */
+const listedWindow = (harness: string, context: number | undefined, part: 'full' | 'usable'): { context?: number } => {
+  const window = context === undefined ? undefined : windowOf({ harness, listed: context });
+  return window === undefined ? {} : { context: window[part] };
+};
+
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
@@ -350,7 +360,7 @@ export class GenericRuntimes {
         label: choice.label,
         available: true,
         efforts: [...(choice.variants ?? [])],
-        ...(choice.context === undefined ? {} : { context: choice.context }),
+        ...listedWindow(registered.key, choice.context, 'full'),
         ...(choice.reasoning === undefined ? {} : { reasoning: choice.reasoning }),
       })),
       ...(preferred === undefined ? {} : { default: preferred }),
@@ -523,7 +533,7 @@ export class GenericRuntimes {
           choices: row.models.choices.map(choice => ({
             value: choice.id,
             label: choice.label,
-            ...(choice.context === undefined ? {} : { context: choice.context }),
+            ...listedWindow(row.summary.harness, choice.context, 'usable'),
             reasoningEfforts: (choice.variants ?? []).map(value => ({ value })),
             ...(choice.id === row.models.default ? { isDefault: true as const } : {}),
           })),

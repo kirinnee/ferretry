@@ -21,7 +21,10 @@ export interface MoveContextDecision {
   readonly targetWindow?: number;
   readonly isDowngrade: boolean;
   readonly conversationTooLarge: boolean;
-  /** A model was named and at least one side's window is not stated: the page says "unknown", never a guessed number. */
+  /**
+   * A DIFFERENT model was named and at least one side's window is not stated: the page says "unknown", never a guessed
+   * number. A model that stays the same keeps its window, so the note would only be noise there.
+   */
   readonly windowUnknown: boolean;
 }
 
@@ -107,7 +110,10 @@ export const moveContextDecision = ({
     isDowngrade:
       targetWindow !== undefined && resolvedCurrentWindow !== undefined && targetWindow < resolvedCurrentWindow,
     conversationTooLarge: targetWindow !== undefined && contextTokens !== undefined && contextTokens > targetWindow,
-    windowUnknown: targetModel.trim() !== '' && (targetWindow === undefined || resolvedCurrentWindow === undefined),
+    windowUnknown:
+      targetModel.trim() !== '' &&
+      targetModel.trim() !== currentModel.trim() &&
+      (targetWindow === undefined || resolvedCurrentWindow === undefined),
   };
 };
 

@@ -337,8 +337,8 @@ export function ChangeAccount({ summary, slot, move, askToStopJobs, onCancel, on
               </div>
             ) : context.windowUnknown ? (
               <p className="mt-2 text-meta leading-base text-muted" data-testid="move-window-unknown">
-                Context window: unknown here. The daemon checks the real size before it moves anything, and refuses a
-                smaller window unless you accept it.
+                Context window: unknown here. The daemon checks the real size before it moves anything, and asks you to
+                accept the move when the new window is smaller or cannot be read.
               </p>
             ) : null}
           </section>

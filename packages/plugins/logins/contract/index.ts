@@ -17,6 +17,7 @@ import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { modelCatalogLoosens } from './model-loosening.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
@@ -56,6 +57,7 @@ export * from './wire.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
+export { modelCatalogLoosens } from './model-loosening.ts';
 export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
@@ -423,14 +425,14 @@ export const ENDPOINTS_CONFIG = configDef(
   }),
 );
 
-/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing. */
+/** `config/models/<name>.yaml`: model catalogs. A catalog says which model suits which work; it widens nothing, except an `ownContext` raised above the list (`modelCatalogLoosens`). */
 export const MODELS_CONFIG = configDef(
   defineConfig({
     collection: 'models',
     name: LOGIN_NAME,
     schema: ModelCatalogFileSchema,
     axis: 'configure',
-    loosens: neverLoosens,
+    loosens: modelCatalogLoosens,
   }),
 );
 

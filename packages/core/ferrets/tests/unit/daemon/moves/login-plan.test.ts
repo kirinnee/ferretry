@@ -179,10 +179,30 @@ describe('planLoginMove: the window', () => {
     expect(plan({ config: onOpus, target: big }).kind).toBe('planned');
   });
 
-  test('a window either side does not state is not a downgrade: nothing is cut off on a guess', () => {
+  test('an unknown SOURCE window stays planned: nothing is cut off on a guess', () => {
+    expect(plan({ config: onOpus, source: undefined }).kind).toBe('planned');
+    expect(plan({ config: onOpus, source: catalog([choice(OPUS, undefined, { default: true })]) }).kind).toBe(
+      'planned',
+    );
+  });
+
+  test('the SAME model on a target that states no window keeps its window and is planned', () => {
     const unstated = catalog([choice(OPUS, undefined, { default: true })]);
     expect(plan({ config: onOpus, target: unstated }).kind).toBe('planned');
-    expect(plan({ config: onOpus, source: undefined }).kind).toBe('planned');
+  });
+
+  test('a CHANGED model whose target window is unknown, from a known window, is refused until accepted', () => {
+    const unstated = catalog([choice(SONNET, undefined, { default: true })]);
+    const refused = plan({ config: onOpus, target: unstated });
+    expect(refused.kind).toBe('context_downgrade');
+    expect(refused).toMatchObject({ reason: expect.stringContaining("the target's window is unknown") });
+    expect(refused).not.toHaveProperty('downgrade');
+    expect(plan({ config: onOpus, target: unstated, allowContextDowngrade: true }).kind).toBe('planned');
+    // A custom id the target lists nowhere is the same: unknown.
+    const open = catalog([choice(SONNET, 200_000, { default: true })], true);
+    expect(plan({ config: onOpus, target: open, requestedModel: 'my-custom-model' }).kind).toBe('context_downgrade');
+    // A target that names no model at all runs on its harness's own default and was never checked: still planned.
+    expect(plan({ config: onOpus, target: catalog([]) }).kind).toBe('planned');
   });
 });
 

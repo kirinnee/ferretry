@@ -201,6 +201,12 @@ describe('ChangeAccount', () => {
     expect(control(root, 'Review move').disabled).toBe(false);
   });
 
+  it('says nothing about the window when the model stays the same, even though its name states none', async () => {
+    const { root } = await show();
+    await pickAccount(root, 'codex-auto-atomi');
+    expect(text(root)).not.toContain('Context window: unknown');
+  });
+
   it('says nothing about the window when both sides state it', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-atomi');

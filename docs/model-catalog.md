@@ -57,7 +57,7 @@ codex: # what Codex is given, the same shape without tiers
   (3) `context:` here, or a `[1m]` selector's million; (4) otherwise the window is **unknown** — there is no default, and
   a model that states none is never read against a guessed 200,000. Readers use the USABLE part: the whole window, except
   on Codex, which lets a conversation use 95 % (`gpt-6.1-sol` and `gpt-6.2-sol` are listed at 500,000 and report
-  475,000). A list must never claim more than the harness gives.
+  475,000). A list must never claim more than the harness gives. An `ownContext` above the list's usable window is a loosening: written by anyone but the owner it is held for the owner's confirmation ([config-files.md](config-files.md)); lowering it applies at once.
 - `suffix: "[1m]"` on a Claude Code model is the context suffix the provider tells Claude Code to use;
   it is part of the value the picker sends and the wrapper passes (`--model deepseek-flash[1m]`).
 - A tier slot holds a model id, optionally with a context suffix, and must name one of the half's models.

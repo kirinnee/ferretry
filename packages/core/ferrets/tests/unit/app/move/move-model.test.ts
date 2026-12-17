@@ -72,6 +72,10 @@ describe('move model selection', () => {
     expect(
       moveContextDecision({ currentModel: 'unknown', currentWindow: 400_000, contextTokens: 20_000, targetModel: '' }),
     ).toEqual({ currentWindow: 400_000, isDowngrade: false, conversationTooLarge: false, windowUnknown: false });
+    // The same model named again keeps its window: nothing is unknown about a model that does not change.
+    expect(moveContextDecision({ currentModel: 'claude-opus-5', targetModel: ' claude-opus-5 ' }).windowUnknown).toBe(
+      false,
+    );
     // The ferret summary carries no token count: the downgrade is judged from the names, the size by the daemon.
     // Both sides state a window only through [1m]; a downgrade is judged only where both are stated.
     expect(moveContextDecision({ currentModel: 'a[1m]', currentWindow: 1_000_000, targetModel: 'b[1m]' })).toEqual({
