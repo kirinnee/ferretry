@@ -15,6 +15,9 @@ import {
   HOME_FOLDER_CODE,
   INSIDE_PROJECT_CODE,
   isFinishedPhase,
+  MoveProjectRequestSchema,
+  type ProjectFolderStatus,
+  ProjectFolderStatusSchema,
   type ProjectInfo,
   ProjectInfoSchema,
   type ProjectJob,
@@ -42,6 +45,8 @@ export const REGISTER_ROUTE = 'POST /v1/projects';
 export const REMOVE_ROUTE = 'DELETE /v1/projects/:id';
 const REMOVAL_ROUTE = 'GET /v1/projects/:id/removal';
 export const RENAME_ROUTE = 'PATCH /v1/projects/:id';
+export const MOVE_ROUTE = 'POST /v1/projects/:id/move';
+export const FOLDER_ROUTE = 'GET /v1/projects/:id/folder';
 export const JOB_ROUTE = 'GET /v1/projects/jobs/:id';
 export const SCAN_ROUTE = 'POST /v1/projects/:id/repos/scan';
 
@@ -210,7 +215,28 @@ export const renameProject = async (client: ProjectsClient, id: string, name: st
   );
 
 /**
- * Whether the daemon's answer is a folder it had already registered, decided by record `id` against the rows already
+ * Points a project at the folder it was moved to and answers the record the daemon now holds: the id, name and settings stay.
+ * `confirmHome` is the person’s own yes to the home folder, sent only after the daemon asked.
+ */
+export const moveProject = async (
+  client: ProjectsClient,
+  id: string,
+  folder: string,
+  confirmHome = false,
+): Promise<ProjectInfo> =>
+  ProjectInfoSchema.parse(
+    await client.call(MOVE_ROUTE, {
+      params: { id },
+      body: MoveProjectRequestSchema.parse({ folder, ...(confirmHome ? { confirmHome: true } : {}) }),
+    }),
+  );
+
+/** Whether the folder a project was registered at is still a folder on the machine. */
+export const readFolderStatus = async (client: ProjectsClient, id: string): Promise<ProjectFolderStatus> =>
+  ProjectFolderStatusSchema.parse(await client.call(FOLDER_ROUTE, { params: { id } }));
+
+/**
+ * Whether the daemon’s answer is a folder it had already registered, decided by record `id` against the rows already
  * read — `id` is what the registry treats as identity; a path is not one.
  *
  * IT PROVES ONE DIRECTION ONLY. `true` means this app had already read that record. `false` means it had not — which

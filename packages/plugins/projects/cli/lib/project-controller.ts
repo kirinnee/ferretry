@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import type {
+  MoveProjectRequest,
   ProjectInfo,
   ProjectList,
   ProjectRemovalPreview,
@@ -26,6 +27,8 @@ const refuse = (message: string): never => {
 export interface ProjectGateway {
   projects(): Promise<ProjectList>;
   register(request: RegisterProjectRequest): Promise<ProjectInfo>;
+  /** Points the project at the folder it was moved to; it keeps its id. */
+  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo>;
   removalPreview(id: string): Promise<ProjectRemovalPreview>;
   remove(id: string, request: RemoveProjectRequest): Promise<RemoveProjectAnswer>;
 }
@@ -100,13 +103,19 @@ export interface ProjectRemoveOptions {
   readonly acceptDirty?: readonly string[] | undefined;
 }
 
+export interface ProjectMoveOptions {
+  readonly json?: boolean | undefined;
+  /** Say yes to the whole home folder (or one above it) being the project. */
+  readonly confirmHome?: boolean | undefined;
+}
+
 export interface ProjectAddOptions {
   readonly name?: string | undefined;
   readonly json?: boolean | undefined;
 }
 
 /**
- * `fy project add|list|remove`: the registry a board belongs to. `add` sends an absolute path, because a relative one
+ * `fy project add|list|move|remove`: the registry a board belongs to. `add` sends an absolute path, because a relative one
  * would resolve against the daemon's directory rather than the caller's.
  */
 export class ProjectController {
@@ -139,6 +148,39 @@ export class ProjectController {
     this.output.success(options.json === true ? asJson(projects) : renderProjects(projects, this.binary));
   }
 
+  /** The one project a typed id, name or folder names. Two names that differ only in case are never guessed between: a change to the wrong one is not undone. */
+  private lookup(projects: ProjectList, wanted: string): ProjectInfo {
+    const folded = wanted.toLowerCase();
+    const absolute = isAbsolute(wanted) ? wanted : resolve(this.cwd, wanted);
+    const named = projects.filter(project => project.name.toLowerCase() === folded);
+    const byId = projects.find(project => project.id === wanted);
+    if (byId === undefined && named.length > 1)
+      return refuse(
+        `more than one project is called "${wanted}" (${named.map(project => project.id).join(', ')}); say which by its id or folder`,
+      );
+    const found = byId ?? named[0] ?? projects.find(project => project.path === absolute);
+    return found ?? refuse(`no project "${wanted}"; see \`${this.binary} project list\``);
+  }
+
+  /**
+   * `fy project move <project> <folder>`: the project's folder was moved on disk; point it at the new one. The project keeps its
+   * id, name, board and settings. The folder is read against where the person stands, and an old folder that is gone still names
+   * the project (the registry holds its spelling).
+   */
+  async move(typed: string, folder: string, options: ProjectMoveOptions): Promise<void> {
+    const wanted = typed.trim();
+    const target = folder.trim();
+    if (wanted === '' || target === '')
+      refuse(`say which project and where it is now: ${this.binary} project move <name|id|old-path> <new-folder>`);
+    const found = this.lookup(await this.gateway.projects(), wanted);
+    const moved = await this.gateway.move(found.id, {
+      folder: isAbsolute(target) ? target : resolve(this.cwd, target),
+      ...(options.confirmHome === true ? { confirmHome: true } : {}),
+    });
+    if (options.json === true) return this.output.success(asJson(moved));
+    this.output.success(`${moved.path === found.path ? 'already there' : 'moved'}: ${renderProject(moved)}`);
+  }
+
   /**
    * `fy project remove <project>`: forget a registered project by its id, its name or its folder; the folder stays. A project
    * with worktrees needs a choice, with no prompt: `--remove-worktrees` (plus `--accept-unpushed <folder>` and
@@ -147,23 +189,7 @@ export class ProjectController {
   async remove(typed: string, options: ProjectRemoveOptions): Promise<void> {
     const wanted = typed.trim();
     if (wanted === '') refuse(`say which project: ${this.binary} project remove <name|id|path>`);
-    const projects = await this.gateway.projects();
-    const folded = wanted.toLowerCase();
-    const absolute = isAbsolute(wanted) ? wanted : resolve(this.cwd, wanted);
-    const named = projects.filter(project => project.name.toLowerCase() === folded);
-    const byId = projects.find(project => project.id === wanted);
-    // Two projects whose names differ only in case are never guessed between: removing is not undone.
-    if (byId === undefined && named.length > 1) {
-      refuse(
-        `more than one project is called "${wanted}" (${named.map(project => project.id).join(', ')}); say which by its id or folder`,
-      );
-      return;
-    }
-    const found = byId ?? named[0] ?? projects.find(project => project.path === absolute);
-    if (found === undefined) {
-      refuse(`no project "${wanted}"; see \`${this.binary} project list\``);
-      return;
-    }
+    const found = this.lookup(await this.gateway.projects(), wanted);
     if (options.removeWorktrees === true && options.keepWorktrees === true)
       refuse('choose one: --remove-worktrees or --keep-worktrees');
 
