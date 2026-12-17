@@ -77,4 +77,10 @@ export const UPDATE_HOST_CODES = {
   hostUnavailable: 'update_host_unavailable',
   configUnavailable: 'update_config_unavailable',
   settingRefused: 'update_setting_refused',
+  /** A restart that could not be started, and was not: nothing would bring the daemon back (the answer says how by hand). */
+  restartUnavailable: 'daemon_restart_unavailable',
 } as const;
+
+/** `POST /v1/daemon/restart` answered 202: the restart was started and the daemon is going down for a moment. */
+export const DaemonRestartAnswerSchema = z.strictObject({ restarting: z.literal(true) });
+export type DaemonRestartAnswer = z.infer<typeof DaemonRestartAnswerSchema>;
