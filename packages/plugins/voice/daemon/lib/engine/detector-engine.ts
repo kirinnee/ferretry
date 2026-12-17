@@ -29,7 +29,7 @@ export interface DetectorEngineParts {
  * THE NATIVE ENGINE'S VOICE DETECTOR on a speech thread of its own (Silero, loaded alone: the worker's `vad` load, the one
  * Google's engine already uses). On the native engine Parakeet decodes on the speech thread, and a pause check that landed behind
  * an interim decode waited for it (about half a second on the real bench: `pauseLagMs`); here the check runs BESIDE the decodes.
- * It is the keyword spotter's shape (`keyword-engine.ts`): a thread of its own, loaded at the first use, ended with the speech
+ * It is the keyword spotter's shape (`keyword-engine.ts`): a thread of its own, loaded in the background at the first use, ended with the speech
  * engine (which calls {@link unload}), with its native handles let go first.
  *
  * NEVER WORSE THAN TODAY, and it never throws at a stream: a thread that will not start or load, a call it refuses, or a host that
@@ -47,11 +47,19 @@ export class DetectorEngine {
 
   constructor(private readonly parts: DetectorEngineParts) {}
 
-  /** The spans this audio holds, found on the detector's own thread; `undefined` when the caller must detect itself. */
+  /**
+   * The spans this audio holds, found on the detector's own thread; `undefined` when the caller must detect itself. A check NEVER
+   * waits for the detector to load: while it is not loaded (yet, or after its channel ended) the load starts in the background and
+   * this answers `undefined`, so the engine's own thread, which is free, answers this check as it did before the detector existed.
+   */
   async detect(samples: Float32Array, files: () => DetectorFiles): Promise<readonly VoiceSpan[] | undefined> {
     if (this.failure !== undefined) return undefined;
-    const thread = await this.ensureLoaded(files);
-    if (thread === undefined) return undefined;
+    const thread = this.thread;
+    if (thread === undefined) {
+      void this.warm(files);
+      return undefined;
+    }
+    const generation = this.generation;
     const copy = samples.slice();
     try {
       const reply = await thread.call({ kind: 'detect', samples: copy }, [copy.buffer]);
@@ -60,11 +68,19 @@ export class DetectorEngine {
       this.stops.clear();
       return reply.spans;
     } catch (error) {
+      // An unload that ended the thread under this call is the engine going idle, not the thread failing: it is no strike.
+      if (generation !== this.generation) return undefined;
       this.parts.log.warn('voice.detector.call_failed', { reason: reasonOf(error).slice(0, 200) });
       this.refused += 1;
       if (this.refused >= MAX_CALL_FAILURES) this.giveUp(`it refused ${String(MAX_CALL_FAILURES)} calls in a row`);
       return undefined;
     }
+  }
+
+  /** Loads the thread if it is not loaded (a no-op once it is, or once it was given up); resolves when the load has settled. */
+  async warm(files: () => DetectorFiles): Promise<void> {
+    if (this.failure !== undefined) return;
+    await this.ensureLoaded(files);
   }
 
   /** Ends the thread now, freeing its memory; a later detect loads again. A load in flight is superseded and ends its own thread. */
