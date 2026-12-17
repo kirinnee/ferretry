@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import {
+  deviceViewHarness,
+  fakeReachRow,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
+import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
@@ -585,6 +594,110 @@ describe('ProjectsPage', () => {
         (c.querySelector('[data-project-suggestions-state="unread"]')?.textContent ?? '').includes('daemon is offline'),
       'the named reason',
     );
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectsPage across machines', () => {
+  const shared = (id: string, name: string, remote: string, archivedAt?: string): ProjectInfo =>
+    ProjectInfoSchema.parse({
+      ...(archivedAt === undefined ? {} : { archivedAt }),
+      id,
+      name,
+      path: `/work/${name}`,
+      source: 'existing-folder',
+      createdAt: '2026-08-01T10:00:00.000Z',
+      repos: [{ path: '.', remote }],
+    });
+  const HERE_ID = '00000000-0000-4000-8000-0000000000a1';
+  const THERE_ID = '00000000-0000-4000-8000-0000000000b2';
+  const FAR_ID = '00000000-0000-4000-8000-0000000000c3';
+
+  it('draws the same project on two machines as one row with a chip each, and a project only the box holds with its chip', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [FERRETS]: [],
+    });
+    const there = scripted({
+      [LIST]: [
+        shared(THERE_ID, 'nitroso', 'https://github.com/O/nitroso.git'),
+        shared(FAR_ID, 'far', 'https://github.com/o/far'),
+      ],
+    });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelectorAll('[data-project-card]').length === 2, 'two rows, not three');
+
+    const cards = [...mounted.container.querySelectorAll('[data-project-card]')];
+    expect(cards.map(card => card.getAttribute('data-project-card'))).toEqual(['nitroso', 'far']);
+    const chipsOf = (card: Element) =>
+      [...card.querySelectorAll('[data-machine-chip]')].map(chip => [
+        chip.getAttribute('data-machine-chip'),
+        chip.getAttribute('href'),
+      ]);
+    expect(chipsOf(cards[0] as Element)).toEqual([
+      ['laptop', `/d/workstation/projects/${HERE_ID}`],
+      ['box', `/d/box/projects/${THERE_ID}`],
+    ]);
+    // A project only the box holds opens on the box.
+    expect(chipsOf(cards[1] as Element)).toEqual([['box', `/d/box/projects/${FAR_ID}`]]);
+    expect(
+      [...(cards[1] as Element).querySelectorAll('a')].map(link => link.getAttribute('href')).filter(Boolean),
+    ).toContain(`/d/box/projects/${FAR_ID}`);
+    expect(mounted.container.textContent).toContain('Registered2');
+    await mounted.unmount();
+  });
+
+  const ARCHIVED_AT = '2026-09-01T10:00:00.000Z';
+  const rowsOf = (mounted: { container: HTMLElement }) =>
+    [...mounted.container.querySelectorAll('[data-project-card]')].map(card => card.getAttribute('data-project-card'));
+
+  it('hides a row whose copy on this machine is archived, and offers it under Archived even when the box still has it in use', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [
+        shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT),
+        shared(FAR_ID, 'live', 'https://github.com/o/live'),
+      ],
+      [FERRETS]: [],
+    });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso')] });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelector('[data-project-card="live"]') !== null, 'the live row');
+    expect(rowsOf(mounted)).toEqual(['live']);
+    const filter = must(mounted.container.querySelector('[data-projects-filter-archived]'), 'the Archived filter');
+    await interact(() => filter.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await settled(mounted, c => c.querySelector('[data-project-card="nitroso"]') !== null, 'the archived row');
+    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    await mounted.unmount();
+  });
+
+  it('keeps a row when only the other machine archived its copy, and greys that chip with "archived"', async () => {
+    const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
+    const here = scripted({
+      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [FERRETS]: [],
+    });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT)] });
+    harness.setRows([
+      fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
+      fakeReachRow({ daemon: 'box', client: there as never }),
+    ]);
+    const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
+    await settled(mounted, c => c.querySelector('[data-machine-chip="box"]') !== null, 'the box chip');
+    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    const chip = must(mounted.container.querySelector('[data-machine-chip="box"]'), 'the box chip');
+    expect(chip.getAttribute('data-archived')).toBe('true');
+    expect(chip.textContent).toBe('box · archived');
+    expect(mounted.container.querySelector('[data-projects-filter]')).toBeNull();
     await mounted.unmount();
   });
 });

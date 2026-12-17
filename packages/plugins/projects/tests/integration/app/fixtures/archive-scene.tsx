@@ -40,7 +40,7 @@ const old = ProjectInfoSchema.parse({
   createdAt: '2026-06-01T10:00:00.000Z',
   archivedAt: '2026-12-01T10:00:00.000Z',
 });
-const slice: ProjectsSlice = { projects: [live, old], status: 'ready', error: null };
+const slice: ProjectsSlice = { projects: [live, old], status: 'ready', error: null, readAt: 1 };
 const deleted = { id: id(3), name: 'old-board', deletedAt: '2026-10-01T10:00:00.000Z' } as TombstoneRef;
 
 const quiet = { call: async () => undefined } as unknown as ProjectsClient;

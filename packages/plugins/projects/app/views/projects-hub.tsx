@@ -25,11 +25,18 @@
  * refusal, and that is the whole protocol between this component and its caller.
  */
 
-import type { ProjectRegistration, ProjectsConnectAccount, RegisterProjectRequest } from '../../contract/index.ts';
+import type {
+  ProjectInfo,
+  ProjectRegistration,
+  ProjectsConnectAccount,
+  RegisterProjectRequest,
+} from '../../contract/index.ts';
 import { ChoiceCards } from '@ferretry/app';
 import { FolderOpen, GitBranch, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { SuggestionStopReason } from '../../contract/index.ts';
+import type { ProjectGroup } from '../lib/machine-groups.ts';
+import { projectPath } from '../lib/paths.ts';
 import type { SuggestedRow } from '../lib/suggestions-model.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
@@ -68,6 +75,11 @@ interface ProjectsHubProps {
   readonly ferrets?: readonly FerretRow[] | null;
   /** The daemon this registry belongs to: where a card's "Start a ferret here" goes. Without it the card has no start button. */
   readonly daemon?: string;
+  /**
+   * The registered list as ROWS ACROSS MACHINES: the same project on two machines is one row with a chip each (owner Q3).
+   * Absent, the list is this machine's own projects, one row each, with no chips.
+   */
+  readonly groups?: readonly ProjectGroup[];
   readonly status: ProjectRegistrationStatus | null;
   /**
    * Sends one request and answers whether the daemon accepted it. `true` is the
@@ -100,6 +112,27 @@ interface ProjectsHubProps {
 }
 
 const FORM_ID = 'add-project-form';
+
+/** One drawn row: the record it opens, and the machines behind it when the list was grouped. */
+interface ListedProject {
+  readonly key: string;
+  readonly project: ProjectInfo;
+  readonly group: ProjectGroup | undefined;
+  /** The record is on the machine this page reads. */
+  readonly here: boolean;
+}
+
+/** Where a row opens: this machine's project by the page's own builder, another machine's by its own address. */
+const rowHref = (
+  group: ProjectGroup | undefined,
+  id: string,
+  projectHref: ((projectId: string) => string) | undefined,
+): string | undefined =>
+  group !== undefined && !group.primary.here
+    ? projectPath(group.primary.daemon, id)
+    : projectHref === undefined
+      ? undefined
+      : projectHref(id);
 
 /** The empty state's two ways in: each opens the create stepper on its own first page. */
 const FIRST_PROJECT = [
@@ -160,6 +193,7 @@ export function ProjectsHub({
   onLookAgain = () => undefined,
   ferrets,
   daemon,
+  groups,
   status,
   onRegister,
   onDismiss,
@@ -186,11 +220,16 @@ export function ProjectsHub({
     if (!status.alreadyRegistered) setFinishing(status.project);
   }, [confirmed, status]);
   const projects = slice.projects;
-  const unread = projects === null;
-  const archivedN = projects === null ? 0 : archivedCount(projects);
+  // The rows drawn: across machines when the caller grouped them, else this machine's own, one row each.
+  const rows: readonly ListedProject[] =
+    groups !== undefined
+      ? groups.map(group => ({ key: group.key, project: group.primary.project, group, here: group.primary.here }))
+      : (projects ?? []).map(project => ({ key: project.id, project, group: undefined, here: true }));
+  const unread = projects === null && rows.length === 0;
+  const archivedN = archivedCount(rows);
   // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
   const showing: ProjectsView = archivedN === 0 ? 'active' : view;
-  const listed = projects === null ? [] : inView(projects, showing);
+  const listed = inView(rows, showing);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -219,8 +258,8 @@ export function ProjectsHub({
               Projects
             </Heading>
             <p className="m-0 max-w-prose text-ui leading-base text-muted">
-              The folders this machine knows by name. Folders that hold repos are suggested below. Nothing becomes a
-              project until you tap it.
+              The folders your machines know by name. A project on several machines is one row: tap a machine to open it
+              there. Folders that hold repos are suggested below. Nothing becomes a project until you tap it.
             </p>
           </div>
           <button
@@ -308,7 +347,7 @@ export function ProjectsHub({
             >
               <FolderOpen className="text-muted" size={16} aria-hidden="true" />
               {showing === 'archived' ? 'Archived' : 'Registered'}
-              {!unread && projects.length > 0 && (
+              {!unread && rows.length > 0 && (
                 <span className="rounded-control bg-surface-2 px-1.5 py-0.5 text-meta font-medium text-muted">
                   {listed.length}
                 </span>
@@ -341,7 +380,7 @@ export function ProjectsHub({
               <p className="m-0 text-meta leading-base text-faint" data-registered-state="unread">
                 Ferretry has not read this registry, so it cannot say what is in it.
               </p>
-            ) : projects.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="grid gap-sm" data-registered-state="empty">
                 <p className="m-0 text-meta leading-base text-faint">No projects registered yet. Start with one:</p>
                 {client === undefined ? null : (
@@ -359,18 +398,21 @@ export function ProjectsHub({
               </p>
             ) : (
               <ul className="fy-pcards" data-project-cards="">
-                {listed.map(project => (
+                {listed.map(({ key, project, group, here }) => (
                   <ProjectCard
                     activeFerrets={
-                      ferrets === null || ferrets === undefined
+                      // Ferrets were read from THIS machine: a copy on another machine claims no count.
+                      !here || ferrets === null || ferrets === undefined
                         ? 0
                         : activeProjectFerrets(projectFerrets(project.path, ferrets)).length
                     }
-                    daemon={daemon}
-                    href={project.id === undefined || projectHref === undefined ? undefined : projectHref(project.id)}
-                    key={project.id ?? project.path}
+                    daemon={group === undefined ? daemon : group.primary.daemon}
+                    href={rowHref(group, project.id, projectHref)}
+                    key={key}
                     onNavigate={onNavigate}
                     project={project}
+                    group={group}
+                    now={now}
                   />
                 ))}
               </ul>

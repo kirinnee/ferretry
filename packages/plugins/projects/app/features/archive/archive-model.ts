@@ -6,11 +6,20 @@ export type ProjectsView = 'active' | 'archived';
 /** Whether a project is in the archive. */
 export const isArchived = (project: Pick<ProjectInfo, 'archivedAt'>): boolean => project.archivedAt !== undefined;
 
-/** The projects one view shows: the main list holds everything not archived, the Archived filter holds the rest. */
-export const inView = (projects: readonly ProjectInfo[], view: ProjectsView): readonly ProjectInfo[] =>
-  projects.filter(project => isArchived(project) === (view === 'archived'));
+/** Anything drawn as a row of the list: it opens one project record. */
+interface Listed {
+  readonly project: Pick<ProjectInfo, 'archivedAt'>;
+}
 
-export const archivedCount = (projects: readonly ProjectInfo[]): number => projects.filter(isArchived).length;
+/**
+ * The rows one view shows: the main list holds every row not archived, the Archived filter holds the rest. A row is archived when
+ * the copy it opens is: this machine's own, else the first one the row holds (a grouped row's `primary`, which is its `project`).
+ * An archived copy on ANOTHER machine never hides the row; its chip says "archived" instead.
+ */
+export const inView = <Row extends Listed>(rows: readonly Row[], view: ProjectsView): readonly Row[] =>
+  rows.filter(row => isArchived(row.project) === (view === 'archived'));
+
+export const archivedCount = (rows: readonly Listed[]): number => rows.filter(row => isArchived(row.project)).length;
 
 /** What archiving does, answer first. The same words are the confirm on the settings screen. */
 export const ARCHIVE_LINE =
