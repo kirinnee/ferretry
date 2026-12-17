@@ -25,6 +25,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
+  LOG_PAGE_MAX_BYTES,
   type LogPage,
   type LogSearch,
   type TranscriptEvent as TranscriptEventView,
@@ -48,6 +49,7 @@ import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
 import { type PortableConversationRow, sameConversationMessagePoint } from './session/digest.ts';
 import { prefilterNeedle } from './session/log-search.ts';
+import { clipEvent, newestRecords, newestWithinBytes, recordCount } from './session/log-page-budget.ts';
 import {
   issueSessionTranscriptMessageToken,
   readSessionTranscriptMessageCursor,
@@ -312,6 +314,9 @@ export const DEFAULT_LOG_TAIL = 200;
 
 /** Largest transcript tail a single `logs` read will render. */
 export const MAX_LOG_TAIL = 2_000;
+
+/** The shortest body a record bigger than the page budget is cut to, in characters: below it the cut stops. */
+const MIN_CLIPPED_BODY_CHARS = 64;
 
 /** Matches a `logSearch` answers when the caller names no limit, and the most it will. */
 const DEFAULT_LOG_SEARCH = 500;
@@ -676,19 +681,55 @@ export class TranscriptReadService {
         'log_cursor_stale',
         `session ${sessionId}'s transcript is no longer the file those pages came from`,
       );
-    const log = await this.renderRedacted(result.events, { partialFirstRecord: false });
-    // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
-    // (`logSearch`) can be found among the rows the chat drew from these pages.
-    const offsets = result.events.map(event => event.byteOffset ?? result.start);
-    return {
-      v: 2,
-      ferret: sessionId as FerretId,
-      log,
-      start: result.start,
-      end: result.end,
-      file: result.file,
-      offsets,
+    return await this.budgetedPage(sessionId, result);
+  }
+
+  /**
+   * The page as the byte budget allows it (`LOG_PAGE_MAX_BYTES`, JSON-encoded): the newest whole records whose raw
+   * bytes fit are rendered, and while the rendered answer still passes the budget the oldest records are dropped
+   * and it is rendered again. `start` follows the cut, so the next older read continues exactly where this one
+   * ends. One record bigger than the budget is still served, its long bodies cut and the page marked `truncated`.
+   */
+  private async budgetedPage(
+    sessionId: string,
+    result: Extract<TranscriptPageResult, { readonly kind: 'read' }>,
+  ): Promise<LogPage> {
+    const build = async (events: readonly TranscriptEvent[], cap?: number) => {
+      const shown = events.map(event => (cap === undefined ? { event, clipped: false } : clipEvent(event, cap)));
+      const log = await this.renderRedacted(
+        shown.map(one => one.event),
+        { partialFirstRecord: false },
+      );
+      const start = events.length === result.events.length ? result.start : (events[0]?.byteOffset ?? result.start);
+      const page: LogPage = {
+        v: 2,
+        ferret: sessionId as FerretId,
+        log,
+        start,
+        end: result.end,
+        file: result.file,
+        // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
+        // (`logSearch`) can be found among the rows the chat drew from these pages.
+        offsets: events.map(event => event.byteOffset ?? start),
+        ...(shown.some(one => one.clipped) ? { truncated: true } : {}),
+      };
+      return { page, bytes: Buffer.byteLength(JSON.stringify(page)) };
     };
+    let events = newestWithinBytes(result.events, LOG_PAGE_MAX_BYTES);
+    let built = await build(events);
+    while (built.bytes > LOG_PAGE_MAX_BYTES && recordCount(events) > 1) {
+      const records = recordCount(events);
+      const keep = Math.min(records - 1, Math.floor((records * LOG_PAGE_MAX_BYTES) / built.bytes));
+      events = newestRecords(events, keep);
+      built = await build(events);
+    }
+    for (
+      let cap = Math.floor(LOG_PAGE_MAX_BYTES / (2 * events.length));
+      built.bytes > LOG_PAGE_MAX_BYTES && cap >= MIN_CLIPPED_BODY_CHARS;
+      cap = Math.floor(cap / 2)
+    )
+      built = await build(events, cap);
+    return built.page;
   }
 
   /**
