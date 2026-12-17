@@ -1,0 +1,45 @@
+ ▐▛███▛█   Claude Code v2.1.327
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /…/a52aee2d-510b-46be-a654-7fb849e2bb90/scratchpad/rig/work
+
+
+⚠ Both claude.ai and ANTHROPIC_API_KEY set · auth may not work as expected
+  · to use claude.ai: Unset ANTHROPIC_API_KEY, or turn off "Use custom API key" in /config.
+  · to use ANTHROPIC_API_KEY: claude /logout to sign out of claude.ai.
+
+❯ please list the files and then summarize
+
+● Let me look around first.
+
+● Bash(ls -la && sleep 3)
+  ⎿  (No output)
+
+● <voice>Here is the first spoken line.</voice>
+
+  Here is the opening paragraph of the reply, which is long enough that the terminal has to wrap it onto more
+  than one row of the screen, so we can prove that the wraps are joined again into one paragraph.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt                                                     ◐ medium · /effort
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
