@@ -5,7 +5,7 @@
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
  */
-import { LOOP_STATES, ROUND_ROLES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
+import { LOOP_STATES, ROUND_ROLES, ROUND_RUN_STATES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
@@ -124,6 +124,102 @@ export const LOOPS_SCHEMA: readonly string[] = [
      finding_id TEXT NOT NULL,
      evidence_seen TEXT NOT NULL)`,
   'CREATE INDEX rulings_task ON rulings (task, seq)',
+  // E10 (appended): the make tasks the round runner is driving, one row each. `config` is the lead's start request as parsed
+  // (folder, runtimes, repo), so a restart resumes from rows alone. Append more BELOW this line.
+  // `generation` counts the STARTS of the task's run (1, 2, ...): every request id the runner mints carries it, so a restarted
+  // run is a new actor and never replays the old run's ending, and a write of an old run is dropped (see `RoundGuard`).
+  `CREATE TABLE round_runs (
+     task TEXT PRIMARY KEY,
+     project TEXT NOT NULL,
+     lead TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN (${words(ROUND_RUN_STATES)})),
+     reason TEXT,
+     config TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     generation INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID`,
+  'CREATE INDEX round_runs_state ON round_runs (state, started_at)',
+  // `rev` counts the accepted writes of a round row: a runner write names the rev it read and lands only if it is still that
+  // one, and its request id carries it, so the same head visited twice (A, B, A) is two different writes.
+  'ALTER TABLE rounds ADD COLUMN rev INTEGER NOT NULL DEFAULT 0',
+  // The head a finding was raised on (the round's head at the time): the judge counts only the current head's findings.
+  'ALTER TABLE findings ADD COLUMN sha TEXT',
+  // When the runner saw a role's ferret no longer live (never cleared): the ceilings scan only roles with no `ended_at`.
+  'ALTER TABLE round_roles ADD COLUMN ended_at INTEGER',
+  'CREATE INDEX round_roles_unended ON round_roles (started_at) WHERE ended_at IS NULL',
+  // E10 fix 2 (appended): THE EPOCH. A round, a role and a start intent carry the GENERATION of the run that made them, and a run
+  // reads only its own generation (a restart never judges, resumes or counts an old one). `spec_digest` is the approved spec's
+  // digest when the round opened; `visit` counts the round's checkpoints (a head moved under it is a new visit).
+  'ALTER TABLE rounds ADD COLUMN generation INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE rounds ADD COLUMN spec_digest TEXT',
+  'ALTER TABLE rounds ADD COLUMN visit INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE round_roles ADD COLUMN generation INTEGER NOT NULL DEFAULT 1',
+  "ALTER TABLE round_roles ADD COLUMN slot TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE round_roles ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  // A START INTENT: what a role will be started with (request id, runtime, the exact prompt) and the head the work starts FROM,
+  // persisted BEFORE the launch. A replay launches this row and never re-reads the head; `ferret` is set when the launch lands.
+  `CREATE TABLE round_starts (
+     task TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     slot TEXT NOT NULL,
+     visit INTEGER NOT NULL,
+     generation INTEGER NOT NULL,
+     role TEXT NOT NULL CHECK (role IN (${words(ROUND_ROLES)})),
+     request_id TEXT NOT NULL,
+     runtime TEXT NOT NULL,
+     title TEXT NOT NULL,
+     prompt TEXT NOT NULL,
+     base_sha TEXT NOT NULL,
+     ferret TEXT,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (task, round, slot, visit)) WITHOUT ROWID`,
+  // THE OUTBOX: what the runner tells (a board built move, a note, a wake). A row is written in the SAME transaction as the
+  // decision or the head move it is about, and delivered afterwards, each part recorded as done, until it lands. Keyed
+  // (task, generation, round, visit, kind).
+  `CREATE TABLE round_outbox (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     visit INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     terminal INTEGER NOT NULL CHECK (terminal IN (0,1)),
+     recipient TEXT NOT NULL,
+     message TEXT NOT NULL,
+     built TEXT,
+     noted INTEGER NOT NULL DEFAULT 0,
+     sent INTEGER NOT NULL DEFAULT 0,
+     tries INTEGER NOT NULL DEFAULT 0,
+     done INTEGER NOT NULL DEFAULT 0,
+     voided TEXT,
+     created_at INTEGER NOT NULL)`,
+  'CREATE UNIQUE INDEX round_outbox_key ON round_outbox (task, generation, round, visit, kind)',
+  'CREATE INDEX round_outbox_pending ON round_outbox (seq) WHERE done = 0',
+  // E10 fix 4 (appended): VISIT BINDING AND THE NEEDS LEDGER. A finding and a verdict store the VISIT of the round they were
+  // recorded on (a head visited twice is two visits), and a verdict counts only for its own visit. A need (a finding that blocks)
+  // is open from the moment it is recorded until a LATER visit's verdict addresses it: `need_closures` is the only thing that
+  // closes one, keyed by finding id.
+  'ALTER TABLE findings ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE verdicts ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  `CREATE TABLE need_closures (
+     task TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     visit INTEGER NOT NULL,
+     reviewer TEXT NOT NULL,
+     sha TEXT NOT NULL,
+     outcome TEXT NOT NULL CHECK (outcome IN ('resolved','not-reproduced')),
+     PRIMARY KEY (task, finding_id)) WITHOUT ROWID`,
+  // E10 fix 6 (appended): THE OPEN-NEEDS VIEW. What the dampener's own grouping said of the run's open needs the last time the
+  // runner read the ledger: a row per open need (`merged_into` NULL) and a row per finding the dampener merged into one. A verdict
+  // may address only an open need of this view that is not closed yet, and it closes that need and the findings merged into it
+  // here, exactly. Nothing is matched by dedupe key at close time.
+  `CREATE TABLE need_view (
+     task TEXT NOT NULL,
+     finding_id TEXT NOT NULL,
+     merged_into TEXT,
+     PRIMARY KEY (task, finding_id)) WITHOUT ROWID`,
+  'CREATE INDEX need_view_into ON need_view (task, merged_into)',
   // E12 (appended, CORE-9a): THE WATCH STORE. One watch per task (`F12`). `spec_json` is the spec as started; `approved_digest` is the
   // sha-256 of it that the OWNER approved (null: waiting), and a probe runs only when the two agree. `stats_json` is Part D's counter.
   // `broken_reported` is 1 from the first "probe broken" wake of an episode until the next good check. Append more BELOW this line.
