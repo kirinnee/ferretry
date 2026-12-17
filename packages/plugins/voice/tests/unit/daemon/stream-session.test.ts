@@ -3377,4 +3377,39 @@ describe('the voice stream: the time from the last word to the send is the pause
     expect(hearing.length).toBeGreaterThan(10);
     expect(Math.max(...hearing)).toBeLessThanOrEqual(1.5 * 16_000);
   });
+
+  // The gap: a pass held 1.8 s (inside BEHIND, 2 s) must not leave the stretch it never scanned out of the next one, or a short last
+  // word said while it was held is lost. The pause check reaches back to the last point scanned.
+  test('RED→GREEN: a scan held 1.8 s, with one short word said during the hold, is ONE send that includes the word', async () => {
+    const hold = { armed: false, release: () => undefined as void, wait: undefined as Promise<void> | undefined };
+    const holder: { phase?: () => string } = {};
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          if (hold.armed && holder.phase?.() === 'hearing') {
+            hold.armed = false;
+            hold.wait = new Promise<void>(resolve => {
+              hold.release = resolve;
+            });
+            await hold.wait;
+          }
+          return spans;
+        },
+      },
+    });
+    holder.phase = () => (r.stream as unknown as { phase: string }).phase;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(1_500, { loud: true }); // the phrase
+    hold.armed = true;
+    await r.talk(240); // the quiet: the next pass of the open turn is held
+    await r.talk(80); // quiet inside the hold
+    await r.talk(320, { loud: true }); // one short word, said while the pass is held
+    await r.talk(1_360); // quiet, to 1.8 s of phone time held
+    hold.release();
+    await r.talk(4_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.transcribed.at(-1)).toBeGreaterThanOrEqual(44_000);
+  });
 });
