@@ -8,6 +8,7 @@ import {
   readFerrets,
   readMachineMcpServers,
   readMcpSignIns,
+  refreshMcpSignIn,
   signOutMcp,
   startMcpSignIn,
 } from '../../../app/lib/client.ts';
@@ -102,6 +103,7 @@ describe('the MCP sign-in client', () => {
       'component',
       'expiresAt',
       'issuer',
+      'origin',
       'renewable',
       'secrets',
       'signedInAt',
@@ -160,5 +162,22 @@ describe('mcp#1 the ferret reads, through Ferrets’ own routes', () => {
   it('refuses an answer that is not a ferret', async () => {
     const client = scriptedClient({ 'GET /v1/ferrets/:ferretId': { id: 'f1', name: 'Marin', state: 'asleep' } });
     await expect(readFerret(client, 'f1')).rejects.toThrow();
+  });
+});
+
+describe('the MCP refresh client', () => {
+  it('renews one sign-in by name and reads the connection that comes back', async () => {
+    const calls: Call[] = [];
+    const client = scriptedClient(
+      { 'POST /v1/mcp/auth/:component/refresh': completion(mcpConnection({ lastRenewError: 'refused' })) },
+      calls,
+    );
+
+    const answer = await refreshMcpSignIn(client, 'linear');
+
+    expect(answer.connection.lastRenewError).toBe('refused');
+    expect(calls).toEqual([
+      { route: 'POST /v1/mcp/auth/:component/refresh', params: { component: 'linear' }, body: undefined },
+    ]);
   });
 });

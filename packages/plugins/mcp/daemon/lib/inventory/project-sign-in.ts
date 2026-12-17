@@ -38,6 +38,7 @@
  * decision, so no project server gets a variable or a local entry: the token is never handed to a runtime
  * that may have declined it. Its sign-ins are still renewed.
  */
+import { posix } from 'node:path';
 import { optionalSecretReference, type SecretName } from '@ferretry/core-vault/contract';
 import { mcpOAuthSecretNames, parseMcpProjectSubject } from '../../../contract/index.ts';
 import type { McpOAuthServer, McpOAuthServers } from '../oauth/ports.ts';
@@ -67,6 +68,7 @@ export class ProjectMcpOAuthServers implements McpOAuthServers {
             url: declaration.url,
             auth: 'oauth',
             optional: true,
+            origin: { kind: 'repo', name: folder.name ?? posix.basename(folder.project.replace(/\/+$/u, '')) },
             ...(declaration.oauth === undefined ? {} : { client: declaration.oauth }),
           });
       }

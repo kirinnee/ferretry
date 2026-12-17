@@ -41,7 +41,13 @@ describe('mcpRowStatus', () => {
         name: 'tracker',
         scope: 'ferretry',
         signIn: { subject: 'tracker', required: true },
-        connection: { component: 'tracker', state: 'needs-sign-in', renewable: false, secrets: [] },
+        connection: {
+          component: 'tracker',
+          state: 'needs-sign-in',
+          renewable: false,
+          origin: { kind: 'global' },
+          secrets: [],
+        },
       }),
       undefined,
       NOW,
@@ -173,7 +179,13 @@ describe('mcpRowStatus', () => {
     const signedIn = mcpServer({
       name: 'linear',
       signIn: { subject: 'linear', required: true },
-      connection: { component: 'linear', state: 'signed-in', renewable: true, secrets: [] },
+      connection: {
+        component: 'linear',
+        state: 'signed-in',
+        renewable: true,
+        origin: { kind: 'global' },
+        secrets: [],
+      },
     });
     expect(mcpRowStatus(signedIn, undefined, NOW)).toMatchObject({ tone: 'ok', attention: false });
     expect(mcpRowStatus(signedIn, undefined, NOW).signIn).toBeUndefined();
@@ -186,6 +198,7 @@ describe('mcpRowStatus', () => {
         state: 'needs-sign-in',
         signedInAt: '2026-10-01T00:00:00.000Z',
         renewable: false,
+        origin: { kind: 'global' },
         secrets: [],
       },
     });
@@ -199,6 +212,7 @@ describe('mcpRowStatus', () => {
         state: 'expired',
         signedInAt: '2026-10-01T00:00:00.000Z',
         renewable: true,
+        origin: { kind: 'global' },
         secrets: [],
       },
     });

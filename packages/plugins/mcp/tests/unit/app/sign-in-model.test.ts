@@ -102,3 +102,16 @@ describe('where a sign-in comes back to', () => {
     expect(MCP_OAUTH_CHANNEL).toBe('ferretry-mcp-oauth');
   });
 });
+
+describe('a renewal that failed', () => {
+  it('says so in the headline, so the ferret’s own panel shows it in yellow with Sign in', () => {
+    expect(
+      mcpSignInStatus(mcpConnection({ state: 'needs-sign-in', renewable: false, lastRenewError: 'refused' }), NOW),
+    ).toMatchObject({ title: 'Renew failed: refused', tone: 'warn', signedInBefore: true, canSignOut: true });
+    expect(mcpSignInStatus(mcpConnection({ state: 'expired', lastRenewError: 'no answer' }), NOW)).toMatchObject({
+      title: 'Renew failed: no answer',
+      detail: 'Ferretry tries again at the next launch. Signing in again fixes it now.',
+      tone: 'warn',
+    });
+  });
+});

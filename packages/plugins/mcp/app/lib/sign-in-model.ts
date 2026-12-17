@@ -95,28 +95,36 @@ const expiryPhrase = (expiresAt: string, nowMs: number): string => {
 export function mcpSignInStatus(connection: McpOAuthConnection | undefined, nowMs: number): McpSignInStatus {
   if (connection === undefined || connection.state === 'needs-sign-in')
     return {
-      title: 'Needs sign-in',
+      title: connection?.lastRenewError === undefined ? 'Needs sign-in' : `Renew failed: ${connection.lastRenewError}`,
       detail: 'Runtimes that use this server can’t launch until you sign in.',
       tone: 'warn',
       signedInBefore: connection?.signedInAt !== undefined,
       canSignOut: connection !== undefined && connection.secrets.length > 0,
     };
   if (connection.state === 'expired')
-    return connection.renewable
+    return connection.lastRenewError !== undefined
       ? {
-          title: 'Expired · renews at next launch',
-          detail: 'Ferretry renews it by itself the next time a runtime uses this server.',
-          tone: 'pend',
-          signedInBefore: true,
-          canSignOut: true,
-        }
-      : {
-          title: 'Expired',
-          detail: 'Sign in again so runtimes that use this server can launch.',
+          title: `Renew failed: ${connection.lastRenewError}`,
+          detail: 'Ferretry tries again at the next launch. Signing in again fixes it now.',
           tone: 'warn',
           signedInBefore: true,
           canSignOut: true,
-        };
+        }
+      : connection.renewable
+        ? {
+            title: 'Expired · renews at next launch',
+            detail: 'Ferretry renews it by itself the next time a runtime uses this server.',
+            tone: 'pend',
+            signedInBefore: true,
+            canSignOut: true,
+          }
+        : {
+            title: 'Expired',
+            detail: 'Sign in again so runtimes that use this server can launch.',
+            tone: 'warn',
+            signedInBefore: true,
+            canSignOut: true,
+          };
   return {
     title:
       connection.expiresAt === undefined

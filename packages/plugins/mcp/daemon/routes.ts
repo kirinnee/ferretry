@@ -62,6 +62,8 @@ export interface McpOAuthSubsystem {
   complete(flowId: string, request: McpOAuthCompleteRequest): Promise<McpOAuthCompletion>;
   cancel(flowId: string): Promise<McpOAuthFlowCancelled>;
   signOut(component: string): Promise<McpOAuthSignedOut>;
+  /** Renew one sign-in now, with no browser. */
+  refresh(component: string): Promise<McpOAuthCompletion>;
 }
 
 /** Adding a server for one ferret (today's `session-mcp.ts`). */
@@ -137,6 +139,7 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
   readonly 'GET /v1/mcp/auth': RouteHandler;
   readonly 'POST /v1/mcp/auth/:component': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/:component': RouteHandler;
+  readonly 'POST /v1/mcp/auth/:component/refresh': RouteHandler;
   readonly 'POST /v1/mcp/auth/flows/:flowId': RouteHandler;
   readonly 'DELETE /v1/mcp/auth/flows/:flowId': RouteHandler;
 } {
@@ -151,6 +154,10 @@ export function oauthRoutes(subsystem: McpOAuthSubsystem): {
     'DELETE /v1/mcp/auth/:component': async call => {
       const component = parameter(call, 'component', 'server name');
       return await answer(async () => McpOAuthSignedOutSchema.parse(await subsystem.signOut(component)));
+    },
+    'POST /v1/mcp/auth/:component/refresh': async call => {
+      const component = parameter(call, 'component', 'server name');
+      return await answer(async () => McpOAuthCompletionSchema.parse(await subsystem.refresh(component)));
     },
     'POST /v1/mcp/auth/flows/:flowId': async call => {
       const flow = parameter(call, 'flowId', 'sign-in id');
