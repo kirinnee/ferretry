@@ -103,9 +103,13 @@ export class SpeakerGate {
     private readonly say: (text: string) => void,
   ) {}
 
-  /** The lock runs and is locked on the caller: another voice is then judged by the gate before it may cut or send. */
+  /**
+   * The lock runs and is locked on the caller: another voice is then judged by the gate before it may cut or send. Also while it
+   * learns AGAIN after "It's me" (a thrown print is held): the spotter has no audio to score, so it must not stop the work on a voice
+   * that may be the one just thrown away; the caller's own "Stop." is read through the turn's windows instead.
+   */
   get locked(): boolean {
-    return this.mode === 'active' && this.lock?.state === 'locked';
+    return this.mode === 'active' && (this.lock?.state === 'locked' || this.lock?.relearning === true);
   }
 
   /** The start record decides whether the lock runs: chat streams only, and only unless the person turned it off. */
@@ -300,6 +304,7 @@ export class SpeakerGate {
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
     const wasLocked = lock.state === 'locked';
+    const thrownVoice = this.thrownVoice();
     const judgement = lock.judge({
       hasMe: reading.hasMe,
       best,
@@ -329,11 +334,12 @@ export class SpeakerGate {
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
     }
     // A bare stop is never dropped for the lock's doubt alone (a lost stop lets the ferret's work run on), only when it does not
-    // score as the caller (`stopIsCallers`); a confident other voice (`other_speaker`) stays dropped, so a TV saying "stop" cannot stop the ferret.
+    // score as the caller (`stopIsCallers`); a confident other voice (`other_speaker`) stays dropped. Learning again after "It's me" asks the same of the voice just thrown away
+    // (`thrownVoice`): its stop is not the caller's. With no thrown print (first learning) no verdict is the caller's.
     // Once locked that is asked of EVERY verdict: a `me` the short-turn rules gave (just after the caller) is no proof of the caller's voice.
     let code = judgement.code;
     if (isStopWordOnly(words)) {
-      const callers = !wasLocked || stopIsCallers(judgement.verdict, best);
+      const callers = wasLocked ? stopIsCallers(judgement.verdict, best) : !thrownVoice;
       if (callers && code === SPEAKER_DROP_CODES.unsure) code = undefined;
       else if (!callers && code === undefined) code = SPEAKER_DROP_CODES.unsure;
       this.logStop(judgement.verdict, best, code === undefined);
@@ -393,11 +399,28 @@ export class SpeakerGate {
    * it). Read from the turn's windows without judging it, so `judge` is untouched. No lock running, or one not yet locked: the caller's.
    */
   callersStop(): boolean {
+    if (this.mode === 'active' && this.lock?.relearning === true && this.thrownVoice()) {
+      this.logStop('relearn', -1, false);
+      return false;
+    }
     if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const callers = stopIsCallers('unsure', best);
     this.logStop('over_reply', best, callers);
     return callers;
+  }
+
+  /**
+   * While learning again with a print thrown away: every window of the open turn is the thrown voice (it matches a thrown print and was not
+   * loud enough over the room to be counted), so a bare stop in it is not vouched for. A turn with a window that is not (the new
+   * caller, a quiet one included) is; with no windows there is no verdict, and no verdict is the caller's (a lost stop is the worse).
+   */
+  private thrownVoice(): boolean {
+    const lock = this.lock;
+    if (lock === undefined || !lock.relearning || this.embeds.length === 0) return false;
+    return this.embeds.every(
+      (window, at) => this.windows[at]?.label === 'other' && lock.matchesThrown(window.embedding),
+    );
   }
 
   private logStop(verdict: string, best: number, sent: boolean): void {
@@ -443,6 +466,8 @@ export class SpeakerGate {
       seconds: window.seconds,
       atMs: this.parts.clock.nowMs(),
       levelDb: window.levelDb,
+      // The turn began over or near the reply: its windows may be the machine's own voice coming back, which must teach the lock nothing.
+      overReply: this.overReply || this.nearReply,
     });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
