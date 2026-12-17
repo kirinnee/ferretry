@@ -547,11 +547,20 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(afterCut.resumes).toHaveLength(0);
       expect(pausedAt - loudAt).toBeGreaterThanOrEqual(250);
       expect(pausedAt - loudAt).toBeLessThan(900);
-      // Where the person's ears were agrees with the wall clock at the PAUSE (the audio clock stood still from there): the
-      // player's own answer, taken when it was stopped.
+      // Where the person's ears were is where the sound stood at the PAUSE (the audio clock stood still from there): the player's
+      // own answer, taken when it was stopped, is the long line's sound that had begun by then, piece by piece as the device
+      // started it. Counted from the device's own starts, not from the first one: a loaded machine can decode a piece late, and
+      // the gap before it is silence the person did not hear.
       const position = afterCut.positions.at(-1);
       expect(position?.id).toBe(long2Id);
-      expect(Math.abs((samples / SAMPLE_RATE) * 1000 - (pausedAt - audibleAt))).toBeLessThan(120);
+      const heardAtPause = afterCut.audible
+        .filter(item => item.id === long2Id)
+        .reduce(
+          (total, item) =>
+            total + Math.min(item.samples, Math.max(0, Math.round(((pausedAt - item.atMs) * SAMPLE_RATE) / 1000))),
+          0,
+        );
+      expect(Math.abs(samples - heardAtPause)).toBeLessThan(SAMPLE_RATE / 100); // within 10 ms
       // The words stopped it: the machine's first interim words come after about 0.6 s of speech, so the stop follows the
       // pause, and does not wait for the person to finish.
       const stoppedAt = afterCut.stops.at(-1) ?? Number.NaN;
@@ -571,8 +580,8 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       const note = `[cut after: "${split.heard.length > 6 ? '…' : ''}${tail.join(' ')}"]`;
       expect(utteranceSends()[2]?.message).toBe(`${note} (voice) skip the logout one`);
       expect(utteranceSends()[2]?.sendId).toBe('e2e:3');
-      // …and it agrees with the wall clock to within two words.
-      const byClock = heardWords(LINES.long2, ((position?.at ?? 0) - audibleAt) * (SAMPLE_RATE / 1000));
+      // …and it agrees with the wall clock at the pause to within two words.
+      const byClock = heardWords(LINES.long2, (pausedAt - audibleAt) * (SAMPLE_RATE / 1000));
       expect(Math.abs(byClock.heard.length - split.heard.length)).toBeLessThanOrEqual(2);
       expect(split.heard.length).toBeGreaterThan(4); // the whole first piece
       expect(split.unheard.length).toBeGreaterThan(0);
@@ -795,6 +804,10 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
                 frames: win.frames.map(item => `${item.t}${item.id ?? ''}@${Math.round(item.at)}`),
                 played: win.played.map(item => `${item.id}:${item.samples}`),
                 marks: win.marks,
+                audible: win.audible.map(item => `${item.id}@${Math.round(item.atMs)}:${item.samples}`),
+                pauses: win.pauses.map(Math.round),
+                resumes: win.resumes.map(Math.round),
+                stops: win.stops.map(Math.round),
               };
             }, undefined)
             .catch(() => null),
@@ -802,6 +815,9 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       );
       throw failure;
     } finally {
+      // The fake ferret's turns run beside the test: a failure part-way leaves one mid-turn, and closing the page under it would
+      // reject its next step inside whichever test runs after this one. Every turn ends on its own within seconds.
+      await Promise.allSettled(scripts);
       await context.close();
       server.stop(true);
     }
