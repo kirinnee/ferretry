@@ -360,7 +360,17 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  heightKey,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,

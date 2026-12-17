@@ -29,7 +29,7 @@ export interface ReferenceData {
   readonly reference: Reference;
 }
 
-interface Inline {
+export interface Inline {
   readonly t: string;
   readonly v?: string;
   readonly c?: readonly Inline[];
@@ -77,11 +77,14 @@ function splitRun(run: readonly Inline[], ambiguous: boolean): readonly Inline[]
   return out;
 }
 
-function inlines(nodes: readonly Inline[], ambiguous: boolean): readonly Inline[] {
+/** Reads one run of adjacent text nodes and answers what stands for it: the run itself, or its pieces. */
+export type RunReader = (run: readonly Inline[]) => readonly Inline[];
+
+function inlines(nodes: readonly Inline[], read: RunReader): readonly Inline[] {
   const out: Inline[] = [];
   let run: Inline[] = [];
   const flush = (): void => {
-    if (run.length > 0) out.push(...splitRun(run, ambiguous));
+    if (run.length > 0) out.push(...read(run));
     run = [];
   };
   for (const node of nodes) {
@@ -93,7 +96,7 @@ function inlines(nodes: readonly Inline[], ambiguous: boolean): readonly Inline[
     // Emphasis holds prose; a link, code, a key chord and the rest are left exactly as parsed.
     out.push(
       (node.t === 'strong' || node.t === 'em' || node.t === 'del') && node.c !== undefined
-        ? { ...node, c: inlines(node.c, ambiguous) }
+        ? { ...node, c: inlines(node.c, read) }
         : node,
     );
   }
@@ -101,25 +104,29 @@ function inlines(nodes: readonly Inline[], ambiguous: boolean): readonly Inline[
   return out;
 }
 
-const cells = (row: readonly (readonly Inline[])[], ambiguous: boolean) => row.map(cell => inlines(cell, ambiguous));
+const cells = (row: readonly (readonly Inline[])[], read: RunReader) => row.map(cell => inlines(cell, read));
 
-function mdBlocks(blocks: readonly MdBlock[], ambiguous: boolean): readonly MdBlock[] {
+function mdBlocks(blocks: readonly MdBlock[], read: RunReader, headings: boolean): readonly MdBlock[] {
   return blocks.map((block): MdBlock => {
     switch (block.t) {
+      case 'h':
+        return headings ? { ...block, c: inlines((block.c ?? []) as readonly Inline[], read) } : block;
       case 'p':
       case 'text':
-      case 'h':
-        return { ...block, c: inlines((block.c ?? []) as readonly Inline[], ambiguous) };
+        return { ...block, c: inlines((block.c ?? []) as readonly Inline[], read) };
       case 'quote':
       case 'callout':
-        return { ...block, c: mdBlocks((block.c ?? []) as readonly MdBlock[], ambiguous) };
+        return { ...block, c: mdBlocks((block.c ?? []) as readonly MdBlock[], read, headings) };
       case 'list':
-        return { ...block, items: (block.items ?? []).map(item => ({ ...item, c: mdBlocks(item.c, ambiguous) })) };
+        return {
+          ...block,
+          items: (block.items ?? []).map(item => ({ ...item, c: mdBlocks(item.c, read, headings) })),
+        };
       case 'table':
         return {
           ...block,
-          head: cells(block.head ?? [], ambiguous),
-          rows: (block.rows ?? []).map(row => cells(row, ambiguous)),
+          head: cells(block.head ?? [], read),
+          rows: (block.rows ?? []).map(row => cells(row, read)),
         };
       default:
         return block;
@@ -134,20 +141,29 @@ interface Container {
   readonly items?: readonly { readonly body: readonly Block[] }[];
 }
 
-function blocksOf(blocks: readonly Block[], ambiguous: boolean): readonly Block[] {
+function blocksOf(blocks: readonly Block[], read: RunReader, headings: boolean): readonly Block[] {
   return blocks.map((block): Block => {
     const part = block as unknown as Container;
     if (part.type === 'markdown' && part.md !== undefined)
-      return { ...block, md: mdBlocks(part.md, ambiguous) } as unknown as Block;
+      return { ...block, md: mdBlocks(part.md, read, headings) } as unknown as Block;
     if (part.type === 'human' && part.body !== undefined)
-      return { ...block, body: blocksOf(part.body, ambiguous) } as unknown as Block;
+      return { ...block, body: blocksOf(part.body, read, headings) } as unknown as Block;
     if ((part.type === 'tabs' || part.type === 'accordion') && part.items !== undefined)
       return {
         ...block,
-        items: part.items.map(item => ({ ...item, body: blocksOf(item.body, ambiguous) })),
+        items: part.items.map(item => ({ ...item, body: blocksOf(item.body, read, headings) })),
       } as unknown as Block;
     return block;
   });
+}
+
+/**
+ * The document with every run of prose text read by `read`: the one walk both of our host inlines (a reference, a glossary
+ * term) share. A heading is read only when `headings` says so; code, a fence, a link and every part are never touched, and
+ * the input is not changed.
+ */
+export function mapProseRuns(doc: Document, read: RunReader, headings: boolean): Document {
+  return { ...doc, blocks: blocksOf(doc.blocks, read, headings) };
 }
 
 /**
@@ -155,5 +171,6 @@ function blocksOf(blocks: readonly Block[], ambiguous: boolean): readonly Block[
  * is a new object, which is fine for drawing; the checker and the LLM view are read from the document `parse` returned.
  */
 export function withReferences(doc: Document): Document {
-  return { ...doc, blocks: blocksOf(doc.blocks, CHARACTER_REFERENCE.test(doc.source)) };
+  const ambiguous = CHARACTER_REFERENCE.test(doc.source);
+  return mapProseRuns(doc, run => splitRun(run, ambiguous), true);
 }

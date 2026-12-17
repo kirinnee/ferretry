@@ -17,7 +17,7 @@ import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import {
   Button,
-  ProseView,
+  WorkProse,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
   useReferenceSurface,
@@ -224,7 +224,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
         <>
           <AskReferences ferret={subject.from} runtime={runtime}>
             <section className="fy-ask-page__section" data-ask-why="">
-              <ProseView text={shown.why} />
+              <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
             </section>
           </AskReferences>
         </>
