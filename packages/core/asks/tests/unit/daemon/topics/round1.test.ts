@@ -26,7 +26,8 @@ beforeAll(async () => {
     asks: rig.service(),
     clock: { now: () => new Date().toISOString() },
     publish: { changed: () => undefined },
-    activity: () => ({ runningOn: id => board.runningOn(id) }),
+    activity: ((key: string) =>
+      key === 'board' ? { runningOn: (id: string) => board.runningOn(id) } : { active: async () => [] }) as never,
   });
   call = routeDispatcher(topicRoutes(topics));
 });

@@ -9,6 +9,7 @@ import { epochMs, instantFromEpochMs, type Instant } from '@ferretry/std';
 import { z } from 'zod';
 import {
   MAX_WATCH_LOG,
+  MAX_WATCHES,
   type WatchCheckRow,
   type WatchSpec,
   WatchSpecSchema,
@@ -129,6 +130,17 @@ export class WatchStore {
       ),
     );
     return rows.map(recordOf);
+  }
+
+  /** The tasks whose watch is active: what keeps a topic in use. The machine's cap bounds the list, so one read names them all. */
+  async activeTasks(): Promise<readonly string[]> {
+    const rows = unwrap(
+      await this.db.page<{ task: string }>(
+        `SELECT task FROM watches WHERE state = 'active' ORDER BY task LIMIT ${String(MAX_WATCHES)}`,
+        [],
+      ),
+    );
+    return rows.map(row => row.task);
   }
 
   /** Watches that are active (approved or waiting): what the cap counts. */

@@ -24,6 +24,7 @@ import {
   RequestMetaSchema,
   oneOffKey,
   type TopicActivitySource,
+  type WatchActivitySource,
   type TopicBody,
   type TopicCreate,
   TopicCreateSchema,
@@ -77,7 +78,10 @@ export interface TopicsServiceDeps {
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */
-  readonly activity: (key: 'board') => TopicActivitySource | 'unavailable';
+  readonly activity: {
+    (key: 'board'): TopicActivitySource | 'unavailable';
+    (key: 'loops'): WatchActivitySource | 'unavailable';
+  };
 }
 
 /** The words of a request id reused for another request. */

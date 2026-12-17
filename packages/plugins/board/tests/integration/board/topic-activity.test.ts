@@ -88,10 +88,44 @@ describe('what runs on a topic', () => {
 
   it('should find the top tasks by tasks_topic_ask and the children by tasks_parent, never walk the table', async () => {
     const rig = await open();
-    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_ON_TOPIC_SQL}`, ['A7']);
+    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_ON_TOPIC_SQL}`, ['A7', '[]']);
     const text = plan.ok ? plan.value.map(row => row.detail).join('\n') : '';
     should(text).containEql('tasks_topic_ask');
     should(text).containEql('tasks_parent');
+  });
+
+  it('should count a task whose watch is active even when its card is closed, dropped or archived', async () => {
+    const rig = await open();
+    const activity = boardTopicActivity(rig.db);
+    await put(rig, 'F1', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F2', undefined, 'F1');
+    await put(rig, 'F3', undefined, 'F1');
+    await put(rig, 'F4', undefined, 'F1');
+    await sql(rig, "UPDATE tasks SET category = 'closed' WHERE id = 'F1'");
+    await sql(rig, "UPDATE tasks SET category = 'closed' WHERE id = 'F2'");
+    await sql(rig, "UPDATE tasks SET dropped = 1 WHERE id = 'F3'");
+    await sql(rig, "UPDATE tasks SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 'F4'");
+    should(await activity.runningOn('A7')).equal(0);
+    should(await activity.runningOn('A7', ['F2'])).equal(1);
+    should(await activity.runningOn('A7', ['F1', 'F3', 'F4'])).equal(3);
+  });
+
+  it('should count a watched task once, however open it is', async () => {
+    const rig = await open();
+    await put(rig, 'F1', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F2', undefined, 'F1');
+    should(await boardTopicActivity(rig.db).runningOn('A7', ['F1', 'F2', 'F2'])).equal(2);
+  });
+
+  it('should not count a watch on a task that is not in the topic’s tree', async () => {
+    const rig = await open();
+    const activity = boardTopicActivity(rig.db);
+    await put(rig, 'F1', { ferret: 'lead', id: 'A7' });
+    await put(rig, 'F2', { ferret: 'lead', id: 'A8' });
+    await put(rig, 'F3', undefined);
+    await sql(rig, "UPDATE tasks SET category = 'closed' WHERE id IN ('F1', 'F2', 'F3')");
+    should(await activity.runningOn('A7', ['F2', 'F3', 'F404'])).equal(0);
+    should(await activity.runningOn('A8', ['F2', 'F3', 'F404'])).equal(1);
   });
 
   it('should throw when the board cannot answer, so the topic is kept', async () => {

@@ -40,6 +40,7 @@ export {
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
   type TopicActivitySource,
+  type WatchActivitySource,
 } from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
 export {

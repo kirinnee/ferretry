@@ -11,7 +11,19 @@ describe('Board’s topic.activity provider', () => {
       }) as never,
     });
     expect(await activity.runningOn('A7')).toBe(3);
-    expect(asked).toEqual([['A7']]);
+    expect(asked).toEqual([['A7', '[]']]);
+  });
+
+  test('hands the active watches to the count as one JSON list', async () => {
+    const asked: unknown[][] = [];
+    const activity = boardTopicActivity({
+      read: (async (_sql: string, params: unknown[]) => {
+        asked.push(params);
+        return { ok: true, value: [{ n: 1 }] };
+      }) as never,
+    });
+    expect(await activity.runningOn('A7', ['F1', 'F9'])).toBe(1);
+    expect(asked).toEqual([['A7', '["F1","F9"]']]);
   });
 
   test('a topic with no row counted has nothing running', async () => {
