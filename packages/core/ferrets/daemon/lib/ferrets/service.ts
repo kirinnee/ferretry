@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
@@ -24,6 +25,8 @@ import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './r
 import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
 import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
+import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActorOf } from './causes.ts';
+import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
@@ -305,6 +308,8 @@ export interface FerretsPorts {
     write(ferret: FerretId, sections: Readonly<Record<string, string>>): Promise<void>;
     forget(ferret: FerretId): Promise<void>;
   };
+  /** Where every start, stop and revive writes its cause FIRST, and "your stop sticks" is asked (unbound in a unit fixture only). */
+  causes?: CauseLedger;
   /** `limits.yaml` as it is now (the kernel's config port), read fresh for every agent-control answer. */
   limits?(): LimitsFile | undefined;
   /** Ferret id → the instant the owner pinned it (`agent-pins.json`). */
@@ -602,34 +607,6 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
   const code = StartRefusalCodeSchema.safeParse(decision.code);
   return failed(code.success && code.data !== 'fast_unverified' ? code.data : 'refused', decision.reason);
 };
-
-/** Every code unit is ASCII, so no Unicode normalization form can make two spellings name one folder. */
-const isAscii = (text: string): boolean => {
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) > 0x7f) return false;
-  return true;
-};
-
-/**
- * A home answer Ferrets can judge by spelling: an ASCII absolute path that `posix.normalize` leaves unchanged (no `.`
- * or `..` segment, no doubled `/`), with no trailing `/`, no NUL, and not `/` itself. Checked, never normalized.
- */
-const canonicalHome = (home: unknown): home is FencedPath =>
-  typeof home === 'string' &&
-  home.startsWith('/') &&
-  home !== '/' &&
-  !home.endsWith('/') &&
-  !home.includes('\0') &&
-  isAscii(home) &&
-  posix.normalize(home) === home;
-
-/** An absolute path with no NUL and no `.`, `..` or empty segment (so no trailing or doubled `/`, and not `/` itself). */
-const canonicalFolder = (path: string): boolean =>
-  path.startsWith('/') &&
-  !path.includes('\0') &&
-  path
-    .slice(1)
-    .split('/')
-    .every(segment => segment !== '' && segment !== '.' && segment !== '..');
 
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
@@ -1255,6 +1232,14 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
           const launched = this.serial.run(id, async () => {
             try {
+              // The cause is on disk before the ferret's record: a start with no cause is an unwanted one.
+              const unwritten = await this.ports.causes?.begin(
+                id,
+                'start',
+                startActorOf(request),
+                `started by ${request.by}`,
+              );
+              if (unwritten !== undefined) throw new Error(unwritten);
               await this.write(record, undefined, 'started');
               this.ports.started?.({
                 ferret: id,
@@ -1343,8 +1328,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     how: 'polite' | 'now',
     reason?: string,
     cause: FerretEndCause = { kind: 'stopped' },
+    by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
-    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause));
+    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by));
   }
 
   /**
@@ -1356,10 +1342,14 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     how: 'polite' | 'now',
     reason: string | undefined,
     cause: FerretEndCause,
+    by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
     if (record === undefined) return;
+    // The cause is on disk BEFORE anything is stopped. A stop always happens: with no cause kept the journal says so.
+    if ((await this.ports.causes?.stopped(ferret, by, reason?.trim() || DEFAULT_STOP_REASON)) === false)
+      await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
     const harness = this.ports.harness(record.harness);
@@ -1574,6 +1564,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // The launch is the DAEMON's, with no `expect` to judge the ferret's standing, so a stop its owner chose, or an end
     // that finished its work, is checked here: this method never revives what somebody ended on purpose.
     const held = this.registry.get(ferret);
+    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
+    if (kept !== undefined) return failed('refused', kept);
     if (held !== undefined && endedOnPurpose(held)) return failed('refused', ENDED_ON_PURPOSE);
     return await this.resumeHeld(ferret, undefined, { origin: DAEMON_ORIGIN, noTurn: true });
   }
@@ -1591,6 +1583,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     const held = this.registry.get(ferret);
     if (held === undefined) return `no ferret ${ferret}`;
     if (await this.isCutOff(ferret)) return 'the owner cut off this ferret; a confirmed owner resume is required';
+    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
+    if (kept !== undefined) return kept;
     if (endedOnPurpose(held)) return ENDED_ON_PURPOSE;
     if (held.state !== 'stopped')
       return `ferret ${ferret} is recorded as ${held.state}, so a launch would open no pane and only re-issue its credential: stop it first`;
@@ -1625,6 +1619,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       tellDecided(options, 'running');
       return ok(ferret);
     }
+    // YOUR STOP STICKS: only the owner starts a ferret the owner stopped; asked before anything is written or launched.
+    const reviver = reviveActorOf(options);
+    const stuck = await this.ports.causes?.refusal(ferret, reviver);
+    if (stuck !== undefined) return failed('refused', stuck);
     // Judge the target, admission and launch preconditions before stopping a live pane.
     const target = options.target;
     const retargetedRecord = target === undefined ? found : this.retarget(found, target);
@@ -1686,6 +1684,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           }
         }
         await options.committed?.();
+        // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
+        const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
+        if (unwritten !== undefined) return failed('refused', unwritten);
         const settled = replacing ? await this.releaseLive(found) : found;
         // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
         const record =

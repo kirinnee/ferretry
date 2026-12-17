@@ -8,6 +8,7 @@
  */
 import type { RootHandle, RootsPort, StatePort } from '@ferretry/kernel/contract';
 import {
+  FerretCauseFiles,
   FerretConfigFile,
   FerretDetailsFile,
   FerretFiles,
@@ -28,6 +29,7 @@ import { FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
 /** Every document Ferrets keeps per ferret in its own state folder. Removed one by one; a missing one is fine. */
 const PER_FERRET_DOCUMENTS = [
   FerretHistoryFiles,
+  FerretCauseFiles,
   FerretConfigFile,
   FerretStateFile,
   FerretPinsFile,

@@ -1,5 +1,6 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { CallContext } from '@ferretry/kernel/contract';
+import type { CauseActor } from '../../contract/causes.ts';
 import type { FerretId } from '../../contract/index.ts';
 import type { ResumeActor } from '../lib/session/resume/types.ts';
 
@@ -27,4 +28,15 @@ export function resumeActorOf(call: CallContext): ResumeActor {
   if (credential?.tokenClass === 'device') return 'device';
   if (call.actor === 'admin-cli' || call.actor === 'admin-ui') return call.actor;
   return 'unknown';
+}
+
+/**
+ * Who a stop on this call is BY, for the cause written before it: the Warden's own token is the Warden, a ferret (its
+ * own token, or the admin token with a ferret behind it) is that ferret, and anyone else, a person or a device of theirs,
+ * is the owner. Decided from Gate's standing, never from a request value: only the owner's stop sticks.
+ */
+export function causeActorOf(call: CallContext): CauseActor {
+  if (call.credential?.tokenClass === 'warden') return { kind: 'warden' };
+  const ferret = callerFerret(call);
+  return ferret === undefined ? { kind: 'owner' } : { kind: 'ferret', id: ferret };
 }

@@ -1526,6 +1526,24 @@
       "caller": "any",
       "capability": {
         "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text"
+      },
+      "key": "GET /v1/ferrets/:ferretId/causes",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/causes"
+    },
+    {
+      "audit": {
+        "skip": "a ferret read records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
         "capability": "terminal"
       },
       "guard": "secrets",

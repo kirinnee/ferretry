@@ -211,7 +211,16 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     },
     reserve: async (requestId, digest) =>
       gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
-    stop: (ferret, how, reason) => service.stop(ferret, how, reason),
+    // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
+    // sticks as one.
+    stop: (ferret, how, reason) =>
+      service.stop(
+        ferret,
+        how,
+        reason,
+        { kind: 'stopped' },
+        warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer },
+      ),
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
       const stated = LaunchOriginSchema.safeParse(options.origin);

@@ -78,6 +78,9 @@ import { FerretRegistry } from './lib/registry/registry.ts';
 import { heldLifecycleLauncher } from './adapters/session/lifecycle/ferret-session-lifecycle-launcher.ts';
 import { ConversationLeaseStateDisk } from './adapters/session/lifecycle/conversation-lease-disk.ts';
 import { processIncarnationFor } from './adapters/session/lifecycle/process-incarnation.ts';
+import { hostBootId } from './adapters/causes/host-boot-id.ts';
+import { stateCauseStore } from './adapters/causes/state-cause-store.ts';
+import { createCauseLedger } from './lib/ferrets/causes.ts';
 import { ConversationLeaseStore } from '../contract/conversation-lease.ts';
 import { ConversationLeases, registryLeaseSessions } from './lib/session/lifecycle/conversation-leases.ts';
 import { FerretTokenDirectory, type TokenEntry } from './lib/tokens/tokens.ts';
@@ -607,6 +610,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     recordLaunchSecrets: async (ferret, names) => {
       await kernel.state.write(FerretLaunchSecretFiles, { names: [...new Set(names)].sort() }, ferret);
     },
+    // Every start, stop and revive writes its cause here first (Warden piece 39); the owner's stop sticks through it.
+    causes: createCauseLedger({
+      store: stateCauseStore(kernel.state),
+      boot: hostBootId(kernel.hostFacts, kernel.spawn),
+      now: () => kernel.clock.now(),
+    }),
     launchSections: {
       write: async (ferret, sections) => await kernel.state.write(FerretLaunchSectionsFiles, { sections }, ferret),
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),

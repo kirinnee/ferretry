@@ -1,0 +1,231 @@
+import { describe, expect, test } from 'bun:test';
+import { CAUSE_REASON_MAX, type CauseActor, type CauseRecord, NO_REASON_GIVEN } from '../../../../contract/causes.ts';
+import { AGENT_ORIGIN, DAEMON_ORIGIN, PERSON_ORIGIN, type StartRequest } from '../../../../contract/index.ts';
+import { ferretId, T0 } from '../../../../contract/testing/index.ts';
+import {
+  type BootIdSource,
+  type CauseStore,
+  UNKNOWN_BOOT_ID,
+  createCauseLedger,
+  reviveActorOf,
+  reviveReason,
+  startActorOf,
+} from '../../../../daemon/lib/ferrets/causes.ts';
+
+function ledger(boot: BootIdSource = { read: async () => 'boot-1' }) {
+  const lines: CauseRecord[] = [];
+  const store: CauseStore = {
+    append: async (_ferret, record) => void lines.push(record),
+    read: async () => lines,
+  };
+  return { lines, store, ledger: createCauseLedger({ store, boot, now: () => T0 }) };
+}
+
+describe('writing a cause', () => {
+  test('should keep when, what, who, why and the boot id as one line', async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act
+    const written = await f.ledger.write(ferretId('fern'), 'stop', { kind: 'owner' }, '  tidying up  ');
+
+    // Assert
+    expect(written).toEqual({ at: T0, act: 'stop', actor: { kind: 'owner' }, reason: 'tidying up', bootId: 'boot-1' });
+    expect(f.lines).toEqual([written]);
+  });
+
+  test('should say no reason was given for a blank one, and bound a long one', async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act
+    const blank = await f.ledger.write(ferretId('fern'), 'stop', { kind: 'daemon' }, '   ');
+    const none = await f.ledger.write(ferretId('fern'), 'stop', { kind: 'daemon' }, undefined);
+    const long = await f.ledger.write(ferretId('fern'), 'stop', { kind: 'daemon' }, 'x'.repeat(1_000));
+
+    // Assert
+    expect(blank.reason).toBe(NO_REASON_GIVEN);
+    expect(none.reason).toBe(NO_REASON_GIVEN);
+    expect(long.reason).toHaveLength(CAUSE_REASON_MAX);
+  });
+
+  test.each([
+    ['cannot say', async () => undefined],
+    [
+      'fails',
+      async () => {
+        throw new Error('no sysctl');
+      },
+    ],
+  ])('should record an unknown boot id, never a guess, when the host %s', async (_name, read) => {
+    // Arrange
+    const f = ledger({ read });
+
+    // Act
+    const written = await f.ledger.write(ferretId('fern'), 'start', { kind: 'owner' }, 'go');
+
+    // Assert
+    expect(written.bootId).toBe(UNKNOWN_BOOT_ID);
+  });
+
+  test('should reject, and keep nothing, when the line cannot be appended', async () => {
+    // Arrange
+    const failing = createCauseLedger({
+      store: {
+        append: async () => {
+          throw new Error('disk full');
+        },
+        read: async () => [],
+      },
+      boot: { read: async () => 'boot-1' },
+      now: () => T0,
+    });
+
+    // Act / Assert
+    await expect(failing.write(ferretId('fern'), 'revive', { kind: 'owner' }, 'x')).rejects.toThrow('disk full');
+  });
+});
+
+describe('asking whether a stop holds', () => {
+  test('should let the owner through without reading anything', async () => {
+    // Arrange
+    const reads: string[] = [];
+    const asked = createCauseLedger({
+      store: {
+        append: async () => {},
+        read: async ferret => {
+          reads.push(ferret);
+          return [];
+        },
+      },
+      boot: { read: async () => 'b' },
+      now: () => T0,
+    });
+
+    // Act / Assert
+    expect(await asked.refusal(ferretId('fern'), { kind: 'owner' })).toBeUndefined();
+    expect(reads).toEqual([]);
+  });
+
+  test('should refuse everyone else while the owner stop holds, and let them through when it does not', async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act
+    const before = await f.ledger.refusal(ferretId('fern'), { kind: 'warden' });
+    await f.ledger.write(ferretId('fern'), 'stop', { kind: 'owner' }, 'enough');
+    const during = await f.ledger.refusal(ferretId('fern'), { kind: 'warden' });
+    await f.ledger.write(ferretId('fern'), 'revive', { kind: 'owner' }, 'back');
+    const after = await f.ledger.refusal(ferretId('fern'), { kind: 'warden' });
+
+    // Assert
+    expect(before).toBeUndefined();
+    expect(during).toContain('only you can start it again');
+    expect(after).toBeUndefined();
+  });
+
+  test('should refuse when the history cannot be read: a doubt fails closed', async () => {
+    // Arrange
+    const unreadable = createCauseLedger({
+      store: {
+        append: async () => {},
+        read: async () => {
+          throw new Error('torn');
+        },
+      },
+      boot: { read: async () => 'b' },
+      now: () => T0,
+    });
+
+    // Act
+    const refusal = await unreadable.refusal(ferretId('fern'), { kind: 'daemon' });
+
+    // Assert
+    expect(refusal).toBe('whether you stopped fern could not be read, so nothing started it again');
+  });
+});
+
+describe('who a start or a revive is by', () => {
+  const lead = ferretId('lead');
+  const request = (by: StartRequest['by'], parent = undefined as StartRequest['parent']): StartRequest => ({
+    folder: '/work',
+    by,
+    ...(parent === undefined ? {} : { parent }),
+  });
+
+  test.each<[StartRequest, CauseActor]>([
+    [request('owner'), { kind: 'owner' }],
+    [request('ferret', lead), { kind: 'ferret', id: lead }],
+    [request('ferret'), { kind: 'plugin', id: 'ferret' }],
+    [request('warden'), { kind: 'warden' }],
+    [request('pack'), { kind: 'plugin', id: 'pack' }],
+    [request('board'), { kind: 'plugin', id: 'board' }],
+    [request('loop'), { kind: 'plugin', id: 'loop' }],
+  ])('should read a start %j as %j', (asked, actor) => {
+    // Arrange / Act / Assert
+    expect(startActorOf(asked)).toEqual(actor);
+  });
+
+  test.each<[Parameters<typeof reviveActorOf>[0], CauseActor]>([
+    [{ origin: PERSON_ORIGIN }, { kind: 'owner' }],
+    [{ origin: PERSON_ORIGIN, actor: 'admin-cli' as const }, { kind: 'owner' }],
+    [{ origin: AGENT_ORIGIN, actor: 'warden' as const }, { kind: 'warden' }],
+    [{ origin: PERSON_ORIGIN, actor: 'warden' as const }, { kind: 'warden' }],
+    [
+      { origin: { kind: 'agent', ferret: lead } as const, actor: 'peer' as const },
+      { kind: 'ferret', id: lead },
+    ],
+    [{ origin: AGENT_ORIGIN, actor: 'peer' as const }, { kind: 'daemon' }],
+    [{ origin: DAEMON_ORIGIN, actor: 'daemon' as const }, { kind: 'daemon' }],
+  ])('should read a revive %j as %j, from the admitted origin and never a request value', (options, actor) => {
+    // Arrange / Act / Assert
+    expect(reviveActorOf(options)).toEqual(actor);
+  });
+});
+
+describe('beginning and stopping through the ledger', () => {
+  const failing = () =>
+    createCauseLedger({
+      store: {
+        append: async () => {
+          throw new Error('disk full');
+        },
+        read: async () => [],
+      },
+      boot: { read: async () => 'b' },
+      now: () => T0,
+    });
+
+  test('should say a start or revive was not written, in words, and a stop that it was not kept', async () => {
+    // Arrange
+    const ledger = failing();
+
+    // Act / Assert
+    expect(await ledger.begin(ferretId('fern'), 'start', { kind: 'owner' }, 'go')).toBe(
+      'its cause could not be written, so it was not started',
+    );
+    expect(await ledger.begin(ferretId('fern'), 'revive', { kind: 'owner' }, 'go')).toBe(
+      'its cause could not be written, so it was not revived',
+    );
+    expect(await ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough')).toBe(false);
+  });
+
+  test('should answer nothing wrong and keep the line when it is written', async () => {
+    // Arrange
+    const f = ledger();
+
+    // Act / Assert
+    expect(await f.ledger.begin(ferretId('fern'), 'start', { kind: 'owner' }, 'go')).toBeUndefined();
+    expect(await f.ledger.stopped(ferretId('fern'), { kind: 'owner' }, 'enough')).toBe(true);
+    expect(f.lines.map(line => line.act)).toEqual(['start', 'stop']);
+  });
+
+  test.each([
+    [{ automatic: true }, false, 'revived automatically'],
+    [{}, false, 'resumed'],
+    [{ automatic: true }, true, 'restarted: its live pane was replaced'],
+  ])('should word the reason of a revive %j (replacing %j) as %p', (options, replacing, words) => {
+    // Arrange / Act / Assert
+    expect(reviveReason(options, replacing)).toBe(words);
+  });
+});

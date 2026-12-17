@@ -133,7 +133,7 @@ export default definePlugin({
   // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
   permissions: {
     roots: ['worktrees', 'work', 'harness-history', 'sessions', 'imports'],
-    spawn: ['git', 'ps'],
+    spawn: ['git', 'ps', 'sysctl'],
     readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],
