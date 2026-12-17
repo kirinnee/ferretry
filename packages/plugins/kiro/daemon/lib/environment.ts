@@ -1,10 +1,15 @@
 /**
  * Paths relative to one ferret's private home; the descriptor and every native process share these names. `KIRO_HOME` is
- * the home itself (steering, settings, skills and agents live under it) and `XDG_DATA_HOME` / `XDG_RUNTIME_DIR` carry the
+ * the `kiro` folder (steering, settings, skills and agents live under it) and `XDG_DATA_HOME` / `XDG_RUNTIME_DIR` carry the
  * rest: measured, `KIRO_HOME` plus `XDG_DATA_HOME` leave nothing under the real HOME (`data.sqlite3`, logs, receipts).
+ *
+ * `KIRO_HOME` is a SIBLING of `HOME`, never the folder above it: 3.8.1 ignores a `KIRO_HOME` that contains `HOME`
+ * (`resolveUserConfigDir`, reason `contains-home`) and falls back to `$HOME/.kiro`, so every file written for it went unread
+ * (measured: the trust-all warning a `settings/cli.json` turns off was shown with the file under the old `KIRO_HOME=<home>`).
  */
+export const KIRO_CONFIG_FOLDER = 'kiro';
 export const KIRO_HOME_ENV = {
-  KIRO_HOME: '.',
+  KIRO_HOME: KIRO_CONFIG_FOLDER,
   HOME: 'home',
   XDG_CONFIG_HOME: 'xdg-config',
   XDG_DATA_HOME: 'xdg-data',
@@ -24,9 +29,7 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
     home.split('/').some(part => part === '.' || part === '..')
   )
     throw new Error('Kiro needs a canonical absolute private home');
-  return Object.fromEntries(
-    Object.entries(KIRO_HOME_ENV).map(([name, relative]) => [name, relative === '.' ? home : `${home}/${relative}`]),
-  );
+  return Object.fromEntries(Object.entries(KIRO_HOME_ENV).map(([name, relative]) => [name, `${home}/${relative}`]));
 }
 
 /**
