@@ -11,6 +11,8 @@ export const COPILOT_FACTS = {
   transcriptFormat: 'copilot-events',
   catalogHalf: 'copilot',
 };
+/** Copilot's own settings file in its home (`copilot help config`: `trustedFolders` is kept here, not in settings.json). */
+const COPILOT_CONFIG_FILE = 'config.json';
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -75,7 +77,12 @@ export function copilotHomes(kernel: Pick<KernelPorts, 'roots'>) {
       );
       const mcp = config(COPILOT_FACTS.mcp.file);
       await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
-      return { files: [instruction, mcp], args: [] };
+      // The work folder is trusted up front (measured, 1.0.121: without it the TUI opens on "Confirm folder trust" and the
+      // start fails asking a person to answer it). `trustedFolders` lives in config.json in the Copilot home, which is this
+      // ferret's private home, so the trust reaches nothing else.
+      const settings = config(COPILOT_CONFIG_FILE);
+      await home.writeText(settings, `${JSON.stringify({ trustedFolders: [spec.folder] }, null, 2)}\n`);
+      return { files: [instruction, mcp, settings], args: [] };
     },
   };
 }

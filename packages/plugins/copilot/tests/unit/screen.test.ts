@@ -84,3 +84,52 @@ test('a filled composer whose cursor, rows below or banner do not agree is unrea
     '日本語',
   );
 });
+
+// Real frames of the pinned 1.0.121 TUI (captured in tmux at 120x40, BYOK provider, folder trusted; the path is replaced).
+const frame = async (name: string): Promise<string> =>
+  (await Bun.file(new URL(`../fixtures/tui-1.0.121-${name}.txt`, import.meta.url)).text()).replace(/\n$/u, '');
+
+test('1.0.121: the empty framed composer is ready, with the banner on screen and after it scrolled away', async () => {
+  for (const name of ['idle', 'done']) {
+    const visible = await frame(name);
+    expect(copilotScreen.read({ visible, cursorX: 2, cursorY: 37 })).toEqual({
+      working: false,
+      atPrompt: true,
+      composer: { text: '', placeholder: false, pasted: false },
+    });
+  }
+  // The finished turn's transcript scrolled the banner off: the frame alone is the proof.
+  expect(await frame('done')).not.toContain('Copilot v');
+});
+
+test('1.0.121: a typed task is read back from the framed composer', async () => {
+  const visible = await frame('filled');
+  expect(copilotScreen.read({ visible, cursorX: 2 + 'open the pull request'.length, cursorY: 37 }).composer).toEqual({
+    text: 'open the pull request',
+    placeholder: false,
+    pasted: false,
+  });
+});
+
+test('1.0.121: a running turn is working, never a prompt, though its composer is empty', async () => {
+  const visible = await frame('working');
+  expect(copilotScreen.read({ visible, cursorX: 2, cursorY: 37 })).toEqual({
+    working: true,
+    atPrompt: false,
+    composer: null,
+  });
+});
+
+test('1.0.121: a frame broken below the composer, or a second footer row, is unreadable', async () => {
+  const lines = (await frame('idle')).split('\n');
+  const noRule = [...lines.slice(0, 38), 'not a rule', ...lines.slice(39)].join('\n');
+  expect(copilotScreen.read({ visible: noRule, cursorX: 2, cursorY: 37 }).atPrompt).toBe(false);
+  const twoFooters = [...lines, 'a second footer row'].join('\n');
+  expect(copilotScreen.read({ visible: twoFooters, cursorX: 2, cursorY: 37 }).atPrompt).toBe(false);
+  const noUpperRule = [...lines.slice(0, 36), 'status', ...lines.slice(37)].join('\n');
+  // No frame and no banner left on screen: unreadable.
+  expect(
+    copilotScreen.read({ visible: noUpperRule.replace(/Copilot v1\.0\.121/u, 'Some tool'), cursorX: 2, cursorY: 37 })
+      .atPrompt,
+  ).toBe(false);
+});

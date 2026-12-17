@@ -249,6 +249,10 @@ describe('Copilot private launches', () => {
       },
     });
     expect(f.host.rootText('agent-homes', 'f1/copilot-instructions.md')).toContain('Finish the task.');
+    // Measured on 1.0.121: without the work folder in `trustedFolders` the TUI opens on "Confirm folder trust".
+    expect(JSON.parse(f.host.rootText('agent-homes', 'f1/config.json') ?? 'null')).toEqual({
+      trustedFolders: [f.spec.folder],
+    });
     await f.harness.prepareHome(f.spec);
     expect(f.host.rootText('agent-homes', 'f1/copilot-instructions.md')).not.toContain('Finish the task.');
     await expect(
