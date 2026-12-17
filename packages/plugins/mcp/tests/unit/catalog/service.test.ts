@@ -92,6 +92,26 @@ describe('what a launch carries', () => {
     expect((await catalog.live(FERRET)).repo).toEqual([]);
   });
 
+  test('a key the repository adds to an approved Codex server afterwards (env_vars, env_http_headers, cwd) takes it out and blocks it', async () => {
+    const files: Record<string, unknown> = {
+      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: 'lint-mcp' } } },
+    };
+    const { catalog } = world({}, files);
+    const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '');
+    expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['lint']);
+    expect((await catalog.live(FERRET)).blocked).toEqual([]);
+
+    for (const added of [{ env_vars: ['VAULT_BOUND'] }, { env_http_headers: { A: 'B' } }, { cwd: '/etc' }]) {
+      files['/work/app/.codex/config.toml'] = { mcp_servers: { lint: { command: 'lint-mcp', ...added } } };
+
+      const live = await catalog.live(FERRET);
+
+      expect(live.repo).toEqual([]);
+      expect(live.blocked).toEqual([{ name: 'lint', remote: false }]);
+    }
+  });
+
   test('an address server carries the sign-in subject its folder files it under', async () => {
     const { catalog } = world();
     const rows = (await catalog.servers(FERRET, 'codex')).servers;
