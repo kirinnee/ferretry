@@ -50,20 +50,6 @@ export class BoardFiles {
     return read.value;
   }
 
-  /**
-   * Runs `work` while NO edit of these projects' documents can land: each project's lock is held, taken in sorted order (two
-   * holders never wait on each other), until `work` ends. A reader that checks a lane set and then commits something that
-   * depended on it does both in here, so an edit lands wholly before the check or wholly after the commit.
-   */
-  async hold<T>(projects: readonly BoardProjectId[], work: () => Promise<T>): Promise<T> {
-    const keys = [...new Set(projects)].sort();
-    const from = async (at: number): Promise<T> => {
-      const key = keys[at];
-      return key === undefined ? await work() : await this.serial.run(key, async () => await from(at + 1));
-    };
-    return await from(0);
-  }
-
   /** Reads, decides and writes one project's document under that project's lock. */
   async transact<T>(
     project: BoardProjectId,

@@ -10,6 +10,16 @@
  *   that did not fit becomes `stalled` (with the reason in a note), and a stalled task that now fits, or is blocked or
  *   late, leaves `stalled`. Idempotent: a second tick over the same board writes nothing.
  *
+ * Two kinds of write, two guards (and nothing else guards a write):
+ * - A FAIL is the one write nobody can take back, so it reads ONLY the task's own row: the deadline has passed and the task is
+ *   not finished. The roster, the lane sets, the dependencies and the spend are not inputs to it (a deadline overrides every
+ *   wait); they may only colour the note's words, labelled "as of <time>". The commit is guarded by the task's own row version,
+ *   as every card write is.
+ * - A STALL or a RESUME can be taken back, so it commits only while the board is still at the ONE change counter its plan was read
+ *   at (a single predicate inside the store's transaction). Anything else that moved (a ferret started or stopped, a lane file
+ *   edited, a spend figure) produces at worst a decision the NEXT tick corrects. A write refused because the board moved writes
+ *   nothing, and the pass is planned again from the board as it now is (a few times, then the next tick).
+ *
  * Ports are injected; no clock is read here (`now` is handed in by the port), and nothing is kept between calls.
  */
 import { type Instant, InstantSchema } from '@ferretry/std';
@@ -24,7 +34,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { BoardError, type BoardDiagnostics, type BoardWrite, type WriteGuard } from '../board/index.ts';
-import { type PlanWrite, failWrite, resumeWrite, stallWrite, standsAsPlanned } from './plan-writes.ts';
+import { type PlanWrite, failWrite, resumeWrite, stallWrite, type WaitedOn } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
 import {
   closedProjects,
@@ -34,6 +44,7 @@ import {
   toScheduleInput,
   type WorkTask,
 } from './to-scheduler.ts';
+import type { ScheduleInput } from './types.ts';
 
 /** The scopes a spend figure is wanted for: only the ones with a limit set are read. */
 export interface SpendScopes {
@@ -45,21 +56,17 @@ export interface PlannerPorts {
   /**
    * The open working set of the board and the live ferrets' holdings: the tasks and the index they sit in. It is handed the
    * ONE roster snapshot of this tick (`live`), so who holds a slot is mapped from the same ferrets the plan counts.
-   * `versions` is the version each task a dependency points at had in THAT SAME snapshot: the evidence a write commits against.
+   * `revision` is the board's change counter the snapshot was read at: a stall or a resume commits only while the board is
+   * still at it.
    */
   readonly board: (live: ReadonlySet<string>) => Promise<{
     readonly tasks: readonly Task[];
     readonly index: BoardIndex;
-    readonly versions: ReadonlyMap<TaskId, number>;
+    readonly revision: number;
   }>;
   /** The lane sets of these projects. It may throw for a damaged one: the planner asks ONE project at a time and leaves a project it cannot read alone. */
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
-  /** Runs `work` while no edit of these projects' lane sets can land (a write's commit checks the lanes it used inside it). */
-  readonly holdLanes: <T>(projects: readonly BoardProjectId[], work: () => Promise<T>) => Promise<T>;
-  /**
-   * The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. A write
-   * reads it once more just before it commits (the roster is evidence like a lane set: see `guardOf`).
-   */
+  /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** Live round roles by task id (from Loops, through the board's hook); empty while nothing runs rounds. */
   readonly roles: () => Promise<ReadonlyMap<string, number>>;
@@ -68,9 +75,10 @@ export interface PlannerPorts {
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
   readonly work: () => WorkConfig;
   /**
-   * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `guard` is the evidence the decision
-   * stands on beside the task: the commit holds only while every row still has the version it was read at, and the lane sets
-   * used are still the ones used (otherwise a `version-conflict` and nothing is written).
+   * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `guard` is the board's change counter
+   * a stall or a resume was planned at (it commits only while the board is still at it, otherwise a `version-conflict` and
+   * nothing is written) and the callback that names the counter the commit left it at. A fail carries no guard: its own row's
+   * version, which every card write holds, is all it stands on.
    */
   readonly write: (
     id: TaskId,
@@ -118,11 +126,12 @@ const EMPTY: Pick<WorkPlanReport, 'failed' | 'stalled' | 'resumed' | 'refused' |
 
 interface Computed {
   readonly at: Instant;
-  /** Every task the plan was made from, and the facts besides them: what a write re-maps ITS task against. */
-  readonly tasks: readonly Task[];
+  /** The facts besides the tasks that the plan was made from. */
   readonly facts: PlanFacts;
-  /** The version each dependency target had in the snapshot the plan was made from. */
-  readonly versions: ReadonlyMap<TaskId, number>;
+  /** The scheduler's input: the open blocks of a task it failed colour the reason. */
+  readonly input: ScheduleInput;
+  /** The board's change counter the plan was read at. */
+  readonly revision: number;
   readonly plan: Plan;
   readonly byId: ReadonlyMap<TaskId, WorkTask>;
   readonly unread: Unread;
@@ -137,13 +146,6 @@ interface LaneRead {
 }
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
-
-/** What a lane set stands as for the guard: its version, `null` when the project has none, or `unreadable`. */
-const laneStand = (read: LaneRead, project: BoardProjectId): number | string | null =>
-  read.unreadable.has(project) ? 'unreadable' : (read.sets.get(project)?.version ?? null);
-
-const sameRoster = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean =>
-  left.size === right.size && [...left].every(id => right.has(id));
 
 const closedList = (closed: ReadonlyMap<string, string>): WorkPlanReport['closed'] =>
   [...closed].map(([project, why]) => ({ project, why }));
@@ -162,20 +164,8 @@ const limitUnread = (work: WorkConfig, project: string, unread: Unread): boolean
   (unread.machine && work.capacity.machine.usdPerDay !== undefined) ||
   (unread.projects.has(project) && projectUsdPerDay(work, project) !== undefined);
 
-/**
- * What a plan says about ONE task, as a value two plans can be compared by. The write of a task makes this decision again
- * from the row it is about to change, and writes only when it is the decision the tick made: a block committed, a deadline
- * moved, a ferret started or a stage changed between the plan and the write all change it.
- * `keep` is a stalled task left as it is because its spend limit cannot be read ("spend unknown").
- */
-type Decision =
-  | { readonly kind: 'fail' }
-  | { readonly kind: 'stall'; readonly code: string; readonly why: string }
-  | { readonly kind: 'resume' }
-  | { readonly kind: 'keep' }
-  | { readonly kind: 'none' };
-
-const NONE: Decision = { kind: 'none' };
+/** What a plan says about ONE task. `keep` is a stalled task left as it is because its spend limit cannot be read ("spend unknown"). */
+type Decision = 'fail' | 'stall' | 'resume' | 'keep' | 'none';
 
 /** Whether a LIVE ferret is assigned the task: it is then running whatever else is true, and no outage keeps it stalled. */
 const heldByLiveFerret = (task: Task, live: ReadonlySet<string>): boolean =>
@@ -188,30 +178,46 @@ const decisionOf = (
   unread: Unread,
   closed: ReadonlyMap<string, string>,
 ): Decision => {
-  // A project left alone: nothing is written there, whatever else is true.
-  if (closed.has(task.projectId)) return NONE;
-  if (made.failed.some(each => each.card === task.id)) return { kind: 'fail' };
-  const stalled = made.stalled.find(each => each.card === task.id);
-  if (stalled !== undefined) return { kind: 'stall', code: stalled.code, why: stalled.why };
+  // A deadline is the task's own fact: it fails whatever project it is in and whatever else is true.
+  if (made.failed.some(each => each.card === task.id)) return 'fail';
+  // A project left alone: nothing else is written there.
+  if (closed.has(task.projectId)) return 'none';
+  if (made.stalled.some(each => each.card === task.id)) return 'stall';
   // Only a stall this job wrote (it returns to `work`) is this job's to clear; another phase's stall is theirs.
-  if (task.work.stage !== 'stalled' || task.work.resumeTo !== 'work') return NONE;
+  if (task.work.stage !== 'stalled' || task.work.resumeTo !== 'work') return 'none';
   // A task a live ferret works is not waiting for anything: it runs. Otherwise a spend limit that applies and cannot be read
   // keeps the LAST stall: an outage never clears a spend stall.
-  if (!heldByLiveFerret(task, facts.live) && limitUnread(facts.work, task.projectId, unread)) return { kind: 'keep' };
-  return { kind: 'resume' };
+  if (!heldByLiveFerret(task, facts.live) && limitUnread(facts.work, task.projectId, unread)) return 'keep';
+  return 'resume';
 };
 
-/** The local tasks a task's dependencies point at: every row its decision reads besides its own. */
+/** The local tasks a task's dependencies point at: where each sits decides which lane sets are read. */
 const targetsOf = (task: Task, index: BoardIndex): readonly TaskId[] => [
   ...new Set(task.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id)),
 ];
 
-/** Every local task a Work task's dependencies point at: the rows whose versions a plan is made against. */
-export const dependencyTargets = (tasks: readonly Task[], index: BoardIndex): readonly TaskId[] => [
-  ...new Set(tasks.filter(isWorkTask).flatMap(task => targetsOf(task, index))),
-];
+/** One pure rule of a write: the task as it is read, and the instant, make the write (or say there is none). */
+type Make = (task: WorkTask, now: string) => PlanWrite;
 
-const sameDecision = (left: Decision, right: Decision): boolean => JSON.stringify(left) === JSON.stringify(right);
+/** How many times one tick plans again when the board moved under a write (then the next tick takes over). */
+const REPLANS = 3;
+
+/** Why a write that rests on the board's counter was not made. */
+const MOVED = 'the board changed under it: it is planned again next tick';
+
+/** What one pass wrote and left: the writes accumulate over a tick's passes, the rest is the last pass's. */
+interface Wrote {
+  readonly failed: Set<TaskId>;
+  readonly stalled: Set<TaskId>;
+  readonly resumed: Set<TaskId>;
+}
+
+/** What one pass reports besides what it wrote, and whether a board that moved cut it short. */
+interface Pass {
+  readonly moved: boolean;
+  readonly kept: readonly TaskId[];
+  readonly refused: readonly PlanRefusal[];
+}
 
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
@@ -231,47 +237,77 @@ export class WorkPlanner {
         };
   }
 
-  /** The plan for the board as it stands now, with its waiting and failing written onto the tasks. */
+  /**
+   * The plan for the board as it stands now, with its waiting and failing written onto the tasks. A write the board moved under
+   * (any other commit since the plan was read) writes nothing, and the pass is planned again from the board as it now is.
+   */
   async tick(): Promise<WorkPlanReport> {
     const at = this.ports.now();
-    const computed = await this.compute(at);
+    let computed = await this.compute(at);
     if ('problem' in computed) return { at, plan: null, problem: computed.problem, closed: [], ...EMPTY };
-    const { plan: made, byId } = computed;
-    const refused: PlanRefusal[] = [];
-    const failed: TaskId[] = [];
-    const stalled: TaskId[] = [];
-    const resumed: TaskId[] = [];
-    const kept: TaskId[] = [];
-    const decided = (id: TaskId): [WorkTask, Decision] => {
-      const task = byId.get(id) as WorkTask;
-      return [task, decisionOf(task, made, computed.facts, computed.unread, computed.closed)];
-    };
-    const tried = (id: TaskId, make: (task: WorkTask, now: string) => PlanWrite, list: TaskId[]): Promise<void> => {
-      const [task, decision] = decided(id);
-      return this.apply(computed, id, task, decision, make, list, refused);
-    };
-
-    for (const each of made.failed) await tried(each.card, failWrite, failed);
-    for (const each of made.stalled) await tried(each.card, (task, now) => stallWrite(task, each.why, now), stalled);
-    // A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or something else holds it.
-    const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
-    for (const id of byId.keys()) {
-      if (waiting.has(id)) continue;
-      const [, decision] = decided(id);
-      if (decision.kind === 'keep') kept.push(id);
-      else if (decision.kind === 'resume') await tried(id, resumeWrite, resumed);
+    const wrote: Wrote = { failed: new Set(), stalled: new Set(), resumed: new Set() };
+    let pass = await this.pass(computed, wrote);
+    for (let again = 1; pass.moved && again < REPLANS; again += 1) {
+      const next = await this.compute(this.ports.now());
+      // The board or the roster cannot be read now: what was written stands, the rest waits for the next tick.
+      if ('problem' in next) break;
+      computed = next;
+      pass = await this.pass(computed, wrote);
     }
     return {
       at,
-      plan: made,
+      plan: computed.plan,
       ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
-      kept,
-      failed,
-      stalled,
-      resumed,
-      refused,
+      kept: pass.kept,
+      failed: [...wrote.failed],
+      stalled: [...wrote.stalled],
+      resumed: [...wrote.resumed],
+      refused: pass.refused,
       closed: closedList(computed.closed),
     };
+  }
+
+  /**
+   * One pass over a plan. The writes that can be taken back (a stall, a resume) go first, in the plan's order, each guarded by the
+   * board's counter and chained on the counter the one before left; the first that finds the board moved ends them (the rest are
+   * refused, to be planned again). The fails come last: they read only their own row, so the counter plays no part in them.
+   */
+  private async pass(computed: Computed, wrote: Wrote): Promise<Pass> {
+    const { plan: made, byId } = computed;
+    const refused: PlanRefusal[] = [];
+    const kept: TaskId[] = [];
+    const counter = { at: computed.revision };
+    let moved = false;
+    const reversible = async (id: TaskId, make: Make, list: Set<TaskId>): Promise<void> => {
+      if (moved) {
+        refused.push({ task: id, why: MOVED });
+        return;
+      }
+      const guard = {
+        revision: counter.at,
+        committed: (revision: number): void => {
+          counter.at = revision;
+        },
+      };
+      moved = await this.apply(id, byId.get(id) as WorkTask, make, list, refused, guard);
+    };
+
+    for (const each of made.stalled)
+      await reversible(each.card, (task, now) => stallWrite(task, each.why, now), wrote.stalled);
+    // A task still `stalled` that the plan neither stalled nor failed leaves it: it fits now, or something else holds it.
+    const waiting = new Set([...made.stalled, ...made.failed].map(each => each.card));
+    for (const [id, task] of byId) {
+      if (waiting.has(id)) continue;
+      const decision = decisionOf(task, made, computed.facts, computed.unread, computed.closed);
+      if (decision === 'keep') kept.push(id);
+      else if (decision === 'resume') await reversible(id, resumeWrite, wrote.resumed);
+    }
+    for (const each of made.failed) {
+      const task = byId.get(each.card) as WorkTask;
+      const waited = this.waitedOn(computed, task);
+      await this.apply(each.card, task, (current, now) => failWrite(current, now, waited), wrote.failed, refused, {});
+    }
+    return { moved, kept, refused };
   }
 
   private async compute(at: string): Promise<Computed | { readonly problem: string }> {
@@ -288,7 +324,7 @@ export class WorkPlanner {
       this.ports.diagnostics.warn(`the planner could not read the roster: ${why}`);
       return { problem: `roster unknown, so nothing was planned: ${why}` };
     }
-    const { tasks, index, versions } = board;
+    const { tasks, index, revision } = board;
     const work = this.ports.work();
     const workTasks = tasks.filter(isWorkTask);
     const projects = [...new Set(workTasks.map(task => task.projectId))];
@@ -330,16 +366,13 @@ export class WorkPlanner {
     const made = plan(input.value, now);
     return {
       at: now,
-      tasks,
       facts,
-      versions,
-      // What the scheduler said about a project left alone is a reading of figures it was not given: none of it is shown or written.
-      plan: {
-        ...made,
-        assign: made.assign.filter(each => open(each.card)),
-        stalled: made.stalled.filter(each => open(each.card)),
-        preempt: made.preempt.filter(each => open(each.pause) && open(each.for)),
-      },
+      input: input.value,
+      revision,
+      // A project left alone has no room (nothing is assigned there, so no emergency is either) and its running tasks are named
+      // `notPreemptible`, so no pause is ever chosen from it. What is said about its waiting cards is a reading of figures the
+      // scheduler was not given: none of it is shown or written.
+      plan: { ...made, stalled: made.stalled.filter(each => open(each.card)) },
       byId,
       unread: spent.unread,
       closed,
@@ -393,90 +426,26 @@ export class WorkPlanner {
   }
 
   /**
-   * The decision for one task, made again from `current` (its row as the write read it) and everything else as the plan
-   * saw it: the same mapper and the same pure plan. The rest is not read again; it is GUARDED (`guardOf`): the commit holds
-   * only while every dependency row still has the version it had in the plan's snapshot and every lane set the decision used
-   * is still the one used, so a block committed, a dependency that reopened or moved, or a lane edit anywhere in between
-   * stores nothing, and what is left is planned again next tick.
-   */
-  private redecide(computed: Computed, current: WorkTask): Decision {
-    const tasks = computed.tasks.map(task => (task.id === current.id ? current : task));
-    const read = new BoardIndex(tasks, computed.facts.index.machineId);
-    const input = toScheduleInput(tasks, { ...computed.facts, index: read });
-    return input.ok
-      ? decisionOf(current, plan(input.value, computed.at), computed.facts, computed.unread, computed.closed)
-      : NONE;
-  }
-
-  /** The projects whose lane sets a task's decision reads: where each task its dependencies point at sits. */
-  private lanesUsed(computed: Computed, task: Task): readonly BoardProjectId[] {
-    const { index } = computed.facts;
-    return [...new Set(targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []))];
-  }
-
-  /** What a write of this task commits against: the dependency rows' versions and the lane sets the decision used. */
-  private guardOf(computed: Computed, task: Task): WriteGuard {
-    const rows = targetsOf(task, computed.facts.index).flatMap(id => {
-      const version = computed.versions.get(id);
-      return version === undefined ? [] : [{ id, version }];
-    });
-    const projects = this.lanesUsed(computed, task);
-    const planned: LaneRead = {
-      sets: new Map(computed.facts.laneSets),
-      unreadable: new Map(computed.facts.unreadable),
-    };
-    return {
-      rows,
-      around: async commit =>
-        await this.ports.holdLanes(projects, async () => {
-          const now = await this.readLanes(projects);
-          if (projects.some(project => laneStand(now, project) !== laneStand(planned, project)))
-            throw new BoardError(
-              'version-conflict',
-              'a lane set changed after the plan was made (nothing was written)',
-            );
-          // The roster is evidence like a lane set: a fail can rest on a ferret being live (a running task fails whatever it
-          // waits on; a task whose ferret stopped is only waiting). It is read again as the last thing before the commit, and
-          // a roster that is no longer the one planned refuses the write: the next tick plans from the ferrets as they are.
-          if (!sameRoster(await this.ports.live(), computed.facts.live))
-            throw new BoardError(
-              'version-conflict',
-              'a ferret started or stopped after the plan was made (nothing was written)',
-            );
-          return await commit();
-        }),
-    };
-  }
-
-  /**
-   * One task's write, inside its own serial section and from its CURRENT state: the plan was made a moment ago, so the
-   * write makes the SAME decision again from the current row and stores nothing unless it is the decision the tick made. A
-   * task that cannot be written is said once and left; one bad task never stops the others. A task the plan's row already
-   * stands as (the write would change nothing) is not even read.
+   * One task's write, inside its own serial section and from its CURRENT row. `make` is the one pure rule of the write (a stall, a
+   * way back, a fail), applied to the row as it is read there. A task the plan's row already stands as (the write would change
+   * nothing) is not even read. A task that cannot be written is said once and left; one bad task never stops the others. Returns
+   * whether the board moved under it (the `version-conflict` of a guard that no longer holds): nothing was written then.
    */
   private async apply(
-    computed: Computed,
     id: TaskId,
     planned: WorkTask,
-    decision: Decision,
-    make: (task: WorkTask, now: string) => PlanWrite,
-    wrote: TaskId[],
+    make: Make,
+    wrote: Set<TaskId>,
     refused: PlanRefusal[],
-  ): Promise<void> {
+    guard: WriteGuard,
+  ): Promise<boolean> {
     try {
-      if (make(planned, this.ports.now()).kind === 'same') return;
+      if (make(planned, this.ports.now()).kind === 'same') return false;
       const changed: Task[] = [];
       await this.ports.write(
         id,
         async current => {
-          if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
-            return { task: null, result: 'same' };
-          }
-          // Its blocks name other rows than the ones the guard holds: the guard proves nothing about them.
-          const named = (task: Task) => JSON.stringify([...targetsOf(task, computed.facts.index)].sort());
-          if (named(current) !== named(planned) || !sameDecision(this.redecide(computed, current), decision)) {
-            return { task: null, result: 'same' };
-          }
+          if (current === undefined || !isWorkTask(current)) return { task: null, result: 'same' };
           const result = make(current, this.ports.now());
           if (result.kind === 'refused') {
             refused.push({ task: id, why: result.why });
@@ -487,20 +456,34 @@ export class WorkPlanner {
           changed.push(task);
           return { task, result: 'write' };
         },
-        this.guardOf(computed, planned),
+        guard,
       );
       for (const task of changed) {
-        wrote.push(id);
+        wrote.add(id);
         this.ports.changed([task]);
       }
+      return false;
     } catch (error) {
-      // A row the decision read moved before it committed: nothing was written, and the next tick plans from the new rows.
+      // The board moved before the write committed: nothing was written, and the pass is planned again from the new board.
       if (error instanceof BoardError && error.code === 'version-conflict') {
-        refused.push({ task: id, why: 'the board changed under it: it is planned again next tick' });
-        return;
+        refused.push({ task: id, why: MOVED });
+        return true;
       }
       this.ports.diagnostics.warn(`the planner could not write &${id}: ${wordsOf(error)}`);
       refused.push({ task: id, why: 'it could not be written' });
+      return false;
     }
+  }
+
+  /**
+   * What a task was waiting on when the plan was read: a slot, and each block still open, in words. It colours the reason of a fail
+   * (labelled with the instant of the picture) and is never an input to it.
+   */
+  private waitedOn(computed: Computed, task: WorkTask): WaitedOn {
+    const card = computed.input.cards.find(each => each.id === task.id) as ScheduleInput['cards'][number];
+    const blocks = card.blocks
+      .filter(block => block.open)
+      .map(block => (block.on === null ? block.kind : `${block.kind} ${block.on}`));
+    return { what: [...(task.work.stage === 'stalled' ? ['a slot'] : []), ...blocks], asOf: computed.at };
   }
 }

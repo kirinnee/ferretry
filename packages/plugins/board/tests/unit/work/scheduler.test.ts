@@ -198,14 +198,43 @@ describe('plan: deadlines', () => {
     should(p.stalled.map(s => s.card)).eql(['edge', 'later']);
   });
 
-  it('leaves blocked, parked and finished cards alone even past a deadline', () => {
+  it('leaves the states that are not waiting for a slot, and finished cards, alone even past a deadline', () => {
     const cards = [
-      card('blocked', { deadline: at(-1), blocks: [decision()] }),
       card('state-blocked', { deadline: at(-1), state: 'blocked' }),
       card('parked', { deadline: at(-1), state: 'parked' }),
+      card('spec', { deadline: at(-1), state: 'spec' }),
       card('done', { deadline: at(-1), state: 'done' }),
+      card('dropped', { deadline: at(-1), state: 'dropped' }),
     ];
     should(plan(input(cards), NOW).failed.map(f => f.card)).eql([]);
+  });
+
+  it('a deadline overrides every wait: a card past it fails whatever it waits on, and a card that waits is never assigned', () => {
+    const cards = [
+      card('on-decision', { deadline: at(-1), blocks: [decision()] }),
+      card('on-card', { deadline: at(-1), blocks: [waitsOn('open')] }),
+      card('stalled-on-block', { deadline: at(-1), state: 'stalled', blocks: [decision('ask:a/1')] }),
+      card('open'),
+    ];
+    const p = plan(input(cards), NOW);
+    should(p.failed.map(f => f.card)).eql(['on-card', 'on-decision', 'stalled-on-block']);
+    should(assigned(p)).eql(['open']);
+    should(p.stalled).eql([]);
+  });
+
+  it('no capacity, spend or roster input changes who fails: the same cards fail under a full machine and a spent budget', () => {
+    const cards = [card('late', { deadline: at(-1), costMicros: usd(9) }), card('hold', { state: 'running' })];
+    const loose = plan(input(cards, { running: [{ card: 'hold', as: 'helper' }] }), NOW);
+    const tight = plan(
+      input(cards, {
+        projects: { p: cap(1, { usdPerDayMicros: usd(5) }) },
+        machine: cap(1),
+        running: [{ card: 'hold', as: 'helper', ferret: 'a' }],
+      }),
+      NOW,
+    );
+    should(tight.failed).eql(loose.failed);
+    should(tight.failed.map(f => f.card)).eql(['late']);
   });
 });
 
@@ -288,6 +317,40 @@ describe('plan: emergencies', () => {
   it('puts an emergency ahead of urgent work for the one free slot', () => {
     const cards = [card('u', { priority: 'urgent', age: 9 }), card('fire', { emergency: true })];
     const p = plan(input(cards, { projects: { p: cap(1) } }), NOW);
+    should(assigned(p)).eql(['fire']);
+  });
+
+  it('never takes the slot of a card the input names not preemptible, but still counts it as held (Opus probe A)', () => {
+    const cards = [
+      card('held', { state: 'running', priority: 'low', project: 'q' }),
+      card('fire', { emergency: true, project: 'p' }),
+    ];
+    const base = { projects: { p: cap(3), q: cap(3) }, machine: cap(1), running: running('held') };
+    // without the set the machine's only slot is paused for the emergency
+    should(plan(input(cards, base), NOW).preempt).eql([{ pause: 'held', for: 'fire' }]);
+    const kept = plan(input(cards, { ...base, notPreemptible: ['held'] }), NOW);
+    should(kept.preempt).eql([]);
+    should(kept.assign).eql([]);
+    should(kept.stalled).eql([{ card: 'fire', code: 'capacity', why: 'machine is at capacity (1 of 1 running)' }]);
+  });
+
+  it('a card that may be paused is still chosen when another is not preemptible', () => {
+    const cards = [
+      card('closed', { state: 'running', priority: 'low', project: 'q', age: 1 }),
+      card('open', { state: 'running', priority: 'normal', project: 'r' }),
+      card('fire', { emergency: true, project: 'p' }),
+    ];
+    const p = plan(
+      input(cards, {
+        projects: { p: cap(3), q: cap(3), r: cap(3) },
+        machine: cap(2),
+        running: running('closed', 'open'),
+        notPreemptible: ['closed'],
+      }),
+      NOW,
+    );
+    // 'closed' is the lowest-ranked and would have gone first; the open project's card yields instead
+    should(p.preempt).eql([{ pause: 'open', for: 'fire' }]);
     should(assigned(p)).eql(['fire']);
   });
 

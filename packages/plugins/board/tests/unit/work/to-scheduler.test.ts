@@ -373,12 +373,12 @@ describe('a project the scheduler is told to leave alone, and the others plan on
   const pair = [make('F1', { deadline: NOW }), make('F2', { deadline: NOW }, { projectId: OTHER_PROJECT })];
   const closedOf = (over: Partial<PlanFacts>) => closedProjects(pair, facts(pair, over));
 
-  test('a project limit past the contract bound closes THAT project only, with its deadline unjudged and no room', () => {
+  test('a project limit past the contract bound closes THAT project only: no room, but its deadline is still read', () => {
     const work = loose({ projects: { [PROJECT]: { maxRunning: 3, usdPerDay: tooBig } } });
     expect([...closedOf({ work })]).toEqual([[PROJECT, 'its spend limit is not a figure the scheduler can hold']]);
     const result = input(pair, { work });
     expect(result.projects).toEqual({ [PROJECT]: { maxRunning: 0 }, [OTHER_PROJECT]: { maxRunning: 6 } });
-    expect(result.cards.map(card => card.deadline)).toEqual([null, NOW as never]);
+    expect(result.cards.map(card => card.deadline)).toEqual([NOW as never, NOW as never]);
     expect(result.cards.map(card => card.costMicros)).toEqual([undefined, undefined]);
   });
 
@@ -443,5 +443,40 @@ describe('a project the scheduler is told to leave alone, and the others plan on
     expect(result.cards.find(card => card.id === 'F4')!.blocks.map(block => block.open)).toEqual([true]);
     expect(result.cards.find(card => card.id === 'F3')!.deadline).toBeNull();
     expect(result.projects[PROJECT]).toEqual({ maxRunning: 6 });
+  });
+
+  test('a dependency on a task of a project closed for MONEY waits too, a Work target or a legacy one (GPT #4)', () => {
+    const waiting = make('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never });
+    const work = WorkConfigSchema.parse({ capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } });
+    const spent = { machineMicros: undefined, byProjectMicros: new Map([[OTHER_PROJECT, 1_000_000_000_000_001]]) };
+    const target = make('F3', { stage: 'done' }, { projectId: OTHER_PROJECT });
+    const laneSets = new Map([
+      [PROJECT, lanes(PROJECT)],
+      [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+    ]);
+    const opens = (tasks: readonly Task[], over: Partial<PlanFacts>) =>
+      cardOf(tasks, 'F4', { laneSets, ...over }).blocks.map(block => block.open);
+    // the money is fine: the done target frees the dependency
+    expect(opens([waiting, target], { work })).toEqual([false]);
+    expect(closedProjects([waiting, target], facts([waiting, target], { work, spent })).has(OTHER_PROJECT)).toBe(true);
+    expect(opens([waiting, target], { work, spent })).toEqual([true]);
+    // a legacy target (no Work block) in a project with no Work task is lane-only: it waits when its lanes cannot be read
+    const legacy = { ...target, work: undefined, laneId: 'closed' } as unknown as Task;
+    expect(opens([waiting, legacy], {})).toEqual([false]);
+    expect(opens([waiting, legacy], { unreadable: new Map([[OTHER_PROJECT, 'damaged']]) })).toEqual([true]);
+  });
+
+  test('the running tasks of a project left alone keep their place in the occupancy and are named not preemptible (GPT #2)', () => {
+    const held = make('F5', {}, { projectId: OTHER_PROJECT, assignee: 'a' });
+    const open = make('F6', {});
+    const tasks = [held, open];
+    const work = WorkConfigSchema.parse({ capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } });
+    const spent = { machineMicros: undefined, byProjectMicros: new Map([[OTHER_PROJECT, 1.5]]) };
+    const result = input(tasks, { work, spent, live: new Set(['a']) });
+    expect(result.running).toEqual([{ card: 'F5', as: 'helper', ferrets: 1, ferret: 'a' }]);
+    expect(result.notPreemptible).toEqual(['F5']);
+    expect(result.projects[OTHER_PROJECT]).toEqual({ maxRunning: 0 });
+    // nothing is closed: nothing is named
+    expect(input(tasks, { live: new Set(['a']) }).notPreemptible).toEqual([]);
   });
 });

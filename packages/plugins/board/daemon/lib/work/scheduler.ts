@@ -23,11 +23,14 @@
  *   money. Over a set limit the card STALLS with "spend limit: $X of $Y today"; when both scopes are over, the TIGHTER
  *   limit (the lower `usdPerDay`) is the one named.
  * - OVER CAPACITY is STALLED, not failed: waiting is not a fault. Only a passed DEADLINE fails a card, while it
- *   is ready, stalled or running; a card blocked on something else is the blocker's problem, not a failure.
+ *   is ready, stalled or running, and a deadline overrides every wait: a card past it fails whatever it waits on (a block,
+ *   a dependency, a slot). Which cards fail reads the cards alone: no roster, capacity, block or spend is an input to it.
  * - A failed running card still holds its slot in this plan: it is a ferret that has not stopped yet. The next
  *   plan, after the caller stops it, reuses the slot.
  * - An EMERGENCY with no free slot may PAUSE one running card of lower priority, never kill it, and only when a
- *   pause is what is missing (not when the day's budget is spent). Each card is paused at most once per plan.
+ *   pause is what is missing (not when the day's budget is spent). Each card is paused at most once per plan. A card
+ *   the input names `notPreemptible` (a task of a project the caller left alone this pass) still holds its slot and
+ *   is counted, but is never chosen as the victim.
  */
 import { epochMs, type Instant } from '@ferretry/std';
 import { openBlocks } from './blocks.ts';
@@ -225,6 +228,8 @@ type Reserved = ReadonlyMap<string | null, number>;
 /** What `whyNotFit` reads: the plan's input and the state it has built so far. */
 interface Situation extends UsageContext {
   readonly input: ScheduleInput;
+  /** The cards no pause may take a slot from (the input's `notPreemptible`). */
+  readonly keep: ReadonlySet<CardId>;
   readonly held: readonly Held[];
   readonly paused: ReadonlySet<CardId>;
   readonly reserved: Reserved;
@@ -310,7 +315,13 @@ function victimFor(card: SchedulerCard, as: Held['as'], at: Situation): Schedule
     entry => entry.card.state === 'running' && at.input.running.some(r => r.card === entry.card.id),
   );
   const choices = running
-    .filter(entry => !at.paused.has(entry.card.id) && !at.failed.has(entry.card.id) && !above.has(entry.card.id))
+    .filter(
+      entry =>
+        !at.paused.has(entry.card.id) &&
+        !at.failed.has(entry.card.id) &&
+        !above.has(entry.card.id) &&
+        !at.keep.has(entry.card.id),
+    )
     .filter(entry => effectivePriority(entry.card, at.tree.index) !== 'emergency')
     .filter(entry => whyNotFit(card, as, { ...at, paused: new Set([...at.paused, entry.card.id]) }) === null)
     .map(entry => entry.card)
@@ -332,11 +343,11 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     input.cards
       .filter(card => !isFinished(card) && isPastDeadline(card.deadline, now))
       // A running card fails when it is one a plan started or cut off (`running`, `failed`); a ferret on any other stage (a lead
-      // writing a spec) holds a slot but has no deadline this plan judges.
+      // writing a spec) holds a slot but has no deadline this plan judges. A card that waits (ready or stalled) fails too, whatever
+      // it waits on: a deadline overrides every wait, so no block, dependency or slot is an input here.
       .filter(
         card =>
-          (runningIds.has(card.id) && (card.state === 'running' || card.state === 'failed')) ||
-          (isWaitingForSlot(card) && openBlocks(card).length === 0),
+          (runningIds.has(card.id) && (card.state === 'running' || card.state === 'failed')) || isWaitingForSlot(card),
       )
       .map(card => card.id),
   );
@@ -373,6 +384,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
         ];
   });
   const reserved = new Map<string | null, number>();
+  const keep = new Set(input.notPreemptible ?? []);
 
   const assign: Assignment[] = [];
   const stalled: Stalled[] = [];
@@ -380,7 +392,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const paused = new Set<CardId>();
   for (const card of candidates) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
-    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds });
+    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep });
     let unfit = whyNotFit(card, as, at());
     if (unfit !== null && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());

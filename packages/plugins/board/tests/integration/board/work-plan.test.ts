@@ -54,7 +54,6 @@ const world = async (tasks: readonly Task[], config: unknown = {}, over: Partial
     } as never,
     store: rig.store,
     service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
-    holdLanes: async (_projects, work) => await work(),
     obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,

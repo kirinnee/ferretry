@@ -562,27 +562,17 @@ export class MemoryBoardStore implements BoardStore {
       return undefined as T;
     }
     const decision = await decide(this.cards.get(id));
-    const commit = async (): Promise<T> => {
-      for (const row of guard.rows ?? [])
-        if ((await this.versionsOf([row.id])).get(row.id) !== row.version)
-          throw new BoardError('version-conflict', 'a row the decision read moved');
-      if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
-      if (decision.task !== null) {
-        this.cards.set(id, decision.task);
-        this.writes.push(decision.task);
-        this.mark(id);
-        this.enqueue(decision.effects);
-      }
-      return decision.result;
-    };
-    return decision.task === null || guard.around === undefined ? await commit() : await guard.around(commit);
-  }
-
-  /** A row's version is how many times it was written. */
-  async versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>> {
-    return new Map(
-      ids.flatMap(id => (this.cards.has(id) ? [[id, this.feed.filter(row => row.id === id).length] as const] : [])),
-    );
+    if (decision.task !== null && guard.revision !== undefined && guard.revision !== this.feed.length)
+      throw new BoardError('version-conflict', 'the board moved after the decision read it');
+    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
+    if (decision.task !== null) {
+      this.cards.set(id, decision.task);
+      this.writes.push(decision.task);
+      this.mark(id);
+      this.enqueue(decision.effects);
+      guard.committed?.(this.feed.length);
+    }
+    return decision.result;
   }
 }
 

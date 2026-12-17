@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
-import {
-  failWrite,
-  resumeWrite,
-  SCHEDULER_ACTOR,
-  stallWrite,
-  standsAsPlanned,
-} from '../../../daemon/lib/work/plan-writes.ts';
+import { failWrite, resumeWrite, SCHEDULER_ACTOR, stallWrite } from '../../../daemon/lib/work/plan-writes.ts';
 import type { WorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
@@ -77,8 +71,23 @@ describe('failing a task whose deadline passed', () => {
     expect(failWrite(task({ stage: 'failed' }), LATER)).toEqual({ kind: 'same' });
   });
 
-  test('a finished task never fails: it is refused', () => {
-    expect(failWrite(task({ stage: 'done' }), LATER)).toMatchObject({ kind: 'refused' });
+  test.each([
+    ['finished', task({ stage: 'done', deadline: NOW })],
+    ['built', task({ stage: 'built', deadline: NOW })],
+    ['in another phase', task({ stage: 'spec', deadline: NOW })],
+    ['stalled on its way back to another phase', task({ stage: 'stalled', resumeTo: 'spec', deadline: NOW })],
+    ['dropped', { ...task({ deadline: NOW }), dropped: { reason: 'no', at: NOW } as never } as WorkTask],
+  ])('a task that is %s is never failed: its own row says the deadline is not judged on it', (_what, current) => {
+    expect(failWrite(current, LATER)).toEqual({ kind: 'same' });
+  });
+
+  test('what the task waited on colours the note, labelled with the instant of the picture it was read at', () => {
+    const next = stored(failWrite(task({ deadline: NOW }), LATER, { what: ['done-after F1', 'a slot'], asOf: NOW }));
+    expect(next.history.at(-1)).toMatchObject({
+      text: `failed: deadline passed (it was due ${NOW}); it was waiting on done-after F1, a slot (as of ${NOW})`,
+    });
+    const nothing = stored(failWrite(task({ deadline: NOW }), LATER, { what: [], asOf: NOW }));
+    expect(nothing.history.at(-1)).toMatchObject({ text: `failed: deadline passed (it was due ${NOW})` });
   });
 
   test('a task with no triage record is refused', () => {
@@ -116,24 +125,5 @@ describe('releasing a stalled task', () => {
       discovery: { outcome: null, assumptions: [{ text: 'is it so', blocking: true, status: 'open' }] },
     });
     expect(resumeWrite(open, LATER)).toMatchObject({ kind: 'refused' });
-  });
-});
-
-describe('whether a task still stands as the plan saw it', () => {
-  const planned = task({ deadline: NOW });
-
-  test('is true for the same stage, way back, deadline, assignee and drop state', () => {
-    expect(standsAsPlanned(planned, task({ deadline: NOW }))).toBe(true);
-  });
-
-  test.each([
-    ['its deadline moved', task({ deadline: '2026-11-01T00:00:00.000Z' })],
-    ['its deadline went', task()],
-    ['its stage moved', task({ deadline: NOW, stage: 'built' })],
-    ['its way back moved', task({ deadline: NOW, stage: 'stalled', resumeTo: 'spec' })],
-    ['it was dropped', { ...task({ deadline: NOW }), dropped: { reason: 'no', at: NOW } as never } as WorkTask],
-    ['a ferret was started on it', { ...task({ deadline: NOW }), assignee: 'ferret-b' } as WorkTask],
-  ])('is false when %s', (_what, current) => {
-    expect(standsAsPlanned(planned, current)).toBe(false);
   });
 });

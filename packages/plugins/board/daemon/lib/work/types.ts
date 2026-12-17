@@ -117,6 +117,11 @@ const ScheduleInputSchema = z
     projects: z.record(z.string(), CapacitySchema),
     machine: CapacitySchema,
     running: z.array(RunningEntrySchema),
+    /**
+     * Cards a pause may never take a slot from: they still hold their slot (it counts toward every ceiling) but the plan must not choose
+     * one as the victim of an emergency. The caller names the cards of a project it leaves alone this pass; absent is none.
+     */
+    notPreemptible: z.array(CardIdSchema).optional(),
   })
   .superRefine((input, ctx) => {
     const ids = new Set<string>();

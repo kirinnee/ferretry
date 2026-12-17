@@ -144,7 +144,6 @@ export default implementDaemon(manifest, {
       kernel,
       store: world.store,
       service,
-      holdLanes: world.holdLanes,
       obligations: world.obligations,
       ferrets: ctx.needs.ferrets,
       machineId: () => machineIdOf(kernel),

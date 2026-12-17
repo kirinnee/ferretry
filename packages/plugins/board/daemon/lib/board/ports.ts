@@ -75,16 +75,15 @@ export interface BoardWrite<T> {
 export type BoardScope = 'all' | 'open';
 
 /**
- * The evidence a write's decision stands on besides its own task (Work wiring E5), tested by the commit itself:
- * - `rows`: other tasks the decision read, each with the version it had when read. The commit holds only while each still has
- *   that version (a row that moved, or went, stores nothing). Only the version travels: a decision that needs a body read it
- *   already, and this proves it is unchanged.
- * - `around`: wraps the commit (not the decision) so something that lives outside the board's rows (a lane set) is held
- *   still while it is checked; it throws a `version-conflict` to refuse the write.
+ * What a write that rests on a picture of the whole board carries (Work wiring E5), tested by the commit itself:
+ * - `revision`: the board's ONE change counter as the decision read it. The commit holds only while the board is still at it
+ *   (any other commit in between makes it a `version-conflict` and nothing is written): one predicate inside the worker's
+ *   transaction, whatever the decision read.
+ * - `committed`: told the counter the commit left the board at, so a caller's NEXT guarded write can stand on it.
  */
 export interface WriteGuard {
-  readonly rows?: readonly { readonly id: TaskId; readonly version: number }[];
-  readonly around?: <R>(commit: () => Promise<R>) => Promise<R>;
+  readonly revision?: number;
+  readonly committed?: (revision: number) => void;
 }
 
 /**
@@ -238,11 +237,6 @@ export interface BoardStore {
     stamp?: WriteStamp,
     guard?: WriteGuard,
   ): Promise<T>;
-  /**
-   * The version each of these rows has now, by id (a row that is not there is absent): small columns only, never a body.
-   * Read inside one {@link readAtOneRevision} with the rows themselves, they are the versions those rows were read at.
-   */
-  versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>>;
   /** Leases up to `limit` effects that are due. */
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */

@@ -11,7 +11,9 @@
  * WHY idempotent: the plan runs every 30 seconds. A task already `stalled` is not written again (its reason is a note
  * written when it began to wait, not on every tick), and one already `failed` never moves (a failed task is for a person).
  *
- * `failed` is written ONLY here (A7): the stage route refuses it, so a deadline is judged by one reader of the clock.
+ * `failed` is written ONLY here (A7): the stage route refuses it, so a deadline is judged by one reader of the clock. It is the
+ * one write nobody can take back, so it reads ONLY the task's own row: the deadline, the stage and the clock. No roster, lane set,
+ * dependency or spend is an input to it (a deadline overrides every wait); they may only colour the reason's words.
  */
 import { InstantSchema } from '@ferretry/std';
 import {
@@ -62,19 +64,6 @@ const written = (task: WorkTask, work: WorkBlock, note: string, now: string): Pl
   task: withEvent({ ...task, work }, { type: 'note', text: note }, { now, actor: SCHEDULER_ACTOR }),
 });
 
-/**
- * Whether the task still stands as the plan SAW it: same stage, same way back, same deadline, same assignee, still not dropped.
- * A plan is made from a snapshot and written a moment later; between the two a person may have postponed the deadline, moved
- * the stage, dropped the task or started a ferret on it (a task a ferret now holds is no longer waiting for a slot). A write
- * that fails the check stores nothing: the next tick plans from the new row.
- */
-export const standsAsPlanned = (planned: WorkTask, current: WorkTask): boolean =>
-  planned.work.stage === current.work.stage &&
-  planned.work.resumeTo === current.work.resumeTo &&
-  planned.work.deadline === current.work.deadline &&
-  planned.assignee === current.assignee &&
-  (planned.dropped === null) === (current.dropped === null);
-
 const without = ({ resumeTo: _resumeTo, ...rest }: WorkBlock): WorkBlock => rest;
 
 /** A ready task that did not fit waits: stage `stalled`, returning to the stage it left. */
@@ -88,20 +77,35 @@ export const stallWrite = (task: WorkTask, why: string, now: string): PlanWrite 
   return written(task, { ...work, stage: 'stalled', resumeTo: from }, `waiting for a slot: ${why}`, now);
 };
 
+/** What a failed task was waiting on when its plan was read, in words, and the instant that picture is from: colour for the reason, never an input to the fail. */
+export interface WaitedOn {
+  readonly what: readonly string[];
+  readonly asOf: string;
+}
+
+/** Whether a deadline is judged on this task's own row: it is not dropped and stands at `work`, or `stalled` on its way back to it. */
+const judged = (task: WorkTask): boolean =>
+  task.dropped === null &&
+  (task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work'));
+
 /**
- * The deadline passed: stage `failed`, with the reason and the deadline in the note. Decided on the row as it is NOW: a task
- * whose deadline is absent or still ahead of `now` is never failed, whatever the plan saw (failing is the one write nobody
- * can take back).
+ * The deadline passed: stage `failed`, with the reason and the deadline in the note. Decided on the row as it is NOW and on
+ * nothing else: a task whose deadline is absent or still ahead of `now`, or one that is not at `work` (finished, built, dropped,
+ * another phase's), is never failed. A deadline overrides every wait, so what the task waited on only colours the note.
  */
-export const failWrite = (task: WorkTask, now: string): PlanWrite => {
+export const failWrite = (task: WorkTask, now: string, waited?: WaitedOn): PlanWrite => {
   const work = task.work;
-  if (work.stage === 'failed') return { kind: 'same' };
+  if (work.stage === 'failed' || !judged(task)) return { kind: 'same' };
   const move = moved(work, 'failed');
   if (!move.ok) return { kind: 'refused', why: move.why };
   const due = work.deadline === undefined ? null : InstantSchema.parse(work.deadline);
   if (!isPastDeadline(due, InstantSchema.parse(now))) return { kind: 'same' };
   const deadline = work.deadline === undefined ? '' : ` (it was due ${work.deadline})`;
-  return written(task, { ...without(work), stage: 'failed' }, `failed: deadline passed${deadline}`, now);
+  const wait =
+    waited === undefined || waited.what.length === 0
+      ? ''
+      : `; it was waiting on ${waited.what.join(', ')} (as of ${waited.asOf})`;
+  return written(task, { ...without(work), stage: 'failed' }, `failed: deadline passed${deadline}${wait}`, now);
 };
 
 /** A stalled task that now fits, or no longer waits for a slot, goes back to the stage it left. */

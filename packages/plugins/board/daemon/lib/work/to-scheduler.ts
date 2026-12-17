@@ -11,6 +11,11 @@
  *   kind would otherwise collide, and one question that gates several tasks is ONE decision to rank.
  * - The TOPIC is the one stored on the top task (`effectiveTopicOf`); a child never carries its own.
  * - EVERY project gets a capacity (B13): its own entry, else the default. Nothing is "no entry".
+ * - A project LEFT ALONE (lanes unreadable, a money figure the scheduler cannot hold) starts nothing, but its running tasks
+ *   still hold their slots: they stay in the occupancy every ceiling counts, and are named `notPreemptible` so no emergency
+ *   takes a slot from them (a slot is never freed by a pass that could not read that project).
+ * - A DEADLINE is the task's own fact: it reaches the scheduler whatever else is true of the project, because a deadline
+ *   overrides every wait and no roster, lane set, dependency or spend is an input to a fail.
  * - SPEND is read only where a limit is set. A scope with no `usdPerDay` is passed no limit and no spent figure, and a
  *   task's cost is the configured minimum only where a limit applies, so with nothing limited nothing ever stalls for money.
  */
@@ -143,8 +148,13 @@ export const closedProjects = (tasks: readonly Task[], facts: PlanFacts): Readon
 };
 
 /** The scheduler's blocks of a task: its dependencies (open unless freed), and the world's open blocks. */
-const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][number]['blocks'] => {
+const blocksOf = (
+  task: WorkTask,
+  facts: PlanFacts,
+  closed: ReadonlyMap<string, string>,
+): ScheduleInput['cards'][number]['blocks'] => {
   const { index, laneSets } = facts;
+  const leftAlone = (project: string): boolean => closed.has(project) || facts.unreadable?.has(project) === true;
   const dependencies = task.dependsOn.map(dependency => ({
     kind: kindOfUntil(dependency.until),
     // A task of another machine is no local task: its key can never be a local id, so the graph ignores it and it still holds.
@@ -152,11 +162,11 @@ const blocksOf = (task: WorkTask, facts: PlanFacts): ScheduleInput['cards'][numb
       ? dependency.task.id
       : `${dependency.task.machineId ?? ''}:${dependency.task.id}`,
     freedBy: freedEventOf(dependency.until, dependency.freedBy),
-    // A dependency on a task of a project whose lanes could not be read waits: what its lanes say is unknown.
+    // A dependency on a task of a project left alone waits, whatever kind of task it is (a legacy task in a project whose lanes
+    // could not be read included): what its lanes or its money say is unknown.
     open:
       dependencyStatus(dependency, index, laneSets) !== 'freed' ||
-      (index.isLocal(dependency.task) &&
-        facts.unreadable?.has(index.get({ id: dependency.task.id })?.projectId ?? '') === true),
+      (index.isLocal(dependency.task) && leftAlone(index.get({ id: dependency.task.id })?.projectId ?? '')),
   }));
   const ask = facts.asks.get(task.id);
   const world = openNonCardBlocks(task).map(block => ({
@@ -209,9 +219,8 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       state,
       leaf,
       ...(topic === null ? {} : { topic: topicKey(topic) }),
-      // A project left alone judges no deadline: nothing is failed there on a picture that cannot be trusted.
-      deadline: closed.has(task.projectId) ? null : (task.work.deadline ?? null),
-      blocks: blocksOf(task, facts),
+      deadline: task.work.deadline ?? null,
+      blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
@@ -247,5 +256,6 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
           }),
     },
     running,
+    notPreemptible: cards.filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

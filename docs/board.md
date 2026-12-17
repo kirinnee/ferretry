@@ -1576,35 +1576,37 @@ scheduler who could run. **This build starts nothing.** The plan is written down
 `GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
 piece). Two things ARE written onto the tasks, both only by this job:
 
-- **`failed`** when a deadline has passed, on a task that is ready, stalled or running. A note says `failed: deadline passed (it was due
-<time>)`. Only the scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline. The decision and
-  the write are ONE step on the task's current row: inside the write the planner maps the CURRENT row with the same mapper and runs the same pure
-  plan again for that task, and stores nothing unless the decision is unchanged (a postponed deadline, a block committed after the plan was read, a
-  moved stage, a started ferret or a dropped task each change it; nothing is ever failed from the old picture). The decision's whole input is
-  the task (read again inside the write) and the evidence the plan was made from, **all of which the commit tests:** (1) the version each dependency
-  row had in the plan's snapshot (the open board, the roster and these versions are read between two looks at the board's change counter and used only
-  when it did not move; a board that keeps changing is refused, `problem`: roster unknown), carried to the write as versions only, never a body, so
-  any number of dependencies of any size fits; (2) the lane set of each dependency target's project, version-checked INSIDE the commit with those
-  projects' lane files held (an owner's lane edit lands wholly before the check or wholly after the commit); (3) **the live roster**: a running task
-  fails whatever it waits on, a task whose ferret stopped only waits, so a fail (and any stall or resume, which count slots) rests on WHO IS LIVE.
-  The roster is read again as the last step before the commit, inside the same hold, and a roster that is no longer the one planned (a ferret
-  stopped OR started) refuses the write and replans. **Declared gap:** Ferrets has no lifecycle revision to compare, so a stop that lands in the
-  instant between that last read and the commit statement itself is not seen; it needs a Ferrets-side revision or a lifecycle lock, and the cost
-  is one task failed a tick early whose ferret stopped inside that instant. **The write is version-checked:** the
-  same transaction that stores it first checks, row by row, that every row still has the version it was read at, and the lane check runs in the same
-  hold; if anything moved, nothing is written (`version-conflict`, reported as "the board changed under it") and the next tick plans from the new
-  rows. There is no re-read between the check and the write, so a failure that cannot be taken back is never written from a picture that went stale.
-  A task whose own blocks now name other rows than the plan's is not written. A dependency is read in the lanes of ITS OWN project, a project with no
-  Work included; only spend is scoped to the Work projects that have a limit.
-  **One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
-  hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls,
-  resumes or fails there, a dependency on one of its tasks waits, a warning names the project once, and the report lists it (`closed`, with why;
-  `fy board plan` prints it). Every other project plans on. At the commit a lane set that was unreadable at the plan and still is counts as
-  unchanged; one that became readable or unreadable in between refuses the write.
+- **`failed`** when a deadline has passed, on a task that is ready, stalled or running (stage `work`, or `stalled` on its way back to it). A note
+  says `failed: deadline passed (it was due <time>)`, and when the task was waiting it adds `; it was waiting on <what> (as of <time>)`: what it
+  waited on (a slot, a dependency, a block) is only the reason's words, read from the plan and labelled with the instant of that picture. Only the
+  scheduler writes `failed`; the stage route refuses it, so one reader of the clock judges a deadline. **A deadline overrides every wait**: a task
+  past its deadline fails whether it was running, waiting for a slot, waiting on a dependency or on a block. A fail is the one write nobody can take
+  back, so **it reads only the task's own row**: its deadline, its stage and the clock. The roster, the lane sets, the dependencies, the spend and
+  the state of its project are NOT inputs to it, so no fact that can race the plan can make a fail wrong. The write makes that one judgement again
+  on the row as it is read inside the write (a postponed deadline, a task dropped, finished or moved to another phase in between is not failed) and
+  commits against the task's own row version, as every task write does; if that row moved, nothing is written and the next tick plans again.
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
   `work` is this job's to clear.
+
+**Stalls and resumes are reversible, so one counter guards them.** Each commits only while the board's ONE change counter (the `changes`
+sequence the worker bumps inside every board commit) still equals the counter its plan was read at: a single predicate, tested by the same transaction
+that stores the write, so any other commit in between (a block, a dependency, a drop, a started ferret's assignment) writes nothing. The board, the
+roster's holdings and that counter are one snapshot (read between two looks at the counter; a board that keeps changing is refused, `problem`: roster
+unknown). Writes in one pass are chained: each stands on the counter the one before left. A write the board moved under is reported ("the board
+changed under it") and the pass is planned again from the board as it now is, up to three passes a tick, then the next tick takes over. Nothing
+else guards them: a ferret that starts or stops, a lane file that is edited or a spend figure that moves between the read and the commit can at worst
+make a decision that the NEXT tick corrects (a task resumed into a slot a ferret has since taken is stalled again). The fails are written after the
+stalls and resumes, and take no part in the counter.
+
+**One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
+hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls or
+resumes there, a dependency on one of its tasks waits (whatever kind of task it is, a lane-only legacy task included), a warning names the
+project once, and the report lists it (`closed`, with why; `fy board plan` prints it). **Left alone is never "its slots are free":** its running
+tasks still hold their slots in the project and machine ceilings, and the scheduler is told they are not preemptible (an input set, not a filter
+on the plan), so an emergency never takes a slot from a project the pass could not read. A deadline is still the task's own fact: an overdue task
+fails there too. Every other project plans on.
 
 Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
 tick. A task with no triage record has no moves to read, so it is not written (the report names it). A task with no `work` block (an

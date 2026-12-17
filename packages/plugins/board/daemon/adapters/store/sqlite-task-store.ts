@@ -79,7 +79,7 @@ import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { workHeldBy } from './work-held.ts';
 import { refusalOf, staleError } from './refusals.ts';
-import { guardStatements, versionsSql } from './watched-rows.ts';
+import { revisionGuard } from './revision-guard.ts';
 import { WorkTree } from './work-tree.ts';
 
 export { refusalOf };
@@ -92,8 +92,6 @@ const MAX_COUNTER = 999_999_999;
 const SCAN_PAGE = 25;
 /** Ids one `IN (…)` read names (and cards whose events one read joins); halved on `too-large`. */
 const IN_CHUNK = 25;
-/** Rows one version read names: two small columns each, so far more than a read of bodies. */
-const VERSION_CHUNK = 200;
 /** Cards a neighbourhood gathers at most: a card with more live descendants than this is not drawn whole. */
 const MAX_NEIGHBOURS = 5_000;
 /** Events one child page holds at most (it is also capped by bytes: a page that is too large is halved). */
@@ -441,8 +439,8 @@ export class SqliteTaskStore implements BoardStore {
         await this.db.mutate({
           request,
           statements: [
-            // The rows the decision read are still as they were read, or nothing below is stored.
-            ...guardStatements(guard.rows ?? []),
+            // The board is still at the counter the decision read it at, or nothing below is stored.
+            ...(guard.revision === undefined ? [] : [revisionGuard(id, guard.revision)]),
             ...own,
             ...tree.statements,
             ...added.map(eventStatement(id)),
@@ -451,11 +449,12 @@ export class SqliteTaskStore implements BoardStore {
           changes: [{ entity: 'card', id, tombstone: false }],
           outbox: outboxOf(decision.effects),
         });
-      // `around` holds still what the decision read outside the board's rows (a lane set) while the commit runs.
-      const sent = guard.around === undefined ? await commit() : await guard.around(commit);
+      const sent = await commit();
       await this.tree.refuse(sent, task, tree.depthAt);
       // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
-      if (this.unwrap(sent).replayed) throw staleError();
+      const answer = this.unwrap(sent);
+      if (answer.replayed) throw staleError();
+      guard.committed?.(answer.version);
       return decision.result;
     });
   }
@@ -594,19 +593,6 @@ export class SqliteTaskStore implements BoardStore {
       join: async rows => await this.joinRows(rows, OPEN_WINDOW),
       revision: async () => await this.version(),
     });
-  }
-
-  async versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>> {
-    const found = new Map<TaskId, number>();
-    const distinct = [...new Set(ids)];
-    for (let at = 0; at < distinct.length; at += VERSION_CHUNK) {
-      const chunk = distinct.slice(at, at + VERSION_CHUNK);
-      for (const row of this.unwrap(
-        await this.db.read<{ id: string; version: number }>(versionsSql(chunk.length), chunk),
-      ))
-        found.set(row.id as TaskId, row.version);
-    }
-    return found;
   }
 
   private async idPage(
