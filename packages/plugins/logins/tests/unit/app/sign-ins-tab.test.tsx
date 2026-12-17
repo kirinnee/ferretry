@@ -117,6 +117,30 @@ describe('the Sign-ins tab', () => {
     await view.unmount();
   });
 
+  it('shows the daemon’s own words for a dead host login, on its card and on its page', async () => {
+    const dead = login({
+      id: 'claude-host',
+      store: 'host',
+      status: {
+        word: 'needs_sign_in',
+        label: 'Signed out — sign in again',
+        reason: 'refresh_expired',
+        explanation: 'Sign in again.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const view = await mount(<SignInsTab client={scripted({ [LIST]: loginList(dead), [GRANTS]: OPEN })} />);
+    await until(() => view.container.querySelector('[data-login-row]') !== null, 'the row');
+    const card = view.container.querySelector('[data-login-row="claude-host"]');
+    expect(card?.textContent).toContain('Signed out — sign in again');
+    expect(card?.textContent).not.toContain('Needs sign-in');
+    await click(card, 'the row');
+    const page = view.container.querySelector('[data-login-status="needs_sign_in"]');
+    expect(page?.textContent).toContain('Signed out — sign in again');
+    expect(page?.textContent).not.toContain('Needs sign-in');
+    await view.unmount();
+  });
+
   it('offers the sign-in on a login that needs one, shows the page address once, and takes the code back', async () => {
     const calls: Call[] = [];
     const client = scripted(

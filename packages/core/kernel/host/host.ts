@@ -1019,6 +1019,7 @@ async function bootLocked(
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        ownerHome: ownerPaths.home,
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),

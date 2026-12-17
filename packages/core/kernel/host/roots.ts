@@ -114,6 +114,7 @@ import {
   anchorWalk,
   chainFault,
   chainProblem,
+  harnessFileGrant,
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
@@ -3211,6 +3212,8 @@ export interface RootsOptions {
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
   readonly shareCredentials?: readonly string[];
+  /** The owner's home (`kernel.paths.home()`), which pins Logins' one `harnessFile` to `<home>/.claude/.credentials.json`; absent: it opens nothing. */
+  readonly ownerHome?: () => string;
   /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
   readonly hostCodexHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
@@ -3402,7 +3405,7 @@ export function rootsPortFor(
     harnessFile: absolutePath => {
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
-        mayHold: mayHoldRoot(layout.plugin, 'harness-home'),
+        ...harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.()),
         roots: declared,
         names: options.harnessFiles,
         home,

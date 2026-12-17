@@ -49,7 +49,7 @@ import {
   type StoredCredentialResolution,
 } from './credentials.ts';
 import {
-  CREDENTIAL_STATUS_LABELS,
+  credentialStatusLabel,
   type CredentialStatusReason,
   type CredentialStatusView,
   type CredentialSubject,
@@ -388,7 +388,8 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
   not_checked_yet: 'This login is present and current. Nothing has checked it with the provider yet.',
   api_key: 'This login uses an API key, so there is nothing to renew.',
   from_environment: 'This login comes from environment variables, so there is no sign-in to check.',
-  host_terminal: 'This login is the sign-in in your terminal. Ferrets start with it; Ferretry does not read it.',
+  host_terminal:
+    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only checks that it has not expired.',
   credential_unreadable:
     'This login could not be read just now. If it keeps happening, sign in again to replace its sign-in file.',
   access_expired_refreshable: 'The access token has expired. It renews itself the next time it is used.',
@@ -959,7 +960,7 @@ export class FleetCredentialsService {
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
         word: status.word,
-        label: CREDENTIAL_STATUS_LABELS[status.word],
+        label: credentialStatusLabel(status.word, entry.credential.store),
         reason: status.reason,
         explanation: REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),
