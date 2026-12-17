@@ -282,3 +282,38 @@ describe('a transcript that ends with a cut-off turn', () => {
     expect(interruptedIn([])).toBeUndefined();
   });
 });
+
+describe('the id of a block still being merged', () => {
+  const merged = (events: readonly SessionEvent[]) => fold(events).view.merging;
+  const numbered = (event: SessionEvent, seq: number): SessionEvent => ({ ...event, seq }) as SessionEvent;
+
+  test('is fixed when the block begins and does not move as chunks (and their seq) arrive', () => {
+    const begun = merged([{ t: 'prompt-sent', at: AT, text: 'q' }, chunk('a')]);
+    const grown = merged([
+      { t: 'prompt-sent', at: AT, text: 'q' },
+      chunk('a'),
+      numbered(chunk('b'), 4),
+      numbered(chunk('c'), 5),
+    ]);
+    expect(grown).toMatchObject({ text: 'abc', seq: 5 });
+    expect(grown?.started).toBe(begun?.started as number);
+  });
+
+  test('is new for the next block: a thought between, or a tool call between', () => {
+    const first = merged([{ t: 'prompt-sent', at: AT, text: 'q' }, chunk('a')])?.started;
+    const afterThought = merged([
+      { t: 'prompt-sent', at: AT, text: 'q' },
+      chunk('a'),
+      chunk('t', 'agent_thought_chunk'),
+      chunk('b'),
+    ]);
+    expect(afterThought?.started).not.toBe(first);
+    const afterTool = merged([
+      { t: 'prompt-sent', at: AT, text: 'q' },
+      chunk('a'),
+      { t: 'update', at: AT, update: { sessionUpdate: 'tool_call', toolCallId: 't1' } as SessionUpdate },
+      chunk('b'),
+    ]);
+    expect(afterTool?.started).not.toBe(first);
+  });
+});
