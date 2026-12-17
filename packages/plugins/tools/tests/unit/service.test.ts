@@ -4,6 +4,8 @@ import { projectOfFolder, resolveProject } from '../../daemon/lib/projects.ts';
 import { toolLaunchSource, toolSkillParts } from '../../daemon/lib/launch-parts.ts';
 import { addRequest, ID_A, ID_B, manifest, NOW, PROJECTS, skill, world } from './support.ts';
 
+const stubInstall = () => ({ secrets: {}, signIn: 'ok' as const, addedAt: NOW, signedInAt: NOW });
+
 const refused = async (work: Promise<unknown>): Promise<ToolsRefused> => {
   const error = await work.then(
     () => undefined,
@@ -98,8 +100,8 @@ describe('adding an install', () => {
   test('a held write keeps the package it brought, so a confirmed install finds its tool, and answers that it waits for the owner', async () => {
     const { service, packages, installs } = world();
     installs.holdNext.add(ID_A);
-    const error = await refused(service.add(addRequest()));
-    expect(error).toMatchObject({ status: 409, message: expect.stringContaining('waits for the owner') });
+    const answer = await service.add(addRequest());
+    expect(answer).toMatchObject({ held: true, sentence: expect.stringContaining('waits for the owner') });
     expect(packages.stored.has('aws')).toBe(true);
     expect(installs.files.size).toBe(0);
   });
@@ -149,7 +151,7 @@ describe('adding an install', () => {
   test('a package nothing installs and no held edit waits on may be replaced by a different one', async () => {
     const { service, packages, installs } = world();
     installs.holdNext.add(ID_A);
-    await refused(service.add(addRequest()));
+    await service.add(addRequest());
     installs.heldProjects.clear();
     const other = { manifest: manifest({ title: 'AWS two' }), skill: skill() };
     const answer = await service.add(addRequest({ package: other }));
@@ -167,6 +169,173 @@ describe('adding an install', () => {
   test('with Projects off an add says why', async () => {
     const { service } = world('off');
     expect((await refused(service.add(addRequest()))).status).toBe(503);
+  });
+});
+
+describe('a held add (REG-W4a-2)', () => {
+  const held = async (service: ReturnType<typeof world>['service'], installs: ReturnType<typeof world>['installs']) => {
+    installs.holdNext.add(ID_A);
+    return await service.add(addRequest());
+  };
+
+  test('a package only a held edit names is PENDING: listed as waiting for the owner, and a by-name add of it is refused', async () => {
+    const { service, installs, packages } = world();
+    expect(await held(service, installs)).toMatchObject({ held: true });
+    expect((await service.list()).packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
+    expect((await service.show('aws')).package.pending).toBe(true);
+    const error = await refused(service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never));
+    expect(error).toMatchObject({ status: 409, message: expect.stringContaining('waits for the owner') });
+    expect(installs.files.size).toBe(0);
+    expect(packages.stored.has('aws')).toBe(true);
+  });
+
+  test('a pending package is no longer pending once an install of it is in effect', async () => {
+    const { service, installs } = world();
+    await held(service, installs);
+    installs.heldProjects.clear();
+    installs.files.set(ID_A, { tools: { aws: { default: 'personal', installs: { personal: stubInstall() } } } });
+    expect((await service.list()).packages[0]?.pending).toBe(false);
+    expect((await service.add({ project: 'liftoff-infra', as: 'work', tool: 'aws' } as never)) as never).toMatchObject({
+      packageStored: false,
+    });
+  });
+
+  test('another tool’s held edit does not make a package with an install pending', async () => {
+    const { service, installs } = world();
+    await service.add(addRequest());
+    installs.heldProjects.add(ID_B);
+    expect((await service.list()).packages[0]?.pending).toBe(false);
+  });
+
+  test('discarding the held edit sweeps the package it left; a package an add is storing is never swept', async () => {
+    const { service, installs, packages } = world();
+    await held(service, installs);
+    installs.heldProjects.clear();
+    expect((await service.list()).packages).toEqual([]);
+    expect(packages.stored.size).toBe(0);
+    await held(service, installs);
+    installs.heldProjects.clear();
+    await expect(service.show('aws')).rejects.toBeInstanceOf(ToolsRefused);
+    expect(packages.stored.size).toBe(0);
+    // An add in flight holds its tool: a sweep asked meanwhile waits for it, then finds the install in effect.
+    let release = (): void => undefined;
+    installs.pause = new Promise<void>(resolve => (release = resolve));
+    const adding = service.add(addRequest());
+    await Bun.sleep(5);
+    const listing = service.list();
+    release();
+    await adding;
+    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 1 }]);
+    expect(packages.stored.has('aws')).toBe(true);
+  });
+
+  test('a sweep leaves everything alone while the Projects plugin is off, because a held edit may be unseen', async () => {
+    const { service, installs, packages } = world();
+    await held(service, installs);
+    installs.heldProjects.clear();
+    const off = world('off');
+    off.packages.stored.set('aws', packages.stored.get('aws') as never);
+    expect((await off.service.list()).packages).toHaveLength(1);
+  });
+
+  test('stored package, no installs, a held edit somewhere: an add with a different package is refused (409) and changes nothing', async () => {
+    const { service, installs, packages } = world();
+    await held(service, installs);
+    const stored = packages.stored.get('aws');
+    const other = { manifest: manifest({ title: 'AWS two' }), skill: skill() };
+    const error = await refused(service.add(addRequest({ project: 'liftoff-infra', as: 'work', package: other })));
+    expect(error).toMatchObject({ status: 409, message: expect.stringContaining('different package') });
+    expect(packages.stored.get('aws')).toBe(stored);
+    expect(installs.files.size).toBe(0);
+  });
+
+  test('the same package folder while it is pending is the caller’s own act and is accepted', async () => {
+    const { service, installs } = world();
+    await held(service, installs);
+    const answer = await service.add(addRequest({ project: 'liftoff-infra', as: 'work' }));
+    expect(answer).toMatchObject({ install: { label: 'aws · work' }, packageStored: false });
+    expect((await service.list()).packages[0]?.pending).toBe(false);
+  });
+
+  test('a project with an edit held is not written again: add, remove and use are refused (409) and nothing is written', async () => {
+    const { service, installs, packages } = world();
+    await service.add(addRequest());
+    installs.heldProjects.add(ID_A);
+    const writes = installs.writes;
+    const second = {
+      manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
+      skill: skill(),
+    };
+    for (const act of [
+      service.add(addRequest({ as: 'x', package: second })),
+      service.add({ project: 'ferretry', as: 'x', tool: 'aws' } as never),
+      service.remove('aws', 'personal'),
+      service.use({ tool: 'aws', install: 'personal' }),
+    ])
+      expect(await refused(act)).toMatchObject({
+        status: 409,
+        message: expect.stringContaining('earlier change to the tools of ferretry waits for the owner'),
+      });
+    expect(installs.writes).toBe(writes);
+    // The refused add of a new tool took its package back out; the tool in use stays.
+    expect([...packages.stored.keys()]).toEqual(['aws']);
+    // Another project is not held, so it takes its own add.
+    expect(await service.add(addRequest({ project: 'liftoff-infra', as: 'work', tool: undefined }))).toMatchObject({
+      packageStored: false,
+    });
+  });
+});
+
+describe('one act at a time per tool (REG-W4a-2)', () => {
+  test('two adds of the same install name race at the write; exactly one wins and the other is the conflict', async () => {
+    const { service, installs } = world();
+    let release = (): void => undefined;
+    installs.pause = new Promise<void>(resolve => (release = resolve));
+    const first = service.add(addRequest());
+    const second = service.add(addRequest());
+    await Bun.sleep(5);
+    release();
+    const settled = await Promise.allSettled([first, second]);
+    expect(settled.map(result => result.status).toSorted()).toEqual(['fulfilled', 'rejected']);
+    const lost = settled.find(result => result.status === 'rejected') as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({ status: 409, message: expect.stringContaining('already installed') });
+    expect(installs.writes).toBe(1);
+  });
+
+  test('two removals of the same install: one removes it, the other finds it gone; and a refused act never blocks the next', async () => {
+    const { service, installs } = world();
+    await service.add(addRequest());
+    let release = (): void => undefined;
+    installs.pause = new Promise<void>(resolve => (release = resolve));
+    const first = service.remove('aws', 'personal');
+    const second = service.remove('aws', 'personal');
+    await Bun.sleep(5);
+    release();
+    const settled = await Promise.allSettled([first, second]);
+    expect(settled.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect((settled[1] as PromiseRejectedResult).reason).toMatchObject({ status: 404 });
+    expect((await refused(service.remove('aws', 'personal'))).status).toBe(404);
+  });
+
+  test('different tools do not wait for each other', async () => {
+    const { service, installs } = world();
+    let release = (): void => undefined;
+    installs.pause = new Promise<void>(resolve => (release = resolve));
+    const aws = service.add(addRequest());
+    const jq = service.add(
+      addRequest({
+        project: 'liftoff-infra',
+        as: 'one',
+        package: {
+          manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
+          skill: skill(),
+        },
+      }),
+    );
+    await Bun.sleep(5);
+    release();
+    await Promise.all([aws, jq]);
+    expect(installs.writes).toBe(2);
   });
 });
 
@@ -303,9 +472,10 @@ describe('use and remove', () => {
     await service.add(addRequest({ as: 'one' }));
     await service.add(addRequest({ as: 'two' }));
     installs.holdNext.add(ID_A);
-    expect((await refused(service.remove('aws', 'one'))).message).toContain('waits for the owner');
+    expect(await service.remove('aws', 'one')).toMatchObject({ held: true });
+    installs.heldProjects.clear();
     installs.holdNext.add(ID_A);
-    expect((await refused(service.use({ tool: 'aws', install: 'two' }))).message).toContain('waits for the owner');
+    expect(await service.use({ tool: 'aws', install: 'two' })).toMatchObject({ held: true });
     expect(Object.keys(installs.files.get(ID_A)?.tools.aws?.installs ?? {})).toEqual(['one', 'two']);
   });
 

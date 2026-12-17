@@ -11,7 +11,13 @@ import {
   queryValue,
 } from '@ferretry/kernel/contract';
 import type { ZodType } from 'zod';
-import { InstallNameSchema, ToolAddRequestSchema, ToolNameSchema, ToolUseRequestSchema } from '../contract/index.ts';
+import {
+  InstallNameSchema,
+  isToolHeld,
+  ToolAddRequestSchema,
+  ToolNameSchema,
+  ToolUseRequestSchema,
+} from '../contract/index.ts';
 import { ToolsRefused } from './lib/ports.ts';
 import type { ToolsService } from './lib/service.ts';
 
@@ -44,10 +50,11 @@ function named<T>(call: Pick<CallContext, 'params'>, key: string, schema: ZodTyp
 
 const CODES = { 400: 'invalid', 404: 'not-found', 409: 'conflict', 503: 'unavailable' } as const;
 
-/** A service refusal as its response; anything else is the defect it is. */
-async function answer(work: () => Promise<unknown>): Promise<ApiResponse> {
+/** A service refusal as its response; anything else is the defect it is. A change the writer HELD for the owner answers 202: kept, not done. */
+async function answer(work: () => Promise<object>): Promise<ApiResponse> {
   try {
-    return jsonResponse(await work());
+    const result = await work();
+    return jsonResponse(result, isToolHeld(result) ? 202 : 200);
   } catch (error) {
     if (error instanceof ToolsRefused) throw new ApiError(error.status, error.message, CODES[error.status]);
     throw error;

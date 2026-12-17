@@ -1,9 +1,12 @@
+import { z } from 'zod';
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   SECRET_NAME,
   SecretNameSchema,
+  isToolHeld,
   ToolAddAnswerSchema,
   type ToolAddRequest,
+  ToolHeldAnswerSchema,
   ToolListAnswerSchema,
   ToolNameSchema,
   ToolRemoveAnswerSchema,
@@ -11,7 +14,10 @@ import {
   ToolUseAnswerSchema,
 } from '../../contract/index.ts';
 import { type PackageFolder, readPackageFolder } from './package-folder.ts';
-import { renderAdd, renderList, renderRemove, renderShow, renderUse } from './render.ts';
+import { renderAdd, renderHeld, renderList, renderRemove, renderShow, renderUse } from './render.ts';
+
+/** An answer that may be the writer's "held for the owner" instead of the act's own. */
+const orHeld = <T extends z.ZodType>(schema: T) => z.union([ToolHeldAnswerSchema, schema]);
 
 const OK = 0;
 const USAGE = 2;
@@ -96,8 +102,8 @@ export function buildToolVerbs(
         return usage(
           `${source} is neither a folder nor a tool name. A flake address alone carries no skill, secrets or expiry: give the package folder whose tool.yaml names the flake`,
         );
-      const answer = ToolAddAnswerSchema.parse(await client.call('POST /v1/tools/installs', { body: request }));
-      return print(invocation, answer, renderAdd(answer));
+      const answer = orHeld(ToolAddAnswerSchema).parse(await client.call('POST /v1/tools/installs', { body: request }));
+      return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderAdd(answer));
     },
     'tool ls': async invocation => {
       const answer = ToolListAnswerSchema.parse(await client.call('GET /v1/tools', asks(invocation)));
@@ -115,22 +121,22 @@ export function buildToolVerbs(
       const [tool, install] = invocation.args;
       if (tool === undefined || install === undefined)
         return usage('name the tool and the install: fy tool rm <tool> <install>');
-      const answer = ToolRemoveAnswerSchema.parse(
+      const answer = orHeld(ToolRemoveAnswerSchema).parse(
         await client.call('DELETE /v1/tools/installs/:tool/:install', {
           params: { tool, install },
           ...asks(invocation),
         }),
       );
-      return print(invocation, answer, renderRemove(answer));
+      return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderRemove(answer));
     },
     'tool use': async invocation => {
       const [tool, install] = invocation.args;
       if (tool === undefined || install === undefined)
         return usage('name the tool and the install: fy tool use <tool> <install>');
-      const answer = ToolUseAnswerSchema.parse(
+      const answer = orHeld(ToolUseAnswerSchema).parse(
         await client.call('POST /v1/tools/use', { body: { tool, install, ...project(invocation) } }),
       );
-      return print(invocation, answer, renderUse(answer));
+      return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUse(answer));
     },
   };
 }
