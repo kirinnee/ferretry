@@ -4,11 +4,11 @@ import type {
   WorkSource,
   WorkSourceAnswer,
   WorkSourceSearch,
-  WorkSourceTexts,
+  WorkSourceExcerpts,
 } from '@ferretry/plugin-conversation/contract';
 import type { Task, LaneSet } from '../../contract/index.ts';
 import type { LaneSets } from '../lib/board/index.ts';
-import type { TaskCandidate, TaskHit, TaskTexts } from './store/task-search.ts';
+import type { TaskCandidate, TaskExcerpts, TaskHit } from './store/task-search.ts';
 
 /** What Board reads of itself to hand its tasks over: every task as stored, with the lanes of each board. */
 export interface BoardTasks {
@@ -34,8 +34,8 @@ export interface BoardSearch {
     readonly building?: true;
   }>;
   laneSets(projects: readonly string[]): Promise<LaneSets>;
-  /** The indexed texts of these tasks WHOLE, for an answer's page. A task not in the answer could not be read in time or does not fit a read. */
-  texts(ids: readonly string[], deadline: Deadline): Promise<ReadonlyMap<string, TaskTexts>>;
+  /** The excerpts of these tasks, cut from the masked index, for an answer's page. A task not in the answer could not be read in time. */
+  excerpts(ids: readonly string[], q: string, deadline: Deadline): Promise<ReadonlyMap<string, TaskExcerpts>>;
 }
 
 const joined = (texts: readonly (string | null | undefined)[]): string =>
@@ -93,7 +93,7 @@ export const taskWork = (task: Task, laneSet: LaneSet | undefined): RawWork => {
 };
 
 /**
- * A task the INDEX found, as work: what its row and indexed text say, with nothing hydrated (no history, no event windows). The
+ * A task the INDEX found, as work: what its row says (its long texts come as excerpts for the page), with nothing hydrated (no history, no event windows). The
  * state is the row's own (`dropped`, the stored lane category: the very facts the index's `open` flag is made of), and the
  * update time is the row's `updated_at`: the one instant the search's window and its answer both use.
  */
@@ -118,8 +118,6 @@ export const candidateWork = (row: TaskCandidate, laneSet: LaneSet | undefined):
       ['id', row.id],
       ['title', row.title],
       ['summary', row.summary],
-      ['body', row.fbody],
-      ['note', row.fnotes],
     ],
   };
 };
@@ -146,11 +144,11 @@ export class BoardWorkSource implements WorkSource {
     private readonly board: BoardTasks,
     indexed?: BoardSearch,
   ) {
-    this.texts =
+    this.excerpts =
       indexed === undefined
         ? undefined
         : async request => {
-            const read = await indexed.texts(request.ids, request.deadline);
+            const read = await indexed.excerpts(request.ids, request.q, request.deadline);
             return new Map(
               [...read].map(([id, row]) => [
                 id,
@@ -188,7 +186,6 @@ export class BoardWorkSource implements WorkSource {
                 work: candidateWork(row, laneSets.get(row.project as never)),
                 relevance: row.relevance,
                 ...(row.named === true ? { named: true as const } : {}),
-                ...(row.flong === 1 ? { long: true as const } : {}),
               })),
               more: hits.more,
               partial: hits.partial,
@@ -197,8 +194,8 @@ export class BoardWorkSource implements WorkSource {
           };
   }
 
-  /** The long texts the candidates did not carry, whole, for the answer's page: absent without an index. */
-  readonly texts: ((request: WorkSourceTexts) => Promise<ReadonlyMap<string, RawWork['fields']>>) | undefined;
+  /** The excerpts of the long texts that matched, cut from the masked index, for the answer's page: absent without an index. */
+  readonly excerpts: ((request: WorkSourceExcerpts) => Promise<ReadonlyMap<string, RawWork['fields']>>) | undefined;
 
   async list(): Promise<readonly RawWork[]> {
     const { cards: tasks, laneSets } = await this.board.snapshot();

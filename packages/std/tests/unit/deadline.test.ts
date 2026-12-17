@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { deadlineIn, deadlineShare, raceDeadline } from '../../src/deadline.ts';
+import { MIN_READ_MS, deadlineIn, deadlineShare, raceDeadline, readBudgetMs } from '../../src/deadline.ts';
 
 describe('deadlineIn', () => {
   it('should say what is left of the budget, rounded up, never below zero', () => {
@@ -62,5 +62,32 @@ describe('deadlineShare', () => {
 
   it('should run on the monotonic clock by default', () => {
     expect(deadlineShare(deadlineIn(10_000), 0.5).remainingMs()).toBeGreaterThan(0);
+  });
+});
+
+describe('readBudgetMs', () => {
+  it('should hand a read what is left of the deadline when that is at least the least a read may be given', () => {
+    // Arrange
+    let now = 0;
+    const deadline = deadlineIn(100, () => now);
+
+    // Act + Assert
+    expect(readBudgetMs(deadline)).toBe(100);
+    now = 100 - MIN_READ_MS;
+    expect(readBudgetMs(deadline)).toBe(MIN_READ_MS);
+  });
+
+  it('should answer 0 (late) for a read with less than the least left, so a call is never posted with a deadline a busy worker cannot meet', () => {
+    // Arrange
+    let now = 0;
+    const deadline = deadlineIn(100, () => now);
+
+    // Act
+    now = 100 - MIN_READ_MS + 1;
+
+    // Assert
+    expect(readBudgetMs(deadline)).toBe(0);
+    now = 200;
+    expect(readBudgetMs(deadline)).toBe(0);
   });
 });

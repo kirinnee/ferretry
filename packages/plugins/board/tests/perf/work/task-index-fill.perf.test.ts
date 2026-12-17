@@ -15,6 +15,15 @@ import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
  *
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/plugins/board/tests/perf/work/task-index-fill.perf.test.ts
  */
+/** A vault that knows no secret: the job masks with it, and a search names its fingerprint. */
+const vault = {
+  read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
+    await use({
+      text: (text: string) => text,
+      textAsync: async (text: string) => text,
+      fingerprint: () => 'fp:',
+    } as never),
+};
 /** The budget of an ordinary indexed point read. */
 const POINT_READ_MS = 75;
 
@@ -53,7 +62,11 @@ const bench = async (
   });
   expect(seeded.ok).toBe(true);
   const warnings: string[] = [];
-  const search = new TaskSearch(rig.db, { clock: systemClock(), warn: message => void warnings.push(message) });
+  const search = new TaskSearch(rig.db, {
+    clock: systemClock(),
+    mask: vault as never,
+    warn: message => void warnings.push(message),
+  });
   const request = (q: string) => ({ q, state: 'all' as const, limit: 20, deadline: deadlineIn(5_000) });
   // The last task: its number is no prefix of another's, so it is the one answer.
   const last = `Task ${String(total)}`;

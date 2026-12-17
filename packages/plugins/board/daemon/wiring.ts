@@ -783,7 +783,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
-  const taskSearch = new TaskSearch(cardsDb, { clock: kernel.clock, warn: message => diagnostics.warn(message) });
+  // The index job masks every field's whole text with the vault's redaction before it writes it, and a search names the set of values the vault holds.
+  const taskSearch = new TaskSearch(cardsDb, {
+    clock: kernel.clock,
+    warn: message => diagnostics.warn(message),
+    // read-scoped: none — the job opens each read itself and writes only text the vault already masked
+    mask: kernel.redaction,
+  });
 
   return {
     service,
@@ -791,7 +797,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     counts,
     workSource: new BoardWorkSource(service, {
       find: async request => await taskSearch.find(request),
-      texts: async (ids, deadline) => await taskSearch.texts(ids, deadline),
+      excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
       laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
     }),
     lanes,

@@ -56,12 +56,25 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => await rig.dispose());
 
+/** A vault that knows no secret: the job masks with it, and a search names its fingerprint. */
+const vault = {
+  read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
+    await use({
+      text: (text: string) => text,
+      textAsync: async (text: string) => text,
+      fingerprint: () => 'fp:',
+    } as never),
+};
+
 const p99Of = (samples: readonly number[]): number =>
   [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
 
 describe('the task search at 5,000 tasks', () => {
   test('answers a word, two words, a prefix and filtered searches at p99 <= 50 ms', async () => {
-    const search = new TaskSearch(rig.db, { clock: systemClock() });
+    const search = new TaskSearch(rig.db, { clock: systemClock(), mask: vault as never });
+    // The index is made before a search is timed: the job masks and writes in the background, a search never waits for it.
+    search.kick();
+    await search.settled();
     const queries = [
       { q: 'word12' },
       { q: 'word12 word33' },

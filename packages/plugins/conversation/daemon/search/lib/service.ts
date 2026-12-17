@@ -18,7 +18,7 @@
  *
  * The first search waits for the first full build; {@link warm} starts it at boot so it rarely has to.
  */
-import { type Deadline, deadlineIn, raceDeadline, searchTerms } from '@ferretry/std';
+import { type Deadline, deadlineIn, raceDeadline } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
   MAX_WORK_SEARCH_REACH,
@@ -33,7 +33,7 @@ import {
   WORK_SEARCH_CLOSED_WINDOW_DAYS,
 } from '../../../contract/index.ts';
 import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
-import { MAX_SETTLE_ROUNDS, hitsOf, judged, settle } from './direct.ts';
+import { type Entry, entriesOf, excerpted, hitsOf } from './direct.ts';
 import { type UnaskedRarity, WorkIndex } from './work-index.ts';
 
 /** The candidates one indexed source is asked for in one search: the same window for every page, so a page never changes what is ranked. */
@@ -196,23 +196,18 @@ export class WorkSearchService {
       for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
       // What a store's index matched for THIS search is ranked where it stands (its relevance, then open and recent): it is never
       // matched again and never put into an index.
-      const terms = searchTerms(query.q);
       const asking = (list: readonly WorkSourceAnswer[]) =>
         list.flatMap((answer, at) => (asked[at] === undefined ? [] : [{ source: asked[at], answer }]));
-      let direct = await judged(asking(answers), scrub, terms);
-      const before = await judged(asking(older), scrub, terms);
+      let direct = await entriesOf(asking(answers), scrub);
+      const before = await entriesOf(asking(older), scrub);
       let found = now.search(query, nowMs, hitsOf(direct));
-      // A candidate's long text was not carried (a store never cuts a text): the ones on the page are read WHOLE, masked as a whole,
-      // judged, and only then cut into a line. A removal moves the ranking, so the page is settled again (a few rounds at most).
-      const read = async (source: WorkSource, ids: readonly string[]) =>
-        await this.textsOf(source, ids, query, caller, deadline);
-      for (let round = 0; round < MAX_SETTLE_ROUNDS; round += 1) {
-        const onPage = new Set(found.hits.map(hit => `${hit.kind}:${hit.id}`));
-        const settled = await settle(direct, onPage, { scrub, terms, read });
-        if (settled === undefined) break;
-        direct = settled.entries;
+      // The few hits of the page show the line their words are on: the store's index cuts an excerpt around them from text the vault
+      // already masked, so no cut can land inside a secret. An excerpt never decides what is a hit, so one that is late costs only a line.
+      const onPage = new Set(found.hits.map(hit => `${hit.kind}:${hit.id}`));
+      const excerpts = await this.excerptsOf(direct, onPage, query, caller, deadline);
+      if (excerpts.size > 0) {
+        direct = await excerpted(direct, onPage, excerpts, scrub);
         found = now.search(query, nowMs, hitsOf(direct));
-        if (!settled.removed) break;
       }
       return {
         found,
@@ -246,29 +241,40 @@ export class WorkSearchService {
   }
 
   /**
-   * The WHOLE texts of some pieces of work of one source, by id: what its candidates did not carry. A source that cannot give them, a
-   * read that fails or one that comes back late reads as no text at all (said once); the hit then shows a line from its short texts.
+   * The excerpts of the pieces of work on the page, by source and id: what each store's index cut around the words from masked text. A
+   * source that cannot give them, a read that fails or one that comes back late reads as no excerpt at all (said once); the hit then
+   * shows a line from its other fields.
    */
-  private async textsOf(
-    source: WorkSource,
-    ids: readonly string[],
+  private async excerptsOf(
+    entries: readonly Entry[],
+    onPage: ReadonlySet<string>,
     query: WorkSearchQuery,
     caller: WorkSearchCaller,
     deadline: Deadline,
-  ): Promise<ReadonlyMap<string, RawWork['fields'] | null>> {
-    try {
-      return (
-        (await source.texts?.({
-          ids,
-          q: query.q,
-          ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
-          deadline,
-        })) ?? new Map()
-      );
-    } catch (error) {
-      this.ports.warn(`work search could not read the texts of ${source.id}: ${message(error)}`);
-      return new Map();
-    }
+  ): Promise<ReadonlyMap<WorkSource, ReadonlyMap<string, RawWork['fields']>>> {
+    const wanted = new Map<WorkSource, string[]>();
+    for (const { source, ranked } of entries)
+      if (source.excerpts !== undefined && onPage.has(ranked.work.key))
+        wanted.set(source, [...(wanted.get(source) ?? []), ranked.work.identity.id]);
+    const read = await Promise.all(
+      [...wanted].map(async ([source, ids]) => {
+        try {
+          return [
+            source,
+            (await source.excerpts?.({
+              ids,
+              q: query.q,
+              ...(caller.ferret === undefined ? {} : { caller: caller.ferret }),
+              deadline,
+            })) ?? new Map<string, RawWork['fields']>(),
+          ] as const;
+        } catch (error) {
+          this.ports.warn(`work search could not read the excerpts of ${source.id}: ${message(error)}`);
+          return [source, new Map<string, RawWork['fields']>()] as const;
+        }
+      }),
+    );
+    return new Map(read);
   }
 
   /** The topic a search is filtered by, as a qualified key: a bare id is resolved against the asks store, as the caller may read it. */

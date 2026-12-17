@@ -100,7 +100,14 @@ beforeAll(async () => {
   }
   const askSearch = new AskSearch({
     store: asks.store(),
-    clock: { now: () => '2030-01-01T00:00:00.000Z' },
+    clock: {
+      now: () => '2030-01-01T00:00:00.000Z',
+      nowMs: () => Date.now(),
+      after: (ms: number, fn: () => void) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+    },
     redaction: vaultLikeRedaction(['sk-live-0123456789abcdef']),
     reach: {
       // A ferret reads its own board; `lead` is the lead of all 200 (the widest reach, the one that used to read the whole agenda).
@@ -108,7 +115,11 @@ beforeAll(async () => {
       startedByWarden: async () => false,
     },
   });
-  const taskSearch = new TaskSearch(board.db, { clock: systemClock() });
+  const taskSearch = new TaskSearch(board.db, { clock: systemClock(), mask: vaultLikeRedaction([]) as never });
+  // Both indexes are made before a search is timed: a search never runs or waits for the job.
+  askSearch.kick();
+  taskSearch.kick();
+  await Promise.all([askSearch.settled(), taskSearch.settled()]);
   const redaction = new FakeRedaction();
   redaction.values = ['sk-live-0123456789abcdef'];
   service = new WorkSearchService({
@@ -121,7 +132,7 @@ beforeAll(async () => {
         { snapshot: async () => ({ cards: [], laneSets: new Map() }) },
         {
           find: async request => await taskSearch.find(request),
-          texts: async (ids, deadline) => await taskSearch.texts(ids, deadline),
+          excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
           laneSets: async () => new Map(),
         },
       ),

@@ -1,7 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { ASKS_SCHEMA } from '../../../../daemon/lib/store/schema.ts';
-import { ASK_INDEX_REBUILD } from '../../../../daemon/lib/store/search-schema.ts';
+import {
+  type AskRaw,
+  ASK_INDEX_FINGERPRINT,
+  askIndexStatements,
+  askRawRows,
+  askReseedStatements,
+} from '../../../../daemon/lib/store/search-schema.ts';
 
 test('the schema list builds on an empty file, in order, and seeds the two counters at zero', () => {
   const db = new Database(':memory:');
@@ -29,57 +35,143 @@ test('no statement is repeated: a list that is only ever appended to has each on
   expect(new Set(ASKS_SCHEMA).size).toBe(ASKS_SCHEMA.length);
 });
 
-test('the full-text index is an appended tail: a file that already holds asks and tabs is filled when it runs', () => {
+const insertAsk = (
+  db: Database,
+  id: number,
+  raiser: string,
+  raisedBy: string,
+  from: string | null,
+  about: string | null,
+): void => {
+  db.run(
+    `INSERT INTO asks (id, kind, title, why, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary, wording)
+     VALUES (?, 'yesno', ?, 'why', ?, ?, ?, ?, ?, '2030-01-01T00:00:00.000Z', 's', 'w')`,
+    [id, `Ask ${id}`, about === null ? 'machine' : 'ferret', about, from, raisedBy, raiser],
+  );
+};
+const marks = (db: Database): { ask_id: number; ver: number; stale: number }[] =>
+  db
+    .query<{ ask_id: number; ver: number; stale: number }, []>(
+      'SELECT ask_id, ver, stale FROM asks_fts_dirty ORDER BY ask_id',
+    )
+    .all();
+const raw = (db: Database, id: number): AskRaw => db.query<AskRaw, number[]>(askRawRows(1, true)).get(id) as AskRaw;
+/** What the job does for one ask: reads it, masks nothing (no secret here), and writes it under the version it read. */
+const index = (db: Database, id: number, ver: number): void => {
+  const row = raw(db, id);
+  for (const statement of askIndexStatements(id, ver, row, { title: row.title, body: row.body, tabs: row.tabs }))
+    db.run(statement.sql, statement.params as never);
+};
+
+test('a write only MARKS the ask: no text enters the index until the job writes the masked text', () => {
   const db = new Database(':memory:');
   try {
-    const at = ASKS_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE asks_fts'));
-    for (const statement of ASKS_SCHEMA.slice(0, at)) db.run(statement);
-    db.run(
-      "INSERT INTO asks (id, kind, title, why, about_kind, raised_by, raiser, raised_at, summary, wording) VALUES (7, 'yesno', 'Old agenda', 'old why', 'machine', 'daemon', 'p', '2026-12-01T00:00:00.000Z', 's', 'w')",
-    );
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    insertAsk(db, 7, 'plugin-a', 'daemon', null, null);
     db.run("INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (7, 'Plan', 0, 'the okapi plan')");
-    for (const statement of ASKS_SCHEMA.slice(at)) db.run(statement);
-    const found = db
-      .query<{ id: number }, [string]>('SELECT rowid AS id FROM asks_fts WHERE asks_fts MATCH ?')
-      .all('"okapi"');
-    expect(found).toEqual([{ id: 7 }]);
+    expect(db.query('SELECT rowid FROM asks_fts').all()).toEqual([]);
+    // The insert marked it, the tab marked it again: one version more.
+    expect(marks(db)).toEqual([{ ask_id: 7, ver: 2, stale: 0 }]);
+    db.run("UPDATE ask_tabs SET body = 'the okapi plans' WHERE ask_id = 7");
+    db.run('DELETE FROM ask_tabs WHERE ask_id = 7');
+    expect(marks(db)).toEqual([{ ask_id: 7, ver: 4, stale: 0 }]);
+    db.run("UPDATE asks SET title = 'Renamed' WHERE id = 7");
+    expect(marks(db)).toEqual([{ ask_id: 7, ver: 5, stale: 0 }]);
   } finally {
     db.close();
   }
 });
 
-test('the index rebuild is idempotent, repairs a damaged index, and writes both audiences of each ask', () => {
+test('the job writes under the version it read: an ask changed meanwhile keeps its newer mark and nothing stale is written', () => {
   const db = new Database(':memory:');
   try {
     for (const statement of ASKS_SCHEMA) db.run(statement);
-    const insert = (id: number, raiser: string, raisedBy: string, from: string | null, about: string | null): void => {
-      db.run(
-        `INSERT INTO asks (id, kind, title, why, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary, wording)
-         VALUES (?, 'yesno', ?, 'why', ?, ?, ?, ?, ?, '2030-01-01T00:00:00.000Z', 's', 'w')`,
-        [id, `Ask ${id}`, about === null ? 'machine' : 'ferret', about, from, raisedBy, raiser],
-      );
-    };
-    insert(1, 'plugin-a', 'daemon', null, null);
-    insert(2, 'warden', 'daemon', null, 'sub');
-    insert(3, 'inv', 'agent', 'inv', null);
+    insertAsk(db, 7, 'plugin-a', 'daemon', null, null);
+    db.run("INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (7, 'Plan', 0, 'the okapi plan')");
+    const read = raw(db, 7);
+    const readVersion = marks(db)[0]?.ver as number;
+    db.run("UPDATE ask_tabs SET body = 'the tapir plan' WHERE ask_id = 7");
+    // The job writes what it read under the version it read: the ask changed meanwhile, so nothing is written and the mark stays.
+    for (const statement of askIndexStatements(7, readVersion, read, { title: 'x', body: 'x', tabs: 'okapi' }))
+      db.run(statement.sql, statement.params as never);
+    expect(db.query('SELECT rowid FROM asks_fts').all()).toEqual([]);
+    expect(marks(db)).toHaveLength(1);
+    index(db, 7, marks(db)[0]?.ver as number);
+    expect(marks(db)).toEqual([]);
+    const found = (word: string): unknown[] =>
+      db.query('SELECT rowid AS id FROM asks_fts WHERE asks_fts MATCH ?').all(`"${word}"`);
+    expect(found('tapir')).toEqual([{ id: 7 }]);
+    expect(found('okapi')).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('a file that already holds asks is behind the index until its first reseed: every ask is marked stale and the fingerprint recorded', () => {
+  const db = new Database(':memory:');
+  try {
+    const at = ASKS_SCHEMA.findIndex(statement => statement.includes('CREATE VIRTUAL TABLE asks_fts'));
+    for (const statement of ASKS_SCHEMA.slice(0, at)) db.run(statement);
+    insertAsk(db, 7, 'plugin-a', 'daemon', null, null);
+    insertAsk(db, 8, 'plugin-a', 'daemon', null, null);
+    for (const statement of ASKS_SCHEMA.slice(at)) db.run(statement);
+    // Nothing was indexed and nothing marked: the missing fingerprint is what says the index is not built.
+    expect(db.query('SELECT rowid FROM asks_fts').all()).toEqual([]);
+    expect(marks(db)).toEqual([]);
+    expect(db.query('SELECT value FROM asks_fts_state').all()).toEqual([]);
+    for (const statement of askReseedStatements('fp:one')) db.run(statement.sql, statement.params as never);
+    expect(marks(db)).toEqual([
+      { ask_id: 7, ver: 1, stale: 1 },
+      { ask_id: 8, ver: 1, stale: 1 },
+    ]);
+    expect(db.query('SELECT name, value FROM asks_fts_state').all()).toEqual([
+      { name: ASK_INDEX_FINGERPRINT, value: 'fp:one' },
+    ]);
+    // Under another set of values every ask is stale again, one version on, and indexed asks too.
+    index(db, 7, 1);
+    for (const statement of askReseedStatements('fp:two')) db.run(statement.sql, statement.params as never);
+    expect(marks(db)).toEqual([
+      { ask_id: 7, ver: 1, stale: 1 },
+      { ask_id: 8, ver: 2, stale: 1 },
+    ]);
+    expect(db.query('SELECT value FROM asks_fts_state').all()).toEqual([{ value: 'fp:two' }]);
+  } finally {
+    db.close();
+  }
+});
+
+test('the index writes both audiences of each ask, is idempotent, and a deleted ask leaves the index and the queue', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    insertAsk(db, 1, 'plugin-a', 'daemon', null, null);
+    insertAsk(db, 2, 'warden', 'daemon', null, 'sub');
+    insertAsk(db, 3, 'inv', 'agent', 'inv', null);
     const rows = (): unknown[] =>
       db
         .query(
           "SELECT rowid, ident, notice <> '' AS notice, audience, board, about, target FROM asks_fts ORDER BY rowid",
         )
         .all();
+    for (const id of [1, 2, 3]) index(db, id, 1);
     const before = rows();
     expect(before).toEqual([
       { rowid: 1, ident: 'A1', notice: 0, audience: 0, board: null, about: null, target: null },
       { rowid: 2, ident: 'A2', notice: 1, audience: 1, board: null, about: 'sub', target: 'sub' },
       { rowid: 3, ident: 'A3', notice: 1, audience: 2, board: 'inv', about: null, target: 'inv' },
     ]);
-    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
-    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
+    expect(marks(db)).toEqual([]);
+    // The same ask written again under a version that is gone is nothing; a fresh mark writes it once more, to the same rows.
+    db.run("UPDATE asks SET title = 'Ask 2' WHERE id = 2");
+    index(db, 2, 2);
     expect(rows()).toEqual(before);
-    db.run('DELETE FROM asks_fts WHERE rowid = 2');
-    for (const statement of ASK_INDEX_REBUILD) db.run(statement);
-    expect(rows()).toEqual(before);
+    db.run('DELETE FROM asks WHERE id = 2');
+    expect(rows()).toHaveLength(2);
+    expect(marks(db)).toEqual([]);
+    // A job that read an ask which was deleted meanwhile finds no row: it writes nothing and leaves nothing behind.
+    for (const statement of askIndexStatements(2, 1, undefined, undefined))
+      db.run(statement.sql, statement.params as never);
+    expect(rows()).toHaveLength(2);
   } finally {
     db.close();
   }

@@ -3,13 +3,12 @@ import {
   type Deadline,
   deadlineIn,
   deadlineShare,
+  excerptSql,
+  fingerprintOf,
   ftsMatch,
-  heldSql,
-  holdsTerms,
-  longSql,
   raceDeadline,
+  readBudgetMs,
   searchTerms,
-  wholeSql,
 } from '@ferretry/std';
 import { FERRET_NOTICE_SENTENCES } from '../../contract/ferret-notice.ts';
 import {
@@ -23,6 +22,8 @@ import type { FerretReach } from '../lib/routes/visibility.ts';
 import { AskUnavailableError, type AsksStorePort } from '../lib/store/ports.ts';
 import type { Plan } from '../lib/store/queries.ts';
 import { toRow } from '../lib/store/rows.ts';
+import { ASK_INDEX_FINGERPRINT } from '../lib/store/search-schema.ts';
+import { AskIndexJob } from './index-job.ts';
 import { FIND_COLUMNS } from './plans.ts';
 import { type FoundDb, maskRow } from './reader.ts';
 
@@ -53,11 +54,22 @@ const ON_BOARDS_OF = (list: string): string =>
 /** A notice is read on the board of the ferret it is about; one that names none is on the board it stands on (the rule of `coverOf`). */
 const NOTICE_TARGET = 'target IN (SELECT value FROM json_each(?))';
 
+/** The columns of `asks_fts` an excerpt is cut from: body 2, tabs 3. */
+const BODY_COLUMN = 2;
+const TABS_COLUMN = 3;
+
 export interface AskSearchDeps {
-  readonly store: Pick<AsksStorePort, 'version' | 'rows'>;
-  readonly clock: { now(): string };
-  /** The vault's read-scoped redaction: every text leaves this search masked. */
+  readonly store: Pick<AsksStorePort, 'version' | 'rows' | 'writeIndex'>;
+  readonly clock: {
+    now(): string;
+    nowMs(): number;
+    /** The kernel clock's timer: the turn of the event loop the index job gives back between batches. */
+    after(delayMs: number, fn: () => void): () => void;
+  };
+  /** The vault's read-scoped redaction: the index job masks the whole text of every field with it, and every answer leaves it masked. */
   readonly redaction: Pick<Redaction, 'read'>;
+  /** Said when the index job fails. */
+  readonly warn?: (message: string) => void;
   /** Who is in whose lineage and who the Warden started: what a FERRET caller's audience is made of. Absent: a ferret sees nothing. */
   readonly reach?: FerretReach;
   /** The budget of a search that is not handed a deadline of its own. */
@@ -71,16 +83,22 @@ interface Match {
   readonly id: number;
   readonly rank: number;
   readonly notice: 0 | 1;
+  /** In an excerpts read only: the stretch of the (masked) body and of the tabs around the words, cut by the index. */
+  readonly fbody?: string;
+  readonly ftabs?: string;
 }
 
-/** A candidate as read: the list columns, when it closed, and the INDEXED text it was found by. */
+/** A candidate as read: the list columns and when it closed. No text: an excerpts read brings the index's own. */
 type Candidate = FoundDb & {
   readonly closed_at: string | null;
-  readonly fbody: string;
-  readonly ftabs: string;
-  /** 1 when the body or the tabs are too long to travel with a candidate (and are empty here). */
-  readonly flong: 0 | 1;
 };
+
+/** What the index says of itself: the values it was made under, and what is behind it. */
+interface IndexState {
+  readonly fp: string | null;
+  readonly stale: 0 | 1;
+  readonly dirty: 0 | 1;
+}
 
 /** What a ferret caller's audience is made of: the boards it may read, and the ferrets whose asks it reads as notices. */
 export interface Audience {
@@ -112,9 +130,9 @@ export function searchPlans(
     const params: unknown[] = [...extra];
     if (query.state === 'open') where.push('open = 1');
     else if (query.state === 'closed') where.push('open = 0');
-    if (query.whole !== undefined) {
+    if (query.excerpts !== undefined) {
       where.push('rowid IN (SELECT value FROM json_each(?))');
-      params.push(JSON.stringify(query.whole.map(id => Number(id.slice(1)))));
+      params.push(JSON.stringify(query.excerpts.map(id => Number(id.slice(1)))));
     }
     if (query.topic !== undefined) {
       const board = query.topic.slice(0, query.topic.indexOf('/'));
@@ -127,6 +145,7 @@ export function searchPlans(
     }
     return { where: where.join(' AND '), params };
   };
+  const excerpting = query.excerpts !== undefined;
   const branch = (
     columns: readonly string[],
     weights: string,
@@ -140,8 +159,14 @@ export function searchPlans(
       ['asks_fts MATCH ?', ...(audienceWhere === undefined ? [] : [audienceWhere]), ...tail],
       [ftsMatch(terms, columns), ...audienceParams, ...tailParams],
     );
+    // An excerpts read cuts the owner's text around the words, from the masked index: a notice is fixed public words and has none.
+    const cuts = !excerpting
+      ? ''
+      : notice === 0
+        ? `, ${excerptSql('asks_fts', BODY_COLUMN)} AS fbody, ${excerptSql('asks_fts', TABS_COLUMN)} AS ftabs`
+        : ", '' AS fbody, '' AS ftabs";
     return {
-      sql: `SELECT rowid AS id, bm25(asks_fts, ${weights}) AS rank, ${String(notice)} AS notice FROM asks_fts WHERE ${where}`,
+      sql: `SELECT rowid AS id, bm25(asks_fts, ${weights}) AS rank, ${String(notice)} AS notice${cuts} FROM asks_fts WHERE ${where}`,
       params,
     };
   };
@@ -172,7 +197,7 @@ export function searchPlans(
       tailParams,
     );
     return {
-      sql: `SELECT id, rank, notice FROM (${plain.sql} UNION ALL ${notice.sql}) ORDER BY rank, id DESC LIMIT ?`,
+      sql: `SELECT id, rank, notice${excerpting ? ', fbody, ftabs' : ''} FROM (${plain.sql} UNION ALL ${notice.sql}) ORDER BY rank, id DESC LIMIT ?`,
       params: [...plain.params, ...notice.params, ...last],
     };
   };
@@ -193,20 +218,11 @@ export function searchPlans(
   };
 }
 
-/**
- * The ask rows and the indexed texts of these ids (by primary key and rowid). The index holds a long text whole; a candidate
- * carries a short text as it is and NOTHING of a long one (`flong`): the store never cuts a text, because a cut can land inside a
- * secret the vault can only mask whole. `whole` reads the texts uncut (the few asks of an answer's page, each text bounded by its
- * contract limit), to be masked first and cut after.
- */
-const candidatesOf = (ids: readonly number[], whole: boolean): Plan => {
-  const text = (column: string): string =>
-    whole ? wholeSql('asks_fts', column, 'asks.id') : heldSql('asks_fts', column, 'asks.id');
-  return {
-    sql: `SELECT ${FIND_COLUMNS}, closed_at, ${text('body')} AS fbody, ${text('tabs')} AS ftabs, ${longSql('asks_fts', ['body', 'tabs'], 'asks.id')} AS flong FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
-    params: ids,
-  };
-};
+/** The ask rows of these ids (by primary key): the list columns and when each closed, and no text. */
+const candidatesOf = (ids: readonly number[]): Plan => ({
+  sql: `SELECT ${FIND_COLUMNS}, closed_at FROM asks WHERE id IN (${ids.map(() => '?').join(', ')}) LIMIT ${ids.length}`,
+  params: ids,
+});
 
 /** The distinct boards (ferrets) asks stand on (raised by one, or about one), one keyset page after `after`. */
 const boardsAfter = (after: string): Plan => ({
@@ -226,31 +242,60 @@ const isTooLarge = (error: unknown): boolean =>
   error instanceof AskUnavailableError && error.failure.kind === 'too-large';
 
 /**
- * Searching the agenda (Work wiring E22): ONE matcher, the full-text index `asks_fts`. The service ranks what the index returned
- * and judges nothing about words.
+ * Searching the agenda (Work wiring E22): ONE matcher, the full-text index `asks_fts`, which holds MASKED text only. The service ranks
+ * what the index returned and judges nothing about words.
  *
+ * - **The index holds masked text.** The index job (`AskIndexJob`) has the vault mask the whole text of every field before it writes it,
+ *   so a secret is never in the index and a search needs no guard at read time: a hit, its count and its excerpt come from masked
+ *   indexed text. The index is trusted only while it was made under the values the vault holds NOW and no ask is stale; otherwise the
+ *   answer is empty, `partial` and `building`, and the job is started (never waited for).
  * - **The index decides, for the caller's audience.** The statement asks the index for the caller's own audience (see
  *   {@link searchPlans}), so a ferret finds exactly what a ferret reads: the asks on boards it may read (`mayTouch`, judged on
  *   the distinct boards asks stand on and handed to SQLite as a list), a Warden notice by its fixed sentences, and no other
- *   Warden ask at all. Nothing is read, counted or masked for an ask the caller may not read.
+ *   Warden ask at all. Nothing is read, counted or shown for an ask the caller may not read.
  * - **Small windows.** The window answers ids and ranks (about 25,000 bytes for 301 rows against a 262,144-byte page cap);
- *   text is read only for the window's rows (at most the query's limit and one more), in chunks halved while one comes back too large.
- * - **Masked.** Each candidate's text is masked by the vault inside one read-scoped redaction. Text the vault left as stored is
- *   what the index matched; text it CHANGED must still hold every word ({@link holdsTerms}, the secret guard, which only removes),
- *   so a search is no way to ask a secret one character at a time (the rule of every read of this store).
+ *   rows are read only for the window's rows (at most the query's limit and one more), in chunks halved while one comes back too large.
+ *   An `excerpts` read adds the stretch of body and tabs around the words, cut by the index, for the few asks of an answer's page.
  * - **One deadline.** The boards, the Warden lookups and every read take what is left of it. A lookup that is late keeps what
  *   completed: boards not judged in time are not read (the safe side) and a raiser not placed in time counts as the Warden's;
  *   the answer is `partial`, never an error. Anything else the store says is the store's own `unavailable`.
  */
 export class AskSearch {
-  constructor(private readonly deps: AskSearchDeps) {}
+  readonly #job: AskIndexJob;
 
-  // read-scoped: none — the scope is opened inside (#masked): every title, body and tab leaves this search masked and judged on the masked text
+  constructor(private readonly deps: AskSearchDeps) {
+    this.#job = new AskIndexJob({
+      store: deps.store,
+      mask: deps.redaction,
+      clock: deps.clock,
+      ...(deps.warn === undefined ? {} : { warn: deps.warn }),
+    });
+  }
+
+  /** Waits for the index job in flight, if one is. For an orderly shutdown and for tests. */
+  async settled(): Promise<void> {
+    await this.#job.settled();
+  }
+
+  /** Starts the index job unless one runs (never waited for): after a write, and when a search finds the index behind. */
+  kick(): void {
+    this.#job.kick();
+  }
+
+  // read-scoped: none — the scope is opened inside (#masked): every title and excerpt leaves this search masked, and the index holds nothing else
   async search(input: AskSearchQuery, options: { readonly deadline?: Deadline } = {}): Promise<AskSearchAnswer> {
     const query = AskSearchQuerySchema.parse(input);
     const terms = searchTerms(query.q);
     if (ftsMatch(terms) === undefined) return NONE;
     const deadline = options.deadline ?? deadlineIn(this.deps.budgetMs ?? ASK_SEARCH_BUDGET_MS);
+    // The index is trusted only when it was made under the values the vault holds NOW and no ask is waiting to be masked again.
+    const state = await this.#state(deadline);
+    if (state === undefined) return { hits: [], more: true, partial: true };
+    if (state.fp === null || state.stale === 1) return this.#building();
+    // An ask written a moment ago is masked by the job, started now, and keeps its last masked text meanwhile.
+    if (state.dirty === 1) {
+      this.#job.kick();
+    }
     let late = false;
     let audience: Audience | undefined;
     if (query.caller !== undefined) {
@@ -259,7 +304,7 @@ export class AskSearch {
       if (reached.audience.boards.length === 0) return late ? { hits: [], more: true, partial: true } : NONE;
       audience = reached.audience;
     }
-    const plans = searchPlans(query, terms, audience, query.whole === undefined ? undefined : query.whole.length);
+    const plans = searchPlans(query, terms, audience, query.excerpts === undefined ? undefined : query.excerpts.length);
     const [window, named] = await Promise.all([
       this.#ids(plans.page, deadline),
       plans.named === undefined ? Promise.resolve({ matches: [], late: false }) : this.#ids(plans.named, deadline),
@@ -274,11 +319,13 @@ export class AskSearch {
         ? { rows: new Map<number, Candidate>(), late: false }
         : await this.#read(
             cut.map(m => m.id),
-            query.whole !== undefined,
             deadline,
           );
     late ||= read.late;
-    const kept = await this.#judged(cut, read.rows, namedIds, terms, query.whole !== undefined);
+    // The values the vault holds are named AFTER the reads: what the index matched was masked under the values it was made under, and
+    // is shown only if those are still the values now. A value saved while this search ran makes it `building`, never a hit.
+    const kept = await this.#shown(cut, read.rows, namedIds, state.fp);
+    if (kept === undefined) return this.#building();
     // `more` says the window held asks beyond the page, or that a read ran out of time before they were all read.
     return {
       hits: kept.slice(0, query.limit),
@@ -287,44 +334,58 @@ export class AskSearch {
     };
   }
 
-  /** The candidates, in the order of `matches`, whose MASKED text still holds the words wherever the vault changed it. */
-  async #judged(
+  /** What a search that cannot trust the index answers: nothing, partial, and why. The job is started. */
+  #building(): AskSearchAnswer {
+    this.#job.kick();
+    return { hits: [], more: false, partial: true, building: true };
+  }
+
+  /** What the index says of itself, in the search's time; `undefined` when that read is late or finds the worker busy. */
+  async #state(deadline: Deadline): Promise<IndexState | undefined> {
+    const left = readBudgetMs(deadline);
+    if (left <= 0) return undefined;
+    try {
+      return (
+        await this.deps.store.rows<IndexState>({
+          sql: `SELECT (SELECT value FROM asks_fts_state WHERE name = ?) AS fp,
+       EXISTS (SELECT 1 FROM asks_fts_dirty WHERE stale = 1) AS stale, EXISTS (SELECT 1 FROM asks_fts_dirty) AS dirty LIMIT 1`,
+          params: [ASK_INDEX_FINGERPRINT],
+          deadlineMs: left,
+        })
+      )[0];
+    } catch (error) {
+      if (isLate(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * The candidates in the order of `matches`, masked for display, or `undefined` when the vault no longer holds the values the index was
+   * made under (`fp`): then nothing the index matched may be shown.
+   */
+  async #shown(
     matches: readonly Match[],
     rows: ReadonlyMap<number, Candidate>,
     namedIds: ReadonlySet<number>,
-    terms: readonly string[],
-    whole: boolean,
-  ): Promise<AskSearchHit[]> {
+    fp: string,
+  ): Promise<AskSearchHit[] | undefined> {
     const now = this.deps.clock.now();
     return await this.#masked(async scope => {
+      if (fingerprintOf(scope) !== fp) return undefined;
       const kept: AskSearchHit[] = [];
       for (const match of matches) {
         const row = rows.get(match.id);
         if (row === undefined) continue;
-        const shown = match.notice === 1 ? projected(row) : row;
-        const masked = maskRow(shown, scope);
-        const body = await maskedText(scope, shown.fbody);
-        const tabs = await maskedText(scope, shown.ftabs);
-        // Text the vault left exactly as stored is what the index matched, and a notice is fixed public words: only text the
-        // vault changed is judged again, and only to take a hit away. A hit with a long text (not carried here, so this is not
-        // all of its text) is never judged on what is here: it is kept, and judged on its whole text when it reaches a page (`whole`).
-        const unchanged =
-          match.notice === 1 || (masked.title === row.title && body === row.fbody && tabs === row.ftabs);
-        const gone =
-          (whole || row.flong === 0) &&
-          !unchanged &&
-          !holdsTerms(`A${match.id} ${masked.title} ${body} ${tabs}`, terms);
-        // A search drops it; a whole read says so, so the caller drops it from the page it is settling.
-        if (gone && !whole) continue;
+        const notice = match.notice === 1;
+        const masked = maskRow(notice ? projected(row) : row, scope);
         kept.push({
           ask: toRow(masked, now),
-          body: gone ? '' : body,
-          tabs: gone ? '' : tabs,
-          ...(gone ? { gone: true as const } : {}),
+          // A notice is fixed public words, which a ferret reads in the ask's place; every other text is the index's own (masked) excerpt.
+          body: notice ? `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}` : (match.fbody ?? ''),
+          tabs: notice ? '' : (match.ftabs ?? ''),
           updatedAt: row.closed_at ?? row.raised_at,
           relevance: Math.max(0, -match.rank),
           ...(namedIds.has(match.id) ? { named: true as const } : {}),
-          ...(row.flong === 1 ? { long: true as const } : {}),
         });
       }
       return kept;
@@ -333,7 +394,7 @@ export class AskSearch {
 
   /** The matches a statement names (ids and ranks, no text), in its order; one that is late or finds the worker busy names none and says so. */
   async #ids(plan: Plan, deadline: Deadline): Promise<{ readonly matches: readonly Match[]; readonly late: boolean }> {
-    const left = deadline.remainingMs();
+    const left = readBudgetMs(deadline);
     if (left <= 0) return { matches: [], late: true };
     try {
       return { matches: await this.deps.store.rows<Match>({ ...plan, deadlineMs: left }), late: false };
@@ -351,7 +412,7 @@ export class AskSearch {
     const values: string[] = [];
     let after = '';
     for (;;) {
-      const left = deadline.remainingMs();
+      const left = readBudgetMs(deadline);
       if (left <= 0) return { values, late: true };
       let page: readonly { readonly value: string }[];
       try {
@@ -433,19 +494,18 @@ export class AskSearch {
    */
   async #read(
     ids: readonly number[],
-    whole: boolean,
     deadline: Deadline,
   ): Promise<{ readonly rows: ReadonlyMap<number, Candidate>; readonly late: boolean }> {
     const rows = new Map<number, Candidate>();
     let late = false;
     const take = async (chunk: readonly number[]): Promise<void> => {
-      const left = deadline.remainingMs();
+      const left = readBudgetMs(deadline);
       if (left <= 0) {
         late = true;
         return;
       }
       try {
-        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk, whole), deadlineMs: left }))
+        for (const row of await this.deps.store.rows<Candidate>({ ...candidatesOf(chunk), deadlineMs: left }))
           rows.set(row.id, row);
       } catch (error) {
         if (isTooLarge(error) && chunk.length > 1) {
@@ -488,11 +548,4 @@ const projected = (row: Candidate): Candidate => ({
   kind: 'notice',
   title: FERRET_NOTICE_SENTENCES.subject,
   why_head: FERRET_NOTICE_SENTENCES.why,
-  fbody: `${FERRET_NOTICE_SENTENCES.why} ${FERRET_NOTICE_SENTENCES.howToResolve}`,
-  ftabs: '',
-  flong: 0,
 });
-
-/** A text masked: a long one is sliced by work with the event loop handed back (the scope's `textAsync`), a short one is masked at once. */
-const maskedText = async (scope: RedactionScope, text: string): Promise<string> =>
-  scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);

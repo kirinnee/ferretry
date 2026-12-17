@@ -20,6 +20,12 @@ export interface AsksRig {
   readonly handles: WorkerHandle[];
   readonly published: { answered: { ask: string; answerId: string; raiser: string }[]; changed: { ask: string }[] };
   readonly leads: Map<string, string>;
+  /**
+   * The values the rig's vault masks, READ AT EVERY USE: push one and what is masked, and the vault's fingerprint, change from then on.
+   * Every redaction a test builds over the rig should read THIS list (`vaultLikeRedaction(rig.secrets)`), or the service's own index job
+   * and the test's would make the index again, each under its own idea of the vault's values.
+   */
+  readonly secrets: string[];
   db(): WorkerDb;
   store(): AsksStore;
   service(): AsksService;
@@ -38,6 +44,8 @@ export interface RigOptions {
   readonly warn?: (message: string) => void;
   /** Milliseconds the database's clock runs ahead of the real one: a lease taken by a killed process has run out by then. */
   readonly clockSkewMs?: number;
+  /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
+  readonly secrets?: readonly string[];
 }
 
 export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
@@ -63,6 +71,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const now = options.now ?? next;
   const published: AsksRig['published'] = { answered: [], changed: [] };
   const leads = new Map<string, string>();
+  const secrets: string[] = [...(options.secrets ?? [])];
   const lineage: AskLineage = { isLeadOf: async (lead, ferret) => leads.get(ferret) === lead };
   let db: WorkerDb | undefined;
   let store: AsksStore | undefined;
@@ -72,8 +81,8 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     store = new AsksStore(db);
     service = new AsksService({
       store,
-      // No secrets in the rig: nothing is masked, but the scope keeps the real Vault's 64 KiB rule on a synchronous text.
-      redaction: vaultLikeRedaction(),
+      // The scope keeps the real Vault's 64 KiB rule on a synchronous text, and masks what `secrets` holds now.
+      redaction: vaultLikeRedaction(secrets),
       lineage,
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {
@@ -92,6 +101,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     handles,
     published,
     leads,
+    secrets,
     db: () => db as WorkerDb,
     store: () => store as AsksStore,
     service: () => service as AsksService,

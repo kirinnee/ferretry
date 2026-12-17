@@ -1,13 +1,10 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
 import {
+  EXCERPT_CHARS,
+  excerptSql,
   foldPlural,
-  HELD_CHARS,
-  heldSql,
-  longSql,
-  wholeSql,
   ftsMatch,
-  holdsTerms,
   MAX_FTS_TERM_LENGTH,
   MAX_FTS_TERMS,
   searchTerms,
@@ -103,28 +100,6 @@ describe('the index and the query agree on every word (one matcher)', () => {
   });
 });
 
-describe('holdsTerms', () => {
-  it('should hold when every word starts some word of the text', () => {
-    expect(holdsTerms('Speed up file sync', ['spee', 'sy'])).toBe(true);
-  });
-
-  it('should not hold when one word is missing or there are no words', () => {
-    expect(holdsTerms('Speed up file sync', ['speed', 'zebra'])).toBe(false);
-    expect(holdsTerms('anything', [])).toBe(false);
-  });
-
-  it('should judge accents folded, like the index', () => {
-    expect(holdsTerms('Crème brûlée', ['creme', 'brul'])).toBe(true);
-    expect(holdsTerms('Crème brûlée', ['crème', 'brûl'])).toBe(true);
-  });
-
-  it('should judge a Hangul syllable whole', () => {
-    expect(holdsTerms('배포 완료', ['배포'])).toBe(true);
-    expect(holdsTerms('배포 완료', ['배'])).toBe(true);
-    expect(holdsTerms('배포 완료', ['완료x'])).toBe(false);
-  });
-});
-
 describe('foldPlural', () => {
   it('should drop one plural s from a long word, not ss and not a short word', () => {
     expect(foldPlural('alerts')).toBe('alert');
@@ -141,42 +116,48 @@ describe('foldPlural', () => {
   });
 });
 
-describe('heldSql, longSql and wholeSql', () => {
-  const read = (rows: ReadonlyMap<number, string>): { held: string; long: number; whole: string }[] => {
+describe('excerptSql', () => {
+  const excerpts = (rows: readonly string[], q: string): string[] => {
     const db = new Database(':memory:');
     try {
       db.run("CREATE VIRTUAL TABLE t USING fts5(a, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')");
-      for (const [at, text] of rows) db.run('INSERT INTO t (rowid, a, body) VALUES (?, ?, ?)', [at, 'x', text]);
+      for (const [at, text] of rows.entries())
+        db.run('INSERT INTO t (rowid, a, body) VALUES (?, ?, ?)', [at + 1, 'x', text]);
       return db
-        .query<{ held: string; long: number; whole: string }, []>(
-          `SELECT ${heldSql('t', 'body', 'r.rowid')} AS held, ${longSql('t', ['a', 'body'], 'r.rowid')} AS long, ${wholeSql('t', 'body', 'r.rowid')} AS whole FROM t r ORDER BY r.rowid`,
-        )
-        .all();
+        .query<{ cut: string }, [string]>(`SELECT ${excerptSql('t', 1)} AS cut FROM t WHERE t MATCH ? ORDER BY rowid`)
+        .all(ftsMatch(searchTerms(q)) ?? '')
+        .map(row => row.cut);
     } finally {
       db.close();
     }
   };
 
-  it('should carry a short text whole and say it is not long', () => {
-    const short = 'plain text marigold';
-    expect(read(new Map([[1, short]]))).toEqual([{ held: short, long: 0, whole: short }]);
+  it('should cut a short text around the words and keep it as it is', () => {
+    expect(excerpts(['plain text marigold'], 'marigold')).toEqual(['plain text marigold']);
   });
 
-  it('should carry nothing of a long text, say it is long, and still read it whole when asked', () => {
-    const long = `${'preflight '.repeat(2_000)}marigoldtail`;
-    expect(long.length).toBeGreaterThan(HELD_CHARS);
-    expect(read(new Map([[1, long]]))).toEqual([{ held: '', long: 1, whole: long }]);
+  it('should cut a long text to the stretch around the word, never longer than the excerpt bound', () => {
+    const long = `${'preflight '.repeat(2_000)}marigoldtail ${'postscript '.repeat(2_000)}`;
+    const [cut] = excerpts([long], 'marigold');
+    expect(cut).toContain('marigoldtail');
+    expect((cut ?? '').length).toBeLessThanOrEqual(EXCERPT_CHARS);
+    expect((cut ?? '').length).toBeLessThan(long.length);
   });
 
-  it('should say a row is long when any of the columns asked about is', () => {
-    const db = new Database(':memory:');
-    try {
-      db.run('CREATE VIRTUAL TABLE t USING fts5(a, body)');
-      db.run('INSERT INTO t (rowid, a, body) VALUES (1, ?, ?)', ['word '.repeat(2_000), 'short']);
-      const row = db.query<{ long: number }, []>(`SELECT ${longSql('t', ['a', 'body'], '1')} AS long`).get();
-      expect(row?.long).toBe(1);
-    } finally {
-      db.close();
-    }
+  it('should bound a token that is itself longer than the excerpt (an inline image, a hash)', () => {
+    const [cut] = excerpts([`start ${'a'.repeat(5_000)}`], 'start');
+    expect((cut ?? '').length).toBeLessThanOrEqual(EXCERPT_CHARS);
+    expect(cut).toContain('start');
+  });
+
+  it('should never lose the word behind a long token: it is cut around the word, not from the start of the fragment', () => {
+    const [cut] = excerpts([`${'界'.repeat(20_000)} visiblejunipertail and more words`], 'visiblejunipertail');
+    expect(cut).toContain('visiblejunipertail');
+    expect((cut ?? '').length).toBeLessThanOrEqual(EXCERPT_CHARS);
+  });
+
+  it('should leave no marker character in what it hands back', () => {
+    const cut = excerpts(['a marigold b'], 'marigold')[0] ?? '';
+    expect(cut.includes('\u0001') || cut.includes('\u0002')).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { AskIdSchema, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
-import type { WorkSource, WorkSourceAnswer, WorkSourceSearch, WorkSourceTexts } from '../../../contract/index.ts';
+import type { WorkSource, WorkSourceAnswer, WorkSourceExcerpts, WorkSourceSearch } from '../../../contract/index.ts';
 
 /** What work search needs of Asks: one page of summary rows at a time. */
 export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show' | 'search'>;
@@ -75,7 +75,7 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
     ...(search === undefined
       ? {}
       : {
-          // read-scoped: none — Asks answers masked text; the service masks every candidate again before it shows or ranks it
+          // read-scoped: none — Asks answers masked text only (its index holds nothing else)
           search: async (request: WorkSourceSearch): Promise<WorkSourceAnswer> => {
             const answer = await search(
               {
@@ -92,36 +92,34 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
             );
             return {
               works: answer.hits.map(hit => ({
+                // A Warden notice carries the sentences a ferret reads in the ask's place (fixed public words); every other text comes as an excerpt.
                 work: asWork(
                   hit.ask,
-                  [
-                    ['body', hit.body],
-                    ['note', hit.tabs],
-                  ],
+                  hit.body === '' ? [] : [['body', hit.body]],
                   // The one instant the window and the answer both use (when the ask closed, else when it was raised).
                   hit.updatedAt,
                 ),
                 relevance: hit.relevance,
                 ...(hit.named === true ? { named: true as const } : {}),
-                ...(hit.long === true ? { long: true as const } : {}),
               })),
               more: answer.more,
               partial: answer.partial,
+              ...(answer.building === true ? { building: true as const } : {}),
             };
           },
         }),
-    // The texts a candidate did not carry, whole, for the answer's page: the same search, for these asks, judged and authorized alike.
+    // The excerpts of the texts that matched, for the answer's page: the same search, for these asks, authorized alike, read from the masked index.
     ...(search === undefined
       ? {}
       : {
-          // read-scoped: none — Asks answers masked text; the service masks it again before it cuts a line from it
-          texts: async (request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>> => {
+          // read-scoped: none — Asks answers masked text only (its index holds nothing else)
+          excerpts: async (request: WorkSourceExcerpts): Promise<ReadonlyMap<string, RawWork['fields']>> => {
             const answer = await search(
               {
                 q: request.q,
                 state: 'all',
                 limit: request.ids.length,
-                whole: [...request.ids],
+                excerpts: [...request.ids],
                 ...(request.caller === undefined ? {} : { caller: request.caller }),
               },
               { deadline: request.deadline },
@@ -129,13 +127,10 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
             return new Map(
               answer.hits.map(hit => [
                 hit.ask.id,
-                // Masked, the ask no longer holds the words: it reads like an ask that never matched.
-                hit.gone === true
-                  ? null
-                  : [
-                      ['body', hit.body],
-                      ['note', hit.tabs],
-                    ],
+                [
+                  ['body', hit.body],
+                  ['note', hit.tabs],
+                ],
               ]),
             );
           },

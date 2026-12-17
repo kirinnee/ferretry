@@ -12,5 +12,6 @@ export * from './secret-names.ts';
 export * from './drawn-text.ts';
 export * from './git-providers.ts';
 export * from './fts-query.ts';
+export * from './masked-index.ts';
 export * from './deadline.ts';
 export * from './reply-draft-text.ts';

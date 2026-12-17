@@ -1,17 +1,17 @@
 /**
- * Work wiring E22, the board's full-text index on an in-memory file: the appended schema keeps `tasks_fts` current through
- * every write (insert, update, note, archive, delete), the search finds by words with its filters, keeps ONE window and ONE
- * order for every page, answers `partial` instead of an error when a read is late, and every statement names the index.
+ * Work wiring E22, the board's full-text index on an in-memory file: a write only MARKS a task, the job masks the whole text of every
+ * field with the vault and writes only masked text into `tasks_fts`, and a search judges nothing: it finds by words with its filters,
+ * keeps ONE window and ONE order for every page, answers `partial` instead of an error when a read is late, says `building` while
+ * the index cannot be trusted, and every statement names the index.
  */
 import { Database } from 'bun:sqlite';
 import { describe, expect, it } from 'bun:test';
-import { deadlineIn, err, ok } from '@ferretry/std';
+import { INDEX_BATCH_BYTES, deadlineIn, err, ok } from '@ferretry/std';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import type { Task } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
 import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
-import { FILL_BATCH_BYTES, fillBatchOf, taskIndexBatch } from '../../../daemon/adapters/store/task-search-schema.ts';
 import {
   MAX_TASK_CANDIDATES,
   TaskSearch as RealTaskSearch,
@@ -46,25 +46,40 @@ const portOf = (db: Database) => ({
     }
   },
 });
+/** A vault that knows `secrets` (read at each use, so a secret pushed onto the list changes what is masked AND the fingerprint). */
+const vault = (secrets: readonly string[] = []): ConstructorParameters<typeof RealTaskSearch>[1]['mask'] => {
+  const mask = (text: string): string => secrets.reduce((out, secret) => out.split(secret).join('[masked]'), text);
+  return {
+    read: async fn =>
+      await fn({
+        text: mask,
+        textAsync: async (text: string) => mask(text),
+        fingerprint: () => `fp:${secrets.join('\u0000')}`,
+      } as never),
+  };
+};
 const nowhere = async (): Promise<void> => undefined;
 interface Hooks {
   readonly warn?: (message: string) => void;
   readonly nowMs?: () => number;
-  /** Runs at the turn the fill gives the worker back between two batches. */
+  /** The values the vault masks, read at every use. */
+  readonly secrets?: string[];
+  /** Runs at the turn the job gives the worker back between two batches. */
   readonly pause?: () => Promise<void>;
 }
-/** The search's own options: a clock whose `sleep` is the test's pause, and the warning sink. */
+/** The search's own options: a clock whose `sleep` is the test's pause, the vault, and the warning sink. */
 const optionsOf = (hooks: Hooks = {}): ConstructorParameters<typeof RealTaskSearch>[1] => ({
   clock: {
     nowMs: hooks.nowMs ?? (() => 0),
     sleep: async () => await (hooks.pause ?? nowhere)(),
   },
+  mask: vault(hooks.secrets),
   ...(hooks.warn === undefined ? {} : { warn: hooks.warn }),
 });
 type Page = (sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) => Promise<unknown>;
 /**
- * A search over a stand-in for the worker's page read. The index of an empty file is built as it stands (the marker), so a test
- * of what a SEARCH does with one read need not build it; the tests of the build use {@link RealTaskSearch}.
+ * A search over a stand-in for the worker's page read. The index of an empty file is built as it stands (the state read answers the
+ * vault's fingerprint), so a test of what a SEARCH does with one read need not build it; the tests of the job use {@link RealTaskSearch}.
  */
 class TaskSearch extends RealTaskSearch {
   constructor(port: { readonly page: Page }) {
@@ -72,7 +87,7 @@ class TaskSearch extends RealTaskSearch {
       {
         page: ((sql: string, params?: readonly unknown[], options?: { deadlineMs?: number }) =>
           sql.includes('tasks_fts_state')
-            ? Promise.resolve(ok([{ built: 1 }]))
+            ? Promise.resolve(ok([{ fp: 'fp:', stale: 0, dirty: 0 }]))
             : port.page(sql, params, options)) as never,
         mutate: (async () => err({ kind: 'failed', message: 'not built here' })) as never,
       },
@@ -80,14 +95,49 @@ class TaskSearch extends RealTaskSearch {
     );
   }
 }
+const request = (q: string, more: Partial<TaskSearchRequest> = {}): TaskSearchRequest => ({
+  q,
+  state: 'all',
+  limit: 20,
+  deadline: deadlineIn(10_000),
+  ...more,
+});
+/** The REAL search over a file, its job given no pauses between batches. */
+const realSearch = (db: Database, hooks: Hooks = {}): RealTaskSearch =>
+  new RealTaskSearch(portOf(db) as never, optionsOf(hooks));
+/** The index of a file made current: the job run to its end (a search never runs it). */
+const indexedBy = async (db: Database, hooks: Hooks = {}): Promise<RealTaskSearch> => {
+  const search = realSearch(db, hooks);
+  search.kick();
+  await search.settled();
+  return search;
+};
 const find = async (db: Database, q: string, more: Partial<TaskSearchRequest> = {}) =>
-  await new TaskSearch(portOf(db)).find({ q, state: 'all', limit: 20, deadline: deadlineIn(10_000), ...more });
+  await (await indexedBy(db)).find(request(q, more));
 const idsOf = async (db: Database, q: string, more: Partial<TaskSearchRequest> = {}): Promise<string[]> =>
   (await find(db, q, more)).rows.map(row => row.id);
 const ftsIds = (db: Database): string[] =>
   (db.query('SELECT task_id AS id FROM tasks_fts ORDER BY task_id').all() as { id: string }[]).map(row => row.id);
+const marks = (db: Database): { task_id: string; ver: number; stale: number }[] =>
+  db.query('SELECT task_id, ver, stale FROM tasks_fts_dirty ORDER BY task_id').all() as never;
+const indexed = (db: Database): number => (db.query('SELECT count(*) AS n FROM tasks_fts').get() as { n: number }).n;
+const held = (db: Database, word: string): number =>
+  (db.query('SELECT count(*) AS n FROM tasks_fts WHERE tasks_fts MATCH ?').get(`"${word}"`) as { n: number }).n;
 
-describe('the index follows every write', () => {
+describe('a write marks, the job indexes', () => {
+  it('should only MARK a task when it is written: no text enters the index until the job has masked it', () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Speed up file sync', brief: 'the zebra cache' }));
+    expect(indexed(db)).toBe(0);
+    expect(marks(db)).toEqual([{ task_id: 'F1', ver: 1, stale: 0 }]);
+    db.run("UPDATE tasks SET title = 'Speed up sync' WHERE id = 'F1'");
+    db.run(
+      "INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data) VALUES ('F1', 1, '2026-12-01T00:00:00.000Z', 'lead', 'note', 1, 'a note', '{}')",
+    );
+    expect(marks(db)).toEqual([{ task_id: 'F1', ver: 3, stale: 0 }]);
+    expect(indexed(db)).toBe(0);
+  });
+
   it('should index a new task and find it by title, ask, brief and id', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Speed up file sync', brief: 'the zebra cache' }));
@@ -97,6 +147,7 @@ describe('the index follows every write', () => {
     expect((await idsOf(db, 'build board')).toSorted()).toEqual(['B2', 'F1']);
     expect(await idsOf(db, '&B2')).toEqual(['B2']);
     expect(await idsOf(db, 'nothing here')).toEqual([]);
+    expect(marks(db)).toEqual([]);
   });
 
   it('should find the plural and the clarifications of a task, as the final ranking does', async () => {
@@ -116,6 +167,7 @@ describe('the index follows every write', () => {
   it('should re-index an update, and drop what the update took away', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'alpha' }));
+    expect(await idsOf(db, 'alpha')).toEqual(['F1']);
     db.run("UPDATE tasks SET title = 'bravo' WHERE id = 'F1'");
     expect(await idsOf(db, 'alpha')).toEqual([]);
     expect(await idsOf(db, 'bravo')).toEqual(['F1']);
@@ -149,12 +201,17 @@ describe('the index follows every write', () => {
   it('should leave an archived task out, bring it back when unarchived, and forget a deleted one', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'keeper' }));
+    await indexedBy(db);
+    expect(ftsIds(db)).toEqual(['F1']);
     db.run("UPDATE tasks SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = 'F1'");
+    await indexedBy(db);
     expect(ftsIds(db)).toEqual([]);
     db.run("UPDATE tasks SET archived_at = NULL WHERE id = 'F1'");
+    await indexedBy(db);
     expect(ftsIds(db)).toEqual(['F1']);
     db.run("DELETE FROM tasks WHERE id = 'F1'");
     expect(ftsIds(db)).toEqual([]);
+    expect(marks(db)).toEqual([]);
   });
 
   it('should never find a task by the number of another: a task that shares a cast number with F1 changes nothing of F1', async () => {
@@ -164,6 +221,7 @@ describe('the index follows every write', () => {
     db.run(
       "INSERT INTO tasks SELECT 'F1old', 'F1old', project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, 'Cobalt old', summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic FROM tasks WHERE id = 'F1'",
     );
+    await indexedBy(db);
     expect(ftsIds(db)).toEqual(['F1', 'F1old']);
     expect((await idsOf(db, 'cobalt')).toSorted()).toEqual(['F1', 'F1old']);
     for (const change of [
@@ -182,6 +240,7 @@ describe('the index follows every write', () => {
     const db = open();
     put(db, boardTask({ id: 'F2', title: 'two' }));
     put(db, boardTask({ id: 'B3', title: 'three' }));
+    await indexedBy(db);
     const rows = db
       .query(
         'SELECT n.id AS n, n.task_id AS t, f.rowid AS r FROM tasks_fts_ids n JOIN tasks_fts f ON f.rowid = n.id ORDER BY n.id',
@@ -192,11 +251,73 @@ describe('the index follows every write', () => {
       r: number;
     }[];
     expect(rows.map(row => [row.t, row.n === row.r])).toEqual([
-      ['F2', true],
       ['B3', true],
+      ['F2', true],
     ]);
     db.run("DELETE FROM tasks WHERE id = 'F2'");
     expect(db.query('SELECT task_id FROM tasks_fts_ids').all()).toEqual([{ task_id: 'B3' }]);
+  });
+
+  it('should write under the version it read: a task changed meanwhile keeps its newer mark and is indexed once more', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'alpha' }));
+    let changed = false;
+    const search = new RealTaskSearch(
+      {
+        page: portOf(db).page as never,
+        mutate: (async (mutation: never) => {
+          // Between the job's read and its write the task is changed: the write must find the version moved.
+          if (!changed) {
+            changed = true;
+            db.run("UPDATE tasks SET title = 'bravo' WHERE id = 'F1'");
+          }
+          return await portOf(db).mutate(mutation);
+        }) as never,
+      },
+      optionsOf(),
+    );
+    search.kick();
+    await search.settled();
+    expect(await idsOf(db, 'alpha')).toEqual([]);
+    expect(await idsOf(db, 'bravo')).toEqual(['F1']);
+    expect(marks(db)).toEqual([]);
+  });
+});
+
+describe('the index holds the vault’s MASKED text only', () => {
+  const key = 'sk-live-0123456789abcdef';
+
+  it('should mask the whole text of every field before it is written, so the secret is in no row, a neighbour of it is kept, and a search for it finds nothing', async () => {
+    const db = open();
+    // A secret deep in a very long brief, split by nothing: the old cut would have landed in or beside it.
+    put(
+      db,
+      boardTask({
+        id: 'F1',
+        title: `Title with ${key}`,
+        brief: `${'filler '.repeat(20_000)}the key is ${key} neighbourword`,
+      }),
+    );
+    const search = await indexedBy(db, { secrets: [key] });
+    expect(held(db, key)).toBe(0);
+    expect(held(db, 'sk')).toBe(0);
+    expect(held(db, 'neighbourword')).toBe(1);
+    expect((await search.find(request(key))).rows).toEqual([]);
+    expect((await search.find(request('neighbourword'))).rows.map(row => row.id)).toEqual(['F1']);
+    const excerpt = (await search.excerpts(['F1'], 'neighbourword', deadlineIn(5_000))).get('F1');
+    expect(excerpt?.fbody).toContain('neighbourword');
+    expect(excerpt?.fbody).not.toContain(key);
+  });
+
+  it('should keep a word that only looks like a secret, when the secret is another one', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Greek μέσος', brief: 'plain' }));
+    expect(await idsOf(db, 'μέσος')).toEqual(['F1']);
+    const other = realSearch(db, { secrets: ['μέσοσ'] });
+    other.kick();
+    await other.settled();
+    // The mask replaced only the secret's own token: the other word, folded differently in JavaScript and SQLite, is still found.
+    expect((await other.find(request('μέσος'))).rows.map(row => row.id)).toEqual(['F1']);
   });
 });
 
@@ -212,19 +333,9 @@ const legacyFile = (): { readonly db: Database; readonly tail: () => void } => {
     },
   };
 };
-const request = (q: string, more: Partial<TaskSearchRequest> = {}): TaskSearchRequest => ({
-  q,
-  state: 'all',
-  limit: 20,
-  deadline: deadlineIn(10_000),
-  ...more,
-});
-/** The REAL search over a file, its fill given no pauses between batches. */
-const realSearch = (db: Database, hooks: Hooks = {}): RealTaskSearch =>
-  new RealTaskSearch(portOf(db) as never, optionsOf(hooks));
 /**
- * The ids found by the REAL search of a file whose index was never filled: its first search only STARTS the fill (and answers that
- * it is being built), the test waits for the job, and the next search answers.
+ * The ids found by the REAL search of a file whose index was never built: its first search only STARTS the job (and answers that the
+ * index is being built), the test waits for the job, and the next search answers.
  */
 const builtIds = async (db: Database, q: string): Promise<string[]> => {
   const search = realSearch(db);
@@ -246,10 +357,10 @@ const legacyTasks = (count: number): { readonly db: Database; readonly tail: () 
   file.tail();
   return file;
 };
-const indexed = (db: Database): number => (db.query('SELECT count(*) AS n FROM tasks_fts').get() as { n: number }).n;
+const BUILDING = { rows: [], more: false, partial: true, building: true as const };
 
 describe('a file that already holds tasks when the index is added', () => {
-  it('should open, and fill the index in the background, from every shape of legacy body', async () => {
+  it('should open, and index in the background, from every shape of legacy body', async () => {
     const { db, tail } = legacyFile();
     put(db, boardTask({ id: 'F1', title: 'old task', clarifications: [{ text: 'objectword', at: 'x' }] as never }));
     legacyRow(db, 'F2', 'Bare title', '{"clarifications":["legacy note"]}');
@@ -270,7 +381,7 @@ describe('a file that already holds tasks when the index is added', () => {
     legacyRow(db, 'F7', 'Garbage title', '{ not json at all');
     legacyRow(db, 'F8', 'Number body', '7');
     expect(tail).not.toThrow();
-    expect(await realSearch(db).find(request('old'))).toEqual({ rows: [], more: false, partial: true, building: true });
+    expect(await realSearch(db).find(request('old'))).toEqual(BUILDING);
     expect(await builtIds(db, 'old')).toEqual(['F1']);
     expect(await builtIds(db, 'objectword')).toEqual(['F1']);
     expect(await builtIds(db, 'legacy')).toEqual(['F2']);
@@ -287,7 +398,7 @@ describe('a file that already holds tasks when the index is added', () => {
     expect(ftsIds(db)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F8']);
   });
 
-  it('should keep every write working while the index is not yet filled, and fill it the same either way', async () => {
+  it('should keep every write working while the index is not yet built, and build it the same either way', async () => {
     const { db, tail } = legacyFile();
     legacyRow(db, 'F1', 'before', '{}');
     tail();
@@ -301,7 +412,7 @@ describe('a file that already holds tasks when the index is added', () => {
     expect(ftsIds(db)).toEqual(['F1', 'F2']);
   });
 
-  it('should NEVER fill inside a search: it answers building at once while the fill is stuck, and starts one fill only', async () => {
+  it('should NEVER index inside a search: it answers building at once while the job is stuck, and starts one job only', async () => {
     const { db, tail } = legacyFile();
     legacyRow(db, 'F1', 'before', '{}');
     tail();
@@ -309,29 +420,29 @@ describe('a file that already holds tasks when the index is added', () => {
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    let fills = 0;
+    let writes = 0;
     const slow = new RealTaskSearch(
       {
         page: portOf(db).page as never,
         mutate: (async (mutation: never) => {
-          fills += 1;
+          writes += 1;
           await gate;
           return await portOf(db).mutate(mutation);
         }) as never,
       },
       optionsOf(),
     );
-    expect(await slow.find(request('before'))).toEqual({ rows: [], more: false, partial: true, building: true });
-    expect(await slow.find(request('before'))).toEqual({ rows: [], more: false, partial: true, building: true });
-    // The fill is blocked and the search's deadline is ten seconds: both answered at once, so neither waited for it.
-    expect(fills).toBe(1);
+    expect(await slow.find(request('before'))).toEqual(BUILDING);
+    expect(await slow.find(request('before'))).toEqual(BUILDING);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // The job is blocked and the search's deadline is ten seconds: both answered at once, so neither waited for it.
+    expect(writes).toBe(1);
     release();
     await slow.settled();
     expect((await slow.find(request('before'))).rows).toHaveLength(1);
-    expect(fills).toBe(1);
   });
 
-  it('should say partial, and start nothing, when even the marker cannot be read', async () => {
+  it('should say partial, and start nothing, when even the state cannot be read', async () => {
     const marker = new RealTaskSearch(
       {
         page: (async (sql: string) => (sql.includes('tasks_fts_state') ? err({ kind: 'busy' }) : ok([]))) as never,
@@ -342,34 +453,31 @@ describe('a file that already holds tasks when the index is added', () => {
     expect(await marker.find(request('before'))).toEqual({ rows: [], more: false, partial: true });
   });
 
-  it('should fill in batches of 200 in the board order, giving the worker back between them', async () => {
+  it('should index in batches of 200 in the board order, giving the worker back between them', async () => {
     const { db } = legacyTasks(450);
     const seen: number[] = [];
-    const search = realSearch(db, { pause: async () => void seen.push(indexed(db)) });
-    await search.find(request('plain'));
-    await search.settled();
-    // After each of the first two batches the worker was handed back: 200 then 400 tasks were indexed, never the 450 at once.
-    expect(seen).toEqual([200, 400]);
-    expect(indexed(db)).toBe(450);
+    const search = await indexedBy(db, { pause: async () => void seen.push(indexed(db)) });
+    // After each batch the worker was handed back: 200, 400, then the last 50; never the 450 at once.
+    expect(seen).toEqual([200, 400, 450]);
     const numbers = db.query('SELECT task_id FROM tasks_fts_ids ORDER BY id').all() as { task_id: string }[];
     expect(numbers.map(row => row.task_id)).toEqual(numbers.map(row => row.task_id).toSorted());
     expect((await search.find(request('plain', { limit: 1 }))).rows).toHaveLength(1);
   });
 
-  it('should index a task written while the fill runs once, whichever of the two got to it first', async () => {
+  it('should index a task written while the job runs once, whichever of the two got to it first', async () => {
     const { db } = legacyTasks(450);
     let step = 0;
     const search = realSearch(db, {
       pause: async () => {
         step += 1;
         if (step === 1) {
-          // Between two batches: a task the job has not reached is touched (its trigger indexes it), and a new task is created.
+          // Between two batches: a task the job has not reached is touched, and a new task is created.
           db.run("UPDATE tasks SET title = 'touched early' WHERE id = 'F0450'");
           put(db, boardTask({ id: 'F9999', title: 'created midway' }));
         }
       },
     });
-    await search.find(request('plain'));
+    search.kick();
     await search.settled();
     expect(indexed(db)).toBe(451);
     expect(db.query('SELECT task_id FROM tasks_fts GROUP BY task_id HAVING count(*) > 1').all()).toEqual([]);
@@ -382,86 +490,221 @@ describe('a file that already holds tasks when the index is added', () => {
     const { db } = legacyTasks(450);
     const warnings: string[] = [];
     let clock = 1_000;
-    let batches = 0;
+    let writes = 0;
     const flaky = new RealTaskSearch(
       {
         page: portOf(db).page as never,
         mutate: (async (mutation: never) => {
-          batches += 1;
-          return batches === 2 ? err({ kind: 'failed', message: 'disk full' }) : await portOf(db).mutate(mutation);
+          writes += 1;
+          // The first write is the reseed, the second the first batch, the third fails.
+          return writes === 3 ? err({ kind: 'failed', message: 'disk full' }) : await portOf(db).mutate(mutation);
         }) as never,
       },
       optionsOf({ nowMs: () => clock, warn: message => void warnings.push(message) }),
     );
-    expect(await flaky.find(request('plain'))).toMatchObject({ partial: true, building: true });
+    expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('could not be filled');
+    expect(warnings).toEqual([
+      'the task search index could not be kept current: a batch of the task search index failed: failed',
+    ]);
     expect(indexed(db)).toBe(200);
     // Within the retry delay a search starts nothing; after it the job goes on from the 200th task, not from the first.
-    expect(await flaky.find(request('plain'))).toMatchObject({ building: true });
+    expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
-    expect(batches).toBe(2);
+    expect(writes).toBe(3);
     clock += 31_000;
-    expect(await flaky.find(request('plain'))).toMatchObject({ building: true });
+    expect(await flaky.find(request('plain'))).toEqual(BUILDING);
     await flaky.settled();
-    expect(batches).toBe(4);
     expect(indexed(db)).toBe(450);
     expect((await flaky.find(request('plain'))).rows).toHaveLength(20);
   });
 
-  it('should fail the job, not the search, when the fill cannot even read where it is', async () => {
+  it('should fail the job, not the search, when the job cannot read its tasks, and say so when the failure is not an Error', async () => {
     const { db } = legacyTasks(3);
     const warnings: string[] = [];
     const unreadable = new RealTaskSearch(
       {
         page: (async (sql: string, params?: readonly unknown[]) =>
-          sql.includes('IN (?, ?)') ? err({ kind: 'busy' }) : await portOf(db).page(sql, params)) as never,
+          sql.includes('FROM tasks r WHERE r.id IN')
+            ? err({ kind: 'busy' })
+            : await portOf(db).page(sql, params)) as never,
         mutate: portOf(db).mutate as never,
       },
       optionsOf({ warn: message => void warnings.push(message) }),
     );
-    expect(await unreadable.find(request('plain'))).toMatchObject({ partial: true, building: true });
+    expect(await unreadable.find(request('plain'))).toEqual(BUILDING);
     await unreadable.settled();
-    expect(warnings[0]).toContain('could not be read');
+    expect(warnings[0]).toContain('could not read its tasks');
     expect(indexed(db)).toBe(0);
+    const strange = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf({ warn: message => void warnings.push(message) }),
+      mask: {
+        read: async () => {
+          throw 'vault locked';
+        },
+      },
+    });
+    strange.kick();
+    await strange.settled();
+    expect(warnings.at(-1)).toBe('the task search index could not be kept current: vault locked');
+    // Not a failure of the search but of the job; a read with no state to read says the same to the search.
+    expect(warnings).toHaveLength(2);
   });
 
-  it('should find the state it was stopped in, and do nothing when the marker says the index is whole', async () => {
+  it('should read what the index is under from the state, and be quiet when nothing is behind', async () => {
     const { db } = legacyTasks(3);
-    db.run("INSERT INTO tasks_fts_state (name, value) VALUES ('built', '1')");
-    let mutations = 0;
-    const search = new RealTaskSearch(
+    const search = await indexedBy(db);
+    let writes = 0;
+    const quiet = new RealTaskSearch(
       {
-        // The search's own marker read sees nothing, so it starts the job; the job reads the marker and stops.
-        page: (async (sql: string, params?: readonly unknown[]) =>
-          sql.includes('LIMIT 1') ? ok([]) : await portOf(db).page(sql, params)) as never,
+        page: portOf(db).page as never,
         mutate: (async () => {
-          mutations += 1;
+          writes += 1;
         }) as never,
       },
       optionsOf(),
     );
-    await search.find(request('plain'));
-    await search.settled();
-    expect(mutations).toBe(0);
-    expect((await search.find(request('plain'))).rows).toHaveLength(0);
+    quiet.kick();
+    await quiet.settled();
+    expect(writes).toBe(0);
+    expect((await search.find(request('plain'))).rows).toHaveLength(3);
   });
 
-  it('should fill one batch the same twice, and repair an index that lost its rows', async () => {
+  it('should read a task that does not fit the worker’s page in halves, and one that alone does not in slices: its whole text is masked and indexed', async () => {
     const db = open();
-    put(db, boardTask({ id: 'F1', title: 'Rebuild marmot' }));
-    put(db, boardTask({ id: 'F2', title: 'Rebuild other' }));
-    const run = (): void => {
-      for (const statement of taskIndexBatch('', undefined, true)) db.run(statement.sql, statement.params as never);
-    };
-    run();
-    run();
-    expect((await idsOf(db, 'rebuild')).toSorted()).toEqual(['F1', 'F2']);
-    db.run('DELETE FROM tasks_fts');
-    expect(await idsOf(db, 'rebuild')).toEqual([]);
-    run();
-    expect(await idsOf(db, 'marmot')).toEqual(['F1']);
+    const tail = `${'x'.repeat(40_000)} lastwordofthebrief`;
+    for (const n of [1, 2, 3])
+      put(db, boardTask({ id: `F${n}`, title: `Heavy ${n}`, brief: `${'y'.repeat(100)} ${tail}${n}` }));
+    const sizes: number[] = [];
+    const small = new RealTaskSearch(
+      {
+        page: (async (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes('FROM tasks r WHERE r.id IN') && sql.includes('json_extract')) {
+            sizes.push(params?.length ?? 0);
+            return err({ kind: 'too-large', bytes: 9, cap: 1 });
+          }
+          return await portOf(db).page(sql, params);
+        }) as never,
+        mutate: portOf(db).mutate as never,
+      },
+      optionsOf(),
+    );
+    small.kick();
+    await small.settled();
+    // The batch was halved down to one task at a time, and each was read whole in slices.
+    expect(sizes.slice(0, 5)).toEqual([3, 2, 1, 1, 1]);
+    expect(indexed(db)).toBe(3);
+    expect((await small.find(request('lastwordofthebrief2'))).rows.map(row => row.id)).toEqual(['F2']);
+  });
+
+  it('should leave a task that was deleted while its text was read in slices out, and say nothing of it', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Gone soon' }));
+    const small = new RealTaskSearch(
+      {
+        page: (async (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes('FROM tasks r WHERE r.id IN') && sql.includes('json_extract'))
+            return err({ kind: 'too-large', bytes: 9, cap: 1 });
+          // The metadata read finds the task gone.
+          if (sql.includes('FROM tasks r WHERE r.id IN')) return ok([]);
+          return await portOf(db).page(sql, params);
+        }) as never,
+        mutate: portOf(db).mutate as never,
+      },
+      optionsOf(),
+    );
+    small.kick();
+    await small.settled();
+    expect(indexed(db)).toBe(0);
+    expect(marks(db)).toEqual([]);
+  });
+});
+
+describe('a value the vault learns', () => {
+  const key = 'tapir-secret-value-77';
+
+  it('should make every task stale: building until the job has masked them again, and the value is then in no row and no hit', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Tapir notes', brief: `the key is ${key} and nothing else` }));
+    const secrets: string[] = [];
+    const search = await indexedBy(db, { secrets });
+    expect((await search.find(request('tapir'))).rows.map(row => row.id)).toEqual(['F1']);
+    expect(held(db, 'tapir')).toBe(1);
+    expect(held(db, 'secret')).toBe(1);
+    secrets.push(key);
+    // The values moved: the index is not trusted, nothing is shown, and the job is started.
+    expect(await search.find(request('tapir'))).toEqual(BUILDING);
+    await search.settled();
+    expect(marks(db)).toEqual([]);
+    const done = await search.find(request('tapir'));
+    expect(done.rows.map(row => row.id)).toEqual(['F1']);
+    expect(done.building).toBeUndefined();
+    expect(held(db, 'secret')).toBe(0);
+    expect((await search.find(request(key))).rows).toEqual([]);
+  });
+
+  it('should make a search that was already reading building, never a hit, when the vault learns it before the search answers', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Numbat pending', brief: `holding ${key}` }));
+    const secrets: string[] = [];
+    await indexedBy(db, { secrets });
+    let learned = false;
+    const late = new RealTaskSearch(
+      {
+        page: (async (sql: string, params?: readonly unknown[]) => {
+          // The candidates are read, then the vault learns the value before the search names the values it holds.
+          if (sql.includes('FROM tasks WHERE id IN') && !learned) {
+            learned = true;
+            secrets.push(key);
+          }
+          return await portOf(db).page(sql, params);
+        }) as never,
+        mutate: portOf(db).mutate as never,
+      },
+      optionsOf({ secrets }),
+    );
+    expect(await late.find(request('numbat'))).toEqual(BUILDING);
+    await late.settled();
+    expect((await late.find(request('numbat'))).rows.map(row => row.id)).toEqual(['F1']);
+    expect(held(db, 'holding')).toBe(1);
+    expect(held(db, 'tapir')).toBe(0);
+  });
+
+  it('should keep answering from the last masked rows while a write waits for the job, and the job brings the write in', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Quokka before' }));
+    const search = await indexedBy(db);
+    put(db, boardTask({ id: 'F2', title: 'Quokka after' }));
+    const during = await search.find(request('quokka'));
+    expect(during.building).toBeUndefined();
+    expect(during.rows.map(row => row.id)).toEqual(['F1']);
+    await search.settled();
+    expect((await search.find(request('quokka'))).rows.map(row => row.id).toSorted()).toEqual(['F1', 'F2']);
+  });
+
+  it('should fail the search, not guess, when the vault cannot say what it holds', async () => {
+    const db = open();
+    put(db, boardTask({ id: 'F1', title: 'Pika one' }));
+    await indexedBy(db);
+    const closed = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf(),
+      mask: {
+        read: async () => {
+          throw new Error('locked');
+        },
+      },
+    });
+    const refused = await closed.find(request('pika')).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(BoardUnavailableError);
+    const silent = new RealTaskSearch(portOf(db) as never, {
+      ...optionsOf(),
+      mask: {
+        read: async () => {
+          throw 'plain words';
+        },
+      },
+    });
+    expect(await silent.find(request('pika')).catch((error: unknown) => error)).toBeInstanceOf(BoardUnavailableError);
   });
 });
 
@@ -482,7 +725,7 @@ describe('the search', () => {
     expect(reads).toBe(0);
   });
 
-  it('should rank a title match above a match in the brief, and give the rows the answer needs', async () => {
+  it('should rank a title match above a match in the brief, give the rows the answer needs, and carry no text of the long fields', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Other', brief: 'mentions cache once' }));
     put(db, boardTask({ id: 'F2', title: 'cache layer' }));
@@ -490,8 +733,7 @@ describe('the search', () => {
     expect(hits.rows.map(row => row.id)).toEqual(['F2', 'F1']);
     expect(hits).toMatchObject({ more: false, partial: false });
     expect(hits.rows[1]).toMatchObject({ id: 'F1', title: 'Other', owner: 'lead', dropped: 0 });
-    expect(hits.rows[1]?.fbody).toContain('mentions cache once');
-    expect(hits.rows[1]?.flong).toBe(0);
+    expect(Object.keys(hits.rows[1] ?? {})).not.toEqual(expect.arrayContaining(['fbody', 'fnotes', 'flong']));
   });
 
   it('should hold ONE window and ONE order: three equal cards come out the same however many are asked for', async () => {
@@ -526,6 +768,7 @@ describe('the search', () => {
   it('should never ask for more candidates than the window it was given', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared' }));
+    await indexedBy(db);
     const seen: unknown[][] = [];
     const search = new TaskSearch({
       page: async (sql, params) => {
@@ -572,11 +815,15 @@ describe('the search', () => {
     expect(await idsOf(db, 'quartz', { topic: 'lead/A8' })).toEqual([]);
   });
 
-  it('should keep what it read and say partial when the candidates are late, and answer partial when the index is', async () => {
+  it('should keep what it read and say partial when the candidates are late, and answer partial when the state is', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared one' }));
+    await indexedBy(db);
     for (const kind of ['timeout', 'busy'] as const) {
-      const first = new TaskSearch({ page: async () => err({ kind }) });
+      const first = new RealTaskSearch(
+        { page: (async () => err({ kind })) as never, mutate: portOf(db).mutate as never },
+        optionsOf(),
+      );
       expect(await first.find({ q: 'x', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).toEqual({
         rows: [],
         more: false,
@@ -600,21 +847,22 @@ describe('the search', () => {
   it('should keep the named task when the window read is late, and the window when the named one is', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared one' }));
+    await indexedBy(db);
     const flaky = (lateWhen: (sql: string) => boolean) =>
       new TaskSearch({
         page: async (sql, params) =>
           lateWhen(sql) ? err({ kind: 'timeout' }) : ok(db.query(sql).all(...((params ?? []) as never[])) as never),
       });
-    const request = { q: 'shared', state: 'all', limit: 5, named: 'F1', deadline: deadlineIn(1_000) } as const;
-    const windowLate = await flaky(sql => sql.includes('ORDER BY')).find(request);
+    const named = { q: 'shared', state: 'all', limit: 5, named: 'F1', deadline: deadlineIn(1_000) } as const;
+    const windowLate = await flaky(sql => sql.includes('ORDER BY')).find(named);
     expect(windowLate.rows.map(row => row.id)).toEqual(['F1']);
     expect(windowLate.partial).toBe(true);
-    const namedLate = await flaky(sql => sql.includes('AND rowid = (SELECT')).find(request);
+    const namedLate = await flaky(sql => sql.includes('AND rowid = (SELECT')).find(named);
     expect(namedLate.rows.map(row => row.id)).toEqual(['F1']);
     expect(namedLate.partial).toBe(true);
   });
 
-  it('should answer partial at once, reading nothing, for a budget already spent', async () => {
+  it('should answer partial at once, reading nothing, for a budget already spent or one below the least a read may be given', async () => {
     let reads = 0;
     const search = new TaskSearch({
       page: async () => {
@@ -622,21 +870,33 @@ describe('the search', () => {
         return ok([]);
       },
     });
-    const answer = await search.find({ q: 'x', state: 'all', limit: 5, deadline: { remainingMs: () => 0 } });
-    expect(answer).toEqual({ rows: [], more: false, partial: true });
+    expect(await search.find({ q: 'x', state: 'all', limit: 5, deadline: { remainingMs: () => 0 } })).toEqual({
+      rows: [],
+      more: false,
+      partial: true,
+    });
+    expect(await search.find({ q: 'x', state: 'all', limit: 5, deadline: { remainingMs: () => 5 } })).toEqual({
+      rows: [],
+      more: false,
+      partial: true,
+    });
     expect(reads).toBe(0);
   });
 
   it('should refuse with the board’s unavailable answer a read that failed for another reason', async () => {
-    const search = new TaskSearch({ page: async () => err({ kind: 'failed', message: 'disk' }) });
-    await expect(search.find({ q: 'x', state: 'all', limit: 5, deadline: deadlineIn(1_000) })).rejects.toBeInstanceOf(
+    const search = new RealTaskSearch(
+      { page: (async () => err({ kind: 'failed', message: 'disk' })) as never, mutate: portOf(open()).mutate as never },
+      optionsOf(),
+    );
+    expect(await search.find(request('x', { limit: 5 })).catch((error: unknown) => error)).toBeInstanceOf(
       BoardUnavailableError,
     );
   });
 
-  it('should halve a candidate read that comes back too large, and skip one task that alone is too large', async () => {
+  it('should halve a candidate read that comes back too large, and leave out one task that alone is too large, saying partial', async () => {
     const db = open();
     for (const n of [1, 2, 3, 4, 5]) put(db, boardTask({ id: `F${n}`, title: 'shared' }));
+    await indexedBy(db);
     const reads: number[] = [];
     const small = new TaskSearch({
       page: async (sql, params) => {
@@ -665,6 +925,7 @@ describe('the search', () => {
   it('should hand each read what is left of ONE budget', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'shared' }));
+    await indexedBy(db);
     const seen: (number | undefined)[] = [];
     const search = new TaskSearch({
       page: async (sql, params, options) => {
@@ -678,59 +939,11 @@ describe('the search', () => {
   });
 });
 
-describe('the plan', () => {
-  const plans = (request: Partial<TaskSearchRequest>): string[] => {
-    const db = open();
-    const sql = taskSearchPlans({ q: 'x', state: 'all', limit: 5, deadline: deadlineIn(1_000), ...request }, '"x"*');
-    const plan = (statement: string, params: readonly unknown[]): string =>
-      (db.query(`EXPLAIN QUERY PLAN ${statement}`).all(...(params as never[])) as { detail: string }[])
-        .map(row => row.detail)
-        .join('\n');
-    return [sql.page, ...(sql.named === undefined ? [] : [sql.named])].map(statement =>
-      plan(statement.sql, statement.params),
-    );
-  };
-
-  it('should name the full-text index and never scan the tasks table', () => {
-    for (const request of [
-      {},
-      { state: 'open' as const },
-      { state: 'closed' as const },
-      { project: 'p' },
-      { closedSince: '2026-01-01T00:00:00.000Z' },
-      { closedSince: '2026-01-01T00:00:00.000Z', olderOnly: true },
-      { named: 'F1' },
-    ]) {
-      for (const plan of plans(request)) {
-        expect(plan).toContain('VIRTUAL TABLE INDEX');
-        expect(plan).not.toMatch(/SCAN tasks\b(?!_)/u);
-      }
-    }
-  });
-
-  it('should seek a topic’s key with an equality on its index, and walk the tree by `tasks_parent`', () => {
-    for (const plan of plans({ topic: 'lead/A7' })) {
-      expect(plan).toContain('VIRTUAL TABLE INDEX');
-      expect(plan).toMatch(/SEARCH tasks USING (?:COVERING )?INDEX tasks_topic \(topic=\?\)/u);
-      expect(plan).not.toMatch(/SCAN (?:tasks|c)\b(?! USING)/u);
-    }
-  });
-});
-
 /** A long text of distinct words, so its index cost follows its length (a repeated phrase hides what a long brief costs). */
 const longText = (words: number, seed = 1): string =>
   Array.from({ length: words }, (_, k) => `w${((k * 7919 + seed) % 100003).toString(36)}`).join(' ');
 
-describe('the fill is bounded by WORK, not by the number of tasks', () => {
-  it('should take at most FILL_BATCH_BYTES of text in one batch, whatever the number of tasks, and a task longer than that alone', () => {
-    const row = (idk: string, weight: number) => ({ idk, weight });
-    expect(fillBatchOf([])).toEqual([]);
-    expect(fillBatchOf([row('a', 10), row('b', 10)])).toEqual([row('a', 10), row('b', 10)]);
-    const half = FILL_BATCH_BYTES / 2;
-    expect(fillBatchOf([row('a', half), row('b', half), row('c', 1)]).map(r => r.idk)).toEqual(['a', 'b']);
-    expect(fillBatchOf([row('a', FILL_BATCH_BYTES * 4), row('b', 1)]).map(r => r.idk)).toEqual(['a']);
-  });
-
+describe('the job is bounded by WORK, not by the number of tasks', () => {
   it('should hand the worker back after every few long briefs, never after 200 of them: a point read waits for one bounded batch', async () => {
     const { db, tail } = legacyFile();
     // 60 tasks with a 60,000-character brief each: 200 of them in one batch would be 12 MB of text in one transaction.
@@ -743,69 +956,95 @@ describe('the fill is bounded by WORK, not by the number of tasks', () => {
       );
     tail();
     const seen: number[] = [];
-    const search = realSearch(db, { pause: async () => void seen.push(indexed(db)) });
-    await search.find(request('long'));
-    await search.settled();
+    const search = await indexedBy(db, { pause: async () => void seen.push(indexed(db)) });
     const steps = seen.map((count, at) => count - (seen[at - 1] ?? 0));
     expect(indexed(db)).toBe(60);
     expect(steps.length).toBeGreaterThan(10);
-    // Each batch indexed at most FILL_BATCH_BYTES of brief (60,000 characters a task: three at the most), and never 200 tasks.
-    expect(Math.max(...steps)).toBeLessThanOrEqual(Math.max(1, Math.floor(FILL_BATCH_BYTES / 60_000)) + 1);
+    // Each batch took at most INDEX_BATCH_BYTES of text (60,000 characters a task: two at the most plus one over), never 200 tasks.
+    expect(Math.max(...steps)).toBeLessThanOrEqual(Math.max(1, Math.floor(INDEX_BATCH_BYTES / 60_000)) + 1);
     expect((await search.find(request('long', { limit: 1 }))).rows).toHaveLength(1);
-  });
-
-  it('should still fill short tasks 200 to a batch', async () => {
-    const { db } = legacyTasks(450);
-    const seen: number[] = [];
-    const search = realSearch(db, { pause: async () => void seen.push(indexed(db)) });
-    await search.find(request('plain'));
-    await search.settled();
-    expect(seen).toEqual([200, 400]);
   });
 });
 
-describe('a long text is never cut here: a candidate carries a short text whole and nothing of a long one', () => {
-  const brief = `${longText(1_500)} sunflowerdiagram ${'x'.repeat(70_000)} ${longText(1_500, 7)}`;
+describe('what a hit shows is cut from the masked index', () => {
+  const brief = `${longText(1_500)} sunflowerdiagram ${'x'.repeat(70_000)} ${longText(1_500, 7)} tailmarker`;
 
-  it('should say a task is long, carry no text of it, and still find it by a word in its long text', async () => {
+  it('should cut the excerpt of the tasks of a page around the words, whole whatever the length of the text, and leave out what it does not hold', async () => {
     const db = open();
     put(db, boardTask({ id: 'F1', title: 'Plain', brief }));
     put(db, boardTask({ id: 'F2', title: 'Short one', brief: 'sunflowerdiagram in a short brief' }));
-    const hits = await find(db, 'sunflowerdiagram');
+    const search = await indexedBy(db);
+    const hits = await search.find(request('sunflowerdiagram'));
     expect(hits.partial).toBe(false);
-    const long = hits.rows.find(row => row.id === 'F1');
-    const short = hits.rows.find(row => row.id === 'F2');
-    expect(long).toMatchObject({ fbody: '', flong: 1 });
-    expect(short?.fbody).toContain('sunflowerdiagram in a short brief');
-    expect(short?.flong).toBe(0);
+    expect(hits.rows.map(row => row.id).toSorted()).toEqual(['F1', 'F2']);
+    const excerpts = await search.excerpts(['F1', 'F2', 'F9'], 'sunflowerdiagram', deadlineIn(10_000));
+    expect([...excerpts.keys()].toSorted()).toEqual(['F1', 'F2']);
+    expect(excerpts.get('F2')?.fbody).toContain('sunflowerdiagram in a short brief');
+    expect(excerpts.get('F1')?.fbody).toContain('sunflowerdiagram');
+    expect((excerpts.get('F1')?.fbody ?? '').length).toBeLessThanOrEqual(300);
+    // A word at the very end of a text the length of a book is found, and shown, like any other.
+    const end = await search.excerpts(['F1'], 'tailmarker', deadlineIn(10_000));
+    expect(end.get('F1')?.fbody).toContain('tailmarker');
   });
 
-  it('should read the whole text of the tasks of a page, uncut', async () => {
+  it('should ask for nothing when there are no tasks or no words, and leave an excerpt out when its read is late or too large', async () => {
     const db = open();
-    put(db, boardTask({ id: 'F1', title: 'Plain', brief }));
-    const texts = await new TaskSearch(portOf(db)).texts(['F1', 'F9'], deadlineIn(10_000));
-    expect([...texts.keys()]).toEqual(['F1']);
-    expect(texts.get('F1')?.fbody).toContain(brief);
-  });
-
-  it('should halve a read of texts that comes back too large, and leave out one text that alone is too large', async () => {
-    const db = open();
-    for (const n of [1, 2, 3]) put(db, boardTask({ id: `F${n}`, title: 'shared', brief: `word ${n}` }));
-    const sizes: number[] = [];
-    const halving = new TaskSearch({
+    put(db, boardTask({ id: 'F1', title: 'Plain', brief: 'wordhere' }));
+    await indexedBy(db);
+    let reads = 0;
+    const counting = new TaskSearch({
       page: async (sql, params) => {
-        sizes.push(params?.length ?? 0);
-        return (params?.length ?? 0) > 1
-          ? err({ kind: 'too-large', bytes: 9, cap: 1 })
-          : ok(db.query(sql).all(...((params ?? []) as never[])) as never);
+        reads += 1;
+        return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
       },
     });
-    const texts = await halving.texts(['F1', 'F2', 'F3'], deadlineIn(10_000));
-    expect([...texts.keys()].toSorted()).toEqual(['F1', 'F2', 'F3']);
-    expect(sizes[0]).toBe(3);
-    const alone = new TaskSearch({ page: async () => err({ kind: 'too-large', bytes: 9, cap: 1 }) });
-    expect((await alone.texts(['F1'], deadlineIn(10_000))).size).toBe(0);
-    const late = new TaskSearch({ page: async () => err({ kind: 'timeout' }) });
-    expect((await late.texts(['F1'], deadlineIn(10_000))).size).toBe(0);
+    expect((await counting.excerpts([], 'wordhere', deadlineIn(1_000))).size).toBe(0);
+    expect((await counting.excerpts(['F1'], ' -- ', deadlineIn(1_000))).size).toBe(0);
+    expect(reads).toBe(0);
+    for (const kind of ['timeout', 'too-large'] as const) {
+      const late = new TaskSearch({
+        page: async () => err(kind === 'timeout' ? { kind } : { kind, bytes: 9, cap: 1 }),
+      });
+      expect((await late.excerpts(['F1'], 'wordhere', deadlineIn(1_000))).size).toBe(0);
+    }
+  });
+});
+
+describe('the plan', () => {
+  const plans = (more: Partial<TaskSearchRequest>): string[] => {
+    const db = open();
+    const sql = taskSearchPlans({ q: 'x', state: 'all', limit: 5, deadline: deadlineIn(1_000), ...more }, '"x"*');
+    const plan = (statement: string, params: readonly unknown[]): string =>
+      (db.query(`EXPLAIN QUERY PLAN ${statement}`).all(...(params as never[])) as { detail: string }[])
+        .map(row => row.detail)
+        .join('\n');
+    return [sql.page, ...(sql.named === undefined ? [] : [sql.named])].map(statement =>
+      plan(statement.sql, statement.params),
+    );
+  };
+
+  it('should name the full-text index and never scan the tasks table', () => {
+    for (const more of [
+      {},
+      { state: 'open' as const },
+      { state: 'closed' as const },
+      { project: 'p' },
+      { closedSince: '2026-01-01T00:00:00.000Z' },
+      { closedSince: '2026-01-01T00:00:00.000Z', olderOnly: true },
+      { named: 'F1' },
+    ]) {
+      for (const plan of plans(more)) {
+        expect(plan).toContain('VIRTUAL TABLE INDEX');
+        expect(plan).not.toMatch(/SCAN tasks\b(?!_)/u);
+      }
+    }
+  });
+
+  it('should seek a topic’s key with an equality on its index, and walk the tree by `tasks_parent`', () => {
+    for (const plan of plans({ topic: 'lead/A7' })) {
+      expect(plan).toContain('VIRTUAL TABLE INDEX');
+      expect(plan).toMatch(/SEARCH tasks USING (?:COVERING )?INDEX tasks_topic \(topic=\?\)/u);
+      expect(plan).not.toMatch(/SCAN (?:tasks|c)\b(?! USING)/u);
+    }
   });
 });

@@ -21,7 +21,7 @@ let rig: AsksRig;
 let search: AskSearch;
 
 beforeAll(async () => {
-  rig = await asksRig();
+  rig = await asksRig({ secrets: ['sk-live-0123456789abcdef'] });
   const api = rig.service().view('plugin-a');
   for (let n = 1; n <= AGENDAS; n += 1) {
     const pick = (offset: number): string => WORDS[(n * 7 + offset * 13) % WORDS.length] as string;
@@ -41,9 +41,19 @@ beforeAll(async () => {
   }
   search = new AskSearch({
     store: rig.store(),
-    clock: { now: () => '2030-01-01T00:00:00.000Z' },
-    redaction: vaultLikeRedaction(['sk-live-0123456789abcdef']),
+    clock: {
+      now: () => '2030-01-01T00:00:00.000Z',
+      nowMs: () => Date.now(),
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    redaction: vaultLikeRedaction(rig.secrets),
   });
+  // The index is made before a search is timed: the job masks and writes in the background, a search never waits for it.
+  search.kick();
+  await search.settled();
 }, 600_000);
 afterAll(async () => await rig.dispose());
 

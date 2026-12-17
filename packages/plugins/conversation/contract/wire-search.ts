@@ -288,18 +288,12 @@ export interface RankedWork {
   readonly relevance: number;
   /** An exact id named it: it ranks above any text. */
   readonly named?: true;
-  /**
-   * A text of this work was too long to travel with the candidate and is NOT in `work.fields` (the store never cuts a text: a cut can
-   * land inside a secret). The service reads it whole for the answer's page ({@link WorkSource.texts}), masks it and only then cuts a line.
-   * Such a work's words were matched by the index; they are not judged against the text it carried, which is not all of it.
-   */
-  readonly long?: true;
 }
 
 /**
- * An indexed source's candidates: the pieces of work its index matched, best first. The index is the ONE matcher: the service
- * ranks these (relevance, open, recent) and never re-matches their words; it only takes away a candidate whose text the vault changed
- * and that no longer holds the words, so a search cannot ask the vault a secret.
+ * An indexed source's candidates: the pieces of work its index matched, best first. The index holds MASKED text only (the vault masked
+ * every field before it entered), and is the ONE matcher: the service ranks these (relevance, open, recent) and judges nothing, so
+ * what the index matched, counted and carries is what a reader may read.
  */
 export interface WorkSourceAnswer {
   readonly works: readonly RankedWork[];
@@ -307,12 +301,12 @@ export interface WorkSourceAnswer {
   readonly more: boolean;
   /** A read ran out of the search's time or found the store busy: `works` is what was read before, the rest was not judged. */
   readonly partial: boolean;
-  /** The store's index is still being filled (it was never built for the work already there): `works` is empty, and a later search answers. */
+  /** The store's index cannot be trusted yet (it is being built, or was made under other secret values and is being made again): `works` is empty, and a later search answers. */
   readonly building?: true;
 }
 
-/** The long texts of some pieces of work of one source, for an answer's page. */
-export interface WorkSourceTexts {
+/** The excerpts of some pieces of work of one source, for an answer's page. */
+export interface WorkSourceExcerpts {
   /** The ids of the pieces of work (`F303`, `A3`), as the source's own candidates named them. */
   readonly ids: readonly string[];
   readonly q: string;
@@ -335,12 +329,11 @@ export interface WorkSource {
    */
   search?(request: WorkSourceSearch): Promise<WorkSourceAnswer>;
   /**
-   * The texts a search candidate did not carry ({@link RankedWork.long}), WHOLE, for the few pieces of work on an answer's page:
-   * each entry replaces the field of the same name. A piece whose text could not be read in time or does not fit a read is simply
-   * absent, and its hit then shows its title. `null`: the source judged the piece on its masked whole text and it no longer holds
-   * the words, so it is taken from the answer. Never cut by the source: the service masks the whole text first.
+   * The excerpts of the long texts that matched, for the few pieces of work on an answer's page: each entry adds the field of the same
+   * name, cut by the store's index around the words from text the vault already MASKED, so no cut can land inside a secret. A piece
+   * whose excerpt could not be read in time is simply absent, and its hit then shows its title: an excerpt never decides what is a hit.
    */
-  texts?(request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>>;
+  excerpts?(request: WorkSourceExcerpts): Promise<ReadonlyMap<string, RawWork['fields']>>;
   /** The pieces of work a query NAMES by id, read directly: an id finds its work at any age, however far `list` reads. */
   lookup?(query: string): Promise<readonly RawWork[]>;
 }

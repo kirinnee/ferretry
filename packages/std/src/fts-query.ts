@@ -1,5 +1,5 @@
 /**
- * The words of a search, as an FTS5 `MATCH` expression, and the guard a caller makes on text the vault changed.
+ * The words of a search, as an FTS5 `MATCH` expression, and the excerpt a hit shows.
  *
  * ONE MATCHER: a store's full-text index decides what matches. This module hands the index the user's words and nothing more:
  * each word is a run of letters, digits and marks, AS TYPED, with a plural `s` taken off an ASCII word, quoted, as the START of
@@ -10,9 +10,9 @@
  * side adds, and it only ever widens a match through the index's own prefix rule ("alerts" asks `"alert"*`, which finds
  * "alert" and "alerts").
  *
- * {@link holdsTerms} is NOT a second matcher: it is the secret guard. A hit is found on the STORED text; when the vault then
- * changes that text (masks a secret) the hit must not tell that a secret held the word, so it is kept only while the MASKED text
- * still holds every word. It runs on text the vault changed and nowhere else; it can only remove a hit, never add one.
+ * There is NO second matcher and NO guard on the answer: the index holds MASKED text only (`masked-index.ts`: the vault masks the
+ * whole text of a field before it enters the index, and a secret never does), so what the index matches, counts and shows
+ * is what a reader may read. Nothing is judged at read time.
  */
 
 /** The most words one search uses; the rest are ignored. */
@@ -22,10 +22,6 @@ export const MAX_FTS_TERM_LENGTH = 64;
 
 /** A word: letters, digits and the marks that belong to them. Everything else separates words. */
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
-const MARKS = /\p{M}/gu;
-
-/** A word as the guard compares it: accents off, scripts recomposed, lower case. */
-const guardFold = (text: string): string => text.normalize('NFD').replace(MARKS, '').normalize('NFC').toLowerCase();
 
 const ASCII_WORD = /^\p{ASCII}+$/u;
 
@@ -53,37 +49,24 @@ export const ftsMatch = (terms: readonly string[], columns?: readonly string[]):
   return columns === undefined ? words : `{${columns.join(' ')}}: (${words})`;
 };
 
-/**
- * Whether every word is the start of some word of `text`: the secret guard, judged on the text the reader may read (see the
- * module comment). `false` for no words.
- */
-export const holdsTerms = (text: string, terms: readonly string[]): boolean => {
-  if (terms.length === 0) return false;
-  const words = (guardFold(text).match(WORD) ?? []).map(word => guardFold(word));
-  return terms.every(term => {
-    const folded = guardFold(term);
-    return words.some(word => word.startsWith(folded));
-  });
-};
-
-/** An indexed column travels with a candidate whole up to this many characters; a longer one does not travel at all (see {@link longSql}). */
-export const HELD_CHARS = 4_000;
+/** The most tokens of an excerpt (SQLite's own limit is 64). */
+export const EXCERPT_TOKENS = 32;
+/** The longest excerpt a hit carries, in characters. */
+export const EXCERPT_CHARS = 300;
+/** How many characters of an excerpt come before the first word that matched. */
+export const EXCERPT_LEAD = 100;
 
 /**
- * SQL for the text of one indexed column as a search READS a candidate: the text itself when it is short, else nothing. A long text
- * is never cut by the store: a cut piece can hold half of a secret that the vault can only mask whole, so a long text is read WHOLE,
- * for the page of an answer only, and masked before anything is cut from it (the search's second read, {@link wholeSql}). What the
- * index MATCHES is not limited by any of this.
+ * SQL for an EXCERPT of one indexed column of a row the statement MATCHed: the stretch of the (already masked) indexed text around the
+ * first word that matched, at most {@link EXCERPT_CHARS} long, with {@link EXCERPT_LEAD} characters before it. SQLite cuts the fragment by
+ * TOKENS, and one token can be longer than any bound (an inline image, a hash, a run of CJK), so the fragment is cut again around the
+ * matched word (marked with control characters that are removed): a word is never lost behind a long token. It reads the index and never
+ * the stored text, so a cut can never land inside a secret: the index holds only text the vault already masked. Valid only in a statement
+ * that names the table's `MATCH`.
  *
- * `table` is the FTS5 table, `column` the column's name and `rowid` an SQL expression for the row.
+ * `index` is the column's position in the FTS5 table (the first column is 0).
  */
-export const heldSql = (table: string, column: string, rowid: string): string =>
-  `(SELECT CASE WHEN length(f.${column}) <= ${String(HELD_CHARS)} THEN f.${column} ELSE '' END FROM ${table} f WHERE f.rowid = ${rowid})`;
-
-/** SQL for 1 when any of these columns of the row is longer than {@link HELD_CHARS} (so {@link heldSql} gave nothing for it), else 0. */
-export const longSql = (table: string, columns: readonly string[], rowid: string): string =>
-  `(SELECT CASE WHEN ${columns.map(column => `length(f.${column}) > ${String(HELD_CHARS)}`).join(' OR ')} THEN 1 ELSE 0 END FROM ${table} f WHERE f.rowid = ${rowid})`;
-
-/** SQL for the text of one indexed column WHOLE: only for the few rows of an answer's page, bounded by the field's own limit in the contract. */
-export const wholeSql = (table: string, column: string, rowid: string): string =>
-  `(SELECT f.${column} FROM ${table} f WHERE f.rowid = ${rowid})`;
+export const excerptSql = (table: string, index: number): string => {
+  const fragment = `snippet(${table}, ${String(index)}, char(1), char(2), '…', ${String(EXCERPT_TOKENS)})`;
+  return `replace(replace(substr(${fragment}, max(1, instr(${fragment}, char(1)) - ${String(EXCERPT_LEAD)}), ${String(EXCERPT_CHARS)}), char(1), ''), char(2), '')`;
+};

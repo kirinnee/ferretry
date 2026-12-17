@@ -75,34 +75,42 @@ request without it gets exactly the first shape (`workSearchBaseShape`), and a t
 
 ## Indexed search (5.0, Work wiring E22)
 
-**A search never lists what it searches.** Each store keeps its own SQLite full-text index (FTS5), current inside the
-very write that changes a task, an agenda item or one of its tabs, and a search asks that index for candidates:
+**A search never lists what it searches, and it judges nothing.** Each store keeps its own SQLite full-text index (FTS5) of the
+**masked** text, and a search asks that index for candidates:
 
-| Store                  | Index       | What is indexed                                                                                                                                                         |
+| Store                  | Index       | What is indexed (masked)                                                                                                                                                |
 | ---------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Board (`board.sqlite`) | `tasks_fts` | id, title, summary, ask **and clarifications** / premise / context / brief / how-to-test / progress, the newest 20 notes. Archived tasks are not indexed.               |
 | Asks (`asks.sqlite`)   | `asks_fts`  | id, title, why / recommendation / how-to-resolve / context, and **every tab in full**, AND, in a column of its own, the notice a ferret reads in place of a Warden ask. |
 
-Both are **appended schema statements**, so there is no format step. **Nothing is cut in the index**: the contract bounds every field (a tab set is at
-most 200,000 characters, an agenda's context 64,000, a task's brief 64 KiB), so a word anywhere in what a person wrote is found. What a search READS of
-a long text is what is bounded, and **no store ever cuts a text**, because a cut can land inside a secret that the vault can only mask whole: a
-candidate carries a text whole when it is at most 4,000 characters (`heldSql`) and NOTHING of a longer one (the candidate says `long`). The few
-hits of the answer's PAGE then have their long texts read WHOLE (`WorkSource.texts`, each bounded by its field's limit, halved until a read fits), masked
-as a whole by the vault, and only then is a line cut from the masked text (at most `SNIPPET_MAX_CHARS` = 300 characters, never tokens: one long token, an
-inline image or a hash, is one token). A text that could not be read in time or does not fit one read leaves its hit as it stands (a line from its short
-texts, else its title); it is never cut from unmasked text.
-The Asks tail fills a file that already holds asks (`ASK_INDEX_REBUILD`, ids are integers). **The Board's tail reads no task**: it creates
-the table and the triggers, so a file whose old tasks are odd or damaged still OPENS. A file that already holds tasks is filled by a
-**background job** (`TaskSearch`, `taskIndexBatch`): a batch is bounded by WORK, not by the count of tasks: at most `FILL_BATCH_BYTES` (128 KiB) of indexed text
-and at most 200 tasks, whichever comes first (a task longer than that is a batch of its own), one short transaction each, in the board's order, the worker given
-back between batches, progress and completion marked in `tasks_fts_state`. **No search or read ever runs the fill, and none waits for it**: a point
-read behind the job waits for one bounded batch (measured with VARIED briefs, which is what costs: 5,000 tasks of 5.8 KB, and 600 of 23 KB with 20 of 64 KB; see the fill bench), and until
-the job finishes a search answers `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept. The first
-search starts the job; a batch that fails stops it, said in the log, and a later search (at least 30 s on) starts it again where it stopped. A task written
-while the job runs is indexed by its trigger and skipped by the job. The fill reads every shape of body as stored (a
-clarification may be a bare string, an object or anything else: a string is indexed as it stands, an object by its `text`, the rest
-is skipped; a body that is not JSON is not indexed). The board still works throughout. Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none), one number
-per task id, so no two ids ever share a row and every trigger deletes exactly the row of its own task.
+Both are **appended schema statements**, so there is no format step, and **nothing is cut**: the contract bounds every field (a tab set is at most 200,000
+characters, an agenda's context 64,000, a task's brief 64 KiB), so a word anywhere in what a person wrote is found.
+
+**The index holds the vault's MASKED text and nothing else.** SQL cannot call the vault, so a trigger never writes text: it only MARKS a task or an ask as
+changed (`tasks_fts_dirty`, `asks_fts_dirty`: an id, a version and a `stale` flag, no text), inside the very write that changed it. A background **index job**
+(`TaskSearch.kick`, `AskIndexJob`) takes the marked rows in batches bounded by WORK (`indexBatchOf`: at most 128 KiB of text and 200 rows, one short transaction
+each, the worker given back between them), reads their texts unmasked, has the vault mask the WHOLE text of every field in ONE read-scoped redaction
+(`maskWhole`: the text is never cut before it is masked, so a secret is replaced exactly, a neighbour of it is never touched, and the two sides can never disagree
+about what a secret is), and writes only the masked text. A row that does not fit the worker's page (a tab set of three-byte characters can be 600 KB) is read
+in halves and then in slices of 32,000 characters and put together in the job, so it is masked as a whole and indexed: it is never skipped and never cut. A write
+is guarded by the version the job read, so a row changed meanwhile keeps its newer mark and is done again.
+
+**A search therefore judges nothing at read time**: no secret guard, no long-text read, no settle loop, no partial-from-judging. A hit, its count, `olderHidden`
+and its excerpt come from masked indexed text, so what the index matched, counted and shows is what a reader may read, and a search is no way to ask the vault a
+secret one character at a time. What a hit shows of a long text is an **excerpt cut by SQLite from the masked index** (`snippet()`, then at most
+`SNIPPET_MAX_CHARS` = 300 characters around the first matched word, `excerptSql`), read only for the few rows of the answer's page (`WorkSource.excerpts`,
+`excerpts` in the asks query), and it can never land inside a secret because the index holds none. An excerpt that is late leaves its hit with a line from its short texts, else its title; it
+never decides what is a hit.
+
+**When the vault's set of values changes** (a secret is saved), the job marks every row `stale` and records the new **fingerprint** (`scope.fingerprint()`, the
+digest of the values masked) in `*_fts_state`; a search that finds the stored fingerprint apart from the vault's, or any row stale, or the index never built, answers
+empty, `partial: true` and `building: true` ("the index is still being built") with the other store's hits kept, and starts the job; a search that read the
+fingerprint BEFORE a value was saved and shows its hits after is made `building` too, never a hit. A write that only marks a row (`stale = 0`) keeps the row's last
+masked text until the job replaces it, so a search is still answered. **No search or read ever runs the job, and none waits for it**: a point read behind it waits
+for one bounded batch (see the fill bench). A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
+Board's tail reads no task, so a file whose old tasks are odd or damaged still OPENS; the job reads every shape of body as stored (a clarification may be a bare string, an
+object or anything else; a body that is not JSON is not indexed). Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none),
+one number per task id, so no two ids ever share a row.
 
 - **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
@@ -115,7 +123,7 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   or word splitting happens on the query side, so the two cannot disagree (a Hangul syllable, a decomposed accent, Cherokee or Georgian
   letters, whose case JavaScript folds differently from SQLite). Ranking is SQLite's own rank, nothing else. Every word is a prefix, the first as well as the
   last: `art relay` finds "artifact relay". The service only RANKS what the index returned (BM25, then open and recent, then the
-  newest id) and builds snippets for the final page. The one thing it judges is the secret guard, below.
+  newest id) and shows the excerpts the index cut for the final page. It judges nothing.
 - **Who may read it is asked of the index.** The Asks half indexes each ask for two audiences, at write time. The owner and a device
   search the ask whole (`ident title body tabs`). A FERRET searches the audience it reads (the rule of the per-ferret board reads,
   [grants.md](grants.md)): only asks on a board it may touch (raised by, or about, itself or a ferret under it: `mayTouch` over the
@@ -128,8 +136,9 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   board's tasks have no per-caller rule today (every governed caller reads the board), so that half has nothing to filter.
 - **Small windows.** The window statement answers `id`, `rank` and `notice` only (about 80 JSON bytes a row, so 301 rows are about
   25,000 of the worker's 262,144-byte page cap), and the lookups that precede it list ids at most 200 a page (200 x (6 x 128 + 40) =
-  163,200 bytes even for 128-character ids). Text is read only for the window's rows (the query's limit and one more, in chunks halved
-  while one comes back too large), and for the same number of rows whoever asks: owner, ferret, a lead of every board.
+  163,200 bytes even for 128-character ids). The candidate rows carry NO long text (only the columns the answer needs; they are read for the
+  window's rows, the query's limit and one more, in chunks halved while one comes back too large), and the excerpts are a second read for the
+  page's rows alone, for the same number of rows whoever asks: owner, ferret, a lead of every board.
 - **One ranking, paged.** Each store answers the SAME window of candidates (300) for every page: the best by BM25 (title above
   summary above body above notes), then the newest id. The service masks them and ranks them in ONE order (the index's rank read
   against that store's own best, then open and recent, then the key); a page is a slice of that order, so pages are disjoint and
@@ -142,9 +151,10 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   counts exactly what the cursors can reach, and `more` and `next` are the same fact (another page exists and can be asked for), never
   one without the other. When a store's window was full (more matched than 300) the answer says `truncated: true`: the pages end at the
   window, so narrow the query.
-- **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from the
-  index's own count: a word the vault removed answers exactly like a word nobody wrote, hits, count, `more` and `olderHidden` alike.
-  `truncated` says so only if something survived the masking.
+- **Counted from what the reader may read.** `total`, `more` and `next` come from the authorized, masked matches, never from a count of
+  unmasked text: a word the vault removed is in no index row, so it answers exactly like a word nobody wrote, hits, count, `more` and `olderHidden` alike.
+  `truncated` says so only if something survived. A page is a slice of ONE ranking that is the same for every page of an unchanged board (no candidate is
+  dropped after it was ranked), so a cursor never repeats a hit or skips one.
 - **An id names its item whatever its age.** `F291`, `&F291`, `A3`, `^A3` are asked of the store that holds that kind of work by
   its id (a point read, with no closed window and no word match), and are still subject to the filters.
 - **One timestamp.** A task's and an ask's `updatedAt` is the one instant the window is applied to and the answer names (for an
@@ -155,22 +165,18 @@ per task id, so no two ids ever share a row and every trigger deletes exactly th
   against the asks store AS THE CALLER MAY READ IT; an item nobody visible names finds nothing. A lookup that could not tell (the agenda
   busy, late or failed, the lineage read late) is never "nothing": the answer is `partial`.
 - **Bounded, under ONE deadline.** A search has one 400 ms budget; every read of every store (the lineage and Warden lookups, the
-  candidate ids, the id lookup, the candidate rows and texts, the topic's resolution) is handed what is LEFT of it. The two lookups
+  candidate ids, the id lookup, the candidate rows and excerpts, the topic's resolution) is handed what is LEFT of it. The two lookups
   that end on lineage reads nobody can bound each get a quarter of what is left, so one that hangs costs that and no more: a board
   not judged in time is not read, a raiser not placed in time is the Warden's, and the answer is `partial`. A read that answers late or finds the worker busy
   keeps what the earlier reads gave and the answer says `partial` (and, while a store's index is still being filled, `building`); the CLI and the agent tool print it, and an empty
   partial answer reads "not found yet", never "nothing there". A candidate read that comes back too large for the worker's page is
   halved until it fits. A statement already inside SQLite cannot be stopped (the worker's declared gap), so the window, not the clock,
   is what keeps one query small.
-- **Masked, whole first.** A hit whose long text was not carried is judged when it reaches the page, on its WHOLE masked text: it stays while that
-  text still holds every word (an unrelated secret elsewhere in it takes nothing away), and is taken from the answer, and every score is read again as if it
-  had never been a candidate, when masking took the words away. Residual, declared: such a candidate beyond the page counts in `total` until it reaches one.
-- **The command bar** shows `building` and `partial` as "Still indexing, showing what is ready…" with the rows that are ready, asks again after
-  2 s (at most 5 times, and only while those words own the bar), and never lists such an answer as a finished empty result.
-- **Masked.** The index holds the STORED text. A candidate's text is read and masked by the vault; text the vault left as stored
-  is what the index matched, and text it CHANGED must still hold every word (`holdsTerms`, the secret guard: it only ever removes
-  a hit), so a hit never says that a secret appears in an item; the service masks it once more and ranks it where it stands (no
-  inverted index is built over a search's candidates). "alert staging" finds "Alerts staging".
+- **The command bar** draws a status line BESIDE the rows that are ready, and an empty list of an answer that is not whole is never "Nothing matches": while it
+  asks again (2 s on, at most 5 times, and only while those words own the bar) the line says "Still indexing, showing what is ready…"; once it asks no
+  more (the retries ran out, or the new ask was refused) it says "Search is incomplete, results may be missing. Change the words to search again."
+- **Masked.** The index holds MASKED text, so what it matched is what a reader may read; a hit is masked once more for display (a short title or summary a row
+  hands over as stored), and "alert staging" finds "Alerts staging".
 - **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks and 2,000 agenda
   items the p99 of the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
   deep page) is under 50 ms (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
@@ -247,7 +253,7 @@ after boot, away from the boot's own reads.
 | An agenda change                | Committed changes reach the agenda change fan-out, and the next search re-reads that session's ledger first.                                                                                                                                                                                                                                        |
 | An agenda ledger edited by hand | Every 5 s, a search starts a background sweep of every ledger. The ledger repository answers it from its cache, which it checks against each file's identity. The edit is found within one sweep.                                                                                                                                                   |
 | A lane renamed or recategorized | The same sweep re-reads lane sets and re-indexes that board's tasks.                                                                                                                                                                                                                                                                                |
-| A new secret                    | The vault's identity changes. The next search rebuilds the whole index before it answers.                                                                                                                                                                                                                                                           |
+| A new secret                    | The vault's fingerprint changes. The agenda's and the board's indexes are marked stale and made again by their jobs; their searches say `building` meanwhile, and the in-memory index rebuilds before the next search answers.                                                                                                                      |
 
 **Known limits.**
 

@@ -45,3 +45,16 @@ export const deadlineShare = (
   const end = clock() + parent.remainingMs() * fraction;
   return { remainingMs: () => Math.min(parent.remainingMs(), Math.max(0, Math.ceil(end - clock()))) };
 };
+
+/**
+ * The least a read may be given to answer in. The database client restarts a worker that gives no answer for five times a call's own
+ * deadline, so a call asked to answer in a few milliseconds puts the whole store at risk the moment the worker is busy with anything
+ * else (the index job's batch, for one): a read with less than this left is not started and counts as late.
+ */
+export const MIN_READ_MS = 25;
+
+/** What is left of `deadline` for a read, or `0` (late) when that is less than {@link MIN_READ_MS}. */
+export const readBudgetMs = (deadline: Deadline): number => {
+  const left = deadline.remainingMs();
+  return left < MIN_READ_MS ? 0 : left;
+};

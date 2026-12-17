@@ -1,0 +1,208 @@
+/**
+ * The agenda's index job (Work wiring E22): the index holds the vault's MASKED text, the job is the only writer of it, and a search that
+ * cannot trust the index says `building` and starts the job instead of judging anything itself.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
+import { AskSearch } from '../../../../daemon/find/search.ts';
+import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { write } from '../../../support/daemon/find-rig.ts';
+import { vaultLikeRedaction } from '../../../support/daemon/vault-like-scope.ts';
+
+const rig = await asksRig();
+afterAll(async () => await rig.dispose());
+
+const clock = {
+  now: () => '2030-01-01T00:00:00.000Z',
+  nowMs: () => Date.now(),
+  after: (ms: number, fn: () => void) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
+const make = (over: Partial<ConstructorParameters<typeof AskSearch>[0]> = {}): AskSearch =>
+  new AskSearch({ store: rig.store(), clock, redaction: vaultLikeRedaction(rig.secrets), ...over });
+/** An ask written straight into the table, the way a write the service never announced would be: only the trigger's mark says so. */
+let next = 1000;
+const insert = async (title: string, why = 'plain'): Promise<number> => {
+  next += 1;
+  await write(rig, [
+    {
+      sql: `INSERT INTO asks (id, kind, title, why, about_kind, raised_by, raiser, raised_at, summary, wording)
+            VALUES (?, 'yesno', ?, ?, 'machine', 'daemon', 'plugin-a', '2030-01-01T00:00:00.000Z', 's', 'w')`,
+      params: [next, title, why],
+    },
+  ]);
+  return next;
+};
+const titles = (answer: Awaited<ReturnType<AskSearch['search']>>): string[] =>
+  answer.hits.map(hit => hit.ask.title as string).sort();
+
+describe('a search that cannot trust the index', () => {
+  test('answers building, partial and nothing else while no index was ever made, and the job it starts makes the next answer', async () => {
+    await insert('Okapi census');
+    const search = make();
+    expect(await search.search({ q: 'okapi' })).toEqual({ hits: [], more: false, partial: true, building: true });
+    await search.settled();
+    const done = await search.search({ q: 'okapi' });
+    expect(titles(done)).toEqual(['Okapi census']);
+    expect(done).toMatchObject({ partial: false, more: false });
+    expect(done.building).toBeUndefined();
+  });
+
+  test('keeps answering from the last masked rows while a write waits for the job, and the job it starts brings the write in', async () => {
+    await insert('Quokka before');
+    const search = make();
+    await search.search({ q: 'quokka' });
+    await search.settled();
+    await insert('Quokka after');
+    // The new ask is marked, not yet indexed: nothing is building, and the answer is the last masked one.
+    const during = await search.search({ q: 'quokka' });
+    expect(during.building).toBeUndefined();
+    expect(titles(during)).toEqual(['Quokka before']);
+    await search.settled();
+    expect(titles(await search.search({ q: 'quokka' }))).toEqual(['Quokka after', 'Quokka before']);
+  });
+
+  test('a value the vault learned makes every ask stale: building until the job has masked them again, and the value is then in no hit and no index row', async () => {
+    const word = 'tapirsecretword99';
+    await insert('Tapir notes', `the key is ${word} and nothing else`);
+    const search = make();
+    await search.search({ q: 'tapir' });
+    await search.settled();
+    expect(titles(await search.search({ q: 'tapir' }))).toEqual(['Tapir notes']);
+    const held = async (): Promise<readonly unknown[]> => {
+      const answered = await rig
+        .db()
+        .read<{ c: number }>('SELECT count(*) AS c FROM asks_fts WHERE asks_fts MATCH ?', [`"${word}"`]);
+      return answered.ok ? answered.value : [];
+    };
+    // Indexed before the vault knew it: the word was text like any other.
+    expect(await held()).toEqual([{ c: 1 }]);
+    rig.secrets.push(word);
+    try {
+      expect(await search.search({ q: 'tapir' })).toEqual({ hits: [], more: false, partial: true, building: true });
+      await search.settled();
+      const done = await search.search({ q: 'tapir' });
+      expect(titles(done)).toEqual(['Tapir notes']);
+      expect(done.building).toBeUndefined();
+      // The word the vault holds is in no index row, so no search finds it and no excerpt shows it.
+      expect(await held()).toEqual([{ c: 0 }]);
+      expect(titles(await search.search({ q: word }))).toEqual([]);
+    } finally {
+      rig.secrets.pop();
+    }
+  });
+
+  test('a value the vault learned while a search ran makes that search building, never a hit', async () => {
+    await insert('Numbat pending');
+    const search = make();
+    await search.search({ q: 'numbat' });
+    await search.settled();
+    let learned = false;
+    const learning = {
+      read: async <T>(use: (scope: never) => Promise<T>): Promise<T> =>
+        await vaultLikeRedaction(rig.secrets).read(async scope => {
+          // The vault learns a value once the search has named the values the index was made under, before it shows anything.
+          if (!learned) {
+            learned = true;
+            rig.secrets.push('learned-during-the-search');
+          }
+          return await use(scope as never);
+        }),
+    };
+    const during = make({ redaction: learning as never });
+    try {
+      expect(await during.search({ q: 'numbat' })).toEqual({ hits: [], more: false, partial: true, building: true });
+      await during.settled();
+    } finally {
+      rig.secrets.pop();
+    }
+    // The job made the index again under the values it then held, and the values are the old ones again now: one more pass.
+    const after = make();
+    await after.search({ q: 'numbat' });
+    await after.settled();
+    expect(titles(await after.search({ q: 'numbat' }))).toEqual(['Numbat pending']);
+  });
+});
+
+describe('the index job', () => {
+  const failing = (error: unknown): never =>
+    new Proxy(rig.store(), {
+      get: (target, key, receiver) =>
+        key === 'rows'
+          ? async () => {
+              throw error;
+            }
+          : Reflect.get(target, key, receiver),
+    }) as never;
+
+  test('says why it failed, once, and tries again only after a pause; a failure that is not an Error is said too', async () => {
+    let now = 1_000_000;
+    const said: string[] = [];
+    const search = make({
+      store: failing(new Error('disk')),
+      clock: { ...clock, nowMs: () => now },
+      warn: m => said.push(m),
+    });
+    search.kick();
+    await search.settled();
+    expect(said).toEqual(['the agenda search index could not be kept current: disk']);
+    // Within the pause nothing starts.
+    search.kick();
+    await search.settled();
+    expect(said).toHaveLength(1);
+    now += 31_000;
+    search.kick();
+    await search.settled();
+    expect(said).toHaveLength(2);
+    const odd = make({ store: failing('plain words'), warn: m => said.push(m) });
+    odd.kick();
+    await odd.settled();
+    expect(said.at(-1)).toBe('the agenda search index could not be kept current: plain words');
+    // A store that cannot answer in time is not an error of the index's own.
+    const slow = make({ store: failing(new AskUnavailableError({ kind: 'timeout' })), warn: m => said.push(m) });
+    slow.kick();
+    await slow.settled();
+    expect(said.at(-1)).toContain('did not answer');
+  });
+
+  test('one job at a time, however many writes kick it, and a kick with a warn-less search is quiet', async () => {
+    await insert('Pika one');
+    const search = make();
+    search.kick();
+    search.kick();
+    await search.settled();
+    await search.settled();
+    expect(titles(await search.search({ q: 'pika' }))).toEqual(['Pika one']);
+    const quiet = make({ store: failing(new Error('disk')) });
+    quiet.kick();
+    await quiet.settled();
+  });
+});
+
+describe('the index job reads an ask that does not fit the worker’s page', () => {
+  /** A text of `chars` control characters: tiny in bytes, six bytes each once it is JSON. */
+  const heavy = (chars: number): string => `replace(hex(zeroblob(${String(chars / 2)})), '0', char(1))`;
+
+  test('in halves while a batch is too large, and in slices when one ask alone is: the whole text is masked as a whole and indexed', async () => {
+    const word = 'dugongtail';
+    for (const n of [1, 2]) {
+      const id = await insert(`Dugong heavy ${n}`);
+      await write(rig, [
+        {
+          sql: `INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (?, 'Heavy', 0, ${heavy(50_000)} || ' ${word}${n}')`,
+          params: [id],
+        },
+      ]);
+    }
+    const search = make();
+    await search.search({ q: 'dugong' });
+    await search.settled();
+    for (const n of [1, 2]) {
+      const answer = await search.search({ q: `${word}${n}` });
+      expect(titles(answer)).toEqual([`Dugong heavy ${n}`]);
+      expect(answer.partial).toBe(false);
+    }
+  });
+});

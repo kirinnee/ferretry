@@ -1,17 +1,25 @@
 /**
  * The agenda's full-text index (Work wiring E22), as schema statements APPENDED to `ASKS_SCHEMA` (CORE-9a runs only the new
- * tail; the backfill is the tail's last statement). Never edit or reorder a statement once released: append.
+ * tail). Never edit or reorder a statement once released: append.
  *
- * `asks_fts` is a standalone FTS5 table whose rowid IS the ask's id, so a write finds its row by rowid. It holds each ask for
- * TWO AUDIENCES, both written at index time and so both found by the index alone:
+ * **THE INDEX HOLDS MASKED TEXT ONLY.** SQL cannot call the vault, so no trigger writes text into the index. A trigger only MARKS an
+ * ask as changed (`asks_fts_dirty`: its id and a version, no text), inside the very write that changed it or one of its tabs, and
+ * the index JOB (`AskIndex`, JavaScript) reads the marked asks, has the vault mask the WHOLE text of every field, and writes only the
+ * masked text into `asks_fts`. A secret never enters the index, so a search judges nothing at read time.
  *
- * - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE (its title, why, recommendation, how-to-resolve, context,
- *   and EVERY tab in full: the contract bounds them, at 200,000 characters of tabs and 64,000 of context, so nothing the owner
- *   wrote is out of reach of a word search). The owner and a device search these columns. What a search READS of a long one is
- *   another matter and is bounded where it is read (`heldSql`, `wholeSql`), never here.
- * - the FERRET's projection of a Warden ask (`notice`): the three fixed sentences a ferret reads in place of the ask
- *   (`FERRET_NOTICE_SENTENCES`, the very words `projectedRow` serves), plus `ident` (an id is not a secret). A ferret never
- *   searches `title`, `body` or `tabs` of a Warden ask, so what it finds is exactly what a read gives it.
+ * - `asks_fts_dirty (ask_id, ver, stale)`: an ask whose index row is behind. `ver` rises on every change, so the job removes a mark only
+ *   if the ask did not change since it read it. `stale = 1` says the row was masked under an OLDER set of values (or never indexed): a
+ *   search says `building` until none is left. A mark with `stale = 0` is an ordinary write: the row keeps its last masked text for
+ *   the moment until the job replaces it.
+ * - `asks_fts_state` holds `fingerprint`: the name of the set of vault values the index was last made under.
+ * - `asks_fts` is a standalone FTS5 table whose rowid IS the ask's id, so a write finds its row by rowid. It holds each ask for
+ *   TWO AUDIENCES, both written by the job and so both found by the index alone:
+ *   - the OWNER's text (`ident`, `title`, `body`, `tabs`): the ask WHOLE, masked (its title, why, recommendation, how-to-resolve,
+ *     context, and EVERY tab in full: the contract bounds them, at 200,000 characters of tabs and 64,000 of context, so nothing the
+ *     owner wrote is out of reach of a word search). The owner and a device search these columns.
+ *   - the FERRET's projection of a Warden ask (`notice`): the three fixed sentences a ferret reads in place of the ask
+ *     (`FERRET_NOTICE_SENTENCES`, the very words `projectedRow` serves), plus `ident` (an id is not a secret). A ferret never
+ *     searches `title`, `body` or `tabs` of a Warden ask, so what it finds is exactly what a read gives it.
  *
  * `board` (the ferret that raised the ask), `about` (the ferret it is about, if it names one) and `target` (the ferret a notice is
  * read on: `about`, else `board`) are unindexed copies, so a ferret's board filter is one lookup of the index row and never a
@@ -19,7 +27,7 @@
  *
  * `audience` says which asks a ferret reads as a notice, from the row alone: `1` the Warden raised it (certain), `2` a ferret
  * raised it, which is a notice only when that ferret was started by the Warden (Ferrets says so at search time, never SQLite),
- * `0` neither. `notice` is empty for `0`. `open` and `updated` are unindexed filters. Triggers keep the row current inside the write that changes an ask or a tab.
+ * `0` neither. `notice` is empty for `0`. `open` and `updated` are unindexed filters.
  */
 import { FERRET_NOTICE_SENTENCES } from '../../../contract/ferret-notice.ts';
 
@@ -28,25 +36,127 @@ const NOTICE = `'${Object.values(FERRET_NOTICE_SENTENCES).join(' ').replaceAll("
 /** Which asks a ferret may read as a notice (see the module comment). */
 const AUDIENCE = `CASE WHEN a.raiser = 'warden' THEN 1 WHEN a.raised_by = 'agent' AND a.from_ferret IS NOT NULL THEN 2 ELSE 0 END`;
 
-const SELECT_ROW = `SELECT a.id, 'A' || a.id, a.title,
-       a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, ''),
-       coalesce((SELECT group_concat(tab || ' ' || body, ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord)), ''),
-       CASE WHEN ${AUDIENCE} = 0 THEN '' ELSE ${NOTICE} END,
-       CASE WHEN a.state = 'open' THEN 1 ELSE 0 END, coalesce(a.closed_at, a.raised_at), ${AUDIENCE},
-       a.from_ferret, CASE WHEN a.about_kind = 'ferret' THEN a.about_ref END,
-       CASE WHEN a.about_kind = 'ferret' AND a.about_ref IS NOT NULL THEN a.about_ref ELSE a.from_ferret END
-  FROM asks a`;
-const COLUMNS = 'rowid, ident, title, body, tabs, notice, open, updated, audience, board, about, target';
-const INSERT_ROW = (id: string): string => `INSERT INTO asks_fts (${COLUMNS}) ${SELECT_ROW} WHERE a.id = ${id}`;
-const REINDEX = (id: string): string => `DELETE FROM asks_fts WHERE rowid = ${id}; ${INSERT_ROW(id)}`;
+/** The fingerprint the index is held under. */
+export const ASK_INDEX_FINGERPRINT = 'fingerprint';
+/** The most asks one batch takes (a bound on its statements; the bytes bound it further, see `indexBatchOf`). */
+const ASK_INDEX_BATCH = 200;
+
+/** Marks an ask as behind the index (an insert, or one more version of the mark that is there). Holds no text. */
+const MARK = (id: string): string =>
+  `INSERT INTO asks_fts_dirty (ask_id, ver, stale) VALUES (${id}, 1, 0) ON CONFLICT (ask_id) DO UPDATE SET ver = ver + 1`;
+
+/** The SQL for each text an ask puts into the index (alias `a` is the `asks` row): what the job reads, and reads in slices when a row does not fit a page. */
+export const ASK_TEXTS = {
+  title: 'a.title',
+  body: `a.why || ' ' || coalesce(a.recommendation, '') || ' ' || coalesce(a.how_to_resolve, '') || ' ' || coalesce(a.context, '')`,
+  tabs: `coalesce((SELECT group_concat(tab || ' ' || body, ' ') FROM (SELECT tab, body FROM ask_tabs WHERE ask_id = a.id ORDER BY ord)), '')`,
+} as const;
 
 /**
- * The whole index again, from `asks` and `ask_tabs`: idempotent (run twice, the index is the same), so it is both the backfill of a
- * file that already holds asks and the repair of an index a person suspects.
+ * SQL for the text an ask puts into the index, by its size in BYTES (`octet_length` is read from the row's header, so a batch's
+ * weights cost no scan of the texts), with its mark's version. The next asks that are behind the index, stale ones first.
  */
-export const ASK_INDEX_REBUILD: readonly string[] = [
-  'DELETE FROM asks_fts',
-  `INSERT INTO asks_fts (${COLUMNS}) ${SELECT_ROW}`,
+export const ASK_DIRTY_PAGE = `SELECT d.ask_id AS id, d.ver AS ver,
+  coalesce(octet_length(a.title) + octet_length(a.why) + coalesce(octet_length(a.recommendation), 0) + coalesce(octet_length(a.how_to_resolve), 0)
+    + coalesce(octet_length(a.context), 0) + coalesce((SELECT sum(octet_length(t.body) + octet_length(t.tab)) FROM ask_tabs t WHERE t.ask_id = a.id), 0), 0) AS weight
+  FROM asks_fts_dirty d LEFT JOIN asks a ON a.id = d.ask_id ORDER BY d.stale DESC, d.ask_id LIMIT ${String(ASK_INDEX_BATCH)}`;
+
+/**
+ * What the job reads of the asks it is about to index: every text UNMASKED (masked in the job before it is written), and the columns
+ * that need no masking. `withText` false answers the row with the three texts empty, for an ask whose texts are then read in slices.
+ */
+export const askRawRows = (count: number, withText: boolean): string =>
+  `SELECT a.id AS id, ${withText ? ASK_TEXTS.title : "''"} AS title, ${withText ? ASK_TEXTS.body : "''"} AS body, ${withText ? ASK_TEXTS.tabs : "''"} AS tabs,
+       CASE WHEN ${AUDIENCE} = 0 THEN '' ELSE ${NOTICE} END AS notice,
+       CASE WHEN a.state = 'open' THEN 1 ELSE 0 END AS open, coalesce(a.closed_at, a.raised_at) AS updated, ${AUDIENCE} AS audience,
+       a.from_ferret AS board, CASE WHEN a.about_kind = 'ferret' THEN a.about_ref END AS about,
+       CASE WHEN a.about_kind = 'ferret' AND a.about_ref IS NOT NULL THEN a.about_ref ELSE a.from_ferret END AS target
+  FROM asks a WHERE a.id IN (${Array.from({ length: count }, () => '?').join(', ')}) LIMIT ${String(count)}`;
+
+/** One ask as the job reads it, unmasked. */
+export interface AskRaw {
+  readonly id: number;
+  readonly title: string;
+  readonly body: string;
+  readonly tabs: string;
+  readonly notice: string;
+  readonly open: 0 | 1;
+  readonly updated: string;
+  readonly audience: 0 | 1 | 2;
+  readonly board: string | null;
+  readonly about: string | null;
+  readonly target: string | null;
+}
+
+/** One ask's masked text, as it goes into the index. */
+export interface AskMasked {
+  readonly title: string;
+  readonly body: string;
+  readonly tabs: string;
+}
+
+/** A statement and its values. */
+export interface IndexStatement {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+}
+
+/**
+ * The statements that put one ask's MASKED text into the index and clear its mark, in ONE transaction with the rest of the batch. Each
+ * is guarded on the mark still being the version the job read (`ver`): an ask that changed meanwhile keeps its newer mark and is done
+ * again, and an ask that was deleted meanwhile (its mark went with it) is not written at all. `masked` undefined: the ask is gone.
+ */
+export const askIndexStatements = (
+  id: number,
+  ver: number,
+  raw: AskRaw | undefined,
+  masked: AskMasked | undefined,
+): readonly IndexStatement[] => {
+  const guard = 'EXISTS (SELECT 1 FROM asks_fts_dirty WHERE ask_id = ? AND ver = ?)';
+  const mine = [id, ver];
+  return [
+    { sql: `DELETE FROM asks_fts WHERE rowid = ? AND ${guard}`, params: [id, ...mine] },
+    ...(raw === undefined || masked === undefined
+      ? []
+      : [
+          {
+            sql: `INSERT INTO asks_fts (rowid, ident, title, body, tabs, notice, open, updated, audience, board, about, target)
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`,
+            params: [
+              id,
+              `A${String(id)}`,
+              masked.title,
+              masked.body,
+              masked.tabs,
+              raw.notice,
+              raw.open,
+              raw.updated,
+              raw.audience,
+              raw.board,
+              raw.about,
+              raw.target,
+              ...mine,
+            ],
+          },
+        ]),
+    { sql: 'DELETE FROM asks_fts_dirty WHERE ask_id = ? AND ver = ?', params: mine },
+  ];
+};
+
+/**
+ * Marks every ask as behind the index AND stale (its text was never masked under the values now known), and records the set of values
+ * the index is now held under. Reads an id and writes marks: never a text.
+ */
+export const askReseedStatements = (fingerprint: string): readonly IndexStatement[] => [
+  {
+    sql: `INSERT INTO asks_fts_dirty (ask_id, ver, stale) SELECT a.id, 1, 1 FROM asks a WHERE true
+  ON CONFLICT (ask_id) DO UPDATE SET ver = ver + 1, stale = 1`,
+    params: [],
+  },
+  {
+    sql: `INSERT OR REPLACE INTO asks_fts_state (name, value) VALUES ('${ASK_INDEX_FINGERPRINT}', ?)`,
+    params: [fingerprint],
+  },
 ];
 
 export const ASK_SEARCH_SCHEMA: readonly string[] = [
@@ -54,12 +164,15 @@ export const ASK_SEARCH_SCHEMA: readonly string[] = [
      ident, title, body, tabs, notice, open UNINDEXED, updated UNINDEXED, audience UNINDEXED,
      board UNINDEXED, about UNINDEXED, target UNINDEXED,
      tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`,
-  ...ASK_INDEX_REBUILD,
-  `CREATE TRIGGER asks_fts_in AFTER INSERT ON asks BEGIN ${INSERT_ROW('new.id')}; END`,
+  'CREATE TABLE asks_fts_state (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
+  // The asks whose index row is behind: an id and a version, never text.
+  'CREATE TABLE asks_fts_dirty (ask_id INTEGER PRIMARY KEY, ver INTEGER NOT NULL, stale INTEGER NOT NULL)',
+  'CREATE INDEX asks_fts_dirty_stale ON asks_fts_dirty (ask_id) WHERE stale = 1',
+  `CREATE TRIGGER asks_fts_in AFTER INSERT ON asks BEGIN ${MARK('new.id')}; END`,
   `CREATE TRIGGER asks_fts_up AFTER UPDATE OF title, why, recommendation, how_to_resolve, context, state, closed_at, raiser, raised_by, from_ferret, about_kind, about_ref ON asks
-     BEGIN ${REINDEX('new.id')}; END`,
-  `CREATE TRIGGER asks_fts_out AFTER DELETE ON asks BEGIN DELETE FROM asks_fts WHERE rowid = old.id; END`,
-  `CREATE TRIGGER asks_fts_tab_in AFTER INSERT ON ask_tabs BEGIN ${REINDEX('new.ask_id')}; END`,
-  `CREATE TRIGGER asks_fts_tab_up AFTER UPDATE ON ask_tabs BEGIN ${REINDEX('new.ask_id')}; END`,
-  `CREATE TRIGGER asks_fts_tab_out AFTER DELETE ON ask_tabs BEGIN ${REINDEX('old.ask_id')}; END`,
+     BEGIN ${MARK('new.id')}; END`,
+  'CREATE TRIGGER asks_fts_out AFTER DELETE ON asks BEGIN DELETE FROM asks_fts WHERE rowid = old.id; DELETE FROM asks_fts_dirty WHERE ask_id = old.id; END',
+  `CREATE TRIGGER asks_fts_tab_in AFTER INSERT ON ask_tabs BEGIN ${MARK('new.ask_id')}; END`,
+  `CREATE TRIGGER asks_fts_tab_up AFTER UPDATE ON ask_tabs BEGIN ${MARK('new.ask_id')}; END`,
+  `CREATE TRIGGER asks_fts_tab_out AFTER DELETE ON ask_tabs BEGIN ${MARK('old.ask_id')}; END`,
 ];

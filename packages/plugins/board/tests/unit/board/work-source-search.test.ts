@@ -18,9 +18,6 @@ const row = (over: Partial<TaskHit> = {}): TaskHit => ({
   title: 'one',
   summary: 'sum',
   updated_at: '2026-12-01T10:00:00.000Z',
-  fbody: 'the body',
-  fnotes: 'a note',
-  flong: 0,
   ...over,
 });
 
@@ -41,9 +38,11 @@ const searching = (
       calls.push(`laneSets ${projects.join(',')}`);
       return await laneSets(projects);
     },
-    texts: async ids => {
-      calls.push(`texts ${ids.join(',')}`);
-      return new Map(ids.map(id => [id, { id, fbody: `whole ${id}`, fnotes: 'whole notes' }]));
+    excerpts: async ids => {
+      calls.push(`excerpts ${ids.join(',')}`);
+      return new Map(
+        ids.filter(id => id !== 'F9').map(id => [id, { id, fbody: `around ${id}`, fnotes: 'around notes' }]),
+      );
     },
   };
   return { source: new BoardWorkSource(noBoard, port), calls, requests };
@@ -55,26 +54,30 @@ describe('Board as an indexed work source', () => {
     const source = new BoardWorkSource(noBoard);
     expect(source.holds).toBe('card');
     expect(source.search).toBeUndefined();
-    expect(source.texts).toBeUndefined();
+    expect(source.excerpts).toBeUndefined();
   });
 
-  it('should say a task is long when its text did not travel, and read the texts of a page whole', async () => {
-    const { source, calls } = searching([row({ id: 'F1', fbody: '', flong: 1 }), row({ id: 'F2' })]);
-    const answer = await source.search?.(ask);
-    expect(answer?.works.map(ranked => ranked.long)).toEqual([true, undefined]);
-    const texts = await source.texts?.({ ids: ['F1'], q: 'one', deadline: deadlineIn(5_000) });
-    expect(texts).toEqual(
+  it('should read the excerpts of a page from the index, and leave out a task whose excerpt was not read', async () => {
+    const { source, calls } = searching([row({ id: 'F1' })]);
+    const excerpts = await source.excerpts?.({ ids: ['F1', 'F9'], q: 'one', deadline: deadlineIn(5_000) });
+    expect(excerpts).toEqual(
       new Map([
         [
           'F1',
           [
-            ['body', 'whole F1'],
-            ['note', 'whole notes'],
+            ['body', 'around F1'],
+            ['note', 'around notes'],
           ],
         ],
       ]),
     );
-    expect(calls).toContain('texts F1');
+    expect(calls).toContain('excerpts F1,F9');
+  });
+
+  it('should carry what the index says of itself: building, with nothing read and nothing hydrated', async () => {
+    const { source, calls } = searching([], { rows: [], more: false, partial: true, building: true } as never);
+    expect(await source.search?.(ask)).toEqual({ works: [], more: false, partial: true, building: true });
+    expect(calls).toEqual(['find one', 'laneSets ']);
   });
 
   it('should answer the candidates of a search, best first, from the rows the index read: nothing is hydrated', async () => {
@@ -135,7 +138,7 @@ describe('a task the index found, as work', () => {
       state: 'open',
       standing: 'In progress',
     });
-    expect(work.fields.map(([field]) => field)).toEqual(['id', 'title', 'summary', 'body', 'note']);
+    expect(work.fields.map(([field]) => field)).toEqual(['id', 'title', 'summary']);
     expect(candidateWork(row({ category: 'closed' }), lanes).identity.state).toBe('closed');
     expect(candidateWork(row({ dropped: 1 }), lanes).identity).toMatchObject({ state: 'dropped', standing: 'Dropped' });
   });

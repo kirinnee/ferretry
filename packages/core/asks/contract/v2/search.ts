@@ -1,11 +1,11 @@
 /**
  * Searching the agenda (Work wiring E22): the CANDIDATES of a word search, from the store's full-text index.
  *
- * The index decides what matches, and it is asked for the CALLER'S audience: a ferret searches the text a ferret reads (a Warden
- * notice is its three fixed sentences, an ask on a board it may not read is not there at all), the owner and a device the ask
- * whole. What the answer carries is the text AFTER the vault masked it, and an ask whose masked text no longer holds the words is
- * dropped, so a search is no way to ask the vault a secret one character at a time. An ask is searched by its title, its why,
- * recommendation, how-to-resolve and context, and its tabs.
+ * The index decides what matches, and it holds MASKED text only: the vault masked the whole of every field before it entered the
+ * index, so a secret is never in it and nothing is judged at read time. It is asked for the CALLER'S audience: a ferret searches the
+ * text a ferret reads (a Warden notice is its three fixed sentences, an ask on a board it may not read is not there at all), the owner
+ * and a device the ask whole. What the answer carries is masked text, and a search is no way to ask the vault a secret one character
+ * at a time. An ask is searched by its title, its why, recommendation, how-to-resolve and context, and its tabs.
  */
 import { z } from 'zod';
 import type { AskRow } from './find.ts';
@@ -37,10 +37,11 @@ export const AskSearchQuerySchema = z.strictObject({
   caller: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(ASK_SEARCH_MAX_CANDIDATES).default(20),
   /**
-   * Read the texts of THESE asks whole: the answer carries each one's body and tabs masked and uncut (each is bounded by its
-   * contract limit), for asks a search already found. Judged and authorized like any other search; the window never applies to an id.
+   * Read the EXCERPTS of THESE asks: the answer carries, for each, the stretch of its body and of its tabs around the words, cut by the
+   * index from masked text (at most 300 characters each). For asks a search already found; judged and authorized like any other search,
+   * and the window never applies to an id.
    */
-  whole: z
+  excerpts: z
     .array(z.string().regex(/^A[1-9][0-9]{0,8}$/u))
     .min(1)
     .max(50)
@@ -50,8 +51,8 @@ export type AskSearchQuery = z.input<typeof AskSearchQuerySchema>;
 export type AskSearchParsed = z.output<typeof AskSearchQuerySchema>;
 
 /**
- * One candidate: the ask's summary row and the masked text it was found by. A text too long to travel with a candidate is EMPTY and the
- * hit says `long`: the store never cuts a text (a cut can land inside a secret), a search that is shown it asks for it `whole`.
+ * One candidate: the ask's summary row and, in an `excerpts` read, the masked excerpts of the text it was found by (empty otherwise).
+ * Nothing here is cut from stored text: the index is, and it holds masked text only.
  */
 export interface AskSearchHit {
   readonly ask: AskRow;
@@ -63,17 +64,15 @@ export interface AskSearchHit {
   readonly relevance: number;
   /** The ask is the one an exact id named: it ranks above any text. */
   readonly named?: true;
-  /** The body or the tabs were too long to travel with the candidate and are empty here; ask for the ask `whole`. */
-  readonly long?: true;
-  /** Only in a `whole` read: once masked the ask no longer holds the words, so it is not an answer; its body and tabs are empty. */
-  readonly gone?: true;
 }
 
 export interface AskSearchAnswer {
-  /** The best match first, in the index's own deterministic order: authorized, masked, and judged on the masked text. */
+  /** The best match first, in the index's own deterministic order: authorized and masked. */
   readonly hits: readonly AskSearchHit[];
   /** More asks match than the window judged. */
   readonly more: boolean;
-  /** A read ran out of the search's time (or found the worker busy): the hits are what was read before, and the rest was not judged. */
+  /** A read ran out of the search's time (or found the worker busy): the hits are what was read before. */
   readonly partial: boolean;
+  /** The index cannot be trusted yet (it is being built, or was made under other secret values and is being made again): there are no hits, and a later search answers. */
+  readonly building?: true;
 }

@@ -165,13 +165,24 @@ export class AsksService {
   readonly #search: AskSearch;
 
   constructor(deps: AsksServiceDeps) {
-    this.#deps = deps;
+    // A change that landed marks its ask for the search index; the index job (never waited for) masks and writes it now.
+    this.#deps = {
+      ...deps,
+      publish: {
+        ...deps.publish,
+        changed: payload => {
+          deps.publish.changed(payload);
+          this.#search.kick();
+        },
+      },
+    };
     this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
     this.#search = new AskSearch({
       store: deps.store,
       clock: deps.clock,
       redaction: deps.redaction,
       ...(deps.reach === undefined ? {} : { reach: deps.reach }),
+      ...(deps.warn === undefined ? {} : { warn: deps.warn }),
     });
   }
 

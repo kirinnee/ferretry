@@ -1,0 +1,141 @@
+import { type IndexMask, fingerprintOf, indexBatchOf, maskWhole, readSliced } from '@ferretry/std';
+import { type AsksStorePort, AskUnavailableError } from '../lib/store/ports.ts';
+import {
+  ASK_DIRTY_PAGE,
+  ASK_INDEX_FINGERPRINT,
+  ASK_TEXTS,
+  type AskMasked,
+  type AskRaw,
+  askIndexStatements,
+  askRawRows,
+  askReseedStatements,
+} from '../lib/store/search-schema.ts';
+
+/** How long after a job failed a search starts it again (a failing job is not retried by every search). */
+const RETRY_JOB_MS = 30_000;
+
+/** What the job needs of its host. */
+export interface AskIndexJobDeps {
+  readonly store: Pick<AsksStorePort, 'rows' | 'writeIndex'>;
+  /** The vault's read-scoped redaction: the whole text of every field is masked with it before it is written. */
+  readonly mask: IndexMask;
+  readonly clock: {
+    nowMs(): number;
+    /** The kernel clock's timer: the turn of the event loop that gives the worker back between batches. */
+    after(delayMs: number, fn: () => void): () => void;
+  };
+  readonly warn?: (message: string) => void;
+}
+
+/**
+ * The agenda's index job (docs/work-search.md § Indexed search): keeps `asks_fts` holding the MASKED text of every ask and tab.
+ *
+ * A trigger only MARKS an ask as changed (`asks_fts_dirty`); this job takes the marked asks (stale ones first) that fit ONE batch
+ * (`indexBatchOf`, bounded by the text they index), reads them UNMASKED, has the vault mask the WHOLE text of every field inside one
+ * read-scoped redaction, and writes the masked text in ONE short transaction, then gives the worker back. When the vault's set of
+ * values is not the one the index was made under, nothing is written: every ask is marked stale instead and the batches start over.
+ * No search runs it or waits for it; a read queued behind it waits for one bounded batch, never for the agenda.
+ */
+export class AskIndexJob {
+  /** The job in flight: one at a time, however many searches find the index behind. */
+  #job: Promise<void> | undefined;
+  /** When a failed job may be started again. */
+  #retryAt = 0;
+
+  constructor(private readonly deps: AskIndexJobDeps) {}
+
+  /** Starts the job unless one runs or one failed a moment ago (never waited for). A job never rejects: a failure is said and retried later. */
+  kick(): void {
+    if (this.#job !== undefined || this.deps.clock.nowMs() < this.#retryAt) return;
+    this.#job = this.#run()
+      .catch((error: unknown) => {
+        this.#retryAt = this.deps.clock.nowMs() + RETRY_JOB_MS;
+        this.deps.warn?.(
+          `the agenda search index could not be kept current: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.#job = undefined;
+      });
+  }
+
+  /** Waits for the job in flight, if one is. For an orderly shutdown and for tests. */
+  async settled(): Promise<void> {
+    await this.#job;
+  }
+
+  async #run(): Promise<void> {
+    for (;;) {
+      const stored = (
+        await this.deps.store.rows<{ value: string }>({
+          sql: 'SELECT value FROM asks_fts_state WHERE name = ? LIMIT 1',
+          params: [ASK_INDEX_FINGERPRINT],
+        })
+      )[0]?.value;
+      const page = await this.deps.store.rows<{ id: number; ver: number; weight: number }>({
+        sql: ASK_DIRTY_PAGE,
+        params: [],
+      });
+      const taken = indexBatchOf(page);
+      const raw = taken.length === 0 ? new Map<number, AskRaw>() : await this.#raw(taken.map(row => row.id));
+      const done = await this.deps.mask.read(async scope => {
+        const fp = fingerprintOf(scope);
+        const masked = new Map<number, AskMasked>();
+        if (fp !== stored) return { fp, masked };
+        for (const row of raw.values())
+          masked.set(row.id, {
+            title: await maskWhole(scope, row.title),
+            body: await maskWhole(scope, row.body),
+            tabs: await maskWhole(scope, row.tabs),
+          });
+        return { fp, masked };
+      });
+      if (done.fp !== stored) {
+        await this.deps.store.writeIndex(askReseedStatements(done.fp));
+        continue;
+      }
+      if (taken.length === 0) return;
+      await this.deps.store.writeIndex(
+        taken.flatMap(({ id, ver }) => askIndexStatements(id, ver, raw.get(id), done.masked.get(id))),
+      );
+      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+    }
+  }
+
+  /**
+   * The unmasked rows of these asks, read in halves while one read comes back too large for the worker's page. An ask that does not fit a
+   * page ALONE (the contract allows a tab set of 200,000 characters: more than 256 KiB in a script of three-byte characters) is read in
+   * slices and put together here, so its whole text is masked as a whole and indexed: it is never skipped and never cut.
+   */
+  async #raw(ids: readonly number[]): Promise<ReadonlyMap<number, AskRaw>> {
+    const rows = new Map<number, AskRaw>();
+    const take = async (chunk: readonly number[]): Promise<void> => {
+      try {
+        for (const row of await this.deps.store.rows<AskRaw>({ sql: askRawRows(chunk.length, true), params: chunk }))
+          rows.set(row.id, row);
+      } catch (error) {
+        if (!(error instanceof AskUnavailableError) || error.failure.kind !== 'too-large') throw error;
+        if (chunk.length > 1) {
+          const half = Math.ceil(chunk.length / 2);
+          await take(chunk.slice(0, half));
+          await take(chunk.slice(half));
+          return;
+        }
+        const id = chunk[0] ?? 0;
+        const meta = (await this.deps.store.rows<AskRaw>({ sql: askRawRows(1, false), params: [id] }))[0];
+        if (meta === undefined) return;
+        const read = async (sql: string, params: readonly unknown[]) =>
+          await this.deps.store.rows<{ part: string | null }>({ sql, params });
+        const from = 'FROM asks a WHERE a.id = ?';
+        rows.set(id, {
+          ...meta,
+          title: await readSliced(read, ASK_TEXTS.title, from, [id]),
+          body: await readSliced(read, ASK_TEXTS.body, from, [id]),
+          tabs: await readSliced(read, ASK_TEXTS.tabs, from, [id]),
+        });
+      }
+    };
+    await take(ids);
+    return rows;
+  }
+}

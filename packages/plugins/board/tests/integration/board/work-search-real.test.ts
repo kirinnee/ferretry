@@ -27,7 +27,7 @@ import { BoardWorkSource } from '../../../daemon/adapters/work-source.ts';
 import { boardTask } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
-const rig = await asksRig();
+const rig = await asksRig({ secrets: [SECRET] });
 afterAll(async () => await rig.dispose());
 
 const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
@@ -47,23 +47,84 @@ const put = (db: Database, task: Task, touched = 0, category: 'active' | 'closed
   db.run(INSERT_TASK_SQL, cardParams(cardRow(task, category, () => true)) as never);
   db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [iso(touched), task.id]);
 };
+/** The worker's mutate over this file: every statement of one transaction, all of it or none. */
+const mutateOf =
+  (db: Database) =>
+  async (mutation: {
+    readonly statements: readonly { readonly sql: string; readonly params?: readonly unknown[] }[];
+  }) => {
+    try {
+      db.transaction(() => {
+        for (const statement of mutation.statements) db.run(statement.sql, (statement.params ?? []) as never);
+      })();
+      return ok({ replayed: false, result: 'null', version: 1, statements: [] } as never);
+    } catch (error) {
+      return err({ kind: 'failed', message: String(error) } as never);
+    }
+  };
+const clock = {
+  now: () => iso(0),
+  nowMs: () => Date.now(),
+  after: (ms: number, fn: () => void) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
+/**
+ * The board's tasks as a source over a real index. Its index job is run to its end before every search (the daemon runs it in the
+ * background; a search never runs or waits for it), without the stand-in latency; the search and the excerpts then run under it.
+ */
 const boardSource = (db: Database, latencyMs = 0) => {
+  let slow = false;
   const search = new TaskSearch(
     {
       page: async (sql, params) => {
-        if (latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
+        if (slow && latencyMs > 0) await new Promise(resolve => setTimeout(resolve, latencyMs));
         return ok(db.query(sql).all(...((params ?? []) as never[])) as never);
       },
-      // The index of an empty in-memory file is built as it stands, so the first search never fills it.
-      mutate: async () => err({ kind: 'failed', message: 'nothing to fill' }),
+      mutate: mutateOf(db) as never,
     },
-    { clock: systemClock() },
+    { clock: systemClock(), mask: vaultLikeRedaction(rig.secrets) as never },
   );
   return new BoardWorkSource(noBoard, {
-    find: async request => await search.find(request),
-    texts: async (ids, deadline) => await search.texts(ids, deadline),
+    find: async request => {
+      slow = false;
+      search.kick();
+      await search.settled();
+      slow = true;
+      return await search.find(request);
+    },
+    excerpts: async (ids, q, deadline) => await search.excerpts(ids, q, deadline),
     laneSets: async () => new Map(),
   });
+};
+
+/**
+ * The agenda's search over the real store, its index job run to its end before every search (the service runs it in the background; a
+ * search never runs or waits for it). The vault's values are `rig.secrets`, the ones the service's own job masks under.
+ */
+/** Waits until the agenda's own index job (the service starts one after every write) has nothing behind it, so a test that moves the vault's values meets one job, not two. */
+const agendaQuiet = async (): Promise<void> => {
+  for (let tries = 0; tries < 500; tries += 1) {
+    const left = await rig.db().read<{ n: number }>('SELECT count(*) AS n FROM asks_fts_dirty');
+    if (left.ok && left.value[0]?.n === 0) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+};
+const askSearch = (over: { readonly reach?: unknown } = {}) => {
+  const search = new AskSearch({
+    store: rig.store(),
+    clock,
+    redaction: vaultLikeRedaction(rig.secrets),
+    ...(over.reach === undefined ? {} : { reach: over.reach as never }),
+  });
+  return {
+    search: async (q: never, o?: never) => {
+      search.kick();
+      await search.settled();
+      return await search.search(q, o);
+    },
+  };
 };
 
 const REACH = {
@@ -71,15 +132,9 @@ const REACH = {
   mayTouch: async (caller: string, target: string) => caller === target || (caller === 'lead' && target === 'sub'),
   startedByWarden: async () => false,
 };
-const asksPort = (secrets: readonly string[] = [SECRET]): Required<Pick<AsksApiV2, 'find' | 'show' | 'search'>> => {
+const asksPort = (): Required<Pick<AsksApiV2, 'find' | 'show' | 'search'>> => {
   const view = rig.service().view('plugin-a');
-  const search = new AskSearch({
-    store: rig.store(),
-    clock: { now: () => iso(0) },
-    redaction: vaultLikeRedaction(secrets),
-    reach: REACH as never,
-  });
-  return { ...view, search: (q: never, o?: never) => search.search(q, o) } as never;
+  return { ...view, search: askSearch({ reach: REACH }).search } as never;
 };
 const serviceOf = (db: Database, options: { redaction?: FakeRedaction; latencyMs?: number; budgetMs?: number } = {}) =>
   new WorkSearchService({
@@ -211,11 +266,11 @@ describe('what masking took out is neither found, counted nor hinted at (G164, b
     await seed(rig, 1, () => ({ title: 'Rotate keys', why: `use ${secret} for the gateway` }));
     const redaction = new FakeRedaction();
     redaction.values = [secret];
-    const asks = new AskSearch({
-      store: rig.store(),
-      clock: { now: () => iso(0) },
-      redaction: vaultLikeRedaction([secret]),
-    });
+    // The vault learned the value: the agenda's index is then made again under it (the job's own fingerprint moves with the values).
+    await agendaQuiet();
+    rig.secrets.push(secret);
+    const asks = askSearch();
+    await asks.search({ q: 'prime', state: 'all', limit: 1 } as never);
     const service = new WorkSearchService({
       sources: [
         asksSource({ ...rig.service().view('plugin-a'), search: (q: never, o?: never) => asks.search(q, o) } as never),
@@ -234,6 +289,7 @@ describe('what masking took out is neither found, counted nor hinted at (G164, b
     }
     // The words beside the secret still find their items, and the older closed one is counted only as masked.
     expect((await service.search(query('deploy', { all: false }))).olderHidden).toBe(1);
+    rig.secrets.splice(rig.secrets.indexOf(secret), 1);
   });
 });
 
@@ -496,12 +552,7 @@ describe('round 4: one matcher, the caller’s audience in the index, and one de
   const reachWith = (over: Partial<typeof REACH>) => ({ ...REACH, ...over });
   const serviceWithReach = (db: Database, reach: unknown, budgetMs?: number) => {
     const view = rig.service().view('plugin-a');
-    const search = new AskSearch({
-      store: rig.store(),
-      clock: { now: () => iso(0) },
-      redaction: vaultLikeRedaction([SECRET]),
-      reach: reach as never,
-    });
+    const search = askSearch({ reach });
     const port = { ...view, search: (q: never, o?: never) => search.search(q, o) } as never;
     return new WorkSearchService({
       sources: [asksSource(port), boardSource(db)],
@@ -664,13 +715,7 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
         warn: () => undefined,
         ...(budgetMs === undefined ? {} : { budgetMs }),
       }).service;
-    const real = (q: never, o?: never) =>
-      new AskSearch({
-        store: rig.store(),
-        clock: { now: () => iso(0) },
-        redaction: vaultLikeRedaction([SECRET]),
-        reach: REACH as never,
-      }).search(q, o);
+    const real = (q: never, o?: never) => askSearch({ reach: REACH }).search(q, o);
 
     test('a healthy lookup finds the task; a genuinely missing topic is an empty answer that says nothing is partial', async () => {
       const { id, db } = await topicWorld();
@@ -694,11 +739,8 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
       const slow = production(
         db,
         (q, o) =>
-          new AskSearch({
-            store: rig.store(),
-            clock: { now: () => iso(0) },
-            redaction: vaultLikeRedaction([SECRET]),
-            reach: reachOf(async () => await new Promise(resolve => setTimeout(() => resolve(true), 750))) as never,
+          askSearch({
+            reach: reachOf(async () => await new Promise(resolve => setTimeout(() => resolve(true), 750))),
           }).search(q, o),
         150,
       );
@@ -855,5 +897,130 @@ describe('a long text, in each real store: read whole for the page, masked as a 
     await both('Only secret', `the key is ${SECRET} ${pad(1_000)}`);
     const service = serviceOf(boardDb(), { redaction: redaction() });
     expect(await service.search(query(SECRET))).toEqual(await service.search(query('zzzzabsent')));
+  });
+});
+
+describe('round 8: the index holds masked text, so a long text is judged whole before anything is shown or counted (both real stores)', () => {
+  const pad = (words: number): string => 'padding '.repeat(words);
+  /** What a search for `word` answers in a world where it was never written. */
+  const absent = (service: WorkSearchService, extra: Record<string, unknown> = {}) =>
+    service.search(query('zzzzabsentword', extra));
+
+  test('a 100,000-character tab with a key in it: a search for the key finds, counts and shows nothing; the words beside it still find the ask', async () => {
+    const [ask] = await seed(rig, 1, () => ({
+      title: 'Hundred thousand',
+      why: 'plain',
+      tabs: [{ name: 'Wide', body: `the key is ${SECRET} neighbourtoken ${'漢'.repeat(100_000)}` }],
+    }));
+    const service = serviceOf(boardDb());
+    const asked = await service.search(query(SECRET));
+    expect(asked).toEqual(await absent(service));
+    expect(asked).not.toHaveProperty('partial');
+    expect(asked.total).toBe(0);
+    const found = await service.search(query('neighbourtoken'));
+    expect(found.hits.map(hit => hit.id)).toEqual([ask as string]);
+    expect(found).not.toHaveProperty('partial');
+    expect(found).not.toHaveProperty('building');
+    for (let at = 0; at + 6 <= SECRET.length; at += 1)
+      expect(found.hits[0]?.match.line).not.toContain(SECRET.slice(at, at + 6));
+  });
+
+  test('six long tasks holding the key, asked at a limit of one: nothing is judged at read time, so nothing is left unjudged', async () => {
+    const db = boardDb();
+    for (const n of [1, 2, 3, 4, 5, 6])
+      put(
+        db,
+        boardTask({
+          id: `F${String(800 + n)}`,
+          title: `Sextet ${String(n)}`,
+          brief: `${pad(4_000)}the key is ${SECRET} sextetword ${String(n)}`,
+        }),
+      );
+    const service = serviceOf(db);
+    const asked = await service.search(query(SECRET, { limit: 1 }));
+    expect(asked).toEqual(await absent(service, { limit: 1 }));
+    expect(asked).not.toHaveProperty('partial');
+    expect(asked.total).toBe(0);
+    const first = await service.search(query('sextetword', { limit: 1 }));
+    expect(first).toMatchObject({ total: 6, more: true });
+    expect(first).not.toHaveProperty('partial');
+    expect(first.hits).toHaveLength(1);
+  });
+
+  test('a cursor walk over both stores on an unchanged board repeats nothing and skips nothing, whatever the length of the texts', async () => {
+    const db = boardDb();
+    const wide = `${pad(3_000)}walkword the key is ${SECRET}`;
+    for (const n of [1, 2, 3])
+      put(db, boardTask({ id: `F${String(850 + n)}`, title: `Walker ${String(n)}`, brief: wide }), n);
+    const asks = await seed(rig, 3, n => ({
+      title: `Walker ask ${String(n)}`,
+      why: 'plain',
+      tabs: [{ name: 'Long', body: wide }],
+    }));
+    const service = serviceOf(db);
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await service.search(query('walkword', { limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
+      expect(page).not.toHaveProperty('partial');
+      expect(page.total).toBe(6);
+      ids.push(...page.hits.map(hit => hit.id));
+      cursor = page.next;
+      pages += 1;
+    } while (cursor !== undefined && pages < 10);
+    expect(ids.toSorted()).toEqual([...asks, 'F851', 'F852', 'F853'].toSorted());
+    expect(new Set(ids).size).toBe(6);
+  });
+
+  test('the older matches the window left out are counted from masked text: six long older tasks with the key count six for their words, none for the key', async () => {
+    const db = boardDb();
+    for (const n of [1, 2, 3, 4, 5, 6])
+      put(
+        db,
+        boardTask({
+          id: `F${String(900 + n)}`,
+          title: `Elder ${String(n)}`,
+          brief: `${pad(2_000)}elderword the key is ${SECRET}`,
+        }),
+        90,
+        'closed',
+      );
+    const service = serviceOf(db);
+    expect((await service.search(query('elderword', { all: false }))).olderHidden).toBe(6);
+    expect((await service.search(query(SECRET, { all: false }))).olderHidden).toBe(0);
+  });
+
+  test('a valid wide tab of 90,000 characters with its matching line after a newline is found, shown, and not partial', async () => {
+    const [ask] = await seed(rig, 1, () => ({
+      title: 'Wide tab',
+      why: 'plain',
+      tabs: [{ name: 'Wide', body: `${'界'.repeat(90_000)}\nvisiblejunipertail` }],
+    }));
+    const answer = await serviceOf(boardDb()).search(query('visiblejunipertail'));
+    expect(answer.hits.map(hit => hit.id)).toEqual([ask as string]);
+    expect(answer).not.toHaveProperty('partial');
+    expect(answer.hits[0]?.match.line).toContain('visiblejunipertail');
+  });
+
+  test('a value that only looks like another is not one: an unrelated mask removes no valid match (Greek final sigma)', async () => {
+    const db = boardDb();
+    put(db, boardTask({ id: 'F990', title: 'Greek task', brief: 'the word μέσος is here' }));
+    const [ask] = await seed(rig, 1, () => ({
+      title: 'Greek ask',
+      why: 'plain',
+      tabs: [{ name: 'T', body: 'the word μέσος is here' }],
+    }));
+    await agendaQuiet();
+    rig.secrets.push('μέσοσ');
+    try {
+      // The index is made again under the new values before the search is timed: the job is never part of a search's own budget.
+      await askSearch().search({ q: 'prime', state: 'all', limit: 1 } as never);
+      const answer = await serviceOf(db).search(query('μέσος'));
+      expect(answer.hits.map(hit => hit.id).toSorted()).toEqual(['F990', ask as string].toSorted());
+      expect(answer).not.toHaveProperty('partial');
+    } finally {
+      rig.secrets.splice(rig.secrets.indexOf('μέσοσ'), 1);
+    }
   });
 });

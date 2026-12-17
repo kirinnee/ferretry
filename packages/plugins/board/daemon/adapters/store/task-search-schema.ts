@@ -2,29 +2,31 @@
  * The board's full-text index (Work wiring E22), as schema statements APPENDED to `BOARD_DB_SCHEMA` (kernel CORE-9a runs only
  * the new tail). Nothing here may ever be edited or reordered once released: append a statement instead.
  *
+ * **THE INDEX HOLDS MASKED TEXT ONLY.** SQL cannot call the vault, so no trigger writes text into the index. A trigger only MARKS a
+ * task as changed (`tasks_fts_dirty`: its id and a version, no text), inside the very write that changed it, and the index JOB
+ * (`TaskSearch`, JavaScript) reads the marked tasks, has the vault mask the WHOLE text of every field, and writes only the masked
+ * text into `tasks_fts`. A secret never enters the index, so a search judges nothing at read time (docs/work-search.md).
+ *
  * - **The tail can never fail on data.** It creates tables and triggers and READS NO TASK, so a file whose cards are old, odd or
- *   damaged still opens. The index of a file that already holds tasks is filled by a BACKGROUND JOB, in batches bounded by WORK
- *   ({@link FILL_BATCH_BYTES} of text or {@link TASK_INDEX_BATCH} tasks, whichever comes first; {@link taskIndexBatch}, one short transaction each, the board's own order), and no search or
- *   read ever runs it: a point read behind the job waits for one bounded batch at most. `tasks_fts_state` holds how far the job got
- *   ({@link TASK_INDEX_FROM}) and, once it is whole, {@link TASK_INDEX_BUILT}. Until then a search says `partial`. A batch that
- *   fails stops the job, said out loud, and the next search starts it again where it stopped; the board is open and every write
- *   still works (the triggers cannot fail on a body either, see below), and a task written while the job runs is indexed by its
- *   own trigger and skipped by the job.
+ *   damaged still OPENS. A file that already holds tasks is indexed by the job, which first marks every task (an id read, never a body).
+ * - `tasks_fts_dirty (task_id, ver, stale)`: a task whose index row is behind. `ver` rises on every change, so the job removes a mark
+ *   only if the task did not change since it read it. `stale = 1` says the row's text was masked under an OLDER set of values (or was
+ *   never indexed): the index cannot be trusted for it, so a search says `building` until none is left. A mark with `stale = 0` is an
+ *   ordinary write: the row keeps its last masked text for the moment until the job replaces it.
+ * - `tasks_fts_state` holds `fingerprint`: the name of the set of vault values the index was last made under. When the vault's set
+ *   moves, the job marks every task `stale` and records the new one; a search that finds the two names apart says `building`.
  * - `tasks_fts` is a STANDALONE FTS5 table (`tasks` is WITHOUT ROWID: it has no rowid, so it cannot be an external-content table).
  *   Its rowid is the REAL integer rowid of `tasks_fts_ids`, a table that gives each indexed task id one number once, so a write
  *   finds its row by that exact number and no two ids can ever share one (no cast of an id, no collision). The indexed columns are
  *   the words a person finds a task by: its id, title, summary, the text of its ask, clarifications, premise / context / brief /
  *   how-to-test / progress (`body`), and its newest notes (`notes`). The UNINDEXED columns carry what a filter needs.
  * - **Nothing is clipped.** A task's fields are bounded by the contract (a brief 64 KiB, a context 16 KiB, a note's text 4 KiB), so the
- *   index holds every word a person wrote. What a search READS of a long text is bounded where it is read: a candidate carries a short text whole and none of a long one (`heldSql`), and the page reads it whole, to be masked and then cut (`wholeSql`).
+ *   index holds every word a person wrote, masked. What a hit SHOWS of a long text is an excerpt cut by SQLite from the masked index.
  * - **Every shape of body is taken as stored.** The extraction checks the JSON type of what it reads (a clarification may be a bare
  *   string, an object or anything else: a string is indexed as it stands, an object by its `text`, the rest is skipped), so an old
- *   row never raises inside the index. A body that is not JSON is not indexed (the store quarantines such a card).
- * - Three triggers keep the table current inside the very write that changes a task; a fourth re-reads a task's notes when a
- *   note is appended. An ARCHIVED task is not indexed.
- * - `open` is 1 for a task still in play (not dropped, not archived, not in a closed lane): the search's open filter.
+ *   row never raises inside the job. A body that is not JSON is not indexed (the store quarantines such a card).
+ * - An ARCHIVED task is not indexed. `open` is 1 for a task still in play (not dropped, not archived, not in a closed lane).
  */
-
 const NOTES = 20;
 
 const BODY = (alias: string): string => `CASE WHEN json_valid(${alias}.body) THEN ${alias}.body ELSE '{}' END`;
@@ -41,96 +43,142 @@ const CLARIFICATIONS = `coalesce((SELECT group_concat(
 /** The number the index keeps a task under: the real rowid of its `tasks_fts_ids` row. */
 const NUMBER_OF = (id: string): string => `(SELECT n.id FROM tasks_fts_ids n WHERE n.task_id = ${id})`;
 
-/** The row the index keeps for the task `r` (a `tasks` row), as the values of `FTS_COLUMNS`. */
-const SELECT_ROW = `SELECT ${NUMBER_OF('r.id')}, r.id, r.title, r.summary,
-       ${text('$.ask.text')} || ' ' || ${CLARIFICATIONS} || ' ' || ${text('$.premise')} || ' ' || ${text('$.context')} || ' ' || ${text('$.brief')} || ' ' || ${text('$.howToTest')} || ' ' || ${text('$.progress.now')} || ' ' || ${text('$.progress.doneSoFar')} || ' ' || ${text('$.progress.next')},
-       coalesce((SELECT group_concat(text, ' ') FROM (SELECT text FROM card_events WHERE card_id = r.id AND kind = 'note' ORDER BY seq DESC LIMIT ${NOTES})), ''),
-       r.id, r.project, r.topic,
-       CASE WHEN r.dropped = 0 AND (r.category IS NULL OR r.category <> 'closed') THEN 1 ELSE 0 END, r.updated_at
-  FROM tasks r`;
-
-/**
- * A task the index can hold: its body is JSON. A damaged body is simply not indexed: a write must never fail because of what the
- * index cannot hold, and a damaged card is quarantined by the store, not searched.
- */
+/** A task the index can hold: its body is JSON. A damaged body is simply not indexed (a write must never fail because of what the index cannot hold). */
 const INDEXABLE = 'json_valid(r.body)';
 
-const FTS_COLUMNS = 'rowid, ident, title, summary, body, notes, task_id, project, topic, open, updated';
-/** The tasks matching `where`: given their numbers, then their rows. */
-const INSERT_ROW = (where: string): string =>
-  `INSERT OR IGNORE INTO tasks_fts_ids (task_id) SELECT r.id FROM tasks r WHERE ${where} AND r.archived_at IS NULL AND ${INDEXABLE};
-   INSERT INTO tasks_fts (${FTS_COLUMNS}) ${SELECT_ROW} WHERE ${where} AND r.archived_at IS NULL AND ${INDEXABLE}`;
-const DELETE_ROW = (id: string): string => `DELETE FROM tasks_fts WHERE rowid = ${NUMBER_OF(id)}`;
+/** Marks a task as behind the index (an insert, or one more version of the mark that is there). Holds no text. */
+const MARK = (id: string): string =>
+  `INSERT INTO tasks_fts_dirty (task_id, ver, stale) VALUES (${id}, 1, 0) ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1`;
 
-/** The marker `tasks_fts_state` holds once the whole index has been built from the tasks that were already there. */
-export const TASK_INDEX_BUILT = 'built';
-/** The progress of the fill: the board-order key (`idk`) of the last task the job has been through. Gone once the index is built. */
-export const TASK_INDEX_FROM = 'fill-from';
-/** The most tasks one batch of the fill takes. */
-export const TASK_INDEX_BATCH = 200;
-/**
- * The most text one batch of the fill indexes (the sum of what its tasks index): one short transaction, so a read queued behind it
- * waits for this much work and no more. The index's cost follows the text and its distinct words, not the number of tasks, so a
- * batch is bounded by this and by {@link TASK_INDEX_BATCH}, whichever comes first (a task longer than this is a batch of its own).
- */
-export const FILL_BATCH_BYTES = 128 * 1024;
+/** The fingerprint the index is held under. */
+export const TASK_INDEX_FINGERPRINT = 'fingerprint';
+/** The most tasks one batch takes (a bound on its statements; the bytes bound it further, see `indexBatchOf`). */
+const TASK_INDEX_BATCH = 200;
+
 /**
  * SQL for the text a task puts into the index, by its size in BYTES (`octet_length` is read from the row's header: a batch's weights cost
  * no scan of the bodies): the title, summary and body (whose JSON holds every indexed field) and its newest notes.
  */
-export const TASK_INDEX_WEIGHT = `(octet_length(title) + octet_length(summary) + octet_length(body)
-  + coalesce((SELECT sum(octet_length(n.text)) FROM (SELECT text FROM card_events WHERE card_id = tasks.id AND kind = 'note' ORDER BY seq DESC LIMIT ${String(NOTES)}) n), 0))`;
+const TASK_INDEX_WEIGHT = `(octet_length(r.title) + octet_length(r.summary) + octet_length(r.body)
+  + coalesce((SELECT sum(octet_length(n.text)) FROM (SELECT text FROM card_events WHERE card_id = r.id AND kind = 'note' ORDER BY seq DESC LIMIT ${String(NOTES)}) n), 0))`;
 
-/** The leading keys of `rows` (board order) that make ONE batch: while their text stays within {@link FILL_BATCH_BYTES}, and at least the first. */
-export const fillBatchOf = <T extends { readonly weight: number }>(rows: readonly T[]): readonly T[] => {
-  let used = 0;
-  const taken: T[] = [];
-  for (const row of rows) {
-    if (taken.length > 0 && used + row.weight > FILL_BATCH_BYTES) break;
-    used += row.weight;
-    taken.push(row);
-  }
-  return taken;
-};
+/** The next tasks that are behind the index, stale ones first, with their versions and weights: the leading ones that fit one batch. */
+export const dirtyPage = (): { readonly sql: string } => ({
+  sql: `SELECT d.task_id AS id, d.ver AS ver, coalesce(${TASK_INDEX_WEIGHT}, 0) AS weight
+  FROM tasks_fts_dirty d LEFT JOIN tasks r ON r.id = d.task_id ORDER BY d.stale DESC, d.task_id LIMIT ${String(TASK_INDEX_BATCH)}`,
+});
+
+/** The SQL for each text a task puts into the index (alias `r` is the `tasks` row): what the job reads, and reads in slices when a row does not fit a page. */
+export const TASK_TEXTS = {
+  title: 'r.title',
+  summary: 'r.summary',
+  body: `${text('$.ask.text')} || ' ' || ${CLARIFICATIONS} || ' ' || ${text('$.premise')} || ' ' || ${text('$.context')} || ' ' || ${text('$.brief')} || ' ' || ${text('$.howToTest')} || ' ' || ${text('$.progress.now')} || ' ' || ${text('$.progress.doneSoFar')} || ' ' || ${text('$.progress.next')}`,
+  notes: `coalesce((SELECT group_concat(text, ' ') FROM (SELECT text FROM card_events WHERE card_id = r.id AND kind = 'note' ORDER BY seq DESC LIMIT ${String(NOTES)})), '')`,
+} as const;
+
+/**
+ * What the job reads of the tasks it is about to index: every text UNMASKED (it is masked in the job, before it is written). `withText`
+ * false answers the same row with the four texts empty, for a task whose texts are then read in slices.
+ */
+export const taskRawRows = (count: number, withText: boolean): string =>
+  `SELECT r.id AS id, ${withText ? TASK_TEXTS.title : "''"} AS title, ${withText ? TASK_TEXTS.summary : "''"} AS summary,
+       ${withText ? TASK_TEXTS.body : "''"} AS body, ${withText ? TASK_TEXTS.notes : "''"} AS notes,
+       r.project AS project, r.topic AS topic,
+       CASE WHEN r.dropped = 0 AND (r.category IS NULL OR r.category <> 'closed') THEN 1 ELSE 0 END AS open, r.updated_at AS updated,
+       CASE WHEN r.archived_at IS NULL AND ${INDEXABLE} THEN 1 ELSE 0 END AS indexable
+  FROM tasks r WHERE r.id IN (${Array.from({ length: count }, () => '?').join(', ')}) LIMIT ${String(count)}`;
+
+/** One task as the job reads it, unmasked. */
+export interface TaskRaw {
+  readonly id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly body: string;
+  readonly notes: string;
+  readonly project: string;
+  readonly topic: string | null;
+  readonly open: 0 | 1;
+  readonly updated: string;
+  readonly indexable: 0 | 1;
+}
+
+/** One task's masked text, as it goes into the index. */
+export interface TaskMasked {
+  readonly title: string;
+  readonly summary: string;
+  readonly body: string;
+  readonly notes: string;
+}
 
 /** A statement and its values. */
-export interface FillStatement {
+export interface IndexStatement {
   readonly sql: string;
   readonly params: readonly unknown[];
 }
 
 /**
- * ONE batch of the fill: the unarchived tasks whose board-order key is after `after` and, unless this is the last batch, at or
- * before `through`. It numbers them in board order, then indexes the ones that have no row yet (a task written while the job runs
- * was indexed by its trigger and is skipped), then records how far it got, or that the index is whole (the last batch). Idempotent:
- * the same batch twice leaves the index as it was, and a batch the job did not finish is run again whole (one transaction).
+ * The statements that put one task's MASKED text into the index and clear its mark, in ONE transaction with the rest of the batch. Each is
+ * guarded on the mark still being the version the job read (`ver`): a task that changed meanwhile keeps its newer mark and is done
+ * again, and a task that was deleted meanwhile (its mark went with it) is not written at all.
  */
-export const taskIndexBatch = (after: string, through: string | undefined, last: boolean): readonly FillStatement[] => {
-  const range = `r.archived_at IS NULL AND r.idk > ?${through === undefined ? '' : ' AND r.idk <= ?'} AND ${INDEXABLE}`;
-  const params = through === undefined ? [after] : [after, through];
-  const pending = `NOT EXISTS (SELECT 1 FROM tasks_fts f WHERE f.rowid = ${NUMBER_OF('r.id')})`;
+export const taskIndexStatements = (
+  raw: TaskRaw,
+  ver: number,
+  masked: TaskMasked | undefined,
+): readonly IndexStatement[] => {
+  const guard = 'EXISTS (SELECT 1 FROM tasks_fts_dirty WHERE task_id = ? AND ver = ?)';
+  const mine = [raw.id, ver];
   return [
-    {
-      sql: `INSERT OR IGNORE INTO tasks_fts_ids (task_id) SELECT r.id FROM tasks r WHERE ${range} ORDER BY r.idk`,
-      params,
-    },
-    { sql: `INSERT INTO tasks_fts (${FTS_COLUMNS}) ${SELECT_ROW} WHERE ${range} AND ${pending}`, params },
-    ...(last
-      ? [
-          {
-            sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_BUILT}', '1')`,
-            params: [],
-          },
-          { sql: 'DELETE FROM tasks_fts_state WHERE name = ?', params: [TASK_INDEX_FROM] },
-        ]
+    { sql: `INSERT OR IGNORE INTO tasks_fts_ids (task_id) SELECT ? WHERE ${guard}`, params: [raw.id, ...mine] },
+    { sql: `DELETE FROM tasks_fts WHERE rowid = ${NUMBER_OF('?')} AND ${guard}`, params: [raw.id, ...mine] },
+    ...(masked === undefined
+      ? []
       : [
           {
-            sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_FROM}', ?)`,
-            params: [through],
+            sql: `INSERT INTO tasks_fts (rowid, ident, title, summary, body, notes, task_id, project, topic, open, updated)
+  SELECT ${NUMBER_OF('?')}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`,
+            params: [
+              raw.id,
+              raw.id,
+              masked.title,
+              masked.summary,
+              masked.body,
+              masked.notes,
+              raw.id,
+              raw.project,
+              raw.topic,
+              raw.open,
+              raw.updated,
+              ...mine,
+            ],
           },
         ]),
+    { sql: 'DELETE FROM tasks_fts_dirty WHERE task_id = ? AND ver = ?', params: mine },
   ];
 };
+
+/**
+ * Marks every task that could be indexed as behind the index AND stale (its text was never masked under the values now known), and
+ * records the set of values the index is now held under. Reads an id and writes marks: never a body.
+ */
+export const reseedStatements = (fingerprint: string): readonly IndexStatement[] => [
+  {
+    sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT r.id, 1, 1 FROM tasks r WHERE r.archived_at IS NULL
+  ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1, stale = 1`,
+    params: [],
+  },
+  // A task that is no longer indexable (archived since) and still has a row is cleaned by the job like any other mark.
+  {
+    sql: `INSERT INTO tasks_fts_dirty (task_id, ver, stale) SELECT t.task_id, 1, 1 FROM tasks_fts_ids t
+  WHERE EXISTS (SELECT 1 FROM tasks r WHERE r.id = t.task_id AND r.archived_at IS NOT NULL)
+  ON CONFLICT (task_id) DO UPDATE SET ver = ver + 1, stale = 1`,
+    params: [],
+  },
+  {
+    sql: `INSERT OR REPLACE INTO tasks_fts_state (name, value) VALUES ('${TASK_INDEX_FINGERPRINT}', ?)`,
+    params: [fingerprint],
+  },
+];
 
 export const TASK_SEARCH_SCHEMA: readonly string[] = [
   `CREATE VIRTUAL TABLE tasks_fts USING fts5(
@@ -139,13 +187,14 @@ export const TASK_SEARCH_SCHEMA: readonly string[] = [
   // The number each indexed task id is kept under: a real rowid, never a cast of the id.
   'CREATE TABLE tasks_fts_ids (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL UNIQUE)',
   'CREATE TABLE tasks_fts_state (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
-  // A file with no task needs no fill: it is built as it stands. A file that holds tasks is filled by a background job.
-  `INSERT INTO tasks_fts_state (name, value) SELECT '${TASK_INDEX_BUILT}', '1' WHERE NOT EXISTS (SELECT 1 FROM tasks)`,
-  `CREATE TRIGGER tasks_fts_in AFTER INSERT ON tasks BEGIN ${INSERT_ROW('r.id = new.id')}; END`,
+  // The tasks whose index row is behind: an id and a version, never text.
+  'CREATE TABLE tasks_fts_dirty (task_id TEXT PRIMARY KEY, ver INTEGER NOT NULL, stale INTEGER NOT NULL) WITHOUT ROWID',
+  'CREATE INDEX tasks_fts_dirty_stale ON tasks_fts_dirty (task_id) WHERE stale = 1',
+  `CREATE TRIGGER tasks_fts_in AFTER INSERT ON tasks BEGIN ${MARK('new.id')}; END`,
   `CREATE TRIGGER tasks_fts_up AFTER UPDATE OF title, summary, body, topic, dropped, category, archived_at, project, updated_at ON tasks
-     BEGIN ${DELETE_ROW('old.id')}; ${INSERT_ROW('r.id = new.id')}; END`,
-  `CREATE TRIGGER tasks_fts_out AFTER DELETE ON tasks BEGIN ${DELETE_ROW('old.id')}; DELETE FROM tasks_fts_ids WHERE task_id = old.id; END`,
-  // A note appended to a task re-reads that task's newest notes into its row.
-  `CREATE TRIGGER tasks_fts_note AFTER INSERT ON card_events WHEN new.kind = 'note'
-     BEGIN ${DELETE_ROW('new.card_id')}; ${INSERT_ROW('r.id = new.card_id')}; END`,
+     BEGIN ${MARK('new.id')}; END`,
+  `CREATE TRIGGER tasks_fts_out AFTER DELETE ON tasks
+     BEGIN DELETE FROM tasks_fts WHERE rowid = ${NUMBER_OF('old.id')}; DELETE FROM tasks_fts_ids WHERE task_id = old.id; DELETE FROM tasks_fts_dirty WHERE task_id = old.id; END`,
+  // A note appended to a task changes its newest notes.
+  `CREATE TRIGGER tasks_fts_note AFTER INSERT ON card_events WHEN new.kind = 'note' BEGIN ${MARK('new.card_id')}; END`,
 ];

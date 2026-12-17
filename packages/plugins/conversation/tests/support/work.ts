@@ -1,4 +1,4 @@
-import { holdsTerms, type Instant, searchTerms } from '@ferretry/std';
+import { type Instant, searchTerms } from '@ferretry/std';
 import {
   WorkSearchQuerySchema,
   type WorkKind,
@@ -6,7 +6,7 @@ import {
   type RankedWork,
   type WorkSourceAnswer,
   type WorkSourceSearch,
-  type WorkSourceTexts,
+  type WorkSourceExcerpts,
 } from '../../contract/index.ts';
 import { askKey, cardKey, workDocument, type RawWork, type WorkDocument } from '../../daemon/search/lib/documents.ts';
 import type { WorkField } from '../../daemon/search/lib/documents.ts';
@@ -108,9 +108,15 @@ export class FakeRedaction implements WorkRedaction {
   }
 }
 
-/** What a fake index holds of a piece of work: its id, title and every field, as STORED (nothing masked). */
+/** What a fake index holds of a piece of work: its id, title and every field. The index holds MASKED text, so a test puts masked text in. */
 const storedText = (work: RawWork): string =>
   [work.identity.id, work.identity.title, ...work.fields.map(([, text]) => text ?? '')].join(' ');
+
+/** Whether every term starts a word of the text: how a real index matches (a word as the start of a word, the case folded). */
+const holds = (text: string, terms: readonly string[]): boolean => {
+  const words = (text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []) as string[];
+  return terms.every(term => words.some(word => word.startsWith(term.toLowerCase())));
+};
 
 /** The pieces of work a fake index holds, and whether it is partial or has more: the test's to set. */
 export interface FakeIndexAnswer {
@@ -122,26 +128,23 @@ export interface FakeIndexAnswer {
 
 /**
  * A source with its own index: a search asks it for candidates and never lists it. `found` is what its index holds (the
- * test's to set); the fake index MATCHES like a real one does: on the stored text, whole query, a word as the start of a word,
- * with the title above the rest, and the id it is asked for first. `asked` records every request, so a test can say what the
- * service sent.
+ * test's to set); the fake index MATCHES like a real one does: on the indexed text, whole query, a word as the start of a word,
+ * with the title above the rest, and the id it is asked for first. The index holds MASKED text, so what it matches, counts and
+ * cuts an excerpt from is what a reader may read. `asked` records every request, so a test can say what the service sent.
  */
 export class IndexedSource extends FakeSource {
   readonly asked: WorkSourceSearch[] = [];
-  /** What the answer's page asked for whole, by request. */
-  readonly textsAsked: WorkSourceTexts[] = [];
-  /**
-   * The WHOLE texts of the pieces of work whose texts are too long to travel with a candidate, by id: such a candidate is carried
-   * as `found` holds it (its long text absent), said `long`, and matched on its whole text, as the real index does.
-   */
-  readonly whole = new Map<string, RawWork['fields']>();
+  /** What the answer's page asked for as excerpts, by request. */
+  readonly excerptsAsked: WorkSourceExcerpts[] = [];
+  /** The excerpts the index cuts around the words, by id: what a hit shows of a long text. */
+  readonly excerptsOf = new Map<string, RawWork['fields']>();
+  /** Text the index holds of a piece of work that the candidate does not carry (a long field: the store's rows hold no long text), by id. */
+  readonly indexedOnly = new Map<string, string>();
   found: FakeIndexAnswer;
   searchFails = false;
-  textsFail = false;
-  /** The ids whose whole text the source cannot give (late, or too large for one read). */
-  readonly textsMissing = new Set<string>();
-  /** The ids the source judged on their masked whole text and found no longer holding the words (as Asks does). */
-  readonly textsGone = new Set<string>();
+  excerptsFail = false;
+  /** The ids whose excerpt the source could not cut (late, or too large for one read). */
+  readonly excerptsMissing = new Set<string>();
 
   constructor(
     id: string,
@@ -159,16 +162,9 @@ export class IndexedSource extends FakeSource {
     const works: RankedWork[] = [];
     for (const work of this.found.works) {
       const named = request.named !== undefined && work.identity.id === request.named;
-      const whole = this.whole.get(work.identity.id);
-      const stored = whole === undefined ? work : { ...work, fields: [...work.fields, ...whole] };
-      if (!named && !holdsTerms(storedText(stored), terms)) continue;
-      const inTitle = holdsTerms(work.identity.title, terms);
-      works.push({
-        work,
-        relevance: inTitle ? 2 : 1,
-        ...(named ? { named: true as const } : {}),
-        ...(whole === undefined ? {} : { long: true as const }),
-      });
+      if (!named && !holds(`${storedText(work)} ${this.indexedOnly.get(work.identity.id) ?? ''}`, terms)) continue;
+      const inTitle = holds(work.identity.title, terms);
+      works.push({ work, relevance: inTitle ? 2 : 1, ...(named ? { named: true as const } : {}) });
     }
     return {
       works,
@@ -178,13 +174,13 @@ export class IndexedSource extends FakeSource {
     };
   }
 
-  async texts(request: WorkSourceTexts): Promise<ReadonlyMap<string, RawWork['fields'] | null>> {
-    this.textsAsked.push(request);
-    if (this.textsFail) throw new Error('the texts are unreadable');
+  async excerpts(request: WorkSourceExcerpts): Promise<ReadonlyMap<string, RawWork['fields']>> {
+    this.excerptsAsked.push(request);
+    if (this.excerptsFail) throw new Error('the excerpts are unreadable');
     return new Map(
-      request.ids.flatMap((id): [string, RawWork['fields'] | null][] => {
-        const whole = this.whole.get(id);
-        return whole === undefined || this.textsMissing.has(id) ? [] : [[id, this.textsGone.has(id) ? null : whole]];
+      request.ids.flatMap((id): [string, RawWork['fields']][] => {
+        const cut = this.excerptsOf.get(id);
+        return cut === undefined || this.excerptsMissing.has(id) ? [] : [[id, cut]];
       }),
     );
   }

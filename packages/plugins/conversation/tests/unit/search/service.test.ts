@@ -417,7 +417,7 @@ describe('a source with its own index', () => {
     expect(tasks.asked.at(-1)).not.toHaveProperty('named');
   });
 
-  test('has its candidates masked and judged again on the masked text', async () => {
+  test('masks every candidate once more for display, and judges nothing about its words', async () => {
     const redaction = new FakeRedaction();
     redaction.values = ['hunter2'];
     const tasks = new IndexedSource('cards', 'card', [
@@ -425,10 +425,10 @@ describe('a source with its own index', () => {
       taskWork({ id: 'F2', title: 'Other login', fields: { summary: 'a note' } }),
     ]);
     const { service } = build([tasks], { redaction });
-    // The stored text of F1 holds the secret, so the index finds it; masked, it no longer holds the word.
-    expect((await service.search(query('hunter2'))).hits).toEqual([]);
+    // The index holds MASKED text, so what it matched is a hit: the service never matches the words again. What a hit SHOWS is masked once more.
     const other = await service.search(query('password'));
     expect(other.hits[0]?.match.line).toBe('the password is [redacted]');
+    expect(other.hits[0]?.match.line).not.toContain('hunter2');
   });
 
   test('never matches the words again: what a store’s index returned is ranked, and a store’s rank is read against that store’s own best', async () => {
@@ -745,10 +745,9 @@ describe('a source with its own index', () => {
         partial: false,
       });
       if (request.olderOnly !== true) return rank([taskWork({ id: 'F1', title: 'Relay fresh' })]);
+      // The index holds masked text: the word the vault holds is in no row, so a search for it finds nothing older.
       return rank(
-        request.q === 'hunter2'
-          ? [old('F9', 'Relay secret hunter2', 'hunter2')]
-          : [old('F8', 'Relay old'), old('F9', 'Relay secret hunter2', 'hunter2')],
+        request.q === 'hunter2' ? [] : [old('F8', 'Relay old'), old('F9', 'Relay secret hunter2', 'hunter2')],
       );
     };
     const { service } = build([tasks], { redaction });
@@ -839,13 +838,13 @@ describe('G164 with both stores answering from their own indexes', () => {
     redaction.values = [HIDDEN];
     return redaction;
   };
-  // What each store's index finds: the STORED text, secret included, so the candidate is in the window.
+  // What each store's index holds: the vault's MASKED text, so the secret is in no row and its words match nothing.
   const worlds = () => {
     const tasks = new IndexedSource('cards', 'card', [
-      taskWork({ id: 'F1', title: 'Deploy', fields: { summary: `the key is ${HIDDEN}` } }),
+      taskWork({ id: 'F1', title: 'Deploy', fields: { summary: 'the key is [masked]' } }),
     ]);
     const asks = new IndexedSource('asks', 'ask', [
-      askWork({ id: 'A1', title: 'Rotate', fields: { body: `use ${HIDDEN} for it` } }),
+      askWork({ id: 'A1', title: 'Rotate', fields: { body: 'use [masked] for it' } }),
     ]);
     for (const source of [tasks, asks]) source.found = { works: source.found.works, more: true, partial: false };
     return [tasks, asks];
@@ -871,29 +870,26 @@ describe('G164 with both stores answering from their own indexes', () => {
   });
 });
 
-describe('a candidate whose text is too long to travel is read whole for the page, masked as a whole, and only then cut', () => {
+describe('a hit shows the line its words are on, cut by the store’s index from MASKED text', () => {
   const SECRET = 'ghp_Q7xZk2Lm9Rt4Vb8Nc1Hd6Jf3Wp5Ys0Ga7Ke';
-  const longTask = (id: string, title: string, whole: string, source: IndexedSource) => {
+  /** A task whose long text is in the index only: the candidate carries its title, and the index cuts the excerpt. */
+  const longTask = (id: string, title: string, excerpt: string, source: IndexedSource) => {
     source.found = { works: [...source.found.works, taskWork({ id, title })], more: false, partial: false };
-    source.whole.set(id, [['brief', whole]]);
-  };
-  const withSecret = () => {
-    const redaction = new FakeRedaction();
-    redaction.values = [SECRET];
-    return redaction;
+    source.indexedOnly.set(id, excerpt);
+    source.excerptsOf.set(id, [['brief', excerpt]]);
   };
 
   test('a word of a long text is shown where it stands, in a line of at most 300 characters, however long one token is', async () => {
     const tasks = new IndexedSource('cards', 'card');
     longTask('F1', 'Diagram', `before sunflowerdiagram ![x](data:image/png;base64,${'QUJD'.repeat(17_500)})`, tasks);
     const { service } = build([tasks]);
-    const answer = await service.search(query('sunflowerdiagram'));
-    expect(answer).toMatchObject({ hits: [{ id: 'F1', match: { field: 'brief' } }], total: 1 });
-    expect(answer.hits[0]?.match.line).toContain('sunflowerdiagram');
-    expect(answer.hits[0]?.match.line.length).toBeLessThanOrEqual(SNIPPET_MAX_CHARS);
-    expect(answer).not.toHaveProperty('partial');
-    expect(tasks.textsAsked).toHaveLength(1);
-    expect(tasks.textsAsked[0]?.ids).toEqual(['F1']);
+    const found = await service.search(query('sunflowerdiagram'));
+    expect(found).toMatchObject({ hits: [{ id: 'F1', match: { field: 'brief' } }], total: 1 });
+    expect(found.hits[0]?.match.line).toContain('sunflowerdiagram');
+    expect(found.hits[0]?.match.line.length).toBeLessThanOrEqual(SNIPPET_MAX_CHARS);
+    expect(found).not.toHaveProperty('partial');
+    expect(tasks.excerptsAsked.at(-1)?.ids).toEqual(['F1']);
+    expect(tasks.excerptsAsked.at(-1)?.q).toBe('sunflowerdiagram');
   });
 
   test('a hit never shows a line longer than 300 characters, not even a long title', async () => {
@@ -904,111 +900,125 @@ describe('a candidate whose text is too long to travel is read whole for the pag
     expect(line.endsWith('…')).toBe(true);
   });
 
-  test('a secret that straddles the cut is masked before it is cut: no part of it is ever shown', async () => {
+  test('an excerpt is masked once more for display: a value the vault learned since is never shown', async () => {
     const tasks = new IndexedSource('cards', 'card');
-    // The value starts at character 100 and ends at 140: it straddles the end of the 140-character line cut round the word.
-    longTask('F1', 'Straddle', `marigold ${'k'.repeat(91)}${SECRET} ${'tail '.repeat(2_000)}`, tasks);
-    const { service } = build([tasks], { redaction: withSecret() });
+    longTask('F1', 'Straddle', `marigold ${'k'.repeat(91)}${SECRET} tail`, tasks);
+    const redaction = new FakeRedaction();
+    redaction.values = [SECRET];
+    const { service } = build([tasks], { redaction });
     const line = (await service.search(query('marigold'))).hits[0]?.match.line ?? '';
     expect(line).toContain('marigold');
     expect(line).toContain('[redacted]');
     for (let at = 0; at + 6 <= SECRET.length; at += 1) expect(line).not.toContain(SECRET.slice(at, at + 6));
   });
 
-  test('an unrelated secret does not take away a hit that matched on public words: both words, far apart, are found', async () => {
-    const tasks = new IndexedSource('cards', 'card');
-    longTask(
-      'F1',
-      'Probe',
-      `${SECRET} ${'padding '.repeat(160)}marigoldalpha ${'padding '.repeat(700)}marigoldbeta`,
-      tasks,
-    );
-    const { service } = build([tasks], { redaction: withSecret() });
+  test('an unrelated secret takes nothing away: the words of a hit, far apart, are found whatever the vault holds', async () => {
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({
+        id: 'F1',
+        title: 'Probe',
+        fields: { brief: `[masked] ${'padding '.repeat(160)}marigoldalpha ${'padding '.repeat(700)}marigoldbeta` },
+      }),
+    ]);
+    const redaction = new FakeRedaction();
+    redaction.values = [SECRET];
+    const { service } = build([tasks], { redaction });
     for (const q of ['marigoldalpha', 'marigoldbeta', 'marigoldalpha marigoldbeta'])
       expect((await service.search(query(q))).hits.map(hit => hit.id)).toEqual(['F1']);
   });
 
   test('a word that only a secret held reads like an absent word: no hit, no count, and no other score moves', async () => {
-    const tasks = new IndexedSource('cards', 'card');
-    longTask('F1', 'Other', `the key is ${SECRET}`, tasks);
-    const { service } = build([tasks], { redaction: withSecret() });
-    const asked = await service.search(query(SECRET));
-    const absent = await service.search(query('zzzzabsent'));
-    expect(asked).toEqual(absent);
-    // The best match of the store was the removed one: the others are scored as if it had never been a candidate.
-    const alone = new IndexedSource('cards', 'card', [
-      taskWork({ id: 'F2', title: 'Plain', fields: { brief: 'qzword' } }),
+    const tasks = new IndexedSource('cards', 'card', [
+      taskWork({ id: 'F1', title: 'Other', fields: { brief: 'the key is [masked]' } }),
     ]);
-    const both = new IndexedSource('cards', 'card', [
-      taskWork({ id: 'F2', title: 'Plain', fields: { brief: 'qzword' } }),
-      taskWork({ id: 'F1', title: 'qzword' }),
-    ]);
-    both.whole.set('F1', [['brief', `only ${SECRET}`]]);
-    const redaction = withSecret();
-    redaction.values = [SECRET, 'qzword'];
-    const sole = await build([alone], { redaction: withSecret() }).service.search(query('qzword'));
-    const removed = await build([both], { redaction }).service.search(query('qzword'));
-    expect(sole.hits).toHaveLength(1);
-    expect(removed).toMatchObject({ total: 0, hits: [] });
-  });
-
-  test('a removal brings the next candidate into the page, and it is read whole and judged too', async () => {
-    const tasks = new IndexedSource('cards', 'card');
-    // F1 is the best match and held the word only inside a secret; F2 holds it in public.
-    tasks.found = {
-      works: [taskWork({ id: 'F1', title: 'qzsecret-key9' }), taskWork({ id: 'F2', title: 'Plain' })],
-      more: false,
-      partial: false,
-    };
-    tasks.whole.set('F1', [['brief', 'only here']]);
-    tasks.whole.set('F2', [['brief', 'a public qzsecret word']]);
     const redaction = new FakeRedaction();
-    redaction.values = ['qzsecret-key9'];
+    redaction.values = [SECRET];
     const { service } = build([tasks], { redaction });
-    const answer = await service.search(query('qzsecret', { limit: 1 }));
-    expect(answer.hits.map(hit => hit.id)).toEqual(['F2']);
-    expect(answer.hits[0]?.match.line).toBe('a public qzsecret word');
-    expect(answer.total).toBe(1);
-    expect(tasks.textsAsked.map(request => request.ids)).toEqual([['F1'], ['F2']]);
+    expect(await service.search(query(SECRET))).toEqual(await service.search(query('zzzzabsent')));
   });
 
-  test('a piece of work the source judged on its masked whole text and found wanting is taken from the answer', async () => {
-    const asks = new IndexedSource('asks', 'ask');
-    asks.found = { works: [askWork({ id: 'A1', title: 'Quokka plan' })], more: false, partial: false };
-    asks.whole.set('A1', [['body', 'a quokka']]);
-    asks.textsGone.add('A1');
-    const answer = await build([asks]).service.search(query('quokka'));
-    expect(answer).toEqual(await build([asks]).service.search(query('zzzzabsent')));
-  });
-
-  test('a text the source could not give leaves the hit as it stands: its title, never a cut of unmasked text', async () => {
-    const missing = new IndexedSource('cards', 'card');
+  test('a text the index could not cut leaves the hit as it stands: its title, never a cut of unmasked text', async () => {
+    const missing = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Quokka plan' })]);
     longTask('F1', 'Quokka plan', 'a quokka far away', missing);
-    missing.textsMissing.add('F1');
+    missing.found = { works: [taskWork({ id: 'F1', title: 'Quokka plan' })], more: false, partial: false };
+    missing.excerptsMissing.add('F1');
     const answer = await build([missing]).service.search(query('quokka'));
     expect(answer.hits[0]).toMatchObject({ id: 'F1', match: { field: 'title', line: 'Quokka plan' } });
     expect(answer).not.toHaveProperty('partial');
-    const failing = new IndexedSource('cards', 'card');
-    longTask('F2', 'Quokka again', 'a quokka far away', failing);
-    failing.textsFail = true;
+    const failing = new IndexedSource('cards', 'card', [taskWork({ id: 'F2', title: 'Quokka again' })]);
+    failing.excerptsFail = true;
     const { service, warnings } = build([failing]);
     expect((await service.search(query('quokka'))).hits[0]).toMatchObject({ id: 'F2', match: { field: 'title' } });
-    expect(warnings.filter(line => line.includes('texts of cards'))).toHaveLength(1);
+    expect(warnings.filter(line => line.includes('excerpts of cards'))).toHaveLength(1);
+    // A failure that is not an Error is said too.
+    const odd = new IndexedSource('cards', 'card', [taskWork({ id: 'F3', title: 'Quokka thrice' })]);
+    odd.excerpts = async () => {
+      throw 'late';
+    };
+    const oddBuilt = build([odd]);
+    await oddBuilt.service.search(query('quokka'));
+    expect(oddBuilt.warnings.some(line => line.includes('late'))).toBe(true);
   });
 
-  test('a source with no texts cannot give a long text: the hit stands as it is', async () => {
+  test('a source with no excerpts cannot cut a line: the hit stands as it is', async () => {
     const tasks = new IndexedSource('cards', 'card', [taskWork({ id: 'F1', title: 'Quokka plan' })]);
-    tasks.whole.set('F1', [['brief', 'a quokka']]);
-    Reflect.set(tasks, 'texts', undefined);
+    tasks.excerptsOf.set('F1', [['brief', 'a quokka']]);
+    Reflect.set(tasks, 'excerpts', undefined);
     const answer = await build([tasks]).service.search(query('quokka'));
     expect(answer.hits[0]).toMatchObject({ id: 'F1' });
   });
 
-  test('only the long candidates on the page are read whole', async () => {
+  test('only the candidates on the page are cut', async () => {
     const tasks = new IndexedSource('cards', 'card');
     for (const id of ['F1', 'F2', 'F3']) longTask(id, `Quokka ${id}`, `a quokka in ${id}`, tasks);
     const { service } = build([tasks]);
     await service.search(query('quokka', { limit: 2 }));
-    expect(tasks.textsAsked.flatMap(request => request.ids)).toHaveLength(2);
+    expect(tasks.excerptsAsked.flatMap(request => request.ids)).toHaveLength(2);
+  });
+});
+
+describe('a search judges nothing at read time: one answer, one count, one order, for every page', () => {
+  /** Six long tasks and a limit of one: the probe of the review. Each task's words are in the index, whole, and none is read again. */
+  const six = () => {
+    const tasks = new IndexedSource(
+      'cards',
+      'card',
+      ['F1', 'F2', 'F3', 'F4', 'F5', 'F6'].map(id =>
+        taskWork({ id, title: `Probe ${id}`, fields: { brief: 'the key is [masked] and probeword' } }),
+      ),
+    );
+    for (const id of ['F1', 'F2', 'F3', 'F4', 'F5', 'F6']) tasks.excerptsOf.set(id, [['brief', 'around probeword']]);
+    const redaction = new FakeRedaction();
+    redaction.values = ['sk-live-0123456789abcdef'];
+    return { tasks, ...build([tasks], { redaction }) };
+  };
+
+  test('six long tasks at a limit of one: every page shows one, the count is six on every page, and the pages repeat and skip nothing', async () => {
+    const { tasks, service } = six();
+    const seen: string[] = [];
+    for (let offset = 0; offset < 6; offset += 1) {
+      const page = await service.search(query('probeword', { limit: 1, offset }));
+      expect(page).toMatchObject({ total: 6 });
+      expect(page).not.toHaveProperty('partial');
+      expect(page).not.toHaveProperty('building');
+      expect(page.hits).toHaveLength(1);
+      expect(page.hits[0]?.match.line).toBe('around probeword');
+      expect(page.more === true).toBe(offset < 5);
+      seen.push(page.hits[0]?.id ?? '');
+    }
+    expect(seen.toSorted()).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+    expect(new Set(seen).size).toBe(6);
+    // The excerpt of a page is asked for that page's one task, never for the others: nothing is read for what is not shown.
+    expect(tasks.excerptsAsked.every(request => request.ids.length === 1)).toBe(true);
+  });
+
+  test('a store that says it is building answers partial and building, names no cursor, and its other store’s hits are kept', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    tasks.found = { works: [], more: false, partial: true, building: true };
+    const asks = new IndexedSource('asks', 'ask', [askWork({ id: 'A1', title: 'Quokka plan' })]);
+    const answer = await build([tasks, asks]).service.search(query('quokka', { limit: 1 }));
+    expect(answer).toMatchObject({ hits: [{ id: 'A1' }], partial: true, building: true });
+    expect(answer).not.toHaveProperty('next');
+    expect(answer).not.toHaveProperty('more');
   });
 });
