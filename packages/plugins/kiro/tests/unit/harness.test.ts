@@ -49,6 +49,7 @@ function fakeAcp(options: { session?: string | undefined } = {}) {
     async records(_ferret, limit) {
       return RECORDS.slice(-limit);
     },
+    draft: () => ({ id: 'f1:1', text: 'wri' }),
   };
   return { api, trusted, environment, sent };
 }
@@ -414,6 +415,7 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
       throw new Error('nothing to follow');
     expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
     expect(await f.harness.inject?.(f.spec.ferret, 'hi')).toBe('unavailable');
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     expect(f.acp.trusted).toEqual([]);
     await f.host.stop();
   });
@@ -492,6 +494,10 @@ describe('Kiro over ACP (opt-in; fixtures only — no Kiro is installed where th
     expect(seen).toHaveLength(2);
     expect(await f.harness.usage.turns(f.spec.ferret)).toMatchObject([{ inputTokens: 5, outputTokens: 2 }]);
     expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('handed');
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toEqual({
+      id: 'f1:1',
+      text: 'wri',
+    });
     expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: true });
     await f.host.stop();
   });

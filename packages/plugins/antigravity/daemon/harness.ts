@@ -164,6 +164,10 @@ export function antigravityHarness(
     turnStop: { key: 'Escape', safeWhenIdle: true },
     // A message is a `session/prompt`: held in the runner's own queue while a turn runs.
     inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    // The reply agy is writing now, straight from the ACP runner's memory (reply streaming).
+    async replyDraft(ferret) {
+      return acp()?.draft(ferret);
+    },
     ...acpHarnessReaders(kernel, acp),
     // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },
