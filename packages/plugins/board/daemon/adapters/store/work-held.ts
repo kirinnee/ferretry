@@ -10,9 +10,13 @@
  * WHY one statement: the representative of a (ferret, project) pair and ITS ROW come back from the SAME statement, so they are
  * one snapshot. Picking the id in one statement and reading the row in the next let a reassignment commit between the two and
  * the live ferret disappear from the roster, and a roster that loses a ferret plans past its cap.
+ *
+ * WHY one revision: a roster of more than one statement (more ferrets than one probe names, or a read halved because it was
+ * too large) is read between two looks at the board's change counter and answered only when it did not move, so a
+ * reassignment between two batches can never lose a held slot.
  */
 import type { Task } from '../../../contract/index.ts';
-import { BoardUnavailableError } from '../../lib/board/index.ts';
+import { BoardUnavailableError, readAtOneRevision } from '../../lib/board/index.ts';
 import { COLUMN_LIST } from './board-db-sql.ts';
 
 /** Ferrets one statement names (one probe each). */
@@ -39,6 +43,8 @@ export interface WorkHeldPort<Row extends { readonly assignee: string | null }> 
   readonly join: (
     rows: readonly Row[],
   ) => Promise<{ readonly tasks: readonly Task[]; readonly unreadable: readonly { readonly id: string }[] }>;
+  /** The board's change counter now: it moves with every card write. */
+  readonly revision: () => Promise<number>;
 }
 
 /** The rows of these ferrets: ONE statement per ferret group, halved by ferret (never by project) when it is too large. */
@@ -58,6 +64,13 @@ export async function workHeldBy<Row extends { readonly assignee: string | null 
   port: WorkHeldPort<Row>,
 ): Promise<readonly Task[]> {
   const names = [...new Set(ferrets)];
+  return await readAtOneRevision(port.revision, async () => await heldOf(names, port), 'the roster');
+}
+
+async function heldOf<Row extends { readonly assignee: string | null }>(
+  names: readonly string[],
+  port: WorkHeldPort<Row>,
+): Promise<readonly Task[]> {
   const found: Task[] = [];
   for (let at = 0; at < names.length; at += HELD_CHUNK) {
     const chunk = names.slice(at, at + HELD_CHUNK);

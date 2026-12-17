@@ -22,7 +22,7 @@ import {
   projectUsdPerDay,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../board/graph.ts';
-import { BoardError, type BoardDiagnostics, type BoardWrite } from '../board/index.ts';
+import { BoardError, type BoardDiagnostics, type BoardWrite, type WriteGuard } from '../board/index.ts';
 import { type PlanWrite, failWrite, resumeWrite, stallWrite, standsAsPlanned } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
 import { isWorkTask, type PlanFacts, type SpentToday, toScheduleInput, type WorkTask } from './to-scheduler.ts';
@@ -37,11 +37,16 @@ export interface PlannerPorts {
   /**
    * The open working set of the board and the live ferrets' holdings: the tasks and the index they sit in. It is handed the
    * ONE roster snapshot of this tick (`live`), so who holds a slot is mapped from the same ferrets the plan counts.
+   * `versions` is the version each task a dependency points at had in THAT SAME snapshot: the evidence a write commits against.
    */
-  readonly board: (
-    live: ReadonlySet<string>,
-  ) => Promise<{ readonly tasks: readonly Task[]; readonly index: BoardIndex }>;
+  readonly board: (live: ReadonlySet<string>) => Promise<{
+    readonly tasks: readonly Task[];
+    readonly index: BoardIndex;
+    readonly versions: ReadonlyMap<TaskId, number>;
+  }>;
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
+  /** Runs `work` while no edit of these projects' lane sets can land (a write's commit checks the lanes it used inside it). */
+  readonly holdLanes: <T>(projects: readonly BoardProjectId[], work: () => Promise<T>) => Promise<T>;
   /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** Live round roles by task id (from Loops, through the board's hook); empty while nothing runs rounds. */
@@ -51,14 +56,14 @@ export interface PlannerPorts {
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
   readonly work: () => WorkConfig;
   /**
-   * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `watch` names the rows the decision
-   * reads besides the task: they come back with it from ONE snapshot, and the write commits only while every one of them still
-   * has the version it was read at (a row that moved is a `version-conflict` and nothing is written).
+   * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `guard` is the evidence the decision
+   * stands on beside the task: the commit holds only while every row still has the version it was read at, and the lane sets
+   * used are still the ones used (otherwise a `version-conflict` and nothing is written).
    */
   readonly write: (
     id: TaskId,
-    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<PlanWrite['kind']>>,
-    watch: readonly TaskId[],
+    decide: (current: Task | undefined) => Promise<BoardWrite<PlanWrite['kind']>>,
+    guard: WriteGuard,
   ) => Promise<unknown>;
   /** The instant now, as the injected clock says it. */
   readonly now: () => string;
@@ -102,6 +107,8 @@ interface Computed {
   /** Every task the plan was made from, and the facts besides them: what a write re-maps ITS task against. */
   readonly tasks: readonly Task[];
   readonly facts: PlanFacts;
+  /** The version each dependency target had in the snapshot the plan was made from. */
+  readonly versions: ReadonlyMap<TaskId, number>;
   readonly plan: Plan;
   readonly byId: ReadonlyMap<TaskId, WorkTask>;
   readonly unread: Unread;
@@ -155,6 +162,11 @@ const decisionOf = (task: WorkTask, made: Plan, facts: PlanFacts, unread: Unread
 /** The local tasks a task's dependencies point at: every row its decision reads besides its own. */
 const targetsOf = (task: Task, index: BoardIndex): readonly TaskId[] => [
   ...new Set(task.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id)),
+];
+
+/** Every local task a Work task's dependencies point at: the rows whose versions a plan is made against. */
+export const dependencyTargets = (tasks: readonly Task[], index: BoardIndex): readonly TaskId[] => [
+  ...new Set(tasks.filter(isWorkTask).flatMap(task => targetsOf(task, index))),
 ];
 
 const sameDecision = (left: Decision, right: Decision): boolean => JSON.stringify(left) === JSON.stringify(right);
@@ -227,7 +239,7 @@ export class WorkPlanner {
       this.ports.diagnostics.warn(`the planner could not read the roster: ${why}`);
       return { problem: `roster unknown, so nothing was planned: ${why}` };
     }
-    const { tasks, index } = board;
+    const { tasks, index, versions } = board;
     const work = this.ports.work();
     const workTasks = tasks.filter(isWorkTask);
     const projects = [...new Set(workTasks.map(task => task.projectId))];
@@ -252,6 +264,7 @@ export class WorkPlanner {
       at: now,
       tasks,
       facts,
+      versions,
       plan: plan(input.value, now),
       byId: new Map(workTasks.map(task => [task.id, task])),
       unread: spent.unread,
@@ -285,45 +298,46 @@ export class WorkPlanner {
   }
 
   /**
-   * The decision for one task, made again from `current` and the rows its blocks name, as ONE snapshot (`watched`): the plan's
-   * own input with only those rows replaced, the same mapper and the same pure plan. The decision's whole input is the task
-   * and the tasks its dependencies point at, so a block committed, a deadline moved, a ferret started, a stage changed, or a
-   * dependency that reopened (or closed) between the plan and the write all change what the plan says about it. A task that
-   * names a dependency the snapshot did not carry (its blocks changed), or one the plan knew and cannot be read now, is not
-   * written. The store commits the result only while every row of the snapshot has the version it was read at.
+   * The decision for one task, made again from `current` (its row as the write read it) and everything else as the plan
+   * saw it: the same mapper and the same pure plan. The rest is not read again; it is GUARDED (`guardOf`): the commit holds
+   * only while every dependency row still has the version it had in the plan's snapshot and every lane set the decision used
+   * is still the one used, so a block committed, a dependency that reopened or moved, or a lane edit anywhere in between
+   * stores nothing, and what is left is planned again next tick.
    */
-  private async redecide(
-    computed: Computed,
-    current: WorkTask,
-    watched: readonly Task[],
-    wanted: ReadonlySet<TaskId>,
-  ): Promise<Decision> {
-    const { index } = computed.facts;
-    const named = targetsOf(current, index);
-    const fresh = new Map(watched.map(task => [task.id, task]));
-    if (named.some(id => !wanted.has(id) || (index.get({ id }) !== undefined && !fresh.has(id)))) return NONE;
-    const tasks = computed.tasks.map(task => (task.id === current.id ? current : (fresh.get(task.id) ?? task)));
-    const known = new Set(tasks.map(task => task.id));
-    const read = new BoardIndex(
-      [...tasks, ...[...fresh.values()].filter(task => !known.has(task.id))],
-      index.machineId,
-    );
-    // A dependency that moved to another project reads in THAT project's lanes.
-    const absent = [...new Set(watched.map(task => task.projectId))].filter(
-      project => !computed.facts.laneSets.has(project),
-    );
-    const laneSets =
-      absent.length === 0 ? computed.facts.laneSets : await this.moreLanes(computed.facts.laneSets, absent);
-    const facts: PlanFacts = { ...computed.facts, index: read, laneSets };
-    const input = toScheduleInput(tasks, facts);
-    return input.ok ? decisionOf(current, plan(input.value, computed.at), facts, computed.unread) : NONE;
+  private redecide(computed: Computed, current: WorkTask): Decision {
+    const tasks = computed.tasks.map(task => (task.id === current.id ? current : task));
+    const read = new BoardIndex(tasks, computed.facts.index.machineId);
+    const input = toScheduleInput(tasks, { ...computed.facts, index: read });
+    return input.ok ? decisionOf(current, plan(input.value, computed.at), computed.facts, computed.unread) : NONE;
   }
 
-  private async moreLanes(
-    known: PlanFacts['laneSets'],
-    projects: readonly BoardProjectId[],
-  ): Promise<PlanFacts['laneSets']> {
-    return new Map([...known, ...(await this.ports.laneSets(projects))]);
+  /** The projects whose lane sets a task's decision reads: where each task its dependencies point at sits. */
+  private lanesUsed(computed: Computed, task: Task): readonly BoardProjectId[] {
+    const { index } = computed.facts;
+    return [...new Set(targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []))];
+  }
+
+  /** What a write of this task commits against: the dependency rows' versions and the lane sets the decision used. */
+  private guardOf(computed: Computed, task: Task): WriteGuard {
+    const rows = targetsOf(task, computed.facts.index).flatMap(id => {
+      const version = computed.versions.get(id);
+      return version === undefined ? [] : [{ id, version }];
+    });
+    const projects = this.lanesUsed(computed, task);
+    const used = new Map(projects.map(project => [project, computed.facts.laneSets.get(project)?.version ?? null]));
+    return {
+      rows,
+      around: async commit =>
+        await this.ports.holdLanes(projects, async () => {
+          const now = await this.ports.laneSets(projects);
+          if (projects.some(project => (now.get(project)?.version ?? null) !== used.get(project)))
+            throw new BoardError(
+              'version-conflict',
+              'a lane set changed after the plan was made (nothing was written)',
+            );
+          return await commit();
+        }),
+    };
   }
 
   /**
@@ -344,15 +358,15 @@ export class WorkPlanner {
     try {
       if (make(planned, this.ports.now()).kind === 'same') return;
       const changed: Task[] = [];
-      const watch = targetsOf(planned, computed.facts.index);
-      const wanted = new Set(watch);
       await this.ports.write(
         id,
-        async (current, watched) => {
+        async current => {
           if (current === undefined || !isWorkTask(current) || !standsAsPlanned(planned, current)) {
             return { task: null, result: 'same' };
           }
-          if (!sameDecision(await this.redecide(computed, current, watched, wanted), decision)) {
+          // Its blocks name other rows than the ones the guard holds: the guard proves nothing about them.
+          const named = (task: Task) => JSON.stringify([...targetsOf(task, computed.facts.index)].sort());
+          if (named(current) !== named(planned) || !sameDecision(this.redecide(computed, current), decision)) {
             return { task: null, result: 'same' };
           }
           const result = make(current, this.ports.now());
@@ -365,7 +379,7 @@ export class WorkPlanner {
           changed.push(task);
           return { task, result: 'write' };
         },
-        watch,
+        this.guardOf(computed, planned),
       );
       for (const task of changed) {
         wrote.push(id);

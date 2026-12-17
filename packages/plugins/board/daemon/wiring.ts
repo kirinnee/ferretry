@@ -154,6 +154,8 @@ export interface BoardWorld {
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
   readonly lanes: LaneSetService;
+  /** Runs the work while no edit of these projects' lane sets can land (the Work planner's commit checks the lanes it used inside it). */
+  readonly holdLanes: <T>(projects: readonly BoardProjectId[], work: () => Promise<T>) => Promise<T>;
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
   readonly obligations: TaskObligations;
@@ -793,6 +795,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     counts,
     workSource: new BoardWorkSource(service),
     lanes,
+    holdLanes: async (projects, work) => await files.hold(projects, work),
     switches,
     gates,
     obligations,

@@ -1,25 +1,17 @@
 /**
- * A write that decides from more than its own row (Work wiring E5): the task and the rows its decision READ, in one snapshot,
- * and a commit that holds only while every one of them is still as it was read.
+ * A write that decides from more than its own row (Work wiring E5): the versions of the rows its decision read, and a commit
+ * that holds only while every one of them is still as it was read.
  *
  * WHY a version check inside the commit and not a re-read before it: any read that stands between the check and the write
- * leaves a window another commit can land in, and some writes (a deadline's `failed`) cannot be taken back. The versions come
- * from the SAME statement as the rows, travel with the write, and are tested by the same transaction that stores it: a row that
- * moved changes no row count, the mutation fails as stale, and nothing is written.
+ * leaves a window another commit can land in, and some writes (a deadline's `failed`) cannot be taken back. The versions are
+ * tested by the same transaction that stores the write: a row that moved changes no row count, the mutation fails as stale,
+ * and nothing is written. WHY only versions: the rows' bodies were read once, with these versions, by the read the decision
+ * stands on; a write reads none of them again, so the number of dependencies a task may have never decides whether it fits.
  */
-import { COLUMN_LIST } from './board-db-sql.ts';
-
 const marks = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
 
-/**
- * The task and the rows it names, by primary key, in ONE statement. The spec text is read for the task alone (the two
- * leading marks), as a point read carries it and a page never does.
- */
-export const watchedSql = (count: number): string =>
-  `SELECT ${COLUMN_LIST}, version, (SELECT version FROM work_specs WHERE task_id = tasks.id AND tasks.id = ?) AS spec_version, (SELECT markdown FROM work_specs WHERE task_id = tasks.id AND tasks.id = ?) AS spec_markdown FROM tasks WHERE id IN (${marks(count)})`;
-
-/** The statement's parameters: the task named twice for the spec text, then every id. */
-export const watchedParams = (id: string, named: readonly string[]): readonly string[] => [id, id, id, ...named];
+/** The id and version of each named row: two small columns, never a body. */
+export const versionsSql = (count: number): string => `SELECT id, version FROM tasks WHERE id IN (${marks(count)})`;
 
 /** A row as it was read: its id and the version it had. */
 export interface Versioned {

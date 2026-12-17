@@ -55,6 +55,7 @@ import {
   type LaneRef,
   type LeasedBoardEffect,
   type TaskPage,
+  type WriteGuard,
   type WriteStamp,
 } from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
@@ -78,7 +79,7 @@ import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { workHeldBy } from './work-held.ts';
 import { refusalOf, staleError } from './refusals.ts';
-import { guardStatements, watchedParams, watchedSql } from './watched-rows.ts';
+import { guardStatements, versionsSql } from './watched-rows.ts';
 import { WorkTree } from './work-tree.ts';
 
 export { refusalOf };
@@ -91,6 +92,8 @@ const MAX_COUNTER = 999_999_999;
 const SCAN_PAGE = 25;
 /** Ids one `IN (…)` read names (and cards whose events one read joins); halved on `too-large`. */
 const IN_CHUNK = 25;
+/** Rows one version read names: two small columns each, so far more than a read of bodies. */
+const VERSION_CHUNK = 200;
 /** Cards a neighbourhood gathers at most: a card with more live descendants than this is not drawn whole. */
 const MAX_NEIGHBOURS = 5_000;
 /** Events one child page holds at most (it is also capped by bytes: a page that is too large is halved). */
@@ -394,9 +397,9 @@ export class SqliteTaskStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
-    watch: readonly TaskId[] = [],
+    guard: WriteGuard = {},
   ): Promise<T> {
     return await this.options.serial.run(`board:card:${id}`, async () => {
       if (stamp !== undefined) {
@@ -406,11 +409,8 @@ export class SqliteTaskStore implements BoardStore {
           return undefined as T;
         }
       }
-      const { loaded, watched } = await this.loadWatching(id, watch);
-      const decision = await decide(
-        loaded?.task,
-        watched.map(each => each.task),
-      );
+      const loaded = await this.load(id, DEFAULT_TAIL);
+      const decision = await decide(loaded?.task);
       if (decision.task === null) return decision.result;
       if (decision.task.id !== id)
         throw new BoardUnavailableError(`a write to ${id} tried to store ${decision.task.id}`);
@@ -437,19 +437,22 @@ export class SqliteTaskStore implements BoardStore {
       const request = stamp === undefined ? self(`write:${id}:v${version}`) : stampOf(stamp, { id, version });
       const own = [...this.cardStatements(task, loaded, category), ...specStatements(task, loaded?.task)];
       const tree = this.tree.statements(task, loaded?.task, own.length);
-      const sent = await this.db.mutate({
-        request,
-        statements: [
-          // The rows the decision read are still as they were read, or nothing below is stored.
-          ...guardStatements(watched.map(each => ({ id: each.task.id, version: each.version }))),
-          ...own,
-          ...tree.statements,
-          ...added.map(eventStatement(id)),
-          ...(linksChanged ? linkStatements(id, links) : []),
-        ],
-        changes: [{ entity: 'card', id, tombstone: false }],
-        outbox: outboxOf(decision.effects),
-      });
+      const commit = async () =>
+        await this.db.mutate({
+          request,
+          statements: [
+            // The rows the decision read are still as they were read, or nothing below is stored.
+            ...guardStatements(guard.rows ?? []),
+            ...own,
+            ...tree.statements,
+            ...added.map(eventStatement(id)),
+            ...(linksChanged ? linkStatements(id, links) : []),
+          ],
+          changes: [{ entity: 'card', id, tombstone: false }],
+          outbox: outboxOf(decision.effects),
+        });
+      // `around` holds still what the decision read outside the board's rows (a lane set) while the commit runs.
+      const sent = guard.around === undefined ? await commit() : await guard.around(commit);
       await this.tree.refuse(sent, task, tree.depthAt);
       // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
       if (this.unwrap(sent).replayed) throw staleError();
@@ -589,7 +592,21 @@ export class SqliteTaskStore implements BoardStore {
         return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
       },
       join: async rows => await this.joinRows(rows, OPEN_WINDOW),
+      revision: async () => await this.version(),
     });
+  }
+
+  async versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>> {
+    const found = new Map<TaskId, number>();
+    const distinct = [...new Set(ids)];
+    for (let at = 0; at < distinct.length; at += VERSION_CHUNK) {
+      const chunk = distinct.slice(at, at + VERSION_CHUNK);
+      for (const row of this.unwrap(
+        await this.db.read<{ id: string; version: number }>(versionsSql(chunk.length), chunk),
+      ))
+        found.set(row.id as TaskId, row.version);
+    }
+    return found;
   }
 
   private async idPage(
@@ -771,30 +788,6 @@ export class SqliteTaskStore implements BoardStore {
         `task ${row.id} is quarantined (${joined.unreadable[0]?.reason ?? 'its spec text does not match its summary'}); refusing to overwrite the damaged task`,
       );
     return { task, version: row.version, closedAt: row.closed_at };
-  }
-
-  /**
-   * The task (as {@link load} reads it) and the rows it WATCHES, from ONE statement: they are one snapshot, each with the
-   * version it had. A watched row that cannot be read whole is left out and the decision sees it missing.
-   */
-  private async loadWatching(
-    id: TaskId,
-    watch: readonly TaskId[],
-  ): Promise<{ readonly loaded: Loaded | undefined; readonly watched: readonly Loaded[] }> {
-    const named = [...new Set(watch)].filter(each => each !== id);
-    if (named.length === 0) return { loaded: await this.load(id, DEFAULT_TAIL), watched: [] };
-    const rows = this.unwrap(
-      await this.db.read<StoredCard & SpecText>(watchedSql(named.length + 1), watchedParams(id, named)),
-    );
-    const own = rows.find(row => row.id === id);
-    const others = rows.filter(row => row.id !== id);
-    const { tasks } = await this.joinRows(others, OPEN_WINDOW);
-    const watched = tasks.map(task => ({
-      task,
-      version: others.find(row => row.id === task.id)?.version ?? 0,
-      closedAt: null,
-    }));
-    return { loaded: own === undefined ? undefined : await this.loadedOf(own, DEFAULT_TAIL), watched };
   }
 
   /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved, and the size finally used comes back: only a page shorter than THAT is the last. */

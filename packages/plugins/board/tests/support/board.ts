@@ -39,6 +39,7 @@ import {
   type LeasedBoardEffect,
   BoardError,
   type BoardStore,
+  type WriteGuard,
   type WriteStamp,
   type BoardWrite,
   type DoneNotice,
@@ -552,26 +553,36 @@ export class MemoryBoardStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
-    watch: readonly TaskId[] = [],
+    guard: WriteGuard = {},
   ): Promise<T> {
     if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
       stamp.onReplay?.();
       return undefined as T;
     }
-    const decision = await decide(
-      this.cards.get(id),
-      watch.flatMap(each => this.cards.get(each) ?? []),
+    const decision = await decide(this.cards.get(id));
+    const commit = async (): Promise<T> => {
+      for (const row of guard.rows ?? [])
+        if ((await this.versionsOf([row.id])).get(row.id) !== row.version)
+          throw new BoardError('version-conflict', 'a row the decision read moved');
+      if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
+      if (decision.task !== null) {
+        this.cards.set(id, decision.task);
+        this.writes.push(decision.task);
+        this.mark(id);
+        this.enqueue(decision.effects);
+      }
+      return decision.result;
+    };
+    return decision.task === null || guard.around === undefined ? await commit() : await guard.around(commit);
+  }
+
+  /** A row's version is how many times it was written. */
+  async versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>> {
+    return new Map(
+      ids.flatMap(id => (this.cards.has(id) ? [[id, this.feed.filter(row => row.id === id).length] as const] : [])),
     );
-    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
-    if (decision.task !== null) {
-      this.cards.set(id, decision.task);
-      this.writes.push(decision.task);
-      this.mark(id);
-      this.enqueue(decision.effects);
-    }
-    return decision.result;
   }
 }
 

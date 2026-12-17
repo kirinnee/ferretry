@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../../contract/index.ts';
+import { type Task, type TaskId, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../../contract/index.ts';
 import type { SpentToday } from '../../../daemon/lib/work/to-scheduler.ts';
 import { BoardError, BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { type PlannerPorts, WorkPlanner } from '../../../daemon/lib/work/planner.ts';
@@ -24,6 +24,14 @@ interface Rig {
     live: Set<string>;
     roles: Map<string, number>;
     spend: () => Promise<never> | undefined;
+    /** The version each row has now (1 until a test moves it): what the plan's snapshot and a write's guard are tested against. */
+    versions: Map<string, number>;
+    /** The version of every lane set now. */
+    laneVersion: number;
+    /** Runs at the start of each write, before the task is read: the commit that races the plan. */
+    beforeWrite: (() => void) | undefined;
+    /** The projects whose lane sets were held still around a commit. */
+    held: (readonly string[])[];
   };
 }
 
@@ -37,23 +45,43 @@ const rig = (tasks: readonly Task[], work: unknown = {}, over: Partial<PlannerPo
     live: new Set<string>(),
     roles: new Map<string, number>(),
     spend: (): Promise<never> | undefined => undefined,
+    versions: new Map<string, number>(),
+    laneVersion: 1,
+    beforeWrite: undefined as (() => void) | undefined,
+    held: [] as (readonly string[])[],
   };
+  const versionsNow = (): Map<TaskId, number> =>
+    new Map([...map.keys()].map(key => [key as TaskId, set.versions.get(key) ?? 1]));
   const ports: PlannerPorts = {
-    board: async () => ({ tasks: [...map.values()], index: new BoardIndex([...map.values()], MACHINE) }),
-    laneSets: async () => new Map([[PROJECT, lanes(PROJECT)]]),
+    board: async () => ({
+      tasks: [...map.values()],
+      index: new BoardIndex([...map.values()], MACHINE),
+      versions: versionsNow(),
+    }),
+    laneSets: async () => new Map([[PROJECT, { ...lanes(PROJECT), version: set.laneVersion }]]),
+    holdLanes: async (projects, work) => {
+      set.held.push(projects);
+      return await work();
+    },
     live: async () => set.live,
     roles: async () => set.roles,
     asks: async () => new Map(),
     spent: async () => ({ machineMicros: 1_000_000, byProjectMicros: new Map([[PROJECT, 1_000_000]]) }),
     work: () => set.work,
-    write: async (id, decide, watch) => {
+    write: async (id, decide, guard) => {
       writes.push(id);
-      const out = await decide(
-        map.get(id),
-        watch.flatMap(each => map.get(each) ?? []),
-      );
-      if (out.task !== null) map.set(id, out.task);
-      return out.result;
+      set.beforeWrite?.();
+      const out = await decide(map.get(id));
+      if (out.task === null) return out.result;
+      const task = out.task;
+      const commit = async () => {
+        for (const row of guard.rows ?? [])
+          if ((set.versions.get(row.id) ?? 1) !== row.version)
+            throw new BoardError('version-conflict', 'a row the decision read moved');
+        map.set(id, task);
+        return out.result;
+      };
+      return guard.around === undefined ? await commit() : await guard.around(commit);
     },
     now: () => LATER,
     changed: list => changed.push(...list.map(task => task.id as string)),
@@ -281,7 +309,7 @@ describe('a task that changed after the plan was made is never failed or stalled
   /** A rig whose plan sees `seen` while the stored row (what the write reads) is `stored`. */
   const stale = (seen: Task, stored: Task, work: unknown = {}) => {
     const r = rig([stored], work, {
-      board: async () => ({ tasks: [seen], index: new BoardIndex([seen], MACHINE) }),
+      board: async () => ({ tasks: [seen], index: new BoardIndex([seen], MACHINE), versions: new Map() }),
     });
     return r;
   };
@@ -316,7 +344,7 @@ describe('a task that changed after the plan was made is never failed or stalled
     const stall = rig([named('F1'), named('F2')], crowded, {
       board: async () => {
         const both = [named('F1'), named('F2')];
-        return { tasks: both, index: new BoardIndex(both, MACHINE) };
+        return { tasks: both, index: new BoardIndex(both, MACHINE), versions: new Map() };
       },
     });
     // F2 moved to built after the snapshot
@@ -440,7 +468,11 @@ describe("a stall another phase owns is not this job's to clear", () => {
 describe('what cannot be planned or written is said, never thrown', () => {
   test('a board that cannot be read as a schedule gives no plan and the reason', async () => {
     const dup = named('F1');
-    const r = rig([dup], {}, { board: async () => ({ tasks: [dup, dup], index: new BoardIndex([dup], MACHINE) }) });
+    const r = rig(
+      [dup],
+      {},
+      { board: async () => ({ tasks: [dup, dup], index: new BoardIndex([dup], MACHINE), versions: new Map() }) },
+    );
     const preview = await r.planner.preview();
     const tick = await r.planner.tick();
     for (const report of [preview, tick])
@@ -486,7 +518,7 @@ describe('what cannot be planned or written is said, never thrown', () => {
       {
         write: async (_id, decide) => {
           // the task moved on between the plan and the write: it is done
-          const out = await decide(named('F1', { stage: 'done', deadline: NOW }), []);
+          const out = await decide(named('F1', { stage: 'done', deadline: NOW }));
           return out.result;
         },
       },
@@ -501,14 +533,14 @@ describe('what cannot be planned or written is said, never thrown', () => {
     const gone = rig(
       [named('F1', { deadline: NOW })],
       {},
-      { write: async (_id, decide) => (await decide(undefined, [])).result },
+      { write: async (_id, decide) => (await decide(undefined)).result },
     );
     expect((await gone.planner.tick()).failed).toEqual([]);
     const legacy = rig(
       [named('F1', { deadline: NOW })],
       {},
       {
-        write: async (_id, decide) => (await decide({ ...named('F1'), work: undefined } as Task, [])).result,
+        write: async (_id, decide) => (await decide({ ...named('F1'), work: undefined } as Task)).result,
       },
     );
     expect((await legacy.planner.tick()).failed).toEqual([]);
@@ -539,7 +571,7 @@ describe('ONE RULE for capacity: a slot is held by every live ferret on a task o
   test('a ferret started between the plan and the write stops a stall from landing on its task', async () => {
     const seen = [named('F1', {}, { assignee: 'a' }), named('F2')];
     const r = rig([seen[0]!, { ...seen[1]!, assignee: 'b' }], capOne, {
-      board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
+      board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE), versions: new Map() }),
     });
     r.set.live.add('a');
     r.set.live.add('b');
@@ -555,7 +587,7 @@ describe('ONE RULE for capacity: a slot is held by every live ferret on a task o
       [{ ...seen[0]!, assignee: 'b' }],
       {},
       {
-        board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
+        board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE), versions: new Map() }),
       },
     );
     r.set.live.add('b');
@@ -774,7 +806,7 @@ describe('capacity is the live roster: a ferret holds ONE slot however many task
       board: async live => {
         seen.push(live);
         const tasks = [named('F1'), named('F2')];
-        return { tasks, index: new BoardIndex(tasks, MACHINE) };
+        return { tasks, index: new BoardIndex(tasks, MACHINE), versions: new Map() };
       },
     });
     await r.planner.tick();
@@ -844,7 +876,9 @@ describe('a task a live ferret works reads as running whatever else is true, and
 describe('a stall or a fail is decided again from the CURRENT row, inside its write', () => {
   /** A rig whose plan sees `seen` while the stored rows (what each write reads) are `stored`. */
   const stale = (seen: readonly Task[], stored: readonly Task[], work: unknown = {}) =>
-    rig(stored, work, { board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }) });
+    rig(stored, work, {
+      board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE), versions: new Map() }),
+    });
   const block = { kind: 'someone-else', on: null, freedBy: 'outside-reply', since: NOW, note: 'vendor' } as never;
 
   test('a block committed between the plan and the write stops the fail: the deadline alone is not enough', async () => {
@@ -886,51 +920,69 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
     expect(r.writes.length).toBe(calls);
   });
 
-  describe('the rows its blocks name are read again too', () => {
+  describe('the rows its blocks name are GUARDED in the commit, not read again', () => {
     const dep = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
     const late = () => named('F2', { deadline: NOW }, { dependsOn: dep });
     const stage = (id: string, stage: 'done' | 'work' | 'dropped') => named(id, { stage });
+    const legacyInQ = () =>
+      ({ ...named('F1'), work: undefined, projectId: OTHER_PROJECT, laneId: 'closed' }) as unknown as Task;
 
-    test('a dependency that REOPENED after the plan stops the fail: it is blocked again', async () => {
-      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'work'), late()]);
+    test('a dependency that REOPENED after the plan stops the fail: its version moved, so nothing is written', async () => {
+      const r = rig([stage('F1', 'done'), late()]);
+      r.set.beforeWrite = () => {
+        r.tasks.set('F1', stage('F1', 'work'));
+        r.set.versions.set('F1', 2);
+      };
       const report = await r.planner.tick();
       expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
       expect(report.failed).toEqual([]);
+      expect(report.refused).toEqual([
+        { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+      ]);
       expect(stageOf(r, 'F2')).toBe('work');
       expect(r.changed).toEqual([]);
     });
 
     test('a dependency that is still done leaves the fail as planned', async () => {
-      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'done'), late()]);
+      const r = rig([stage('F1', 'done'), late()]);
       expect((await r.planner.tick()).failed).toEqual(['F2']);
     });
 
-    test('watches only the rows its own dependencies name, and only when it writes', async () => {
-      const asked: (readonly string[])[] = [];
+    test('guards only the rows its own dependencies name, each at the version the plan read it at', async () => {
+      const guards: unknown[] = [];
       const all = [stage('F1', 'done'), late(), named('F3', { deadline: NOW })];
-      const counting = rig(
-        all,
-        {},
-        {
-          write: async (id, decide, watch) => {
-            asked.push(watch);
-            const out = await decide(
-              all.find(task => task.id === id),
-              all.filter(task => watch.includes(task.id)),
-            );
-            return out.result;
-          },
+      const counting = new WorkPlanner({
+        board: async () => ({
+          tasks: all,
+          index: new BoardIndex(all, MACHINE),
+          versions: new Map([['F1' as TaskId, 7]]),
+        }),
+        laneSets: async () => new Map([[PROJECT, lanes(PROJECT)]]),
+        holdLanes: async (_projects, work) => await work(),
+        live: async () => new Set(),
+        roles: async () => new Map(),
+        asks: async () => new Map(),
+        spent: async () => ({ machineMicros: 0, byProjectMicros: new Map() }),
+        work: () => WorkConfigSchema.parse({}),
+        write: async (id, decide, guard) => {
+          guards.push([id, guard.rows]);
+          return (await decide(all.find(task => task.id === id))).result;
         },
-      );
-      await counting.planner.tick();
-      expect(asked).toEqual([['F1'], []]);
+        now: () => LATER,
+        changed: () => undefined,
+        diagnostics: { warn: () => undefined },
+      });
+      await counting.tick();
+      expect(guards).toEqual([
+        ['F2', [{ id: 'F1', version: 7 }]],
+        ['F3', []],
+      ]);
     });
 
     test("a dependency in ANOTHER project has that project's lane set loaded, a project with no Work included", async () => {
       const asked: (readonly string[])[] = [];
-      const legacy = { ...named('F1'), work: undefined, projectId: OTHER_PROJECT, laneId: 'closed' } as unknown as Task;
       const r = rig(
-        [legacy, named('F2', {}, { dependsOn: dep })],
+        [legacyInQ(), named('F2', {}, { dependsOn: dep })],
         {},
         {
           laneSets: async projects => (
@@ -947,23 +999,72 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
       expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
     });
 
-    test("a dependency that MOVED to another project is read in that project's lanes: they are asked for again", async () => {
-      const asked: (readonly string[])[] = [];
-      const moved = { ...stage('F1', 'done'), projectId: OTHER_PROJECT } as Task;
-      const seen = [stage('F1', 'done'), late()];
+    test("the lane sets a decision used are held still while its commit checks them: the dependency's project", async () => {
       const r = rig(
-        [moved, late()],
+        [legacyInQ(), late()],
         {},
         {
-          board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
-          laneSets: async projects => (asked.push(projects), new Map([[PROJECT, lanes(PROJECT)]])),
+          laneSets: async projects =>
+            new Map(
+              [
+                [PROJECT, lanes(PROJECT)],
+                [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+              ].filter(([project]) => projects.includes(project as string)) as never,
+            ),
         },
       );
-      await r.planner.tick();
-      expect(asked).toEqual([[PROJECT], [OTHER_PROJECT]]);
+      expect((await r.planner.tick()).failed).toEqual(['F2']);
+      expect(r.set.held).toEqual([[OTHER_PROJECT]]);
     });
 
-    test('a task whose blocks now name a row the snapshot did not carry is not written: the dependencies changed', async () => {
+    test("an OBSOLETE lane set stops the fail: the dependency target's lanes were edited after the plan, so nothing is written", async () => {
+      let version = 1;
+      const r = rig(
+        [legacyInQ(), late()],
+        {},
+        {
+          laneSets: async projects =>
+            new Map(
+              [
+                [PROJECT, lanes(PROJECT)],
+                [OTHER_PROJECT, { ...lanes(OTHER_PROJECT), version }],
+              ].filter(([project]) => projects.includes(project as string)) as never,
+            ),
+        },
+      );
+      // the owner edits Q's lanes after the plan read them and before the write commits
+      r.set.beforeWrite = () => {
+        version = 2;
+      };
+      const report = await r.planner.tick();
+      expect(report.plan?.failed).toEqual([{ card: 'F2', why: 'deadline passed' }]);
+      expect(report.failed).toEqual([]);
+      expect(report.refused).toEqual([
+        { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+      ]);
+      expect(stageOf(r, 'F2')).toBe('work');
+    });
+
+    test('a lane set that did not change leaves the fail as planned, and one with no lane set at all matches itself', async () => {
+      const r = rig(
+        [legacyInQ(), late()],
+        {},
+        {
+          laneSets: async projects =>
+            new Map(
+              [
+                [PROJECT, lanes(PROJECT)],
+                [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+              ].filter(([project]) => projects.includes(project as string)) as never,
+            ),
+        },
+      );
+      expect((await r.planner.tick()).failed).toEqual(['F2']);
+      const bare = rig([stage('F1', 'done'), late()], {}, { laneSets: async () => new Map() });
+      expect((await bare.planner.tick()).failed).toEqual(['F2']);
+    });
+
+    test('a task whose blocks now name a row the plan did not carry is not written: the dependencies changed', async () => {
       const seen = [stage('F1', 'done'), late()];
       const changed = named(
         'F2',
@@ -976,7 +1077,7 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
         [stage('F1', 'done'), stage('F3', 'done'), changed],
         {},
         {
-          board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE) }),
+          board: async () => ({ tasks: seen, index: new BoardIndex(seen, MACHINE), versions: new Map() }),
         },
       );
       const report = await r.planner.tick();
@@ -1001,18 +1102,6 @@ describe('a stall or a fail is decided again from the CURRENT row, inside its wr
         { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
       ]);
       expect(r.warnings).toEqual([]);
-    });
-
-    test('a dependency the plan knew and cannot be read now is not proof: the fail is not written', async () => {
-      const r = stale([stage('F1', 'done'), late()], [stage('F1', 'done'), late()]);
-      const quiet = rig(
-        [stage('F1', 'done'), late()],
-        {},
-        { write: async (id, decide) => (await decide(id === 'F2' ? late() : undefined, [])).result },
-      );
-      expect((await quiet.planner.tick()).failed).toEqual([]);
-      expect(stageOf(quiet, 'F2')).toBe('work');
-      expect(r.writes).toEqual([]);
     });
   });
 

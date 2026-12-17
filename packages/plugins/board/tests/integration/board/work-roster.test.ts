@@ -4,14 +4,19 @@
  * assignees; a roster that cannot be read whole plans nothing. Spend: unknown is never zero.
  */
 import { afterEach, describe, it } from 'bun:test';
+import type { StateFileDef } from '@ferretry/kernel/contract';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
 import {
   type BoardConfig,
+  type BoardProjectId,
   BoardConfigSchema,
   type Task,
   type TaskId,
   type WorkBlock,
 } from '../../../contract/index.ts';
+import { type BoardFile, BoardFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
+import manifest from '../../../manifest.ts';
 import { workHeldSql } from '../../../daemon/adapters/store/work-held.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
@@ -69,6 +74,7 @@ const world = async (
           ].filter(([project]) => projects.includes(project as string)) as never,
         ),
     } as never,
+    holdLanes: async (_projects, work) => await work(),
     obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [...live].map(id => ({ id })) as never },
     machineId: () => MACHINE,
@@ -455,8 +461,8 @@ const racing = (store: BoardDbRig['store'], race: () => Promise<void>): BoardDbR
       value: async (id: TaskId, decide: Parameters<typeof store.write>[1], ...rest: unknown[]) =>
         await (store.write as (...all: unknown[]) => Promise<unknown>)(
           id,
-          async (current: Task | undefined, watched: readonly Task[]) => {
-            const decision = await decide(current, watched);
+          async (current: Task | undefined) => {
+            const decision = await decide(current);
             await race();
             return decision;
           },
@@ -504,20 +510,23 @@ describe('a fail is decided again from the rows its blocks name, inside its writ
 describe('a write commits only while every row its decision read is as it was read', () => {
   const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
 
-  it('should refuse a write whose watched row moved after the snapshot, and store nothing of it', async () => {
+  it('should refuse a write whose guarded row moved after it was read, and store nothing of it', async () => {
     const { rig } = await world(
       [named('F1', { stage: 'done' }), named('F2', { deadline: NOW }, { dependsOn: dependency })],
       {},
       new Set(),
     );
     const before = (await rig.store.get('F2' as TaskId))?.history.length;
+    const read = await rig.store.versionsOf(['F1' as TaskId]);
 
     const refused = await racing(rig.store, async () => await reopen(rig, 'F1'))
       .write(
         'F2' as TaskId,
         async current => ({ task: { ...current!, title: 'changed' } as Task, result: null }),
         undefined,
-        ['F1' as TaskId],
+        {
+          rows: [{ id: 'F1' as TaskId, version: read.get('F1' as TaskId)! }],
+        },
       )
       .catch((error: unknown) => error);
 
@@ -526,30 +535,89 @@ describe('a write commits only while every row its decision read is as it was re
     should((await rig.store.get('F2' as TaskId))?.history.length).equal(before);
   });
 
-  it('should hand the decision the watched rows from the same snapshot, and tolerate one that is not there', async () => {
-    const { rig } = await world([named('F1'), named('F2', {}, { dependsOn: dependency })], {}, new Set());
-    let seen: readonly string[] = [];
+  it('should answer the version of each named row by id, small columns only, and leave out a row that is not there', async () => {
+    const { rig } = await world([named('F1'), named('F2')], {}, new Set());
+    const start = rig.calls.length;
+
+    const versions = await rig.store.versionsOf(['F1' as TaskId, 'F2' as TaskId, 'F777' as TaskId, 'F1' as TaskId]);
+
+    should([...versions]).deepEqual([
+      ['F1', 1],
+      ['F2', 1],
+    ]);
+    should(rig.calls.slice(start)).deepEqual(['SELECT id, version FROM tasks WHERE id IN (?, ?, ?)']);
+  });
+
+  it('should refuse a write that guards a row that is gone: nothing is stored', async () => {
+    const { rig } = await world([named('F2')], {}, new Set());
+
+    const refused = await rig.store
+      .write(
+        'F2' as TaskId,
+        async current => ({ task: { ...current!, title: 'changed' } as Task, result: null }),
+        undefined,
+        {
+          rows: [{ id: 'F777' as TaskId, version: 1 }],
+        },
+      )
+      .catch((error: unknown) => error);
+
+    should((refused as { code?: string }).code).equal('version-conflict');
+    should((await rig.store.get('F2' as TaskId))?.title).not.equal('changed');
+  });
+
+  it('should hold still what a decision read outside the board while its commit runs: around wraps the commit', async () => {
+    const { rig } = await world([named('F2')], {}, new Set());
+    const order: string[] = [];
 
     await rig.store.write(
       'F2' as TaskId,
-      async (_current, watched) => {
-        seen = watched.map(task => task.id);
-        return { task: null, result: null };
-      },
+      async current => ({ task: { ...current!, title: 'changed' } as Task, result: null }),
       undefined,
-      ['F1' as TaskId, 'F2' as TaskId, 'F777' as TaskId, 'F1' as TaskId],
-    );
-    await rig.store.write(
-      'F9' as TaskId,
-      async current => {
-        should(current).equal(undefined);
-        return { task: null, result: null };
+      {
+        around: async commit => {
+          order.push('before');
+          const sent = await commit();
+          order.push('after');
+          return sent;
+        },
       },
-      undefined,
-      ['F1' as TaskId],
     );
 
-    should(seen).deepEqual(['F1']);
+    should(order).deepEqual(['before', 'after']);
+    should((await rig.store.get('F2' as TaskId))?.title).equal('changed');
+  });
+
+  it("should not fail an overdue task whose dependency's BODY changed after the plan, with its stage and lane as they were", async () => {
+    const { rig, needs } = await world(
+      [named('F1', { stage: 'done' }), named('F2', { deadline: NOW }, { dependsOn: dependency })],
+      {},
+      new Set(),
+    );
+    const store = Object.create(rig.store, {
+      write: {
+        value: async (
+          id: TaskId,
+          ...rest: Parameters<typeof rig.store.write> extends [unknown, ...infer R] ? R : never
+        ) => {
+          // a note, not a move: nothing a column shows changed, only the row's version
+          await rig.store.write('F1' as TaskId, async current => ({
+            task: { ...current!, title: 'renamed' } as Task,
+            result: null,
+          }));
+          return await rig.store.write(id, ...rest);
+        },
+      },
+    }) as typeof rig.store;
+
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    should(report.plan?.failed).deepEqual([{ card: 'F2', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    should(report.refused).deepEqual([
+      { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+    ]);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('work');
   });
 
   it('should fail an overdue task whose dependency stays done, with every row guarded in the same commit', async () => {
@@ -678,5 +746,199 @@ describe("the roster picks a ferret's task and reads it in ONE statement", () =>
     const refused = await rig.store.workHeldBy(['a']).catch((error: unknown) => error);
 
     should((refused as { detail?: string }).detail).containEql('too large to read');
+  });
+});
+
+describe('the lane sets a decision used are part of its evidence', () => {
+  const dependency = [{ task: { id: 'F1' }, until: 'done-after' }] as never;
+  const FILE = manifest.data.state.find(file => file.name === 'boards') as StateFileDef<string, BoardFile>;
+  const inQ = (task: Task): Task => ({ ...task, projectId: OTHER_PROJECT as never });
+
+  /** Real lane-set files for P and Q: the planner reads them through the same files an owner's edit writes. */
+  const lanesWorld = async () => {
+    const files = new BoardFiles(new MemoryStateFolder().port([FILE]), FILE);
+    const store = new LaneSetFiles(files);
+    for (const project of [PROJECT, OTHER_PROJECT])
+      await store.transact(project as BoardProjectId, () => ({ next: lanes(project as BoardProjectId), result: null }));
+    const edit = async (project: string) =>
+      await store.transact(project as BoardProjectId, current => ({
+        // the owner keeps F1's lane id, makes it Verify and adds a new closed lane: nothing moves, the version rises
+        next: {
+          ...current!,
+          version: current!.version + 1,
+          lanes: [
+            ...current!.lanes.map(lane => (lane.id === 'closed' ? { ...lane, category: 'verify' as const } : lane)),
+            { id: 'finished', name: 'Finished', category: 'closed' as const, ownerGate: true },
+          ],
+          doneLane: 'finished',
+        },
+        result: null,
+      }));
+    const laneSetsFor = async (projects: readonly string[]) =>
+      new Map(
+        (
+          await Promise.all(
+            projects.map(async project => [project, await store.read(project as BoardProjectId)] as const),
+          )
+        ).filter(([, set]) => set !== null) as never,
+      );
+    return { files, edit, over: { service: { laneSetsFor } as never, holdLanes: files.hold.bind(files) } };
+  };
+
+  const legacyDone = (): Task => ({ ...inQ(named('F1')), work: undefined, laneId: 'closed' }) as Task;
+
+  it("should not fail an overdue task whose dependency's lane set was edited after the plan read it", async () => {
+    const { edit, over } = await lanesWorld();
+    const { rig, needs } = await world(
+      [legacyDone(), named('F2', { deadline: NOW }, { dependsOn: dependency })],
+      {},
+      new Set(),
+      over,
+    );
+    // the reviewer's probe: the owner edits Q's lanes after the watched rows were read and before the write commits
+    const store = racing(rig.store, async () => {
+      await edit(OTHER_PROJECT);
+    });
+
+    const report = await workPlanner({ ...needs, store }).tick();
+
+    should(report.plan?.failed).deepEqual([{ card: 'F2', why: 'deadline passed' }]);
+    should(report.failed).deepEqual([]);
+    should(report.refused).deepEqual([
+      { task: 'F2', why: 'the board changed under it: it is planned again next tick' },
+    ]);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('work');
+    // a fresh preview agrees with what was left
+    should((await workPlanner(needs).preview()).plan?.failed).deepEqual([]);
+  });
+
+  it('should still fail it when the lane sets stay as they were', async () => {
+    const { over } = await lanesWorld();
+    const { planner, rig } = await world(
+      [legacyDone(), named('F2', { deadline: NOW }, { dependsOn: dependency })],
+      {},
+      new Set(),
+      over,
+    );
+
+    should((await planner.tick()).failed).deepEqual(['F2']);
+    should((await rig.store.get('F2' as TaskId))?.work?.stage).equal('failed');
+  });
+
+  it('should hold the lane edit back until the commit is done: it lands wholly after it', async () => {
+    const { edit, files } = await lanesWorld();
+    let editing: Promise<unknown> | undefined;
+    const order: string[] = [];
+
+    await files.hold([OTHER_PROJECT as BoardProjectId], async () => {
+      editing = edit(OTHER_PROJECT).then(() => order.push('edit'));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      order.push('commit');
+    });
+    await editing;
+
+    should(order).deepEqual(['commit', 'edit']);
+  });
+});
+
+describe('a dependency list of any supported size fits the write', () => {
+  it('should fail an overdue task with six done dependencies of 61,440-character CJK briefs', async () => {
+    const brief = '界'.repeat(61_440);
+    const done = Array.from({ length: 6 }, (_, n) => named(`F${n + 1}`, { stage: 'done' }, { brief }));
+    const { planner, rig } = await world(
+      [
+        ...done,
+        named(
+          'F7',
+          { deadline: NOW },
+          { dependsOn: done.map(task => ({ task: { id: task.id }, until: 'done-after' })) as never },
+        ),
+      ],
+      {},
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F7']);
+    should(report.refused).deepEqual([]);
+    should((await rig.store.get('F7' as TaskId))?.work?.stage).equal('failed');
+    // no write read a dependency's body again: the commit carries versions only
+    should(
+      rig.calls.filter(sql => sql.includes('WHERE id IN') && sql.includes('body') && sql.includes('spec_markdown')),
+    ).deepEqual([]);
+  });
+});
+
+describe('a roster of more than one batch is one snapshot', () => {
+  const ferrets = Array.from({ length: 26 }, (_, n) => `f${String(n).padStart(2, '0')}`);
+
+  it('should keep the slot of a task reassigned between two batches: 26 live ferrets, caps 1/1', async () => {
+    const { planner, rig, archive } = await world(
+      [named('F1', { stage: 'failed' }, { assignee: 'f25' }), named('F2')],
+      caps(1),
+      new Set(ferrets),
+    );
+    await archive('F1');
+    let raced = false;
+    rig.hooks.afterRead = async sql => {
+      if (raced || !sql.includes('min(id)')) return;
+      raced = true;
+      // the reviewer's probe: right after the first 25 ferrets were read, F1 moves to f00 (live throughout)
+      await rig.store.write('F1' as TaskId, async current => ({
+        task: { ...current!, assignee: 'f00' } as Task,
+        result: null,
+      }));
+    };
+
+    const tick = await planner.tick();
+
+    should(raced).be.true();
+    should(tick.problem).equal(undefined);
+    should(tick.plan?.assign).deepEqual([]);
+    should(tick.stalled).deepEqual(['F2']);
+  });
+
+  it('should refuse a roster that keeps changing while it is read, and plan nothing', async () => {
+    const { planner, rig, archive } = await world(
+      [named('F1', { stage: 'failed' }, { assignee: 'f25' }), named('F2')],
+      caps(1),
+      new Set(ferrets),
+    );
+    await archive('F1');
+    let turn = 0;
+    rig.hooks.afterRead = async sql => {
+      if (!sql.includes('min(id)')) return;
+      turn += 1;
+      await rig.store.write('F1' as TaskId, async current => ({
+        task: { ...current!, assignee: turn % 2 === 0 ? 'f25' : 'f00' } as Task,
+        result: null,
+      }));
+    };
+
+    const tick = await planner.tick();
+
+    should(tick.plan).equal(null);
+    should(tick.problem).containEql('roster unknown');
+    should(tick).containDeep({ stalled: [], resumed: [], failed: [] });
+  });
+
+  it('should refuse the roster itself when the board keeps changing, and answer it when it does not', async () => {
+    const { rig } = await world([named('F1', {}, { assignee: 'f25' })], {}, new Set());
+    let turn = 0;
+    rig.hooks.afterRead = async sql => {
+      if (!sql.includes('min(id)')) return;
+      turn += 1;
+      await rig.store.write('F1' as TaskId, async current => ({
+        task: { ...current!, title: `t${turn}` } as Task,
+        result: null,
+      }));
+    };
+
+    const refused = await rig.store.workHeldBy(ferrets).catch((error: unknown) => error);
+
+    should((refused as { detail?: string }).detail).equal('the roster kept changing while it was read');
+    rig.hooks.afterRead = undefined;
+    should((await rig.store.workHeldBy(ferrets)).map(task => task.id)).deepEqual(['F1']);
   });
 });

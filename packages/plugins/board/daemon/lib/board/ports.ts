@@ -75,6 +75,19 @@ export interface BoardWrite<T> {
 export type BoardScope = 'all' | 'open';
 
 /**
+ * The evidence a write's decision stands on besides its own task (Work wiring E5), tested by the commit itself:
+ * - `rows`: other tasks the decision read, each with the version it had when read. The commit holds only while each still has
+ *   that version (a row that moved, or went, stores nothing). Only the version travels: a decision that needs a body read it
+ *   already, and this proves it is unchanged.
+ * - `around`: wraps the commit (not the decision) so something that lives outside the board's rows (a lane set) is held
+ *   still while it is checked; it throws a `version-conflict` to refuse the write.
+ */
+export interface WriteGuard {
+  readonly rows?: readonly { readonly id: TaskId; readonly version: number }[];
+  readonly around?: <R>(commit: () => Promise<R>) => Promise<R>;
+}
+
+/**
  * A write's request: who asked, the id they sent and a digest of what they asked. The same caller, id and digest
  * answers the first write's stored answer and writes nothing (`decide` is not run again); the same id with another
  * digest is refused. The stored answer is small — the card id and the version it reached — never the card.
@@ -216,16 +229,20 @@ export interface BoardStore {
   /**
    * One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id.
    *
-   * `watch` names OTHER rows the decision reads. They are read with the task in ONE snapshot (`watched` is the ones that
-   * could be read, in no order), and the write commits only if every one of them still has the version it was read at: a
-   * row that moved makes the write `version-conflict` and nothing is written. There is no re-read between the check and the write.
+   * `guard` carries what the decision read BESIDES its own task, as evidence the commit tests: see {@link WriteGuard}. A
+   * guard that no longer holds makes the write `version-conflict` and nothing is written.
    */
   write<T>(
     id: TaskId,
-    decide: (current: Task | undefined, watched: readonly Task[]) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
-    watch?: readonly TaskId[],
+    guard?: WriteGuard,
   ): Promise<T>;
+  /**
+   * The version each of these rows has now, by id (a row that is not there is absent): small columns only, never a body.
+   * Read inside one {@link readAtOneRevision} with the rows themselves, they are the versions those rows were read at.
+   */
+  versionsOf(ids: readonly TaskId[]): Promise<ReadonlyMap<TaskId, number>>;
   /** Leases up to `limit` effects that are due. */
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */

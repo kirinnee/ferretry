@@ -1581,12 +1581,16 @@ piece). Two things ARE written onto the tasks, both only by this job:
   the write are ONE step on the task's current row: inside the write the planner maps the CURRENT row with the same mapper and runs the same pure
   plan again for that task, and stores nothing unless the decision is unchanged (a postponed deadline, a block committed after the plan was read, a
   moved stage, a started ferret or a dropped task each change it; nothing is ever failed from the old picture). The decision's whole input is
-  read there: the task AND every task its dependencies name, as ONE snapshot (one statement, each row with its version), so a dependency that
-  reopened (or closed) after the plan stops the fail. **The write is version-checked:** the same transaction that stores it first checks, row by
-  row, that every row the decision read still has the version it was read at; if any moved, nothing is written (`version-conflict`, reported as
-  "the board changed under it") and the next tick plans from the new rows. There is no re-read between the check and the write, so a failure that
-  cannot be taken back is never written from a picture that went stale. A dependency is read in the lanes of ITS OWN project, a project with no Work
-  included; only spend is scoped to the Work projects that have a limit.
+  the task (read again inside the write) and the evidence the plan was made from, **all of which the commit tests:** (1) the version each dependency
+  row had in the plan's snapshot (the open board, the roster and these versions are read between two looks at the board's change counter and used only
+  when it did not move; a board that keeps changing is refused, `problem`: roster unknown), carried to the write as versions only, never a body, so
+  any number of dependencies of any size fits; (2) the lane set of each dependency target's project, version-checked INSIDE the commit with those
+  projects' lane files held (an owner's lane edit lands wholly before the check or wholly after the commit). **The write is version-checked:** the
+  same transaction that stores it first checks, row by row, that every row still has the version it was read at, and the lane check runs in the same
+  hold; if anything moved, nothing is written (`version-conflict`, reported as "the board changed under it") and the next tick plans from the new
+  rows. There is no re-read between the check and the write, so a failure that cannot be taken back is never written from a picture that went stale.
+  A task whose own blocks now name other rows than the plan's is not written. A dependency is read in the lanes of ITS OWN project, a project with no
+  Work included; only spend is scoped to the Work projects that have a limit.
 - **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
   why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
   it fits again, or is blocked or late (a stalled task is never held by anything but a slot). Waiting is not a fault. Only a stall that returns to
@@ -1606,7 +1610,9 @@ holds ONE slot, and a ferret whose task was closed, failed, dropped, finished or
 board shows every ferret assigned an open task; a live ferret it does not show stands in by one Work task it is assigned, read by assignee alone
 (`tasks_work_assignee`, one task per ferret PER PROJECT it holds Work in, archived and failed rows included), so a ferret that owns thousands of finished
 tasks costs nothing and cannot hide another's slot, and a ferret in two projects fills a slot in each. The pick of each representative and its row are
-ONE statement (one snapshot), so a reassignment between the two can never drop a live ferret from the roster. The roster is read ONCE per tick and every
+ONE statement (one snapshot), so a reassignment between the two can never drop a live ferret from the roster; a roster of more than one statement
+(over 25 ferrets, or a read halved because it was too large) is answered only when the board's change counter did not move across all of them (else it
+is read again, and refused after three tries). The roster is read ONCE per tick and every
 capacity read (who holds a slot, who runs) comes from that one snapshot. A roster that cannot be read whole, or a ferret whose projects do not fit one
 bounded read (more than 64), makes capacity unknown for that tick: nothing is assigned, resumed, stalled or failed (`problem`: roster unknown) and
 nothing is written. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
