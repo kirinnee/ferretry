@@ -1,4 +1,3 @@
-import { describe, it } from 'bun:test';
 import should from 'should';
 import { type StuckInputNotice, StuckInputList } from '../../../../daemon/lib/input-stuck-list.ts';
 import type {
@@ -9,10 +8,11 @@ import type {
 } from '../../../../daemon/lib/index.ts';
 import { enabled, harness, NOW, session } from '../../sweep-harness.ts';
 import { expectOwnerHeard, none, OwnerSink } from '../owner-sink.ts';
+import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
  * Case screens-6, "Typed text not sent" (site-warden screens.mdx). Test: "our text in the box: sent once. Your draft in
- * the box: untouched." Migrated from `sweep-input-stuck.test.ts`. The owner hears nothing either way: an Enter that
+ * the box: untouched." Copied from `sweep-input-stuck.test.ts` (the original still runs there). The owner hears nothing either way: an Enter that
  * takes is the end of it, and a draft Ferretry did not type is never pressed.
  */
 
@@ -88,45 +88,46 @@ class ListedStuckInput implements WardenStuckInputPort {
   }
 }
 
-describe('screens-6: typed text not sent', () => {
-  it('should press Enter once on our own text, and tell the owner nothing once the ferret takes it', async () => {
-    // Arrange
-    const sink = new OwnerSink();
-    const stuckInput = new ListedStuckInput(sink, { annabeth: [typedByUs] }, 'submitted');
-    const subject = harness({ config: enabled(), fleet: [idle()], stuckInput });
+proofScenario('screens-6', 'typed text not sent', () => {
+  proofTest(
+    'should press Enter once on our own text, and tell the owner nothing once the ferret takes it',
+    async () => {
+      // Arrange
+      const sink = new OwnerSink();
+      const stuckInput = new ListedStuckInput(sink, { annabeth: [typedByUs] }, 'submitted');
+      const subject = harness({ config: enabled(), fleet: [idle()], stuckInput, sink });
 
-    // Act: the Enter takes, so the ferret is working on the next sweep and its ledger says delivered.
-    await subject.service.run({ force: false });
-    const working = idle();
-    stuckInput.sendsBy = { annabeth: [{ ...typedByUs, fate: 'delivered', typedNotSent: undefined }] };
-    const recovered = harness({
-      config: enabled(),
-      fleet: [{ ...working, state: { ...working.state, turnState: 'working', turnStateAt: iso(NOW + MINUTE) } }],
-      stuckInput,
-      now: () => NOW + 5 * MINUTE,
-      state: subject.state(),
-    });
-    await recovered.service.run({ force: false });
-    sink.fromSweep(subject);
-    sink.fromSweep(recovered);
+      // Act: the Enter takes, so the ferret is working on the next sweep and its ledger says delivered.
+      await subject.service.run({ force: false });
+      const working = idle();
+      stuckInput.sendsBy = { annabeth: [{ ...typedByUs, fate: 'delivered', typedNotSent: undefined }] };
+      const recovered = harness({
+        config: enabled(),
+        fleet: [{ ...working, state: { ...working.state, turnState: 'working', turnStateAt: iso(NOW + MINUTE) } }],
+        stuckInput,
+        now: () => NOW + 5 * MINUTE,
+        state: subject.state(),
+        sink,
+      });
+      await recovered.service.run({ force: false });
 
-    // Assert
-    should(stuckInput.pressed).eql(['annabeth:send-63']);
-    expectOwnerHeard(sink, none());
-  });
+      // Assert
+      should(stuckInput.pressed).eql(['annabeth:send-63']);
+      expectOwnerHeard(recovered, none());
+    },
+  );
 
-  it('should press nothing for a draft Ferretry did not type, and tell the owner nothing', async () => {
+  proofTest('should press nothing for a draft Ferretry did not type, and tell the owner nothing', async () => {
     // Arrange: the box holds the owner's own draft; the send ledger has no text of ours in it.
     const sink = new OwnerSink();
     const stuckInput = new ListedStuckInput(sink, {}, 'holding');
-    const subject = harness({ config: enabled(), fleet: [idle()], stuckInput });
+    const subject = harness({ config: enabled(), fleet: [idle()], stuckInput, sink });
 
     // Act
     await subject.service.run({ force: false });
-    sink.fromSweep(subject);
 
     // Assert
     should(stuckInput.pressed).eql([]);
-    expectOwnerHeard(sink, none());
+    expectOwnerHeard(subject, none());
   });
 });

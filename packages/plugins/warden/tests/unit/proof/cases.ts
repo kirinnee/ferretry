@@ -202,7 +202,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'Quiet weekly drain',
     test: 'a weekly reading crosses 95 % on an idle login. No new ferret lands there.',
     status: 'pending',
-    slice: 'slice 16 (readings with age)',
+    slice: 'piece 15 (process engine)',
   },
   {
     id: 'limits-8',
@@ -440,7 +440,8 @@ export const CASES: readonly ProofCase[] = [
     group: 'messages',
     title: 'Duplicate notices',
     test: 'the same stuck case found twice. One Activity entry.',
-    status: 'scenario',
+    status: 'pending',
+    slice: 'slice 3 (quiet the phone, PR 3528)',
   },
   {
     id: 'messages-7',
@@ -527,7 +528,8 @@ export const CASES: readonly ProofCase[] = [
     group: 'people',
     title: 'You took a screen',
     test: 'a screen in your hands with a stuck-looking pane. No action.',
-    status: 'scenario',
+    status: 'pending',
+    slice: 'piece 38 (interactive gate): no 5.0 port says a terminal was handed to the owner (GAP in subsystem.ts)',
   },
   {
     id: 'people-9',

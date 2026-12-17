@@ -1,9 +1,14 @@
-import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
+import { ASK_STATES, NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { findAll } from '../../../daemon/ask-reads.ts';
+import type {
+  WardenAgendaWrite,
+  WardenAutoMovePorts,
+  WardenEscalationRaise,
+  WardenRevivePorts,
+} from '../../../daemon/lib/index.ts';
 import type { MachineAgendaPort, MachineRaise } from '../../../daemon/lib/machine-notices.ts';
 import type { MoveProposal } from '../../../daemon/lib/move-proposal.ts';
-import type { Harness } from '../sweep-harness.ts';
 
 /**
  * The owner-path checker ("sink checker") of the proof suite (docs: site-warden `proof.mdx`, "Who heard").
@@ -21,9 +26,14 @@ import type { Harness } from '../sweep-harness.ts';
  * and, for each, whether it BUZZES the phone (`push`): a request that says `ping`, or an ask at or above
  * `NOTICE_BUZZ_URGENCY`. A path that cannot tell is `unknown`, which no "quiet" assertion accepts.
  *
- * It wraps the ports the sweep harness already fakes (`sweep-harness.ts`); it is not a second harness. The sweep's own
- * recording ports (`raises`, `orphanItem`) are read with {@link OwnerSink.fromSweep}; the ports a test hands the sweep
- * in (`stuckInput`, `autoMove`, a notice list over {@link OwnerSink.machineAgenda}) report through the sink directly.
+ * It wraps the ports the sweep harness already fakes (`sweep-harness.ts`); it is not a second harness. The HARNESS owns
+ * the sink (`harness().sink`): its `attention.raise` and `orphans.sync` fakes record into it, so a scenario cannot
+ * forget to read it. The ports a test hands the sweep in report through the sink too, and a scenario cannot hand a silent
+ * one: {@link OwnerSink.autoMovePorts} and {@link OwnerSink.revivePorts} supply every owner-facing port themselves
+ * (`propose`, `notifyOwner`, `failed`), and a notice list reads {@link OwnerSink.machineAgenda}.
+ *
+ * A sink nothing was ever read into cannot say "nothing": `none()` on one FAILS (see {@link OwnerSink.reads}), because
+ * silence from a checker that was not wired in proves nothing.
  */
 
 type OwnerPath = 'raise' | 'list' | 'proposal' | 'ask';
@@ -48,6 +58,10 @@ export type OwnerExpectation =
   | { readonly expect: 'one-request'; readonly kind: string }
   | { readonly expect: 'quiet-list' };
 
+/** The test's own ports, minus the ones that reach the owner: the sink supplies those. */
+export type AutoMoveBasePorts = Omit<WardenAutoMovePorts, 'propose' | 'notifyOwner' | 'failed'>;
+export type ReviveBasePorts = Omit<WardenRevivePorts, 'notifyOwner'>;
+
 /** The owner heard nothing at all. */
 export const none = (): OwnerExpectation => ({ expect: 'none' });
 /** The owner heard exactly one request, of this kind (the same request repeated or re-worded is still one). */
@@ -62,6 +76,25 @@ const describeAll = (heard: readonly Heard[]): string =>
 
 export class OwnerSink {
   private readonly seen = new Map<string, Heard>();
+  private consulted = 0;
+
+  /**
+   * How many times a sweep ran under the sink, a port it wraps was called, or an Asks board was read into it, whether or
+   * not it carried anything to the owner. Zero means the sink was never wired in, so "the owner heard nothing" is not a finding.
+   */
+  get reads(): number {
+    return this.consulted;
+  }
+
+  /** A sweep ran under this sink (the harness reports it): the sink was wired in, even if the sweep told the owner nothing. */
+  swept(): void {
+    this.touch();
+  }
+
+  /** Counts one call of a wrapped port. */
+  private touch(): void {
+    this.consulted += 1;
+  }
 
   /** Everything the owner can see, once per key, in the order it first arrived. */
   get heard(): readonly Heard[] {
@@ -87,6 +120,7 @@ export class OwnerSink {
   machineAgenda(): MachineAgendaPort {
     return {
       raiseOrUpdate: async (ref: string, request: MachineRaise) => {
+        this.touch();
         this.record({
           path: 'list',
           key: ref,
@@ -95,51 +129,110 @@ export class OwnerSink {
           text: request.subject,
         });
       },
-      resolve: async () => undefined,
+      resolve: async () => this.touch(),
     };
   }
 
-  /** The sweep's `autoMove.propose` port: a proposal is a request to the owner, and it never buzzes by itself. */
+  /**
+   * The sweep's `autoMove.propose` port: a proposal is a request to the owner, and it BUZZES: Asks raises it at
+   * `NOTICE_BUZZ_URGENCY` (`asks.ts` `proposeMove`, urgency 2).
+   */
   proposeMove = async (proposal: MoveProposal): Promise<'raised'> => {
+    this.touch();
     this.record({
       path: 'proposal',
       key: `${proposal.sessionId}|${proposal.from}|${proposal.to}|${proposal.episode}`,
       kind: `move:${proposal.trigger}`,
-      buzz: 'unknown',
+      buzz: 'buzz',
       text: `${proposal.sessionId}: ${proposal.from} to ${proposal.to}`,
     });
     return 'raised';
   };
 
-  /** Reads what a sweep wrote through the harness's own recording ports. Safe to call after every sweep. */
-  fromSweep(subject: Harness): void {
-    for (const { sessionId, request } of subject.raises)
-      this.record({
-        path: 'raise',
-        key: `${sessionId}|${request.sourceRef}`,
-        kind: request.anomalyKind,
-        buzz: request.ping ? 'buzz' : 'quiet',
-        text: request.subject,
-      });
-    const orphans = subject.orphanItem.current;
-    if (orphans !== undefined)
-      this.record({
-        path: 'list',
-        key: 'warden:orphans',
-        kind: 'warden:orphans',
-        // The harness's orphan port keeps the item, not how it was raised; `fromAsks` reads the real buzz.
-        buzz: 'unknown',
-        text: orphans.subject,
-      });
+  /**
+   * The auto-move service's owner-facing ports, all three: `propose` (a buzzing approval), `notifyOwner` (a plain
+   * notice on the ferret's board: quiet) and `failed` (the one machine item of ferrets that could not be moved: it
+   * buzzes unless `quiet`). The test hands everything else; it cannot hand a silent one of these.
+   */
+  autoMovePorts(ports: AutoMoveBasePorts): WardenAutoMovePorts {
+    return {
+      ...ports,
+      propose: async proposal => await this.proposeMove(proposal),
+      notifyOwner: async notice => {
+        this.touch();
+        this.record({
+          path: 'list',
+          key: `warden-auto-move|${notice.sessionId}`,
+          kind: 'warden-auto-move',
+          buzz: 'quiet',
+          text: `${notice.title}: ${notice.subject}`,
+        });
+      },
+      failed: async (sessionId, detail, quiet) => {
+        this.touch();
+        this.record({
+          path: 'list',
+          key: 'warden:auto-move-failed',
+          kind: 'warden:auto-move-failed',
+          buzz: quiet ? 'quiet' : 'buzz',
+          text: `${sessionId}: ${detail}`,
+        });
+      },
+    };
+  }
+
+  /** The auto-revive service's owner-facing port: a plain notice on the ferret's board, quiet. */
+  revivePorts(ports: ReviveBasePorts): WardenRevivePorts {
+    return {
+      ...ports,
+      notifyOwner: async notice => {
+        this.touch();
+        const kind = notice.kind === 'cap' ? 'warden-revive-cap' : 'warden-revive-breaker';
+        this.record({
+          path: 'list',
+          key: `${kind}|${notice.sessionId}`,
+          kind,
+          buzz: 'quiet',
+          text: `${notice.title}: ${notice.subject}`,
+        });
+      },
+    };
+  }
+
+  /** The sweep's `attention.raise`: one escalation on a ferret's board. A refused write reaches nobody. */
+  raised(sessionId: string, request: WardenEscalationRaise, outcome: WardenAgendaWrite): void {
+    this.touch();
+    if (outcome === 'rejected') return;
+    this.record({
+      path: 'raise',
+      key: `${sessionId}|${request.sourceRef}`,
+      kind: request.anomalyKind,
+      buzz: request.ping ? 'buzz' : 'quiet',
+      text: request.subject,
+    });
+  }
+
+  /** The sweep's `orphans.sync`: the ONE machine item of orphaned cards. It always pings; `undefined` closes it. */
+  orphansSynced(item: { readonly subject: string } | undefined): void {
+    this.touch();
+    if (item === undefined) return;
+    this.record({
+      path: 'list',
+      key: 'warden:orphans',
+      kind: 'warden:orphans',
+      buzz: 'buzz',
+      text: item.subject,
+    });
   }
 
   /**
-   * Reads the asks standing open in Asks: the machine's, and each scope named (`ferret:<id>`). An ask buzzes when its
-   * urgency is at or above the buzz line, which is what Access reads.
+   * Reads the asks in Asks in EVERY state: the machine's, and each scope named (`ferret:<id>`). A notice that buzzed and
+   * was then closed was still heard. An ask buzzes when its urgency is at or above the buzz line, which is what Access reads.
    */
   async fromAsks(asks: AsksApiV2, scopes: readonly string[] = []): Promise<void> {
+    this.touch();
     for (const scope of ['machine', ...scopes]) {
-      for (const row of await findAll(asks, { in: scope as 'machine', state: ['open'] })) {
+      for (const row of await findAll(asks, { in: scope as 'machine', state: [...ASK_STATES] })) {
         const shown = await asks.show(row.id);
         this.record({
           path: 'ask',
@@ -160,6 +253,8 @@ export class OwnerSink {
     };
     switch (expectation.expect) {
       case 'none':
+        if (this.reads === 0)
+          throw new Error('the owner sink was never read into: nothing was wired to it, so "nothing" proves nothing');
         if (heard.length > 0) fail('nothing');
         return;
       case 'one-request': {
@@ -176,5 +271,35 @@ export class OwnerSink {
   }
 }
 
-/** The scenario's last line: `expectOwnerHeard(sink, none())`. Fails, naming everything the owner heard, when it differs. */
-export const expectOwnerHeard = (sink: OwnerSink, expectation: OwnerExpectation): void => sink.assertHeard(expectation);
+/** Anything that owns a sink: the sweep harness. */
+export interface HasOwnerSink {
+  readonly sink: OwnerSink;
+}
+
+/** The test in flight, when it runs inside {@link proofTest}. */
+let inFlight: { asserted: boolean } | undefined;
+
+/**
+ * The scenario's last line: `expectOwnerHeard(subject, none())`. Fails, naming everything the owner heard, when it
+ * differs. Inside a {@link proofTest} it also marks the test as having asked the question.
+ */
+export const expectOwnerHeard = (subject: HasOwnerSink | OwnerSink, expectation: OwnerExpectation): void => {
+  if (inFlight !== undefined) inFlight.asserted = true;
+  (subject instanceof OwnerSink ? subject : subject.sink).assertHeard(expectation);
+};
+
+/**
+ * A scenario's test. It fails when the body ends without `expectOwnerHeard`, so the question "who heard?" cannot be
+ * left out of a scenario by deleting or commenting out the line. Registered with the scenario's `proofScenario`.
+ */
+export const runProofTest = async (name: string, body: () => Promise<void> | void): Promise<void> => {
+  const run = { asserted: false };
+  inFlight = run;
+  try {
+    await body();
+  } finally {
+    inFlight = undefined;
+  }
+  if (!run.asserted)
+    throw new Error(`${name}: the test ended without asserting who the owner heard (expectOwnerHeard)`);
+};

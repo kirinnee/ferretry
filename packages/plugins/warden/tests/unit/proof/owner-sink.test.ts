@@ -8,7 +8,18 @@ import { wardenAsks } from '../../support/asks.ts';
 import type { WardenBoardPort, WardenBoardRead } from '../../../daemon/lib/index.ts';
 import { boardOf, orphanView } from '../board-fixtures.ts';
 import { enabled, harness, no, session, triageable } from '../sweep-harness.ts';
-import { exactlyOneRequest, expectOwnerHeard, type Heard, none, OwnerSink, quietListOnly } from './owner-sink.ts';
+import type { WardenFleetSession } from '../../../daemon/lib/index.ts';
+import { WardenAutoMoveService } from '../../../daemon/lib/index.ts';
+import { credential, facts, runtime, tool } from '../../support/pack.ts';
+import {
+  exactlyOneRequest,
+  expectOwnerHeard,
+  type Heard,
+  none,
+  OwnerSink,
+  quietListOnly,
+  runProofTest,
+} from './owner-sink.ts';
 
 /**
  * The owner-path checker, itself: it must SEE every path a Warden act can reach the owner by, with the buzz right, and
@@ -22,6 +33,11 @@ const boardPort = (read: WardenBoardRead): WardenBoardPort => ({
   focusCard: async () => undefined,
 });
 
+const limited = (): WardenFleetSession => {
+  const view = session({ id: 's1', status: 'rate_limited', state: { quota: { resetAt: Date.parse('2099-01-01') } } });
+  return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' } };
+};
+
 const heard = (over: Partial<Heard> = {}): Heard => ({
   path: 'list',
   key: 'warden:input-stuck',
@@ -33,6 +49,7 @@ const heard = (over: Partial<Heard> = {}): Heard => ({
 
 const sinkOf = (...entries: Heard[]): OwnerSink => {
   const sink = new OwnerSink();
+  sink.orphansSynced(undefined);
   for (const entry of entries) sink.record(entry);
   return sink;
 };
@@ -68,7 +85,6 @@ const raiseOf = (sessionId: string, over: Partial<WardenEscalationRaise> = {}): 
 describe('what the owner-path checker sees', () => {
   it('should see an escalation the sweep wrote to a ferret’s agenda, as a buzzing raise', async () => {
     // Arrange
-    const sink = new OwnerSink();
     const subject = harness({
       config: enabled({ layers: { jev: true, llm: false } }),
       fleet: [triageable('s1')],
@@ -77,19 +93,17 @@ describe('what the owner-path checker sees', () => {
 
     // Act
     await subject.service.run({ force: false });
-    sink.fromSweep(subject);
-    sink.fromSweep(subject);
+    await subject.service.run({ force: false });
 
-    // Assert: read twice, heard once.
-    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
+    // Assert: raised on two sweeps, heard once.
+    should(subject.sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
       ['raise', 'quota_reset_passed', 'buzz'],
     ]);
-    should(sink.pushes).have.length(1);
+    should(subject.sink.pushes).have.length(1);
   });
 
-  it('should see the orphan list the sweep keeps, with its buzz unknown to the sweep’s own port', async () => {
+  it('should see the orphan list the sweep keeps, which always pings', async () => {
     // Arrange: a card with nobody and no live lead to tell: the owner's list is all there is.
-    const sink = new OwnerSink();
     const subject = harness({
       config: enabled(),
       fleet: [session({ id: 'worker', status: 'stopped' })],
@@ -98,11 +112,23 @@ describe('what the owner-path checker sees', () => {
 
     // Act
     await subject.service.run({ force: false });
-    sink.fromSweep(subject);
 
     // Assert
-    should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([['list', 'warden:orphans', 'unknown']]);
-    should(sink.pushes).be.empty();
+    should(subject.sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
+      ['list', 'warden:orphans', 'buzz'],
+    ]);
+  });
+
+  it('should hear nothing of a refused raise, and count the call as a read', () => {
+    // Arrange
+    const sink = new OwnerSink();
+
+    // Act
+    sink.raised('s1', raiseOf('s1'), 'rejected');
+
+    // Assert
+    should(sink.heard).be.empty();
+    should(sink.reads).equal(1);
   });
 
   it('should see a notice list through the machine agenda, buzzing only when its request says ping', async () => {
@@ -153,7 +179,7 @@ describe('what the owner-path checker sees', () => {
     // Assert
     should(outcome).equal('raised');
     should(sink.heard.map(entry => [entry.path, entry.kind, entry.buzz])).eql([
-      ['proposal', 'move:rate_limited', 'unknown'],
+      ['proposal', 'move:rate_limited', 'buzz'],
     ]);
   });
 
@@ -181,14 +207,138 @@ describe('what the owner-path checker sees', () => {
     );
     should(sink.pushes).have.length(2);
   });
+
+  it('should still hear a notice that buzzed and was then closed', async () => {
+    // Arrange: the real Asks adapter raises a pinged notice, then the cause clears and the notice is closed.
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const notices = agenda.machineNotices(listed());
+    await notices.raiseOrUpdate(
+      'warden:input-stuck',
+      { title: 'pinged', subject: 's', why: 'w', howToResolve: 'h', ping: true },
+      ['a'],
+    );
+    await notices.resolve('warden:input-stuck', 'cleared');
+    const sink = new OwnerSink();
+
+    // Act
+    await sink.fromAsks(asks);
+
+    // Assert: the phone buzzed, whatever state the ask is in now.
+    should(sink.heard.map(entry => [entry.text, entry.buzz])).eql([['pinged', 'buzz']]);
+  });
+});
+
+/** The auto-move service over the sink's ports, with NO login to move a limited ferret to: it is held, and the owner told. */
+const moverOver = (sink: OwnerSink, options: { readonly broken?: boolean } = {}) => {
+  let memory: unknown;
+  return new WardenAutoMoveService(
+    sink.autoMovePorts({
+      facts: async () => {
+        if (options.broken === true) throw new Error('the fleet could not be read');
+        return facts({
+          runtimes: [runtime('claude-a')],
+          credentials: [credential('claude-a-login')],
+          tools: [tool('claude', true)],
+        });
+      },
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => undefined,
+      resume: async () => undefined,
+      agentOf: async () => 'claude-a-wrapper',
+      ledger: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      emit: async () => undefined,
+      journal: { record: () => undefined },
+    }),
+  );
+};
+
+describe('the ports the sink hands the services', () => {
+  it('should hear the quiet notice of a move that was held, where a silent stub heard nothing', async () => {
+    // Arrange: no login can take the ferret, so the mover holds it and tells the owner on its notice port.
+    const sink = new OwnerSink();
+    const subject = harness({ config: enabled(), fleet: [limited()], autoMove: moverOver(sink), sink });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([['warden-auto-move', 'quiet']]);
+  });
+
+  it('should hear the failed-list item of a move that errored, which buzzes unless the service says quiet', async () => {
+    // Arrange: the fleet's facts cannot be read, an unexpected failure: the mover lists the ferret on the failed item.
+    const sink = new OwnerSink();
+    const subject = harness({
+      config: enabled(),
+      fleet: [limited()],
+      autoMove: moverOver(sink, { broken: true }),
+      sink,
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([['warden:auto-move-failed', 'buzz']]);
+  });
+
+  it('should record a failed move as quiet when the service says quiet, and a notice from the revive service as quiet', async () => {
+    // Arrange
+    const sink = new OwnerSink();
+    const moverPorts = sink.autoMovePorts({
+      facts: async () => facts({}),
+      ownerHold: async () => undefined,
+      blockingJobs: async () => [],
+      stopJobs: async () => ({ stopped: [], survivors: [] }),
+      move: async () => undefined,
+      resume: async () => undefined,
+      agentOf: async () => undefined,
+      ledger: { read: async () => undefined, write: async () => undefined },
+      emit: async () => undefined,
+      journal: { record: () => undefined },
+    });
+    const revive = sink.revivePorts({
+      events: { record: () => undefined } as never,
+      resume: async () => ({ ok: true }) as never,
+      tmuxReady: async () => true,
+      autoResume: async () => true,
+      sleep: async () => undefined,
+      journal: { record: () => undefined },
+    });
+
+    // Act
+    await moverPorts.failed?.('s1', 'it is mid-turn', true);
+    await revive.notifyOwner({ kind: 'breaker', sessionId: 's2', title: 'paused', subject: 'revives', why: 'w' });
+    await revive.notifyOwner({ kind: 'cap', sessionId: 's3', title: 'capped', subject: 'one ferret', why: 'w' });
+
+    // Assert
+    should(sink.heard.map(entry => [entry.kind, entry.buzz])).eql([
+      ['warden:auto-move-failed', 'quiet'],
+      ['warden-revive-breaker', 'quiet'],
+      ['warden-revive-cap', 'quiet'],
+    ]);
+  });
 });
 
 describe('the owner-path assertions', () => {
   it('should accept nothing heard as none, and name what was heard when something was', () => {
-    expectOwnerHeard(new OwnerSink(), none());
+    expectOwnerHeard(sinkOf(), none());
     should(() => expectOwnerHeard(sinkOf(heard()), none())).throw(
       /the owner should have heard nothing, but heard list:warden:input-stuck \[warden:input-stuck\] quiet “a ferret is stuck”/,
     );
+  });
+
+  it('should refuse none on a sink nothing was read into, because silence from an unwired checker proves nothing', () => {
+    should(() => expectOwnerHeard(new OwnerSink(), none())).throw(/never read into/);
+    should(() => expectOwnerHeard({ sink: new OwnerSink() }, none())).throw(/never read into/);
   });
 
   it('should accept exactly one request of the named kind, however often it was re-worded', () => {
@@ -220,5 +370,31 @@ describe('the owner-path assertions', () => {
     should(() => expectOwnerHeard(sinkOf(heard({ buzz: 'buzz' })), quietListOnly())).throw(/the quiet list only/);
     should(() => expectOwnerHeard(sinkOf(heard({ buzz: 'unknown' })), quietListOnly())).throw(/the quiet list only/);
     should(() => expectOwnerHeard(sinkOf(heard({ path: 'raise' })), quietListOnly())).throw(/the quiet list only/);
+  });
+});
+
+describe('a proof test', () => {
+  it('should fail when its body ends without asking who the owner heard', async () => {
+    await runProofTest('asks nothing', async () => {
+      // A body that does its work and forgets the last line.
+    }).then(
+      () => {
+        throw new Error('should have failed');
+      },
+      (error: unknown) => {
+        should(String(error)).match(/asks nothing: the test ended without asserting who the owner heard/);
+      },
+    );
+  });
+
+  it('should pass once it asks, and not leak the question into the next test', async () => {
+    await runProofTest('asks', () => expectOwnerHeard(sinkOf(), none()));
+    await should(runProofTest('forgets', () => undefined)).rejected();
+  });
+
+  it('should fail with the owner’s own words when the answer is wrong, not with the missing-question error', async () => {
+    await should(runProofTest('wrong', () => expectOwnerHeard(sinkOf(heard()), none()))).rejectedWith(
+      /should have heard nothing/,
+    );
   });
 });

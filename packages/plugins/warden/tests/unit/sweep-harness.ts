@@ -36,6 +36,7 @@ import {
   type WardenSweepSettings,
   wardenEscalationSourceRef,
 } from '../../daemon/lib/index.ts';
+import { OwnerSink } from './proof/owner-sink.ts';
 
 /**
  * The sweep, over fakes for every port: shared by the sweep's own tests and the triage tests.
@@ -127,8 +128,30 @@ export const unattended = (id: string): WardenFleetSession =>
 export const triageable = (id: string): WardenFleetSession =>
   session({ id, status: 'rate_limited', state: { quota: { resetAt: NOW - 60_000 } } });
 
+/** The sweep, reporting to the sink that a sweep ran under it: the sink was wired in, whether or not anyone was told. */
+class ObservedSweep extends WardenSweepService {
+  constructor(
+    ports: WardenSweepPorts,
+    settings: WardenSweepSettings,
+    private readonly sink: OwnerSink,
+  ) {
+    super(ports, settings);
+  }
+
+  override async run(options: { readonly force: boolean }): ReturnType<WardenSweepService['run']> {
+    this.sink.swept();
+    return await super.run(options);
+  }
+}
+
 export interface Harness {
   readonly service: WardenSweepService;
+  /**
+   * Who the owner heard from, as the sweep's own owner-facing ports report it (`attention.raise`, `orphans.sync`). The
+   * proof suite asserts on it with `expectOwnerHeard(harness, ...)`; a second harness over the same ferrets passes
+   * `sink` to share it.
+   */
+  readonly sink: OwnerSink;
   readonly journal: { readonly type: string; readonly data: Record<string, unknown> }[];
   readonly spawns: WardenSpawnRequest[];
   readonly provenance: Map<string, WardenSpawnProvenance>;
@@ -224,8 +247,11 @@ export function harness(
     readonly jevChecksFail?: 'append' | 'recent';
     /** Whether the liveness monitor has stopped seeing. The port is absent unless a test sets it. */
     readonly monitorStalled?: () => boolean;
+    /** The owner-path sink to record into, when a second harness continues a scenario; a new one otherwise. */
+    readonly sink?: OwnerSink;
   } = {},
 ): Harness {
+  const sink = options.sink ?? new OwnerSink();
   let configDocument: unknown = options.config ?? defaultWardenConfig;
   let stateDocument: unknown = options.state ?? {};
   let fleet: readonly WardenFleetSession[] = options.fleet ?? [];
@@ -378,6 +404,7 @@ export function harness(
         orphanItem.writes += 1;
         if (orphanItem.current === undefined) orphanItem.opened += 1;
         orphanItem.current = item;
+        sink.orphansSynced(item);
       },
       remove: async resolution => {
         if (options.removeFails === true) throw new Error('the Agenda refused');
@@ -392,10 +419,17 @@ export function harness(
       },
       raise: async (sessionId, request) => {
         raises.push({ sessionId, request });
-        if (options.raiseWrite !== undefined) return options.raiseWrite;
+        if (options.raiseWrite !== undefined) {
+          sink.raised(sessionId, request, options.raiseWrite);
+          return options.raiseWrite;
+        }
         tasks.set(JSON.stringify([sessionId, request.sourceRef]), request);
         const existing = boards.get(sessionId) ?? [];
-        if (existing.some(item => item.sourceRef === request.sourceRef)) return 'unchanged';
+        if (existing.some(item => item.sourceRef === request.sourceRef)) {
+          sink.raised(sessionId, request, 'unchanged');
+          return 'unchanged';
+        }
+        sink.raised(sessionId, request, 'created');
         boards.set(sessionId, [
           ...existing,
           { source: request.source, sourceRef: request.sourceRef, raisedBy: 'daemon' as const },
@@ -438,7 +472,8 @@ export function harness(
   };
 
   return {
-    service: new WardenSweepService(ports, settings(options.settings)),
+    service: new ObservedSweep(ports, settings(options.settings), sink),
+    sink,
     journal,
     spawns,
     provenance,
