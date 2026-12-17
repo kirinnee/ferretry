@@ -228,6 +228,12 @@ export interface ResumeOptions {
    * through the ordinary launch, all in this one resume. Any other consumer is refused with a sentence, nothing resumed.
    */
   readonly replaceLiveTerminal?: boolean;
+  /**
+   * The resume delivers a message that was QUEUED (the Mailbox's own, after the ferret was busy), not a person's act of
+   * the moment: it is never the owner's revive, however the message's origin reads, so it cannot lift a stop the owner
+   * made in between. Attribution of nothing else: it changes no admission.
+   */
+  readonly queued?: true;
 }
 
 /** Why a move did not happen (today's `SessionMoveFailure` words and sentence). */

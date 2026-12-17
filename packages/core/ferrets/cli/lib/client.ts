@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type CauseRecord, CausesAnswerSchema } from '../../contract/causes.ts';
 import { z } from 'zod';
 import {
   type FerretLiveRead,
@@ -46,6 +47,8 @@ export const FERRET_ROUTES = {
   get: 'GET /v1/ferrets/:ferretId',
   events: 'GET /v1/ferrets/:ferretId/events',
   live: 'GET /v1/ferrets/:ferretId/live',
+  /** Who started, stopped and revived a ferret and why. */
+  causes: 'GET /v1/ferrets/:ferretId/causes',
   start: 'POST /v1/ferrets',
   recoverStart: 'GET /v1/ferrets/by-request/:requestId',
   stop: 'POST /v1/ferrets/:ferretId/stop',
@@ -184,6 +187,15 @@ export class ClientSessionApi
       .catch(() => undefined);
     const parsed = LastScreenSchema.safeParse(answer);
     return parsed.success ? parsed.data.screen : undefined;
+  }
+
+  /** The ferret's latest causes, or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async causes(reference: string): Promise<readonly CauseRecord[] | undefined> {
+    const answer = await this.client
+      .call<unknown>(FERRET_ROUTES.causes, { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = CausesAnswerSchema.safeParse(answer);
+    return parsed.success ? parsed.data.causes : undefined;
   }
 
   /** The ferret's turns and context fill, or `undefined` when the daemon cannot say: a detail line is never a failure. */
