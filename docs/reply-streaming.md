@@ -56,7 +56,8 @@ The app applies pieces where the socket is (one held text per draft id) and hand
 reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
-message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's
+message after the turn's last user message (or a send of theirs still landing) that the chat did NOT already hold when it first
+held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
 first 60 such characters. The draft goes in the same render the real message appears, so there is no duplicate, no
 flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.

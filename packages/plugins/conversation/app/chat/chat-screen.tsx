@@ -45,7 +45,7 @@ import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { chatReadApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
-import { DRAFT_LINGER_MS, type DraftMemory, type HeldDraft, withDraft } from './reply-draft.ts';
+import { DRAFT_LINGER_MS, type DraftMemory, type DraftNote, type HeldDraft, withDraft } from './reply-draft.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
@@ -338,11 +338,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
    */
   const draftMemory = useRef<{ readonly ferret: string; readonly memory: DraftMemory }>({
     ferret: ferretId,
-    memory: new Map(),
+    memory: new Map<string, DraftNote>(),
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: the clock only says when an ended draft's linger is over.
   const drawnEntries = useMemo(() => {
-    const known = draftMemory.current.ferret === ferretId ? draftMemory.current.memory : new Map<string, string>();
+    const known = draftMemory.current.ferret === ferretId ? draftMemory.current.memory : new Map<string, DraftNote>();
     const drawn = withDraft(placedEntries, draft, known, Date.now());
     draftMemory.current = { ferret: ferretId, memory: drawn.memory };
     return drawn.entries;

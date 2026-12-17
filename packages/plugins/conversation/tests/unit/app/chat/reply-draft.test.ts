@@ -4,6 +4,7 @@ import {
   COVER_PREFIX_CHARS,
   DRAFT_LINGER_MS,
   draftCovers,
+  type DraftMemory,
   draftRowId,
   type HeldDraft,
   normalizeForCover,
@@ -22,6 +23,8 @@ const user = (id: string, ms?: number): TranscriptEntry => ({
   ...(ms === undefined ? {} : { at: ms }),
 });
 const assistant = (id: string, text: string): TranscriptEntry => ({ id, kind: 'assistant', text });
+const tool = (id: string): TranscriptEntry => ({ id, kind: 'tool', text: 'ran a command' });
+const ledger = (id: string): TranscriptEntry => ({ id, kind: 'ledger', text: 'sending' });
 
 describe('reduceDraft', () => {
   it('starts a draft on a from-0 piece and grows it by deltas', () => {
@@ -103,7 +106,7 @@ describe('draftCovers', () => {
 
 describe('withDraft', () => {
   const draft: HeldDraft = { id: 'd1', text: 'Working on it, one moment' };
-  const none = new Map<string, string>();
+  const none: DraftMemory = new Map();
 
   it('draws nothing extra without a draft', () => {
     const rows = [user('u1')];
@@ -111,8 +114,7 @@ describe('withDraft', () => {
   });
 
   it('appends the uncovered draft as the last assistant row, before undelivered ledger rows', () => {
-    const ledger = { id: 'L1', kind: 'ledger', text: 'queued' } as TranscriptEntry;
-    const drawn = withDraft([user('u1'), assistant('a0', 'earlier'), ledger], draft, none, 0);
+    const drawn = withDraft([user('u1'), assistant('a0', 'earlier'), ledger('L1')], draft, none, 0);
     expect(drawn.entries.map(e => e.id)).toEqual(['u1', 'a0', draftRowId('d1'), 'L1']);
     expect(drawn.entries[2]).toEqual({ id: 'draft:d1', kind: 'assistant', text: draft.text });
   });
@@ -132,15 +134,16 @@ describe('withDraft', () => {
     );
     expect(after.entries.map(e => e.id)).toEqual(['u1', 'a1']);
     expect(after.entries[1]?.speechId).toBe('draft:d1');
-    expect(after.memory.get('d1')).toBe('a1');
+    expect(after.memory.get('d1')?.covering).toBe('a1');
   });
 
   it('keeps stamping the covering row after the draft is gone or replaced', () => {
+    const first = withDraft([user('u1')], draft, none, 0);
     const rows = [user('u1'), assistant('a1', 'Working on it, one moment please.')];
-    const first = withDraft(rows, draft, none, 0);
-    const later = withDraft(rows, null, first.memory, 0);
+    const covered = withDraft(rows, draft, first.memory, 0);
+    const later = withDraft(rows, null, covered.memory, 0);
     expect(later.entries[1]?.speechId).toBe('draft:d1');
-    const next = withDraft(rows, { id: 'd2', text: 'Next block' }, first.memory, 0);
+    const next = withDraft(rows, { id: 'd2', text: 'Next block' }, covered.memory, 0);
     expect(next.entries.map(e => [e.id, e.speechId])).toEqual([
       ['u1', undefined],
       ['a1', 'draft:d1'],
@@ -149,7 +152,7 @@ describe('withDraft', () => {
   });
 
   it('a remembered row that is not in the transcript stamps nothing', () => {
-    const drawn = withDraft([user('u1')], null, new Map([['d9', 'gone']]), 0);
+    const drawn = withDraft([user('u1')], null, new Map([['d9', { before: new Set<string>(), covering: 'gone' }]]), 0);
     expect(drawn.entries).toEqual([user('u1')]);
   });
 
@@ -159,28 +162,125 @@ describe('withDraft', () => {
     expect(withDraft([user('u1')], ended, none, 1_000 + DRAFT_LINGER_MS).entries).toHaveLength(1);
   });
 
-  it('drops an ended, never-covered draft when a newer user row appears', () => {
+  it('drops an ended, never-covered draft when a newer turn-opening row appears — by row id, never by clock', () => {
     const ended: HeldDraft = { ...draft, ended: true, endedAt: 1_000 };
-    expect(withDraft([user('u1', 500)], ended, none, 2_000).entries).toHaveLength(2);
-    expect(withDraft([user('u1', 500), user('u2', 1_500)], ended, none, 2_000).entries.map(e => e.id)).toEqual([
+    // The daemon's `at` is far in the future of this device's clock: it must not matter.
+    const first = withDraft([user('u1', 9_999_999)], ended, none, 2_000);
+    expect(first.entries).toHaveLength(2);
+    expect(withDraft([user('u1', 9_999_999)], ended, first.memory, 3_000).entries).toHaveLength(2);
+    expect(withDraft([user('u1', 1), user('u2', 1)], ended, first.memory, 3_000).entries.map(e => e.id)).toEqual([
       'u1',
       'u2',
+    ]);
+    expect(withDraft([user('u1'), ledger('L1')], ended, first.memory, 3_000).entries.map(e => e.id)).toEqual([
+      'u1',
+      'L1',
     ]);
   });
 
   it('keeps the oldest memories out once a chat has remembered too many', () => {
-    let memory: ReadonlyMap<string, string> = none;
+    let memory: DraftMemory = none;
     for (let n = 0; n < 70; n += 1) {
       const text = `block number ${String(n)} text`;
-      memory = withDraft(
-        [user('u'), assistant(`a${String(n)}`, text)],
-        { id: `d${String(n)}`, text },
-        memory,
-        0,
-      ).memory;
+      const held = { id: `d${String(n)}`, text };
+      memory = withDraft([user('u')], held, memory, 0).memory;
+      memory = withDraft([user('u'), assistant(`a${String(n)}`, text)], held, memory, 0).memory;
     }
     expect(memory.size).toBe(64);
     expect(memory.has('d0')).toBe(false);
     expect(memory.has('d69')).toBe(true);
+  });
+});
+
+describe('a row never covers a draft it was already there before', () => {
+  const none: DraftMemory = new Map();
+  const logs = '<voice>Let me check the logs.</voice>';
+
+  it("multi-block turn: an earlier block does not cover the next block's short first frame, and is not restamped", () => {
+    const rows = [user('u1'), assistant('a1', logs), tool('t1'), assistant('a2', 'Reading the file now.'), tool('t2')];
+    const d3 = reduceDraft(null, piece('d3', 0, '<voice>Let me'), 1);
+    expect(d3).not.toBeNull();
+    if (d3 === null) return;
+    const first = withDraft(rows, d3, none, 0);
+    expect(first.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u1', undefined],
+      ['a1', undefined],
+      ['t1', undefined],
+      ['a2', undefined],
+      ['t2', undefined],
+      ['draft:d3', undefined],
+    ]);
+    // It grows; the earlier block still stays out of it.
+    const grown = reduceDraft(d3, piece('d3', 13, ' see what the build says.</voice>'), 2) ?? d3;
+    const second = withDraft(rows, grown, first.memory, 0);
+    expect(second.entries.at(-1)?.id).toBe('draft:d3');
+    expect(second.entries.some(e => e.speechId !== undefined)).toBe(false);
+    // Its own message lands: THAT row covers it, in the same call the draft goes.
+    const landed = [...rows, assistant('a3', '<voice>Let me see what the build says.</voice> Done.')];
+    const third = withDraft(landed, grown, second.memory, 0);
+    expect(third.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u1', undefined],
+      ['a1', undefined],
+      ['t1', undefined],
+      ['a2', undefined],
+      ['t2', undefined],
+      ['a3', 'draft:d3'],
+    ]);
+  });
+
+  it('a send still landing (a ledger row) opens the turn: the previous answer cannot cover the new draft', () => {
+    const old = assistant('a0', '<voice>I looked at it.</voice> All fine.');
+    // The draft is first held AFTER the send's ledger row but the old answer ALSO sits before it.
+    const rows = [user('u0'), old, ledger('L1')];
+    const tiny: HeldDraft = { id: 'd9', text: '<voice>I' };
+    const first = withDraft(rows, tiny, none, 0);
+    expect(first.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u0', undefined],
+      ['a0', undefined],
+      ['draft:d9', undefined],
+      ['L1', undefined],
+    ]);
+    // Even handed to the rule directly (no snapshot), nothing before the ledger row can cover it.
+    expect(draftCovers(rows, tiny)).toBeUndefined();
+    // The send lands as the person's row; the reply's own message covers the draft.
+    const landed = [user('u0'), old, user('u1'), assistant('a1', '<voice>I looked at it again.</voice>')];
+    const second = withDraft(landed, tiny, first.memory, 0);
+    expect(second.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u0', undefined],
+      ['a0', undefined],
+      ['u1', undefined],
+      ['a1', 'draft:d9'],
+    ]);
+  });
+
+  it('a row covers at most one draft and a stamp already set is never overwritten', () => {
+    const rows0 = [user('u1')];
+    const d1: HeldDraft = { id: 'd1', text: 'Same words here' };
+    const d2: HeldDraft = { id: 'd2', text: 'Same words here' };
+    const m1 = withDraft(rows0, d1, none, 0).memory;
+    const rows = [...rows0, assistant('a1', 'Same words here, and more.')];
+    const m2 = withDraft(rows, d1, m1, 0);
+    expect(m2.entries[1]?.speechId).toBe('draft:d1');
+    // A second draft with the same start sees a1 in its snapshot; and even a snapshot without it may not take a1.
+    const m3 = withDraft(rows, d2, new Map([...m2.memory, ['d2', { before: new Set(['u1']) }]]), 0);
+    expect(m3.entries.map(e => [e.id, e.speechId])).toEqual([
+      ['u1', undefined],
+      ['a1', 'draft:d1'],
+      ['draft:d2', undefined],
+    ]);
+    expect(m3.memory.get('d1')?.covering).toBe('a1');
+    expect(m3.memory.get('d2')?.covering).toBeUndefined();
+  });
+
+  it('a remembered covering row that this read does not hold keeps its stamp and the draft is drawn again', () => {
+    const memory: DraftMemory = new Map([['d1', { before: new Set<string>(), covering: 'a-gone' }]]);
+    const drawn = withDraft([user('u1')], { id: 'd1', text: 'Hello there' }, memory, 0);
+    expect(drawn.entries.map(e => e.id)).toEqual(['u1', 'draft:d1']);
+    expect(drawn.memory.get('d1')?.covering).toBe('a-gone');
+  });
+
+  it('with no frames the very same array comes back', () => {
+    const rows = [user('u1'), assistant('a1', 'Hi')];
+    expect(withDraft(rows, null, none, 0).entries).toBe(rows);
   });
 });
