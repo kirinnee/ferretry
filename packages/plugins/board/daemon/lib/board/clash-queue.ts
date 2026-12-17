@@ -86,6 +86,23 @@ const inQueue = (task: Task, laneSets: LaneSets): boolean => {
 const releasedOnPurpose = (task: Task, other: TaskRef, index: BoardIndex): boolean =>
   factsOf(task).released.some(ref => ref.id === other.id && index.isLocal(ref));
 
+/**
+ * Whether the live claims of a task clash NOW with the ones shipped by `target` (the target's own and those of every task that
+ * rides its PR): the clash order the merge gate would derive between them. A typed unblock of a ship wait waives it only then.
+ */
+export const clashesNow = (task: Task, target: Task, index: BoardIndex): boolean => {
+  if (task.files.length === 0) return false;
+  const units = new ShippingUnits(index);
+  return index.cards.some(
+    other =>
+      other.id !== task.id &&
+      other.dropped === null &&
+      other.projectId === task.projectId &&
+      (other.id === target.id || units.shippingCard(other).id === target.id) &&
+      firstClash(task.files, other.files) !== undefined,
+  );
+};
+
 const firstClash = (claimed: readonly string[], theirs: readonly string[]): Omit<Clash, 'card'> | undefined => {
   for (const ours of claimed) {
     const match = theirs.find(path => claimsClash(ours, path));

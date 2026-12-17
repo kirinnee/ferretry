@@ -59,6 +59,8 @@ export type UnblockedEvent = {
   readonly kind: string;
   readonly reason: string | null;
   readonly on?: TaskRef;
+  /** The unblock took the task out of a clash queue on purpose (a ship wait freed while the claims clash). */
+  readonly waives?: true;
 };
 
 /** The blocks still active in the list: an entry an older build marked freed is history, not carried forward. */

@@ -1481,12 +1481,15 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   the transactional one. A project-lane relocation never moves a Work task (its lane is derived from its stage).
 - **A Work task frees what waits on it from its Work facts, never from its display lane** (`workBlockerDone`, one decision
   for the dependency walk, the clash queue, the merge gate and the sweep's nudge). A **make** task is _shipped_ when a build
-  is recorded (`milestones.builtAt`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
+  is recorded (`milestones.builtAt`, or a stage only reached after a build: `built`, `proven`, `done`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
   shipped and a release is linked to it (a linked release ALONE: the project's own lanes never say a Work task was
   released). A **find-out, act or watch** task satisfies both at stage `done`. A task that ended
   without shipping never frees anything, and **holds nothing either**: in the merge gate and the clash queue a Work task at
   `failed`, `dropped` or `superseded` will never ship, so it does not hold another PR or claim back (what depends on it
-  still waits). Tasks with no block keep the old lane rule.
+  still waits). Tasks with no block keep the old lane rule. **A parked or stalled task is where it returns to**
+  (`work.resumeTo`): one reading of its effective stage decides _approved_ (a stage from `plans` on), _built_ and _proven_, so
+  a task parked after it was built stays shipped. Nothing writes `builtAt` or the approval yet (E2 does), so until then the stage is the only record.
+  Tasks with no block keep the old lane rule.
 - **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
   response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
   good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
@@ -1599,7 +1602,11 @@ shipped)`) when it does; 2 when it cannot tell — the daemon is down or predate
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
-  override instead. Releasing a claim does not remove a dependency.
+  override instead. Releasing a claim does not remove a dependency. A typed `unblock --on` waives the clash order the same
+  way ONLY when it frees a ship wait (`build-after`, `release-after`, or the older `shipped` / `released`) while the two
+  tasks' live claims clash at that moment; the event records it (`waives`) and the task's released fact follows that flag
+  alone. Freeing any other kind (`legal-review`, `decision`, a custom one), or a ship wait before the claims clash, never
+  waives a clash. An open `dependsOn` wait of any kind on the unit also holds the PR's merge (the gate adds it).
 
 ## Agenda and tasks
 

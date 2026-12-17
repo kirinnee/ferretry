@@ -413,6 +413,8 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     kind: BlockKindSchema.optional(),
     /** The task a freed block waited on: a freed block leaves the task's lists, and this is where its history stays. */
     on: CardRefSchema.optional(),
+    /** Set when freeing this wait took the task out of a clash queue on purpose (see `applyEvent`): ship wait, claims clashing at that time. */
+    waives: z.literal(true).optional(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('field-edited'), field: BoardEditableFieldSchema }),
   z.strictObject({ ...EventBase, type: z.literal('file-claimed'), path: z.string().min(1).max(MAX_BOARD_FILE_LENGTH) }),

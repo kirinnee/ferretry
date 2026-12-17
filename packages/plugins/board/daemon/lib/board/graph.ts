@@ -19,6 +19,7 @@ import {
   type TaskRef,
   workBlockerDone,
   buildRecorded,
+  provenRecorded,
   specApproved,
   endedUnbuilt,
   isCardBlockEvent,
@@ -142,7 +143,7 @@ export const targetEvents = (
       approved: specApproved(work),
       built,
       // Proven is a RECORDED proof only (the proven stage or the provenAt milestone): finishing, built or not, proves nothing.
-      proven: finished && (work.stage === 'proven' || work.milestones?.provenAt !== undefined),
+      proven: finished && provenRecorded(work),
       done: finished && work.stage === 'done',
       released: finished && released && (!make || built),
       merged,

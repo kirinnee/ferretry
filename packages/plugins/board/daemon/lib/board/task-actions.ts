@@ -36,6 +36,7 @@ import {
   formatTaskRef,
   gateOptions,
   isBackwardMove,
+  isShipWait,
   isStoredUntil,
   kindOfUntil,
   LANE_CATEGORIES,
@@ -69,7 +70,7 @@ import {
   OPERATION_STANDINGS,
   refusalMessage,
 } from './authority.ts';
-import { queueBehindClashes } from './clash-queue.ts';
+import { clashesNow, queueBehindClashes } from './clash-queue.ts';
 import { BoardError } from './errors.ts';
 import { type BoardIndex, blockedBy, dependencyCycle, type LaneSets, parentLoop } from './graph.ts';
 import {
@@ -706,11 +707,21 @@ const unblockOfKind = (
 ): TaskOutcome => {
   if (action.on !== undefined) {
     const dependsOn = freeDependency(task, action.kind, action.on, context.index.machineId);
+    // The clash order is waived only by a ship wait freed while the claims clash NOW (what the merge gate derives): any other
+    // kind, or no clash yet, never waives a clash that did not exist when the wait was freed.
+    const target = context.index.isLocal(action.on) ? context.index.get(action.on) : undefined;
+    const waives = isShipWait(action.kind) && target !== undefined && clashesNow(task, target, context.index);
     return {
       task: {
         ...withEvent(
           task,
-          { type: 'unblocked', kind: kindOfUntil(action.kind), reason: action.reason ?? null, on: action.on },
+          {
+            type: 'unblocked',
+            kind: kindOfUntil(action.kind),
+            reason: action.reason ?? null,
+            on: action.on,
+            ...(waives ? { waives: true as const } : {}),
+          },
           context,
         ),
         dependsOn: [...dependsOn],

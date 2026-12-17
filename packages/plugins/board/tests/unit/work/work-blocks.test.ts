@@ -4,6 +4,7 @@ import {
   CardActionRequestSchema,
   NonCardBlockSchema,
   isCardBlockEvent,
+  isShipWait,
   isStoredUntil,
   kindOfUntil,
   openNonCardBlocks,
@@ -71,4 +72,17 @@ describe('block kinds on the wire', () => {
     expect(parse({ action: 'unblock', kind: 'decision', on: { id: 'F2' } })).toBe(true);
     expect(parse({ action: 'depend', task: { id: 'F2' }, until: 'done-after', freedBy: 'done', note: 'n' })).toBe(true);
   });
+});
+
+describe('isShipWait (3487 round 4)', () => {
+  test.each(['build-after', 'release-after', 'shipped', 'released'])('%s is a ship wait', kind => {
+    expect(isShipWait(kind)).toBe(true);
+  });
+
+  test.each(['legal-review', 'decision', 'spec-after', 'done-after', 'proven-after', 'conflict', 'constructor'])(
+    '%s is not',
+    kind => {
+      expect(isShipWait(kind)).toBe(false);
+    },
+  );
 });

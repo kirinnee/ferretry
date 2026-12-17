@@ -114,3 +114,13 @@ export const waitsOnWorld = (task: {
 
 /** Whether a stored `until` is the older spelling (`shipped`, `released`) rather than a block kind. */
 export const isStoredUntil = (until: string): boolean => Object.hasOwn(STORED_UNTIL, until);
+
+/**
+ * The kinds of wait the merge gate stands in for: a wait for a task to be built or released. Freeing one of these on a
+ * clashing task is the one typed unblock that can waive the clash order (`undepend` does it for any wait); every other kind
+ * (`legal-review`, `decision`, any custom one) says nothing about a file clash.
+ */
+export const SHIP_WAIT_KINDS: ReadonlySet<string> = new Set(['build-after', 'release-after']);
+
+/** Whether a kind (or a stored `until`) is a ship wait: `build-after`, `release-after`, or the older `shipped` / `released`. */
+export const isShipWait = (kind: string): boolean => SHIP_WAIT_KINDS.has(kindOfUntil(kind));

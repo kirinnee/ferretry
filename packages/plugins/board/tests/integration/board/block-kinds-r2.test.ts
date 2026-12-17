@@ -164,6 +164,86 @@ describe('a typed unblock of a wait a person swapped from a claim wait (round 3)
   });
 });
 
+describe('a typed unblock never waives a clash that was not there to waive (round 4)', () => {
+  const PR = 'https://github.com/o/r/pull/42';
+  const gate = async (service: BoardService) =>
+    (await service.mergeGate(PR)).waits.map(wait => [wait.card.id, wait.on.id]);
+  const claimBoth = async (service: BoardService) => {
+    await service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    await service.act('F3', act({ action: 'link', pr: PR }), owner);
+    await service.act('F3', act({ action: 'file', path: 'x.ts' }), owner);
+  };
+
+  it('should hold the gate when a legal-review wait was freed BEFORE any claim, and the claims clash later', async () => {
+    // Arrange: F3 waits on F2 for a legal review, and it is signed off
+    const { service, seed } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act(
+      'F3',
+      act({ action: 'block', reason: 'legal ok?', kind: 'legal-review', on: { id: 'F2' } }),
+      owner,
+    );
+    await service.act('F3', act({ action: 'unblock', kind: 'legal-review', on: { id: 'F2' } }), owner);
+
+    // Act: only now do the two tasks claim the same file
+    await claimBoth(service);
+
+    // Assert: the clash order holds F3 behind F2, and the board says so
+    should(await gate(service)).eql([['F3', 'F2']]);
+    should((await service.card('F3' as TaskId)).card.blockedBy.map(ref => ref.id)).eql(['F2']);
+  });
+
+  it('should hold the gate when a build-after wait was freed before any claim clashed', async () => {
+    // Arrange: a ship wait, freed while neither task claims anything
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F3', act({ action: 'block', reason: 'after', kind: 'build-after', on: { id: 'F2' } }), owner);
+    await service.act('F3', act({ action: 'unblock', kind: 'build-after', on: { id: 'F2' } }), owner);
+
+    // Act
+    await claimBoth(service);
+
+    // Assert
+    should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([]);
+    should(await gate(service)).eql([['F3', 'F2']]);
+  });
+
+  it('should still hold the gate when a decision wait on the task is freed after the claims clash', async () => {
+    // Arrange: a person's decision wait on F2, then the two tasks clash (the gate derives the clash order itself)
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await service.act('F3', act({ action: 'block', reason: 'pick', kind: 'decision', on: { id: 'F2' } }), owner);
+    await claimBoth(service);
+    should(await gate(service)).containEql(['F3', 'F2']);
+
+    // Act
+    await service.act('F3', act({ action: 'unblock', kind: 'decision', on: { id: 'F2' } }), owner);
+
+    // Assert: a decision says nothing about the file clash
+    should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([]);
+    should(await gate(service)).eql([['F3', 'F2']]);
+  });
+
+  it('should waive the clash when a ship wait is freed while the claims clash (the person swapped it on purpose)', async () => {
+    // Arrange
+    const { service, seed, rig } = await open();
+    await seed(boardTask({ id: 'F2' }));
+    await seed(boardTask({ id: 'F3' }));
+    await claimBoth(service);
+    await service.act('F3', act({ action: 'depend', task: { id: 'F2' }, until: 'released' }), owner);
+
+    // Act
+    await service.act('F3', act({ action: 'unblock', kind: 'release-after', on: { id: 'F2' } }), owner);
+
+    // Assert
+    should((await rig.store.get('F3' as TaskId))?.facts?.released).eql([{ id: 'F2' }]);
+    should(await gate(service)).eql([]);
+  });
+});
+
 describe('proven-after through the service', () => {
   it('should hold on a build that finished with no recorded proof and free on one with a proof', async () => {
     // Arrange

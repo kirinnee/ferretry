@@ -22,6 +22,7 @@ import {
 import {
   CLASH_QUEUED_PREFIX,
   claimsClash,
+  clashesNow,
   normaliseClaim,
   planClashes,
   queueBehindClashes,
@@ -611,5 +612,58 @@ describe('the board service queues clashing claims', () => {
     should(stored(ports).files).eql(['knip.json']);
     should(refused).be.instanceOf(BoardError);
     should((refused as BoardError).code).equal('forbidden');
+  });
+});
+
+describe('clashesNow (3487 round 4)', () => {
+  const index = (...tasks: Task[]): BoardIndex => new BoardIndex(tasks, MACHINE);
+  const prLink = (): PrLink =>
+    PrLinkSchema.parse({
+      url: 'https://github.com/kirinnee/ferretry/pull/42',
+      number: 42,
+      repo: 'kirinnee/ferretry',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+    });
+
+  it('should be true when the task claims what the target claims', () => {
+    const task = boardTask({ id: 'F3', files: ['x.ts'] });
+    const target = boardTask({ id: 'F2', files: ['x.ts'] });
+
+    should(clashesNow(task, target, index(task, target))).be.true();
+  });
+
+  it('should be false with no claim on either side, on a path that does not overlap, or on another project', () => {
+    const target = boardTask({ id: 'F2', files: ['x.ts'] });
+    const bare = boardTask({ id: 'F3' });
+    const apart = boardTask({ id: 'F4', files: ['y.ts'] });
+    const elsewhere = boardTask({ id: 'F5', files: ['x.ts'], projectId: OTHER_PROJECT as BoardProjectId });
+
+    should(clashesNow(bare, target, index(bare, target))).be.false();
+    should(clashesNow(apart, target, index(apart, target))).be.false();
+    should(clashesNow(elsewhere, target, index(elsewhere, target))).be.false();
+    should(clashesNow(apart, bare, index(apart, bare))).be.false();
+  });
+
+  it('should ignore a dropped task, and the task itself', () => {
+    const task = boardTask({ id: 'F3', files: ['x.ts'] });
+    const dropped = boardTask({ id: 'F2', files: ['x.ts'], dropped: { at: NOW, reason: 'no' } as never });
+
+    should(clashesNow(task, dropped, index(task, dropped))).be.false();
+    should(clashesNow(task, task, index(task))).be.false();
+  });
+
+  it("should count a helper's claim through the lead whose PR ships it", () => {
+    const lead = boardTask({ id: 'F1', links: { prs: [prLink()], branch: null, commits: [], docs: [] } });
+    const helper = boardTask({ id: 'F2', parent: { id: 'F1' }, files: ['x.ts'] });
+    const task = boardTask({ id: 'F3', files: ['x.ts'] });
+
+    should(clashesNow(task, lead, index(lead, helper, task))).be.true();
+    should(clashesNow(boardTask({ id: 'F4', files: ['z.ts'] }), lead, index(lead, helper, task))).be.false();
   });
 });

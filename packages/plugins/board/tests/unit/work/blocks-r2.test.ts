@@ -208,3 +208,44 @@ describe('a block whose target can no longer produce its event (3487 round 2, 6)
     ).toHaveLength(1);
   });
 });
+
+// 3487 round 4: only a ship wait freed while the claims clash waives the clash order, and the event says so.
+describe('a typed unblock waives a clash only when it frees a ship wait while the claims clash', () => {
+  const clashing = (until: string): [Task, Task[]] => [
+    f1({ files: ['x.ts'], dependsOn: [{ task: { id: 'F2' }, until }] }),
+    [boardTask({ id: 'F2', files: ['x.ts'] })],
+  ];
+  const last = (task: Task) => task.history.at(-1) as { waives?: true; on?: unknown };
+
+  test.each(['build-after', 'release-after', 'shipped', 'released'])('%s, claims clashing: waives', until => {
+    const [task, others] = clashing(until);
+    const freed = run(task, { action: 'unblock', kind: until, on: { id: 'F2' } }, others);
+    expect(last(freed).waives).toBe(true);
+    expect(factsOf(freed).released).toEqual([{ id: 'F2' }]);
+  });
+
+  test.each(['legal-review', 'decision', 'done-after', 'spec-after', 'proven-after', 'my-own-kind'])(
+    '%s, claims clashing: never waives',
+    until => {
+      const [task, others] = clashing(until);
+      const freed = run(task, { action: 'unblock', kind: until, on: { id: 'F2' } }, others);
+      expect(last(freed).waives).toBeUndefined();
+      expect(factsOf(freed).released).toEqual([]);
+    },
+  );
+
+  test('a ship wait freed before any claim clashes does not waive', () => {
+    const task = f1({ dependsOn: [{ task: { id: 'F2' }, until: 'build-after' }] });
+    const freed = run(task, { action: 'unblock', kind: 'build-after', on: { id: 'F2' } }, [boardTask({ id: 'F2' })]);
+    expect(last(freed).waives).toBeUndefined();
+    expect(factsOf(freed).released).toEqual([]);
+  });
+
+  test('a ship wait on a task of another machine, or one this board does not hold, does not waive', () => {
+    const other = { id: 'F2', machineId: 'elsewhere' };
+    const remote = f1({ files: ['x.ts'], dependsOn: [{ task: other, until: 'build-after' }] });
+    expect(last(run(remote, { action: 'unblock', kind: 'build-after', on: other })).waives).toBeUndefined();
+    const missing = f1({ files: ['x.ts'], dependsOn: [{ task: { id: 'F9' }, until: 'build-after' }] });
+    expect(last(run(missing, { action: 'unblock', kind: 'build-after', on: { id: 'F9' } })).waives).toBeUndefined();
+  });
+});
