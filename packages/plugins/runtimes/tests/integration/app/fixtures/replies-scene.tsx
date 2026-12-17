@@ -58,9 +58,9 @@ let runtimes: RuntimeView[] = [
   runtime({
     name: 'kiro-work',
     harness: 'kiro',
-    channel: line("Kiro can't stream its replies, so it always runs normally."),
+    channel: line('Kiro has no live route in Ferretry yet, so it runs normally.'),
   }),
-  runtime({ name: 'dsh-work', harness: 'dsh', channel: line('DeepSeek dsh sends its reply when it is finished.') }),
+  runtime({ name: 'dsh-work', harness: 'dsh', channel: line('dsh sends its reply when it is finished.') }),
   runtime({
     name: 'ferretry-work',
     harness: 'ferretry-free',

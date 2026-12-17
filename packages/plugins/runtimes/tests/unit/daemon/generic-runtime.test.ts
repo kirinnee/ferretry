@@ -1283,7 +1283,7 @@ test('a registered harness says how its replies are talked to: one plain line un
   expect(await channelOf()).toEqual({
     asked: 'default',
     resolved: 'typed',
-    replies: { control: 'line', line: "Fourth can't stream its replies, so it always runs normally." },
+    replies: { control: 'line', line: 'Fourth has no live route in Ferretry yet, so it runs normally.' },
   });
   (f.facts as { protocol?: unknown }).protocol = {
     kind: 'acp',

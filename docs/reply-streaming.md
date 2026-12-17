@@ -37,13 +37,13 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked |
 | any        | the protocol is its **only** route | any          | protocol, never typed                               |
 
-| Harness                              | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                |
-| ------------------------------------ | ------------------- | --------------------------------------------- | ------------------------------------------------------------ |
-| Codex                                | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                      |
-| Claude Code                          | none                | n/a                                           | one line: shows live text from its screen, nothing to switch |
-| Ferretry harness                     | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                         |
-| dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                |
-| Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: cannot stream its replies, so it runs normally     |
+| Harness                              | Protocol            | Streams (measured 2026-12-17)                 | Control shown                                                    |
+| ------------------------------------ | ------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
+| Codex                                | app-server          | yes: 628 deltas over 16.6 s, first at 126 ms  | Live (default) / Normal                                          |
+| Claude Code                          | none                | n/a                                           | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness                     | ACP, the only route | yes: 139 chunks over 14.7 s                   | one line: replies always stream live                             |
+| dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                    |
+| Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: has no live route in Ferretry yet, so it runs normally |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 

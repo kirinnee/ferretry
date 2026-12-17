@@ -64,16 +64,18 @@ describe('noSwitchLine', () => {
     expect(noSwitchLine('ferretry-free', 'Ferretry Free', ACP_STREAMS)).toBe(
       'Replies always stream live for this harness.',
     );
-    expect(noSwitchLine('dsh', 'DeepSeek dsh', ACP_COARSE)).toBe('DeepSeek dsh sends its reply when it is finished.');
+    expect(noSwitchLine('dsh', 'DeepSeek dsh', ACP_COARSE)).toBe('dsh sends its reply when it is finished.');
   });
 
   test('says where Claude Code’s live text comes from, and that nothing else can stream', () => {
     expect(noSwitchLine('claude-code', 'Claude Code', undefined)).toBe(
       'Claude Code shows live text from its screen; there is no protocol to switch.',
     );
-    expect(noSwitchLine('kiro', 'Kiro', undefined)).toBe("Kiro can't stream its replies, so it always runs normally.");
+    expect(noSwitchLine('kiro', 'Kiro', undefined)).toBe(
+      'Kiro has no live route in Ferretry yet, so it runs normally.',
+    );
     expect(noSwitchLine('kiro', 'Kiro', NO_STREAM_WITH_PANE)).toBe(
-      "Kiro can't stream its replies, so it always runs normally.",
+      'Kiro has no live route in Ferretry yet, so it runs normally.',
     );
   });
 });
@@ -107,7 +109,7 @@ describe('channelViewOf', () => {
       control: 'line',
       line: 'Claude Code shows live text from its screen; there is no protocol to switch.',
     });
-    expect(view({ protocol: ACP_COARSE, displayName: 'dsh' }).replies).toEqual({
+    expect(view({ protocol: ACP_COARSE, harnessKey: 'dsh', displayName: 'DeepSeek dsh' }).replies).toEqual({
       control: 'line',
       line: 'dsh sends its reply when it is finished.',
     });

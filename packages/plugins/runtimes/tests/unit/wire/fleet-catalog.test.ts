@@ -281,7 +281,7 @@ const cases: readonly SchemaCase[] = [
       asked: 'protocol',
       resolved: 'typed',
       why: "Kiro's protocol does not stream, so it runs normally.",
-      replies: { control: 'line', line: "Kiro can't stream its replies, so it always runs normally." },
+      replies: { control: 'line', line: 'Kiro has no live route in Ferretry yet, so it runs normally.' },
     },
   },
   { name: 'RuntimeViewSchema', schema: catalog.RuntimeViewSchema, value: runtime },

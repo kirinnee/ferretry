@@ -83,7 +83,7 @@ describe('the Replies section', () => {
   });
 
   it('draws one plain line, no cards and no disabled Live, for a harness with nothing to switch', async () => {
-    const line = "Kiro can't stream its replies, so it always runs normally.";
+    const line = 'Kiro has no live route in Ferretry yet, so it runs normally.';
     const { view } = await open({ asked: 'default', resolved: 'typed', replies: { control: 'line', line } });
     expect(view.container.querySelector('[data-runtime-replies-line]')?.textContent).toBe(line);
     expect(view.container.querySelector('input[type="radio"]')).toBeNull();
@@ -135,7 +135,7 @@ describe('the Replies section', () => {
     });
     expect(view.container.querySelector<HTMLInputElement>('[data-choice="protocol"] input')?.disabled).toBe(true);
     expect(view.container.querySelector('[data-choice="protocol"]')?.textContent).toContain(
-      'Live replies is off for this machine.',
+      'Live replies is off for this machine. Turn it on in Settings › General › Plugins.',
     );
     expect(view.container.querySelector<HTMLInputElement>('[data-choice="typed"] input')?.checked).toBe(true);
   });

@@ -70,10 +70,10 @@ export function noSwitchLine(
   if (protocol?.typedRoute === false)
     return protocol.streams
       ? 'Replies always stream live for this harness.'
-      : `${displayName} sends its reply when it is finished.`;
+      : `${harnessKey} sends its reply when it is finished.`;
   if (harnessKey === CLAUDE_CODE_KEY && protocol === undefined)
     return 'Claude Code shows live text from its screen; there is no protocol to switch.';
-  return `${displayName} can't stream its replies, so it always runs normally.`;
+  return `${displayName} has no live route in Ferretry yet, so it runs normally.`;
 }
 
 /**

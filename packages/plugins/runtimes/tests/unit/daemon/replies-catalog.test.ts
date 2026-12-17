@@ -68,7 +68,7 @@ describe('repliesCatalog', () => {
     expect(listed.runtimes[0]).toMatchObject({ name: 'kiro-work', harness: 'kiro' });
     expect(listed.runtimes[0]?.channel?.replies).toEqual({
       control: 'line',
-      line: "kiro can't stream its replies, so it always runs normally.",
+      line: 'kiro has no live route in Ferretry yet, so it runs normally.',
     });
   });
 
@@ -76,7 +76,7 @@ describe('repliesCatalog', () => {
     const view = { ...runtime({ name: 'kiro-work', harness: 'kiro' }), harnessDisplayName: 'Kiro' };
     expect(repliesCatalog(catalog(view), source()).runtimes[0]?.channel?.replies).toEqual({
       control: 'line',
-      line: "Kiro can't stream its replies, so it always runs normally.",
+      line: 'Kiro has no live route in Ferretry yet, so it runs normally.',
     });
   });
 });

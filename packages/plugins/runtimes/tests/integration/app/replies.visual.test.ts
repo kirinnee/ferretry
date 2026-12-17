@@ -121,7 +121,7 @@ for (const size of WINDOWS)
           await tab.waitForSelector('[data-runtime-replies]');
           expect(await tab.locator('[data-choice="protocol"] input').isDisabled()).toBe(true);
           expect(await tab.locator('[data-choice="protocol"]').textContent()).toContain(
-            'Live replies is off for this machine.',
+            'Live replies is off for this machine. Turn it on in Settings › General › Plugins.',
           );
           expect(await tab.locator('[data-choice="typed"] input').isChecked()).toBe(true);
           expect(await tab.locator('[data-runtime-replies-settings]').textContent()).toBe('Open Settings');
@@ -144,8 +144,8 @@ for (const size of WINDOWS)
 
       for (const [runtime, words] of [
         ['claude-work', 'Claude Code shows live text from its screen; there is no protocol to switch.'],
-        ['kiro-work', "Kiro can't stream its replies, so it always runs normally."],
-        ['dsh-work', 'DeepSeek dsh sends its reply when it is finished.'],
+        ['kiro-work', 'Kiro has no live route in Ferretry yet, so it runs normally.'],
+        ['dsh-work', 'dsh sends its reply when it is finished.'],
         ['ferretry-work', 'Replies always stream live for this harness.'],
       ] as const)
         it(`says ONE plain line for ${runtime}, with no cards and no Live`, async () => {

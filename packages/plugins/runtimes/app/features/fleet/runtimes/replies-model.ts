@@ -32,7 +32,7 @@ export type RepliesControl =
 const PROTOCOL_WORDS = { 'app-server': 'Codex app-server', acp: 'its streaming protocol' } as const;
 
 /** Live replies is off for the machine: the Live card is held (unless it is the one chosen) and says why. */
-export const LIVE_OFF_REASON = 'Live replies is off for this machine.';
+export const LIVE_OFF_REASON = 'Live replies is off for this machine. Turn it on in Settings › General › Plugins.';
 
 /** The sentence under the cards, as the owner worded it. */
 export const REPLIES_NOTE = 'Applies to new agents, and to existing ones when they restart.';
