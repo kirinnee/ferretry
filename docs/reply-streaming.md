@@ -48,7 +48,10 @@ socket. Characters are UTF-16 code units (JavaScript `length`) everywhere:
   device that may read the chat learns nothing it would not read there.
 
 A harness offers drafts through the optional `Harness.replyDraft(ferret, signal)`: the whole draft so far and a stable id,
-asked only while a `?draft=1` reader watches a working turn.
+asked only while a `?draft=1` reader watches a working turn. An ACP source holds back its own runner-only secret values
+(an MCP server's env and headers, which the daemon's redaction does not know): a trailing run that may be the start of one is
+cut from the draft until the value is whole and masked, while the daemon's hold-back covers the vault's values. Its id names
+the agent's life as well as the block, so the first reply after a restart or resume is a new id.
 
 ## The chat
 
@@ -72,5 +75,6 @@ While the chat is open, the phone path above speaks the draft.
 
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
-ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract and the `Harness.replyDraft` member, and the ACP drafts (`AcpApi.draft`, served by the Ferretry
+harness and dsh). In flight under &F10067: the daemon's `draft` frames, the
+Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
