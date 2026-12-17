@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema, PositiveIntegerSchema } from './common.ts';
-import { FerretLiveActivitySchema as SessionLiveActivitySchema, SessionTranscriptMovedSchema } from './session-live.ts';
+import {
+  FerretLiveActivitySchema as SessionLiveActivitySchema,
+  SessionReplyDraftSchema,
+  SessionTranscriptMovedSchema,
+} from './session-live.ts';
 
 /**
  * The shapes on the journal event socket (`GET /v1/events`): the daemon writes them, the `fy stream` verb and the app
@@ -74,5 +78,10 @@ export const FyEventStreamFrameSchema = z.discriminatedUnion('kind', [
    * `?transcript=1` ever carries one, for the same reason as `live`.
    */
   z.strictObject({ kind: z.literal('transcript'), transcript: SessionTranscriptMovedSchema }),
+  /**
+   * A piece of the reply the harness is writing (`session-live.ts`). Only a per-session stream opened with `?draft=1`
+   * ever carries one, for the same reason as `live`.
+   */
+  z.strictObject({ kind: z.literal('draft'), draft: SessionReplyDraftSchema }),
 ]);
 export type FyEventStreamFrame = z.infer<typeof FyEventStreamFrameSchema>;

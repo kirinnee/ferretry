@@ -233,6 +233,16 @@ export interface HarnessTranscriptStamp {
   readonly mtimeMs: number;
 }
 
+/**
+ * The assistant reply a harness is writing right now that its transcript does not hold yet (`docs/reply-streaming.md`).
+ * `id` is stable for one reply block while it grows; `text` is the whole draft so far (masked where the harness read it
+ * off a screen). The daemon masks it again and holds back a trailing run that could start a secret before it leaves.
+ */
+export interface HarnessReplyDraft {
+  readonly id: string;
+  readonly text: string;
+}
+
 /** The newest records of a ferret's transcript, oldest first. `unresolved`: no transcript is proved to be this ferret's yet. */
 export type HarnessTranscriptTail =
   | { readonly kind: 'unresolved' }
@@ -536,6 +546,13 @@ export interface Harness {
    * instants, never message text. Ferrets asks only when the stamp moved. Absent: see {@link transcriptStamp}.
    */
   transcriptTail?(ferret: FerretId, limit: number): Promise<HarnessTranscriptTail>;
+  /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): the reply this harness is writing right now, before its
+   * transcript holds it, or `undefined` when there is none. Cheap by contract: asked about every 150 ms, and only while a
+   * `?draft=1` reader watches a working turn. A throw is read as "no draft". Absent: this harness cannot stream, and its
+   * replies appear when the transcript has them, as before.
+   */
+  replyDraft?(ferret: FerretId, signal: AbortSignal): Promise<HarnessReplyDraft | undefined>;
   /**
    * Additive (G162, Conversation's transcript reader): the transcript this harness proved to be the ferret's own, as a
    * windowed, UNMASKED byte handle ({@link HarnessTranscriptBytes}) that carries an opaque token and never a path.
