@@ -553,6 +553,7 @@ export class VoiceStream implements SocketHandler {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: other });
     }
+    if (this.replyOut.stopsIdle(text, this.start?.purpose, onset)) this.deliverer.bareStopped(turn, true); // nothing to cut: stop and wait
     // Words held from the turn before are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message.
     const words = this.held.join(text);
     if (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending)) {

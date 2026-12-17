@@ -14,6 +14,8 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
+  isStopOnly,
+  isStopWordOnly,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
@@ -107,6 +109,8 @@ const OWN_LINE_ID_BASE = 2_000_000_000;
 const PLAY_START_MARGIN_MS = 500;
 /** Speech that starts this close to the projected end of the sound is not certainly over it: a short answer there is kept. */
 const PLAY_END_MARGIN_MS = 300;
+/** A turn that began this close (either side) to a stop the keyword spotter heard is that same spoken stop, not a second one. */
+const SPOTTED_SLACK_MS = 600;
 /** How many runs of sound are remembered: speech onset is looked up a second or two late, never further back. */
 const RUNS_KEPT = 4;
 
@@ -142,6 +146,8 @@ export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
+  /** Where (capture clock, ms) the keyword spotter's bare stop began, when a waiting note went with it: that stop-and-wait is sent. */
+  private spottedAt: number | undefined;
   private readonly spokenQueue: { id: number; text: string }[] = [];
   private readonly outgoing: Outgoing[] = [];
   private outgoingSamples = 0;
@@ -226,6 +232,14 @@ export class ReplyOut {
   }
 
   /**
+   * The keyword spotter heard a bare stop that began at `onsetMs` (capture clock): with a cut reply's note waiting it goes as the
+   * stop-and-wait by itself, so the speech detector's own turn on the same audio is that stop, never a second one ({@link dropOver}).
+   */
+  spotted(onsetMs: number | undefined): void {
+    this.spottedAt = this.said.note() === undefined ? undefined : onsetMs;
+  }
+
+  /**
    * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
    * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.
    */
@@ -240,6 +254,11 @@ export class ReplyOut {
     /** Every word the engine heard, before the speaker lock kept only the caller's: the lock may remove words, never let an echo through. */
     whole?: string,
   ): OverReplyDrop | undefined {
+    const same =
+      this.spottedAt !== undefined &&
+      turn.onset !== undefined &&
+      Math.abs(turn.onset - this.spottedAt) <= SPOTTED_SLACK_MS;
+    if (same && turn.purpose === 'chat' && (isStopOnly(turn.text) || isStopWordOnly(turn.text))) return 'stop_word';
     const input = {
       text: turn.text,
       chat: turn.purpose === 'chat',
@@ -255,6 +274,15 @@ export class ReplyOut {
     if (drop !== undefined || whole === undefined || whole === turn.text) return drop;
     // Trimmed to the caller's words, an echo can shrink below what the check recognises ("Cedar Hall" -> "Hall"): the whole is read too.
     return overReplyDrop({ ...input, text: whole }) === 'echo' ? 'echo' : undefined;
+  }
+
+  /**
+   * Whether a finished chat turn that began at `onset` and was NOT dropped over the reply is a bare "stop" with nothing playing to
+   * cut: the person stopping the ferret (its timers and watchers), never the reply's own "stop" coming back in the tail.
+   */
+  stopsIdle(text: string, purpose: string | undefined, onset: number | undefined): boolean {
+    if (purpose !== 'chat' || !isStopOnly(text)) return false;
+    return !(this.nearReply(onset) && this.echo.recent(onset).includes('stop'));
   }
 
   private extendRun(samples: number): void {
