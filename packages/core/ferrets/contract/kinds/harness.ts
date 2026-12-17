@@ -386,6 +386,14 @@ export interface Harness {
    * ferret's record and resolves its runner from that record, never from a single global.
    */
   readonly runner?: RunnerKey;
+  /**
+   * The runner for a NEW ferret on this runtime (`undefined` for a start that names none), for a harness whose route
+   * depends on the runtime (a protocol on one runtime, a pane on another). Ferrets asks it once, when it creates the
+   * record, and stamps the answer on `FerretRecord.runner`; every later launch reads the record and never asks again.
+   * It wins over {@link Harness.runner}; `undefined` falls to it. A throw, or a key that is not a runner, stamps `tmux` and
+   * the ferret's history says why. Absent: `runner` decides, as before.
+   */
+  runnerFor?(runtime: string | undefined): Promise<RunnerKey | undefined>;
   /** What this harness says about itself as data (`FerretsApi.harnessFacts`); see {@link HarnessFacts}. */
   readonly facts: HarnessFacts;
   /**

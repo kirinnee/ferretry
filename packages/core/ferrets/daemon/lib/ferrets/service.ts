@@ -118,6 +118,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
 import { resumeTurnAuthor } from '../session/resume/policy.ts';
@@ -1207,6 +1208,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
           }
+          const runner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
           const at = this.ports.now();
           const record: FerretRecord = {
             format: 1,
@@ -1218,7 +1220,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
             harness: harnessKey,
             mode: launchMode(request.options?.mode),
             birth: birthOf(origin),
-            runner: this.ports.harness(harnessKey)?.runner ?? 'tmux',
+            runner: runner.runner,
             ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
             ...(login === undefined ? {} : { login }),
             folder: folder.value,
@@ -1241,6 +1243,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
               const no = await this.ports.causes?.begin(id, 'start', startActorOf(request), `started by ${request.by}`);
               if (no !== undefined) throw new Error(no);
               await this.write(record, undefined, 'started');
+              await noteRunnerFallback(runner, (type, data) => this.ports.history?.(id, type, data));
               this.ports.started?.({
                 ferret: id,
                 name,
