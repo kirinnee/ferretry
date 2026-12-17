@@ -525,7 +525,14 @@ export class BoardService {
     const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
     const index = new BoardIndex(snapshot.cards, this.requireMachine());
     const unreadable = snapshot.quarantined.map(task => task.id);
-    const answer = mergeGateOf(pr, { index, laneSets, unreadable });
+    const repoOrders = new Map(
+      await Promise.all(
+        [...new Set(snapshot.cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
+          async project => [project, await this.ports.lanes.repoOrder(project)] as const,
+        ),
+      ),
+    );
+    const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
     if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
     return answer;
   }

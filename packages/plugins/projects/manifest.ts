@@ -18,6 +18,7 @@ import {
   PROJECT_FOLDER_CREATED_AUDIT,
   PROJECT_MOVED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
+  PROJECT_REPO_ORDER_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
   PROJECT_REMOVED_AUDIT,
   PROJECT_RENAMED_AUDIT,
@@ -230,6 +231,16 @@ export default definePlugin({
         noStore: true,
         audit: { record: PROJECT_ACCOUNTS_AUDIT },
         guard: { none: 'answers the project record: account ids and repository names; no pane, page or vault text' },
+      }),
+      // NEW in P5 (multi-repo cards): the order a card's pull requests merge in. A person's act; it only narrows what may merge now.
+      route('PUT /v1/projects/:id/repo-order', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'saving the same order again answers the same order',
+        audit: { record: PROJECT_REPO_ORDER_AUDIT },
+        guard: { none: 'answers repository addresses (owner/name); no pane, page or vault text' },
       }),
       route('GET /v1/projects/:id/repos', {
         minimum: 'operator',

@@ -101,6 +101,25 @@ const STATES: readonly {
     },
   },
   {
+    name: 'repo-order',
+    query: 'view=settings&setup=done',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="repos"]' : '[data-repo-order]');
+      await open(page, phone, 'repos');
+      await page.waitForSelector('[data-repo-order-row]');
+      // The first repo moves down one place: the list follows the daemon's answer.
+      await page.click('[data-repo-order-down]');
+    },
+    waitFor: () => '[data-repo-order-row]:nth-child(1)[data-repo-order-row="fake-org/nitroso.docs"]',
+    check: async page => {
+      const rows = await page
+        .locator('[data-repo-order-row]')
+        .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-repo-order-row')));
+      expect(rows).toEqual(['fake-org/nitroso.docs', 'fake-org/nitroso.zinc', 'fake-org/nitroso.infra']);
+      expect(await page.locator('[data-repo-order-up]').first().isDisabled(), 'the first cannot move up').toBe(true);
+    },
+  },
+  {
     name: 'phone-open',
     query: 'view=settings&setup=done',
     phoneOnly: true,
