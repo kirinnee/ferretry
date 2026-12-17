@@ -1,13 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import {
-  type ClaimOutcome,
-  isStopWordOnly,
-  type KeptWords,
-  noteText,
-  type TurnOutcome,
-} from '../../../contract/index.ts';
+import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopNote } from './stop-note.ts';
@@ -90,13 +84,12 @@ export class Deliverer {
   /**
    * "That was me": the words of a turn the speaker lock dropped go to the ferret exactly as a spoken turn's do, under that turn's
    * usual send id (so a repeat, or a replay, is one message). The outcome goes to `settled`, NOT to the stream's own settle: the
-   * turn that is open now is not this one. A failed send leaves the turn unsent (and claimable again): `false` says so.
+   * turn that is open now is not this one. A send that failed leaves the turn unsent (and claimable again): `false` says so.
    */
-  async claim(text: string, turn: number, settled: (outcome: ClaimOutcome) => void): Promise<boolean> {
-    const sent = await this.handOver(text, turn, outcome => {
-      if (outcome.outcome === 'sent' || outcome.outcome === 'failed') settled({ ...outcome, outcome: outcome.outcome });
-    });
-    if (!sent) this.sentTurns.delete(turn);
+  async claim(text: string, turn: number, settled: (outcome: TurnOutcome) => void): Promise<boolean> {
+    const first = !this.sentTurns.has(turn); // a repeat that is refused must not forget the send it repeats
+    const sent = await this.handOver(text, turn, settled);
+    if (!sent && first) this.sentTurns.delete(turn);
     return sent;
   }
 

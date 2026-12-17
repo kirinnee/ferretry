@@ -61,8 +61,16 @@ export const ClaimOutcomeSchema = z.strictObject({
 });
 export type ClaimOutcome = z.infer<typeof ClaimOutcomeSchema>;
 
-/** The most claim outcomes a snapshot repeats (the newest; one per turn, kept so a lost unit loses nothing). */
-export const SPEAKER_CLAIMS_MAX = 4;
+/**
+ * How long a claim's result rides the snapshot after it settles. A result is shown to the page, not kept: the key shares the 510 byte
+ * slot of link class A with the live words, the last outcome and the reply audio, so a result that stayed for the whole stream
+ * (the way the newest turn's `last` stays) would push the words out of it. A few downlink units (200 ms each) are enough for the page
+ * to see it, and a repeated tap settles it again.
+ */
+export const SPEAKER_CLAIM_SHOWN_MS = 2_000;
+
+/** The most claim results a snapshot carries (the newest: with two, class A had 27 of its 142 characters of live words left beside the reply audio). */
+export const SPEAKER_CLAIMS_MAX = 1;
 
 /** The `speaker` key of a snapshot (only to a page that sent `speaker` in its start record). */
 export const SpeakerSnapshotSchema = z.strictObject({

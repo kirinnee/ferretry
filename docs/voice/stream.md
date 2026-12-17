@@ -48,7 +48,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   with a `{t:'claim', turn}` text frame (the speaker answer's fixed size; a wrong size is a protocol error). The words are then sent exactly as a
   spoken turn's are, under that turn's usual send id `<streamId>:<turn>` (a double tap or a replay is one message, `claim.ts`), and the turn's
   windows adapt the CURRENT voiceprint (`SpeakerLock.adaptFrom`, under the same enrolment-keeps->=50% cap; nothing else changes: no re-learning, no
-  question). How it ended is in `speaker.claims` of the snapshot (`{turn, outcome: 'sent', sendId}`, `{turn, outcome: 'dropped', code: 'claim_expired'}` for a
+  question). How it ended is in `speaker.claims` of the snapshot, the newest result only and for `SPEAKER_CLAIM_SHOWN_MS` (2 s) after it settles, because the key shares class A's 510 byte slot with the live words and the reply audio (a repeat settles it again; the page keeps what it saw in its draft) (`{turn, outcome: 'sent', sendId}`, `{turn, outcome: 'dropped', code: 'claim_expired'}` for a
   turn too old, unknown, never dropped or on a stream with the lock off, or `failed` with the send's code, which leaves the turn claimable), never in
   `last`: a claim settles an OLDER turn and `last` is the newest one's.
 - **Opus, constant shape, one size per class (V-2).** Both directions carry 16 kHz mono Opus, **constant bitrate, no DTX**, one

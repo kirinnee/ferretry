@@ -1,3 +1,4 @@
+import { decodeClaimFrame, type TurnOutcome } from '../../../contract/index.ts';
 import type { Deliverer } from './deliver.ts';
 import type { SpeakerGate } from './speaker-gate.ts';
 
@@ -7,10 +8,20 @@ import type { SpeakerGate } from './speaker-gate.ts';
  * so a repeat is one message), and how it ended goes to the gate, which tells the page in the snapshot's `speaker` key
  * (`claims`) and teaches the voiceprint when it went. It never touches the open turn, `last` or the lock's state.
  */
-export function claimTurn(speaker: SpeakerGate, deliverer: Deliverer, turn: number): void {
+function claimTurn(speaker: SpeakerGate, deliverer: Deliverer, turn: number): void {
   const found = speaker.claim(turn);
   if (found.kind !== 'send') return;
-  void deliverer
-    .claim(found.words, turn, outcome => speaker.claimOutcome(outcome))
-    .then(sent => (sent ? undefined : speaker.claimReopen(turn)));
+  const settled = (outcome: TurnOutcome): void => {
+    if (outcome.outcome === 'sent' || outcome.outcome === 'failed')
+      speaker.claimOutcome({ ...outcome, outcome: outcome.outcome });
+  };
+  void deliverer.claim(found.words, turn, settled).then(sent => (sent ? undefined : speaker.claimReopen(turn)));
+}
+
+/** A text frame of the open stream: whether it is a claim (and was taken as one). */
+export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deliverer): boolean {
+  const claim = decodeClaimFrame(text);
+  if (claim === undefined) return false;
+  claimTurn(speaker, deliverer, claim.turn);
+  return true;
 }

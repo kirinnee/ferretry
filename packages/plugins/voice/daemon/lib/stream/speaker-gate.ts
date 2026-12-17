@@ -6,6 +6,7 @@ import {
   type ClaimOutcome,
   SPEAKER_ASK_SENTENCE,
   SPEAKER_CLAIM_CODES,
+  SPEAKER_CLAIM_SHOWN_MS,
   SPEAKER_CLAIMS_MAX,
   SPEAKER_RELEARN_SENTENCE,
   type SpeakerDropCode,
@@ -83,8 +84,8 @@ export class SpeakerGate {
   private embeds: DroppedWindow[] = [];
   /** The last few turns the lock dropped, for "That was me": in memory only, gone with the stream. */
   private readonly dropped = new DroppedTurns();
-  /** How the person's claims ended (the newest few), repeated in every snapshot so a lost unit loses nothing. */
-  private claims: ClaimOutcome[] = [];
+  /** How the person's claims ended (the newest few), each repeated in the snapshots of the next {@link SPEAKER_CLAIM_SHOWN_MS}, then gone. */
+  private claims: { readonly outcome: ClaimOutcome; readonly untilMs: number }[] = [];
   private audioMs = 0;
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
@@ -317,7 +318,16 @@ export class SpeakerGate {
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, ask: judgement.asked });
       if (this.speaks) this.say(SPEAKER_ASK_SENTENCE);
     }
-    if (judgement.code !== undefined) this.dropped.keep(this.turn, words, [...this.embeds]);
+    if (judgement.code !== undefined) {
+      // A mixed turn (the person's windows, then another voice's, and the page shows only the person's words) teaches the print the
+      // person's windows and the unsure ones: the other voice's are how a television would get in.
+      const mixed = reading.hasMe && !reading.allMe && reading.kept !== undefined;
+      this.dropped.keep(
+        this.turn,
+        words,
+        this.embeds.filter((_, at) => !mixed || this.windows[at]?.label !== 'other'),
+      );
+    }
     return judgement.code;
   }
 
@@ -351,7 +361,10 @@ export class SpeakerGate {
   }
 
   private record(outcome: ClaimOutcome): void {
-    this.claims = [...this.claims.filter(each => each.turn !== outcome.turn), outcome].slice(-SPEAKER_CLAIMS_MAX);
+    const untilMs = this.parts.clock.nowMs() + SPEAKER_CLAIM_SHOWN_MS;
+    this.claims = [...this.claims.filter(each => each.outcome.turn !== outcome.turn), { outcome, untilMs }].slice(
+      -SPEAKER_CLAIMS_MAX,
+    );
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
@@ -375,11 +388,13 @@ export class SpeakerGate {
     const lock: SpeakerLockState =
       this.mode === 'off' ? 'off' : this.mode === 'unavailable' ? 'unavailable' : (this.lock?.state ?? 'learning');
     const ask = this.mode === 'active' ? this.lock?.ask : undefined;
+    const nowMs = this.parts.clock.nowMs();
+    this.claims = this.claims.filter(each => each.untilMs > nowMs);
     return {
       lock,
       ...(this.verdict?.turn === turn ? { verdict: this.verdict.verdict } : {}),
       ...(ask === undefined ? {} : { ask }),
-      ...(this.claims.length === 0 ? {} : { claims: this.claims }),
+      ...(this.claims.length === 0 ? {} : { claims: this.claims.map(each => each.outcome) }),
     };
   }
 

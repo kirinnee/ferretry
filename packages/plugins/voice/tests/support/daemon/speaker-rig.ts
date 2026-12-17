@@ -90,7 +90,7 @@ export async function rig(
   const sent: string[] = [];
   /** The send id of each message in `sent`, and a switch that makes the next sends fail. */
   const sendIds: string[] = [];
-  const control = { refuseSend: false };
+  const control = { refuseSend: false, chatGranted: true };
   const logs: Logged[] = [];
   let counter = 0;
   const registry = new StreamRegistry();
@@ -134,7 +134,7 @@ export async function rig(
       sendIds.push(sendId);
       return { ok: true };
     },
-    mayChat: () => true,
+    mayChat: () => control.chatGranted,
     resolveFerret: async reference => reference,
     recordSent: () => undefined,
     claimFerret: ferret => registry.claimFerret(ferret),

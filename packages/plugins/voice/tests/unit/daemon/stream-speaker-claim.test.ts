@@ -2,11 +2,21 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type StreamSnapshot, encodeClaimFrame, SPEAKER_CLAIM_KEPT } from '../../../contract/index.ts';
+import {
+  type StreamSnapshot,
+  decodeDownlinkUnit,
+  encodeClaimFrame,
+  framesFor,
+  REPLY_AUDIO_SAMPLES,
+  SPEAKER_CLAIM_KEPT,
+  SPEAKER_CLAIM_SHOWN_MS,
+} from '../../../contract/index.ts';
 import { DroppedTurns } from '../../../daemon/lib/speaker/dropped.ts';
 import { SpeakerLock } from '../../../daemon/lib/speaker/lock.ts';
 import { SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
 import { cosine } from '../../../daemon/lib/speaker/vectors.ts';
+import type { Deliverer } from '../../../daemon/lib/stream/deliver.ts';
+import { newWords, packUnit } from '../../../daemon/lib/stream/units.ts';
 import {
   CALLER,
   OTHER,
@@ -22,6 +32,9 @@ import {
  * "THAT WAS ME" on the machine: a turn the speaker lock dropped can be sent by the person's one tap. The real `VoiceStream` over a
  * fake embedder (`speaker-rig.ts`): another voice is dropped and greyed, then claimed.
  */
+
+/** The fewest characters of live words that must fit beside a claim result, the last outcome and the reply audio. */
+const LIVE_WORDS_MIN = 60;
 
 const words = (voice: Float32Array): string => (voice === CALLER ? 'caller words' : 'the video says buy now');
 
@@ -68,13 +81,12 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
   test('a turn the machine does not hold answers with the fixed code and sends nothing', async () => {
     const { r } = await droppedOnce();
     claim(r, 999); // never heard
+    await r.talk(400);
+    expect(claims(r)).toEqual([{ turn: 999, outcome: 'dropped', code: 'claim_expired' }]);
     claim(r, 1); // the caller's own turn: sent normally, never dropped
     await r.talk(400);
     expect(r.sent).toHaveLength(1);
-    expect(claims(r)).toEqual([
-      { turn: 999, outcome: 'dropped', code: 'claim_expired' },
-      { turn: 1, outcome: 'dropped', code: 'claim_expired' },
-    ]);
+    expect(claims(r)).toEqual([{ turn: 1, outcome: 'dropped', code: 'claim_expired' }]);
   });
 
   test('only the last few dropped turns are held: the oldest is too late', async () => {
@@ -88,13 +100,12 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     expect(new Set(droppedTurns).size).toBe(SPEAKER_CLAIM_KEPT + 1);
     const [oldest, newest] = [droppedTurns[0] ?? -1, droppedTurns.at(-1) ?? -1];
     claim(r, oldest);
+    await r.talk(400);
+    expect(claims(r)).toEqual([{ turn: oldest, outcome: 'dropped', code: 'claim_expired' }]);
     claim(r, newest);
     await r.talk(400);
     expect(r.sent).toHaveLength(2); // the caller's turn, and the newest dropped one
-    expect(claims(r)).toEqual([
-      { turn: oldest, outcome: 'dropped', code: 'claim_expired' },
-      { turn: newest, outcome: 'sent', sendId: `spk123:${newest}` },
-    ]);
+    expect(claims(r)).toEqual([{ turn: newest, outcome: 'sent', sendId: `spk123:${newest}` }]);
   });
 
   test('a send that fails leaves the turn claimable: it says failed, and a second tap sends it', async () => {
@@ -109,6 +120,27 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     await r.talk(400);
     expect(r.sent).toHaveLength(2);
     expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123:${dropped}` }]);
+  });
+
+  test('a claim after the grant to chat is revoked sends nothing: the stream says so and closes', async () => {
+    const { r, dropped } = await droppedOnce();
+    r.control.chatGranted = false;
+    claim(r, dropped);
+    await r.talk(400);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().error).toMatchObject({ code: 'fleet_not_granted' });
+    expect(r.closes).not.toHaveLength(0);
+  });
+
+  test('a claim for a turn the stream already sent is refused without forgetting the send: no second message however often it comes', async () => {
+    const { r, dropped } = await droppedOnce();
+    claim(r, dropped);
+    await r.talk(400);
+    expect(r.sent).toHaveLength(2);
+    const { deliverer } = r.stream as unknown as { deliverer: Deliverer };
+    expect(await deliverer.claim('again', dropped, () => undefined)).toBe(false);
+    expect(await deliverer.claim('again', dropped, () => undefined)).toBe(false);
+    expect(r.sent).toHaveLength(2);
   });
 
   test('claiming changes nothing else: no question, no re-learning, the lock stays locked, the next dropped voice is still dropped', async () => {
@@ -209,5 +241,93 @@ describe('what is kept is in memory only', () => {
       else process.env.FY_HOME = home;
       rmSync(state, { recursive: true, force: true });
     }
+  });
+});
+
+describe('"That was me": its result never starves the live words', () => {
+  /** A class A unit while the reply audio plays: the words, the last outcome and the claims share one 510 byte slot. */
+  async function packedAfterClaims(taps: readonly number[]): Promise<ReturnType<typeof decodeDownlinkUnit>> {
+    const { r, dropped } = await droppedOnce();
+    for (const tap of taps) claim(r, tap < 0 ? dropped : tap);
+    await r.talk(400);
+    const snapshot = r.snapshot();
+    const words = newWords(
+      undefined,
+      snapshot.turn,
+      'the live caption goes on while the reply plays '.repeat(8),
+      false,
+    );
+    return decodeDownlinkUnit(
+      'a',
+      packUnit({
+        linkClass: 'a',
+        base: { ...snapshot, reply: 'ready' },
+        words,
+        reply: {
+          state: 'ready',
+          sound: {
+            audio: { id: 7, samples: REPLY_AUDIO_SAMPLES, last: false },
+            packets: Array.from({ length: framesFor(REPLY_AUDIO_SAMPLES) }, () => new Uint8Array(24)),
+          },
+        },
+      }),
+    );
+  }
+
+  test('the most claims a snapshot can hold, beside the reply audio, still leave the last outcome and a useful run of live words', async () => {
+    const decoded = await packedAfterClaims([997, 998, 999, -1]);
+    expect(decoded.snapshot.last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
+    expect(decoded.snapshot.words?.text.length ?? 0).toBeGreaterThanOrEqual(LIVE_WORDS_MIN);
+    // ...and the page is still told how the tap ended.
+    expect(decoded.snapshot.speaker?.claims).toContainEqual(expect.objectContaining({ outcome: 'sent' }));
+  });
+
+  test('a result is sent for a short while only, then the key goes quiet again', async () => {
+    const { r, dropped } = await droppedOnce();
+    claim(r, dropped);
+    await r.talk(400);
+    expect(claims(r)).toHaveLength(1);
+    await r.talk(SPEAKER_CLAIM_SHOWN_MS);
+    expect(claims(r)).toBeUndefined();
+  });
+});
+
+describe('"That was me" on a mixed turn teaches only the person\'s windows', () => {
+  /** A voice whose cosine to the caller is cos(degrees). */
+  const lookalike = (degrees: number): Float32Array =>
+    Float32Array.of(Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180), 0, 0);
+
+  test("the other voice's windows are left out: the print moves toward the person, not toward the television", async () => {
+    // What the engine heard: the person's three words in the first 3 s, then two of the television's other host.
+    const timed: [string, number][] = [
+      ['owner', 200],
+      ['words', 1_000],
+      ['here', 2_000],
+      ['tv', 4_200],
+      ['host', 4_800],
+    ];
+    const { r, fake } = await started({ timed });
+    await turn(r, fake, CALLER);
+    expect(r.sent).toHaveLength(1);
+    // One turn: the person, then the television run on after them, and stage 2 (the person's stretch alone) fails.
+    fake.stretchVoice = lookalike(68);
+    fake.voice = CALLER;
+    await r.talk(3_800, 'strong');
+    fake.voice = OTHER;
+    await r.talk(1_000, true);
+    await r.talk(1_500);
+    // The first turn the lock dropped is this one (what the television goes on saying after it is another turn).
+    const mixed = r.snapshots().find(snapshot => snapshot.last?.outcome === 'dropped')?.last;
+    expect(mixed).toBeDefined(); // stage 2 failed: nothing of it went
+    claim(r, mixed?.turn ?? -1);
+    await r.talk(400);
+    expect(r.sent.at(-1)).toContain('owner words here');
+    expect(r.sent.at(-1)).not.toContain('host'); // only the person's words go
+    expect(r.logs.some(line => line.fields?.claim === 'sent' && line.fields.adapted === true)).toBe(true);
+    // The television's host scored nothing against the print before, and still scores nothing: it never taught it.
+    fake.stretchVoice = undefined;
+    await turn(r, fake, OTHER, 3_000);
+    const score = r.logs.filter(line => line.fields?.verdict === 'other').at(-1)?.fields?.score;
+    expect(Number(score)).toBeLessThan(0.01);
   });
 });

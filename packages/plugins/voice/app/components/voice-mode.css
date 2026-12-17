@@ -250,7 +250,7 @@
 }
 /* "That was me": one button under the reason, a 44 px target on a phone (the note beside it says why a late tap sent nothing). */
 .fy-voice-draft__late {
-  color: var(--fg);
+  color: var(--warn);
   font-size: var(--text-sm, 0.875rem);
 }
 :root .fy-voice-draft__claim {

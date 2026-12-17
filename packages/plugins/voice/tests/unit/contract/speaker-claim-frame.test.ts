@@ -58,12 +58,19 @@ describe('the claim outcome in the speaker snapshot', () => {
     expect(
       SpeakerSnapshotSchema.safeParse({
         lock: 'locked',
+        claims: [{ turn: 1, outcome: 'sent', sendId: 'abc:1' }],
+      }).success,
+    ).toBe(true);
+    // Only the newest result rides a snapshot: more would crowd the live words out of a class A slot.
+    expect(
+      SpeakerSnapshotSchema.safeParse({
+        lock: 'locked',
         claims: [
           { turn: 1, outcome: 'sent', sendId: 'abc:1' },
           { turn: 2, outcome: 'dropped', code: 'claim_expired' },
         ],
       }).success,
-    ).toBe(true);
+    ).toBe(false);
     expect(SpeakerSnapshotSchema.safeParse({ lock: 'locked', claims: [] }).success).toBe(false);
     expect(
       SpeakerSnapshotSchema.safeParse({ lock: 'locked', claims: [{ turn: 1, outcome: 'sent', words: 'x' }] }).success,
