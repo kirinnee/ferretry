@@ -68,6 +68,7 @@ export function kiroHarness(
   install: typeof installRelease = installRelease,
 ): Harness & { readonly signedInOnHost: () => Promise<boolean> } {
   const homes = kiroHomes(kernel);
+  const sessions = sessionStore(kernel);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
     let binary = configured.binary ?? (await installedProgram(kernel));
@@ -123,6 +124,8 @@ export function kiroHarness(
         cwd: at.value,
         sealed: true,
         timeout: seconds(15),
+        // Exit code only: `whoami` prints the signed-in account, so its streams are ignored at spawn and never enter this process.
+        discardOutput: true,
       });
       return asked.exitCode === 0;
     } catch {
@@ -148,6 +151,8 @@ export function kiroHarness(
     // A start was already allowed by `start.decide`, but a sign-in can end in between: ask again, never launch to print the screen.
     if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
     await homes.prepareHome(spec);
+    // Kiro's TUI never reports its session id: bind the transcript to what THIS launch will be in before it starts.
+    await sessions.bind(spec.ferret, resume);
     const run: RunSpec = {
       ferret: spec.ferret,
       command: isolatedCommand(spec.home, installed.binary, args, hostData()),
@@ -206,7 +211,7 @@ export function kiroHarness(
       };
     },
     // Kiro's own saved conversation in the ferret's private KIRO_HOME (`messages.jsonl`): the reply a pane ferret gave.
-    transcript: sessionStore(kernel).transcript,
+    transcript: sessions.transcript,
     usage: { turns: async () => [] },
     conversations: { list: async () => [] },
   };

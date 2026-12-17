@@ -100,6 +100,7 @@ const SessionSchema = z.looseObject({
   id: z.string().regex(KIRO_SESSION_ID),
   title: z.string().optional(),
   workspacePaths: z.array(z.string()).optional(),
+  createdAt: z.string().optional(),
   lastModifiedAt: z.string(),
 });
 
@@ -107,6 +108,8 @@ export interface KiroSessionInfo {
   readonly id: string;
   readonly title?: string;
   readonly folder?: string;
+  /** Epoch milliseconds the session was created; its last change when the file names no readable creation time. */
+  readonly createdAt: number;
   /** Epoch milliseconds of the session's last change. */
   readonly updatedAt: number;
 }
@@ -124,10 +127,12 @@ export function sessionInfo(text: string): KiroSessionInfo | undefined {
   const updatedAt = Date.parse(parsed.data.lastModifiedAt);
   if (Number.isNaN(updatedAt)) return undefined;
   const folder = parsed.data.workspacePaths?.[0];
+  const created = Date.parse(parsed.data.createdAt ?? '');
   return {
     id: parsed.data.id,
     ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
     ...(folder === undefined ? {} : { folder }),
+    createdAt: Number.isNaN(created) ? updatedAt : created,
     updatedAt,
   };
 }

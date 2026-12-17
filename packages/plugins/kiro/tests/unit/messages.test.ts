@@ -91,12 +91,16 @@ test('the session file names the conversation: id, title, work folder and when i
     id: 'sess_4ea5c042-addd-4581-a6b1-6e63bc6c953c',
     title: 'Reply With OK',
     folder: '/home/demo/work1',
+    createdAt: Date.parse('2026-12-17T08:20:15.876Z'),
     updatedAt: Date.parse('2026-12-17T08:24:55.312Z'),
   });
-  expect(sessionInfo('{"id":"sess_1","lastModifiedAt":"2026-12-17T08:21:45.524Z"}')).toEqual({
-    id: 'sess_1',
-    updatedAt: Date.parse('2026-12-17T08:21:45.524Z'),
-  });
+  // A file without a (readable) creation time is dated by its last change.
+  for (const created of ['', ',"createdAt":"never"'])
+    expect(sessionInfo(`{"id":"sess_1","lastModifiedAt":"2026-12-17T08:21:45.524Z"${created}}`)).toEqual({
+      id: 'sess_1',
+      createdAt: Date.parse('2026-12-17T08:21:45.524Z'),
+      updatedAt: Date.parse('2026-12-17T08:21:45.524Z'),
+    });
   for (const bad of ['', 'nope', '[]', '{"id":"x"}', '{"id":"has space","lastModifiedAt":"2026-12-17T08:21:45Z"}'])
     expect(sessionInfo(bad)).toBeUndefined();
   expect(sessionInfo('{"id":"sess_1","lastModifiedAt":"never"}')).toBeUndefined();

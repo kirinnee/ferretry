@@ -97,6 +97,14 @@ export function startDetached(
   return detachedHandle(child.pid);
 }
 
+/** A stream with nothing in it, already closed: what an ignored stdout or stderr reads as. */
+const emptyStream = (): ReadableStream<Uint8Array> =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.close();
+    },
+  });
+
 /** Bun's `signalCode` as text: its name (`'SIGTERM'`), and `null` for a child no signal ended. */
 const signalName = (code: string | number | null): string | null => (code === null ? null : String(code));
 
@@ -285,7 +293,7 @@ export function bunSpawn(
   const spawnChild = (
     program: string,
     args: readonly string[],
-    options?: SpawnOptions,
+    options?: SpawnOptions & { readonly discardOutput?: true },
   ): { readonly handle: ChildHandle; readonly signalCode: () => string | null } => {
     const cwd = options?.cwd;
     // A pin is installed for exactly the one spawn statement, no await inside the bracket, and the child is given
@@ -294,13 +302,14 @@ export function bunSpawn(
     const extra = options?.extraPipes ?? 0;
     if (!Number.isInteger(extra) || extra < 0 || extra > MAX_EXTRA_PIPES)
       throw new RangeError(`extraPipes must be a whole number from 0 to ${String(MAX_EXTRA_PIPES)}`);
-    let child: Bun.Subprocess<'pipe', 'pipe', 'pipe'>;
+    const discard = options?.discardOutput === true;
+    let child: Bun.Subprocess<'pipe', 'pipe' | 'ignore', 'pipe' | 'ignore'>;
     try {
       child = Bun.spawn([program, ...args], {
         ...(cwd === undefined ? {} : { cwd: typeof cwd === 'string' ? cwd : '.' }),
         env: env(program, options, args),
         ...(extra === 0
-          ? { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }
+          ? { stdin: 'pipe', stdout: discard ? 'ignore' : 'pipe', stderr: discard ? 'ignore' : 'pipe' }
           : { stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)] }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
         ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
@@ -326,8 +335,9 @@ export function bunSpawn(
         if (!ownsPipes) return;
         for (const fd of pipes) if (typeof fd === 'number') closeDescriptor(fd, () => undefined);
       },
-      stdout: child.stdout,
-      stderr: child.stderr,
+      // An ignored stream is never piped, so there is nothing to read: the handle's is an empty, closed one.
+      stdout: child.stdout ?? emptyStream(),
+      stderr: child.stderr ?? emptyStream(),
       write: chunk => {
         child.stdin.write(chunk);
       },

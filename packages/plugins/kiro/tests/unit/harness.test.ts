@@ -78,7 +78,7 @@ async function fixture(
   } = {},
 ) {
   const clock = fixedClock('2026-12-02T08:00:00Z');
-  const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
+  const calls: { program: string; args: readonly string[]; env: unknown; discardOutput: boolean }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock,
@@ -96,7 +96,7 @@ async function fixture(
       },
     },
     spawn(program, args, spawnOptions) {
-      calls.push({ program, args, env: spawnOptions?.env });
+      calls.push({ program, args, env: spawnOptions?.env, discardOutput: spawnOptions?.discardOutput === true });
       // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       if (args[0] === 'whoami') {
@@ -473,10 +473,9 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   const MESSAGES = readFileSync(new URL('../fixtures/session/messages.jsonl', import.meta.url), 'utf8');
   const SESSION_JSON = readFileSync(new URL('../fixtures/session/session.json', import.meta.url), 'utf8');
   const session = (changed: string, id = 'sess_4ea5c042-addd-4581-a6b1-6e63bc6c953c') =>
-    SESSION_JSON.replace(/"id": ?"[^"]+"/u, `"id": "${id}"`).replace(
-      /"lastModifiedAt": ?"[^"]+"/u,
-      `"lastModifiedAt": "${changed}"`,
-    );
+    SESSION_JSON.replace(/"id": ?"[^"]+"/u, `"id": "${id}"`)
+      .replace(/"createdAt": ?"[^"]+"/u, `"createdAt": "${changed}"`)
+      .replace(/"lastModifiedAt": ?"[^"]+"/u, `"lastModifiedAt": "${changed}"`);
   /** Plants what `kiro-cli` writes: `<KIRO_HOME>/sessions/<workspace hash>/sess_<uuid>/{session.json,messages.jsonl}`. */
   const plant = (
     f: Awaited<ReturnType<typeof fixture>>,
@@ -490,8 +489,65 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
     f.host.putRoot('agent-homes', `${at}/messages.jsonl`, body);
   };
 
+  /** The pane's launch: Kiro's TUI never reports its session id, so the harness records what was already saved (and any id it was told to resume). */
+  const launch = async (f: Awaited<ReturnType<typeof fixture>>, resume?: string) => {
+    await launched(f, resume === undefined ? 'start' : 'resume', resume);
+  };
+
+  test('before any launch the id of the pane\u2019s conversation is unknown, so nothing is read (never the newest file)', async () => {
+    const f = await fixture();
+    plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
+    await f.host.stop();
+  });
+
+  test('a FRESH launch never returns the previous chat: what was saved before it is passed over until the pane saves its own', async () => {
+    const f = await fixture();
+    const reply = (text: string) =>
+      `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
+    plant(f, 'sess_previous', '2026-12-17T08:00:00.000Z', reply('previous'));
+    await launch(f);
+    // The pane has not saved anything yet: empty, not the previous chat.
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.transcript.find(f.spec.ferret, 'r-previous')).toBeUndefined();
+    plant(f, 'sess_fresh', '2026-12-17T09:30:00.000Z', reply('fresh'), 'bbbbbbbbbbbbbbbb');
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['fresh']);
+    // The previous chat is edited later (another pane, a tool): it is still not this launch's.
+    plant(f, 'sess_previous', '2026-12-17T10:00:00.000Z', reply('previous again'));
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['fresh']);
+    await f.host.stop();
+  });
+
+  test('RESUMING an older session returns that one, not the newer chat; an id nothing saved reads as empty', async () => {
+    const f = await fixture();
+    const reply = (text: string) =>
+      `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
+    plant(f, 'sess_older', '2026-12-17T08:00:00.000Z', reply('older'), 'aaaaaaaaaaaaaaaa');
+    plant(f, 'sess_newer', '2026-12-17T09:30:00.000Z', reply('newer'), 'bbbbbbbbbbbbbbbb');
+    await launch(f, 'sess_older');
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['older']);
+    // A bare id is how a person may have recorded it: Kiro's folder carries the `sess_` prefix.
+    await launch(f, 'newer');
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['newer']);
+    await launch(f, 'sess_missing');
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    await f.host.stop();
+  });
+
+  test('a launch record that is not one this reader wrote is "unknown", never a guess', async () => {
+    const f = await fixture();
+    plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
+    for (const bad of ['not json', '{"known":"x"}', '{"resume":"has space","known":[]}', '[]']) {
+      f.host.putRoot('agent-homes', `${f.spec.ferret}/launch.json`, bad);
+      expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    }
+    await f.host.stop();
+  });
+
   test('the reply and the prompt that asked for it come back, newest last, and can be paged and found by id', async () => {
     const f = await fixture();
+    await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     const entries = await f.harness.transcript.read(f.spec.ferret);
     expect(entries.map(entry => [entry.role, entry.text?.slice(0, 20)])).toEqual([
@@ -514,19 +570,21 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
     await f.host.stop();
   });
 
-  test('with several saved conversations the one written last is the ferretâ€™s current one', async () => {
+  test('with several conversations saved since the launch the first one it saved is the pane\u2019s', async () => {
     const f = await fixture();
+    await launch(f);
     const reply = (text: string) =>
       `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
     plant(f, 'sess_old', '2026-12-17T08:00:00.000Z', reply('old'), 'aaaaaaaaaaaaaaaa');
     plant(f, 'sess_new', '2026-12-17T09:30:00.000Z', reply('new'), 'bbbbbbbbbbbbbbbb');
     plant(f, 'sess_mid', '2026-12-17T08:30:00.000Z', reply('mid'), 'aaaaaaaaaaaaaaaa');
-    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['new']);
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['old']);
     await f.host.stop();
   });
 
   test('a folder with nothing readable in it, a history file and an unreadable session are passed over, never guessed from', async () => {
     const f = await fixture();
+    await launch(f);
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     const at = `${f.spec.ferret}/kiro/sessions`;
     f.host.putRoot('agent-homes', `${at}/cli/sess_a.history`, 'reply with ok\n');
@@ -545,6 +603,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
 
   test('another ferretâ€™s conversation is never reached', async () => {
     const f = await fixture();
+    await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     expect(await f.harness.transcript.read('someone-else' as FerretId)).toEqual([]);
     await f.host.stop();
@@ -554,6 +613,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
     for (const sliced of [false, true]) {
       const gauge = { sliced: 0 };
       const f = await fixture({ redaction: standIn(gauge, sliced) });
+      await launch(f);
       const leaked = `${JSON.stringify({ id: 'u9', timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'user', content: `key ${SECRET} end` } })}\n`;
       plant(f, 'sess_a', '2026-12-17T08:24:55.312Z', leaked);
       const text = JSON.stringify(await f.harness.transcript.read(f.spec.ferret));
@@ -566,6 +626,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
 
   test('following yields each entry once as the file grows, and ends when it is told to stop', async () => {
     const f = await fixture();
+    await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     const stop = new AbortController();
     const seen: string[] = [];
@@ -664,6 +725,14 @@ describe('Kiro on this machineâ€™s own sign-in (a Google or other browser login 
       'XDG_RUNTIME_DIR',
       'XDG_STATE_HOME',
     ]);
+    await f.host.stop();
+  });
+
+  test('whoami is an exit-only probe: its streams are ignored at spawn, so the account it prints never enters this process', async () => {
+    const f = await fixture({ signIn: 'host' });
+    expect(await f.probe.decide(ask())).toEqual({ allow: true });
+    const [call] = whoamiCalls(f);
+    expect(call?.discardOutput).toBe(true);
     await f.host.stop();
   });
 
