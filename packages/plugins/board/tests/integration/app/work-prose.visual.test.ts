@@ -103,17 +103,30 @@ const HOLD_AND_WATCH = `
   })();
 `;
 
-/** Holds the reading of a glossary definition (`Saved build output…`) until `window.letMeaningDraw()`; every other reading goes through. */
+/**
+ * Holds the reading of a glossary definition (`Saved build output…`) until `window.letMeaningDraw()` — for as long as the TEST likes, never for
+ * as long as the clock allows: the page's parse budget (500 ms, a `setTimeout`) is stretched to ten minutes, so no timing race decides whether
+ * the reading is still pending. Every other reading goes through. `window.meaningHeld()` says how many sends are being held.
+ */
 const HOLD_MEANING = `
   (() => {
     const send = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function held(message, ...rest) {
-      if (String(message && message.source).includes('Saved build output')) {
-        window.letMeaningDraw = () => Reflect.apply(send, this, [message, ...rest]);
+    const held = [];
+    let hold = true;
+    window.meaningHeld = () => held.length;
+    window.letMeaningDraw = () => {
+      hold = false;
+      for (const release of held.splice(0)) release();
+    };
+    Worker.prototype.postMessage = function held_(message, ...rest) {
+      if (hold && String(message && message.source).includes('Saved build output')) {
+        held.push(() => Reflect.apply(send, this, [message, ...rest]));
         return;
       }
       return Reflect.apply(send, this, [message, ...rest]);
     };
+    const setTimer = window.setTimeout.bind(window);
+    window.setTimeout = (run, ms, ...rest) => setTimer(run, ms === 500 && hold ? 600000 : ms, ...rest);
   })();
 `;
 
@@ -291,8 +304,11 @@ describe('Work text drawn by Durian hypermedia', () => {
       await tab.waitForSelector('[data-section="brief"] .fy-term__word');
       const word = tab.locator('[data-section="brief"] .fy-term__word').last();
       await word.scrollIntoViewIfNeeded();
-      // Opened and measured in the same turn: the held reading is given up on after the parse budget (500 ms), and the question is what the
-      // page looked like while it was awaited. The tip is wholly inside every edge that clips it, and no box around it is held.
+      // The hold is in force (the parse budget is stretched, so no race with it): the question is what the page looked like while the
+      // definition was awaited. The tip is wholly inside every edge that clips it, and no box around it is held.
+      expect(
+        await tab.evaluate(() => (window as unknown as { meaningHeld: () => number }).meaningHeld()),
+      ).toBeGreaterThan(0);
       const pending = await word.evaluate(async button => {
         (button as HTMLButtonElement).click();
         await new Promise(resolve => requestAnimationFrame(resolve));
@@ -313,8 +329,13 @@ describe('Work text drawn by Durian hypermedia', () => {
         };
       });
       expect(pending).toEqual({ reading: true, held: 0, clipped: [] });
-      // Given up on (shown as plain text) and the tip is another size: placed again, still unclipped.
-      await tab.waitForSelector('[data-section="brief"] .fy-term__tip [data-fy-plain-note]');
+      // Let go: the document is drawn and the tip is another size: placed again, still unclipped.
+      await tab.evaluate(() => (window as unknown as { letMeaningDraw: () => void }).letMeaningDraw());
+      await tab.waitForFunction(
+        () =>
+          document.querySelector('[data-section="brief"] .fy-term__tip') !== null &&
+          document.querySelector('[data-section="brief"] .fy-term__tip [data-fy-hm-pending]') === null,
+      );
       expect(await clippedBy(tab, '[data-section="brief"] .fy-term__tip')).toEqual([]);
       expect(await fitsWidth(tab)).toBe(true);
     } finally {

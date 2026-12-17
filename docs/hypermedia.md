@@ -436,8 +436,10 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   document on a cold worker, or at a width it was never drawn at, has no height to hold and may settle once; there is none on a
   revisit at the same width. A text that is streaming keeps drawing the last document while the next is read (the latest ask wins; an
   older streamed answer is a prefix of the newer text and may draw until the newer one answers, never after it); a REWRITE draws only
-  a document read from the text it last asked for, and when that text is answered as plain text (over a limit, too slow, failed, no
-  worker) it draws that plain text and never an older reading. The box is released the moment nothing is pending.
+  a document read from the text it last asked for: while that is being read it shows the plain text of the NEW text (the remembered-height
+  box keeps the layout steady), never the older document, and when that text is answered as plain text (over a limit, too slow, failed, no
+  worker) it draws that plain text and never an older reading. The one exception that is not a rewrite is the end of a stream: the final
+  text that starts with the streamed prefix last drawn keeps that prefix until it is read, so the chat does not blink to plain. The box is released the moment nothing is pending.
   `WorkDocument` ("changed since you last read it") is NOT here: it returns as a separate part (E20b) on this renderer, comparing with
   the previous stored version, with no per-device state.
 - **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own

@@ -554,7 +554,7 @@ describe('one parse at a time, one ask per message', () => {
 describe('the latest ask wins: a late answer never draws over a newer reading (E20 round 5, #2)', () => {
   const sourceOf = (reading: Reading): string => (reading.kind === 'rich' ? reading.source : reading.kind);
 
-  it('draws First, then Second, then Third as they are asked, and a pending Fourth keeps showing the latest one drawn', async () => {
+  it('draws First, then Second, then Third as they are asked, and a rewrite that is still being read is its own plain text, never the older reading (round 8)', async () => {
     const { reader, up } = rig();
     const slot = reader.slot();
     reader.want(slot, 'First', false);
@@ -562,15 +562,16 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     worker.answer(1);
     expect(sourceOf(reader.snapshot(slot, 'First', false))).toBe('First');
     reader.want(slot, 'Second', false);
-    // Second is still being read: First stays drawn.
-    expect(sourceOf(reader.snapshot(slot, 'Second', false))).toBe('First');
+    // Second is still being read: the rewrite is its own plain text (pending), never First (the lead's ruling, round 8).
+    expect(reader.snapshot(slot, 'Second', false)).toEqual({ kind: 'pending' });
+    expect(slot.drawn?.kind === 'rich' ? slot.drawn.source : '').toBe('First');
     reader.want(slot, 'Third', false);
     worker.answer(2);
-    // Second's answer arrived after Third was asked: a slot draws only the text it LAST asked for (r6 #2), so First stays drawn.
-    expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('First');
+    // Second's answer arrived after Third was asked: a slot draws only the text it LAST asked for (r6 #2), so nothing is drawn yet and Third shows as pending.
+    expect(reader.snapshot(slot, 'Third', false)).toEqual({ kind: 'pending' });
     worker.answer(3);
     expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Third');
-    expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
+    expect(reader.snapshot(slot, 'Fourth', false)).toEqual({ kind: 'pending' });
   });
 
   it('keeps Third drawn when Second answers late, after Third was already answered from the cache', async () => {
@@ -588,9 +589,10 @@ describe('the latest ask wins: a late answer never draws over a newer reading (E
     reader.want(slot, 'Third', false);
     expect(sourceOf(reader.snapshot(slot, 'Third', false))).toBe('Third');
     worker.answer(3);
-    // The late answer is kept for its own text, never drawn over Third: a Fourth that is still being read shows Third, not Second or First.
+    // The late answer is kept for its own text, never drawn over Third: a Fourth that is still being read is pending, not Third, Second or First.
     expect(sourceOf(reader.snapshot(slot, 'Second', false))).toBe('Second');
-    expect(sourceOf(reader.snapshot(slot, 'Fourth', false))).toBe('Third');
+    expect(reader.snapshot(slot, 'Fourth', false)).toEqual({ kind: 'pending' });
+    expect(slot.drawn?.kind === 'rich' ? slot.drawn.source : '').toBe('Third');
   });
 
   it('still draws every streaming answer that is newer than the last drawn, even when it arrives after the next ask was queued', async () => {
@@ -654,13 +656,13 @@ describe('two slots sharing a parse never draw a reading the slot did not last a
     // B asks for Second and its parse runs; A asks for the same text while it runs (nothing is cached yet).
     reader.want(b, 'Second', false);
     reader.want(a, 'Second', false);
-    expect(sourceOf(reader.snapshot(a, 'Second', false))).toBe('First');
+    expect(reader.snapshot(a, 'Second', false)).toEqual({ kind: 'pending' });
     // B's answer is A's answer too: A draws Second from the cache, and the queue moves A's drawn reading and order with it.
     worker.answer(2);
     expect(sourceOf(reader.snapshot(a, 'Second', false))).toBe('Second');
-    // A moves on to Third, whose reply is held: what stays drawn is Second, never First again.
+    // A moves on to Third, whose reply is held: Third is pending, and what A keeps for the order rule is Second, never First again.
     reader.want(a, 'Third', false);
-    expect(sourceOf(reader.snapshot(a, 'Third', false))).toBe('Second');
+    expect(reader.snapshot(a, 'Third', false)).toEqual({ kind: 'pending' });
     expect(a.drawn?.kind === 'rich' ? a.drawn.source : '').toBe('Second');
     worker.answer(3);
     expect(sourceOf(reader.snapshot(a, 'Third', false))).toBe('Third');
@@ -786,6 +788,81 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     expect(slot.drawn).toBeUndefined();
     worker.answer(1);
     expect(slot.drawn).toBeUndefined();
+  });
+});
+
+describe('a rewrite that is still being read shows its own plain text, never the older reading (E20 round 8)', () => {
+  const sourceOf = (reading: Reading): string => (reading.kind === 'rich' ? reading.source : reading.kind);
+
+  it('never shows the old brief while a slow chat parse holds the worker: not at once, not at 500 ms, and a new worker starts for the rewrite', async () => {
+    const { reader, up, clock, workers } = rig();
+    const brief = reader.slot();
+    const chat = reader.slot();
+    reader.want(brief, 'Deploy to staging.', false);
+    const first = await up();
+    first.answer(1);
+    expect(sourceOf(reader.snapshot(brief, 'Deploy to staging.', false))).toBe('Deploy to staging.');
+    // A chat message asks for a parse that never answers; then the brief is rewritten (not streaming).
+    reader.want(chat, 'a chat message that is slow to read', false);
+    reader.want(brief, 'Hold the deploy.', false);
+    expect(reader.snapshot(brief, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
+    clock.advance(500);
+    expect(reader.snapshot(brief, 'Hold the deploy.', false).kind).not.toBe('rich');
+    // The slow parse is ended at its budget and a new worker is started: still no old brief at any moment on the way.
+    clock.advance(PARSE_BUDGET_MS);
+    expect(first.terminated).toBe(true);
+    expect(reader.snapshot(brief, 'Hold the deploy.', false).kind).not.toBe('rich');
+    const second = await up();
+    expect(workers.length).toBe(2);
+    expect(reader.snapshot(brief, 'Hold the deploy.', false).kind).not.toBe('rich');
+    const ask = second.asked[0];
+    if (ask === undefined) throw new Error('the rewrite was never sent');
+    second.answer(ask.id);
+    expect(sourceOf(reader.snapshot(brief, 'Hold the deploy.', false))).toBe('Hold the deploy.');
+  });
+
+  it('shows the plain text of a rewrite even on the very first render of the new text, before its ask is made', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy to staging.', false);
+    const worker = await up();
+    worker.answer(1);
+    expect(reader.snapshot(slot, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
+  });
+
+  it('keeps the streaming twin: a streaming ask keeps the last streamed document while the next one is read', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy', true);
+    const worker = await up();
+    worker.answer(1);
+    clock.advance(STREAM_INTERVAL_MS);
+    reader.want(slot, 'Deploy to', true);
+    expect(sourceOf(reader.snapshot(slot, 'Deploy to', true))).toBe('Deploy');
+  });
+
+  it('keeps the streamed prefix drawn at the end of the stream (the final text is not a rewrite), and not for an unrelated text', async () => {
+    const { reader, up, clock } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy to', true);
+    const worker = await up();
+    worker.answer(1);
+    clock.advance(STREAM_INTERVAL_MS);
+    reader.want(slot, 'Deploy to staging.', false);
+    expect(sourceOf(reader.snapshot(slot, 'Deploy to staging.', false))).toBe('Deploy to');
+    expect(reader.snapshot(slot, 'Hold the deploy.', false)).toEqual({ kind: 'pending' });
+  });
+
+  it('shows the same text again from the held reading when its cache entry is gone', async () => {
+    const { reader, up } = rig({ cacheWeight: 1 });
+    const slot = reader.slot();
+    reader.want(slot, 'Deploy to staging.', false);
+    const worker = await up();
+    worker.answer(1);
+    const other = reader.slot();
+    reader.want(other, 'something else that evicts it', false);
+    worker.answer(2);
+    expect(sourceOf(reader.snapshot(slot, 'Deploy to staging.', false))).toBe('Deploy to staging.');
   });
 });
 

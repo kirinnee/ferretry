@@ -380,18 +380,20 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
       TERMS.map(entry => ({ ...entry })),
     );
     const after = must(m.container.querySelector('.fy-term__word'), 'the term after') as HTMLElement;
-    // The very node: React updated it in place, but the text it was focused under is gone, so the reader is on the prose box.
-    expect(after).toBe(word);
+    // A rewrite is drawn from its own plain text, then its document (round 8): the word is a NEW node, the one the reader was on is gone,
+    // and the text it was focused under is gone too, so the reader is on the prose box.
+    expect(after).not.toBe(word);
+    expect(word.isConnected).toBe(false);
     expect(document.activeElement).toBe(proseBox(m.container));
     // Any change of the text closes an open tip.
     expect(tip(m.container)).toBeNull();
     // A term is still one tap away, and Escape leaves the reader on its word again.
-    word.focus();
-    await click(word);
+    after.focus();
+    await click(after);
     expect(tip(m.container)).not.toBeNull();
     await key(document.activeElement as Element, 'Escape');
     expect(tip(m.container)).toBeNull();
-    expect(document.activeElement).toBe(word);
+    expect(document.activeElement).toBe(after);
     await m.unmount();
   });
 
@@ -413,8 +415,13 @@ describe('a live rewrite of the text (review: marks made on the DOM failed here 
     const m = await draw('Use the cache today.');
     const word = must(m.container.querySelector('.fy-term__word'), 'the term') as HTMLElement;
     word.focus();
-    await redraw(m, 'Please use the cache tomorrow.', root => (root.textContent ?? '').includes('tomorrow'));
-    expect(must(m.container.querySelector('.fy-term__word'), 'the term after')).toBe(word);
+    await redraw(
+      m,
+      'Please use the cache tomorrow.',
+      root => (root.textContent ?? '').includes('tomorrow') && root.querySelector('.fy-term__word') !== null,
+    );
+    // The rewrite is read afresh (round 8): the word is a new node, and the reader is not left on the old one.
+    expect(must(m.container.querySelector('.fy-term__word'), 'the term after')).not.toBe(word);
     expect(document.activeElement).toBe(proseBox(m.container));
     await m.unmount();
   });

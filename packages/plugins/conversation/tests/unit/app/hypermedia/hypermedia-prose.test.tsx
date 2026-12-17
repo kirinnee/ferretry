@@ -15,11 +15,11 @@ import { inProcessReader, withDurianReader } from '../../../support/durian-reade
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
 
-const prose = (text: string, f = fixture()) => ({
+const prose = (text: string, f = fixture(), arriving = false) => ({
   f,
   tree: inShell(
     <ReferenceSurfaceProvider surface={f.surface}>
-      <HypermediaProse text={text} />
+      <HypermediaProse text={text} arriving={arriving} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode,
 });
@@ -377,16 +377,15 @@ describe('a streaming message', () => {
   it('keeps the parts already on screen when text is appended', async () => {
     const f = fixture();
     const first = [fence('terminal', '$ one', 'out'), '', 'a paragraph', ''].join('\n');
-    const mounted = await mount(prose(first, f).tree as never);
+    // A streaming message (`arriving`): the last document stays drawn while the next is read. A rewrite would be its own plain text first.
+    const mounted = await mount(prose(first, f, true).tree as never);
     await interact(() => Promise.resolve());
     const term = must(mounted.container.querySelector('.term'), 'the terminal');
     const paragraph = must(mounted.container.querySelector('p'), 'the paragraph');
-    for (const more of [
-      '\nmore text',
-      '\nand a [link](https://example.com)\n',
-      `\n${fence('terminal', '$ two', 'out2')}\n`,
-    ]) {
-      await mounted.render(prose(`${first}${more}`, f).tree as never);
+    const grown = ['\nmore text', '\nand a [link](https://example.com)\n', `\n${fence('terminal', '$ two', 'out2')}\n`];
+    for (const more of grown) {
+      // The last growth is the end of the stream (no longer `arriving`): the streamed document stays until the final one is read.
+      await mounted.render(prose(`${first}${more}`, f, more !== grown[2]).tree as never);
       expect(mounted.container.querySelector('.term')).toBe(term);
       expect(mounted.container.querySelector('p')).toBe(paragraph);
     }

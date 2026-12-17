@@ -132,6 +132,8 @@ export interface Slot {
   drawn: Reading | undefined;
   /** The order of the ask `drawn` answers. An answer to an older ask never replaces it: the latest ask wins, never the latest answer. */
   drawnOrder: number;
+  /** Whether the ask `drawn` answers was a streaming one: only then may the document stand in for the text that ends the stream. */
+  drawnArriving: boolean;
   /** The text this slot LAST asked for: the one text a reading may be drawn into it for (`draw`), unless that ask is streaming. */
   asked: string | undefined;
   /** Whether the ask above is a streaming one (`arriving`): its text grows, so an older streamed answer is a prefix of it. */
@@ -171,7 +173,7 @@ export function idPrefixOf(source: string): string {
 export interface DurianReader {
   /** A fresh slot for one message on screen. */
   slot(): Slot;
-  /** What the message is now: from the cache, else the document it last drew, else pending. Stable until something changes. */
+  /** What the message is now: from the cache, else (a streaming text, or the end of a stream) the document it last drew, else pending: a rewrite is plain until read. Stable until something changes. */
   snapshot(slot: Slot, source: string, arriving: boolean): Reading;
   /** Asks for the message to be read (the latest ask of a slot replaces its earlier one). */
   want(slot: Slot, source: string, arriving: boolean): void;
@@ -235,6 +237,21 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
     if (reading.source !== slot.asked && !(arriving && slot.askedArriving)) return;
     slot.drawn = reading;
     slot.drawnOrder = order;
+    slot.drawnArriving = arriving;
+  };
+  /**
+   * WHAT A SLOT SHOWS WHILE THE TEXT IT IS ASKED FOR IS BEING READ (E20 round 8, the lead's ruling). A REWRITE (a text that is not
+   * streaming) is shown as its own plain text until its reading comes: the older document, whatever it said, is never drawn under
+   * the new text's proof provider, and the box keeps the layout steady meanwhile. Two exceptions keep what is the SAME message:
+   *  - a STREAMING ask keeps the last document it drew (an older prefix of the text it is for; the order rule stops a jump back);
+   *  - the text that ENDS a stream (it starts with the streamed prefix last drawn) keeps that prefix drawn, or the chat would blink
+   *    to plain text at the end of every message.
+   */
+  const held = (slot: Slot, source: string, arriving: boolean): Reading | undefined => {
+    const drawn = slot.drawn;
+    if (drawn?.kind !== 'rich') return undefined;
+    if (arriving || drawn.source === source) return drawn;
+    return slot.drawnArriving && source.startsWith(drawn.source) ? drawn : undefined;
   };
   const keep = (slot: Slot, order: number, source: string, arriving: boolean, reading: Reading): void => {
     settled[arriving ? 1 : 0].set(source, reading);
@@ -382,13 +399,14 @@ export function createDurianReader(deps: ReaderDeps): DurianReader {
       job: undefined,
       drawn: undefined,
       drawnOrder: 0,
+      drawnArriving: false,
       asked: undefined,
       askedArriving: false,
       asks: 0,
       lastSent: Number.NEGATIVE_INFINITY,
       timer: undefined,
     }),
-    snapshot: (slot, source, arriving) => cached(source, arriving) ?? slot.drawn ?? PENDING,
+    snapshot: (slot, source, arriving) => cached(source, arriving) ?? held(slot, source, arriving) ?? PENDING,
     warm() {
       if (worker === undefined && !starting) start();
     },
