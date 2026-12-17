@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { secretReference } from '@ferretry/core-vault/contract';
-import { LoginFileSchema, type LoginFile } from '../../contract/index.ts';
+import { copilotValueIssue, copilotVariableIssue, LoginFileSchema, type LoginFile } from '../../contract/index.ts';
 import { sampleLogin } from '../../contract/testing/index.ts';
 import { deriveLoginChange, LoginChangeRefusal, type LoginChangeFacts } from '../../daemon/lib/changes/derive.ts';
 import { loginKinds } from '../../daemon/lib/kinds.ts';
@@ -509,5 +509,109 @@ describe('what a login from a preset still asks of the person for Copilot', () =
       credentialFromPreset(optional, { env: { ANTHROPIC_BASE_URL: 'https://x.example' }, copilot: 'only' }).copilot
         ?.env,
     ).toEqual({ COPILOT_PROVIDER_BASE_URL: 'https://x.example/v1' });
+  });
+});
+
+/**
+ * ONE RULE FOR A COPILOT HALF (contract/copilot-provider.ts): the allowlist, the key as exactly one reference, plain selectors
+ * and an HTTPS-or-loopback address are judged the same way for a login file a person writes and for a preset.
+ */
+describe('one rule for a copilot half, in a login file and in a preset', () => {
+  const half = (extra: Record<string, string>, drop: readonly string[] = []) => {
+    const env: Record<string, string> = { ...COPILOT_HALF, ...extra };
+    for (const name of drop) delete env[name];
+    return env;
+  };
+  const fileMessages = (env: Record<string, string>): string[] => {
+    const parsed = LoginFileSchema.safeParse(file({ copilot: { env } }));
+    return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+  };
+  const presetMessages = (env: Record<string, unknown>): string[] => {
+    const parsed = ProviderPresetFileSchema.safeParse({
+      label: 'X',
+      summary: 'x',
+      docs: 'https://x.example/docs',
+      verified: '2026-12-17',
+      harness: 'claude',
+      env: { ANTHROPIC_AUTH_TOKEN: { secretName: 'X_KEY' }, ANTHROPIC_BASE_URL: { value: 'https://x.example' } },
+      copilot: { env: { COPILOT_PROVIDER_BASE_URL: { value: 'https://x.example/v1' }, ...env } },
+      test: { kind: 'none', reason: 'none' },
+      quota: { source: 'none', note: 'none' },
+    });
+    return parsed.success ? [] : parsed.error.issues.map(issue => issue.message);
+  };
+
+  test('a literal or mixed key is refused; only one whole secret reference is a key', () => {
+    expect(fileMessages(half({ COPILOT_PROVIDER_API_KEY: 'none' }))).toEqual([
+      'COPILOT_PROVIDER_API_KEY in "copilot:" is written as exactly one secret reference, like ${secret:ZAI_API_KEY}, never a value',
+    ]);
+    expect(fileMessages(half({ COPILOT_PROVIDER_API_KEY: `Bearer ${KEY}` }))).toHaveLength(1);
+    expect(fileMessages(half({ COPILOT_PROVIDER_API_KEY: `${KEY}${KEY}` }))).toHaveLength(1);
+    expect(fileMessages(half({}))).toEqual([]);
+  });
+
+  test('a half takes the four names and no other, not even another COPILOT_ one', () => {
+    for (const name of ['COPILOT_PROVIDER_BEARER_TOKEN', 'COPILOT_PROVIDER_HEADERS', 'COPILOT_PROVIDERS_CONFIG'])
+      expect(fileMessages(half({ [name]: 'x' }))).toEqual([
+        `${name} is not a variable the "copilot:" half takes; it sets COPILOT_PROVIDER_TYPE, COPILOT_PROVIDER_BASE_URL, COPILOT_PROVIDER_API_KEY, COPILOT_MODEL only`,
+      ]);
+    expect(presetMessages({ COPILOT_PROVIDER_BEARER_TOKEN: { secretName: 'X_KEY' } })).not.toEqual([]);
+  });
+
+  test('the model and the type are plain selectors: a Vault reference or free text is refused, a provider/model id is not', () => {
+    expect(fileMessages(half({ COPILOT_MODEL: KEY }))).toEqual([
+      'COPILOT_MODEL in "copilot:" is a plain value: a secret reference belongs only in COPILOT_PROVIDER_API_KEY',
+    ]);
+    expect(fileMessages(half({ COPILOT_MODEL: 'two words' }))).toEqual([
+      'COPILOT_MODEL in "copilot:" is not a plain model id',
+    ]);
+    expect(fileMessages(half({ COPILOT_MODEL: 'zai/glm-5.4' }))).toEqual([]);
+    expect(fileMessages(half({ COPILOT_PROVIDER_TYPE: KEY }))).toHaveLength(1);
+    expect(presetMessages({ COPILOT_MODEL: { secretName: 'X_KEY' } })).not.toEqual([]);
+    expect(presetMessages({ COPILOT_MODEL: { value: 'two words' } })).not.toEqual([]);
+    expect(presetMessages({ COPILOT_MODEL: { value: 'zai/glm-5.4' } })).toEqual([]);
+    expect(presetMessages({ COPILOT_PROVIDER_API_KEY: { value: 'none' } })).not.toEqual([]);
+  });
+
+  test('the address is HTTPS, or HTTP to this machine, and carries no password', () => {
+    const base = (value: string) => half({ COPILOT_PROVIDER_BASE_URL: value });
+    expect(fileMessages(base('http://llm.example.test/v1'))).toEqual([
+      'COPILOT_PROVIDER_BASE_URL in "copilot:" is plain HTTP to another machine: use https://',
+    ]);
+    for (const ok of [
+      'https://llm.example.test/v1',
+      'http://localhost:11434/v1',
+      'http://127.0.0.1:8080',
+      'http://[::1]:8080',
+    ])
+      expect(fileMessages(base(ok))).toEqual([]);
+    expect(fileMessages(base('ftp://x.example'))).toHaveLength(1);
+    expect(fileMessages(base('not a url'))).toHaveLength(1);
+    expect(fileMessages(base('https://user:pw@x.example'))).not.toEqual([]);
+    expect(presetMessages({ COPILOT_PROVIDER_BASE_URL: { value: 'http://llm.example.test/v1' } })).not.toEqual([]);
+    expect(presetMessages({ COPILOT_PROVIDER_BASE_URL: { value: 'http://localhost:11434/v1' } })).toEqual([]);
+  });
+
+  test('a person’s value for a preset’s copilot variable is judged by the same rule', () => {
+    const preset = zai();
+    const env = { ...ZAI_ENV, COPILOT_PROVIDER_BASE_URL: 'http://llm.example.test/v1' };
+    expect(presetLoginRefusal(preset, { env })).toBe(
+      'COPILOT_PROVIDER_BASE_URL in "copilot:" is plain HTTP to another machine: use https://',
+    );
+    expect(presetLoginRefusal(preset, { env: { ...ZAI_ENV, COPILOT_MODEL: KEY } })).toBe(
+      'COPILOT_MODEL in "copilot:" is a plain value: a secret reference belongs only in COPILOT_PROVIDER_API_KEY',
+    );
+    expect(presetLoginRefusal(preset, { env: ZAI_ENV })).toBeUndefined();
+  });
+});
+
+describe('the shared rule on its own', () => {
+  test('a variable the half does not take has no value rule, and a name with no value yet is judged by its name alone', () => {
+    expect(copilotValueIssue('COPILOT_OTHER', 'x')).toBe(
+      'COPILOT_OTHER in "copilot:" is not a variable the half takes',
+    );
+    expect(copilotVariableIssue('COPILOT_MODEL', undefined)).toBeUndefined();
+    expect(copilotVariableIssue('COPILOT_PROVIDER_API_KEY', undefined)).toBeUndefined();
+    expect(copilotVariableIssue('COPILOT_OTHER', undefined)).toContain('is not a variable the "copilot:" half takes');
   });
 });

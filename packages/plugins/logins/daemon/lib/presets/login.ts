@@ -19,6 +19,7 @@ import type { Credential } from '../shared/credential.ts';
 import { type HarnessKind, harnessKey } from '../shared/harness.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
+import { copilotEnvIssues } from '../../../contract/copilot-provider.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -126,6 +127,9 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
     if (found.raw !== undefined)
       return `${found.raw} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
     if (found.missing !== undefined) return `${found.missing} is needed for ${preset.label} — fill it in`;
+    // What the person typed is judged by the rule a login file is (the allowlist, plain selectors, an https or loopback address).
+    const [broken] = copilotEnvIssues(found.env);
+    if (broken !== undefined) return broken;
   }
   const reference = input.cloudCredential;
   if (preset.cloudCredential === undefined) {

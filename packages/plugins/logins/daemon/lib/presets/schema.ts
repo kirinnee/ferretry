@@ -29,7 +29,7 @@ import { z } from 'zod';
 import { CodexProviderSchema } from '../shared/environment.ts';
 import { EnvNameSchema } from '../shared/config.ts';
 import { type HarnessKind, HarnessKindSchema, isKind, supportedKinds } from '../shared/harness.ts';
-import { COPILOT_TYPE, copilotHalfIssues } from '../shared/copilot-half.ts';
+import { copilotPresetIssues } from '../shared/copilot-half.ts';
 
 const Text = z.string().min(1).max(600);
 
@@ -252,8 +252,7 @@ export const ProviderPresetFileSchema = z
     }
     if (preset.copilot !== undefined) {
       const env = preset.copilot.env;
-      for (const message of copilotHalfIssues(Object.keys(env), env[COPILOT_TYPE]?.value))
-        push(message, ['copilot', 'env'], env);
+      for (const message of copilotPresetIssues(env)) push(message, ['copilot', 'env'], env);
       const spent = new Set(
         Object.values(halves).flatMap(half => Object.values(half?.env ?? {}).flatMap(item => item.secretName ?? [])),
       );

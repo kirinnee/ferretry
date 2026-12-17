@@ -16,6 +16,7 @@
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
+import { copilotEnvIssues } from './copilot-provider.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
@@ -1264,6 +1265,17 @@ export const LoginHalfSchema = z.strictObject({
   codexProvider: CodexProviderSchema.optional(),
 });
 
+/**
+ * GitHub Copilot's half: the one `LoginHalfSchema` shape, but its variables are judged by the rules the preset files share
+ * (`copilot-provider.ts`): the four names, the key as exactly one reference, plain selectors, an HTTPS-or-loopback address.
+ */
+export const CopilotHalfSchema = z.strictObject({
+  env: LoginEnvSchema.default({}).superRefine((env, ctx) => {
+    for (const message of copilotEnvIssues(env)) ctx.addIssue({ code: 'custom', message });
+  }),
+  codexProvider: CodexProviderSchema.optional(),
+});
+
 /** How a login is kept: the host's own sign-in, Ferretry's own copy of a harness login, or environment variables. */
 export const LoginStoreFileSchema = z.enum(['host', 'ferretry', 'environment']);
 
@@ -1305,7 +1317,7 @@ export const LoginFileSchema = z.strictObject({
   claude: LoginHalfSchema.optional(),
   codex: LoginHalfSchema.optional(),
   /** What GitHub Copilot is given on the owner's own provider: `COPILOT_PROVIDER_*` and `COPILOT_MODEL`, the key a `${secret:NAME}`. */
-  copilot: LoginHalfSchema.optional(),
+  copilot: CopilotHalfSchema.optional(),
 });
 export type LoginFile = z.infer<typeof LoginFileSchema>;
 
@@ -1326,7 +1338,7 @@ export const EnvironmentLoginTemplateSchema = z.discriminatedUnion('kind', [
     codexProvider: CodexProviderSchema.optional(),
     claude: LoginHalfSchema.optional(),
     codex: LoginHalfSchema.optional(),
-    copilot: LoginHalfSchema.optional(),
+    copilot: CopilotHalfSchema.optional(),
   }),
   /**
    * A login whose file is not a clean, checked version in effect (it is invalid, a loosening edit of it is held, or a

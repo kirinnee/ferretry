@@ -3,7 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { definePort, type FerretId, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
-import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
+import {
+  EnvironmentLoginTemplateSchema,
+  LoginFileSchema,
+  ModelCatalogSourcesSchema,
+} from '@ferretry/plugin-logins/contract';
 import {
   Harnesses,
   StartDecide,
@@ -20,6 +24,56 @@ import {
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { COPILOT_CONFIG, COPILOT_SESSIONS } from '../../contract/index.ts';
+
+/** The logins the models cases read, as the login files a person writes. */
+const LOGINS = new Map(
+  Object.entries({
+    token: {
+      harness: 'codex',
+      store: 'environment',
+      preset: 'github-copilot-api-key',
+      env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' },
+    },
+    // The owner's own provider: a z.ai login with a `copilot:` half. Its models are its preset's catalog's Copilot models.
+    zai: {
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'zai-glm',
+      copilot: { env: { COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}' } },
+    },
+    // The same provider with the owner's own model written in the login: it is the default.
+    'zai-flash': {
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'zai-glm',
+      copilot: { env: { COPILOT_MODEL: 'glm-5.3-flash' } },
+    },
+    // A provider no preset knows: the model the login names is the one model it offers, a provider/model id as it is written.
+    custom: {
+      harness: 'claude-code',
+      store: 'environment',
+      copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1', COPILOT_MODEL: 'acme/my-model' } },
+    },
+    // …and one that names none offers nothing to choose from.
+    'custom-bare': {
+      harness: 'claude-code',
+      store: 'environment',
+      copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1' } },
+    },
+  }).map(([id, file]) => [id, LoginFileSchema.parse(file)] as const),
+);
+
+/** What `LoginsApi.environmentTemplates` answers for them (`environmentTemplates`): the file's half, as written, under its id. */
+const TEMPLATES = [...LOGINS].map(([id, file]) =>
+  EnvironmentLoginTemplateSchema.parse({
+    kind: 'templates',
+    id,
+    harness: file.harness,
+    ...(file.env === undefined ? {} : { env: file.env }),
+    ...(file.preset === undefined ? {} : { preset: file.preset }),
+    ...(file.copilot === undefined ? {} : { copilot: file.copilot }),
+  }),
+);
 
 const SESSION = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const Probe = definePort<{
@@ -68,45 +122,9 @@ async function fixture(
     clock: fixedClock('2026-11-28T08:00:00Z'),
     uses: {
       logins: {
-        environmentTemplates: async () => [
-          {
-            id: 'token',
-            kind: 'templates',
-            harness: 'codex',
-            preset: 'github-copilot-api-key',
-            env: { COPILOT_GITHUB_TOKEN: '${secret:COPILOT_GITHUB_TOKEN}' },
-          },
-          {
-            // The owner's own provider: a z.ai login with a `copilot:` half. Its models are its preset's catalog's Copilot models.
-            id: 'zai',
-            kind: 'templates',
-            harness: 'claude-code',
-            preset: 'zai-glm',
-            copilot: { env: { COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}' } },
-          },
-          {
-            // The same provider with the owner's own model written in the login: it is the default.
-            id: 'zai-flash',
-            kind: 'templates',
-            harness: 'claude-code',
-            preset: 'zai-glm',
-            copilot: { env: { COPILOT_MODEL: 'glm-5.3-flash' } },
-          },
-          {
-            // A provider no preset knows: the model the login names is the one model it offers.
-            id: 'custom',
-            kind: 'templates',
-            harness: 'claude-code',
-            copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1', COPILOT_MODEL: 'my-model' } },
-          },
-          {
-            // …and one that names none offers nothing to choose from.
-            id: 'custom-bare',
-            kind: 'templates',
-            harness: 'claude-code',
-            copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1' } },
-          },
-        ],
+        // The wire shape Logins projects for a login file (its own test pins the projection: profile-templates.test.ts); each is
+        // parsed by the contract's schema, so a stand-in cannot answer a shape the real projection would not.
+        environmentTemplates: async () => TEMPLATES,
         modelSources: async () =>
           ModelCatalogSourcesSchema.parse({
             catalogs: {
@@ -283,8 +301,8 @@ describe('Copilot private launches', () => {
     expect((await runtime.models('zai-flash')).default).toBe('glm-5.3-flash');
     // A provider with no preset offers the one model its login names, and none when it names none.
     expect(await runtime.models('custom')).toEqual({
-      choices: [{ id: 'my-model', label: 'my-model' }],
-      default: 'my-model',
+      choices: [{ id: 'acme/my-model', label: 'acme/my-model' }],
+      default: 'acme/my-model',
     });
     expect(await runtime.models('custom-bare')).toEqual({ choices: [] });
     await f.host.stop();
@@ -518,5 +536,30 @@ describe('Copilot private launches', () => {
     await f.harness.start(f.spec, f.runner, emptyChildEnvironment());
     expect(argv).not.toContain('--yolo');
     expect(argv).toContain('--no-ask-user');
+  });
+});
+
+describe('what the harness reserves for the login, and the models it names', () => {
+  test('it tells Ferrets that provider variables are the login’s alone, and that nothing else is', async () => {
+    const f = await fixture();
+    expect(f.harness.loginOwnedEnv?.('COPILOT_PROVIDER_BEARER_TOKEN')).toBe(true);
+    expect(f.harness.loginOwnedEnv?.('COPILOT_MODEL')).toBe(true);
+    expect(f.harness.loginOwnedEnv?.('COPILOT_GITHUB_TOKEN')).toBe(false);
+  });
+
+  test('a provider/model id as a provider writes it is launched; a flag or a space is still refused', async () => {
+    const f = await fixture();
+    let run: RunSpec | undefined;
+    const start = f.runner.start.bind(f.runner);
+    f.runner.start = async spec => {
+      run = spec;
+      return start(spec);
+    };
+    expect((await f.harness.start({ ...f.spec, model: 'zai/glm-5.4' }, f.runner, emptyChildEnvironment())).ok).toBe(
+      true,
+    );
+    expect(run?.command).toContain('zai/glm-5.4');
+    for (const model of ['--yolo', 'a b', '/abs', 'a;b'])
+      await expect(f.harness.start({ ...f.spec, model }, f.runner, emptyChildEnvironment())).rejects.toThrow('model');
   });
 });

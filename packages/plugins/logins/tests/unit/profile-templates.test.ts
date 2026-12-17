@@ -4,7 +4,7 @@
  * only. No secret value and no document text is reachable through it.
  */
 import { describe, expect, it } from 'bun:test';
-import { EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
+import { type EnvironmentLoginTemplate, EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
 import { environmentTemplates } from '../../daemon/lib/profile-templates.ts';
 
 const RAW = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -120,5 +120,49 @@ describe('the environment login templates', () => {
     expect(JSON.stringify(first)).toContain('one');
     expect(JSON.stringify(second)).toContain('two');
     expect(JSON.stringify(second)).not.toContain('one');
+  });
+});
+
+describe('the copilot half in the projection', () => {
+  const COPILOT = {
+    COPILOT_PROVIDER_BASE_URL: 'https://llm.example.test/v1',
+    COPILOT_PROVIDER_API_KEY: '${secret:ZAI_API_KEY}',
+    COPILOT_MODEL: 'acme/model',
+  };
+
+  it('carries the half of a custom login and of a preset login as written, so Copilot can read its model', () => {
+    const files = new Map<string, LoginFile>([
+      ['custom', environmentLogin({}, { copilot: { env: COPILOT } } as Partial<LoginFile>)],
+      [
+        'zai',
+        environmentLogin({ ANTHROPIC_BASE_URL: 'https://api.z.ai' }, {
+          preset: 'zai-glm',
+          copilot: { env: COPILOT },
+        } as Partial<LoginFile>),
+      ],
+    ]);
+    const [custom, zai] = environmentTemplates(files, valid) as [EnvironmentLoginTemplate, EnvironmentLoginTemplate];
+    expect(custom).toMatchObject({ kind: 'templates', id: 'custom', copilot: { env: COPILOT } });
+    expect(zai).toMatchObject({ kind: 'templates', id: 'zai', preset: 'zai-glm', copilot: { env: COPILOT } });
+    expect(EnvironmentLoginTemplateSchema.parse(custom)).toEqual(custom);
+  });
+
+  it('withholds a login whose copilot half holds a raw secret, naming the half’s variables and no value', () => {
+    const files = new Map<string, LoginFile>([
+      [
+        'raw',
+        environmentLogin({}, {
+          copilot: { env: { COPILOT_PROVIDER_API_KEY: RAW, COPILOT_MODEL: 'm' } },
+        } as Partial<LoginFile>),
+      ],
+    ]);
+    const [template] = environmentTemplates(files, valid);
+    expect(template).toEqual({
+      kind: 'withheld',
+      id: 'raw',
+      harness: 'claude-code',
+      variables: ['COPILOT_MODEL', 'COPILOT_PROVIDER_API_KEY'],
+    });
+    expect(JSON.stringify(template)).not.toContain(RAW);
   });
 });
