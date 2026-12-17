@@ -42,7 +42,13 @@ function rig(answer: InterruptTurnResult) {
     remainingMs: () => 0,
     close: () => undefined,
   };
-  const socket: PluginSocket = { send: () => undefined, close: () => undefined };
+  const texts: string[] = [];
+  const socket: PluginSocket = {
+    send: frame => {
+      if (typeof frame === 'string') texts.push(frame);
+    },
+    close: () => undefined,
+  };
   const client = {
     socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
       listeners = given;
@@ -90,6 +96,8 @@ function rig(answer: InterruptTurnResult) {
   );
   return {
     asked,
+    /** The person's hushes the page sent the machine (a hush frame with a cut). */
+    personHushes: () => texts.filter(text => text.includes('"t":"hush"') && text.includes('"cut"')).length,
     store,
     tree,
     listeners: () => listeners,
@@ -132,6 +140,13 @@ describe('voice mode says the turn stopped only when the machine stopped it', ()
     expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
     expect(sentence).not.toBe(STOPPED);
     expect(sentence).toBe(WORKING);
+  });
+
+  test('speech wins with nothing playing still tells the machine the person stopped (so a bare "Stop." is stop and wait)', async () => {
+    const r = rig({ interrupted: true });
+    await talkOverWork(r);
+    expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
+    expect(r.personHushes()).toBe(1);
   });
 
   test('a stop the machine carried out: the panel says it stopped', async () => {

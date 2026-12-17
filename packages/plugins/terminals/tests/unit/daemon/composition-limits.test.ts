@@ -5,6 +5,7 @@ import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import * as hostFacts from '../../../daemon/adapters/cgroups/host-facts.ts';
+import { ProcCgroupPlacements } from '../../../daemon/adapters/cgroups/proc-placements.ts';
 import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgroup-commands.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import { CgroupLaunchPlanner, EnforcementRuntime, FleetMemoryWatcher } from '../../../daemon/lib/cgroups/index.ts';
@@ -14,7 +15,12 @@ import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../supp
 
 afterEach(() => mock.restore());
 
-async function subject(effectiveLimits?: () => Promise<LimitsFile>, platform = 'linux') {
+async function subject(
+  effectiveLimits?: () => Promise<LimitsFile>,
+  platform = 'linux',
+  tmuxAnswer?: ConstructorParameters<typeof ScriptedTmux>[0],
+  ownCgroup?: string,
+) {
   spyOn(hostFacts, 'hostCgroupFacts').mockResolvedValue({
     platform,
     unifiedHierarchy: platform === 'linux',
@@ -23,9 +29,10 @@ async function subject(effectiveLimits?: () => Promise<LimitsFile>, platform = '
     memoryCeilingBytes: 8 * GIBIBYTE,
     ceilingSource: 'fixture',
     swapBytes: 0,
+    ...(ownCgroup === undefined ? {} : { ownCgroup }),
   });
   const commands: { program: string; args: readonly string[] }[] = [];
-  const tmux = new ScriptedTmux();
+  const tmux = new ScriptedTmux(tmuxAnswer);
   let caller: 'ferret' | 'owner' = 'ferret';
   const ferrets = fakeFerrets();
   if (effectiveLimits !== undefined) ferrets.effectiveLimits = effectiveLimits;
@@ -162,6 +169,53 @@ describe('production Terminals resource composition', () => {
     expect(execute.mock.calls.some(([args]) => args.includes(`MemoryHigh=${GIBIBYTE / 8}`))).toBe(true);
     expect(execute.mock.calls.some(([args]) => args.includes(`MemoryMax=${GIBIBYTE / 4}`))).toBe(true);
     await host.stop();
+  });
+
+  it('moves the terminal server into a scope of its own on its tick, once, whatever the limits say', async () => {
+    const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';
+    const placement = spyOn(ProcCgroupPlacements.prototype, 'placement').mockResolvedValue(`0::${daemon}\n`);
+    const execute = spyOn(SpawnCgroupCommands.prototype, 'execute').mockResolvedValue({
+      code: 0,
+      stdout: 'o "/job/1"\n',
+      stderr: '',
+    });
+    const { host, tmux } = await subject(
+      undefined,
+      'linux',
+      args => (args[0] === 'list-sessions' && args[2] === '#{pid}' ? { stdout: '4242\n' } : {}),
+      daemon,
+    );
+
+    await host.runJob('tmux-server-placement');
+    await host.runJob('tmux-server-placement');
+
+    expect(placement.mock.calls[0]?.[0]).toBe(4242);
+    const asked = execute.mock.calls.map(([argv]) => argv).filter(argv => argv.includes('StartTransientUnit'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('4242');
+    expect(tmux.calls.some(call => call[0] === 'list-sessions' && call[2] === '#{pid}')).toBe(true);
+    await host.stop();
+  });
+
+  it('asks nothing of a user manager where there is none to ask, and asks again after a refusal', async () => {
+    const execute = spyOn(SpawnCgroupCommands.prototype, 'execute').mockResolvedValue({
+      code: 1,
+      stdout: '',
+      stderr: 'refused',
+    });
+    spyOn(ProcCgroupPlacements.prototype, 'placement').mockResolvedValue('0::/fyd.service\n');
+    const pid = (args: readonly string[]) => (args[2] === '#{pid}' ? { stdout: '4242\n' } : {});
+    const mac = await subject(undefined, 'darwin', pid);
+    const unplaced = await subject(undefined, 'linux', pid);
+    const refused = await subject(undefined, 'linux', pid, '/fyd.service');
+
+    await mac.host.runJob('tmux-server-placement');
+    await unplaced.host.runJob('tmux-server-placement');
+    expect(execute.mock.calls.some(([argv]) => argv.includes('StartTransientUnit'))).toBe(false);
+    await refused.host.runJob('tmux-server-placement');
+    await refused.host.runJob('tmux-server-placement');
+    expect(execute.mock.calls.filter(([argv]) => argv.includes('StartTransientUnit'))).toHaveLength(2);
+    await Promise.all([mac.host.stop(), unplaced.host.stop(), refused.host.stop()]);
   });
 
   it('passes the effective memory caps to the macOS memory watcher on each tick', async () => {

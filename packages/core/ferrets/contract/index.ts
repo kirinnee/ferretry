@@ -63,6 +63,12 @@ export {
   type FerretCompactionRunning,
   type FerretLiveActivity,
   FerretLiveActivitySchema,
+  applyDraftPiece,
+  SESSION_DRAFT_MAX_CHARS,
+  SESSION_DRAFT_PIECE_MAX_CHARS,
+  SESSION_DRAFT_STREAM_FLAG,
+  type SessionReplyDraft,
+  SessionReplyDraftSchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
 export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';

@@ -55,6 +55,8 @@ export interface SessionResumePorts {
   /** Durable dismissal of the released structured-answer advisory. Required, so the clear can
    *  never happen without a record: a composition with nothing to append has nothing to clear. */
   readonly answerAgenda: ResumeAnswerAgenda;
+  /** When a failed relaunch ended the session: the stamp the archive measures its age from. */
+  readonly clock: { now(): string };
 }
 
 export interface ResumeRequest {
@@ -352,12 +354,20 @@ export class SessionResumeService {
     await this.ports.launcher.snapshot(target.id).catch(() => undefined);
     await this.ports.launcher.kill(target.id, 'failed resume cleanup').catch(() => undefined);
     const reason = failureMessage(error);
+    // STAMPED: a revive clears the old end time, so a relaunch that then fails would otherwise leave a failed
+    // session with none, and the archive (which ages a session from `finishedAt`) could never archive it.
+    const finishedAt = this.ports.clock.now();
     // A live replacement without a durable identity cannot be preserved or retried. Retrying may
     // create a second replacement while the first still exists, and a fresh monitor would be
     // unable to address the live pane safely. Record the failed state and make the integrity error
     // visible even when the independent probe found the unregistered pane alive.
     if (error instanceof UnregisteredResumeReplacement) {
-      await this.ports.repository.transition(target.id, { event: 'session.failed', status: 'failed', reason });
+      await this.ports.repository.transition(target.id, {
+        event: 'session.failed',
+        status: 'failed',
+        reason,
+        finishedAt,
+      });
       throw error;
     }
     const retry = planRetry(target, policy, this.settings);
@@ -371,7 +381,12 @@ export class SessionResumeService {
       });
       return { target: scheduled, disposition: 'retry-scheduled', retryDelayMs: retry.delayMs };
     }
-    await this.ports.repository.transition(target.id, { event: 'session.failed', status: 'failed', reason });
+    await this.ports.repository.transition(target.id, {
+      event: 'session.failed',
+      status: 'failed',
+      reason,
+      finishedAt,
+    });
     throw error;
   }
 

@@ -44,8 +44,10 @@ import {
   LIMITS_TICK_MS,
   LimitsService,
   MANAGER_ENVIRONMENT_NAMES,
+  placementSentence,
   probeEnforcement,
   type SessionSpawnFactsPort,
+  TmuxServerPlacement,
 } from './lib/cgroups/index.ts';
 import { spawnFactsOf } from './spawn-facts.ts';
 import { type LimitsConfig, resolveLimits } from './lib/protocol/limits.ts';
@@ -274,6 +276,37 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       if (!resolved.enabled) return;
       if (host.platform === 'darwin') await watcher.tickWatch(resolved);
       else if (host.platform === 'linux' && host.unifiedHierarchy) await watcher.tickLinux();
+    },
+  });
+
+  // ─── the terminal server's own scope ────────────────────────────────────────────────────────────────────────────
+  // On the limits cadence whether or not limits are on: a pane killed by a daemon restart is lost work either way
+  // (`lib/cgroups/tmux-server.ts`). Only where a user manager can be asked: Linux, cgroup v2, a daemon that knows its
+  // own cgroup. Each different sentence is said once in the daemon log.
+  const serverPlacement = measured.then(host =>
+    host.platform === 'linux' && host.unifiedHierarchy && host.ownCgroup !== undefined
+      ? new TmuxServerPlacement({
+          ownCgroup: host.ownCgroup,
+          serverPid: async () => await new TmuxController(deps.tmux).serverPid(),
+          placement: new ProcCgroupPlacements(),
+          commands,
+          nonce,
+        })
+      : undefined,
+  );
+  let toldPlacement: string | undefined;
+  kernel.jobs.add({
+    id: 'tmux-server-placement',
+    schedule: { every: milliseconds(LIMITS_TICK_MS) },
+    run: async () => {
+      const placement = await serverPlacement;
+      if (placement === undefined) return;
+      const outcome = await placement.ensure();
+      const said = placementSentence(outcome);
+      if (said === undefined || said === toldPlacement) return;
+      toldPlacement = said;
+      if (outcome.kind === 'failed') log.warn(said);
+      else log.info(said);
     },
   });
 
