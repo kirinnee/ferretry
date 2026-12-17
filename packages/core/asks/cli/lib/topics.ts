@@ -122,7 +122,8 @@ export class TopicsController {
       readonly reply?: string;
       readonly choice?: string;
       readonly values?: string;
-      readonly later?: string;
+      /** An instant, or `true` for a bare `--later`: 14 days. */
+      readonly later?: string | true;
       readonly text?: string;
     },
   ): Promise<void> {
@@ -142,16 +143,16 @@ export class TopicsController {
       flags.reply === 'got-it'
         ? { type: 'got-it' }
         : flags.later !== undefined
-          ? { type: 'later', until: flags.later }
+          ? { type: 'later', ...(flags.later === true ? {} : { until: flags.later }) }
           : flags.choice !== undefined
             ? { type: 'choice', choice: flags.choice, ...(flags.text === undefined ? {} : { text: flags.text }) }
             : { type: 'form', values: await this.#document(flags.values, 'topic agenda answer --values <path | ->') };
-    await this.#send(
+    const sent = await this.#send(
       'POST /v1/agendas/:id/answer',
       this.#parse(AgendaReplyInputSchema, { etag: flags.etag, reply }, undefined),
       { id },
     );
-    this.io.success(`${id} answered`);
+    this.io.success(`${id} answered${sent.until === undefined ? '' : `, back on ${sent.until}`}`);
   }
 
   // ─── private ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -181,7 +182,7 @@ export class TopicsController {
     route: string,
     body: unknown,
     params?: Record<string, string>,
-  ): Promise<{ readonly id?: string; readonly etag?: string; readonly changed?: boolean }> {
+  ): Promise<{ readonly id?: string; readonly etag?: string; readonly changed?: boolean; readonly until?: string }> {
     // One id per call, on every send of it: the daemon applies a request once per id.
     const headers = { 'x-fy-request-id': crypto.randomUUID() };
     return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;

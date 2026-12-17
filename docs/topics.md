@@ -38,6 +38,10 @@ the round does not take.
   reply is frozen into its round when the thread moves on.
 - Answered by `POST /v1/agendas/:id/answer` with the etag read and a reply that fits the round's action. The answer itself is the asks
   service's own exactly-once path (the raiser's `apply`, the answers feed, delivery to the ferret). A `later` reply is the snooze.
+- **Later with no time returns after 14 days** (`LATER_DEFAULT_DAYS`, the owner's ruling of 17 Dec). A `later` reply may omit `until`
+  (`--later` with no time on the CLI): the daemon sets `until` = now + 14 days on its own clock, parks the agenda until then and says
+  the time in the answer (`{answered: true, until}`). A `later` with a time keeps that time. A retry of the same request is the
+  same request: the first time is the one recorded.
 - A **form** reply is `values` by field id: a string, and for a pick-many field a LIST of the options picked, each one an option the
   field offered (a string, a duplicate, an empty list or a stranger is refused). The stored answer keeps one string a field, a
   pick-many's picks joined with `, ` as the form words print them. The CLI sends the same list (`--values file.yaml`).

@@ -207,7 +207,8 @@ export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
   reply: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('got-it') }),
-    z.strictObject({ type: z.literal('later'), until: InstantSchema }),
+    /** `until` may be left out: the reply then returns after {@link LATER_DEFAULT_DAYS} days. */
+    z.strictObject({ type: z.literal('later'), until: InstantSchema.optional() }),
     z.strictObject({
       type: z.literal('choice'),
       choice: z.string().regex(SLUG),
@@ -224,6 +225,9 @@ export const AgendaReplyInputSchema = z.strictObject({
   ]),
 });
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
+
+/** A `later` reply with no time returns after this many days (the owner's ruling, 17 Dec): the daemon sets the time and records it. */
+export const LATER_DEFAULT_DAYS = 14;
 
 // ─── a one-off request ────────────────────────────────────────────────────────────────────────────────────────
 

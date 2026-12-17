@@ -61,7 +61,11 @@ export default implementCli(manifest, {
             ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
             ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
             ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
-            ...(word(v, 'later') === undefined ? {} : { later: word(v, 'later') as string }),
+            ...(v.options.later === true
+              ? { later: true as const }
+              : word(v, 'later') === undefined
+                ? {}
+                : { later: word(v, 'later') as string }),
           }),
         ),
         'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),

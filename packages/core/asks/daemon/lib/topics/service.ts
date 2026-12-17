@@ -323,7 +323,12 @@ export class TopicsService {
    * (the exactly-once path), and the checks run INSIDE its queue for this agenda, on the round the answer then applies to, so a
    * rewrite of the agenda and a reply to it can never both take effect: the one that comes second is refused.
    */
-  async answerAgenda(caller: string, ref: AskRef, input: AgendaReplyInput, meta: RequestMeta): Promise<void> {
+  async answerAgenda(
+    caller: string,
+    ref: AskRef,
+    input: AgendaReplyInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly until?: string }> {
     const parsed = AgendaReplyInputSchema.parse(input);
     const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
     const check = async (row: AskDb): Promise<void> => {
@@ -335,9 +340,20 @@ export class TopicsService {
       const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
     };
-    if (parsed.reply.type === 'later')
-      await this.deps.asks.snoozeAgenda(caller, ref, { until: parsed.reply.until }, meta, check);
-    else await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), meta, check);
+    if (parsed.reply.type !== 'later') {
+      await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), meta, check);
+      return {};
+    }
+    // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
+    await this.deps.asks.snoozeAgenda(
+      caller,
+      ref,
+      parsed.reply.until === undefined ? {} : { until: parsed.reply.until },
+      meta,
+      check,
+    );
+    const parked = await this.deps.store.ask(numberOf(ref));
+    return parked?.snoozed_until == null ? {} : { until: parked.snoozed_until };
   }
 
   // ─── reads ──────────────────────────────────────────────────────────────────────────────────────────────────

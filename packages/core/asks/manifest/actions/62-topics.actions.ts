@@ -59,7 +59,7 @@ export default manifestFragment({
         { flag: '--choice <option>', help: 'the id of the option you choose' },
         { flag: '--text <words>', help: 'a note with a choice' },
         { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
-        { flag: '--later <instant>', help: 'put it away until then (a later round)' },
+        { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
       ],
     }),
   ],

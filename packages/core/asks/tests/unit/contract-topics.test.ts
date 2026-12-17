@@ -204,6 +204,12 @@ test('a reply becomes the store’s answer, carrying the version it was read at'
     version: 3,
   });
   expect(AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'later', until: 'soon' } }).success).toBe(false);
+  // a later may leave its time out (it then returns after LATER_DEFAULT_DAYS), or give one
+  expect(AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'later' } }).success).toBe(true);
+  expect(
+    AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'later', until: '2026-12-20T00:00:00.000Z' } })
+      .success,
+  ).toBe(true);
 });
 
 const round = (type: 'got-it' | 'later', after = 'a'): AgendaRound => ({ action: { type }, after });

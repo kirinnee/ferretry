@@ -212,6 +212,17 @@ describe('fy topic agenda', () => {
     expect(open.out[0]).toContain('more: --state closed --before A9');
   });
 
+  test('a later reply takes a time or none: with none the daemon sets it and the answer says when it is back', async () => {
+    const r = run({}, { 'POST /v1/agendas/:id/answer': { answered: true, until: '2026-12-31T10:00:00.000Z' } });
+    expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', later: true })).toBe(0);
+    expect(r.out.at(-1)).toBe('A2 answered, back on 2026-12-31T10:00:00.000Z');
+    expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', later: '2027-02-01T00:00:00.000Z' })).toBe(
+      0,
+    );
+    const bodies = r.calls.map(call => (call.init as { body: { reply: unknown } }).body.reply);
+    expect(bodies).toEqual([{ type: 'later' }, { type: 'later', until: '2027-02-01T00:00:00.000Z' }]);
+  });
+
   test('a pick-many reply is a list of the options picked, sent as a list', async () => {
     const r = run({ 'v.yaml': 'regions:\n  - eu\n  - us\n' });
     expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', values: 'v.yaml' })).toBe(0);

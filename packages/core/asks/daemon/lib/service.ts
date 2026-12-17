@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Instant } from '@ferretry/std';
+import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
 import type { ChangeMark, MutationAnswer, Statement } from '@ferretry/kernel/worker-db';
 import {
@@ -52,6 +52,7 @@ import {
   FIND_DEFAULT_LIMIT,
   FIND_MAX_LIMIT,
   InMemoryReceipts,
+  LATER_DEFAULT_DAYS,
   answerCursor,
   checkRaiseAuthority,
   digestOf,
@@ -352,11 +353,11 @@ export class AsksService {
   async snoozeAgenda(
     caller: string,
     ref: AskRef,
-    input: SnoozeInput,
+    input: { readonly until?: string },
     meta: RequestMeta,
     check: (row: AskDb) => void | Promise<void>,
   ): Promise<void> {
-    const snoozing = SnoozeInputSchema.parse(input);
+    const snoozing = SnoozeInputSchema.extend({ until: InstantSchema.optional() }).parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'snooze');
     await this.#act(by, requestId, 'snooze', ref, snoozing, {
@@ -365,8 +366,14 @@ export class AsksService {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing');
         await check(row);
       },
-      decide: row => this.#decideSnooze(row, snoozing.until),
+      // No time given: the agenda returns after LATER_DEFAULT_DAYS, counted from this clock at the moment it is parked
+      // (decided here, not before the queue, so a retry of the same request is the same request and the recorded time is the first).
+      decide: row => this.#decideSnooze(row, snoozing.until ?? this.#laterDefault()),
     });
+  }
+
+  #laterDefault(): string {
+    return new Date(Date.parse(this.#deps.clock.now()) + LATER_DEFAULT_DAYS * 86_400_000).toISOString();
   }
 
   /**
