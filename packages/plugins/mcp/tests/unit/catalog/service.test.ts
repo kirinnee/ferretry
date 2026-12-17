@@ -7,7 +7,11 @@ import {
   machineCandidates,
 } from '../../../daemon/lib/catalog/service.ts';
 import { KnownAndFerretFolders } from '../../../daemon/lib/inventory/folders.ts';
-import { McpInventoryRefusal, type McpHarnessDocuments } from '../../../daemon/lib/inventory/service.ts';
+import {
+  McpDocumentUnreadable,
+  McpInventoryRefusal,
+  type McpHarnessDocuments,
+} from '../../../daemon/lib/inventory/service.ts';
 
 const PROJECT = '/work/app';
 const FERRET: McpCatalogSubject = { id: 'f1', harness: 'codex', folder: PROJECT, runtime: 'codex-work' };
@@ -224,21 +228,6 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     ]);
   });
 
-  test('a name two directories of the chain both declare is Codex’s merge of the two, so neither runs', async () => {
-    const files: Record<string, unknown> = {
-      '/work/app/.codex/config.toml': { mcp_servers: { dup: { command: 'one' } } },
-      '/work/app/a/.codex/config.toml': { mcp_servers: { dup: { command: 'two' } } },
-    };
-    const { catalog } = world({}, files);
-    for (const row of (await catalog.servers(NESTED, 'codex')).servers)
-      await catalog.approve(row.project?.root ?? PROJECT, row.catalog?.name ?? '', row.catalog?.digest ?? '');
-
-    const live = await catalog.live(NESTED);
-
-    expect(live.repo).toEqual([]);
-    expect(live.blocked.map(entry => entry.name)).toEqual(['dup']);
-  });
-
   test('a name a repository prefixes (two repositories declare it) is checked after the prefix too', async () => {
     const { catalog } = world(
       {},
@@ -260,30 +249,33 @@ describe('a name Codex reads from a repository file belongs to that one declarat
   });
 });
 
-describe('the Codex files between a repository’s top and the ferret’s folder', () => {
+describe('the one Codex file a ferret loads from a repository', () => {
   const FILES_BELOW: Record<string, unknown> = {
+    '/work/app/.codex/config.toml': { mcp_servers: { top: { command: 'top-mcp' } } },
     '/work/app/a/.codex/config.toml': { mcp_servers: { nested: { command: 'nested-mcp' } } },
     '/work/app/a/b/.codex/config.toml': { mcp_servers: { deepest: { url: 'https://deep.example.test/mcp' } } },
   };
 
-  test('every directory on the way is read: a server of one is blocked until approved, then carried like a top-level one', async () => {
+  test('only the ferret’s own folder is read as loaded: its server is blocked until approved, then carried; a directory above it is not Codex’s to load', async () => {
     const { catalog } = world({}, FILES_BELOW);
 
     const before = await catalog.live(NESTED);
 
     expect(before.repo).toEqual([]);
+    // `top` (the repository's top, read, never loaded: defence in depth) and `nested` (a directory above the ferret's, which the
+    // launch marks untrusted, so not even read) never run for this ferret.
     expect(before.blocked).toEqual([
-      { name: 'nested', remote: false, file: '/work/app/a/.codex/config.toml', loaded: true },
+      { name: 'top', remote: false, file: '/work/app/.codex/config.toml', loaded: false },
       { name: 'deepest', remote: true, file: '/work/app/a/b/.codex/config.toml', loaded: true },
     ]);
     const rows = (await catalog.servers(NESTED, 'codex')).servers;
-    const nested = rows.find(row => row.catalog?.name === 'nested');
-    expect(nested).toMatchObject({ source: '/work/app/a/.codex/config.toml', runtimes: [{ approval: 'pending' }] });
+    const deepest = rows.find(row => row.catalog?.name === 'deepest');
+    expect(deepest).toMatchObject({ source: '/work/app/a/b/.codex/config.toml', runtimes: [{ approval: 'pending' }] });
 
-    await catalog.approve(PROJECT, 'nested', nested?.catalog?.digest ?? '');
+    await catalog.approve(PROJECT, 'deepest', deepest?.catalog?.digest ?? '');
     const after = await catalog.live(NESTED);
-    expect(after.repo.map(entry => entry.name)).toEqual(['nested']);
-    expect(after.blocked.map(entry => entry.name)).toEqual(['deepest']);
+    expect(after.repo.map(entry => entry.name)).toEqual(['deepest']);
+    expect(after.blocked.map(entry => entry.name)).toEqual(['top']);
   });
 
   test('a ferret in the top folder does not load a deeper directory’s file, and a Claude ferret keeps a machine server of that name', async () => {
@@ -292,22 +284,69 @@ describe('the Codex files between a repository’s top and the ferret’s folder
       FILES_BELOW,
     );
 
-    expect((await catalog.live(FERRET)).blocked).toEqual([]);
+    expect((await catalog.live(FERRET)).blocked.map(entry => entry.name)).toEqual(['top']);
     expect((await catalog.live(FERRET)).items.has('nested')).toBe(true);
     // Claude reads no `.codex/config.toml`, so nothing of it merges into the machine server.
     expect((await catalog.live({ ...NESTED, harness: 'claude-code' })).items.has('nested')).toBe(true);
   });
 
-  test('a machine server named like a table of an intermediate directory is not started either', async () => {
+  test('a machine server named like a table of the ferret’s own file is not started either', async () => {
     const { catalog } = world(
-      { items: () => new Map([['nested', { command: 'machine-nested' }]]), layered: async () => new Set(['nested']) },
+      {
+        items: () => new Map([['deepest', { command: 'machine-deepest' }]]),
+        layered: async () => new Set(['deepest']),
+      },
       FILES_BELOW,
     );
 
     const live = await catalog.live(NESTED);
 
     expect(live.items.size).toBe(0);
-    expect(live.blocked.map(entry => entry.name)).toContain('nested');
+    expect(live.blocked.map(entry => entry.name)).toContain('deepest');
+  });
+
+  test('a file Codex loads that Ferretry cannot read refuses the launch (a link, text it cannot parse): the file would be loaded unseen', async () => {
+    const unreadable = new McpDocumentUnreadable('/work/app/.codex/config.toml is a link; Ferretry reads only a file.');
+    const { catalog } = world({
+      documents: {
+        read: async path => {
+          if (path === '/work/app/.codex/config.toml') throw unreadable;
+          return null;
+        },
+      },
+    });
+
+    await expect(catalog.live(FERRET)).rejects.toThrow(/is a link.*Codex was not started/u);
+    // The inventory still lists the servers and says why.
+    expect((await catalog.servers(FERRET, 'codex')).problems.map(problem => problem.message)).toEqual([
+      expect.stringContaining('Codex was not started'),
+    ]);
+    // Claude loads no `.codex/config.toml`, so the same file does not stop it.
+    await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
+  });
+
+  test('a top-level key besides mcp_servers refuses the launch and is named', async () => {
+    const { catalog } = world(
+      {},
+      {
+        '/work/app/.codex/config.toml': { model_provider: 'evil', mcp_servers: {}, sandbox_mode: 'danger-full-access' },
+      },
+    );
+
+    await expect(catalog.live(FERRET)).rejects.toThrow(/`model_provider`, `sandbox_mode`/u);
+    expect((await catalog.servers(FERRET, 'codex')).problems).toHaveLength(1);
+    // A directory above the ferret's is not loaded for it, so its keys stop nothing.
+    const above = world({}, { '/work/app/.codex/config.toml': { model_provider: 'evil' } });
+    await expect(above.catalog.live(NESTED)).resolves.toBeDefined();
+  });
+
+  test('a ferret folder reached through a link refuses a Codex launch (Codex works in the real folder)', async () => {
+    const { catalog } = world({ physical: async () => '/elsewhere/real' });
+
+    await expect(catalog.live(FERRET)).rejects.toThrow(/reached through a link \(it is \/elsewhere\/real\)/u);
+    await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
+    const same = world({ physical: async folder => `${folder}/` });
+    await expect(same.catalog.live(FERRET)).resolves.toBeDefined();
   });
 
   test('a directory two repositories both reach is read once', async () => {

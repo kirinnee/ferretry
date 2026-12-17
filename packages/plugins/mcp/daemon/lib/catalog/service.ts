@@ -53,6 +53,19 @@ export interface McpCatalogDeps {
   /** The item names the runtime's profile stack carries. */
   layered(runtime: string | undefined): Promise<ReadonlySet<string>>;
   readonly ferrets: { get(ferretId: string): Promise<McpCatalogSubject | undefined> };
+  /**
+   * A folder's physical path (links resolved), which is the folder Codex works in and keys its trust by. Optional: without it
+   * the folder is taken as it is.
+   */
+  physical?(folder: string): Promise<string>;
+}
+
+/** A launch the catalog refuses: the sentence says what to change. */
+class McpCatalogRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'McpCatalogRefusal';
+  }
 }
 
 /** One repository server a launch writes: under the name the ferret sees, with the sign-in subject it would be filed under. */
@@ -82,6 +95,8 @@ interface Resolved {
   readonly folder: McpInventoryFolder;
   readonly codexNames: readonly CodexName[];
   readonly state: McpCatalogStateFile;
+  /** Why a Codex launch must not start (see `RepoServersRead.refusals`); empty for every other harness. */
+  readonly refusals: readonly string[];
 }
 
 /** The machine items a ferret may be given, by layer: `everywhere` ones are global, the profile's are personal. */
@@ -148,6 +163,14 @@ export class McpCatalog {
       for (const dir of found) claimed.add(dir);
       return found.map(dir => ({ dir, loaded: chain.includes(dir) }));
     });
+    const refusals: string[] = [];
+    if (this.deps.mcpFormat(subject.harness) === 'toml' && this.deps.physical !== undefined) {
+      const real = await this.deps.physical(subject.folder);
+      if (real.replace(/\/+$/u, '') !== subject.folder.replace(/\/+$/u, ''))
+        refusals.push(
+          `The ferret's folder ${subject.folder} is reached through a link (it is ${real}): Codex works in the real folder and Ferretry cannot tell which repository files it loads there, so Codex was not started. Open the ferret in ${real}.`,
+        );
+    }
     const reads = await Promise.all(
       repos.map((repo, at) => readRepoServers(this.deps.documents, repo, directories[at] ?? [])),
     );
@@ -168,12 +191,17 @@ export class McpCatalog {
       folder,
       codexNames,
       state,
+      refusals: [
+        ...refusals,
+        ...(this.deps.mcpFormat(subject.harness) === 'toml' ? reads.flatMap(read => read.refusals) : []),
+      ],
     };
   }
 
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
-    const { entries, codexNames } = await this.#resolve(subject);
+    const { entries, codexNames, refusals } = await this.#resolve(subject);
+    if (refusals.length > 0) throw new McpCatalogRefusal(refusals.join(' '));
     const items = new Map<string, McpItem>();
     const repo: LiveRepoServer[] = [];
     const carried = new Set(entries.filter(entry => entry.state === 'live').map(entry => entry.name));
@@ -206,7 +234,13 @@ export class McpCatalog {
     subject: McpCatalogSubject,
     harness: ResolvedMcpServer['harness'],
   ): Promise<{ readonly servers: readonly ResolvedMcpServer[]; readonly problems: readonly McpInventoryProblem[] }> {
-    const { entries, problems, folder, state } = await this.#resolve(subject);
+    const { entries, problems: read, refusals, folder, state } = await this.#resolve(subject);
+    // A refusal a file's own problem already says is said once.
+    const said = new Set(read.map(problem => problem.message));
+    const problems = [
+      ...read,
+      ...refusals.filter(message => !said.has(message)).map(message => ({ source: subject.folder, message })),
+    ];
     const ferretOff = state.ferrets[subject.id] ?? {};
     const projectOff = state.projects[folder.project] ?? {};
     const rows: ResolvedMcpServer[] = [];

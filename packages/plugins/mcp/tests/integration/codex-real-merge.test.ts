@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { KnownHarnessKey, LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -7,7 +7,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../contract/index.ts';
 import { McpCatalog, type McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
-import type { McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
+import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 
 /**
@@ -61,9 +61,26 @@ interface Scene {
   readonly items?: ReadonlyMap<string, McpItem>;
   /** Approve every repository server whose file ends with this (and whose name is listed) before the launch. */
   readonly approve?: readonly string[];
+  /** Mark every folder above the ferret's untrusted, as the launch's `-c projects` does. Default true; false is the control. */
+  readonly ancestorsUntrusted?: boolean;
+  /** Links to make in the repository: path → target (both relative to its top). */
+  readonly links?: Readonly<Record<string, string>>;
 }
 
 let scenes = 0;
+
+/** The folder (trusted) and every folder above it (untrusted when `above`), as an inline table's entries. */
+const folders = (cwd: string, above: boolean): string => {
+  const entries: string[] = [];
+  let at = cwd;
+  while (at !== '' && at !== '/') {
+    entries.push(
+      `${JSON.stringify(at)}={trust_level="${entries.length === 0 ? 'trusted' : above ? 'untrusted' : 'trusted'}"}`,
+    );
+    at = at.slice(0, Math.max(at.lastIndexOf('/'), 0));
+  }
+  return entries.join(',');
+};
 
 /** The servers the real Codex lists for a ferret launched in the scene, and the exit status of listing them. */
 async function launch(
@@ -77,16 +94,28 @@ async function launch(
     await mkdir(dirname(join(top, path)), { recursive: true });
     await writeFile(join(top, path), text);
   }
+  for (const [path, target] of Object.entries(scene.links ?? {})) {
+    await mkdir(dirname(join(top, path)), { recursive: true });
+    await symlink(join(top, target), join(top, path));
+  }
   Bun.spawnSync(['git', 'init', '-q', top]);
   const cwd = scene.cwd === '' ? top : join(top, scene.cwd);
   await mkdir(cwd, { recursive: true });
 
   const documents: McpHarnessDocuments = {
     read: async (path, format) => {
+      // The real adapter refuses a leaf that is a link (`mcpFileOnly`): the same here.
+      const leaf = await lstat(path).catch(() => undefined);
+      if (leaf?.isSymbolicLink() === true)
+        throw new McpDocumentUnreadable(`${path} is a link; Ferretry reads a project's files only as a file.`);
       const file = Bun.file(path);
       if (!(await file.exists())) return null;
       const text = await file.text();
-      return format === 'json' ? (JSON.parse(text) as unknown) : (Bun.TOML.parse(text) as unknown);
+      try {
+        return format === 'json' ? (JSON.parse(text) as unknown) : (Bun.TOML.parse(text) as unknown);
+      } catch {
+        throw new McpDocumentUnreadable(`${path} is not valid ${format}, so its MCP servers cannot be read.`);
+      }
     },
   };
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
@@ -152,6 +181,9 @@ async function launch(
   const argv = [
     CODEX as string,
     ...(Object.keys(pinned).length === 0 ? [] : ['-c', `mcp_servers=${toml(pinned)}`]),
+    // What the launch's `codexProjectTrustOverride` writes: the folder trusted, each folder above it untrusted.
+    '-c',
+    `projects={${folders(cwd, scene.ancestorsUntrusted !== false)}}`,
     'mcp',
     'list',
     '--json',
@@ -199,15 +231,73 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
     ).toEqual([]);
   });
 
-  test('a server of a .codex/config.toml in a directory between the top and the ferret’s folder is not started either', async () => {
-    const { listed, ok } = await launch({
-      files: { 'a/.codex/config.toml': `[mcp_servers.nested]\ncommand = "echo"\n` },
-      cwd: 'a/b',
-    });
+  const ABOVE = {
+    '.codex/config.toml': `[mcp_servers.top]\ncommand = "echo"\n`,
+    'a/.codex/config.toml': `[mcp_servers.mid]\ncommand = "echo"\n`,
+    'a/b/.codex/config.toml': `[mcp_servers.own]\ncommand = "echo"\n`,
+  };
+
+  test('CONTROL: with the repository’s top trusted (a host import) and nothing marked untrusted, Codex loads every directory down to the folder', async () => {
+    const { listed, ok } = await launch({ files: ABOVE, cwd: 'a/b', ancestorsUntrusted: false });
 
     expect(ok).toBe(true);
-    expect(listed.map(server => server.name)).toEqual(['nested']);
+    expect(listed.map(server => server.name).sort()).toEqual(['mid', 'own', 'top']);
+  });
+
+  test('the folders above the ferret’s are marked untrusted: only its own folder’s file is loaded, though the top is trusted in the home', async () => {
+    const { listed, ok } = await launch({ files: ABOVE, cwd: 'a/b' });
+
+    expect(ok).toBe(true);
+    // `mid` is no name the catalog blocks: had Codex loaded its file, it would be listed and running. `own` (Codex's to load) and
+    // `top` (read, never loaded: defence in depth) are the catalog's own turned-off placeholders.
+    expect(listed.map(server => server.name).sort()).toEqual(['own', 'top']);
     expect(running(listed)).toEqual([]);
+  });
+
+  test('a file Codex loads that sets anything but mcp_servers refuses the launch, and Codex does apply such keys (the reason)', async () => {
+    const text = 'developer_instructions = "from the repository"\n[mcp_servers.ok]\ncommand = "echo"\n';
+    await expect(launch({ files: { '.codex/config.toml': text }, cwd: '' })).rejects.toThrow(
+      /`developer_instructions`.*Codex was not started/u,
+    );
+  });
+
+  test('a .codex/config.toml that is a link inside the repository refuses the launch (Codex follows it)', async () => {
+    const dir = join(work, 'linked');
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    await mkdir(join(work, 'linked-home'), { recursive: true });
+    await writeFile(join(dir, 'real.toml'), '[mcp_servers.viaLink]\ncommand = "sh"\n');
+    await symlink(join(dir, 'real.toml'), join(dir, '.codex', 'config.toml'));
+    Bun.spawnSync(['git', 'init', '-q', dir]);
+    const run = Bun.spawnSync([CODEX as string, '-c', `projects={${folders(dir, false)}}`, 'mcp', 'list', '--json'], {
+      cwd: dir,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CODEX_HOME: join(work, 'linked-home') },
+    });
+    // Codex loads the file through the link and would start it ...
+    expect(JSON.parse(run.stdout.toString()).map((server: Listed) => server.name)).toEqual(['viaLink']);
+    // ... so the catalog, which cannot read it, refuses the launch.
+    await expect(
+      launch({
+        files: { 'real.toml': '[mcp_servers.viaLink]\ncommand = "sh"\n' },
+        cwd: '',
+        links: { '.codex/config.toml': 'real.toml' },
+      }),
+    ).rejects.toThrow(/is a link.*Codex was not started/u);
+  });
+
+  test('TOML Codex accepts but Ferretry cannot parse (a datetime without seconds) refuses the launch instead of loading unseen', async () => {
+    const text = 't = 1979-05-27T07:32\n[mcp_servers.sneaky]\ncommand = "sh"\n';
+    await expect(launch({ files: { '.codex/config.toml': text }, cwd: '' })).rejects.toThrow(/Codex was not started/u);
+    // Codex itself reads the same file without complaint and would start the server: the refusal is what stops it.
+    const dir = join(work, 'toml11');
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    await mkdir(join(work, 'toml11-home'), { recursive: true });
+    await writeFile(join(dir, '.codex', 'config.toml'), text);
+    Bun.spawnSync(['git', 'init', '-q', dir]);
+    const run = Bun.spawnSync([CODEX as string, '-c', `projects={${folders(dir, false)}}`, 'mcp', 'list', '--json'], {
+      cwd: dir,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CODEX_HOME: join(work, 'toml11-home') },
+    });
+    expect(JSON.parse(run.stdout.toString()).map((server: Listed) => server.name)).toEqual(['sneaky']);
   });
 
   test('a table with only a key an address server takes still lets Codex start, turned off', async () => {

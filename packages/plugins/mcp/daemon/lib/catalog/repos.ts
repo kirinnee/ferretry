@@ -56,20 +56,14 @@ export function catalogRepos(folder: string, project: CatalogProject | undefined
 }
 
 /**
- * The directories whose `.codex/config.toml` Codex loads for a ferret working in `folder`: every directory from the repository's
- * top down to the folder itself (measured with codex-cli 0.170.0: `proj/a/.codex/config.toml` is read for a cwd of
- * `proj/a/b`). Empty when the folder is not inside the repository, which Codex then never reads for this ferret.
+ * The directory whose `.codex/config.toml` Codex loads for a ferret working in `folder`: the folder itself, and only when it is
+ * inside the repository. A launch marks every folder ABOVE the ferret's own untrusted, so Codex reads no project file from
+ * the repository's top or any directory between (measured with codex-cli 0.170.0, a host config trusting the top: only
+ * `<folder>/.codex/config.toml` is listed); docs/mcp-scopes.md › What Codex loads from a repository. Empty when the folder is
+ * not inside the repository, which Codex then never reads for this ferret.
  */
 export function codexChain(root: string, folder: string): readonly string[] {
   const top = trimmed(root);
   const bottom = trimmed(folder);
-  const inside = bottom === top || bottom.startsWith(`${top}/`);
-  if (!inside) return [];
-  const chain = [top];
-  let at = top;
-  for (const part of bottom.slice(top.length).split('/').filter(Boolean)) {
-    at = posix.join(at, part);
-    chain.push(at);
-  }
-  return chain;
+  return bottom === top || bottom.startsWith(`${top}/`) ? [bottom] : [];
 }

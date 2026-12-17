@@ -218,6 +218,12 @@ export default implementDaemon(manifest, {
       documents,
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       store: new StateMcpCatalogStore(kernel.state),
+      // Codex keys its project trust by the physical folder (a folder's name only: no repository file is read this way).
+      physical: async folder => {
+        const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
+        const at = handle.resolve('');
+        return at.ok ? String(await handle.realPath(at.value).catch(() => folder)) : folder;
+      },
       items,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       ferrets: {

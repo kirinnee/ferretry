@@ -56,13 +56,28 @@ export interface RepoServersRead {
   readonly servers: readonly RepoServer[];
   readonly problems: readonly McpInventoryProblem[];
   readonly codexNames: readonly CodexName[];
+  /**
+   * What stops a Codex launch: a `.codex/config.toml` Codex loads for this ferret that Ferretry cannot read (a link, a text it
+   * cannot parse, no permission) — Codex would still load it — or that sets a top-level key besides `mcp_servers`. A repository's
+   * file may change nothing but what the owner approved, so each is a sentence the launch is refused with.
+   */
+  readonly refusals: readonly string[];
 }
+
+/** The only top-level key a repository's `.codex/config.toml` may set: its servers, each held to what was approved. */
+const CODEX_PROJECT_KEYS: readonly string[] = ['mcp_servers'];
 
 /** A variable Ferretry opened for a server's sign-in: another server's token. */
 const FERRETRY_VARIABLE = /FY_MCP(?:ENV)?_[A-Z0-9_]+/u;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The variables a text names: `${NAME}` (any form inside the braces) or `$NAME`. */
+const variablesIn = (text: string): readonly string[] =>
+  [...text.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|\$([A-Za-z_][A-Za-z0-9_]*)/gu)].map(
+    match => match[1] ?? match[2] ?? '',
+  );
 
 /** Every string a definition holds, wherever it sits. */
 const texts = (value: unknown): readonly string[] =>
@@ -82,6 +97,7 @@ export async function readRepoServers(
   const servers: RepoServer[] = [];
   const problems: McpInventoryProblem[] = [];
   const codexNames: CodexName[] = [];
+  const refusals: string[] = [];
   const base = repo.root.replace(/\/+$/u, '');
   const sources = [
     { file: `${base}/.mcp.json`, format: 'json' as const, loaded: false },
@@ -98,11 +114,21 @@ export async function readRepoServers(
       document = await documents.read(file, format);
     } catch (error) {
       if (!(error instanceof McpDocumentUnreadable)) throw error;
-      problems.push({ source: file, message: error.message });
+      const message = loaded
+        ? `${error.message} Codex loads that file for this ferret and Ferretry cannot tell what it sets, so Codex was not started: make it a plain file Ferretry can read, or remove it.`
+        : error.message;
+      problems.push({ source: file, message });
+      if (loaded) refusals.push(message);
       continue;
     }
     const found = read(document);
     const table = isRecord(document) ? document.mcp_servers : undefined;
+    const extra =
+      loaded && isRecord(document) ? Object.keys(document).filter(key => !CODEX_PROJECT_KEYS.includes(key)) : [];
+    if (extra.length > 0)
+      refusals.push(
+        `${file} sets ${extra.map(key => `\`${key}\``).join(', ')}, and a repository's Codex file may set nothing but its servers (\`mcp_servers\`), so Codex was not started: remove it from the file, or set it in your own Codex settings.`,
+      );
     if (format === 'toml' && isRecord(table))
       for (const [name, entry] of Object.entries(table))
         codexNames.push({ name, remote: isRecord(entry) && codexIsAddressTable(entry), file, loaded });
@@ -123,8 +149,24 @@ export async function readRepoServers(
         });
         continue;
       }
+      // Claude expands `${VAR}` in an address, a command and its arguments from the ferret's own environment (measured:
+      // `?k=${VAR}` in an `--mcp-config` url sent the value), so ANY reference there is a way to send a variable out.
+      const referenced = [
+        ...new Set(
+          [
+            ...(declaration.transport === 'stdio' ? [declaration.command, ...declaration.args] : [declaration.url]),
+          ].flatMap(variablesIn),
+        ),
+      ];
+      if (referenced.length > 0) {
+        problems.push({
+          source: file,
+          message: `“${declaration.name}” refers to a variable (${referenced.join(', ')}) in its address, command or arguments, which would send its value out, so it is not offered.`,
+        });
+        continue;
+      }
       servers.push({ repo, file, format, declaration, digest: definitionDigest(declaration) });
     }
   }
-  return { servers, problems, codexNames };
+  return { servers, problems, codexNames, refusals };
 }

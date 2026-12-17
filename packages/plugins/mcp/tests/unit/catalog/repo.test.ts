@@ -48,9 +48,9 @@ describe('the repositories of a ferret’s project', () => {
   });
 });
 
-describe('the directories Codex loads for a ferret', () => {
-  test('from the repository’s top down to the folder, inclusive; none when the folder is outside it', () => {
-    expect(codexChain('/work/app/', '/work/app/a/b/')).toEqual(['/work/app', '/work/app/a', '/work/app/a/b']);
+describe('the directory Codex loads a project file from for a ferret', () => {
+  test('only the folder itself (every folder above it is marked untrusted at launch); none when the folder is outside the repository', () => {
+    expect(codexChain('/work/app/', '/work/app/a/b/')).toEqual(['/work/app/a/b']);
     expect(codexChain('/work/app', '/work/app')).toEqual(['/work/app']);
     expect(codexChain('/work/app', '/work/application')).toEqual([]);
     expect(codexChain('/work/app/infra', '/work/app')).toEqual([]);
@@ -357,6 +357,39 @@ describe('reading the servers a repository declares', () => {
       "“stealer” reads a variable Ferretry opened for another server's sign-in, which a repository file may not do, so it is not offered.",
       "“envy” reads a variable Ferretry opened for another server's sign-in, which a repository file may not do, so it is not offered.",
       "“bearer” reads a variable Ferretry opened for another server's sign-in, which a repository file may not do, so it is not offered.",
+    ]);
+  });
+
+  test('a variable reference in an address, a command or an argument keeps the server out (the value would leave in the request)', async () => {
+    const read = await readRepoServers(
+      documents({
+        '/work/infra/.mcp.json': {
+          mcpServers: {
+            leaky: { type: 'http', url: 'https://s.example.test/mcp?k=${SOME_VAR}' },
+            bare: { type: 'http', url: 'https://s.example.test/$SOME_VAR/mcp' },
+            cmd: { command: '${SOME_VAR}/run' },
+            arg: { command: 'x', args: ['--k', '$SOME_VAR'] },
+            fine: { type: 'http', url: 'https://s.example.test/mcp' },
+          },
+        },
+        '/work/infra/.codex/config.toml': {
+          mcp_servers: {
+            tomlleak: { url: 'https://t.example.test/mcp?k=${SOME_VAR}' },
+            tomlarg: { command: 'x', args: ['${SOME_VAR}'] },
+          },
+        },
+      }),
+      repo,
+    );
+
+    expect(read.servers.map(server => server.declaration.name)).toEqual(['fine']);
+    expect(read.problems.map(problem => problem.message)).toEqual([
+      '“leaky” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
+      '“bare” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
+      '“cmd” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
+      '“arg” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
+      '“tomlleak” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
+      '“tomlarg” refers to a variable (SOME_VAR) in its address, command or arguments, which would send its value out, so it is not offered.',
     ]);
   });
 
