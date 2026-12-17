@@ -175,6 +175,9 @@ export class RoundsService {
           // this very visit is the reviewer's own raise, not something to close.
           const view = await store.needView(task);
           const closed = await store.closedNeeds(task);
+          // A need another seat closed on THIS visit was listed open to every seat of the visit: addressing it again is a success
+          // that writes nothing more (the closure row is the first seat's). One closed on an EARLIER visit is still refused below.
+          const closedNow = await store.closedNeeds(task, { round: round.n, visit: round.visit });
           for (const address of addresses) {
             const place = await store.findingPlace(task, address.finding);
             if (place === undefined)
@@ -187,6 +190,7 @@ export class RoundsService {
               );
             // ...and only a need that is OPEN in the ledger now: not one already closed, not a note, not a duplicate (its need is the one
             // to address). Closing follows the links the dampener stored; it never guesses a sibling from the finding's key.
+            if (closedNow.has(address.finding)) continue;
             const into = view.mergedInto.get(address.finding);
             const why = closed.has(address.finding)
               ? `${address.finding} is already closed`

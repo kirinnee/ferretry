@@ -93,12 +93,16 @@ describe('r6 opus: an address names an OPEN need, never a closed one', () => {
     expect((await r.run())?.state).toBe('passed');
   });
 
-  test('with nothing left open the sentence says so, and a closed id is never re-expanded onto a later case', async () => {
+  test('the same visit saying it again is a no-op success; an id closed on an EARLIER visit is refused with "none" open', async () => {
     const { r, reviewer } = await fourVisits();
     expect(await say(r, reviewer, HEAD_D, resolved('fnd-2'))).toEqual({ status: 200, message: '' });
-    const again = await say(r, reviewer, HEAD_D, resolved('fnd-2'));
-    expect(again.status).toBe(422);
-    expect(again.message).toBe('fnd-2 is already closed; open needs: none');
+    expect(await say(r, reviewer, HEAD_D, resolved('fnd-2'))).toEqual({ status: 200, message: '' }); // closed on THIS visit
+    expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
+    // fnd-1 was closed on visit 2, not this visit (4): still refused, and nothing is re-expanded onto a later case
+    expect(await say(r, reviewer, HEAD_D, resolved('fnd-1'))).toEqual({
+      status: 422,
+      message: 'fnd-1 is already closed; open needs: none',
+    });
   });
 });
 

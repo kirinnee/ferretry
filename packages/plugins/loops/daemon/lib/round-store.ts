@@ -807,14 +807,21 @@ export class RoundStore {
 
   // ── the needs ledger ────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The ids of every finding of the task that a verdict has addressed (closed for good): the only thing that closes a need. */
-  async closedNeeds(task: string): Promise<ReadonlySet<string>> {
+  /**
+   * The ids of every finding of the task that a verdict has addressed (closed for good): the only thing that closes a need. With `on`,
+   * only the ones closed by a verdict of that round and visit (a need another seat closed on this very visit).
+   */
+  async closedNeeds(
+    task: string,
+    on?: { readonly round: number; readonly visit: number },
+  ): Promise<ReadonlySet<string>> {
     const rows = await drain<{ readonly id: string }, string>(
       async after =>
         unwrap(
           await this.db.page<{ readonly id: string }>(
-            `SELECT finding_id AS id FROM need_closures WHERE task = ? AND finding_id > ? ORDER BY finding_id LIMIT ?`,
-            [task, after ?? '', SMALL_PAGE],
+            `SELECT finding_id AS id FROM need_closures
+               WHERE task = ? AND (? IS NULL OR (round = ? AND visit = ?)) AND finding_id > ? ORDER BY finding_id LIMIT ?`,
+            [task, on?.round ?? null, on?.round ?? null, on?.visit ?? null, after ?? '', SMALL_PAGE],
           ),
         ),
       row => row.id,
