@@ -20,6 +20,8 @@ export interface TaskFacts {
   /** The triage's ranked performance parameters as they were written, or `undefined` when it ranked none. */
   readonly performance: { readonly params: readonly string[]; readonly mode: 'absolute' | 'felt' } | undefined;
   readonly specMarkdown: string | undefined;
+  /** The digest (sha-256, hex) of the spec's markdown: the identity of the spec version a round was opened under. */
+  readonly specDigest: string | undefined;
   /** Whether the current spec carries an approval (owner, lead, or "needed none"). Commands run only when it does. */
   readonly specApproved: boolean;
   readonly deadlineMs: number | undefined;
@@ -38,6 +40,8 @@ export interface RoundBoard {
   built(
     task: string,
     sha: string,
+    /** The digest of the approved spec the pass was judged under: the Board refuses a move for a spec that is not current. */
+    spec: string,
   ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
   /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
   note(task: string, by: string, text: string): Promise<void>;
@@ -84,6 +88,14 @@ export interface RoundCi {
   ): Promise<RequiredChecks>;
 }
 
+/** A checkout of ONE commit that commands run in, and its removal. */
+export interface CommandSnapshot {
+  /** Runs ONE command of an APPROVED spec's `Built check` in the checkout, as the lead (its limits, a sealed environment, no secret), killed at `timeoutMs`. It never throws. */
+  run(input: { readonly command: string; readonly timeoutMs: number }): Promise<CommandResult>;
+  /** Removes the checkout. Never throws. */
+  close(): Promise<void>;
+}
+
 /** What a checkpoint command did. `tail` is the last part of its output, already clipped. */
 export interface CommandResult {
   readonly exitCode: number | null;
@@ -95,15 +107,16 @@ export interface RoundCommands {
   /** Whether `folder` is the lead's own work folder or inside it: a command runs only where the lead itself could. */
   reaches(lead: string, folder: string): boolean;
   /**
-   * Runs ONE command of an APPROVED spec's `Built check` in `folder`, as the lead (its limits, a sealed environment, no secret),
-   * killed at `timeoutMs`. It never throws: a command that could not start is a result with no exit code and the reason in `tail`.
+   * Checks out `sha` into a DETACHED worktree of the lead's repository (`git worktree add --detach`), so what a command sees is
+   * exactly that commit whatever the lead's folder does meanwhile. A failure is a sentence.
    */
-  run(input: {
-    readonly lead: string;
-    readonly folder: string;
-    readonly command: string;
-    readonly timeoutMs: number;
-  }): Promise<CommandResult>;
+  open(lead: string, folder: string, sha: string): Promise<Result<CommandSnapshot, string>>;
+}
+
+/** Who makes the model a runtime runs: its model provider's catalogue, else its harness. */
+export interface RoundMakers {
+  /** The maker of the runtime named, or `undefined` when no runtime has that name (the sentence is the caller's). */
+  makerOf(runtime: string): Promise<string | undefined>;
 }
 
 export interface RoundWake {

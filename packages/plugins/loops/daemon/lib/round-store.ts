@@ -46,6 +46,12 @@ export interface RoundRecord {
   readonly missed: boolean;
   /** How many writes this row has taken: a guarded write names the one it read (compare and swap). */
   readonly rev: number;
+  /** The run generation that made this round: a run never reads another generation's rounds. */
+  readonly generation: number;
+  /** The digest of the approved spec the round opened under; a different digest voids the round. */
+  readonly specDigest: string | null;
+  /** How many checkpoints the round has taken (0 before the first): a head visited twice is two visits. */
+  readonly visit: number;
   readonly checkpoint: unknown;
 }
 
@@ -58,6 +64,11 @@ export interface RoleRecord {
   readonly startedAt: number;
   /** When the runner saw this role's ferret no longer live; `null` while it may still be. */
   readonly endedAt?: number | null;
+  /** The run generation that started it. */
+  readonly generation?: number;
+  /** Which seat of the round it fills (`worker`, `reviewer-0`, ...), and the checkpoint visit it was started for. */
+  readonly slot?: string;
+  readonly visit?: number;
 }
 
 /** What may change on a round row. Only the keys named are written. */
@@ -66,23 +77,9 @@ export interface RoundPatch {
   readonly state?: RoundState;
   readonly endedAt?: number;
   readonly missed?: boolean;
+  readonly visit?: number;
   readonly checkpoint?: unknown;
 }
-
-/**
- * WHO MAY WRITE, for the runner. A guarded write lands only while the task's run is still ACTIVE with this generation (a stop
- * or a restart fences every write of the run it ended) and, on a round row, only while the row is still at the `rev` the writer
- * read and not closed (a late result never lands over a later step, and a closed round never reopens). A refused write
- * changes nothing and answers `false`.
- */
-export interface RunGuard {
-  readonly generation: number;
-}
-export interface RoundGuard extends RunGuard {
-  readonly rev: number;
-}
-
-const ACTIVE_RUN = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`;
 
 /** What a finding write answers for each finding: the engine's two ids, nothing of the words. */
 export interface FindingReceipt {
@@ -179,9 +176,10 @@ const RULING_COLUMNS =
   'seq, issue, round, ruled_by AS ruledBy, reason, finding_id AS findingId, evidence_seen AS evidenceSeen';
 
 /** What a findings request IS, for its digest: the operation, the task and the whole normalised submission. */
-export const findingsPayload = (task: string, findings: readonly FindingSubmission[]) => ({
+export const findingsPayload = (task: string, sha: string, findings: readonly FindingSubmission[]) => ({
   op: 'findings',
   task,
+  sha,
   findings,
 });
 /** What a verdict request IS, for its digest. */
@@ -308,25 +306,32 @@ export class RoundStore {
 
   // ── rounds ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Starts round `n` of a task. Starting it again is a no-op: the first row stands. Under a guard, only for the run it names. */
+  /** Starts round `n` of a task. Starting it again is a no-op: the first row stands. (The runner opens rounds through the ledger.) */
   async openRound(
     requestId: string,
-    input: { readonly task: string; readonly n: number; readonly startedAt: number; readonly headSha?: string },
-    guard?: RunGuard,
+    input: {
+      readonly task: string;
+      readonly n: number;
+      readonly startedAt: number;
+      readonly headSha?: string;
+      readonly generation?: number;
+      readonly specDigest?: string;
+    },
   ): Promise<void> {
     await this.store.writeSelf(
       requestId,
       input,
       [
         {
-          sql: `INSERT INTO rounds (task, n, head_sha, state, started_at) SELECT ?, ?, ?, 'building', ?
-                  WHERE ${guard === undefined ? '1' : ACTIVE_RUN} ON CONFLICT (task, n) DO NOTHING`,
+          sql: `INSERT INTO rounds (task, n, head_sha, state, started_at, generation, spec_digest)
+                  VALUES (?, ?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
           params: [
             input.task,
             input.n,
             input.headSha ?? null,
             input.startedAt,
-            ...(guard === undefined ? [] : [input.task, guard.generation]),
+            input.generation ?? 1,
+            input.specDigest ?? null,
           ],
         },
       ],
@@ -336,69 +341,21 @@ export class RoundStore {
 
   /**
    * Changes the named keys of a round, and counts the write in its `rev`. A round that is not there is left alone (the statement
-   * matches no row). Under a `guard` the write lands only for the run and the `rev` it names, on a round that is not closed:
-   * `false` says it did not (and nothing was written, the request stamp included). Without one it is the caller's own write.
+   * matches no row). This is the caller's own write: the runner's writes are the ledger's, under its guard.
    */
-  async updateRound(
-    requestId: string,
-    task: string,
-    n: number,
-    given: RoundPatch,
-    guard?: RoundGuard,
-  ): Promise<boolean> {
-    let patch = given;
-    const sets: string[] = [];
-    const params: unknown[] = [];
-    const put = (column: string, value: unknown): void => {
-      sets.push(`${column} = ?`);
-      params.push(value);
-    };
-    if (patch.headSha !== undefined) put('head_sha', patch.headSha);
-    if (patch.state !== undefined) put('state', patch.state);
-    if (patch.endedAt !== undefined) put('ended_at', patch.endedAt);
-    if (patch.missed !== undefined) put('missed', patch.missed ? 1 : 0);
-    if (patch.checkpoint !== undefined) {
-      const encoded: string | undefined = JSON.stringify(patch.checkpoint);
-      if (encoded === undefined) throw new ApiError(400, 'the checkpoint has no JSON form', 'invalid');
-      const bytes = Buffer.byteLength(encoded, 'utf8');
-      if (bytes > MAX_CHECKPOINT_BYTES)
-        throw new ApiError(
-          400,
-          `the checkpoint of ${task} round ${String(n)} is ${String(bytes)} bytes: more than the ${String(MAX_CHECKPOINT_BYTES)} a round keeps (cut the log, keep the results)`,
-          'invalid',
-        );
-      // What is stored AND digested is the JSON value the text spells (a Date is its string, an undefined member is gone), and a
-      // lone surrogate in it has no UTF-8 and no canonical JSON: it is the caller's 400, never a digest failure.
-      const kept: unknown = JSON.parse(encoded);
-      if (holdsLoneSurrogate(kept))
-        throw new ApiError(
-          400,
-          'the checkpoint holds an unpaired surrogate: it must be well-formed Unicode',
-          'invalid',
-        );
-      patch = { ...given, checkpoint: kept };
-      put('checkpoint', encoded);
-    }
-    if (sets.length === 0) return true;
-    const where =
-      guard === undefined
-        ? { sql: 'task = ? AND n = ?', params: [task, n] }
-        : {
-            sql: `task = ? AND n = ? AND rev = ? AND state != 'closed' AND ${ACTIVE_RUN}`,
-            params: [task, n, guard.rev, task, guard.generation],
-          };
-    const written = await this.store.write(
-      { caller: SELF_CALLER, requestId, payload: { task, n, patch, guard } },
+  async updateRound(requestId: string, task: string, n: number, given: RoundPatch): Promise<void> {
+    const { sets, params, patch } = roundSets(task, n, given);
+    if (sets.length === 0) return;
+    await this.store.write(
+      { caller: SELF_CALLER, requestId, payload: { task, n, patch } },
       [
         {
-          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${where.sql}`,
-          params: [...params, ...where.params],
-          ...(guard === undefined ? {} : { expectChanges: 1 }),
+          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE task = ? AND n = ?`,
+          params: [...params, task, n],
         },
       ],
       { entity: 'round', id: task },
     );
-    return written.ok;
   }
 
   async round(task: string, n: number): Promise<RoundRecord | undefined> {
@@ -439,20 +396,31 @@ export class RoundStore {
     return rows.map(row => row.n);
   }
 
+  /**
+   * The rounds one run generation made, oldest first, WITHOUT their checkpoints: a run judges only its own. A generation has at
+   * most the round cap (5) and two missed rounds before the breaker ends it, so one page holds them all.
+   */
+  async roundsOf(task: string, generation: number): Promise<readonly RoundMeta[]> {
+    const rows = unwrap(
+      await this.db.page<RoundMetaRow>(`${META_SELECT} WHERE task = ? AND generation = ? ORDER BY n LIMIT 100`, [
+        task,
+        generation,
+      ]),
+    );
+    return rows.map(row => ({ ...row, missed: row.missed === 1 }));
+  }
+
   // ── roles: who the engine started, and under which lead ─────────────────────────────────────────────────────────
 
-  /**
-   * Records a role the runner started. Under a guard it is recorded only for the run it names; `false` says the run is over
-   * (the caller stops the ferret it just started, which nothing else knows).
-   */
-  async addRole(requestId: string, role: RoleRecord, guard?: RunGuard): Promise<boolean> {
+  /** Records a role (a ferret the engine started). The runner records its roles through the ledger, with its start intent. */
+  async addRole(requestId: string, role: RoleRecord): Promise<void> {
     await this.store.writeSelf(
       requestId,
       role,
       [
         {
-          sql: `INSERT INTO round_roles (task, round, ferret, role, lead, started_at) SELECT ?, ?, ?, ?, ?, ?
-                  WHERE ${guard === undefined ? '1' : ACTIVE_RUN} ON CONFLICT (task, round, ferret) DO NOTHING`,
+          sql: `INSERT INTO round_roles (task, round, ferret, role, lead, started_at, generation, slot, visit)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, round, ferret) DO NOTHING`,
           params: [
             role.task,
             role.round,
@@ -460,13 +428,14 @@ export class RoundStore {
             role.role,
             role.lead,
             role.startedAt,
-            ...(guard === undefined ? [] : [role.task, guard.generation]),
+            role.generation ?? 1,
+            role.slot ?? '',
+            role.visit ?? 1,
           ],
         },
       ],
       { entity: 'round', id: role.task },
     );
-    return (await this.roleOf(role.task, role.round, role.ferret)) !== undefined;
   }
 
   /** Every role whose ferret was not yet seen ended, oldest first, with the project of the run it belongs to. */
@@ -474,7 +443,7 @@ export class RoundStore {
     return unwrap(
       await this.db.page<RoleRecord & { readonly project: string }>(
         `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.role AS role, r.lead AS lead,
-                  r.started_at AS startedAt, p.project AS project
+                  r.started_at AS startedAt, r.generation AS generation, r.slot AS slot, r.visit AS visit, p.project AS project
              FROM round_roles r JOIN round_runs p ON p.task = r.task
              WHERE r.ended_at IS NULL ORDER BY r.started_at LIMIT ?`,
         [UNENDED_ROLES_MAX],
@@ -500,7 +469,7 @@ export class RoundStore {
   async roleOf(task: string, round: number, ferret: string): Promise<RoleRecord | undefined> {
     const rows = unwrap(
       await this.db.read<RoleRecord>(
-        `SELECT task, round, ferret, role, lead, started_at AS startedAt FROM round_roles
+        `SELECT task, round, ferret, role, lead, started_at AS startedAt, generation, slot, visit FROM round_roles
            WHERE task = ? AND round = ? AND ferret = ? LIMIT 1`,
         [task, round, ferret],
       ),
@@ -514,7 +483,7 @@ export class RoundStore {
       async after =>
         unwrap(
           await this.db.page<RoleRecord>(
-            `SELECT task, round, ferret, role, lead, started_at AS startedAt FROM round_roles
+            `SELECT task, round, ferret, role, lead, started_at AS startedAt, generation, slot, visit FROM round_roles
                WHERE task = ? AND round = ? AND ferret > ? ORDER BY ferret LIMIT ?`,
             [task, round, after ?? '', SMALL_PAGE],
           ),
@@ -582,43 +551,45 @@ export class RoundStore {
     input: {
       readonly task: string;
       readonly round: number;
+      /** The commit the reviewer read: the round's head must still be it, inside the transaction. */
+      readonly sha: string;
       readonly findings: readonly FindingSubmission[];
     },
   ): Promise<Result<Landed, WriteRefusal>> {
-    const { task, round } = input;
+    const { task, round, sha } = input;
     const reviewer = stamp.caller;
     // The ONE id of this write: its rows carry it and its request record keeps it, so the receipt is these rows and no others.
     const write = crypto.randomUUID();
     const room = `(SELECT count(*) FROM findings WHERE task = ? AND round = ?) < ?`;
-    const reviewing = `EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND state = 'reviewing'
+    const reviewing = `EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND state = 'reviewing' AND head_sha = ?
                                  AND n = (SELECT max(n) FROM rounds WHERE task = ?))`;
     const statements: Statement[] = input.findings.flatMap((finding): Statement[] => {
       const { issue, ...words } = finding;
       const json = JSON.stringify(words);
-      const common = [reviewer, finding.lens, write, json] as const;
-      const guard = [task, round, MAX_FINDINGS_PER_ROUND, task, round, task] as const;
+      const common = [reviewer, finding.lens, write, json, sha] as const;
+      const guard = [task, round, MAX_FINDINGS_PER_ROUND, task, round, sha, task] as const;
       if (issue !== undefined)
         return [
           {
             sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
-                    SELECT ?, ?, id, ?, ?, ?, ?, (SELECT head_sha FROM rounds WHERE task = ? AND n = ?)
+                    SELECT ?, ?, id, ?, ?, ?, ?, ?
                       FROM issues WHERE id = ? AND task = ? AND ${room} AND ${reviewing}`,
-            params: [task, round, ...common, task, round, issue, task, ...guard],
+            params: [task, round, ...common, issue, task, ...guard],
             expectChanges: 1,
           },
         ];
       return [
         {
           sql: `INSERT INTO issues (task, first_round) SELECT ?, ? WHERE ${reviewing}`,
-          params: [task, round, task, round, task],
+          params: [task, round, task, round, sha, task],
           expectChanges: 1,
         },
         {
           sql: `INSERT INTO findings (task, round, issue, reviewer, lens, write_id, json, sha)
-                  SELECT ?, ?, id, ?, ?, ?, ?, (SELECT head_sha FROM rounds WHERE task = ? AND n = ?)
+                  SELECT ?, ?, id, ?, ?, ?, ?, ?
                     FROM issues WHERE seq = (SELECT max(seq) FROM issues)
                     AND ${room} AND ${reviewing}`,
-          params: [task, round, ...common, task, round, ...guard],
+          params: [task, round, ...common, ...guard],
           expectChanges: 1,
         },
       ];
@@ -628,7 +599,7 @@ export class RoundStore {
         {
           caller: reviewer,
           requestId: stamp.requestId,
-          payload: findingsPayload(task, input.findings),
+          payload: findingsPayload(task, sha, input.findings),
           result: JSON.stringify({ task, round, write }),
         },
         statements,
@@ -931,16 +902,63 @@ interface RoundMetaRow {
   readonly endedAt: number | null;
   readonly missed: number;
   readonly rev: number;
+  readonly generation: number;
+  readonly specDigest: string | null;
+  readonly visit: number;
 }
 interface RoundRecordRow extends RoundMetaRow {
   readonly checkpoint: string | null;
 }
 
-const META_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, rev FROM rounds`;
-const ROUND_SELECT = `SELECT task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, rev, checkpoint FROM rounds`;
+const META_COLUMNS = `task, n, head_sha AS headSha, state, started_at AS startedAt, ended_at AS endedAt, missed, rev,
+  generation, spec_digest AS specDigest, visit`;
+const META_SELECT = `SELECT ${META_COLUMNS} FROM rounds`;
+const ROUND_SELECT = `SELECT ${META_COLUMNS}, checkpoint FROM rounds`;
 
 const roundOf = (row: RoundRecordRow): RoundRecord => ({
   ...row,
   missed: row.missed === 1,
   checkpoint: row.checkpoint === null ? null : (JSON.parse(row.checkpoint) as unknown),
 });
+
+/**
+ * The SET list of a round write: only the keys named, the checkpoint checked (a size the row keeps, well-formed Unicode) and as
+ * the JSON text it stores. `patch` is what is stored AND digested: the value the checkpoint's text spells.
+ */
+export const roundSets = (
+  task: string,
+  n: number,
+  given: RoundPatch,
+): { readonly sets: readonly string[]; readonly params: readonly unknown[]; readonly patch: RoundPatch } => {
+  let patch = given;
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  const put = (column: string, value: unknown): void => {
+    sets.push(`${column} = ?`);
+    params.push(value);
+  };
+  if (patch.headSha !== undefined) put('head_sha', patch.headSha);
+  if (patch.state !== undefined) put('state', patch.state);
+  if (patch.endedAt !== undefined) put('ended_at', patch.endedAt);
+  if (patch.missed !== undefined) put('missed', patch.missed ? 1 : 0);
+  if (patch.visit !== undefined) put('visit', patch.visit);
+  if (patch.checkpoint !== undefined) {
+    const encoded: string | undefined = JSON.stringify(patch.checkpoint);
+    if (encoded === undefined) throw new ApiError(400, 'the checkpoint has no JSON form', 'invalid');
+    const bytes = Buffer.byteLength(encoded, 'utf8');
+    if (bytes > MAX_CHECKPOINT_BYTES)
+      throw new ApiError(
+        400,
+        `the checkpoint of ${task} round ${String(n)} is ${String(bytes)} bytes: more than the ${String(MAX_CHECKPOINT_BYTES)} a round keeps (cut the log, keep the results)`,
+        'invalid',
+      );
+    // What is stored AND digested is the JSON value the text spells (a Date is its string, an undefined member is gone), and a
+    // lone surrogate in it has no UTF-8 and no canonical JSON: it is the caller's 400, never a digest failure.
+    const kept: unknown = JSON.parse(encoded);
+    if (holdsLoneSurrogate(kept))
+      throw new ApiError(400, 'the checkpoint holds an unpaired surrogate: it must be well-formed Unicode', 'invalid');
+    patch = { ...given, checkpoint: kept };
+    put('checkpoint', encoded);
+  }
+  return { sets, params, patch };
+};

@@ -147,4 +147,52 @@ export const LOOPS_SCHEMA: readonly string[] = [
   // When the runner saw a role's ferret no longer live (never cleared): the ceilings scan only roles with no `ended_at`.
   'ALTER TABLE round_roles ADD COLUMN ended_at INTEGER',
   'CREATE INDEX round_roles_unended ON round_roles (started_at) WHERE ended_at IS NULL',
+  // E10 fix 2 (appended): THE EPOCH. A round, a role and a start intent carry the GENERATION of the run that made them, and a run
+  // reads only its own generation (a restart never judges, resumes or counts an old one). `spec_digest` is the approved spec's
+  // digest when the round opened; `visit` counts the round's checkpoints (a head moved under it is a new visit).
+  'ALTER TABLE rounds ADD COLUMN generation INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE rounds ADD COLUMN spec_digest TEXT',
+  'ALTER TABLE rounds ADD COLUMN visit INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE round_roles ADD COLUMN generation INTEGER NOT NULL DEFAULT 1',
+  "ALTER TABLE round_roles ADD COLUMN slot TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE round_roles ADD COLUMN visit INTEGER NOT NULL DEFAULT 1',
+  // A START INTENT: what a role will be started with (request id, runtime, the exact prompt) and the head the work starts FROM,
+  // persisted BEFORE the launch. A replay launches this row and never re-reads the head; `ferret` is set when the launch lands.
+  `CREATE TABLE round_starts (
+     task TEXT NOT NULL,
+     round INTEGER NOT NULL,
+     slot TEXT NOT NULL,
+     visit INTEGER NOT NULL,
+     generation INTEGER NOT NULL,
+     role TEXT NOT NULL CHECK (role IN (${words(ROUND_ROLES)})),
+     request_id TEXT NOT NULL,
+     runtime TEXT NOT NULL,
+     title TEXT NOT NULL,
+     prompt TEXT NOT NULL,
+     base_sha TEXT NOT NULL,
+     ferret TEXT,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (task, round, slot, visit)) WITHOUT ROWID`,
+  // THE OUTBOX: what the runner tells (a board built move, a note, a wake). A row is written in the SAME transaction as the
+  // decision or the head move it is about, and delivered afterwards, each part recorded as done, until it lands. Keyed
+  // (task, generation, round, visit, kind).
+  `CREATE TABLE round_outbox (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     visit INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     terminal INTEGER NOT NULL CHECK (terminal IN (0,1)),
+     recipient TEXT NOT NULL,
+     message TEXT NOT NULL,
+     built TEXT,
+     noted INTEGER NOT NULL DEFAULT 0,
+     sent INTEGER NOT NULL DEFAULT 0,
+     tries INTEGER NOT NULL DEFAULT 0,
+     done INTEGER NOT NULL DEFAULT 0,
+     voided TEXT,
+     created_at INTEGER NOT NULL)`,
+  'CREATE UNIQUE INDEX round_outbox_key ON round_outbox (task, generation, round, visit, kind)',
+  'CREATE INDEX round_outbox_pending ON round_outbox (seq) WHERE done = 0',
 ];

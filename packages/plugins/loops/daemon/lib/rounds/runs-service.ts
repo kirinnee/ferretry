@@ -14,7 +14,7 @@ import {
 } from '../../../contract/index.ts';
 import { type LoopCaller, callerKey } from '../caller.ts';
 import { LoopsStoreError } from '../store.ts';
-import type { RoundBoard, RoundCommands, RoundFerrets, RoundLimits } from './ports.ts';
+import type { RoundBoard, RoundCommands, RoundFerrets, RoundLimits, RoundMakers } from './ports.ts';
 import { RoundRunner } from './runner.ts';
 import type { RunStore } from './run-store.ts';
 
@@ -24,6 +24,8 @@ export interface RunsServiceDeps {
   readonly ferrets: RoundFerrets;
   readonly limits: RoundLimits;
   readonly commands: Pick<RoundCommands, 'reaches'>;
+  /** Who makes each reviewer runtime: two reviewers of one maker are refused. */
+  readonly makers: RoundMakers;
   readonly runner: RoundRunner;
   readonly nowMs: () => number;
   /** Asks the job to look now instead of at its next tick. Never throws. */
@@ -79,6 +81,7 @@ export class RunsService {
     const problems = [...RoundRunner.configProblems(facts, config)];
     if (!this.deps.commands.reaches(lead, config.folder))
       problems.push(`${config.folder} is not ${lead}'s work folder or inside it: checks run only where the lead could`);
+    problems.push(...(await this.makerProblems(config.runtimes.reviewers)));
     if (problems.length > 0) throw new ApiError(422, `${task} cannot start rounds: ${problems.join('; ')}`, 'invalid');
     const gate = await this.deps.limits.gate(facts.project);
     if (!gate.open) throw new ApiError(409, `no round may start now: ${gate.reason}`, 'conflict');
@@ -102,6 +105,26 @@ export class RunsService {
     if (row === undefined) throw new ApiError(500, `${task}'s run was not stored`, 'internal');
     this.deps.kick();
     return row;
+  }
+
+  /**
+   * The model's rule: two reviewers are of DIFFERENT MAKERS (a second pair of eyes from the same maker finds what the first
+   * did). Each runtime's maker is read from Runtimes' published catalogue; a runtime nobody can name a maker for is refused,
+   * since "different" cannot be shown.
+   */
+  private async makerProblems(reviewers: readonly string[]): Promise<readonly string[]> {
+    if (reviewers.length < 2) return [];
+    const makers = await Promise.all(reviewers.map(async runtime => await this.deps.makers.makerOf(runtime)));
+    const unknown = reviewers.filter((_runtime, at) => makers[at] === undefined);
+    if (unknown.length > 0)
+      return [
+        `the maker of ${unknown.join(', ')} is not known (no such runtime): two reviewers must be of different makers`,
+      ];
+    return new Set(makers).size === reviewers.length
+      ? []
+      : [
+          `the two reviewers must be of different makers, and ${reviewers.join(' and ')} are both made by ${String(makers[0])}`,
+        ];
   }
 
   async stop(caller: LoopCaller, rawTask: string, request: RoundStopRequest): Promise<RoundRunRow> {

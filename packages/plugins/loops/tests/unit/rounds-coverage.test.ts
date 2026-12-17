@@ -8,16 +8,35 @@ import {
   commandsAdapter,
   ferretsAdapter,
   limitsAdapter,
+  makersAdapter,
   wakeAdapter,
 } from '../../daemon/lib/rounds/adapters.ts';
 import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
 import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
-import { HEAD_A, facts } from '../support/rounds-facts.ts';
+import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
+import { HEAD_A, SPEC, digestOf, facts } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
 
 /** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
 const PASS_THROUGH = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) } as never;
+
+/** A fake spawn's answer to git (the checkout of the commit and its removal). */
+const GIT_OK = async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' });
+
+/** One command in a snapshot of a commit: opened, run, closed. */
+const exec = async (
+  commands: RoundCommands,
+  input: { lead: string; folder: string; command: string; timeoutMs: number },
+): Promise<CommandResult> => {
+  const snapshot = await commands.open(input.lead, input.folder, HEAD_A);
+  if (!snapshot.ok) return { exitCode: null, timedOut: false, tail: snapshot.error };
+  try {
+    return await snapshot.value.run({ command: input.command, timeoutMs: input.timeoutMs });
+  } finally {
+    await snapshot.value.close();
+  }
+};
 
 const spec = (done: string, built: string): string => `## Done when\n\n${done}\n\n## Built check\n\n${built}\n`;
 
@@ -83,12 +102,10 @@ describe('the status words', () => {
 
 /** Plants a round straight into the rows, as a crashed or older runner could have left it. */
 const plant = (r: Rig, state: string, checkpoint: string | null, head: string | null = HEAD_A): void => {
-  r.w.db.exec('INSERT INTO rounds (task, n, head_sha, state, started_at, checkpoint) VALUES (?, 1, ?, ?, 1, ?)', [
-    'F12',
-    head,
-    state,
-    checkpoint,
-  ]);
+  r.w.db.exec(
+    'INSERT INTO rounds (task, n, head_sha, state, started_at, checkpoint, spec_digest) VALUES (?, 1, ?, ?, 1, ?, ?)',
+    ['F12', head, state, checkpoint, digestOf(SPEC)],
+  );
 };
 
 describe('the runner on rows that are not what it wrote', () => {
@@ -217,6 +234,18 @@ describe('the wiring', () => {
 });
 
 describe('the adapters over the plugins', () => {
+  test('the makers adapter names a runtime’s model provider, else its harness; an unknown runtime has none; a plugin that is off throws', async () => {
+    const catalog = [
+      { id: 'glm-code', harness: 'claude-code', models: { catalog: { id: 'zai' } } },
+      { id: 'claude-plain', harness: 'claude-code' },
+    ];
+    const makers = makersAdapter(() => ({ catalog: async () => catalog }) as never);
+    expect(await makers.makerOf('glm-code')).toBe('zai');
+    expect(await makers.makerOf('claude-plain')).toBe('claude-code');
+    expect(await makers.makerOf('nothing')).toBeUndefined();
+    await expect(makersAdapter(() => undefined).makerOf('x')).rejects.toThrow('Runtimes is not running');
+  });
+
   test('the board adapter reads facts, writes a note as the lead, and says the stage move is not there', async () => {
     const acted: unknown[] = [];
     const view = {
@@ -234,7 +263,7 @@ describe('the adapters over the plugins', () => {
     const adapter = boardAdapter(() => api as never);
     expect((await adapter.facts('F12'))?.holder).toBe('fy-lead');
     expect(await adapter.facts('F99')).toBeUndefined();
-    expect(await adapter.built('F12', HEAD_A)).toMatchObject({ moved: false });
+    expect(await adapter.built('F12', HEAD_A, 'digest')).toMatchObject({ moved: false });
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
@@ -343,6 +372,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
       end = resolve;
     });
     const spawn = {
+      run: GIT_OK,
       start: () => ({
         stdout: broken,
         stderr: new ReadableStream({ start: c => c.close() }),
@@ -353,7 +383,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
       }),
     } as unknown as SpawnPort;
     const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
-    const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1 });
+    const pending = exec(commands, { lead: 'l', folder: '/w', command: 'x', timeoutMs: 1 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers[0]?.(); // the timeout: its kill throws and is ignored
     end(3);
@@ -371,6 +401,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
       },
     });
     const spawn = {
+      run: GIT_OK,
       start: () => ({
         stdout: open,
         stderr: new ReadableStream({ start: c => c.close() }),
@@ -379,7 +410,7 @@ describe('a command that outlives its pipes or breaks its stream', () => {
       }),
     } as unknown as SpawnPort;
     const commands = commandsAdapter({ spawn, clock: time.clock, work: () => root, placement: () => PASS_THROUGH });
-    const pending = commands.run({ lead: 'l', folder: '/w', command: 'x', timeoutMs: 1000 });
+    const pending = exec(commands, { lead: 'l', folder: '/w', command: 'x', timeoutMs: 1000 });
     await new Promise(resolve => setTimeout(resolve, 5));
     time.timers.at(-1)?.(); // the pipe grace runs out
     const result = await pending;

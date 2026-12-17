@@ -105,7 +105,7 @@ export class RoundsService {
       const reviewer = callerKey(caller);
       // A request this caller already made answers where it FIRST landed, whatever the round has done since; the same id with
       // anything else (another task, another operation, another word) is a conflict. Both are settled before the round is looked at.
-      const payload = findingsPayload(task, request.findings);
+      const payload = findingsPayload(task, request.sha, request.findings);
       const landed = await store.replayOf(reviewer, requestId, payload);
       if (landed !== undefined) return await this.receipt(landed);
       return await orLanded(
@@ -114,6 +114,11 @@ export class RoundsService {
         async () => {
           const round = await this.roundOf(caller, task);
           this.underReview(task, round);
+          // A finding is about a commit: the one the reviewer read must still be the head (the store checks it again in its transaction).
+          if (round.headSha !== request.sha)
+            throw conflict(
+              `the head of ${task} is ${round.headSha ?? 'not set yet'}, not ${request.sha}: review the head and send your findings on it`,
+            );
           for (const finding of request.findings) {
             if (finding.issue !== undefined && !(await store.hasIssue(task, finding.issue)))
               throw new ApiError(
@@ -124,7 +129,7 @@ export class RoundsService {
           }
           const written = await store.submitFindings(
             { caller: reviewer, requestId },
-            { task, round: round.n, findings: request.findings },
+            { task, round: round.n, sha: request.sha, findings: request.findings },
           );
           if (!written.ok)
             throw conflict(

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HEAD_0, HEAD_A, HEAD_B, HEAD_C, facts } from '../support/rounds-facts.ts';
+import { HEAD_0, HEAD_A, HEAD_B, HEAD_C, SPEC, digestOf, facts } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const green = (head: string) => ({
@@ -28,10 +28,17 @@ describe('a restarted run is a new run, never a replay of the old one (R1: 5 / O
       at: r.fakes.now,
     });
     expect((await r.run())?.generation).toBe(2);
-    await r.ticks(5);
+    // the new generation reads none of the old one's rounds: it opens a round of its own and misses two of its own
+    await r.ticks(2);
+    r.fakes.advance(91 * 60_000);
+    await r.ticks(3);
+    r.fakes.advance(91 * 60_000);
+    await r.ticks(3);
     expect((await r.run())?.state).toBe('tripped');
-    expect(r.fakes.notes.length - notes).toBe(1);
+    expect((await r.round(3))?.generation).toBe(2);
+    expect(r.fakes.notes.length - notes).toBeGreaterThanOrEqual(1);
     expect(toLead(r).length - wakes).toBe(1);
+    expect(r.fakes.sent.map(each => each.sendId)).toContain('round:F12:g2:4:trip');
     expect(r.fakes.warnings).toEqual([]);
   });
 
@@ -49,10 +56,10 @@ describe('a restarted run is a new run, never a replay of the old one (R1: 5 / O
       config: CONFIG,
       at: r.fakes.now,
     });
-    // the second run opens round 2 and builds on HEAD_A
+    // the second run reads nothing of the first one's rounds: it opens round 2 and builds it (a builder, not a fixer)
     await r.ticks(1);
     await r.ticks(1);
-    r.fakes.end(r.fakes.ferretOf(2, 'fixer'));
+    r.fakes.end(r.fakes.ferretOf(2, 'builder'));
     r.fakes.head = { ok: true, value: HEAD_B };
     r.fakes.checks = green(HEAD_B);
     await r.ticks(2);
@@ -103,6 +110,7 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
 
   test('"a required check still has no result" after a push is told again too', async () => {
     const r = await rig();
+    r.fakes.roleMs = 3 * 60 * 60_000; // a reviewer's clock runs from its own start: let it outlive two checks windows
     r.fakes.required = { kind: 'required', names: ['lint'] };
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'ready');
@@ -133,24 +141,43 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     expect(toLead(r)).toEqual([]);
     await r.ticks(1); // taken
     expect(toLead(r).length).toBe(1);
-    expect(r.fakes.sent[0]?.sendId).toMatch(/^round:F12:g1:1:v1:said:1$/u);
+    expect(r.fakes.sent[0]?.sendId).toMatch(/^round:F12:g1:1:v1:wait:[0-9a-f]{16}$/u);
     await r.ticks(3);
     expect(toLead(r).length).toBe(1);
     expect(r.fakes.notes.filter(note => note.includes('rate limited')).length).toBe(1);
   });
 
-  test('a lead that never takes the line is tried a few times and then left to the note', async () => {
+  test('a lead that keeps refusing the line is tried every tick, never recorded as delivered, and told once it takes it', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'ready');
     r.fakes.checks = { kind: 'unknown', why: 'rate limited' };
     r.fakes.wakeRefusals = 1000;
     await r.ticks(20);
-    expect(1000 - r.fakes.wakeRefusals).toBe(6); // MAX_SEND_TRIES attempts, then the note stands alone
+    expect(1000 - r.fakes.wakeRefusals).toBeGreaterThanOrEqual(15);
+    expect(toLead(r)).toEqual([]);
     expect(r.fakes.notes.filter(note => note.includes('rate limited')).length).toBe(1);
+    r.fakes.wakeRefusals = 0;
+    await r.ticks(1);
+    expect(toLead(r).length).toBe(1);
+    await r.ticks(3);
+    expect(toLead(r).length).toBe(1);
   });
 
-  test('the 21st distinct outage is told, and replaces the oldest line, not the newest', async () => {
+  test('a line nobody takes for a day is given up on, and the row says why', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r, HEAD_A);
+    await review(r, reviewer, 1, HEAD_A, 'ready');
+    r.fakes.checks = { kind: 'unknown', why: 'rate limited' };
+    r.fakes.wakeRefusals = 1000;
+    await r.ticks(3);
+    r.fakes.advance(25 * 60 * 60_000);
+    await r.ticks(1);
+    const rows = await r.ledger.outboxOf('F12');
+    expect(rows.find(row => row.kind.startsWith('wait:'))?.voided).toContain('within a day');
+  });
+
+  test('every distinct outage is told once, each under its own send id', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'ready');
@@ -161,11 +188,7 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     const said = toLead(r);
     expect(said.length).toBe(21);
     expect(said.at(-1)).toContain('outage 21');
-    expect(r.fakes.sent.at(-1)?.sendId).toBe('round:F12:g1:1:v1:said:21');
-    const kept = checkpointOf<{ said: { id: number; line: string }[] }>(await r.round()).said;
-    expect(kept.length).toBe(20);
-    expect(kept.map(each => each.id)).toEqual(Array.from({ length: 20 }, (_, index) => index + 2));
-    expect(kept.at(-1)?.line).toContain('outage 21');
+    expect(new Set(r.fakes.sent.map(each => each.sendId)).size).toBe(21);
     // the same outage again is not told again
     await r.ticks(2);
     expect(toLead(r).length).toBe(21);
@@ -316,7 +339,9 @@ describe('a late result never lands over a stop (R1: G3)', () => {
     release();
     await step;
     expect((await round(r))?.state).toBe('closed');
-    expect((await round(r))?.headSha).toBe(HEAD_0);
+    // nothing the late checkpoint did was kept; the head the builder started from lives in its intent
+    expect((await round(r))?.headSha).toBeNull();
+    expect((await r.ledger.starts('F12', 1))[0]?.baseSha).toBe(HEAD_0);
     expect((await r.run())?.state).toBe('stopped');
     // a new run does not pick up the abandoned checkpoint: it opens round 2
     await r.runs.start('fy-lead', 'start-2', {
@@ -372,18 +397,9 @@ describe('a late result never lands over a stop (R1: G3)', () => {
     const before = await round(r);
     expect(before?.state).toBe('closed');
     // a step of the old run that read the round before the stop
-    expect(
-      await r.rounds.updateRound(
-        'late',
-        'F12',
-        1,
-        { state: 'reviewing' },
-        { generation: 1, rev: (before?.rev ?? 0) - 1 },
-      ),
-    ).toBe(false);
-    expect(
-      await r.rounds.updateRound('late-2', 'F12', 1, { state: 'reviewing' }, { generation: 1, rev: before?.rev ?? 0 }),
-    ).toBe(false);
+    const epoch = { task: 'F12', generation: 1, n: 1, rev: (before?.rev ?? 0) - 1, spec: before?.specDigest ?? '' };
+    expect(await r.ledger.step(epoch, 'late', { state: 'reviewing' }, 1)).toBe(false);
+    expect(await r.ledger.step({ ...epoch, rev: before?.rev ?? 0 }, 'late-2', { state: 'reviewing' }, 1)).toBe(false);
     expect((await round(r))?.state).toBe('closed');
   });
 });
@@ -461,7 +477,7 @@ describe('the ceilings count every live role (R1: G7)', () => {
       "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F99', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
       [JSON.stringify(CONFIG)],
     );
-    await r.rounds.openRound('o99', { task: 'F99', n: 1, startedAt: 1 });
+    await r.rounds.openRound('o99', { task: 'F99', n: 1, startedAt: 1, specDigest: digestOf(SPEC) });
     await r.rounds.addRole('r99', {
       task: 'F99',
       round: 1,
@@ -486,7 +502,7 @@ describe('a round is only built when the head moved from where its worker starte
       f.head = { ok: true, value: HEAD_A };
     });
     await r.ticks(2);
-    expect((await round(r))?.headSha).toBe(HEAD_A); // the baseline, written before the worker started
+    expect((await r.ledger.starts('F12', 1))[0]?.baseSha).toBe(HEAD_A); // the baseline, saved with the intent before the worker started
     r.fakes.end(r.fakes.ferretOf(1, 'builder'));
     r.fakes.checks = green(HEAD_A);
     await r.ticks(1);
@@ -502,7 +518,7 @@ describe('a round is only built when the head moved from where its worker starte
     await r.ticks(2); // missed, then round 2 opens
     r.fakes.head = { ok: true, value: HEAD_A }; // the lead pushed between the rounds
     await r.ticks(1);
-    expect((await r.round(2))?.headSha).toBe(HEAD_A);
+    expect((await r.ledger.starts('F12', 2))[0]?.baseSha).toBe(HEAD_A);
     expect(r.fakes.started.at(-1)?.requestId).toBe('round:F12:2:builder'); // nothing reached review yet: still a builder
     r.fakes.end(r.fakes.ferretOf(2, 'builder')); // and it changed nothing
     await r.ticks(1);

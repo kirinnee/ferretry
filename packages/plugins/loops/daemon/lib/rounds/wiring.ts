@@ -7,6 +7,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
@@ -22,8 +23,10 @@ import {
   ferretsAdapter,
   gitAdapter,
   limitsAdapter,
+  makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { Ledger } from './ledger.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -48,6 +51,7 @@ export function buildRounds(input: {
   readonly pulls: () => PullsApi | undefined;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
+  readonly runtimes: () => RuntimesApi | undefined;
 }): RoundsWiring {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -70,6 +74,7 @@ export function buildRounds(input: {
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
+    ledger: new Ledger(input.store, input.db),
     board,
     ferrets,
     git: gitAdapter(host),
@@ -86,6 +91,7 @@ export function buildRounds(input: {
     ferrets,
     limits,
     commands,
+    makers: makersAdapter(input.runtimes),
     runner,
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),

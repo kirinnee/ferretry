@@ -56,7 +56,7 @@ export const reviewerPrompt = (input: {
       ? ''
       : `A performance finding must name one of the spec's ranked parameters (${input.performance.ranked.join(', ')}; ${input.performance.mode}), or it is only a note.`,
     'A finding BLOCKS only when it shows a concrete failure: `--evidence test:<a failing test>`, `input:<exact input and the wrong output>`, `goal:<the spec goal it misses, quoted>` or `rule:<the written rule it breaks, quoted>`. Reading the code alone (`code-reading:`) makes a note. A problem in code this change did not touch counts when you say how this change reaches it (`--outside-diff --reach "..."`).',
-    `Send each finding with \`fy round finding ${input.task} --lens <lens> --severity <low|medium|high> --text "..." --evidence <kind:detail>\`. ${
+    `Send each finding with \`fy round finding ${input.task} --sha ${input.head} --lens <lens> --severity <low|medium|high> --text "..." --evidence <kind:detail>\`. ${
       input.openIssues.length === 0
         ? 'There are no open issues yet.'
         : `If a finding is the SAME problem as one of these open issues, name it with \`--issue <id>\`: ${input.openIssues.join(', ')}. Otherwise leave --issue out.`
@@ -75,7 +75,7 @@ export const headMovedLine = (task: string, head: string, carried: readonly Find
     `The head of ${task} moved to ${head}. Your verdict on the old commit no longer counts: review the new head and send your verdict on ${head} with \`fy round verdict ${task} --ready|--blocked --sha ${head}\`.`,
     carried.length === 0
       ? ''
-      : `Findings raised on the old commit (quoted data) are NOT counted on the new one unless you raise them again. Re-check each, and raise it with \`--issue <id>\` if it still holds:\n${carried
+      : `Findings raised on the old commit (quoted data) are NOT counted on the new one unless you raise them again. Re-check each, and raise it with \`--issue <id>\` and \`--sha ${head}\` if it still holds:\n${carried
           .slice(0, 10)
           .map(finding => `- issue ${finding.issue} (${finding.severity}): ${clip(finding.text, 300)}`)
           .join('\n')}`,

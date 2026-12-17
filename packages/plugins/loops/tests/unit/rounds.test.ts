@@ -60,11 +60,38 @@ async function rig(state = 'reviewing') {
   return { w, store, post };
 }
 
+describe('a finding is about the commit the reviewer read (GPT 6)', () => {
+  test('a head that moved since is a conflict at the door, and inside the transaction when it moves in between', async () => {
+    const { w, post, store } = await rig();
+    w.as(w.helper);
+    // at the door: the reviewer read B, the head is A
+    const wrong = await post(`/v1/rounds/${TASK}/findings`, { sha: NEXT_HEAD, findings: [FINDING] });
+    expect(wrong.status).toBe(409);
+    expect(wrong.json<{ error: string }>().error).toContain(HEAD);
+    // in the transaction: the service passed the check on A, then the head moved to B before the insert
+    await store.updateRound('move', TASK, 1, { headSha: NEXT_HEAD });
+    const late = await store.submitFindings(
+      { caller: 'fy-helper', requestId: 'late' },
+      { task: TASK, round: 1, sha: HEAD, findings: [FINDING] as never },
+    );
+    expect(late.ok).toBe(false);
+    expect(await store.findings(TASK, 1, NEXT_HEAD)).toEqual([]); // nothing of A's is on B
+    expect(await store.findings(TASK, 1)).toEqual([]);
+    // a finding on the head that IS current lands, stamped with it
+    const fine = await post(`/v1/rounds/${TASK}/findings`, { sha: NEXT_HEAD, findings: [FINDING] });
+    expect(fine.status).toBe(200);
+    expect(await store.findings(TASK, 1, NEXT_HEAD)).toHaveLength(1);
+  });
+});
+
 describe('a reviewer sends findings', () => {
   test('the engine mints the finding id and a new issue, and the reviewer is named by the credential', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    const answer = await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING, { ...FINDING, text: 'another' }] });
+    const answer = await post(`/v1/rounds/${TASK}/findings`, {
+      sha: HEAD,
+      findings: [FINDING, { ...FINDING, text: 'another' }],
+    });
     expect(answer.status).toBe(200);
     const json = answer.json<FindingsAnswer>();
     expect(json.round).toBe(1);
@@ -82,41 +109,47 @@ describe('a reviewer sends findings', () => {
   test("naming an issue it was handed reuses it, and an issue that is not the task's is refused", async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] });
-    const again = await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, issue: 'iss-1' }] });
+    await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] });
+    const again = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, issue: 'iss-1' }] });
     expect(again.json<FindingsAnswer>().findings[0]?.issue).toBe('iss-1');
-    const other = await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, issue: 'iss-99' }] });
+    const other = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, issue: 'iss-99' }] });
     expect(other.status).toBe(422);
     // an issue of ANOTHER task is not this task's
     w.db.exec("INSERT INTO issues (task, first_round) VALUES ('F99', 1)");
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, issue: 'iss-2' }] })).status).toBe(
-      422,
-    );
+    expect(
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, issue: 'iss-2' }] })).status,
+    ).toBe(422);
     await w.host.stop();
   });
 
   test('a reviewer never sends an id or a name: both are refused by the shape', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, id: 'mine' }] })).status).toBe(400);
     expect(
-      (await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, reviewer: 'someone' }] })).status,
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, id: 'mine' }] })).status,
     ).toBe(400);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, text: '   ' }] })).status).toBe(400);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [] })).status).toBe(400);
+    expect(
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, reviewer: 'someone' }] }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, text: '   ' }] })).status,
+    ).toBe(400);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [] })).status).toBe(400);
     await w.host.stop();
   });
 
   test('a retry with the same request id answers the same findings and makes no more', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    const first = await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-1');
-    const second = await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-1');
+    const first = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-1');
+    const second = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-1');
     expect(second.json<FindingsAnswer>()).toEqual(first.json<FindingsAnswer>());
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(1);
     // the same id for something else is the caller's mistake
     expect(
-      (await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, text: 'different' }] }, 'req-1')).status,
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [{ ...FINDING, text: 'different' }] }, 'req-1'))
+        .status,
     ).toBe(409);
     await w.host.stop();
   });
@@ -124,9 +157,9 @@ describe('a reviewer sends findings', () => {
   test('a retry still answers after the round has moved on', async () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
-    const first = await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-2');
+    const first = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-2');
     await store.updateRound('state-2', TASK, 1, { state: 'judging' });
-    const retry = await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-2');
+    const retry = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-2');
     expect(retry.status).toBe(200);
     expect(retry.json<FindingsAnswer>()).toEqual(first.json<FindingsAnswer>());
     await w.host.stop();
@@ -136,7 +169,7 @@ describe('a reviewer sends findings', () => {
     for (const state of ['building', 'judging', 'closed']) {
       const { w, post } = await rig(state);
       w.as(w.helper);
-      expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status).toBe(409);
+      expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status).toBe(409);
       await w.host.stop();
     }
   });
@@ -144,8 +177,8 @@ describe('a reviewer sends findings', () => {
   test('a task with no round says so', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    expect((await post('/v1/rounds/F77/findings', { findings: [FINDING] })).status).toBe(404);
-    expect((await post('/v1/rounds/nope/findings', { findings: [FINDING] })).status).toBe(400);
+    expect((await post('/v1/rounds/F77/findings', { sha: HEAD, findings: [FINDING] })).status).toBe(404);
+    expect((await post('/v1/rounds/nope/findings', { sha: HEAD, findings: [FINDING] })).status).toBe(400);
     await w.host.stop();
   });
 
@@ -154,10 +187,11 @@ describe('a reviewer sends findings', () => {
     w.as(w.helper);
     for (let at = 0; at < 8; at += 1)
       expect(
-        (await post(`/v1/rounds/${TASK}/findings`, { findings: Array.from({ length: 25 }, () => FINDING) })).status,
+        (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: Array.from({ length: 25 }, () => FINDING) }))
+          .status,
       ).toBe(200);
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(200);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status).toBe(409);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status).toBe(409);
     // a submission that does not fit changes NOTHING: no half a batch
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(200);
     await w.host.stop();
@@ -167,12 +201,13 @@ describe('a reviewer sends findings', () => {
     const { w, post } = await rig();
     w.as(w.helper);
     for (let at = 0; at < 7; at += 1)
-      await post(`/v1/rounds/${TASK}/findings`, { findings: Array.from({ length: 25 }, () => FINDING) });
+      await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: Array.from({ length: 25 }, () => FINDING) });
     const issues = w.db.rows('SELECT id FROM issues').length;
     expect(
-      (await post(`/v1/rounds/${TASK}/findings`, { findings: Array.from({ length: 25 }, () => FINDING) })).status,
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: Array.from({ length: 25 }, () => FINDING) }))
+        .status,
     ).toBe(200);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING, FINDING] })).status).toBe(409);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING, FINDING] })).status).toBe(409);
     expect(w.db.rows('SELECT id FROM issues')).toHaveLength(issues + 25);
     await w.host.stop();
   });
@@ -181,7 +216,7 @@ describe('a reviewer sends findings', () => {
 describe('only a reviewer started for the round may speak', () => {
   test('the owner, the builder, a stranger and a reviewer under another lead are all refused', async () => {
     const { w, post } = await rig();
-    const send = async () => (await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status;
+    const send = async () => (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status;
     w.as(w.lead);
     expect(await send()).toBe(403); // the builder
     w.as(w.other);
@@ -194,7 +229,7 @@ describe('only a reviewer started for the round may speak', () => {
 
   test('the owner may read a round but not speak in it', async () => {
     const { w, post } = await rig();
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status).toBe(403);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status).toBe(403);
     expect((await post(`/v1/rounds/${TASK}/verdict`, { verdict: 'ready', sha: HEAD })).status).toBe(403);
     expect((await w.call('GET', `/v1/rounds/${TASK}`)).status).toBe(200);
     await w.host.stop();
@@ -212,9 +247,9 @@ describe('only a reviewer started for the round may speak', () => {
     });
     // the first role row for the ferret stands (a ferret has one role in a round)
     w.as(w.helper);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status).toBe(200);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status).toBe(200);
     w.db.exec("UPDATE round_roles SET role = 'verifier' WHERE ferret = 'fy-helper'");
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).status).toBe(403);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).status).toBe(403);
     await w.host.stop();
   });
 
@@ -301,7 +336,7 @@ describe('reading a round', () => {
       startedAt: 21,
     });
     w.as(w.helper);
-    await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] });
+    await post(`/v1/rounds/${TASK}/findings`, { sha: NEXT_HEAD, findings: [FINDING] });
     await post(`/v1/rounds/${TASK}/verdict`, { verdict: 'blocked', sha: NEXT_HEAD });
     w.as({ ...w.helper });
     const read = (await w.call<RoundsAnswer>('GET', `/v1/rounds/${TASK}`)).json;
@@ -329,6 +364,7 @@ describe('reading a round', () => {
     });
     w.as(w.helper);
     await post(`/v1/rounds/${TASK}/findings`, {
+      sha: HEAD,
       findings: Array.from({ length: 25 }, (_v, at) => ({ ...FINDING, text: `n${String(at)}` })),
     });
     w.as({ ...w.helper });
@@ -384,7 +420,7 @@ describe('rulings keep the proof they weighed', () => {
   test("a ruling is stored for a finding of the task, and read back whole; another task's finding is refused", async () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
-    const sent = (await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).json<FindingsAnswer>()
+    const sent = (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).json<FindingsAnswer>()
       .findings[0];
     if (sent === undefined) throw new Error('no finding');
     const input = {

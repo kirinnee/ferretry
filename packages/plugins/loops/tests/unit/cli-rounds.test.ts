@@ -37,9 +37,13 @@ function rig(answer: unknown) {
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
   const verbs = buildRoundVerbs(client, io);
+  /** A finding names the commit it read (`--sha`): a test that is not about it gets the head. */
   const run = (verb: keyof typeof verbs, args: readonly string[], options: VerbInvocation['options'] = {}) =>
-    verbs[verb]({ args, options } as VerbInvocation);
-  return { sent, out, err, run };
+    verbs[verb]({
+      args,
+      options: verb === 'round finding' && !('sha' in options) ? { sha: HEAD, ...options } : options,
+    } as VerbInvocation);
+  return { sent, out, err, run, client };
 }
 
 describe('fy round finding', () => {
@@ -60,6 +64,7 @@ describe('fy round finding', () => {
     expect(code).toBe(0);
     expect(r.sent[0]?.route).toBe('POST /v1/rounds/:task/findings');
     expect(r.sent[0]?.init.body).toEqual({
+      sha: HEAD,
       findings: [
         {
           lens: 'rules',
@@ -96,7 +101,31 @@ describe('fy round finding', () => {
     const one = { lens: 'data', severity: 'medium', text: 't', evidence: [], outsideDiff: false };
     await r.run('round finding', ['F12'], { json: JSON.stringify([one]) });
     await r.run('round finding', ['F12'], { json: JSON.stringify({ findings: [one] }) });
-    expect(r.sent.map(s => s.init.body)).toEqual([{ findings: [one] }, { findings: [one] }]);
+    expect(r.sent.map(s => s.init.body)).toEqual([
+      { sha: HEAD, findings: [one] },
+      { sha: HEAD, findings: [one] },
+    ]);
+    // a request that names its own commit keeps it
+    await r.run('round finding', ['F12'], { json: JSON.stringify({ sha: 'b'.repeat(40), findings: [one] }) });
+    expect(r.sent[2]?.init.body).toMatchObject({ sha: 'b'.repeat(40) });
+  });
+
+  test('a finding with no --sha is a usage error: it must name the commit it read', async () => {
+    const verbs = buildRoundVerbs(rig(answer).client, { out: () => undefined, err: () => undefined, isTty: false });
+    const written: string[] = [];
+    const quiet = buildRoundVerbs(rig(answer).client, {
+      out: () => undefined,
+      err: text => written.push(text),
+      isTty: false,
+    });
+    expect(
+      await quiet['round finding']({
+        args: ['F12'],
+        options: { lens: 'rules', severity: 'low', text: 'x' },
+      } as VerbInvocation),
+    ).toBe(2);
+    expect(written.join('')).toContain('--sha');
+    expect(await verbs['round finding']({ args: ['F12'], options: { json: '[]' } } as VerbInvocation)).toBe(2);
   });
 
   test.each([
@@ -310,12 +339,20 @@ describe('every occurrence of an option is checked before the shell collapses th
     const code = await buildRoundVerbs(client, io)['round finding'](invocation);
     return { code, sent, err: err.join('') };
   };
-  const base = { lens: 'rules', severity: 'high', text: 'outside these changes' };
+  const base = { sha: HEAD, lens: 'rules', severity: 'high', text: 'outside these changes' };
 
   test('a bare --evidence between two valid ones is a usage error, not a finding with only the last proof', async () => {
     // `--evidence test:first --evidence --evidence test:last`: the shell keeps `test:last` and drops the rest
     const got = await run(
-      shell([], { ...base, evidence: 'test:last' }, ['lens', 'severity', 'text', 'evidence', 'evidence', 'evidence']),
+      shell([], { ...base, evidence: 'test:last' }, [
+        'sha',
+        'lens',
+        'severity',
+        'text',
+        'evidence',
+        'evidence',
+        'evidence',
+      ]),
     );
     expect(got.code).toBe(2);
     expect(got.sent).toEqual([]);
@@ -324,7 +361,15 @@ describe('every occurrence of an option is checked before the shell collapses th
 
   test('--evidence a --no-evidence --evidence b is a usage error too', async () => {
     const got = await run(
-      shell([], { ...base, evidence: 'test:b' }, ['lens', 'severity', 'text', 'evidence', 'evidence', 'evidence']),
+      shell([], { ...base, evidence: 'test:b' }, [
+        'sha',
+        'lens',
+        'severity',
+        'text',
+        'evidence',
+        'evidence',
+        'evidence',
+      ]),
     );
     expect(got.code).toBe(2);
     expect(got.sent).toEqual([]);
@@ -333,6 +378,7 @@ describe('every occurrence of an option is checked before the shell collapses th
   test('a switch written twice (--outside-diff=true --no-outside-diff) is a usage error, whatever the last one says', async () => {
     const got = await run(
       shell([], { ...base, evidence: 'test:x', 'outside-diff': false }, [
+        'sha',
         'lens',
         'severity',
         'text',
@@ -349,6 +395,7 @@ describe('every occurrence of an option is checked before the shell collapses th
   test('a single option written twice is a usage error even when both carry words', async () => {
     const got = await run(
       shell([], { ...base, text: ['one', 'two'], evidence: 'test:x' }, [
+        'sha',
         'lens',
         'severity',
         'text',
@@ -363,6 +410,7 @@ describe('every occurrence of an option is checked before the shell collapses th
   test('every valid --evidence is kept, in the order written', async () => {
     const got = await run(
       shell([], { ...base, evidence: ['test:first', 'input:{"a":1}', 'goal:G1'] }, [
+        'sha',
         'lens',
         'severity',
         'text',

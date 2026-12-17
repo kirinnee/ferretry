@@ -75,6 +75,8 @@ export const FindingSubmissionSchema = z.strictObject({
 export type FindingSubmission = z.infer<typeof FindingSubmissionSchema>;
 
 export const FindingsRequestSchema = z.strictObject({
+  /** The commit the reviewer read: it must still be the round's head when the findings land (a finding is about a commit). */
+  sha: ShaSchema,
   findings: z.array(FindingSubmissionSchema).min(1).max(MAX_FINDINGS_PER_SUBMISSION),
 });
 export type FindingsRequest = z.infer<typeof FindingsRequestSchema>;

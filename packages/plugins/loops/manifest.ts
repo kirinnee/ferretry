@@ -3,6 +3,7 @@ import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, LoopsPort } from './contract/index.ts';
@@ -35,8 +36,15 @@ export default definePlugin({
 
   needs: { ferrets: FerretsPort },
   // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
-  // commands inside the lead's limits (Placement). Each is optional: a plugin that is off leaves a run waiting, never failing.
-  uses: { board: BoardPort, pulls: PullsPort, conversation: ConversationPort, placement: PlacementPort },
+  // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
+  // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
+  uses: {
+    board: BoardPort,
+    pulls: PullsPort,
+    conversation: ConversationPort,
+    placement: PlacementPort,
+    runtimes: RuntimesPort,
+  },
   provides: { loops: LoopsPort },
 
   actions: {
@@ -349,6 +357,7 @@ export default definePlugin({
         summary: 'a reviewer sends one finding (or several with --json); the engine gives each its id',
         args: [{ name: 'task', help: 'the task, for example F12' }],
         options: [
+          { flag: '--sha <commit>', help: 'the full commit you reviewed: it must still be the head', required: true },
           { flag: '--lens <name>', help: 'spec-fit | rules | edge-cases | security | data | performance' },
           { flag: '--severity <level>', help: 'low | medium | high' },
           { flag: '--text <words>', help: 'what is wrong' },
@@ -357,7 +366,10 @@ export default definePlugin({
           { flag: '--issue <id>', help: 'an issue you were handed: the same problem again' },
           { flag: '--outside-diff', help: 'it is in code this change did not touch' },
           { flag: '--reach <words>', help: 'how this change reaches that code' },
-          { flag: '--json <text>', help: 'a JSON array of findings (or {"findings":[…]}) instead of the flags' },
+          {
+            flag: '--json <text>',
+            help: 'a JSON array of findings (or {"sha":…,"findings":[…]}) instead of the flags',
+          },
         ],
       }),
       verb('round verdict', {

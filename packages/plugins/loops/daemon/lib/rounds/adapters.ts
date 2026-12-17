@@ -7,8 +7,10 @@ import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import { createHash } from 'node:crypto';
 import { milliseconds, err, ok, type Result } from '@ferretry/std';
 import {
   DEFAULT_MACHINE_LOOP_CEILING,
@@ -19,6 +21,7 @@ import {
 import type { Reconciler } from '../reconcile.ts';
 import type {
   CommandResult,
+  CommandSnapshot,
   RoleStanding,
   RoundBoard,
   RoundCi,
@@ -26,6 +29,7 @@ import type {
   RoundFerrets,
   RoundGit,
   RoundLimits,
+  RoundMakers,
   RoundWake,
   TaskFacts,
 } from './ports.ts';
@@ -57,6 +61,8 @@ export const factsOf = (view: TaskView): TaskFacts => {
         ? undefined
         : { params: triage.performance.params, mode: triage.performance.mode },
     specMarkdown: work?.spec?.markdown,
+    specDigest:
+      work?.spec?.markdown === undefined ? undefined : createHash('sha256').update(work.spec.markdown).digest('hex'),
     specApproved: work?.spec?.approved !== undefined,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
     prUrl: view.links.prs[0]?.url,
@@ -115,6 +121,16 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
 export const ciAdapter = (pulls: () => PullsApi | undefined): RoundCi => ({
   checksOn: async (project, repo, sha) => await present('Pulls', pulls()).checksOn(project, repo, sha),
   required: async (project, repo, branch) => await present('Pulls', pulls()).requiredChecks(project, repo, branch),
+});
+
+// ── who makes a runtime ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The maker of a runtime, from the Runtimes plugin's published catalogue: its model provider's catalogue id, else its harness. */
+export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMakers => ({
+  makerOf: async runtime => {
+    const view = (await present('Runtimes', runtimes()).catalog()).find(each => each.id === runtime);
+    return view === undefined ? undefined : (view.models?.catalog.id ?? view.harness);
+  },
 });
 
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -221,67 +237,100 @@ export function gitAdapter(host: Pick<HostDeps, 'spawn' | 'work'>): RoundGit {
 
 export function commandsAdapter(host: HostDeps): RoundCommands {
   const reaches = (lead: string, folder: string): boolean => underRoot(host.work(lead as FerretId), folder).ok;
+
+  /** Runs one command as the lead in `cwd` (a resolved path under the lead's work root). */
+  const runIn = async (lead: string, cwd: string, command: string, timeoutMs: number): Promise<CommandResult> => {
+    const failed = (why: string): CommandResult => ({ exitCode: null, timedOut: false, tail: why });
+    try {
+      const argv = ['sh', '-c', command];
+      // No Placement means no limits to run in: the command is NOT run (never in the daemon's own slice).
+      const placement = host.placement();
+      if (placement === undefined)
+        return failed('the command was not run: the lead’s limits are not available (Terminals is off)');
+      const placed = await placement.place(lead as FerretId, argv);
+      if (!placed.ok || placed.value.length === 0)
+        return failed(placed.ok ? 'the command could not be placed' : placed.error);
+      const [program, ...args] = placed.value as readonly [string, ...string[]];
+      // Sealed, as the lead, in its limits slice and its own process group: a kill reaches what the command started.
+      const handle: ChildHandle = host.spawn.start(program, args, {
+        cwd: cwd as never,
+        sealed: true,
+        forFerret: lead as FerretId,
+        ownGroup: true,
+      });
+      const out = tailOf(handle.stdout);
+      const err2 = tailOf(handle.stderr);
+      let timedOut = false;
+      const cancels: (() => void)[] = [];
+      const kill = (signal: string): void => {
+        try {
+          handle.kill(signal);
+        } catch {
+          // already gone
+        }
+      };
+      cancels.push(
+        host.clock.after(milliseconds(timeoutMs), () => {
+          timedOut = true;
+          kill('SIGTERM');
+          cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => kill('SIGKILL')));
+        }),
+      );
+      try {
+        const exitCode = await handle.exited;
+        const gave = Promise.withResolvers<'late'>();
+        cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => gave.resolve('late')));
+        const drained = await Promise.race([
+          Promise.all([out.done, err2.done]).then(() => 'drained' as const),
+          gave.promise,
+        ]);
+        if (drained === 'late') {
+          kill('SIGKILL');
+          out.cancel();
+          err2.cancel();
+        }
+        const text = `${out.text()}${err2.text() === '' ? '' : `\n${err2.text()}`}`.trim();
+        return { exitCode, timedOut, tail: text };
+      } finally {
+        for (const cancel of cancels) cancel();
+      }
+    } catch (error) {
+      return failed(`the command could not run: ${String(error).slice(0, 200)}`);
+    }
+  };
+
   return {
     reaches,
-    run: async ({ lead, folder, command, timeoutMs }): Promise<CommandResult> => {
-      const failed = (why: string): CommandResult => ({ exitCode: null, timedOut: false, tail: why });
+    open: async (lead, folder, sha) => {
       try {
-        const cwd = underRoot(host.work(lead as FerretId), folder);
-        if (!cwd.ok) return failed(cwd.error);
-        const argv = ['sh', '-c', command];
-        // No Placement means no limits to run in: the command is NOT run (never in the daemon's own slice).
-        const placement = host.placement();
-        if (placement === undefined)
-          return failed('the command was not run: the lead’s limits are not available (Terminals is off)');
-        const placed = await placement.place(lead as FerretId, argv);
-        if (!placed.ok || placed.value.length === 0)
-          return failed(placed.ok ? 'the command could not be placed' : placed.error);
-        const [program, ...args] = placed.value as readonly [string, ...string[]];
-        // Sealed, as the lead, in its limits slice and its own process group: a kill reaches what the command started.
-        const handle: ChildHandle = host.spawn.start(program, args, {
-          cwd: cwd.value as never,
+        const root = host.work(lead as FerretId);
+        const repo = underRoot(root, folder);
+        if (!repo.ok) return repo;
+        // A fresh directory under the lead's own work root, named by the commit it holds.
+        const dir = root.resolve(`.fy-round-check-${sha.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`);
+        if (!dir.ok) return err(dir.error);
+        const added = await host.spawn.run('git', ['worktree', 'add', '--detach', dir.value, sha], {
+          cwd: repo.value as never,
           sealed: true,
-          forFerret: lead as FerretId,
-          ownGroup: true,
         });
-        const out = tailOf(handle.stdout);
-        const err2 = tailOf(handle.stderr);
-        let timedOut = false;
-        const cancels: (() => void)[] = [];
-        const kill = (signal: string): void => {
-          try {
-            handle.kill(signal);
-          } catch {
-            // already gone
-          }
+        if (added.exitCode !== 0)
+          return err(`git could not check out ${sha.slice(0, 10)} (${added.stderr.trim().slice(0, 200)})`);
+        const snapshot: CommandSnapshot = {
+          run: async ({ command, timeoutMs }) => await runIn(lead, dir.value, command, timeoutMs),
+          close: async () => {
+            try {
+              await host.spawn.run('git', ['worktree', 'remove', '--force', dir.value], {
+                cwd: repo.value as never,
+                sealed: true,
+              });
+            } catch {
+              // the checkout is left for `git worktree prune`
+            }
+          },
         };
-        cancels.push(
-          host.clock.after(milliseconds(timeoutMs), () => {
-            timedOut = true;
-            kill('SIGTERM');
-            cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => kill('SIGKILL')));
-          }),
-        );
-        try {
-          const exitCode = await handle.exited;
-          const gave = Promise.withResolvers<'late'>();
-          cancels.push(host.clock.after(milliseconds(PIPE_GRACE_MS), () => gave.resolve('late')));
-          const drained = await Promise.race([
-            Promise.all([out.done, err2.done]).then(() => 'drained' as const),
-            gave.promise,
-          ]);
-          if (drained === 'late') {
-            kill('SIGKILL');
-            out.cancel();
-            err2.cancel();
-          }
-          const text = `${out.text()}${err2.text() === '' ? '' : `\n${err2.text()}`}`.trim();
-          return { exitCode, timedOut, tail: text };
-        } finally {
-          for (const cancel of cancels) cancel();
-        }
+        return ok(snapshot);
       } catch (error) {
-        return failed(`the command could not run: ${String(error).slice(0, 200)}`);
+        return err(`the commit could not be checked out: ${String(error).slice(0, 200)}`);
       }
     },
   };

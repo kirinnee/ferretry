@@ -203,3 +203,32 @@ describe('what the runner reads of a task', () => {
     expect(legacy.specApproved).toBe(false);
   });
 });
+
+describe('two reviewers are of different makers (GPT 12: the model’s maker rule)', () => {
+  const high = { size: 'medium' as const, risk: 'high' as const };
+  const start = async (reviewers: string[], setup?: (fakes: Awaited<ReturnType<typeof rig>>['fakes']) => void) => {
+    const r = await rig(undefined, fakes => {
+      fakes.task = facts(high);
+      setup?.(fakes);
+    });
+    await r.w.db.exec('DELETE FROM round_runs');
+    return await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'a', 'F12', {
+      ...REQUEST,
+      runtimes: { builder: 'claude-build', reviewers },
+    } as never);
+  };
+
+  test('two distinct runtime names that both resolve to one maker are refused, naming the maker', async () => {
+    const error = await refusal(start(['codex-review', 'codex-review-b']));
+    expect(error.status).toBe(422);
+    expect(error.message).toContain('different makers');
+    expect(error.message).toContain('both made by openai');
+  });
+
+  test('runtimes of two makers start; a runtime nobody can name a maker for is refused', async () => {
+    const row = await start(['codex-review', 'opus-review']);
+    expect(row.state).toBe('active');
+    const unknown = await refusal(start(['codex-review', 'mystery-runtime']));
+    expect(unknown.message).toContain('mystery-runtime is not known');
+  });
+});

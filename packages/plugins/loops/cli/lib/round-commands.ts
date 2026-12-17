@@ -80,7 +80,8 @@ const evidenceOf = (pair: string): { kind: string; detail: string } | undefined 
 const FINDING_FLAGS = ['issue', 'outside-diff', 'lens', 'severity', 'text', 'evidence', 'at', 'reach'] as const;
 
 /** The findings a person named, from flags or from `--json`, or the sentence that says what is wrong with how they asked. */
-const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSubmission[] } | string => {
+const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readonly FindingSubmission[] } | string => {
+  const sha = textOf(invocation, 'sha');
   const json = textOf(invocation, 'json');
   if (json !== undefined) {
     // `--json` is INSTEAD of the flags: a flag beside it would be silently dropped (a repeat named by `--issue` filed as a new issue).
@@ -94,11 +95,14 @@ const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSub
     } catch {
       return '--json is not JSON';
     }
-    const parsed = FindingsRequestSchema.safeParse(Array.isArray(raw) ? { findings: raw } : raw);
+    const parsed = FindingsRequestSchema.safeParse(
+      Array.isArray(raw) ? { sha, findings: raw } : { sha, ...(raw as object) },
+    );
     if (!parsed.success)
       return `--json is not usable: ${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''}`.trim();
     return parsed.data;
   }
+  if (sha === undefined) return '--sha is required: the full commit you reviewed';
   const lens = textOf(invocation, 'lens');
   const severity = textOf(invocation, 'severity');
   const text = textOf(invocation, 'text');
@@ -115,6 +119,7 @@ const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSub
   const issue = textOf(invocation, 'issue');
   const reach = textOf(invocation, 'reach');
   const parsed = FindingsRequestSchema.safeParse({
+    sha,
     findings: [
       {
         lens,

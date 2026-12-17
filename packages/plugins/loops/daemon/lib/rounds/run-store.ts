@@ -1,9 +1,9 @@
 /**
  * The round runner's own rows (`round_runs`): which make tasks it is driving, for whom, and how each ended. A task has at most one
  * run; a finished one is read, never edited back to `active` (a lead who wants more rounds starts the task again, which replaces
- * the finished row). The words of a round itself are the round store's (`round-store.ts`).
+ * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
-import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -82,36 +82,14 @@ export class RunStore {
           params: [input.task, input.project, input.lead, JSON.stringify(input.config), input.at],
           expectChanges: 1,
         },
+        // A restart never resumes what an older generation left open: it is closed in the SAME transaction that starts the new one.
+        {
+          sql: `UPDATE rounds SET state = 'closed', ended_at = ?, rev = rev + 1 WHERE task = ? AND state != 'closed'`,
+          params: [input.at, input.task],
+        },
       ],
       { entity: 'round', id: input.task },
     );
     return stamped.ok;
-  }
-
-  /**
-   * Ends the ACTIVE run of generation `generation` in `state`. A run that already ended keeps its first ending, and a run that
-   * was restarted since (a newer generation) is not ended by the old one. The request id carries the generation, so a restart's
-   * ending is never a replay of the previous run's.
-   */
-  async end(
-    task: string,
-    generation: number,
-    state: Exclude<RoundRunState, 'active'>,
-    reason: string,
-    at: number,
-  ): Promise<boolean> {
-    const stamped = await this.store.write(
-      { caller: SELF_CALLER, requestId: `run-end:${task}:${String(generation)}`, payload: { task, generation } },
-      [
-        {
-          sql: `UPDATE round_runs SET state = ?, reason = ?, ended_at = ? WHERE task = ? AND state = 'active' AND generation = ?`,
-          params: [state, reason, at, task, generation],
-          expectChanges: 1,
-        },
-      ],
-      { entity: 'round', id: task },
-    );
-    // A replay of this generation's ending is somebody else's ending (a stop racing a pass): not ours.
-    return stamped.ok && !stamped.value.replayed;
   }
 }

@@ -3,6 +3,7 @@ import { err, ok } from '@ferretry/std';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import type { RoundRunConfig } from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
+import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import type {
   CommandResult,
   RoleStanding,
@@ -12,6 +13,7 @@ import type {
   RoundFerrets,
   RoundGit,
   RoundLimits,
+  RoundMakers,
   RoundWake,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
@@ -43,6 +45,13 @@ export class Fakes {
   roleMs = 30 * 60_000;
   commandResults = new Map<string, CommandResult>();
   ran: string[] = [];
+  /** The commits the commands were checked out at, one entry per snapshot. */
+  snapshots: string[] = [];
+  /** A snapshot that cannot be made answers this sentence. */
+  snapshotRefusal: string | undefined;
+  closed = 0;
+  /** Every command the fake runs takes this long on the clock. */
+  commandTakes = 0;
   /** A command that waits on this before it answers: a check that is still running while the world moves on. */
   commandGate: Promise<void> | undefined;
   /** The lead's inbox refuses this many sends (nothing is recorded for a refused one) before it takes them again. */
@@ -86,10 +95,20 @@ export class Fakes {
   };
   commands: RoundCommands = {
     reaches: () => true,
-    run: async ({ command }) => {
-      this.ran.push(command);
-      await this.commandGate;
-      return this.commandResults.get(command) ?? { exitCode: 0, timedOut: false, tail: 'ok' };
+    open: async (_lead, _folder, sha) => {
+      if (this.snapshotRefusal !== undefined) return err(this.snapshotRefusal);
+      this.snapshots.push(sha);
+      return ok({
+        run: async ({ command }) => {
+          this.ran.push(command);
+          await this.commandGate;
+          this.now += this.commandTakes;
+          return this.commandResults.get(command) ?? { exitCode: 0, timedOut: false, tail: 'ok' };
+        },
+        close: async () => {
+          this.closed += 1;
+        },
+      });
     },
   };
   wake: RoundWake = {
@@ -102,6 +121,14 @@ export class Fakes {
       return true;
     },
   };
+  /** Who makes each runtime the tests name. */
+  makerByRuntime = new Map([
+    ['claude-build', 'anthropic'],
+    ['codex-review', 'openai'],
+    ['codex-review-b', 'openai'],
+    ['opus-review', 'anthropic'],
+  ]);
+  makers: RoundMakers = { makerOf: async runtime => this.makerByRuntime.get(runtime) };
   limits: RoundLimits = {
     gate: async () => (this.gateRefusal === undefined ? { open: true } : { open: false, reason: this.gateRefusal }),
     ceiling: () => this.ceiling,
@@ -141,6 +168,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
     new RoundRunner({
       rounds,
       runs,
+      ledger,
       board: fakes.board,
       ferrets: fakes.ferrets,
       git: fakes.git,
@@ -151,6 +179,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       nowMs: () => fakes.now,
       warn: (what, detail) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`),
     });
+  const ledger = new Ledger(loops, w.db);
   const runner = build();
   await runs.start('fy-lead', 'start-1', { task: 'F12', project: 'unfiled', lead: 'fy-lead', config, at: fakes.now });
   const service = (kicks: string[] = []) =>
@@ -160,6 +189,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       ferrets: fakes.ferrets,
       limits: fakes.limits,
       commands: fakes.commands,
+      makers: fakes.makers,
       runner,
       nowMs: () => fakes.now,
       kick: () => kicks.push('kick'),
@@ -170,7 +200,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const run = async () => await runs.get('F12');
   const round = async (n?: number) =>
     n === undefined ? await rounds.latestRound('F12') : await rounds.round('F12', n);
-  return { w, fakes, rounds, runs, runner, build, service, ticks, run, round };
+  return { w, fakes, rounds, runs, ledger, runner, build, service, ticks, run, round };
 }
 
 export type Rig = Awaited<ReturnType<typeof rig>>;
@@ -187,7 +217,7 @@ export const review = async (
   if (findings.length > 0) {
     const written = await r.rounds.submitFindings(
       { caller: ferret, requestId: `f-${ferret}-${String(n)}-${head.slice(0, 4)}-${String(findings.length)}` },
-      { task: 'F12', round: n, findings: findings as never },
+      { task: 'F12', round: n, sha: head, findings: findings as never },
     );
     if (!written.ok) throw new Error(`the findings were refused (${written.error})`);
   }
