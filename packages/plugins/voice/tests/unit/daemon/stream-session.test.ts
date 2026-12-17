@@ -2051,6 +2051,66 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(message).not.toContain('(voice');
   });
 
+  /** A spotter port that answers `hit` once, on the next unit it hears. */
+  const spotterPort = () => {
+    const port = {
+      hit: undefined as { keyword: string; agoS: number } | undefined,
+      async feed() {
+        const hit = port.hit;
+        port.hit = undefined;
+        return hit;
+      },
+      async reset() {},
+      close() {},
+    };
+    return port;
+  };
+  /**
+   * A reply is cut by the page (its note waits), then the person says "Stop." inside the spotter's tail. `hear`: the spotter hears
+   * that word too, and the speech detector opens its own turn on the same audio. `plain`: the reply plays out uncut instead (no note).
+   */
+  const stopInTail = async (hear: boolean, plain = false): Promise<Rig> => {
+    const port = spotterPort();
+    const r = await rig({ ...decoding('Stop.'), reply: voice(), spotter: async () => port });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    if (plain) {
+      say(r, 'Should I cancel the order?');
+      await r.talk(2_800);
+    } else {
+      say(r, LONG);
+      await r.talk(1_500);
+      r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+      await r.talk(200);
+    }
+    if (hear) port.hit = { keyword: 'STOP', agoS: 0.1 };
+    await talkThenPause(r);
+    await r.talk(6_000);
+    return r;
+  };
+  const stopAndWaits = (r: Rig): string[] =>
+    r.sent.map(item => item.message).filter(message => message.includes('[interrupted: the person stopped you'));
+
+  test.each([
+    { hear: false, plain: false },
+    { hear: true, plain: false },
+    { hear: false, plain: true },
+    { hear: true, plain: true },
+  ])('a spoken idle "Stop." is ONE stop and wait, spotter heard it or not (%o)', async ({ hear, plain }) => {
+    const r = await stopInTail(hear, plain);
+    expect(stopAndWaits(r)).toHaveLength(1);
+    expect(r.sent.some(item => item.message.includes('(voice'))).toBe(false);
+  });
+
+  test('a second, separately spoken "Stop." later is its own stop and wait, with the spotter on', async () => {
+    const r = await stopInTail(true);
+    expect(stopAndWaits(r)).toHaveLength(1);
+    await r.talk(600);
+    await talkThenPause(r);
+    await r.talk(6_000);
+    expect(stopAndWaits(r)).toHaveLength(2);
+  });
+
   test('a sentence with "stop" in it, said with the ferret idle, is an ordinary message', async () => {
     const r = await rig({ ...decoding('Stop the build and tell me why.'), reply: voice() });
     r.start(chatWithVoice);
