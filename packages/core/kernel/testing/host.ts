@@ -15,6 +15,7 @@ import {
   isOwnerRoot,
   isReadOnlyRoot,
   mayHoldRoot,
+  mayReadHarnessFile,
   RootError,
   scopedSubfolder,
 } from '../host/roots.ts';
@@ -1524,7 +1525,7 @@ async function start(world: World): Promise<TestHost> {
   const testHarnessFile = (manifest: Manifest, absolutePath: string): RootFileHandle => {
     const refusal = harnessFileRefusal({
       plugin: manifest.id,
-      mayHold: mayHoldRoot(manifest.id, 'harness-home'),
+      mayHold: mayReadHarnessFile(manifest.id),
       roots: manifest.permissions?.roots ?? [],
       names: manifest.permissions?.harnessFiles,
       home: options.fenceHome ?? '/test-home',

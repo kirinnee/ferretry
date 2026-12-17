@@ -9,7 +9,14 @@ import { tmpdir } from 'node:os';
 import type { FencedPath } from '../../../contract/bound.ts';
 import type { RootHandle, RootName, RootsPort } from '../../../contract/ports.ts';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
-import { ensureInternalRootBases, mayHoldRoot, RootError, rootsPortFor } from '../../../host/roots.ts';
+import {
+  ensureInternalRootBases,
+  mayHoldRoot,
+  mayReadHarnessFile,
+  RootError,
+  type RootsOptions,
+  rootsPortFor,
+} from '../../../host/roots.ts';
 import { scopedSubfolder } from '../../../host/roots.ts';
 
 const parents: string[] = [];
@@ -24,8 +31,8 @@ async function fresh() {
   await mkdir(`${home}/state`, { recursive: true, mode: 0o700 });
   await mkdir(`${home}/config`, { recursive: true, mode: 0o700 });
   const fs = nodeFs(() => crypto.randomUUID());
-  const port = (plugin: string, declared: readonly RootName[]): RootsPort =>
-    rootsPortFor(fs, { home, plugin, worktrees: `${home}-worktrees` }, declared, () => undefined);
+  const port = (plugin: string, declared: readonly RootName[], options: RootsOptions = {}): RootsPort =>
+    rootsPortFor(fs, { home, plugin, worktrees: `${home}-worktrees` }, declared, () => undefined, options);
   return { parent, home, fs, port };
 }
 
@@ -131,6 +138,20 @@ describe('the harness-home root', () => {
     );
     await expect(handle.remove(resolved(handle, 'CLAUDE.md'))).rejects.toThrow(RootError);
     expect(await readFile(`${claude}/CLAUDE.md`, 'utf8')).toBe('# mine\n');
+  });
+
+  test('Logins may open one declared harness file but never hold the root', async () => {
+    const f = await fresh();
+    expect(mayReadHarnessFile('runtimes')).toBe(true);
+    expect(mayReadHarnessFile('logins')).toBe(true);
+    expect(mayReadHarnessFile('claude-code')).toBe(false);
+    expect(mayHoldRoot('logins', 'harness-home')).toBe(false);
+    const port = f.port('logins', ['harness-home'], { harnessFiles: ['.credentials.json'] });
+    expect(() => port.root('harness-home', { subfolder: '/x' })).toThrow(new RootError('not_declared'));
+    expect(() => port.harnessFile('/home/owner/.claude/.credentials.json')).not.toThrow();
+    expect(() => port.harnessFile('/home/owner/.claude/other.json')).toThrow(new RootError('not_declared'));
+    const other = f.port('claude-code', ['harness-home'], { harnessFiles: ['.credentials.json'] });
+    expect(() => other.harnessFile('/home/owner/.claude/.credentials.json')).toThrow(new RootError('not_declared'));
   });
 
   test('it is Runtimes’ alone, and its scope must be an absolute folder', async () => {

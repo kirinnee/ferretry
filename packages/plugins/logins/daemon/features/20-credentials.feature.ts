@@ -1,5 +1,6 @@
 import { AnthropicUsageProbe, quotaFetch } from '../adapters/credentials/anthropic-usage-probe.ts';
 import { CodexUsageProbe } from '../adapters/credentials/codex-usage-probe.ts';
+import { readHostClaudeCredential } from '../adapters/credentials/host-claude-file.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
@@ -50,6 +51,8 @@ export default {
         refresh: codexTokenRefresh(kernel.spawn, clock),
         usageIntervalMs: 60_000,
         secretNames: vaultNames,
+        // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
+        hostMaterial: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),
       }),
     );
     const credentials = new FleetCredentialsService({

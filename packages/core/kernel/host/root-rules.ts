@@ -68,7 +68,7 @@ export type HarnessFileRefusal = 'not_declared' | 'outside' | 'fenced';
 
 export interface HarnessFileAsk {
   readonly plugin: string;
-  /** Whether this plugin may hold `harness-home` at all (`mayHoldRoot`: Runtimes alone). */
+  /** Whether this plugin may hold `harness-home` at all (`mayReadHarnessFile`: Runtimes, and Logins for its one sign-in file). */
   readonly mayHold: boolean;
   /** The manifest's `permissions.roots`. */
   readonly roots: readonly RootName[];

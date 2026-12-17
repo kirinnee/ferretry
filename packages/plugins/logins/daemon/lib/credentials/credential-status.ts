@@ -460,6 +460,25 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
   return status('ready', 'not_checked_yet', head);
 }
 
+/**
+ * A Claude login kept in the person's own terminal (`store: host`), judged by the SAME rule as every other Claude login
+ * from the facts of its credential file. Only a login that is PROVABLY dead from that file is condemned: the ended shape,
+ * or an access token past its expiry with no refresh token to renew it. Everything else (a live or renewable login, a file
+ * that says nothing about an OAuth sign-in) keeps the host answer, since Claude Code renews its own login on its next start.
+ */
+export function decideHostClaudeStatus(local: LocalCredentialFacts, now: number): CredentialStatus {
+  const decided = decideClaudeStatus({
+    local: localReadingAt(local, now),
+    head: {},
+    checking: false,
+    now,
+    ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
+  });
+  return decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
+    ? decided
+    : status('ready', 'host_terminal', {});
+}
+
 export interface CodexStatusInput {
   readonly facts: CodexAuthFacts;
   /** The canonical file's digest now, so a failure recorded against another file does not stand. */
@@ -764,6 +783,11 @@ export interface CredentialStatusPorts {
   readonly refresh: FleetTokenRefreshPort;
   readonly heads: CredentialStatusStore;
   /**
+   * The person's own Claude credential file (`store: host`), read once: expiry and shape are the only things taken from
+   * it. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in the keychain) condemns nothing.
+   */
+  hostMaterial?(harness: 'claude'): Promise<CredentialMaterial>;
+  /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
    */
@@ -931,7 +955,8 @@ export class CredentialStatusService {
       return {
         id: subject.id,
         harness,
-        status: decideStorelessStatus(subject.resolution, await this.#held()),
+        status:
+          (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
         usage: chooseCredentialUsage([]),
       };
     }
@@ -960,6 +985,20 @@ export class CredentialStatusService {
         head.activeUsage,
       ]),
     };
+  }
+
+  /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */
+  async #hostStatus(resolution: CredentialStoreResolution): Promise<CredentialStatus | undefined> {
+    if (resolution.store !== 'host' || !isKind(resolution.harness, 'claude') || this.ports.hostMaterial === undefined)
+      return undefined;
+    let material: CredentialMaterial;
+    try {
+      material = await this.ports.hostMaterial('claude');
+    } catch {
+      return undefined;
+    }
+    if (material.outcome !== 'found') return undefined;
+    return decideHostClaudeStatus(localCredentialFacts('claude', material, undefined), this.ports.now());
   }
 
   /** The vault's secret names, or `undefined` when they cannot be listed (nothing is condemned for that). */
