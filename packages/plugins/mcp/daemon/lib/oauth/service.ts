@@ -924,6 +924,8 @@ export class McpOAuthService {
       const joined = await running;
       // A press of Refresh must not be answered by a launch's refresh that decided it was not due.
       if (!force || joined !== 'skipped') return joined;
+      // Re-enter through the map: another press may have started its own refresh meanwhile, and this one joins it.
+      return await this.refreshOnce(component, force);
     }
     const work = this.refresh(component, force)
       .catch((): McpOAuthRefreshOutcome => 'failed')

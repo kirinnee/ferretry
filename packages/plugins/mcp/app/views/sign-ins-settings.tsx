@@ -145,9 +145,9 @@ export function McpSignInsSettings({
                     </span>
                   )}
                 </span>
-                {/* Why Refresh is off sits UNDER both buttons (full width), never between them. */}
+                {/* Why Refresh is off sits UNDER both buttons, never between them; the 18rem cap keeps a long reason from pushing the buttons off the badge's line at laptop width. */}
                 <div
-                  className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-xs [&_.kt-btn-reason]:order-last [&_.kt-btn-reason]:basis-full [&_.kt-btn-reason]:text-right"
+                  className="ml-auto flex min-w-0 max-w-[18rem] flex-wrap items-center justify-end gap-xs [&_.kt-btn-reason]:order-last [&_.kt-btn-reason]:basis-full [&_.kt-btn-reason]:text-right"
                   data-sign-in-actions=""
                 >
                   <Button

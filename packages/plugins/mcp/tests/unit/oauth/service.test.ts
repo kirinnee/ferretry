@@ -655,6 +655,37 @@ describe('McpOAuthService', () => {
       should(w.provider.tokenRequests.length).equal(grants + 1);
     });
 
+    it('should spend the refresh token once when two presses join a launch’s refresh that decided the sign-in was not due', async () => {
+      // Arrange — the launch’s refresh is parked on its first read of the record.
+      const w = world({ expiresIn: 3600 });
+      await signIn(w);
+      const grants = w.provider.tokenRequests.length;
+      const realRead = w.state.read.bind(w.state);
+      let parked = true;
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      w.state.read = async () => {
+        if (!parked) return await realRead();
+        parked = false;
+        await gate;
+        return await realRead();
+      };
+      const launch = (w.service as unknown as { refreshOnce(component: string): Promise<string> }).refreshOnce(
+        'linear',
+      );
+
+      // Act — two presses arrive while it waits; then the launch finds nothing due.
+      const first = w.service.refreshNow('linear');
+      const second = w.service.refreshNow('linear');
+      open();
+
+      // Assert — both renewed on ONE shared refresh: a rotating provider would refuse a second spend.
+      should(await launch).equal('skipped');
+      should([(await first).outcome, (await second).outcome]).deepEqual(['renewed', 'renewed']);
+      should(w.provider.tokenRequests.length).equal(grants + 1);
+      should((await w.service.connections())[0]).containEql({ state: 'signed-in', renewable: true });
+    });
+
     it('should say failed, not renewed, when the renewal itself broke', async () => {
       // Arrange
       const w = world({ expiresIn: 3600 });

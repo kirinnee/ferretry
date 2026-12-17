@@ -117,6 +117,12 @@ for (const variant of VARIANTS)
               smallTargets: buttons
                 .filter(button => box(button).height < 44 - 0.5)
                 .map(button => Math.round(box(button).height)),
+              // Laptop width: the buttons sit on the badge's own line, even when Refresh is off with a reason.
+              wrappedActions: rows.filter(row => {
+                const badge = row.querySelector('[data-sign-in-status]');
+                const actions = row.querySelector('[data-sign-in-actions]');
+                return badge !== null && actions !== null && box(actions).top >= box(badge).bottom - 0.5;
+              }).length,
               clippedBadges: [...document.querySelectorAll<HTMLElement>('[data-sign-in-row] .kt-badge')].filter(
                 badge => box(badge).right > window.innerWidth + 0.5,
               ).length,
@@ -135,6 +141,7 @@ for (const variant of VARIANTS)
           if (state === 'empty') expect(measured.rows).toBe(0);
           else expect(measured.badges).toBeGreaterThanOrEqual(measured.rows * 2);
           if (variant.phone) expect(measured.smallTargets).toEqual([]);
+          else expect(measured.wrappedActions).toBe(0);
         } finally {
           await context.close();
         }
