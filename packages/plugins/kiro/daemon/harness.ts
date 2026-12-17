@@ -222,6 +222,10 @@ export function kiroHarness(
         safeWhenIdle: true;
       };
     },
+    // The reply Kiro is writing now, from the ACP runner's memory; a pane has none (reply streaming).
+    async replyDraft(ferret) {
+      return config().acp ? acp()?.draft(ferret) : undefined;
+    },
     // A message is a `session/prompt` over ACP; in a pane it is `unavailable`, so Conversation types it as always.
     inject: async (ferret, text) =>
       config().acp ? ((await acp()?.send(ferret, text)) ?? 'unavailable') : 'unavailable',

@@ -54,6 +54,7 @@ function fakeAcp(options: { send?: AcpSendOutcome; session?: string | undefined 
     async records(_ferret, limit) {
       return RECORDS.slice(-limit);
     },
+    draft: () => ({ id: 'f1:1', text: 'wri' }),
   };
   return { api, trusted, environment, sent };
 }
@@ -445,6 +446,10 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.harness.runner).toBe('acp');
     expect(f.harness.facts).toMatchObject({ instructionFile: 'GEMINI.md', transcriptFormat: 'acp-v1' });
     expect((await f.harness.deliver(f.spec.ferret, {} as never, { id: 'm1', text: 'hi' })).status).toBe('refused');
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toEqual({
+      id: 'f1:1',
+      text: 'wri',
+    });
     expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('handed');
     expect(f.acp.sent).toEqual([{ ferret: f.spec.ferret, text: 'next' }]);
     await f.host.stop();
@@ -453,6 +458,7 @@ describe('Antigravity on one machine sign-in', () => {
     const f = await fixture({ noAcp: true });
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.inject?.(f.spec.ferret, 'next')).toBe('unavailable');
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
     await f.host.stop();
   });
   test('loosening the binary or the permission mode is held; tightening is not', () => {
