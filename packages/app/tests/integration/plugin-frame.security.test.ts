@@ -38,9 +38,12 @@ setDefaultTimeout(60_000);
 const frameHits = (): readonly LedgerHit[] =>
   ledger.filter(hit => hit.path.startsWith('/beacon') && hit.site === 'cross-site');
 
+/** A font stack the way a theme writes one: a quoted family first, then generic ones. */
+const PAGE_FONT = '"Fake Sans", system-ui, sans-serif';
+
 /** The page: two daemons' fake ports and the shipped parent half. Theme tokens are a few plain values a fake app sets. */
 const PAGE = `<!doctype html><html lang="en" data-mode="light"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-<style>:root{--accent:rgb(12, 34, 56);--accent-fg:rgb(255, 255, 255);--surface:rgb(250, 250, 250);--fg:rgb(20, 20, 20);--border:rgb(200, 200, 200);--font-body:system-ui, sans-serif;--radius-control:8px;--text-sm:14px;--gap-sm:8px;--gap-md:12px}
+<style>:root{--accent:rgb(12, 34, 56);--accent-fg:rgb(255, 255, 255);--surface:rgb(250, 250, 250);--fg:rgb(20, 20, 20);--border:rgb(200, 200, 200);--font-body:${PAGE_FONT};--radius-control:8px;--text-sm:14px;--gap-sm:8px;--gap-md:12px}
 :root[data-mode='dark']{--surface:rgb(24, 24, 24);--fg:rgb(235, 235, 235);--border:rgb(70, 70, 70)}
 :root{color:var(--fg);font-family:var(--font-body)}body{margin:0;background:var(--surface)}</style></head>
 <body><div id="root"></div><script src="/harness.js"></script></body></html>`;
@@ -206,6 +209,15 @@ describe('the sample added plugin (examples/plugins/hello-panel) in its frame', 
         getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
       );
       expect(accent).toBe('rgb(12, 34, 56)');
+      // The half's DOM reads in the PAGE's font, not the browser's serif default: the body, the text the half drew and its button.
+      const pageFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+      expect(pageFont).toBe(PAGE_FONT);
+      const framed = await frame.evaluate(() => ({
+        body: getComputedStyle(document.body).fontFamily,
+        text: getComputedStyle(document.querySelector('.fy-num') as Element).fontFamily,
+        button: getComputedStyle(document.querySelector('button.fy-btn') as Element).fontFamily,
+      }));
+      expect(framed).toEqual({ body: pageFont, text: pageFont, button: pageFont });
     } finally {
       await page.context().close();
     }
@@ -433,6 +445,58 @@ describe('the frame — the boundary', () => {
       await until(async () => (await outcome(page, 'hang')).failure !== undefined, 'the describe deadline fired');
       expect((await outcome(page, 'hang')).failure).toMatchObject({ kind: 'plugin' });
       expect((await outcome(page, 'hang')).described).toBeUndefined();
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('AFTER its deadline a describe frame is dead to the app: a late request is carried nowhere, a late event is heard by nobody, a late answer is dropped', async () => {
+    const page = await newPage();
+    try {
+      const listening = (): Promise<boolean> =>
+        page.evaluate(() =>
+          (window as never as { __harness: { listening: (n: string, p: string) => boolean } }).__harness.listening(
+            'A',
+            'evil',
+          ),
+        );
+      // The half is slow to build (past the 800 ms deadline), and only THEN asks its daemon and listens for events.
+      await mount(page, {
+        id: 'late',
+        daemon: 'A',
+        pluginId: 'evil',
+        mode: 'describe',
+        deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
+        source: half(
+          'h("p")',
+          `const end = Date.now() + 1500; while (Date.now() < end) {}
+           setTimeout(() => {
+             client.call('GET /v1/evil/late').catch(() => {});
+             client.subscribe({ name: 'evil.tick' }, () => {});
+           }, 0);`,
+        ),
+      });
+      await until(async () => (await outcome(page, 'late')).failure !== undefined, 'the describe deadline fired');
+      // Give the half time to finish building, say what it offers (late) and make both calls.
+      await Bun.sleep(2_500);
+      expect(await requests(page, 'A'), 'no request of a dead frame reached the daemon').toEqual([]);
+      expect(await listening(), 'no event listener of a dead frame was opened').toBe(false);
+      expect((await outcome(page, 'late')).described, 'a late description is dropped').toBeUndefined();
+
+      // THE CONTROL: the same calls, made in time by a live frame, ARE carried and listened to, so the checks above can fail.
+      await mount(page, {
+        id: 'alive',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: half(
+          'h("p")',
+          `client.call('GET /v1/evil/late').catch(() => {});
+           client.subscribe({ name: 'evil.tick' }, () => {});`,
+        ),
+      });
+      await until(async () => (await requests(page, 'A')).length === 1, 'the live frame request was carried');
+      expect((await requests(page, 'A'))[0]?.path).toBe('/v1/evil/late');
+      await until(listening, 'the live frame event listener was opened');
     } finally {
       await page.context().close();
     }

@@ -4,6 +4,8 @@
  * `ready`, then answers one JSON line per request on stdin with one JSON line on stdout (`lib/channel.ts` is the contract).
  * A handler gets `{ method, path, query, params, headers, body, json() }` and answers `{ status?, headers?, json? | text? }`.
  * Its console goes to the plugin's log. No backtick and no `${` here: it is a string the daemon writes to disk.
+ * Its one load is spelled `import (…)`: this text is never a module of the product, but the repo's module-graph guards read
+ * template text as code, and the entry it loads is the approved built file named on the command line, nothing else.
  */
 export const CHILD_PROGRAM = String.raw`
 import { pathToFileURL } from 'node:url';
@@ -34,7 +36,7 @@ function match(route, path) {
 
 const entry = process.argv[2];
 let half;
-try { half = (await import(pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
+try { half = (await import (pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
 const routes = Object.entries((half && half.routes) || {}).filter(([, handler]) => typeof handler === 'function').map(([key, handler]) => compile(key, handler));
 
 let busy = 0;

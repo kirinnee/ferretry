@@ -37,6 +37,12 @@ inside your app. The contract is [plugin-loading.md](../plugin-loading.md); this
   WebRTC connection. The app tears the frame down when it navigates, and removes the easy WebRTC spellings, but neither is a
   boundary ([fy-render](../fy-render.md#declared-gaps)). A malicious approved half can send out what its own panel was shown.
   What leaves can carry this device's IP address and the time you looked.
+- **"A person is acting" is page-wide, not frame-wide.** A write from a frame asks for your passkey as your own act only while a
+  person is acting, and the app reads that from the browser's `navigator.userActivation`, which covers the whole page, not one
+  frame. So a click or key press **anywhere** on the page (the app's own button, another panel) keeps that window open for a few
+  seconds, and a half that sends a write in those seconds asks for your passkey as if you had pressed its button. The prompt is
+  still yours to refuse, and the write is still gated to the half's own `/v1/<its id>/` routes, but the prompt can arrive without
+  a press in that frame. Outside the window, a write opens no prompt at all.
 - **Nothing bounds its CPU or memory.** The watchdogs bound wall-clock time only: a panel that stops answering while visible
   is removed after 30 seconds.
 - **A half with its own React** can draw only components without hooks.

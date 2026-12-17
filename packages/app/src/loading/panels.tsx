@@ -52,13 +52,19 @@ function walledPanelsOf(plugins: readonly LoadedPlugin[], slot: string): readonl
 }
 
 /**
- * A slot the layout NAMES shows exactly what it lists, so a fetched half's panel joins it only when the list names it by its
- * QUALIFIED name (`plugin.id`, never a bare id a built-in panel could also have) and in the list's order; one the list does
- * not name never joins uninvited.
+ * A slot the layout NAMES shows exactly what it lists, in the list's order: the compiled panels it placed (named by their bare
+ * id) and the fetched ones it invites, which join only by their QUALIFIED name (`plugin.id`, never a bare id a built-in panel
+ * could also have) and are interleaved with the compiled ones where the list puts them. One the list does not name never
+ * joins uninvited. The sort is stable, so panels sharing one name keep their order.
  */
-export function invitedBy(named: readonly string[], walled: readonly PanelRef[]): readonly PanelRef[] {
-  const at = (panel: PanelRef): number => named.indexOf(`${panel.plugin}.${panel.id}`);
-  return walled.filter(panel => at(panel) >= 0).sort((a, b) => at(a) - at(b));
+export function inListOrder(
+  named: readonly string[],
+  placed: readonly PanelRef[],
+  walled: readonly PanelRef[],
+): readonly PanelRef[] {
+  const at = (panel: PanelRef): number =>
+    named.indexOf(panel.walled === true ? `${panel.plugin}.${panel.id}` : panel.id);
+  return [...placed, ...walled].filter(panel => at(panel) >= 0).sort((a, b) => at(a) - at(b));
 }
 
 /** The walled panels of `slot` on `daemon`, re-read whenever the daemon's list or a half's description changes. */

@@ -54,6 +54,10 @@ function Page() {
     <>
       <FerretWorkspace chat={<p data-testid="chat">chat</p>} daemon={daemon} subject="zoe" />
       <PanelSlot daemon={daemon} slot="card.detail" />
+      {/* The Vault's code-card slot (`panels.tsx` asks for a machine's panels in it, as every PanelSlot does). */}
+      <div data-testid="codes-slot">
+        <PanelSlot daemon={daemon} slot="vault.input-card-codes" />
+      </div>
     </>
   );
 }
@@ -257,6 +261,7 @@ describe('where a fetched half may draw', () => {
       { id: 'note', slot: 'access.device-note', order: 1 },
       { id: 'sign', slot: 'ferretpage.sign-in', order: 1 },
       { id: 'own', slot: 'hello.extras', order: 1 },
+      { id: 'detail', slot: 'card.detail', order: 1 },
     ],
   };
 
@@ -275,6 +280,13 @@ describe('where a fetched half may draw', () => {
     expect(hub.slotOpen('vault.input-card-codes')).toBe(false);
     expect(hub.slotOpen('access.device-note')).toBe(false);
     expect(hub.slotOpen('ferretpage.sign-in')).toBe(false);
+    // RENDERED, not only decided: the code card's slot draws no frame of the half's, while a slot that is open draws one.
+    const codes = page.querySelector('[data-testid="codes-slot"]');
+    expect(codes).not.toBeNull();
+    expect(codes?.querySelector('iframe')).toBeNull();
+    expect(codes?.querySelector('[data-panel]')).toBeNull();
+    expect(page.querySelector('[data-panel="hello.detail"] iframe[data-plugin-frame="hello"]')).not.toBeNull();
+    expect(page.querySelectorAll('iframe[data-plugin-frame]').length).toBe(2);
   });
 
   test('never in a slot the layout names without it: the slot shows exactly what the layout lists', async () => {

@@ -104,6 +104,8 @@ Reflect.set(window, '__harness', {
   outcomes,
   emit: (name: Name, pluginId: string, event: string, payload: unknown) =>
     listeners[name].get(pluginId)?.(event, payload),
+  /** Whether daemon `name`'s port has a live event listener for `pluginId`. */
+  listening: (name: Name, pluginId: string) => listeners[name].has(pluginId),
   setAnswer: (name: Name, answer: (path: string) => { status: number; body: unknown }) => {
     answers[name] = answer;
   },

@@ -6,7 +6,7 @@ import {
   slotOpenToFetched,
   takenNames,
 } from '../../../src/loading/claims.ts';
-import { invitedBy } from '../../../src/loading/panels.tsx';
+import { inListOrder } from '../../../src/loading/panels.tsx';
 import { DaemonLoader, type DaemonLoaderPorts } from '../../../src/loading/daemon-loader.ts';
 import { LoadingHub } from '../../../src/loading/hub.ts';
 import type { ListVerdict, VerifiedPluginList } from '../../../src/loading/plugin-list.ts';
@@ -282,10 +282,18 @@ describe('where a fetched half may draw', () => {
       walled: true as const,
     });
     const walled = [panel('hello', 'a'), panel('hello', 'b'), panel('other', 'c'), panel('hello', 'queue')];
-    expect(invitedBy(['queue', 'hello.b', 'x.y', 'hello.a'], walled).map(p => `${p.plugin}.${p.id}`)).toEqual([
+    const name = (p: { plugin: string; id: string }) => `${p.plugin}.${p.id}`;
+    const compiled = (plugin: string, id: string) => ({ plugin, id, slot: 'ferret.side', order: 1 });
+    // The compiled panels are named by bare id; the fetched ones sit among them where the list puts them, not after them.
+    const placed = [compiled('notes', 'note'), compiled('queue', 'queue'), compiled('tail', 'tail')];
+    expect(inListOrder(['note', 'hello.b', 'queue', 'x.y', 'hello.a', 'tail'], placed, walled).map(name)).toEqual([
+      'notes.note',
       'hello.b',
+      'queue.queue',
       'hello.a',
+      'tail.tail',
     ]);
-    expect(invitedBy([], walled)).toEqual([]);
+    expect(inListOrder(['queue', 'hello.b'], [], walled).map(name)).toEqual(['hello.b']);
+    expect(inListOrder([], [], walled)).toEqual([]);
   });
 });
