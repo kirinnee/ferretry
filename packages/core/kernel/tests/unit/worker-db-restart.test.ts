@@ -270,6 +270,53 @@ describe('a worker that stalls but does not exit', () => {
     expect(db.health().state).toBe('up'); // the stall is not a death; one more real death would be the cap
     await db.close();
   });
+
+  test('a long healthy life before a stall forgives earlier quick deaths: one more quick death is not the cap', async () => {
+    const { db, clock, worker } = await open({ dying: false });
+    for (let quick = 0; quick < DB_LIMITS.restartQuickDeaths - 1; quick++) {
+      worker.die();
+      await flush();
+      clock.advance(1_000 /* the longest of the first four waits: every life stays quick */);
+      await flush();
+    }
+    expect(db.health().state).toBe('up'); // four quick deaths on the books
+    clock.advance(6 * 60 * 60 * 1000); // hours of healthy running
+    void db.read('select 1'); // never answered: the watchdog restarts the worker (a stall, not an exit)
+    clock.advance(DB_LIMITS.watchdogDeadlines * 2_000);
+    await flush();
+    expect(db.health().state).toBe('up');
+    clock.advance(1_000); // the new worker lives well under restartStableMs
+    worker.die();
+    await flush();
+    expect(db.health().state).toBe('up'); // the first death of a new series: reopened at once, not down
+    expect(db.health().lastError ?? '').not.toContain('keeps dying');
+    await db.close();
+  });
+
+  test('stalls between quick exits do not forgive them: five short lives in a row still reach down', async () => {
+    const { db, clock, worker } = await open({ dying: false });
+    for (let cycle = 0; cycle < DB_LIMITS.restartQuickDeaths - 1; cycle++) {
+      void db.read('select 1');
+      clock.advance(DB_LIMITS.watchdogDeadlines * 2_000); // a stall well under restartStableMs
+      await flush();
+      expect(db.health().state).toBe('up');
+      worker.die(); // a quick exit
+      await flush();
+      clock.advance(
+        1_000 /* the longest of the first four waits; with the stall, every life stays under restartStableMs */,
+      );
+      await flush();
+      expect(db.health().state).toBe('up');
+    }
+    void db.read('select 1');
+    clock.advance(DB_LIMITS.watchdogDeadlines * 2_000);
+    await flush();
+    worker.die(); // the fifth quick death
+    await flush();
+    expect(db.health().state).toBe('down');
+    expect(db.health().lastError).toContain('keeps dying');
+    await db.close();
+  });
 });
 
 describe('the first death after a long life', () => {
