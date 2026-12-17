@@ -305,6 +305,9 @@
 }
 .fy-board-detail__terms th {
   font-weight: var(--weight-medium);
+  /* A term is never broken inside its own word on a narrow screen. */
+  min-width: 7em;
+  overflow-wrap: normal;
 }
 
 /* ---- Dependencies --------------------------------------------------------------------------------- */
