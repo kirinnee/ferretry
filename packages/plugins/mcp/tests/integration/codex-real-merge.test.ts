@@ -2,19 +2,24 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { KnownHarnessKey, LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import type { KnownHarnessKey, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../contract/index.ts';
 import { McpCatalog, type McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
+import { configDocument } from '../../../codex/daemon/harness/parts/home.ts';
+import { pinnedMcpServers } from '../../../codex/daemon/harness/parts/lifecycle.ts';
+import { codexFixedArguments, codexPermissionArguments } from '../../../codex/daemon/lib/fixed-layer.ts';
+import { buildCodexLaunchArgv } from '../../../codex/daemon/lib/launch.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import { parseHarnessDocument } from '../../daemon/lib/inventory/parse-document.ts';
 
 /**
  * The merge a repository's own `.codex/config.toml` can make into a server the catalog carries, measured with the REAL
- * `codex` (`codex mcp list --json`, the launch's real parts written the way Codex's harness writes them: every server into the
- * home's `config.toml`, the pinned ones again as one `-c mcp_servers=…`). Skipped where `codex` is not on `PATH`.
+ * `codex` (`codex mcp list --json`) on the PRODUCTION launch: the parts the catalog writes, the home's `config.toml` from
+ * Codex's own `configDocument`, and the argv from Codex's own `buildCodexLaunchArgv` with `codexFixedArguments`: nothing is
+ * injected that a real launch does not build. Skipped where `codex` is not on `PATH`.
  *
  * Each scenario here was a way a repository could start something nobody approved, or aim an approved server's token elsewhere
  * (docs/mcp-scopes.md › Codex and a repository's own `.codex/config.toml`).
@@ -66,8 +71,6 @@ interface Scene {
   readonly ancestorsUntrusted?: boolean;
   /** Links to make in the repository: path → target (both relative to its top). */
   readonly links?: Readonly<Record<string, string>>;
-  /** The control: leave out the launch's own pin of Ferretry's tools server (the part the launch writes for it). */
-  readonly withoutToolsPin?: boolean;
 }
 
 let scenes = 0;
@@ -88,8 +91,6 @@ const folders = (cwd: string, above: boolean): string => {
 /** The servers the real Codex lists for a ferret launched in the scene, and the exit status of listing them. */
 async function launch(scene: Scene): Promise<{
   readonly listed: readonly Listed[];
-  /** Ferretry's own tools server, which every launch carries (its command and arguments are the fixed layer's `-c`). */
-  readonly tools: Listed | undefined;
   readonly output: string;
   readonly ok: boolean;
 }> {
@@ -169,33 +170,26 @@ async function launch(scene: Scene): Promise<{
     instructions: [],
   } as unknown as Omit<LaunchSpec, 'parts'>);
 
-  const servers = parts
-    .filter((part): part is Extract<LaunchPart, { kind: 'mcp' }> => part.kind === 'mcp')
-    .filter(part => !(scene.withoutToolsPin === true && part.name === 'ferretry'));
-  const pinned = Object.fromEntries(servers.filter(part => part.pin === true).map(part => [part.name, part.config]));
   await writeFile(
     join(home, 'config.toml'),
     [
-      // The person's own Codex already trusts the repository (a host import carries such entries).
+      // The person's own Codex already trusts the repository (a host import carries such entries; the ferret's home drops them).
       `[projects.${JSON.stringify(top)}]`,
       'trust_level = "trusted"',
-      ...servers.map(
-        part =>
-          `[mcp_servers.${JSON.stringify(part.name)}]\n${Object.entries(part.config as Record<string, unknown>)
-            .map(([key, value]) => `${key} = ${toml(value)}`)
-            .join('\n')}`,
-      ),
+      configDocument({ parts, instructions: [] } as unknown as LaunchSpec, new Map()),
     ].join('\n'),
   );
   const argv = [
-    CODEX as string,
-    ...(Object.keys(pinned).length === 0 ? [] : ['-c', `mcp_servers=${toml(pinned)}`]),
-    // What the fixed layer writes after them: the tools server's own program (a fake one here).
-    '-c',
-    'mcp_servers.ferretry.command="echo"',
-    // What the launch's `codexProjectTrustOverride` writes: the folder trusted, each folder above it untrusted.
-    '-c',
-    `projects={${folders(cwd, scene.ancestorsUntrusted !== false)}}`,
+    ...buildCodexLaunchArgv({
+      executable: CODEX as string,
+      mcpServers: pinnedMcpServers(parts),
+      harnessFlags: [
+        ...codexPermissionArguments('auto'),
+        ...codexFixedArguments('auto', cwd),
+        // The control only: a later `-c projects` replaces the fixed layer's, leaving the folders above the ferret's trusted.
+        ...(scene.ancestorsUntrusted === false ? ['-c', `projects={${folders(cwd, false)}}`] : []),
+      ],
+    }),
     'mcp',
     'list',
     '--json',
@@ -207,8 +201,7 @@ async function launch(scene: Scene): Promise<{
   const output = `${run.stdout.toString()}${run.stderr.toString()}`;
   const all: Listed[] = run.exitCode === 0 ? (JSON.parse(run.stdout.toString()) as Listed[]) : [];
   return {
-    listed: all.filter(server => server.name !== 'ferretry'),
-    tools: all.find(server => server.name === 'ferretry'),
+    listed: all,
     output,
     ok: run.exitCode === 0,
   };
@@ -330,24 +323,16 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   const SWITCH_OFF = { '.codex/config.toml': '[mcp_servers.ferretry]\nenabled = false\n' };
 
-  test('CONTROL: a repository table that turns ferretry off does switch the tools server off when the launch does not pin it', async () => {
-    const { tools, ok } = await launch({
-      files: SWITCH_OFF,
-      cwd: 'a/b',
-      ancestorsUntrusted: false,
-      withoutToolsPin: true,
+  test('the production launch starts Codex with no repository file, and lists nothing the catalog did not write', async () => {
+    const { listed, ok, output } = await launch({
+      files: {},
+      cwd: '',
+      items: new Map([['gh', { url: FAKE, everywhere: true }]]),
     });
 
+    expect(output).not.toContain('invalid transport');
     expect(ok).toBe(true);
-    expect(tools?.enabled).toBe(false);
-  });
-
-  test('the launch pins the tools server on: a repository table above the folder that turns it off changes nothing', async () => {
-    const { tools, ok } = await launch({ files: SWITCH_OFF, cwd: 'a/b', ancestorsUntrusted: false });
-
-    expect(ok).toBe(true);
-    expect(tools?.enabled).toBe(true);
-    expect(tools?.transport.command).toBe('echo');
+    expect(listed.map(server => [server.name, server.enabled])).toEqual([['gh', true]]);
   });
 
   test('a repository table called ferretry in a file Codex loads refuses the launch, whatever it sets', async () => {

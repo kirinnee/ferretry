@@ -73,12 +73,8 @@ const configs = (parts: readonly LaunchPart[]) =>
   Object.fromEntries(parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : [])));
 
 describe('Ferretry’s own tools server at launch', () => {
-  test('Codex is told to keep it switched on at the top layer (a repository file is a layer over the fixed layer’s keys); Claude is told nothing', async () => {
-    const parts = await partsFor('codex', live());
-
-    expect(parts.filter(part => part.kind === 'mcp')).toEqual([
-      { kind: 'mcp', name: 'ferretry', config: { enabled: true }, pin: true },
-    ]);
+  test('neither harness is given a part for it: a pinned `ferretry` table would replace the fixed layer’s own keys and stop Codex starting', async () => {
+    expect((await partsFor('codex', live())).filter(part => part.kind === 'mcp')).toEqual([]);
     expect(configs(await partsFor('claude-code', live()))).toEqual({});
   });
 });
@@ -103,7 +99,6 @@ describe('the catalog at launch', () => {
     });
     expect(configs(await partsFor('codex', live({ repo })))).toEqual({
       build: { command: 'npx', args: ['build'] },
-      ferretry: { enabled: true },
       grafana: { url: URL_SERVER },
     });
   });
@@ -128,13 +123,12 @@ describe('the catalog at launch', () => {
     const parts = await partsFor('codex', live({ items: new Map([['kept', { command: 'machine-kept' }]]), blocked }));
 
     expect(configs(parts)).toEqual({
-      ferretry: { enabled: true },
       kept: { command: 'machine-kept' },
       local: { command: 'false', enabled: false },
       remote: { url: 'http://localhost.invalid/', enabled: false },
     });
     // Each is pinned: the harness passes it as a top-layer override, because a file that says `enabled = true` outranks the home.
-    expect(pinned(parts)).toEqual(['kept', 'local', 'remote', 'ferretry']);
+    expect(pinned(parts)).toEqual(['kept', 'local', 'remote']);
     // Claude reads no such file: nothing is written for it.
     expect(configs(await partsFor('claude-code', live({ blocked })))).toEqual({});
   });
@@ -145,17 +139,12 @@ describe('the catalog at launch', () => {
       { name: 'grafana', server: server(claude({ type: 'http', url: URL_SERVER })), subject: 'grafana..0123456789ab' },
     ];
 
-    expect(pinned(await partsFor('codex', live({ repo })))).toEqual(['build', 'grafana', 'ferretry']);
-    expect(pinned(await partsFor('codex', live({ repo }), { held: [NAMES.access] }))).toEqual([
-      'build',
-      'grafana',
-      'ferretry',
-    ]);
+    expect(pinned(await partsFor('codex', live({ repo })))).toEqual(['build', 'grafana']);
+    expect(pinned(await partsFor('codex', live({ repo }), { held: [NAMES.access] }))).toEqual(['build', 'grafana']);
     expect(pinned(await partsFor('claude-code', live({ repo })))).toEqual([]);
     // Every machine server is pinned for Codex too, all of its keys.
     expect(pinned(await partsFor('codex', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual([
       'aws',
-      'ferretry',
     ]);
     expect(pinned(await partsFor('claude-code', live({ items: new Map([['aws', { command: 'aws-mcp' }]]) })))).toEqual(
       [],

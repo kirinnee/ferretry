@@ -89,7 +89,7 @@ So exactly **one file** reaches a Codex ferret: `<physical folder>/.codex/config
 
 **`ferretry` is reserved.** A repository server called `ferretry` (Ferretry's own tools server) is never offered from `.mcp.json`, and a
 `[mcp_servers.ferretry]` table in a `.codex/config.toml` Codex loads refuses the launch, naming it: Codex would merge it key by key into the tools
-server (an `enabled = false` turns it off). The launch also pins `enabled = true` for that server at the top layer. A folder whose real path cannot
+server (an `enabled = false` turns it off). The launch writes no table of its own for it (a pinned `[mcp_servers.ferretry]` would replace the fixed layer's own keys and Codex would not start: measured, codex-cli 0.170.0), so the catalog's refusal is what keeps a repository off that name. A folder whose real path cannot
 be found refuses a Codex launch too.
 
 **A variable reference in a repository server's address, command, arguments or `headersHelper` refuses the entry** (both `.mcp.json` and `.codex`

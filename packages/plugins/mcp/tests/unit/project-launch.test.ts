@@ -405,7 +405,6 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     // Assert — the `[mcp_servers.docs]` table Codex's home writes: an address and the variable its token is read from.
     expect(serverParts(parts)).toEqual([
       { name: 'docs', config: { url: s.w.provider.serverUrl, bearer_token_env_var: s.variable } },
-      { name: 'ferretry', config: { enabled: true } },
     ]);
     expect(envOf(parts)).toEqual({ [s.variable]: optionalSecretReference(s.access) });
   });
@@ -462,7 +461,7 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     const off = serverParts(parts).filter(part => part.config.enabled === false);
     expect(off.map(part => part.name)).toEqual(['sneaky', 'hollow', 'loud']);
     const pinned = parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [part.name] : []));
-    expect(pinned).toEqual(['docs', 'sneaky', 'hollow', 'loud', 'ferretry']);
+    expect(pinned).toEqual(['docs', 'sneaky', 'hollow', 'loud']);
     expect(JSON.stringify(parts)).not.toContain('MY_KEY');
   });
 

@@ -19,7 +19,7 @@ import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
 
 /** The servers the launch decides completely (`pin`), by name, as the config each is written with. */
-function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
+export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
   return Object.fromEntries(
     parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [[part.name, part.config] as const] : [])),
   );

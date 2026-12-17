@@ -26,7 +26,7 @@ function agentsDocument(spec: LaunchSpec): string {
  * so `shell_environment_policy.set` and every other Codex setting reaches the harness), then one `[mcp_servers.<name>]`
  * table per MCP server the launch adds. A server the launch adds replaces a settings item's server of the same name.
  */
-function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
+export function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
   // `projects` (a host's imported `[projects."<folder>"] trust_level = "trusted"`) is never carried into a ferret's home: a trusted
   // folder is one whose own `.codex/config.toml` Codex would load, and the launch marks every folder untrusted (the `-c projects`
   // in `codexProjectTrustOverride`; docs/mcp-scopes.md › The harness loads no repository MCP file).
