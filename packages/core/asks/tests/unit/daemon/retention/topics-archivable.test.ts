@@ -18,8 +18,8 @@ const wrap = (outcome: Awaited<ReturnType<TopicPruning['archiveTopic']>>, topic 
     dueTopics: async (cutoff, limit) => {
       calls.push(`due ${cutoff} ${limit}`);
       return [
-        { id: 'A1', at: '2026-12-01T00:00:00.000Z' },
-        { id: 'A3', at: '2026-12-02T00:00:00.000Z' },
+        { id: 'A1', at: '2026-12-01T00:00:00.000Z', version: 1 },
+        { id: 'A3', at: '2026-12-02T00:00:00.000Z', version: 1 },
       ];
     },
     isTopic: async () => topic,

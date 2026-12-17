@@ -76,7 +76,9 @@ import { gatherRows } from './gather-rows.ts';
 import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
-import { WorkTree } from './work-tree.ts';
+import { ownTopic, parentKey, WorkTree } from './work-tree.ts';
+import { effectiveTopicOf } from '../../lib/work/view-facts.ts';
+import { BoardIndex } from '../../lib/board/graph.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -193,6 +195,12 @@ export interface SqliteTaskStoreOptions {
   readonly machineId: () => string | undefined;
   /** The time a restarted archive is stamped with (the kernel clock). */
   readonly now: () => string;
+  /**
+   * A card that is open has just been put on a topic it was not on (a new card, or one whose topic or parent changed), by the ask id
+   * of that topic: Asks opens the topic again if it was archived. Called AFTER the write committed; a failure is told to
+   * `diagnostics` and never fails the write.
+   */
+  readonly attached?: (topicAskId: string) => Promise<void>;
 }
 
 interface Loaded {
@@ -274,6 +282,7 @@ export class SqliteTaskStore implements BoardStore {
       });
       await this.tree.refuse(sent, task, tree.depthAt);
       if (this.unwrap(sent).replayed) throw staleError();
+      await this.attach(task, undefined, category);
       return { id, replayed: false, result: decision.result };
     });
   }
@@ -442,8 +451,42 @@ export class SqliteTaskStore implements BoardStore {
       await this.tree.refuse(sent, task, tree.depthAt);
       // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
       if (this.unwrap(sent).replayed) throw staleError();
+      await this.attach(task, loaded, category);
       return decision.result;
     });
+  }
+
+  /**
+   * Brings the topic of a card back when it was just put on one (the Work model: a task attached to a topic keeps it). Only an
+   * OPEN card that is new, or whose parent or own topic changed, wakes its EFFECTIVE topic (its top task's, walking `parent`).
+   * Nothing here may fail a write that already committed: a failure is told once and the write stands.
+   */
+  private async attach(task: Task, loaded: Loaded | undefined, category: LaneCategory | undefined): Promise<void> {
+    if (this.options.attached === undefined) return;
+    if (cardRow(task, category, this.local, loaded?.closedAt ?? null).closed_at !== null) return;
+    if (loaded !== undefined && parentKey(task) === parentKey(loaded.task) && ownTopic(task) === ownTopic(loaded.task))
+      return;
+    await this.wake(async () => task);
+  }
+
+  /** Wakes the effective topic of one stored card, whatever its lane: a watch that starts on it keeps the topic too. */
+  async wakeTopicOf(id: TaskId): Promise<void> {
+    await this.wake(async () => await this.get(id));
+  }
+
+  private async wake(find: () => Promise<Task | undefined>): Promise<void> {
+    const attached = this.options.attached;
+    if (attached === undefined) return;
+    try {
+      const task = await find();
+      if (task === undefined) return;
+      const seen = new Map<TaskId, Task>([[task.id, task]]);
+      await this.tree.walkUp(task, seen, async ids => await this.many(ids));
+      const topic = effectiveTopicOf(task, new BoardIndex([...seen.values()], this.options.machineId() ?? ''));
+      if (topic !== null) await attached(topic.id);
+    } catch (error) {
+      this.options.diagnostics.warn(`the board could not wake a task's topic: ${String(error)}`);
+    }
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
@@ -831,7 +832,8 @@ export default definePlugin({
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    subscribes: [AskAnsweredV2, AsksChangedV2],
+    // `loops.v1.watch-started`: a watch now runs on a task, so the topic it hangs on is brought back if it was archived.
+    subscribes: [AskAnsweredV2, AsksChangedV2, LoopsWatchStartedV1],
   },
 
   hooks: {

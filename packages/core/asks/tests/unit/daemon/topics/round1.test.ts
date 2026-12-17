@@ -2,7 +2,7 @@
  * Review round 1 of the topics and agendas (PR 3520): one test per named case, each of which failed before its fix.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { type TopicActivitySource, oneOffKey } from '../../../../contract/v2/index.ts';
+import { type TopicActivitySource, oneOffHash, oneOffKey } from '../../../../contract/v2/index.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -26,7 +26,8 @@ beforeAll(async () => {
     asks: rig.service(),
     clock: { now: () => new Date().toISOString() },
     publish: { changed: () => undefined },
-    activity: () => ({ runningOn: id => board.runningOn(id) }),
+    activity: ((key: string) =>
+      key === 'board' ? { runningOn: (id: string) => board.runningOn(id) } : { active: async () => [] }) as never,
   });
   call = routeDispatcher(topicRoutes(topics));
 });
@@ -528,7 +529,7 @@ describe('a one-off request has its own small topic and agenda (GPT 7, D19)', ()
     const made = await topics.createTopic(
       'vault',
       { topic: { title: partial.title, premise: partial.premise, context: '', tabs: [] }, urgency: 1 },
-      { requestId: 'oneoff:vault.input:req-2:topic' },
+      { requestId: `oneoff:${oneOffHash('vault.input:req-2')}:topic` },
     );
     const again = await topics.oneOff('vault', partial, { by: 'vault' });
     expect(again.topic).toBe(made.id);
@@ -542,7 +543,7 @@ describe('pick-many values are the options the field offered (GPT 9)', () => {
     fields: [{ id: 'regions', type: 'many', label: 'Regions', options: [{ label: 'eu' }, { label: 'us' }] }],
   };
 
-  test('a value the field never offered is refused; the picks are a list and are stored joined', async () => {
+  test('a value the field never offered is refused; the picks are a list and stay a list', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
     const reply = (values: unknown) => answer(made.id, made.etag, { type: 'form', values });
@@ -553,7 +554,7 @@ describe('pick-many values are the options the field offered (GPT 9)', () => {
     expect((await reply({ regions: ['eu', 'us'] })).status).toBe(200);
     const read = await readAgenda(made.id);
     expect(read.state).toBe('answered');
-    expect(read.agenda.rounds[0].reply.answer.values).toEqual({ regions: 'eu, us' });
+    expect(read.agenda.rounds[0].reply.answer.values).toEqual({ regions: ['eu', 'us'] });
   });
 });
 

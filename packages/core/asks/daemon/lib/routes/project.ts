@@ -130,7 +130,7 @@ export function responseOf(row: Pick<AskDb, 'kind' | 'answer_json'>): AgendaResp
     effect: string;
     choice?: string;
     text?: string;
-    values?: Record<string, string>;
+    values?: Record<string, string | string[]>;
   };
   if (answer.effect === 'approve' || answer.effect === 'reject')
     return row.kind === 'permission' ? { kind: 'permission', decision: answer.effect } : undefined;

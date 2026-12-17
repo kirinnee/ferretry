@@ -18,6 +18,14 @@ is checked against the round inside that queue, on the round the answer then app
 effect: whichever comes second is refused (a stale etag, or a frozen round), and the raiser's `apply` is never reached by a reply
 the round does not take.
 
+A round has a **durable outcome**: open, **answering**, then answered (or open again, when the raiser refused or failed). The mark
+(`ask_objects.answering`, `answering: true` on a read) is written in that queue BEFORE the raiser's `apply` starts and cleared in the
+same transaction that records the answer. While it is set a whole write of the agenda is refused (409 `an answer is being applied; read
+it again shortly`) and so is a `later`. A reply that outlives its deadline (503 `source_timeout`) leaves the round answering: if the
+raiser lands it later, the reply is recorded on THAT round (under the request's own id, so its retry is the one answer) before anything
+else may write; if it refuses or fails, or the agenda was closed meanwhile, the mark is released. A restart leaves the mark until the
+owner answers again (the new answer takes over) or dismisses, because whether the raiser applied is then unknown.
+
 ## Topic
 
 - A title, a **premise**, a **context** and free-form **tabs** `{id, title, type, body}`. The tab's `type` is free text (status, summary,
@@ -41,10 +49,13 @@ the round does not take.
 - **Later with no time returns after 14 days** (`LATER_DEFAULT_DAYS`, the owner's ruling of 17 Dec). A `later` reply may omit `until`
   (`--later` with no time on the CLI): the daemon sets `until` = now + 14 days on its own clock, parks the agenda until then and says
   the time in the answer (`{answered: true, until}`). A `later` with a time keeps that time. A retry of the same request is the
-  same request: the first time is the one recorded.
+  same request: its stored response, `until` included, is what a replay returns, even after the agenda was unsnoozed. The etag is part
+  of the request's digest, and a `later` is checked against the version and the round inside the queue: to a closed round it is refused
+  (409 `closed`), never reported as parked.
 - A **form** reply is `values` by field id: a string, and for a pick-many field a LIST of the options picked, each one an option the
-  field offered (a string, a duplicate, an empty list or a stranger is refused). The stored answer keeps one string a field, a
-  pick-many's picks joined with `, ` as the form words print them. The CLI sends the same list (`--values file.yaml`).
+  field offered (a string, a duplicate, an empty list or a stranger is refused). The answer, its receipt (the answers feed),
+  the raiser's `apply` input and the history keep a pick-many as the LIST (`["EU","US"]` and `["EU, US"]` are two answers); only a
+  display (the words a ferret is told) joins them with `, `. The CLI sends the same list (`--values file.yaml`).
 - **Archived does not hide the reply.** An answered agenda is archived by the base retention 7 days after the reply; it still reads its
   round with the reply stamped on it, and `closedAs` says `answered` (a real reply) or `dismissed` (a dismissal or a withdrawal, which
   carries no reply). An archived agenda takes no further round (`closed`): write a new agenda on the topic.
@@ -63,12 +74,19 @@ A topic is archived 7 days after its last agenda closes, only if no task or watc
 runner as part of kind `ask` (`retention.yaml` `kinds.ask.archiveAfter`, 7 d by default: that is the age, so changing it moves the
 topics' too).
 
-- `archive` asks Board (`topic.activity:board`) at that moment, **by the machine-wide ask id alone**: ask ids are unique on a machine
-  and a task may name a topic under another ferret's key, so every topic is asked, whoever wrote it. Board counts the open tasks whose
-  **effective** topic it is: the topic is stored on a top task and a child reads its top task's, so an open child of a closed top task
-  still keeps the topic. An open watch task counts like any task. A board that cannot answer keeps the topic.
-- The write decides **again inside its own transaction**: it archives only a topic with no open agenda and whose last activity is not
-  newer than the cutoff the job listed it by, so an agenda created and answered after the listing keeps the topic.
+- `archive` is **optimistic with one guarded check**. It asks Loops (`topic.activity:loops`: the tasks whose watch is still active) and
+  Board (`topic.activity:board`) at that moment, **by the machine-wide ask id alone**: ask ids are unique on a machine and a task may
+  name a topic under another ferret's key, so every topic is asked, whoever wrote it. Board counts the open tasks whose **effective**
+  topic it is (the topic is stored on a top task and a child reads its top task's, so an open child of a closed top task still keeps the
+  topic) AND the tasks of that tree that carry an active watch, **whatever lane the task is in**. An owner that cannot answer keeps
+  the topic.
+- The write decides **again inside its own transaction** against what the job SAW: it archives only a topic whose `version` is the one
+  listed (a topic written since is left alone), with no open agenda, and whose last activity is not newer than the cutoff. The archive
+  of an ordinary ask carries its listed `version` the same way, so an agenda whose thread went on and was answered again after the
+  listing is not closed by an old candidate (`in_use`, asked again later).
+- **After** the archive the activity is read **once more**: a task, watch or agenda that attached between the first read and the write
+  un-archives the topic at once. Any attach after it wakes it too: a new agenda or a round (same transaction), and a task or watch
+  through `AsksApiV2.touchTopic(topic)`, which Board calls after it stores a task on the topic (or a watch starts on a task of it).
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
   same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.
   An archived topic is read and searched like any other. Nothing is deleted.
@@ -94,8 +112,9 @@ No row is rewritten. A topic operation on an existing item works under its exist
 
 A GitHub code, a sign-in, a full disk each get their OWN small topic and one agenda, pruned like any other (there is no standing machine
 topic): `AsksApiV2.oneOff({key, title, premise, context, after, urgency})` makes both once per `key` and answers the same two ids on a
-repeat, even after a crash between the two writes. The agenda carries the raise key `oneoff:<key>`, so the producer finds it with
-`find({key})` and closes it when the request ends; the topic is then pruned. The request itself stays with its owner: a **Vault input**
+repeat, even after a crash between the two writes. The agenda carries the raise key `oneoff:<hash of key>` (`oneOffKey`: the first 128 bits of the key's SHA-256), and its request
+ids are made from the same hash, so a key with a slash, or one as long as a raise key may be, fits every limit; the producer finds it with
+`find({key: oneOffKey(key)})` and closes it when the request ends; the topic is then pruned. The request itself stays with its owner: a **Vault input**
 is still typed on its own form and its ask is still the input ask; the agenda is only the owner's "a code is needed" on the topic list,
 and an answer to it reaches Vault's `apply`, which refuses it with the sentence that sends the owner to the form. Vault wires it (best
 effort: a topic that cannot be made never fails the input ask). No disk alert producer exists in this repo yet; it calls the same path.
@@ -108,8 +127,8 @@ effort: a topic that cannot be made never fails the input ask). No disk alert pr
 ## Declared gaps
 
 - No UI (E16, E21), no search (E22), no writing prompt (E19).
-- The watch STORE is not asked yet: the `loops` key of `topic.activity` joins with it (E12). Until then an active watch is a board task
-  of kind `watch`, which Board counts while it is open.
+- A topic rewritten while an old agenda of it is closed does not restart the topic's retention age (it is keyed to the last agenda close).
+- A topic has no lead when the owner wrote it: no ferret can post an agenda on it until a lead is assigned (the Work model's lead is not set by E7a).
 - The CLI sends one request id per call and does not reconcile an unanswered write.
 - A topic read lists at most 50 open agendas (the per-ferret cap is 20 open asks, so a topic would need three ferrets to pass it).
 - Topic and agenda reads have no per-reader check beyond the route's own (any operator caller reads any new topic or agenda).

@@ -2,7 +2,13 @@ import { type FerretId } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE } from '../contract/index.ts';
+import {
+  LOOP_CEILING_CONFIG,
+  LOOP_PROJECTS_CONFIG,
+  LOOPS_CONFIG,
+  LOOPS_STORE,
+  LoopsWatchStartedV1,
+} from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { createLoopsApi } from './lib/api.ts';
 import { Authority } from './lib/authority.ts';
@@ -89,6 +95,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
+        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
       });
       const api = createLoopsApi(service, store, nowMs);
       return {
@@ -103,6 +110,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },
+        // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
+        hooks: { 'topic.activity:loops': { active: watches.active } },
         beforeListen: async () => {
           await opening;
           await reconciler.all();

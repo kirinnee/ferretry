@@ -162,13 +162,34 @@ export function rewriteObject(input: {
       expectChanges: 1,
     },
     {
-      sql: 'UPDATE ask_objects SET body_json = ?, updated_at = ?, action = ? WHERE ask_id = ?',
+      // An answer that is being applied holds the round: a rewrite that raced it changes nothing and the whole write is refused.
+      sql: 'UPDATE ask_objects SET body_json = ?, updated_at = ?, action = ? WHERE ask_id = ? AND answering IS NULL',
       params: [JSON.stringify(write.document), at, actionOf(write), id],
       expectChanges: 1,
     },
     ...versionOf(id, version + 1, at, write),
   ];
 }
+
+/**
+ * The round's answer is being applied: written under the ask's queue BEFORE the raiser's `apply` starts, only while the agenda is still open
+ * at the version the answer was read at. Changes no row (and so refuses the act) when it is not.
+ */
+export const markAnswering = (id: number, version: number, mark: string): Statement => ({
+  sql: `UPDATE ask_objects SET answering = ? WHERE ask_id = ?
+        AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND state = 'open' AND version = ?)`,
+  params: [mark, id, id, version],
+  expectChanges: 1,
+});
+
+/** The answer was recorded or refused: the round is not answering any more. `answerId` limits it to the answer that set it. */
+export const clearAnswering = (id: number, answerId?: string): Statement => ({
+  sql:
+    answerId === undefined
+      ? 'UPDATE ask_objects SET answering = NULL WHERE ask_id = ?'
+      : "UPDATE ask_objects SET answering = NULL WHERE ask_id = ? AND json_extract(answering, '$.answerId') = ?",
+  params: answerId === undefined ? [id] : [id, answerId],
+});
 
 /** The last time anything happened on a topic: its last agenda to close (else its own last write), or when it was last brought back. */
 const LAST_ACTIVITY_SQL = `max(
@@ -177,15 +198,16 @@ const LAST_ACTIVITY_SQL = `max(
 
 /**
  * Parks a topic nothing runs on: it leaves the open list and stays readable and searchable (nothing is deleted). The write
- * decides AGAIN, inside its own transaction, with what it holds then: an agenda opened meanwhile refuses it, and so does a topic
- * whose last activity is newer than `cutoff` (an agenda answered after the pruning job listed it), so a stale list never archives.
+ * decides AGAIN, inside its own transaction, with what it holds then: a topic that was written after the job listed it (its `version`
+ * is not the one the list saw), an agenda opened meanwhile, and a topic whose last activity is newer than `cutoff` (an agenda answered
+ * after the listing) each refuse it, so a stale list never archives.
  */
-export const archiveTopic = (id: number, at: string, cutoff: string): Statement => ({
+export const archiveTopic = (id: number, at: string, cutoff: string, version: number): Statement => ({
   sql: `UPDATE asks AS t SET state = 'archived', closed_at = ?, version = version + 1
-        WHERE t.id = ? AND t.kind = 'topic' AND t.state = 'open'
+        WHERE t.id = ? AND t.kind = 'topic' AND t.state = 'open' AND t.version = ?
         AND NOT EXISTS (SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id AND a.state = 'open')
         AND (SELECT ${LAST_ACTIVITY_SQL} FROM ask_objects o WHERE o.ask_id = t.id) <= ?`,
-  params: [at, id, cutoff],
+  params: [at, id, version, cutoff],
   expectChanges: 1,
 });
 
@@ -208,11 +230,13 @@ export interface ObjectDb {
   readonly topic_id: number | null;
   readonly body_json: string;
   readonly updated_at: string;
+  /** The answer being applied to the current round (JSON), or null: see {@link markAnswering}. */
+  readonly answering: string | null;
 }
 
 /** An object's document, by primary key. */
 export const planObject = (id: number): Plan => ({
-  sql: 'SELECT ask_id, topic_id, body_json, updated_at FROM ask_objects WHERE ask_id = ? LIMIT 1',
+  sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering FROM ask_objects WHERE ask_id = ? LIMIT 1',
   params: [id],
 });
 
@@ -239,8 +263,8 @@ export const planAgendasOf = (topicId: number, state: string | undefined, limit:
  * ever, which was last written) at or before the cutoff. `asks_topics` bounds the walk to the topics, never to every ask.
  */
 export const planDueTopics = (cutoff: string, limit: number): Plan => ({
-  sql: `SELECT id, due FROM (
-          SELECT t.id AS id, ${LAST_ACTIVITY_SQL} AS due
+  sql: `SELECT id, due, version FROM (
+          SELECT t.id AS id, t.version AS version, ${LAST_ACTIVITY_SQL} AS due
           FROM asks t INDEXED BY asks_topics JOIN ask_objects o ON o.ask_id = t.id
           WHERE t.state = 'open' AND t.kind = 'topic'
             AND NOT EXISTS (SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id AND a.state = 'open')

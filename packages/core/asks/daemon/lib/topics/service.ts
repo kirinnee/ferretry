@@ -22,8 +22,10 @@ import {
   type OneOffRef,
   type RequestMeta,
   RequestMetaSchema,
+  oneOffHash,
   oneOffKey,
   type TopicActivitySource,
+  type WatchActivitySource,
   type TopicBody,
   type TopicCreate,
   TopicCreateSchema,
@@ -77,7 +79,10 @@ export interface TopicsServiceDeps {
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */
-  readonly activity: (key: 'board') => TopicActivitySource | 'unavailable';
+  readonly activity: {
+    (key: 'board'): TopicActivitySource | 'unavailable';
+    (key: 'loops'): WatchActivitySource | 'unavailable';
+  };
 }
 
 /** The words of a request id reused for another request. */
@@ -190,6 +195,8 @@ export class TopicsService {
    */
   async oneOff(caller: string, input: OneOffInput, meta: { readonly by?: string } = {}): Promise<OneOffRef> {
     const parsed = OneOffSchema.parse(input);
+    // Every id below is made from a short hash of the WHOLE key: the key may hold a slash and be as long as a raise key may, and neither fits a request id.
+    const hash = oneOffHash(parsed.key);
     const key = oneOffKey(parsed.key);
     const known = await this.deps.store.keyed(caller, key);
     if (known !== undefined) {
@@ -203,7 +210,7 @@ export class TopicsService {
         topic: { title: parsed.title, premise: parsed.premise, context: parsed.context, tabs: [] },
         urgency: parsed.urgency,
       },
-      { requestId: `oneoff:${parsed.key}:topic`, ...by },
+      { requestId: `oneoff:${hash}:topic`, ...by },
     );
     const agenda = await this.createAgenda(
       caller,
@@ -219,7 +226,7 @@ export class TopicsService {
         },
         urgency: parsed.urgency,
       },
-      { requestId: `oneoff:${parsed.key}:agenda`, ...by },
+      { requestId: `oneoff:${hash}:agenda`, ...by },
       key,
     );
     return { topic: topic.id, agenda: agenda.id };
@@ -282,6 +289,9 @@ export class TopicsService {
         if (row.state !== 'open' && row.state !== 'answered')
           throw new AskRefusedError(`${ref} is ${row.state}: it takes no further rounds`, 'closed');
         const object = await this.#object(row.id);
+        // The round is being answered (the raiser is applying the owner's reply): a whole write now could replace the round it answers.
+        if (object.answering !== null)
+          throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
         if (object.topic_id === null || idText(object.topic_id) !== parsed.agenda.topic)
           throw new AskRefusedError('the topic of an agenda cannot change', 'invalid');
         const stored = JSON.parse(object.body_json) as StoredAgenda;
@@ -311,8 +321,10 @@ export class TopicsService {
           topicId: object.topic_id,
           urgency: row.urgency,
         };
-        // A round written after a reply brings an archived topic back, in the same transaction as the round.
-        return { write, reopen: movesOn, wake: movesOn ? object.topic_id : undefined };
+        // A round written after a reply brings an archived topic back, in the same transaction as the round: only when the agenda's
+        // topic row IS a topic (an old item is one under its own id, and has nothing to wake), exactly as createAgenda reads it.
+        const parent = movesOn ? await this.deps.store.ask(object.topic_id) : undefined;
+        return { write, reopen: movesOn, wake: parent?.kind === 'topic' ? parent.id : undefined };
       },
     );
   }
@@ -331,12 +343,16 @@ export class TopicsService {
   ): Promise<{ readonly until?: string }> {
     const parsed = AgendaReplyInputSchema.parse(input);
     const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
+    // Run inside the ask's queue, on the row as it stands: a retry of a reply already recorded never gets here (its request id answers
+    // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
     const check = async (row: AskDb): Promise<void> => {
-      // A closed agenda is left to the asks service, which replays a retry of the answer that closed it and refuses any other.
-      if (row.state !== 'open') return;
+      if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
       if (parsed.etag !== etagOf(idText(row.id), row.version))
         throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
-      const stored = JSON.parse((await this.#object(row.id)).body_json) as StoredAgenda;
+      const object = await this.#object(row.id);
+      if (object.answering !== null && parsed.reply.type === 'later')
+        throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
+      const stored = JSON.parse(object.body_json) as StoredAgenda;
       const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
     };
@@ -345,15 +361,14 @@ export class TopicsService {
       return {};
     }
     // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
-    await this.deps.asks.snoozeAgenda(
+    const parked = await this.deps.asks.snoozeAgenda(
       caller,
       ref,
-      parsed.reply.until === undefined ? {} : { until: parsed.reply.until },
+      { version, ...(parsed.reply.until === undefined ? {} : { until: parsed.reply.until }) },
       meta,
       check,
     );
-    const parked = await this.deps.store.ask(numberOf(ref));
-    return parked?.snoozed_until == null ? {} : { until: parked.snoozed_until };
+    return { until: parked.until };
   }
 
   // ─── reads ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -417,6 +432,8 @@ export class TopicsService {
       etag: etagOf(idText(row.id), row.version),
       state: row.state,
       waiting: waitingOf(row, this.deps.clock.now()),
+      // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
+      ...(object.answering === null ? {} : { answering: true as const }),
       ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
       topic,
       agenda: {
@@ -514,9 +531,12 @@ export class TopicsService {
   // ─── pruning ────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Topics no open agenda holds, nothing runs on, and whose last agenda closed at or before `cutoff`. */
-  async dueTopics(cutoff: string, limit: number): Promise<readonly { readonly id: string; readonly at: string }[]> {
-    const rows = await this.deps.store.rows<{ id: number; due: string }>(planDueTopics(cutoff, limit));
-    return rows.map(row => ({ id: idText(row.id), at: row.due }));
+  async dueTopics(
+    cutoff: string,
+    limit: number,
+  ): Promise<readonly { readonly id: string; readonly at: string; readonly version: number }[]> {
+    const rows = await this.deps.store.rows<{ id: number; due: string; version: number }>(planDueTopics(cutoff, limit));
+    return rows.map(row => ({ id: idText(row.id), at: row.due, version: row.version }));
   }
 
   async isTopic(id: string): Promise<boolean> {
@@ -525,21 +545,23 @@ export class TopicsService {
   }
 
   /**
-   * Archives ONE topic, only when nothing runs on it. The board is asked at this moment by the topic's machine-wide ask id (a
-   * count, never a cache; the watch store joins in E12), whoever wrote the topic: a board that cannot answer keeps the topic. The
-   * write itself decides again, in its own transaction, with what it holds then: a topic that gained an open agenda meanwhile, or
-   * whose last agenda closed after `cutoff` (the age the job listed it by), is refused.
+   * Archives ONE topic, only when nothing runs on it, in one optimistic pass with ONE guarded check. The owners of running things are
+   * asked at this moment by the topic's machine-wide ask id (a count, never a cache): the Board's open tasks AND the Loops watches
+   * still active, counted by their card's effective topic whatever lane the card is in. An owner that cannot answer keeps the topic.
+   * The write itself decides again in its own transaction against what the job SAW (`version`, the age `cutoff`): a topic written, or
+   * given an open agenda, or whose last agenda closed after the listing, changes no row and is left alone. Then the activity is read
+   * ONCE MORE: a task or watch that attached between the first read and the write brings the topic back at once (`in_use`).
    */
-  async archiveTopic(id: string, cutoff: string): Promise<'archived' | 'already' | 'gone' | 'in_use'> {
+  async archiveTopic(
+    id: string,
+    cutoff: string,
+    version?: number,
+  ): Promise<'archived' | 'already' | 'gone' | 'in_use'> {
     const parsed = AskIdSchema.safeParse(id);
     const row = parsed.success ? await this.deps.store.ask(idNumber(parsed.data)) : undefined;
     if (row === undefined || row.kind !== 'topic') return 'gone';
     if (row.state === 'archived') return 'already';
-    const board = this.deps.activity('board');
-    if (board === 'unavailable') return 'in_use';
-    // A count that cannot be had is "still running": the topic stays until the board can say.
-    const running = await board.runningOn(idText(row.id)).catch(() => undefined);
-    if (running === undefined || running > 0) return 'in_use';
+    if (!(await this.#idle(row.id))) return 'in_use';
     const done = await this.deps.store.commit({
       request: {
         caller: 'asks',
@@ -547,13 +569,53 @@ export class TopicsService {
         digest: digestOf('archive-topic', id),
         result: '{}',
       },
-      statements: [archiveTopic(row.id, this.deps.clock.now(), cutoff)],
+      statements: [archiveTopic(row.id, this.deps.clock.now(), cutoff, version ?? row.version)],
       changes: [mark(row.id)],
     });
     if (!done.ok && done.error.kind === 'stale') return 'in_use';
     unwrap(done);
     this.deps.publish.changed({ ask: idText(row.id) });
-    return 'archived';
+    if (await this.#idle(row.id)) return 'archived';
+    await this.#wake(row.id);
+    return 'in_use';
+  }
+
+  /**
+   * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted); any other
+   * topic, and an id that is no topic, is left alone. What the owner of the thing calls after it stored it.
+   */
+  async touch(ref: AskRef): Promise<void> {
+    await this.#wake(numberOf(ref));
+  }
+
+  /** Nothing runs on the topic (a count of zero from BOTH owners); an owner that cannot say is "still running". */
+  async #idle(id: number): Promise<boolean> {
+    const board = this.deps.activity('board');
+    const loops = this.deps.activity('loops');
+    if (board === 'unavailable' || loops === 'unavailable') return false;
+    try {
+      return (await board.runningOn(idText(id), await loops.active())) === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Brings an archived topic back (one stamp per archive: the version it was archived at). */
+  async #wake(id: number): Promise<void> {
+    const row = await this.deps.store.ask(id);
+    if (row?.kind !== 'topic' || row.state !== 'archived') return;
+    const done = await this.deps.store.commit({
+      request: {
+        caller: 'asks',
+        requestId: `wake-topic:${idText(id)}:v${row.version}`,
+        digest: digestOf('wake-topic', idText(id)),
+        result: '{}',
+      },
+      statements: [wakeTopic(id, this.deps.clock.now())],
+      changes: [mark(id)],
+    });
+    if (!done.ok && done.error.kind === 'stale') return;
+    if (!unwrap(done).replayed) this.deps.publish.changed({ ask: idText(id) });
   }
 
   // ─── the machinery ──────────────────────────────────────────────────────────────────────────────────────────

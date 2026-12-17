@@ -1,5 +1,6 @@
 import {
   type ApplyingAnswer,
+  type AskRef,
   type AsksApiV2,
   type TopicActivitySource,
   isOwner,
@@ -197,6 +198,8 @@ export interface BoardWorld {
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
+  /** `loops.watch-started` (Loops): a watch now runs on this task, so the topic it hangs on is brought back if it was archived. Never rejects. */
+  readonly watchStarted: (task: TaskId) => Promise<void>;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
 }
@@ -273,6 +276,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
+    // A card put on a topic wakes it (an archived topic is open again); Asks without topics has nothing to wake.
+    attached: async topic => await asks.touchTopic?.(topic as AskRef),
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
     categoryOf: async task => {
       const laneSet = await lanes.laneSet(task.projectId);
@@ -869,5 +874,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     ferretStarted,
+    watchStarted: async task => await store.wakeTopicOf(task),
   };
 };

@@ -195,7 +195,7 @@ test('a reply becomes the store’s answer, carrying the version it was read at'
   });
   expect(answerOfReply({ type: 'form', values: { a: ['x', 'y'], b: 'c' } }, 3)).toEqual({
     effect: 'done',
-    values: { a: 'x, y', b: 'c' },
+    values: { a: ['x', 'y'], b: 'c' },
     version: 3,
   });
   expect(answerOfReply({ type: 'form', values: { a: 'b' } }, 3)).toEqual({

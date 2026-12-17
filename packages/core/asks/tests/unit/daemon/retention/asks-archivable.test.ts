@@ -6,15 +6,21 @@ import { type AsksRetentionStore, asksArchivable, RETENTION_PAGE } from '../../.
 const T = (ms: number): string => new Date(Date.UTC(2026, 11, 1) + ms).toISOString();
 
 /** A store over closed asks `{ id, at }` that answers `due` the way the SQL does: `at <= cutoff`, oldest first, at most `limit`. */
-const store = (rows: readonly { id: string; at: string }[], calls: string[] = []): AsksRetentionStore => ({
+const store = (
+  rows: readonly { id: string; at: string }[],
+  calls: string[] = [],
+  versions: (number | undefined)[] = [],
+): AsksRetentionStore => ({
   dueToArchive: async (cutoff, limit) => {
     calls.push(`due ${limit}`);
     return [...rows]
       .filter(row => row.at <= cutoff)
       .sort((a, b) => a.at.localeCompare(b.at))
-      .slice(0, limit);
+      .slice(0, limit)
+      .map(row => ({ ...row, version: 3 }));
   },
-  archive: async ({ id }) => {
+  archive: async ({ id, version }) => {
+    versions.push(version);
     calls.push(`archive ${id}`);
     return id === 'A9'
       ? { result: 'open' }
@@ -22,17 +28,19 @@ const store = (rows: readonly { id: string; at: string }[], calls: string[] = []
         ? { result: 'gone' }
         : id === 'A7'
           ? { result: 'already' }
-          : id === 'A6'
-            ? { result: 'archived' }
-            : { result: 'archived', ferret: 'f1' };
+          : id === 'A5'
+            ? { result: 'moved' }
+            : id === 'A6'
+              ? { result: 'archived' }
+              : { result: 'archived', ferret: 'f1' };
   },
 });
-const deps = (rows: Parameters<typeof store>[0], calls?: string[]) => {
+const deps = (rows: Parameters<typeof store>[0], calls?: string[], versions?: (number | undefined)[]) => {
   const published: string[] = [];
   return {
     published,
     deps: {
-      store: store(rows, calls),
+      store: store(rows, calls, versions),
       publish: {
         changed: ({ ask }: { ask: string }) => void published.push(`changed ${ask}`),
         archived: ({ ask, ferret }: { ask: string; ferret?: string }) =>
@@ -90,5 +98,17 @@ describe('asks offer their archive to the kernel', () => {
     expect(world.published).toHaveLength(2);
     expect(await retention.archive('ask', 'A6')).toEqual({ done: true });
     expect(world.published.slice(2)).toEqual(['changed A6', 'archived A6 -']);
+  });
+
+  test('archive carries the version the job listed the ask at, once; an ask that moved on since is not archived now (GPT 7)', async () => {
+    const retention = new FakeRetention();
+    const versions: (number | undefined)[] = [];
+    retention.portFor('asks').offer(asksArchivable(deps(rows, [], versions).deps as never));
+    await retention.due('ask', 'archive', T(3000) as Instant, 10);
+    expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
+    // not listed again: the second archive of the same id carries no version (the store reads the ask's own)
+    expect(await retention.archive('ask', 'A1')).toEqual({ done: true });
+    expect(versions).toEqual([3, undefined]);
+    expect(await retention.archive('ask', 'A5')).toMatchObject({ done: false, why: 'in_use' });
   });
 });

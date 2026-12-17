@@ -102,6 +102,11 @@ export interface AsksApiV2 {
    * Absent on a build with no topics.
    */
   oneOff?(input: OneOffInput): Promise<OneOffRef>;
+  /**
+   * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
+   * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
+   */
+  touchTopic?(topic: AskRef): Promise<void>;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */

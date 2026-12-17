@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { TopicActivitySource } from '../../../../contract/v2/index.ts';
+import type { TopicActivitySource, WatchActivitySource } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -12,7 +12,7 @@ const FAR = '2099-01-01T00:00:00.000Z';
 let rig: AsksRig;
 let topics: TopicsService;
 let call: ReturnType<typeof routeDispatcher>;
-const activity = new Map<string, TopicActivitySource | 'unavailable'>();
+const activity = new Map<string, TopicActivitySource | WatchActivitySource | 'unavailable'>();
 const counting = (n: number): TopicActivitySource => ({ runningOn: async () => n });
 
 beforeAll(async () => {
@@ -22,7 +22,9 @@ beforeAll(async () => {
     asks: rig.service(),
     clock: { now: () => new Date().toISOString() },
     publish: { changed: payload => void rig.published.changed.push(payload) },
-    activity: key => activity.get(key) ?? 'unavailable',
+    // Loops has no watch unless a test says so; the board answers only when a test sets it.
+    activity: ((key: string) =>
+      activity.get(key) ?? (key === 'loops' ? { active: async () => [] } : 'unavailable')) as never,
   });
   call = routeDispatcher(topicRoutes(topics));
 });

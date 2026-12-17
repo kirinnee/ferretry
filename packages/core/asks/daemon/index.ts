@@ -25,7 +25,7 @@ import {
 import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
-import { TopicsService } from './lib/topics/service.ts';
+import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
@@ -78,7 +78,7 @@ export default implementDaemon(manifest, {
       asks: v2,
       clock: { now },
       publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
-      activity: key => hooks.provider(TopicActivity, key),
+      activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
     });
     const drainer = new OutboxDrainer({
       store,
@@ -135,7 +135,11 @@ export default implementDaemon(manifest, {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
         // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
-        asksV2: perNeeder(needer => ({ ...v2.view(needer.id), oneOff: input => topics.oneOff(needer.id, input) })),
+        asksV2: perNeeder(needer => ({
+          ...v2.view(needer.id),
+          oneOff: input => topics.oneOff(needer.id, input),
+          touchTopic: topic => topics.touch(topic),
+        })),
       },
     };
   },

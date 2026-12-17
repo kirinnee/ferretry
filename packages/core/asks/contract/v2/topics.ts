@@ -1,6 +1,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { AgendaFormFieldSchema, MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
+import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
 import {
   type AnswerInput,
@@ -256,7 +257,13 @@ export interface OneOffRef {
 }
 
 /** The raise key an agenda of a one-off request is found by (`find` with `key`, by the producer that raised it). */
-export const oneOffKey = (key: string): string => `oneoff:${key}`;
+export const oneOffKey = (key: string): string => `oneoff:${oneOffHash(key)}`;
+
+/**
+ * A short, fixed-size name for a producer's key: the first 128 bits of its SHA-256. A producer's key may hold a slash and may be as long
+ * as a raise key may be, so neither the lookup key nor a request id is built from it directly; they fit every limit and two keys never meet.
+ */
+export const oneOffHash = (key: string): string => sha256Hex(key).slice(0, 32);
 
 // ─── what a read returns ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -292,6 +299,8 @@ export interface AgendaRead {
   readonly etag: string;
   readonly state: string;
   readonly waiting: string;
+  /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
+  readonly answering?: true;
   readonly lead?: string;
   /** Whose topic this is: the one it names (an existing item names itself). */
   readonly topic: AskId;
@@ -374,13 +383,8 @@ export function answerOfReply(
     case 'form':
       return {
         effect: 'done',
-        // The answer keeps one string a field, as every form answer does: a pick-many reads as its picks joined, as `formWords` prints them.
-        values: Object.fromEntries(
-          Object.entries(reply.values).map(([key, value]) => [
-            key,
-            typeof value === 'string' ? value : value.join(', '),
-          ]),
-        ),
+        // A pick-many stays the LIST of its picks (a label may hold a comma, so a join could not be read back); only a display joins them.
+        values: reply.values,
         version,
       };
   }

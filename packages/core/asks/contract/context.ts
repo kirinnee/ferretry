@@ -66,30 +66,37 @@ export const AgendaContext = defineHook('agenda.context', {
 });
 
 /**
- * What still runs on a topic, asked of the plugin that owns the running thing (the Work model: a topic is archived only "if no
- * task or watch still runs on it"). Asks cannot know either itself, so each owner provides ONE count under its own key and
- * Asks reads it afresh at each pruning decision:
+ * What still runs on a topic, asked of the plugins that own the running things (the Work model: a topic is archived only "if no
+ * task or watch still runs on it"). Asks cannot know either itself, so each owner provides ONE source under its own key and Asks
+ * reads both afresh at each pruning decision:
  *
- * - `board`: the open tasks whose EFFECTIVE topic it is (a child holds its top task's topic, whichever ferret wrote it), watch cards
- *   included while they are open.
+ * - `loops`: the tasks whose watch is still ACTIVE (a watch is one row per card id; the card may have left every open lane).
+ * - `board`: counts what runs on a topic: the open tasks whose EFFECTIVE topic it is (a child holds its top task's topic, whichever
+ *   ferret wrote it), PLUS every task of that topic's tree whose id Asks names in `watches` (the active watches), whatever lane the
+ *   card is in now: a watch keeps probing on a card that was closed.
  *
- * The watch count (`loops`) joins this key set with the watch store (Work wiring E12), the PR that gives it a taker.
- *
- * SAFE SIDE: a `board` that cannot answer keeps the topic.
+ * SAFE SIDE: a `board` or `loops` that cannot answer keeps the topic.
  */
 export interface TopicActivitySource {
   /**
    * How many things of this owner's still run on the topic. Ask ids are unique on a machine, so the id alone names the topic
-   * (no ferret: whoever wrote the topic, a task may name it under another ferret's key).
+   * (no ferret: whoever wrote the topic, a task may name it under another ferret's key). `watches` are the ids of the tasks with an
+   * active watch: each one that is in the topic's tree counts, open lane or not.
    */
-  runningOn(topic: string): Promise<number>;
+  runningOn(topic: string, watches?: readonly string[]): Promise<number>;
 }
 
-export const TOPIC_ACTIVITY_KEYS = ['board'] as const;
+/** Loops' half (key `loops`): which tasks have a watch that still runs. */
+export interface WatchActivitySource {
+  /** The ids of the tasks whose watch is active (never more than the machine's cap of watches). */
+  active(): Promise<readonly string[]>;
+}
+
+export const TOPIC_ACTIVITY_KEYS = ['board', 'loops'] as const;
 
 export const TopicActivity = defineHook('topic.activity', {
   mode: 'provide',
   key: z.enum(TOPIC_ACTIVITY_KEYS),
-  value: z.custom<TopicActivitySource>(),
-  takers: ['board'],
+  value: z.custom<TopicActivitySource | WatchActivitySource>(),
+  takers: ['board', 'loops'],
 });

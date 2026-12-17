@@ -158,8 +158,13 @@ export const AnswerInputSchema = z.strictObject({
   effect: AnswerEffectSchema,
   choice: oneLine(MAX_OPTION).optional(),
   text: z.string().trim().min(1).max(MAX_WHY).optional(),
-  /** A form's plain values, by field id. */
-  values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u), z.string().max(MAX_WHY)).optional(),
+  /** A form's values, by field id: one string, or (a pick-many) the LIST of the options picked, which stays a list everywhere it is kept. */
+  values: z
+    .record(
+      z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u),
+      z.union([z.string().max(MAX_WHY), z.array(z.string().max(MAX_OPTION)).max(MAX_OPTIONS)]),
+    )
+    .optional(),
   /** The ask's `version` the answerer read: refused `ask_changed` once the ferret replaced the ask. */
   version: z.number().int().positive().optional(),
 });

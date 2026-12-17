@@ -27,35 +27,48 @@ export interface AsksArchivableDeps {
   };
 }
 
-export const asksArchivable = (deps: AsksArchivableDeps): Archivable => ({
-  kind: 'ask',
-  due: async (action: RetentionAction, cutoff: Instant, limit: number): Promise<readonly RetentionCandidate[]> => {
-    if (action === 'delete') return [];
-    const page = Math.max(0, Math.min(limit, RETENTION_PAGE));
-    if (page === 0) return [];
-    const rows = await deps.store.dueToArchive(cutoff as string, page);
-    return rows.map(row => ({ id: row.id, due: row.at as Instant }));
-  },
-  archive: async (id: string): Promise<RetentionOutcome> => {
-    const outcome = await deps.store.archive({ id });
-    switch (outcome.result) {
-      case 'archived': {
-        const ask = id as AskId;
-        deps.publish.changed({ ask });
-        deps.publish.archived({ ask, ...(outcome.ferret === undefined ? {} : { ferret: outcome.ferret }) });
-        return { done: true };
+export const asksArchivable = (deps: AsksArchivableDeps): Archivable => {
+  // The version each listed ask had when the job saw it: the archive carries it to its own update.
+  const seen = new Map<string, number>();
+  return {
+    kind: 'ask',
+    due: async (action: RetentionAction, cutoff: Instant, limit: number): Promise<readonly RetentionCandidate[]> => {
+      if (action === 'delete') return [];
+      const page = Math.max(0, Math.min(limit, RETENTION_PAGE));
+      if (page === 0) return [];
+      const rows = await deps.store.dueToArchive(cutoff as string, page);
+      for (const row of rows) seen.set(row.id, row.version);
+      return rows.map(row => ({ id: row.id, due: row.at as Instant }));
+    },
+    archive: async (id: string): Promise<RetentionOutcome> => {
+      const version = seen.get(id);
+      seen.delete(id);
+      const outcome = await deps.store.archive({ id, ...(version === undefined ? {} : { version }) });
+      switch (outcome.result) {
+        case 'archived': {
+          const ask = id as AskId;
+          deps.publish.changed({ ask });
+          deps.publish.archived({ ask, ...(outcome.ferret === undefined ? {} : { ferret: outcome.ferret }) });
+          return { done: true };
+        }
+        case 'already':
+          return { done: true };
+        case 'gone':
+          return { done: false, why: 'gone', sentence: `${id} is not an ask on this machine` };
+        case 'open':
+          return { done: false, why: 'refused', sentence: `${id} is still open, so it is not archived` };
+        case 'moved':
+          return {
+            done: false,
+            why: 'in_use',
+            sentence: `${id} changed after it was listed, so it is not archived now`,
+          };
       }
-      case 'already':
-        return { done: true };
-      case 'gone':
-        return { done: false, why: 'gone', sentence: `${id} is not an ask on this machine` };
-      case 'open':
-        return { done: false, why: 'refused', sentence: `${id} is still open, so it is not archived` };
-    }
-  },
-  remove: async (id: string): Promise<RetentionOutcome> => ({
-    done: false,
-    why: 'refused',
-    sentence: `${id} is kept: asks are archived, never deleted`,
-  }),
-});
+    },
+    remove: async (id: string): Promise<RetentionOutcome> => ({
+      done: false,
+      why: 'refused',
+      sentence: `${id} is kept: asks are archived, never deleted`,
+    }),
+  };
+};

@@ -65,4 +65,7 @@ export const ASKS_SCHEMA: readonly string[] = [
   "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
   // The type of an agenda's current action, written with its document, so a list of agendas reads rows and never a document.
   'ALTER TABLE ask_objects ADD COLUMN action TEXT',
+  // A round's answer that is being applied (JSON `{ answerId, by, at }`), written BEFORE the raiser's `apply` starts and cleared when the answer is
+  // recorded or refused: while it is set the agenda is not rewritten, and a timed-out answer that succeeds later is recorded on the round it answered.
+  'ALTER TABLE ask_objects ADD COLUMN answering TEXT',
 ];

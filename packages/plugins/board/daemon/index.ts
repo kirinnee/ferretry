@@ -15,7 +15,7 @@ import {
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
-import type { BoardConfig } from '../contract/index.ts';
+import type { BoardConfig, TaskId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
@@ -234,6 +234,11 @@ export default implementDaemon(manifest, {
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
         'asks.v2.changed': () => world.asksChanged(),
+        // A watch started on a task (Loops): the topic the task hangs on is brought back if it was archived.
+        'loops.v1.watch-started': async started => {
+          // Loops names the task by its id as Board wrote it; an id Board does not hold wakes nothing.
+          await world.watchStarted(started.task as TaskId);
+        },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;
           // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past

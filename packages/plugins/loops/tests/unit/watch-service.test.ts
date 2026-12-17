@@ -16,14 +16,16 @@ const OWNER: Asker = {
 
 async function serviceRig(wrap: (store: WatchStore) => WatchStore = store => store) {
   const r = await timerRig();
+  const started: string[] = [];
   const service = new WatchService({
     store: wrap(r.store),
     clock: r.time.clock,
     github: undefined,
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
     abort: () => undefined,
+    started: task => void started.push(task),
   });
-  return { ...r, service };
+  return { ...r, service, started };
 }
 
 /** The same store with one method answering as the test says. */
@@ -61,7 +63,32 @@ describe('the watch service refuses with a sentence', () => {
   });
 });
 
+describe('a watch that starts is told once, so its task’s topic is brought back', () => {
+  test('a stored start tells the task once; a start that was refused tells nothing', async () => {
+    const r = await serviceRig();
+    await r.service.start(OWNER, 'req-1', 'F1', { spec: spec() });
+    expect(r.started).toEqual(['F1']);
+    const again = await refusal(r.service.start(OWNER, 'req-2', 'F1', { spec: spec() }));
+    expect(again.message).toContain('already watched');
+    expect(r.started).toEqual(['F1']);
+    const full = await serviceRig(store => overriding(store, { countActive: async () => MAX_WATCHES }));
+    await refusal(full.service.start(OWNER, 'req-3', 'F2', { spec: spec() }));
+    expect(full.started).toEqual([]);
+  });
+});
+
 describe('the watch store', () => {
+  test('activeTasks names the tasks whose watch is active, and only those', async () => {
+    const r = await timerRig();
+    expect(await r.store.activeTasks()).toEqual([]);
+    await r.start('F2', spec(), true);
+    await r.start('F1', spec(), false);
+    await r.start('F3', spec(), true);
+    const watch = (await r.store.get('F3'))!;
+    await r.store.finish('F3', watch, 'stopped', watch.stats);
+    expect(await r.store.activeTasks()).toEqual(['F1', 'F2']);
+  });
+
   test('recent lists the checks a watch has made, newest first, as instants', async () => {
     const r = await timerRig();
     await r.start('F1', spec(), true);
