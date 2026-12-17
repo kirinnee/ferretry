@@ -764,6 +764,25 @@ autoMigrate:
 - **Headroom.** A target with less than `minHeadroomPercent` of its tightest window left is refused, with the
   reason, so a ferret is never moved onto a login that is about to run out too. A login whose usage is unknown
   is not refused on this rule. The same check applies to a login the Warden's Jev names for a move.
+- **Readings with age.** A login's usage number counts only while it is at most `staleAfterMs` old (top level of
+  `warden.yaml`, default `30000`, so 30 s; never under `10000`, a smaller value is refused). An older reading, one
+  never read, one with no usable stamp, or one stamped more than 5 s in the future ("read in the future": a clock that
+  stepped back) can only **lose** room, never gain it, because a share used only goes up until its window resets: a
+  window it had full whose reset is still ahead, or a provider that said "no more work" with no reset since, **stays
+  out of quota** ("out of quota until 14:00Z (last read 4 min ago)"), and an old reading whose most-possible room is
+  under `autoMove.minHeadroomPercent` is still refused by that floor. Only an old claim of room is **unknown** —
+  never "100 % left" and never "0 %" — and every Warden text that would show a number says `unknown (last read 4 min
+ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** every login with a fresh reading, also
+  on an owner's `targets` list (the owner's order holds within each group), and takes a ferret only when no login with
+  a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
+  approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
+  stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
+  it is not held, since it can only make more logins unknown. The Usage plugin's own read cadence is not part of this
+  rule (declared GAP: today a login's number is read about every 5 minutes, so a login that nobody has just read shows
+  as unknown until the Usage plugin reads busy logins at least every 30 s). Two more declared GAPs: the Warden's own
+  account failover (`failover.ts`, `confirmedUsableAccount`) restores a demoted account from a feed row with no age
+  (it needs a timestamp on the row), and `fy recommend` (`packs/daemon/lib/quota.ts`, `recommend.ts`) still ranks an
+  unmeasured login as 100 % left, so the two copies of the quota reading have drifted.
 - **Jev's `MIGRATE`.** When the Warden's Jev decides a ferret should move, the login it names goes through the
   same rules as a rule-made move: ready, same harness, enough headroom, and inside `targets` when the owner
   listed any (a login outside a non-empty list is refused, same provider or not). A named login that fails them is
@@ -784,7 +803,7 @@ autoMigrate:
   like one of the ferret's jobs, and is stopped too.**
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
-  `maxMovesPerHour`, and lowering `minHeadroomPercent`.
+  `maxMovesPerHour`, lowering `minHeadroomPercent`, and raising `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
 it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep and the budget stop

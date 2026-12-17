@@ -4,6 +4,7 @@
  * drift apart unnoticed). The fleet shapes are the smallest structural ones these functions touch.
  */
 import type { RecordedFamily } from '@ferretry/core-ferrets/contract';
+import { DEFAULT_WARDEN_STALE_AFTER_MS } from '../../contract/wire.ts';
 import { type PaneLimit, paneLimitHolds } from './foreign-pane-limit.ts';
 
 export type PackQuotaState = 'plenty' | 'some' | 'low' | 'exhausted' | 'unknown';
@@ -20,6 +21,11 @@ export interface PackQuota {
   readonly leftPercent?: number;
   readonly tightest?: PackQuotaWindow['label'];
   readonly measuredAt?: string;
+  /**
+   * Set on an unknown reading that is not fresh: the most the login can have left (a window's share used only goes up until
+   * its reset). A ceiling to refuse against, never a number to rank or show as measured.
+   */
+  readonly atMostLeftPercent?: number;
   readonly summary: string;
 }
 interface UsageWindow {
@@ -169,18 +175,50 @@ function windowsOf(credential: FleetCredentialView, now: string | undefined): re
 const stateOf = (left: number): PackQuotaState =>
   left <= 0 ? 'exhausted' : left < LOW_LEFT_PERCENT ? 'low' : left < PLENTY_LEFT_PERCENT ? 'some' : 'plenty';
 
+/** "3 min ago", "2 h ago", "4 d ago": how long since a reading, in the words an unknown one is told with. */
+export function agoWords(ageMs: number): string {
+  const minutes = Math.max(1, Math.round(ageMs / 60_000));
+  if (minutes < 120) return `${String(minutes)} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${String(hours)} h ago` : `${String(Math.round(hours / 24))} d ago`;
+}
+
+/** A reading stamped further ahead of now than this is a clock that stepped back, not a fresh reading. */
+const FUTURE_SLACK_MS = 5_000;
+
 /**
- * A credential's headroom now. No credential, or nothing measured: `unknown`, never full or empty.
+ * How a reading's age stands: FRESH (a number to decide on) or the words it goes unmeasured with. A reading with no
+ * stamp, a missing or unparseable clock, one older than `staleAfterMs` or one stamped in the future is not fresh.
+ */
+function ageOf(stamp: string | undefined, now: string | undefined, staleAfterMs: number): string | undefined {
+  const readAt = stamp === undefined ? Number.NaN : Date.parse(stamp);
+  const nowMs = now === undefined ? Number.NaN : Date.parse(now);
+  if (Number.isNaN(readAt) || Number.isNaN(nowMs)) return 'never read';
+  if (readAt > nowMs + FUTURE_SLACK_MS) return 'read in the future';
+  return nowMs - readAt > staleAfterMs ? `last read ${agoWords(nowMs - readAt)}` : undefined;
+}
+
+/**
+ * A credential's headroom now. No credential, nothing measured, or a reading that is not fresh (older than `staleAfterMs`,
+ * 30 s unless the owner changed it, of no known age, or stamped in the future) says `unknown` — never full, never empty.
+ *
+ * A reading that is not fresh can only LOSE room, never gain it: inside a window the share used only goes UP until its
+ * reset, so an old reading is a ceiling on what the login has, never proof of room. So a window the old reading had
+ * full, whose reset is still ahead, stays `exhausted` ("out of quota until 14:00Z (last read 4 min ago)"), and so does a
+ * provider that said "no more work" with no reset since. Anything else is `unknown` with no windows and no number in its
+ * summary ("unknown (last read 4 min ago)") — but with the most it could have left (`atMostLeftPercent`), which a floor
+ * such as `autoMove.minHeadroomPercent` is still held against.
  *
  * `limit` is what a session's pane proved about the login ("You've hit your org's monthly spend limit"):
- * the login is exhausted until the time the harness gave, whatever its windows last measured.
+ * the login is exhausted until the time the harness gave, whatever its windows last measured, and however old.
  */
 export function quotaOf(
   credential: FleetCredentialView | undefined,
   now: string | undefined,
   limit?: PaneLimit,
+  staleAfterMs: number = DEFAULT_WARDEN_STALE_AFTER_MS,
 ): PackQuota {
-  if (credential === undefined) return { state: 'unknown', windows: [], summary: 'not measured' };
+  if (credential === undefined) return { state: 'unknown', windows: [], summary: 'unknown (never read)' };
   if (limit !== undefined && (now === undefined || paneLimitHolds(limit, Date.parse(now)))) {
     const until = limit.retryAt === undefined ? undefined : new Date(limit.retryAt).toISOString();
     const what = limit.spend ? 'its spend limit' : 'its usage limit';
@@ -190,12 +228,13 @@ export function quotaOf(
       summary: until === undefined ? `hit ${what}` : `hit ${what} until ${shortInstant(until, now)}`,
     };
   }
+  const measuredAt = credential.usage.at ?? credential.usage.provider?.at;
+  const notFresh = ageOf(measuredAt, now, staleAfterMs);
   const windows = windowsOf(credential, now);
   const measured = windows.filter(
     (window): window is PackQuotaWindow & { leftPercent: number } => window.leftPercent !== undefined,
   );
   const tightest = measured.toSorted((left, right) => left.leftPercent - right.leftPercent)[0];
-  const measuredAt = credential.usage.at ?? credential.usage.provider?.at;
   const base = { windows, ...(measuredAt === undefined ? {} : { measuredAt }) };
   // The provider's own "no more work" holds until a window it reported has reset since.
   const providerSaysNo =
@@ -204,14 +243,23 @@ export function quotaOf(
   if (providerSaysNo || (tightest !== undefined && tightest.leftPercent <= 0)) {
     const full = windows.filter(window => window.leftPercent === 0 && window.resetsAt !== undefined);
     const until = full.map(window => window.resetsAt as string).toSorted()[0];
+    const said = until === undefined ? 'out of quota' : `out of quota until ${shortInstant(until, now)}`;
     return {
       ...base,
       state: 'exhausted',
       ...(tightest === undefined ? {} : { leftPercent: tightest.leftPercent, tightest: tightest.label }),
-      summary: until === undefined ? 'out of quota' : `out of quota until ${shortInstant(until, now)}`,
+      summary: notFresh === undefined ? said : `${said} (${notFresh})`,
     };
   }
-  if (tightest === undefined) return { ...base, state: 'unknown', summary: 'not measured' };
+  if (notFresh !== undefined)
+    return {
+      state: 'unknown',
+      windows: [],
+      ...(measuredAt === undefined ? {} : { measuredAt }),
+      ...(tightest === undefined ? {} : { atMostLeftPercent: tightest.leftPercent }),
+      summary: `unknown (${notFresh})`,
+    };
+  if (tightest === undefined) return { ...base, state: 'unknown', summary: 'unknown (nothing measured)' };
   return {
     ...base,
     state: stateOf(tightest.leftPercent),
@@ -221,13 +269,16 @@ export function quotaOf(
   };
 }
 
-/** How far a band sits from the top when candidates are re-ranked; `unknown` is not held against anyone. */
+/**
+ * How far a band sits from the top when candidates are re-ranked. `unknown` is last: a login with no fresh number is
+ * never ranked as if it had room, and never as if it had none.
+ */
 export const QUOTA_RANK: Readonly<Record<PackQuotaState, number>> = {
   plenty: 0,
-  unknown: 0,
   some: 1,
   low: 2,
   exhausted: 3,
+  unknown: 4,
 };
 
 const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
@@ -245,8 +296,13 @@ export interface PackFleetFacts {
    * from the panes because a spend limit is something only the pane announces.
    */
   readonly paneLimits?: ReadonlyMap<string, PaneLimit>;
-  /** Now, so a quota window whose reset time has passed counts as fresh. Absent: no reset is assumed. */
+  /**
+   * Now: a quota window whose reset time has passed counts as fresh, and a usage reading's age is judged against it.
+   * Absent: no reset is assumed and no reading can be proved fresh, so every reading is unknown.
+   */
   readonly now?: string;
+  /** How old a usage reading may be and still be a number ({@link quotaOf}); absent: 30 s (`staleAfterMs` in `warden.yaml`). */
+  readonly staleAfterMs?: number;
 }
 
 const refusal = (code: PackRefusal['code'], message: string, remedy?: string): PackRefusal => ({
@@ -310,7 +366,9 @@ export function runtimeRefusal(
       'Pick another model.',
     );
   const quota =
-    credential === undefined ? undefined : quotaOf(credential, facts.now, facts.paneLimits?.get(runtime.credential.id));
+    credential === undefined
+      ? undefined
+      : quotaOf(credential, facts.now, facts.paneLimits?.get(runtime.credential.id), facts.staleAfterMs);
   if (quota?.state === 'exhausted')
     return refusal(
       'out_of_quota',

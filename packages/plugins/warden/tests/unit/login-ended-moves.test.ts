@@ -373,7 +373,7 @@ describe('login_ended moves', () => {
     should(Math.max(...counts) - Math.min(...counts)).be.belowOrEqual(1);
   });
 
-  it('should give a roomier login more, and a never-measured login its share last', () => {
+  it('should give a roomier login more, and a login with no fresh reading nothing while a measured one can take it', () => {
     // Arrange
     const f = facts({
       runtimes: [runtime('a'), runtime('b'), runtime('t')],
@@ -390,11 +390,39 @@ describe('login_ended moves', () => {
       placed.set(pick?.wrapper ?? '', (placed.get(pick?.wrapper ?? '') ?? 0) + 1);
     }
 
-    // Assert: a (100 left) twice as often as b (50) and as the unmeasured t (weighs as the least measured, 50); ties go to measured.
-    should(picks.filter(name => name === 'a')).have.length(4);
+    // Assert: a (100 left) twice as often as b (50); the unmeasured t is never guessed at, so it gets none.
+    should(picks.filter(name => name === 'a')).have.length(6);
     should(picks.filter(name => name === 'b')).have.length(2);
-    should(picks.filter(name => name === 't')).have.length(2);
+    should(picks.filter(name => name === 't')).have.length(0);
     should(picks[0]).equal('a');
+  });
+
+  it('should share evenly between logins that all have no fresh reading, and name none ready as none', () => {
+    // Arrange: one never read, one read too long ago.
+    const f = facts({
+      runtimes: [runtime('s'), runtime('t')],
+      credentials: [
+        login('s-login'),
+        login('t-login', {
+          usage: { at: new Date(NOW - 600_000).toISOString(), fiveHour: { usedPercent: 5 }, weekly: {} },
+        }),
+      ],
+      tools: [tool('claude', true)],
+      now: new Date(NOW).toISOString(),
+    });
+    const placed = new Map<string, number>();
+
+    // Act
+    const picks: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const pick = pickSpread(f.runtimes, f, placed);
+      picks.push(pick?.name ?? '?');
+      placed.set(pick?.wrapper ?? '', (placed.get(pick?.wrapper ?? '') ?? 0) + 1);
+    }
+
+    // Assert
+    should(picks).deepEqual(['s', 't', 's', 't']);
+    should(pickSpread([], f, placed)).equal(undefined);
   });
 
   it('should skip a target whose sign-in ends within 3 days', async () => {
@@ -445,10 +473,8 @@ describe('login_ended moves', () => {
     });
 
     // Assert
-    should([...new Set(r.proposed.map(move => move.agent))].sort()).deepEqual([
-      'claude-2-wrapper',
-      'claude-work-wrapper',
-    ]);
+    // claude-work was never read, so it takes no ferret while a measured login can.
+    should([...new Set(r.proposed.map(move => move.agent))].sort()).deepEqual(['claude-2-wrapper']);
   });
 
   it('should hold everything when the logins cannot be read, then propose on the next sweep', async () => {

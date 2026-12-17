@@ -12,6 +12,9 @@ import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contra
 
 const Positive = z.number().int().positive();
 const NonNegative = z.number().int().nonnegative();
+/** No reading is judged fresh for less than this: a smaller `staleAfterMs` would leave the Warden nothing to decide on. */
+export const MIN_WARDEN_STALE_AFTER_MS = 10_000;
+const StaleAfter = z.number().int().min(MIN_WARDEN_STALE_AFTER_MS);
 
 // ─── settings (`config/warden.yaml`) ─────────────────────────────────────────────────────────────────────────────
 export const WARDEN_SWEEP_INTERVALS = [1, 2, 5, 10, 15] as const;
@@ -109,6 +112,13 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   minHeadroomPercent: 20,
 } as const;
 
+/**
+ * How old a login's usage reading may be and still be a number the Warden decides on (30 s). Older, or never read:
+ * the reading is UNKNOWN — never "100 % left", never "0 %" — and can only lose room, never gain it. Raising it trusts older
+ * numbers, so it is a loosening; lowering it only makes more logins unknown, so it is not. Never under {@link MIN_WARDEN_STALE_AFTER_MS}.
+ */
+export const DEFAULT_WARDEN_STALE_AFTER_MS = 30_000;
+
 const ConfigShape = {
   enabled: z.boolean(),
   revive: WardenReviveConfigSchema,
@@ -131,6 +141,7 @@ const ConfigShape = {
   maxAssignedWardens: Positive,
   assignedCooldownMinutes: NonNegative,
   blessMinutes: NonNegative,
+  staleAfterMs: StaleAfter,
 };
 /** The effective settings: every key present. */
 export const WardenConfigSchema = z.strictObject(ConfigShape);
@@ -170,6 +181,7 @@ export const WardenFileSchema = z.strictObject({
   maxAssignedWardens: Positive.optional(),
   assignedCooldownMinutes: NonNegative.optional(),
   blessMinutes: NonNegative.optional(),
+  staleAfterMs: StaleAfter.optional(),
 });
 export type WardenFile = z.infer<typeof WardenFileSchema>;
 /**
@@ -211,6 +223,7 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: DEFAULT_WARDEN_STALE_AFTER_MS,
 };
 
 /** The effective settings of a file: the default with the file's keys laid over it, one level into each section. */
@@ -256,6 +269,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push('the warden may move ferrets between logins');
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour) out.push('more moves per hour are allowed');
   if (now.maxAssignedWardens > was.maxAssignedWardens) out.push('more wardens may run at once');
+  if (now.staleAfterMs > was.staleAfterMs)
+    out.push(
+      `the age at which a usage reading counts as unknown goes up from ${String(was.staleAfterMs)} to ${String(now.staleAfterMs)} ms`,
+    );
   out.push(...spendPaceLoosens(was, now), ...autoMoveLoosens(was, now));
   if (
     now.accounts.some(
