@@ -170,13 +170,51 @@ describe('the glossary never reaches the source', () => {
   });
 });
 
+describe('the glossary marks only the task’s own prose', () => {
+  it('does not mark a term in the Terms table when no text of the task uses it', async () => {
+    freshStorage();
+    const root = await detail(
+      boardTask('F1', { brief: 'Nothing about it.', terms: [{ term: 'cache', meaning: 'saved work' }] }),
+      'm1',
+    );
+    expect(root.querySelectorAll('a[href^="#fy-term-"]').length).toBe(0);
+  });
+
+  it('does not let a section heading take the first use from the brief', async () => {
+    freshStorage();
+    const root = await detail(
+      boardTask('F1', {
+        brief: 'Write a test for the parser.',
+        howToTest: 'Run it.',
+        terms: [{ term: 'test', meaning: 'a check' }],
+      }),
+      'm1',
+    );
+    const found = [...root.querySelectorAll('a[href^="#fy-term-"]')].map(
+      a => `${a.closest('[data-section]')?.getAttribute('data-section')}:${a.textContent}`,
+    );
+    expect(found).toEqual(['brief:test']);
+  });
+
+  it('does not mark the changed-since banner or its labels', async () => {
+    freshStorage();
+    const terms = [{ term: 'changed', meaning: 'different' }];
+    await detail(boardTask('F1', { brief: 'Old words.', terms }), 'm1');
+    const root = await reopen(boardTask('F1', { brief: 'New words.', terms }), 'm1');
+    expect(root.querySelector('[data-work-changed]')).not.toBeNull();
+    expect(root.querySelectorAll('a[href^="#fy-term-"]').length).toBe(0);
+  });
+});
+
 describe('TermLayer', () => {
   const terms = [{ term: 'cache', meaning: 'saved **work**' }];
   const layer = async (): Promise<HTMLElement> => {
     view = await mount(
       shell(
         <TermLayer renderProse={taskProse} terms={terms}>
-          <p>Warm the cache first.</p>
+          <div className="fy-work-prose">
+            <p>Warm the cache first.</p>
+          </div>
           <p>
             <button type="button">after</button>
           </p>
@@ -237,11 +275,50 @@ describe('TermLayer', () => {
     view = null;
   });
 
+  it('keeps keyboard focus on the term it opened: the same link stays in the page, and Escape then closes the tip', async () => {
+    const root = await layer();
+    const link = must(root.querySelector('a[href="#fy-term-0"]'), 'the term') as HTMLElement;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    await press(link);
+    await flush();
+    expect(root.querySelector('[data-card-term-tip]')).not.toBeNull();
+    expect(link.isConnected).toBe(true);
+    expect(document.activeElement).toBe(link);
+    await press(document.activeElement as Element, { key: 'Escape' });
+    expect(root.querySelector('[data-card-term-tip]')).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('moves focus to the new link of the same term when a late re-mark replaces the focused one, and lets go when the term is gone', async () => {
+    const root = await layer();
+    const first = must(root.querySelector('a[href="#fy-term-0"]'), 'the term') as HTMLElement;
+    first.focus();
+    const text = must(root.querySelector('.fy-work-prose p')?.firstChild, 'the paragraph text') as Text;
+    await interact(async () => {
+      text.data = 'Another cache sentence.';
+      await Promise.resolve();
+    });
+    await flush();
+    const second = must(root.querySelector('a[href="#fy-term-0"]'), 'the term again') as HTMLElement;
+    expect(second).not.toBe(first);
+    expect(first.isConnected).toBe(false);
+    expect(document.activeElement).toBe(second);
+    // The term leaves the text: nothing to move to, and nothing throws.
+    await interact(async () => {
+      (second.previousSibling as Text).data = 'No jargon here ';
+      second.remove();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(root.querySelector('a[href^="#fy-term-"]')).toBeNull();
+  });
+
   it('draws plainly with no terms', async () => {
     view = await mount(
       shell(
         <TermLayer renderProse={taskProse} terms={[]}>
-          <p>cache</p>
+          <p className="fy-work-prose">cache</p>
         </TermLayer>,
         'm1',
         false,

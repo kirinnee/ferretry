@@ -6,6 +6,10 @@
  * The mark is made on the rendered text (`term-marks.ts`), as a link to `#fy-term-<n>`, never in the source the one
  * Work renderer draws; `TermLayer` takes the click before the link does, so a term never navigates. Code and existing
  * links are never marked.
+ *
+ * The layer watches its CHILDREN WRAPPER, never itself: the tip is drawn beside that wrapper, so opening or closing it
+ * is no change to what is marked, and the link a keyboard reader activated stays the link they are on. When a re-mark
+ * (the renderer answered late) must replace the focused link, focus moves to the new link of the same term.
  */
 
 import type { BoardTerm } from '../../../contract/index.ts';
@@ -49,15 +53,19 @@ export function TermLayer({
   readonly children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement | null>(null);
+  const body = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<OpenTerm | null>(null);
 
   // The terms are marked on what is drawn, and again whenever the renderer changes it (Durian answers after the first paint).
   useLayoutEffect(() => {
-    const layer = root.current;
+    const layer = body.current;
     if (layer === null || terms.length === 0) return undefined;
     const apply = (): void => {
       observer.disconnect();
+      const focused = termIndex(layer.ownerDocument.activeElement);
       markTerms(layer, terms);
+      // A re-mark replaces every term link; the reader stays on the same term.
+      if (focused !== null) layer.querySelector<HTMLElement>(`a[href="${TERM_HREF}${String(focused.index)}"]`)?.focus();
       observer.observe(layer, { characterData: true, childList: true, subtree: true });
     };
     const observer = new MutationObserver(apply);
@@ -108,7 +116,9 @@ export function TermLayer({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the terms inside are links, which take the keys themselves
     <div className="fy-terms-layer" onClickCapture={onClickCapture} onKeyDown={onKeyDown} ref={root}>
-      {children}
+      <div className="fy-terms-body" ref={body}>
+        {children}
+      </div>
       {open === null || term === undefined ? null : (
         <div
           className="fy-term-tip"

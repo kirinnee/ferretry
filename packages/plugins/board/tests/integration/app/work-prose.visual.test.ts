@@ -1,6 +1,6 @@
 /**
  * WORK TEXT IS DURIAN HYPERMEDIA, in a real browser: a task's spec (table, `&F4` reference, a `terminal` part and a
- * `fy-render` fence) and an agenda tab rewritten since it was read (with its two versions), at phone 390 and laptop 1440,
+ * `fy-render` fence) and an agenda tab rewritten since it was read (with its two versions), at phone 390 and laptop 1280,
  * light and dark. Set `FY_BOARD_APP_SHOTS_DIR` to keep `<viewport>-<scheme>-<scene>.png`.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
@@ -62,7 +62,7 @@ afterAll(async () => {
 
 const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 },
-  { name: 'laptop', viewport: { width: 1_440, height: 900 }, deviceScaleFactor: 1 },
+  { name: 'laptop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
 
 /**

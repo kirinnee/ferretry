@@ -114,6 +114,10 @@
   flex-direction: column;
   gap: 14px;
 }
+/* The wrapper the marks are watched on takes no box of its own: the layer's children keep its gap. */
+.fy-terms-body {
+  display: contents;
+}
 :is(.fy-card, .fy-board-detail) a[href^='#fy-term-'] {
   border-bottom: var(--border-width) dotted var(--muted);
   color: inherit;

@@ -11,9 +11,10 @@ ensureDom();
  */
 
 const term = (word: string) => ({ term: word, meaning: `what ${word} means` });
-const rootOf = (html: string): HTMLElement => {
+/** A root holding `html` inside the Work renderer's own box, as a task's prose is drawn. */
+const rootOf = (html: string, inProse = true): HTMLElement => {
   const root = document.createElement('div');
-  root.innerHTML = html;
+  root.innerHTML = inProse ? `<div class="fy-work-prose">${html}</div>` : html;
   document.body.append(root);
   return root;
 };
@@ -51,11 +52,27 @@ describe('markTerms', () => {
     expect(root.querySelectorAll('a').length).toBe(1);
   });
 
+  it('marks only inside the task’s own prose: never a heading, a badge, a label, the Terms table or the changed-since view', () => {
+    const root = rootOf(
+      [
+        '<h3>How to test</h3><span class="badge">test</span>',
+        '<section data-section="terms"><table><tr><th>test</th><td><div class="fy-work-prose">a test</div></td></tr></table></section>',
+        '<div data-work-changed=""><div class="fy-work-prose">the old test</div></div>',
+        '<div class="fy-work-prose"><p>Write a test.</p></div>',
+      ].join(''),
+      false,
+    );
+    markTerms(root, [term('test')]);
+    expect(marks(root)).toEqual(['#fy-term-0:test']);
+    expect(root.querySelector('.fy-work-prose p a')?.textContent).toBe('test');
+    expect(root.querySelectorAll('a').length).toBe(1);
+  });
+
   it('ignores a blank term and a term that is not there', () => {
     const root = rootOf('<p>nothing to see</p>');
     markTerms(root, [term('  '), term('absent')]);
     expect(marks(root)).toEqual([]);
-    expect(root.innerHTML).toBe('<p>nothing to see</p>');
+    expect(root.innerHTML).toBe('<div class="fy-work-prose"><p>nothing to see</p></div>');
   });
 
   it('never marks inside a mark it made (a term that contains another)', () => {
@@ -86,7 +103,7 @@ describe('clearTermMarks', () => {
     const original = root.querySelector('p')?.firstChild as Text;
     markTerms(root, [term('gamma'), term('alpha'), term('beta')]);
     clearTermMarks(root);
-    expect(root.innerHTML).toBe('<p>alpha beta gamma</p>');
+    expect(root.innerHTML).toBe('<div class="fy-work-prose"><p>alpha beta gamma</p></div>');
     // The renderer's node itself is still the paragraph's text, so its own later updates still land.
     expect(root.querySelector('p')?.firstChild).toBe(original);
     expect(original.data).toBe('alpha beta gamma');
@@ -106,6 +123,6 @@ describe('clearTermMarks', () => {
   it('does nothing for a root that was never marked', () => {
     const root = rootOf('<p>plain</p>');
     clearTermMarks(root);
-    expect(root.innerHTML).toBe('<p>plain</p>');
+    expect(root.innerHTML).toBe('<div class="fy-work-prose"><p>plain</p></div>');
   });
 });
