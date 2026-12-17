@@ -7,8 +7,8 @@ import {
   type WorkBlock,
   type WorkStageRequest,
 } from '../../../contract/index.ts';
-import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, DIRECTORY, FakeLanes, NOW } from '../../support/board.ts';
+import { type BoardCaller, BoardError, BoardIndex, blockedBy, danglingBy } from '../../../daemon/lib/board/index.ts';
+import { boardTask, DIRECTORY, FakeLanes, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -129,7 +129,7 @@ describe('WorkService.triage', () => {
     should(child.laneId).equal('new');
     const parent = stored(world, F1);
     should(parent.work?.emergency).equal(true);
-    should(parent.dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'shipped' }]);
+    should(parent.dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'done-after', since: NOW }]);
     should(parent.history.map(event => event.type)).deepEqual(['created', 'triaged', 'depended']);
   });
 
@@ -442,8 +442,8 @@ describe('WorkService.move', () => {
 
     // Assert
     should(waits).deepEqual([
-      { task: { id: 'F3' }, until: 'shipped' },
-      { task: { id: 'F4' }, until: 'shipped' },
+      { task: { id: 'F3' }, until: 'done-after', since: NOW },
+      { task: { id: 'F4' }, until: 'done-after', since: NOW },
     ]);
     should(stored(world, F1).history.filter(event => event.type === 'depended').length).equal(2);
     should(heldClear.code).equal('blocked-by');
@@ -1084,26 +1084,33 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     should(stored(world, F1).work?.discovery?.outcome).equal(null);
   });
 
-  it('should take the board dependency section for a fan-out, and only for a fan-out', async () => {
-    // Arrange
+  it('should write a fan-out inside the board dependency section and settle the queue after it, never nested', async () => {
+    // Arrange: a section that waits for itself, as the daemon's does, so a nested take is a deadlock, not a pass
     const world = workWorld([discovering(), child('F2', { kind: 'act', stage: 'triage' })]);
+    const held = new Set<string>();
     const sections: string[] = [];
-    const run = world.ports.serial.run.bind(world.ports.serial);
     world.ports.serial.run = (async (key: string, work: () => Promise<unknown>) => {
+      if (held.has(key)) throw new Error(`deadlock: ${key} is taken inside itself`);
+      held.add(key);
       sections.push(key);
-      return await run(key, work);
+      try {
+        return await work();
+      } finally {
+        held.delete(key);
+      }
     }) as typeof world.ports.serial.run;
 
     // Act
     await world.work.move(F1, { stage: 'parked' }, OWNER);
-    const plain = [...sections];
+    const plain = sections.filter(key => key === 'board:dependencies').length;
     sections.length = 0;
     world.store.cards.set(F1, discovering());
     await world.work.move(F1, fanOut(['F2']), OWNER);
 
-    // Assert
-    should(plain).not.containEql('board:dependencies');
-    should(sections).containEql('board:dependencies');
+    // Assert: the plain move settles once after its write; the fan-out takes the section for its write, then settles once
+    should(plain).equal(1);
+    should(sections.filter(key => key === 'board:dependencies').length).equal(2);
+    should(stored(world, F1).dependsOn.map(each => each.task.id)).deepEqual(['F2']);
   });
 
   it('should make the mitigation an act whatever its triage says, and hold the parent on it without any edge (G4)', async () => {
@@ -1282,5 +1289,101 @@ describe('WorkService: a replay returns the stored response (G7)', () => {
 
     // Assert
     should(error.code).equal('forbidden');
+  });
+});
+
+// 3492 train 1: the waits a triage and a fan-out write are the block kind done-after (3487's block kinds). A find-out is never
+// built, so a build-after wait (what `shipped` reads as) on one reads DANGLING once it is done and never frees the parent.
+describe('the waits a parent holds on what its triage and discovery made', () => {
+  const sets = new Map([[PROJECT, lanes(PROJECT)]]);
+  const waits = (world: ReturnType<typeof workWorld>, id: TaskId) => {
+    const index = new BoardIndex([...world.store.cards.values()], MACHINE);
+    const parent = stored(world, id);
+    return { held: blockedBy(parent, index, sets), dangling: danglingBy(parent, index, sets) };
+  };
+  const finish = (world: ReturnType<typeof workWorld>, id: TaskId, work: Partial<WorkBlock>): void => {
+    const child = stored(world, id);
+    world.store.cards.set(id, { ...child, work: { ...(child.work as WorkBlock), ...work } });
+  };
+
+  it('should hold a parent on its scoping find-out until the find-out is done, and then free it (never dangling)', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Make it nicer' })]);
+    await world.work.triage(F1, { triage: vague }, LEAD);
+
+    // Act
+    const before = waits(world, F1);
+    finish(world, F2, { stage: 'done' });
+    const after = waits(world, F1);
+
+    // Assert
+    should(stored(world, F2).work?.kind).equal('find-out');
+    should(stored(world, F1).dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'done-after', since: NOW }]);
+    should(before.held).deepEqual([{ id: 'F2' }]);
+    should(before.dangling).deepEqual([]);
+    should(after.held).deepEqual([]);
+    should(after.dangling).deepEqual([]);
+  });
+
+  it('should hold a parent on its mitigation until the mitigation is done, and then free it (never dangling)', async () => {
+    // Arrange
+    const world = workWorld([boardTask({ title: 'Login is down' })]);
+    await world.work.triage(F1, { triage: triage({ emergency: true }) }, LEAD);
+
+    // Act
+    const before = waits(world, F1);
+    finish(world, F2, { stage: 'done' });
+    const after = waits(world, F1);
+
+    // Assert
+    should(stored(world, F2).work?.kind).equal('act');
+    should(stored(world, F1).dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'done-after', since: NOW }]);
+    should(before.held).deepEqual([{ id: 'F2' }]);
+    should(after.held).deepEqual([]);
+    should(after.dangling).deepEqual([]);
+  });
+
+  it('should hold a fanned-out parent on each find-out child until each is done, and then free it (never dangling)', async () => {
+    // Arrange
+    const child = (id: string): Task =>
+      workTask({ kind: 'find-out', stage: 'triage' }, { id: id as TaskId, parent: { id: F1 } });
+    const world = workWorld([
+      workTask(
+        {
+          stage: 'discovery',
+          triage: partly,
+          discovery: {
+            outcome: null,
+            assumptions: partly.assumptions.map(each => ({ ...each, status: 'open' as const })),
+          },
+        },
+        { id: F1 },
+      ),
+      child('F3'),
+      child('F4'),
+    ]);
+    await world.work.move(
+      F1,
+      {
+        stage: 'discovery',
+        discovery: { outcome: { outcome: 'fanned-out', children: ['F3', 'F4'] }, settle: [], add: [] },
+      },
+      OWNER,
+    );
+
+    // Act
+    const before = waits(world, F1);
+    finish(world, F3, { stage: 'done' });
+    const half = waits(world, F1);
+    finish(world, F4, { stage: 'done' });
+    const after = waits(world, F1);
+
+    // Assert
+    should(stored(world, F1).dependsOn.map(each => each.until)).deepEqual(['done-after', 'done-after']);
+    should(before.held).deepEqual([{ id: 'F3' }, { id: 'F4' }]);
+    should(half.held).deepEqual([{ id: 'F4' }]);
+    should(half.dangling).deepEqual([]);
+    should(after.held).deepEqual([]);
+    should(after.dangling).deepEqual([]);
   });
 });

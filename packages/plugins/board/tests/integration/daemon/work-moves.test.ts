@@ -319,7 +319,9 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
 
     expect(refused.status).toBe(400);
     expect(fanned.status).toBe(200);
-    expect((await store.get(made.id as never))?.dependsOn).toEqual([{ task: { id: kid.id }, until: 'shipped' }]);
+    expect((await store.get(made.id as never))?.dependsOn).toMatchObject([
+      { task: { id: kid.id }, until: 'done-after' },
+    ]);
     expect(clear.status).toBe(409);
     expect(clear.json<{ code: string }>().code).toBe('blocked-by');
   });

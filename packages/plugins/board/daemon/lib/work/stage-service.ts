@@ -46,6 +46,9 @@ import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
 import { stagedWork, triageChildOf, triagedWork, type TriageChild, type WorkRefusal } from './stage-rules.ts';
 
+/** The block kind of every wait a parent holds on what its triage or discovery made (frees when that task is done). */
+const WORK_WAIT_KIND = 'done-after';
+
 /**
  * What the Work service takes from the board service: the one task write (stamped, `card.moving` asked, the move told),
  * the standing a caller has on a task, the task as a view, and what follows a committed write. `BoardService` is one.
@@ -56,7 +59,10 @@ export interface WorkHost {
     decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
     options?: WriteOptions,
+    inSection?: boolean,
   ): Promise<T>;
+  /** Settles the board's clash queue (it takes the dependency section itself: never call it from inside one). */
+  settleAfterWrite(): Promise<void>;
   view(id: TaskId): Promise<TaskResponse>;
   standing(caller: BoardCaller, task: Task): Promise<BoardStanding>;
   afterWrite(caller: BoardCaller, task: Task, projects: readonly BoardProjectId[], anchor?: boolean): Promise<void>;
@@ -205,7 +211,7 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
-    const write = () =>
+    const write = (inSection: boolean) =>
       this.host.write(
         id,
         async current => {
@@ -230,13 +236,15 @@ export class WorkService {
           return { task: stored, result: stored };
         },
         stamp,
+        undefined,
+        inSection,
       );
     // A fan-out adds dependency edges: it takes the board's dependency section, as every other writer of an edge does, so
-    // the cycle check and the write are one step.
-    const next =
-      request.discovery?.outcome?.outcome === 'fanned-out'
-        ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
-        : await write();
+    // the cycle check and the write are one step. The write is told it is inside (it would wait for the section it is in)
+    // and the queue settles once the section is let go.
+    const fanning = request.discovery?.outcome?.outcome === 'fanned-out';
+    const next = fanning ? await this.ports.serial.run(DEPENDENCY_SECTION, () => write(true)) : await write(false);
+    if (fanning && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return await this.repeated(id, (await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next, [next.projectId]);
     return await this.remembered(stamp, { ...(await this.host.view(id)), made: [] });
@@ -305,12 +313,16 @@ export class WorkService {
     return holdsOf(task, children, fannedOut, fanned, each => taskCategory(each, laneSets) === 'closed');
   }
 
-  /** The parent with a wait on `on` (done before it is), unless it already has one. */
+  /**
+   * The parent with a wait on `on` (done before it is), unless it already has one. The wait is the block kind `done-after`,
+   * written as a block's row is (`since`, its event the kind's own: done): a mitigation is an act and a scoping or fanned-out
+   * find-out is never built, so a `build-after` wait (what `shipped` reads as) on it would be DANGLING, never freed.
+   */
   private waitingOn(task: Task, on: TaskId, now: string, actor: Task['createdBy']): Task {
     if (dependsOn(task, on)) return task;
     return withEvent(
-      { ...task, dependsOn: [...task.dependsOn, { task: { id: on }, until: 'shipped' }] },
-      { type: 'depended', task: { id: on }, until: 'shipped' },
+      { ...task, dependsOn: [...task.dependsOn, { task: { id: on }, until: WORK_WAIT_KIND, since: now }] },
+      { type: 'depended', task: { id: on }, until: WORK_WAIT_KIND },
       { now, actor },
     );
   }

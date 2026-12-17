@@ -1563,9 +1563,10 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     row, the new task's row, the id counter and the request row commit together), after every check (the record against what the
     task holds, the lane-move hook, the dependency limit, the schema, the tree depth) has run. A refusal, or a crash, leaves no
     child. The generated title is fitted to the title schema (five words, 200 characters, cut at a word boundary) and the
-    parent's full title is in the child's brief. The parent also gets an ordinary dependency (`until: shipped`), which a Work task
-    of kind `act` or `find-out` satisfies at `done` and which holds the start of the work; the block kinds (`done-after`) arrive
-    with their own piece.
+    parent's full title is in the child's brief. The parent also gets a wait of the block kind **`done-after`** (`until: done-after`, with `since`),
+    freed when the child is **done** and written as the block path writes a row, so the stored row, `blockedBy` and the merge
+    gate agree. It is not `build-after` (what `shipped` reads as): a mitigation (an `act`) and a scoping find-out are never
+    built, so a `build-after` wait on one would read DANGLING and never free the parent.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
     made counts wherever it sits now).
   - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
@@ -1591,8 +1592,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
   refused while any blocking assumption is open, **triage's included**. The same stage with a discovery record writes the
   record and moves nothing, so a fanned-out discovery stays where it is until the lead records `clear` or `inconclusive`. Each
-  task it fans out into must be one of THIS task's own live children, and the same write adds a wait (`until: shipped`) on each
-  under the board's dependency lock, checking the whole dependency graph for a loop: `clear` and `inconclusive` are refused
+  task it fans out into must be one of THIS task's own live children, and the same write adds a `done-after` wait (the kind the triage waits use, freed
+  when that child is done: a find-out child is never built) on each under the board's dependency lock, which the write is told it
+  holds (a write that takes the section it is in waits forever) and after which the queue settles once, checking the whole dependency graph for a loop: `clear` and `inconclusive` are refused
   (`blocked-by`) until every stored child is done (or ended), whatever the edges say. A second fan-out adds to the first.
 - **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
   `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
