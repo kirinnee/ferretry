@@ -45,7 +45,7 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | dsh                                  | ACP, the only route | **no**: one chunk, the whole reply at the end | one line: sends its reply when it is finished                |
 | Antigravity, Kiro, OpenCode, Copilot | none declared yet   | not declared                                  | one line: cannot stream its replies, so it runs normally     |
 
-A harness with nothing to switch shows **one plain line and no cards, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
+A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. With the machine's Live replies switch off, Live is held on a Codex runtime that follows the default (and says why); an explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 
 **Declared GAP:** the resolver and the control are built; no launch reads the resolved channel yet (the Codex app-server route and the ACP runner choice are later changes), and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
 

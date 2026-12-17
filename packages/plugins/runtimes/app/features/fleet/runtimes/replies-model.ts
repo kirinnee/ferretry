@@ -11,7 +11,7 @@ import type { AccountChange, ChannelView, RuntimeView } from '../../../../contra
 /** What a card stands for. `protocol` is Live, `typed` is Normal. */
 export type RepliesChoice = 'protocol' | 'typed';
 
-export interface RepliesCard {
+interface RepliesCard {
   readonly id: RepliesChoice;
   readonly title: string;
   readonly line: string;
