@@ -40,10 +40,11 @@ import {
   type RoundRunConfig,
   type ReviewPlan,
   type RoundRunRow,
+  classify,
   evaluateBreaker,
   readMakeSpec,
 } from '../../../contract/index.ts';
-import type { RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
+import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
   type RoundFindings,
@@ -545,8 +546,7 @@ export class RoundRunner {
     const { run, round } = step;
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
-    const current = new Set((await this.deps.rounds.findings(run.task, round.n, head)).map(finding => finding.id));
-    const carried = (await this.deps.rounds.findings(run.task, round.n)).filter(finding => !current.has(finding.id));
+    const carried = await this.olderFindings(run, round.n, head);
     const wakes: OutboxEntry[] = [];
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -564,6 +564,45 @@ export class RoundRunner {
       { headSha: head, visit: moved.visit, checkpoint: moved, state: 'reviewing' },
       wakes,
     );
+  }
+
+  /** What the round's OLDER heads raised (everything not on `head`): what a reviewer of this head is handed to re-check. */
+  private async olderFindings(run: RoundRunRow, n: number, head: string): Promise<readonly Finding[]> {
+    const current = new Set((await this.deps.rounds.findings(run.task, n, head)).map(finding => finding.id));
+    return (await this.deps.rounds.findings(run.task, n)).filter(finding => !current.has(finding.id));
+  }
+
+  /**
+   * The needs raised on an older head of this round that nobody has re-checked on `head`. A need is addressed when a finding on the
+   * head names its issue (the dampener counts it there) or a reviewer was TOLD of it for this visit (a fresh seat's prompt, a live
+   * one's wake) and has spoken on the head: until then it is open, whatever the verdicts say. A ruled issue is the ruling's to hold.
+   * Returns the needs and the reviewers who were not told.
+   */
+  private async carriedNeeds(
+    run: RoundRunRow,
+    round: number,
+    head: string,
+    visit: number,
+  ): Promise<{ readonly needs: readonly Finding[]; readonly untold: ReadonlySet<string> }> {
+    const { rounds, ledger } = this.deps;
+    const onHead = new Set((await rounds.findings(run.task, round, head)).map(finding => finding.issue));
+    const ruled = new Set((await rounds.rulings(run.task)).map(ruling => ruling.finding.issue));
+    const seen = new Set<string>();
+    const needs = (await this.olderFindings(run, round, head)).filter(finding => {
+      if (classify(finding) !== 'need' || onHead.has(finding.issue) || ruled.has(finding.issue)) return false;
+      if (seen.has(finding.issue)) return false;
+      seen.add(finding.issue);
+      return true;
+    });
+    if (needs.length === 0) return { needs, untold: new Set() };
+    const woken = new Set(await ledger.woken(run.task, run.generation, round, visit));
+    const seats = new Map<string, RoleRecord>();
+    for (const role of (await rounds.roles(run.task, round)).filter(each => each.role === 'reviewer'))
+      seats.set(role.slot ?? '', role);
+    const untold = new Set(
+      [...seats.values()].filter(role => (role.visit ?? 1) < visit && !woken.has(role.ferret)).map(role => role.ferret),
+    );
+    return { needs, untold };
   }
 
   // ── reviewing ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -599,7 +638,11 @@ export class RoundRunner {
       }
       if (given(current.ferret)) continue;
       if ((await ferrets.standing(current.ferret)) === 'live') {
-        if (this.deps.nowMs() - current.startedAt > this.roleMs(run, ROUND_TIMES.reviewMs)) {
+        // A reviewer's time on a visit after the first runs from the LATER of its own start and the moment it was woken for
+        // this visit (the checkpoint's): a push near the end of its time gives it a full limit to read the new head. Never from
+        // the seat's admission.
+        const since = checkpoint.visit === 1 ? current.startedAt : Math.max(current.startedAt, checkpoint.at);
+        if (this.deps.nowMs() - since > this.roleMs(run, ROUND_TIMES.reviewMs)) {
           for (const role of roles)
             if (!given(role.ferret)) await ferrets.stop(role.ferret, `round ${String(round.n)} ran past its time`);
           return await this.missed(step, 'a reviewer did not send a verdict in time');
@@ -641,6 +684,7 @@ export class RoundRunner {
         reviewers: plan.reviewers,
         performance: plan.performance,
         openIssues: checkpoint.openIssues,
+        carried: await this.olderFindings(run, round.n, head),
       }),
     }));
   }
@@ -684,6 +728,7 @@ export class RoundRunner {
       rounds: await this.findingsOf(run, round.n),
       rulings: await rounds.rulings(run.task),
       rankedParams: performance.value?.ranked,
+      carried: await this.openCarried(run, round.n, head, checkpoint.visit),
       expectedReviewers: await this.currentReviewers(run, round.n),
       verdicts: await rounds.verdicts(run.task, round.n),
       deadlineMs: facts.deadlineMs,
@@ -708,6 +753,12 @@ export class RoundRunner {
     }
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
     await this.deps.ledger.advance(epochOf(step), this.deps.nowMs());
+  }
+
+  /** The carried needs still open at judging: all of them while any current reviewer was not told to re-check them, none once each was. */
+  private async openCarried(run: RoundRunRow, n: number, head: string, visit: number): Promise<readonly Finding[]> {
+    const { needs, untold } = await this.carriedNeeds(run, n, head, visit);
+    return untold.size === 0 ? [] : needs;
   }
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */

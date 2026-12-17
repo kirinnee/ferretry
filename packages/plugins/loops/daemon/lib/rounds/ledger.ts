@@ -442,6 +442,21 @@ export class Ledger {
     );
   }
 
+  /**
+   * The ferrets told, in this generation of a task, that the head moved to a round's visit: the recipients of its `moved:<ferret>`
+   * rows (stored with the move, so a row exists whether or not the wake has landed yet). A reviewer in this list was handed what the
+   * older heads raised, to re-check on this one.
+   */
+  async woken(task: string, generation: number, round: number, visit: number): Promise<readonly string[]> {
+    const rows = unwrap(
+      await this.db.page<{ readonly recipient: string }>(
+        `SELECT recipient FROM round_outbox WHERE task = ? AND generation = ? AND round = ? AND visit = ? AND kind LIKE 'moved:%' AND voided IS NULL LIMIT 100`,
+        [task, generation, round, visit],
+      ),
+    );
+    return rows.map(row => row.recipient);
+  }
+
   /** What is still owed, oldest first. */
   async pending(): Promise<readonly PendingEntry[]> {
     const rows = unwrap(

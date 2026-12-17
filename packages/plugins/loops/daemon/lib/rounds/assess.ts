@@ -204,6 +204,8 @@ export interface JudgementInput {
   readonly spec: MakeSpecChecks;
   readonly checks: Extract<ChecksVerdict, { kind: 'ready' }>;
   readonly rounds: readonly RoundFindings[];
+  /** Needs raised on an OLDER head of the round that no reviewer has re-checked on this one: open, whatever the verdicts say. */
+  readonly carried?: readonly Finding[];
   readonly rulings: readonly Ruling[];
   readonly rankedParams: readonly string[] | undefined;
   readonly expectedReviewers: readonly string[];
@@ -236,7 +238,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   });
   const parsed = JudgeInputSchema.parse({
     headSha: input.head,
-    openNeeds: [...needs],
+    openNeeds: [...needs, ...(input.carried ?? [])],
     requiredChecks: [...input.checks.required],
     checks: latestPerName(input.checks.checks).map(check => ({
       name: check.name,

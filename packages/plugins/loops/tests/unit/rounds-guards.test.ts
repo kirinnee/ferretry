@@ -416,7 +416,7 @@ describe('the judge counts the current head only (R1: G4)', () => {
     // the reviewer was told what was raised on the old commit, as data to re-check
     const moved = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(HEAD_B));
     expect(moved?.message).toContain('a blank name writes a row');
-    expect(moved?.message).toContain('NOT counted');
+    expect(moved?.message).toContain('Re-check EACH');
     await review(r, reviewer, 1, HEAD_B, 'ready');
     await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');

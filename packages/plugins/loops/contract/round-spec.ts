@@ -4,14 +4,15 @@
  *
  *  - `## Done when`: the goals. A goal is a list item that starts with its id (`G1`, `G2`, ...): `- G1: the refusal writes no row`.
  *    A top-level list item that is NOT a goal, or a line of prose, is refused, never skipped (a dropped criterion is one
- *    nobody proves); an indented item is a detail of the goal above it. "Top level" is the smallest indent among the
- *    section's items, so a list indented as a whole still has its goals at the top.
+ *    nobody proves); an indented item is a detail of the goal above it UNLESS it starts like a goal (`G2: ...`), which is
+ *    refused with a sentence ("put it at the top level"). "Top level" is the smallest indent among the section's items,
+ *    so a list indented as a whole still has its goals at the top. Fail-safe: a misplaced goal is never read, never dropped.
  *  - `## Built check`: what says the work is built. One item per line, in one of two forms, each optionally ending in
  *    `(proves G1, G2)` to name the goals it proves:
  *      `- run: bun test packages/x`            a command the RUNNER runs on the head (as the lead, see `checkpoint.ts`);
  *      `- check: unit (proves G3)`             a CI check by the name it reports under (read by sha from Pulls).
- *    Only top-level items are checks (an indented one is a detail), a line of prose is refused, and nothing inside a code
- *    fence is ever a check.
+ *    Only top-level items are checks (an indented one is a detail, unless it starts with `run:` or `check:`, which is
+ *    refused with a sentence), a line of prose is refused, and nothing inside a code fence is ever a check.
  *    A goal is proved on a commit when EVERY check naming it passed on that commit. A goal no check names could never be
  *    proved, so it is refused here, not discovered after five rounds.
  *
@@ -52,6 +53,9 @@ export const checkName = (check: BuiltCheck): string =>
   check.kind === 'run' ? `${LOCAL_NAMESPACE}${check.command}` : `${CI_NAMESPACE}${check.name}`;
 
 const GOAL = /^(G[0-9]+)\b[\s:.)—–-]*(.*)$/u;
+/** An indented item that STARTS like a goal or a command is a misplaced one: it is refused, never kept as a detail and never dropped. */
+const STARTS_LIKE_GOAL = /^G[0-9]+\b/u;
+const STARTS_LIKE_CHECK = /^(?:run|check)\s*:/iu;
 const PROVES = /^(.*?)\s*\(\s*proves\s+(G[0-9]+(?:\s*,\s*G[0-9]+)*)\s*\)\s*$/iu;
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u2028\\u2029]', 'u');
 
@@ -75,7 +79,14 @@ const readGoals = (list: SpecList | undefined, problems: string[]): readonly Spe
   }
   const goals: SpecGoal[] = [];
   for (const item of list.items) {
-    if (!item.top) continue;
+    if (!item.top) {
+      const misplaced = STARTS_LIKE_GOAL.exec(unticked(item.text))?.[0];
+      if (misplaced !== undefined)
+        problems.push(
+          `${misplaced} is indented under another item in \`Done when\`: put it at the top level, not: ${item.text.slice(0, 120)}`,
+        );
+      continue;
+    }
     const goal = GOAL.exec(unticked(item.text));
     if (goal?.[1] === undefined || !GOAL_ID.test(goal[1])) {
       problems.push(
@@ -102,6 +113,11 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
     return [];
   }
   const checks: BuiltCheck[] = [];
+  for (const item of list.items)
+    if (!item.top && STARTS_LIKE_CHECK.test(item.text))
+      problems.push(
+        `a \`Built check\` command is indented under another item: put it at the top level, not: ${item.text.slice(0, 120)}`,
+      );
   const lines = [
     ...list.items.filter(item => item.top).map(item => ({ text: item.text, item: true })),
     ...list.prose.map(text => ({ text, item: false })),

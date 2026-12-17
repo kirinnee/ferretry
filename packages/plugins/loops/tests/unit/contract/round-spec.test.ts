@@ -4,6 +4,43 @@ import { checkName, readMakeSpec } from '../../../contract/index.ts';
 const spec = (done: string, built: string): string =>
   `# Make spec\n\n## Goal\n\nWords.\n\n## Done when\n\n${done}\n\n## Built check\n\n${built}\n`;
 
+describe('readMakeSpec: a misplaced goal or command is refused, never dropped (r3 O1)', () => {
+  test('a goal one space in (mixed indent) is refused with a sentence naming it', () => {
+    const read = readMakeSpec(
+      spec('- G1: a blank name writes no row\n - G2: an old record still opens', '- run: bun test (proves G1, G2)'),
+    );
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error.join(' ')).toContain('G2 is indented under another item in `Done when`: put it at the top level');
+  });
+
+  test('a command one space in is refused, not silently never run', () => {
+    const read = readMakeSpec(spec('- G1: a', '- run: bun test (proves G1)\n - run: bun run lint (proves G1)'));
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error.join(' ')).toContain('command is indented under another item');
+    expect(read.error.join(' ')).toContain('bun run lint');
+  });
+
+  test('a CI check one space in is refused too', () => {
+    const read = readMakeSpec(spec('- G1: a', '- run: bun test (proves G1)\n - check: lint (proves G1)'));
+    expect(read.ok).toBe(false);
+  });
+
+  test('a numbered list with the second goal indented two spaces is refused', () => {
+    const read = readMakeSpec(spec('1. G1: a\n  2. G2: b', '- run: x (proves G1, G2)'));
+    if (read.ok) throw new Error('expected a refusal');
+    expect(read.error.join(' ')).toContain('G2 is indented');
+  });
+
+  test('a plain detail under a goal is still a detail, and a whole list indented together still reads', () => {
+    const detail = readMakeSpec(
+      spec('- G1: a\n  - the details of it\n    - and more', '- run: x (proves G1)\n  - a note on it'),
+    );
+    expect(detail.ok).toBe(true);
+    const whole = readMakeSpec(spec('  - G1: a\n  - G2: b', '  - run: x (proves G1, G2)'));
+    expect(whole.ok).toBe(true);
+  });
+});
+
 describe('readMakeSpec', () => {
   test('reads goals and the checks that prove them', () => {
     const read = readMakeSpec(
@@ -162,10 +199,11 @@ describe('Built check reads the same list (R1: G10)', () => {
     if (read.ok) expect(read.value.checks.map(checkName)).toEqual(['local:x']);
   });
 
-  test('an indented item is a detail of the check above it, never a command', () => {
-    const read = readMakeSpec(spec('- G1: a', '- run: x (proves G1)\n  - run: echo detail\n  note about it'));
+  test('an indented item that is not a command is a detail of the check above it; an indented run: is refused (r3 O1)', () => {
+    const read = readMakeSpec(spec('- G1: a', '- run: x (proves G1)\n  - see the lint notes\n  note about it'));
     expect(read.ok).toBe(true);
     if (read.ok) expect(read.value.checks.map(checkName)).toEqual(['local:x']);
+    expect(readMakeSpec(spec('- G1: a', '- run: x (proves G1)\n  - run: echo detail')).ok).toBe(false);
   });
 
   test('a list indented as a whole is still the checks, and a prose line is refused', () => {
