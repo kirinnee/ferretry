@@ -167,7 +167,7 @@ describe('Kiro on the harness kit', () => {
         { kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${FY_MCPENV_0A1B2C3D_TOKEN}' } } },
       ],
     });
-    const file = f.host.rootText('agent-homes', 'f1/settings/mcp.json') ?? '';
+    const file = f.host.rootText('agent-homes', 'f1/kiro/settings/mcp.json') ?? '';
     expect(file).toContain('${FY_MCPENV_0A1B2C3D_TOKEN}');
     expect(file).not.toContain('secret:');
     await f.host.stop();
@@ -241,20 +241,31 @@ describe('Kiro on the harness kit', () => {
         },
       ],
     });
-    const steering = f.host.rootText('agent-homes', 'f1/steering/AGENTS.md') ?? '';
+    const steering = f.host.rootText('agent-homes', 'f1/kiro/steering/AGENTS.md') ?? '';
     expect(steering).toContain('Be brief.');
     expect(steering).toContain('Finish the task.');
-    const mcp = JSON.parse(f.host.rootText('agent-homes', 'f1/settings/mcp.json') ?? 'null');
+    const mcp = JSON.parse(f.host.rootText('agent-homes', 'f1/kiro/settings/mcp.json') ?? 'null');
     expect(mcp.mcpServers.local).toEqual({ command: 'bun', args: ['server.ts'], env: { TEST: 'yes' } });
     expect(mcp.mcpServers.remote).toEqual({ url: 'http://127.0.0.1:7488/mcp', headers: { A: 'b' } });
-    const settings = JSON.parse(f.host.rootText('agent-homes', 'f1/settings/cli.json') ?? 'null');
+    const settings = JSON.parse(f.host.rootText('agent-homes', 'f1/kiro/settings/cli.json') ?? 'null');
     expect(settings).toEqual({
       'app.disableAutoupdates': true,
       'chat.greeting.enabled': false,
       'chat.enableNotifications': false,
+      'chat.disableTrustAllConfirmation': true,
     });
     expect(plan.files.every(file => file.startsWith(f.spec.home))).toBe(true);
     expect(plan.args).toEqual([]);
+    await f.host.stop();
+  });
+  test('skills are kept in KIRO_HOME’s own skills folder (where Kiro reads them), not beside it', async () => {
+    const f = await fixture();
+    // A skill no longer chosen is pruned from the folder Kiro reads; the ferret home's top level is never swept.
+    f.host.putRoot('agent-homes', 'f1/kiro/skills/dropped/SKILL.md', '# dropped');
+    f.host.putRoot('agent-homes', 'f1/skills/other/SKILL.md', '# not Kiro’s');
+    await f.harness.prepareHome({ ...f.spec, parts: [] });
+    expect(f.host.rootText('agent-homes', 'f1/kiro/skills/dropped/SKILL.md')).toBeUndefined();
+    expect(f.host.rootText('agent-homes', 'f1/skills/other/SKILL.md')).toBe('# not Kiro’s');
     await f.host.stop();
   });
   test('a start skips approvals, names the model, relocates every Kiro path into the ferret home and records no conversation', async () => {
