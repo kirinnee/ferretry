@@ -148,6 +148,24 @@ describe('words stop', () => {
     expect(r.actions).toEqual(['pause', 'stop']);
   });
 
+  test('a person still talking after their words stopped the reply never pauses it again, until a new reply plays', () => {
+    const r = rig();
+    overReply(r);
+    sound(r);
+    r.words(1, 'please change');
+    // The page learns the reply stopped a few units later (the reader's own state): its sound keeps firing the detector meanwhile.
+    sound(r);
+    r.run(400, { loud: true });
+    sound(r);
+    expect(r.actions).toEqual(['pause', 'stop']);
+    expect(r.confirm.paused).toBe(false);
+    // The reply is over; the next one is paused by sound again.
+    r.tick({ armed: false });
+    r.run(400);
+    sound(r);
+    expect(r.actions).toEqual(['pause', 'stop', 'pause']);
+  });
+
   test('one stop word stops it', () => {
     const r = rig();
     overReply(r);
