@@ -25,21 +25,73 @@ export function loopCount(raw: string | undefined): number {
   return Number.isFinite(asked) ? Math.min(MAX_LOOPS, Math.max(1, Math.trunc(asked))) : MAX_LOOPS;
 }
 
-/** What one loop runs: spin for a slice, then leave if the process that started it is no longer its parent. */
-const STRESSOR_SCRIPT = `const parent = Number(process.env.${PARENT_ENV});
+/** The niceness every loop runs at: absolute, so it does not depend on the priority the rig itself started with. */
+const LOOP_NICE = 19;
+
+/**
+ * What one loop runs: set its own niceness to {@link LOOP_NICE} (absolute; `nice -n` alone is relative to the parent), say so on
+ * stdout, then spin for a slice at a time and leave if the process that started it is no longer its parent.
+ */
+const STRESSOR_SCRIPT = `const os = require('node:os');
+os.setPriority(0, ${String(LOOP_NICE)});
+require('node:fs').writeSync(1, 'niced ' + String(os.getPriority(0)) + '\\n');
+const parent = Number(process.env.${PARENT_ENV});
 for (;;) {
   const end = Date.now() + ${String(SLICE_MS)};
   while (Date.now() < end) {}
   if (process.ppid !== parent) process.exit(0);
 }`;
 
-/** One loop: a niced child of THIS process that exits when its parent is not `parentPid` (a test passes a fake one). */
-export function spawnStressor(parentPid: number = process.pid): Bun.Subprocess {
-  return Bun.spawn(['nice', '-n', '19', process.execPath, '-e', STRESSOR_SCRIPT], {
-    stdout: 'ignore',
+/** The line a loop writes once it is at {@link LOOP_NICE}. */
+const NICED_LINE = `niced ${String(LOOP_NICE)}`;
+
+/**
+ * Starts one loop WITHOUT waiting for it to be niced. Its pid names the `nice` wrapper first, which runs at the parent's priority
+ * until it applies the niceness and execs, so nothing may read the priority before {@link nicedFirstLine} says it is applied.
+ */
+function launchStressor(
+  parentPid: number,
+  script: string = STRESSOR_SCRIPT,
+): Bun.Subprocess<'ignore', 'pipe', 'ignore'> {
+  return Bun.spawn(['nice', '-n', String(LOOP_NICE), process.execPath, '-e', script], {
+    stdin: 'ignore',
+    stdout: 'pipe',
     stderr: 'ignore',
     env: { ...process.env, [PARENT_ENV]: String(parentPid) },
   });
+}
+
+/** Resolves when the loop reports it is niced; rejects (and kills it) when it ends or says anything else first. */
+async function nicedFirstLine(child: Bun.Subprocess<'ignore', 'pipe', 'ignore'>): Promise<void> {
+  const reader = child.stdout.getReader();
+  let said = '';
+  try {
+    while (!said.includes('\n')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      said += new TextDecoder().decode(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (said.trim() !== NICED_LINE) {
+    child.kill();
+    throw new Error(`stressor ${String(child.pid)} ended before it was niced (said ${JSON.stringify(said)})`);
+  }
+}
+
+/**
+ * One loop: a niced child of THIS process that exits when its parent is not `parentPid` (a test passes a fake one). It is handed
+ * back only once it is at niceness {@link LOOP_NICE}, so a caller never meets the `nice` wrapper still at its parent's priority.
+ * `options.script` replaces what the loop runs (a test of the failure path).
+ */
+export async function spawnStressor(
+  parentPid: number = process.pid,
+  options: { readonly script?: string } = {},
+): Promise<Bun.Subprocess> {
+  const child = launchStressor(parentPid, options.script);
+  await nicedFirstLine(child);
+  return child;
 }
 
 /** Whether a process with this pid exists (signal 0 only asks; EPERM means it exists and is someone else's). */
@@ -173,11 +225,13 @@ export async function startLoad(
   hookProcess();
   const release = await acquireLock(options.lockPath ?? defaultLockPath(), log);
   held.add(release);
-  const children = Array.from({ length: options.loops ?? loopCount(process.env.FY_VOICE_AEC_LOAD) }, () =>
-    spawnStressor(),
-  );
-  for (const child of children) live.add(child);
-  return () => {
+  // Register each loop the moment it exists, so `exit` and a failed start still kill it; then wait until all are niced.
+  const children = Array.from({ length: options.loops ?? loopCount(process.env.FY_VOICE_AEC_LOAD) }, () => {
+    const child = launchStressor(process.pid);
+    live.add(child);
+    return child;
+  });
+  const stop = (): void => {
     for (const child of children) {
       child.kill();
       live.delete(child);
@@ -185,4 +239,11 @@ export async function startLoad(
     release();
     held.delete(release);
   };
+  try {
+    await Promise.all(children.map(nicedFirstLine));
+  } catch (failure) {
+    stop();
+    throw failure;
+  }
+  return stop;
 }

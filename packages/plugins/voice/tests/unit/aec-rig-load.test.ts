@@ -94,23 +94,53 @@ describe('the one-loaded-rig lock', () => {
 });
 
 describe('a stressor', () => {
-  test('is niced and works while its parent is the one it was told', async () => {
-    const child = spawnStressor();
+  // The stressor is handed back only once it is niced: its pid names the `nice` wrapper first, which runs at the PARENT's
+  // priority until it applies 19 and execs, so any read taken on a fixed delay can still see the wrapper's old value.
+  test('is niced the moment it is handed back, with no delay to wait out', async () => {
+    const child = await spawnStressor();
     try {
-      await Bun.sleep(300);
-      expect(isAlive(child.pid)).toBe(true);
-      expect(child.exitCode).toBeNull();
       const stat = readFileSync(`/proc/${String(child.pid)}/stat`, 'utf8');
-      const niceValue = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[16]);
-      expect(niceValue).toBe(19);
+      expect(Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[16])).toBe(19);
     } finally {
       child.kill();
     }
   });
 
+  test('is niced to 19 whatever priority its parent runs at', async () => {
+    const parent = Bun.spawn(['nice', '-n', '5', process.execPath, '-e', 'await Bun.sleep(30_000)'], {
+      stdout: 'ignore',
+    });
+    try {
+      const child = await spawnStressor(parent.pid);
+      try {
+        const stat = readFileSync(`/proc/${String(child.pid)}/stat`, 'utf8');
+        expect(Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[16])).toBe(19);
+      } finally {
+        child.kill();
+      }
+    } finally {
+      parent.kill();
+    }
+  });
+
+  test('works while its parent is the one it was told', async () => {
+    const child = await spawnStressor();
+    try {
+      await Bun.sleep(300);
+      expect(isAlive(child.pid)).toBe(true);
+      expect(child.exitCode).toBeNull();
+    } finally {
+      child.kill();
+    }
+  });
+
+  test('is never handed back when it dies before it is niced', async () => {
+    await expect(spawnStressor(1, { script: 'process.exit(3)' })).rejects.toThrow(/before it was niced/);
+  });
+
   test('exits by itself when its parent is not the pid it was told', async () => {
     const fakeParent = await deadPid();
-    const child = spawnStressor(fakeParent);
+    const child = await spawnStressor(fakeParent);
     try {
       const outcome = await Promise.race([child.exited, Bun.sleep(2_000).then(() => 'still running' as const)]);
       expect(outcome).toBe(0);
