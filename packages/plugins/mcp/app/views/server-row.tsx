@@ -467,7 +467,7 @@ export function McpServerRow({
           </Button>
         )}
         {server.enabled === undefined || !actions.canSwitch ? null : (
-          <span className="flex flex-wrap items-center gap-xs" data-mcp-switches="">
+          <span className="flex w-full flex-wrap items-center gap-xs sm:w-auto" data-mcp-switches="">
             {(['ferret', 'project'] as const).map(scope => {
               const on = mcpSwitchState(server)[scope];
               return (
