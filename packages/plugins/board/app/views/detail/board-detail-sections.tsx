@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { WorkDocument } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -54,8 +55,13 @@ export function Avatar({ name }: { readonly name: string }) {
   );
 }
 
-export function Prose({ text }: { readonly text: string }) {
-  return <div className="fy-board-detail__prose">{taskProse(text)}</div>;
+/** A task text. Given a `docKey` (the brief, the spec) it also says what changed since this device last read it. */
+export function Prose({ text, docKey }: { readonly text: string; readonly docKey?: string }) {
+  return (
+    <div className="fy-board-detail__prose">
+      {docKey === undefined ? taskProse(text) : <WorkDocument className="fy-seg" docKey={docKey} text={text} />}
+    </div>
+  );
 }
 
 /**

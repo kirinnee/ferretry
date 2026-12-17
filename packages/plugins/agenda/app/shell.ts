@@ -24,7 +24,7 @@ export {
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,
-  ProseView,
+  WorkDocument,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,

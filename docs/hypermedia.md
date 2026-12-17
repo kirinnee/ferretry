@@ -407,3 +407,19 @@ depends on:
 - **Agent-authored HTML runs only inside an opaque-origin frame** with no access to the app, the
   daemon, tokens or storage. What that frame can and cannot reach is stated in fy-render.md, including
   the residuals a browser-only sandbox cannot close.
+
+## Work text
+
+An agenda item's body and tabs, a topic page's tabs and a task's brief, spec, clarifications and progress are read as
+Durian hypermedia, like the chat: one renderer, `WorkProse` (the shell's `ProseView`, `packages/app/src/prose/work-prose.tsx`),
+so one grammar, one proof before a link and one click behaviour. A surface that shows Work text imports it and no other;
+the board has no renderer of its own. A fence that needs a door (`fy-render`, a chart, a diagram) stays code there, because
+a Work surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). The engine arrives the way
+it does for the chat (Conversation's lazy view; the shell's Markdown is drawn until it loads), and the text keeps one box
+(`min-w-0`, wraps) so the page does not jump.
+
+`WorkDocument` adds **what changed since you last read it** to a body that gets rewritten: it remembers, per device, the
+last version it showed (`fy-work-last-read-v1`, at most 30 documents of 32 KB; a longer text is not remembered and so never
+claimed as changed) and, after a rewrite, says so with "Show changes" (the old and new text side by side from tablet width,
+stacked with the new first on a phone) and "Got it". The pinned engine has no `durian-markdown/diff`; when it ships,
+`RenderedChange` is the one function that changes.

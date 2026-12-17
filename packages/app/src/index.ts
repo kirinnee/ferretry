@@ -361,6 +361,16 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { WorkProse } from './prose/work-prose.tsx';
+export { RenderedChange, WorkDocument } from './prose/work-document.tsx';
+export {
+  browserLastReadStorage,
+  type Change as WorkChange,
+  changeSince,
+  LAST_READ_KEY,
+  LastReadStore,
+  type LastReadStorage,
+} from './prose/last-read.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,

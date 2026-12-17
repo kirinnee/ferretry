@@ -34,6 +34,7 @@ import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse } from '../prose.tsx';
+import { TaskReferences } from '../task-references.tsx';
 import { markTerms, TermLayer } from './task-terms.tsx';
 import { Situation } from './situation.tsx';
 import { BoardIcon } from '../board-icons.tsx';
@@ -130,6 +131,7 @@ class TaskErrorBoundary extends Component<
 
 export function BoardDetail(props: BoardDetailProps) {
   const { phone, inline = false, onClose, taskId, machine } = props;
+  const known = useMemo(() => props.siblings.map(sibling => sibling.task), [props.siblings]);
   const ref = parseTaskRef(taskId);
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
   return (
@@ -151,7 +153,14 @@ export function BoardDetail(props: BoardDetailProps) {
         </div>
         {ref.ok ? (
           <TaskErrorBoundary key={`${String(machine.connection.daemonId)}/${label}`} label={label}>
-            <LoadedTask {...props} id={ref.value.id} />
+            <TaskReferences
+              connection={machine.connection}
+              onNavigate={props.onNavigate}
+              store={props.store}
+              tasks={known}
+            >
+              <LoadedTask {...props} id={ref.value.id} />
+            </TaskReferences>
           </TaskErrorBoundary>
         ) : (
           <p className="fy-board-detail__empty" role="status">
@@ -325,7 +334,7 @@ function DetailBody({
 
         {marked.brief === null ? null : (
           <DetailSection id="brief" title="Brief">
-            <Prose text={marked.brief} />
+            <Prose docKey={`task:${String(machine.connection.daemonId)}:${task.id}:brief`} text={marked.brief} />
           </DetailSection>
         )}
         {task.terms.length === 0 ? null : (
