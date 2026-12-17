@@ -482,11 +482,15 @@ export class SpeakerGate {
     });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
-    // The early verdict, for barge-in: the label of the first full window (an `unsure` one is decided at the lone bar).
-    if (this.windows.length === 1) {
-      const me = seen.label === 'me' || (seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
-      this.verdict = { turn, verdict: me ? 'me' : 'other' };
-    }
+    // The verdict for barge-in follows the turn. The first full window gives it (an `unsure` one is decided at the lone bar): the
+    // early path, unchanged. A later window that scores as the caller (label `me`, so >= bareStopScore and not a window the lock
+    // refused to count) moves `other` to `me`: the caller who speaks inside a turn another voice opened can cut the reply AUDIO, which
+    // is always safe. `me` is never taken back inside the turn (the page cannot un-cut), and a turn that stays `other` never reaches it.
+    // An echo window that scores as the caller counts the same: the reply is only ever CUT on it, the WORK is `judge`'s call.
+    const first = this.windows.length === 1;
+    const me = seen.label === 'me' || (first && seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
+    if (first) this.verdict = { turn, verdict: me ? 'me' : 'other' };
+    else if (me && this.verdict?.turn === turn) this.verdict = { turn, verdict: 'me' };
   }
 
   /**

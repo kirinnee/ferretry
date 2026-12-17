@@ -13,7 +13,9 @@
  *   3. two real words (the non-stop-word rule) stop only on `me`; with no verdict yet, or `unsure`, they WAIT (the reply stays
  *      paused; the pause's own bound still ends it) and are released when `me` arrives;
  *   4. a stop word stops on `me`, on `unsure` and on no verdict yet (a bare "stop" is too short to judge: owner pick), and never on
- *      a turn already judged `other`.
+ *      a turn judged `other` AS IT STANDS: the verdict follows the turn (P1-3), so a turn another voice opened moves to `me` once a
+ *      window scores as the caller, and the stop word held under `other` is re-gated then: the sound's pause comes (`holdsPause` ends)
+ *      and the held word cuts. A turn that stays `other` never does. Cutting the reply AUDIO is always safe; the WORK is the machine's.
  * The turn a verdict belongs to is the snapshot's `turn`, numbered as `barge-confirm`'s `began` is.
  *
  * Pure: a snapshot or a turn's words in, a decision or the effects to carry out out. No clock is needed.
@@ -35,7 +37,7 @@ interface SpeakerEffect {
 export interface SpeakerBarge {
   /** The machine's latest snapshot. */
   snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'speaker'>): SpeakerEffect;
-  /** A whole revision of a turn's words (already past the echo filter). Remembered while it waits. */
+  /** A whole revision of a turn's words (already past the echo filter). Remembered while it waits (a stop word dropped on `other` too). */
   words(turn: number, text: string): SpeakerGate;
   /** The turn being heard now is another voice: its sound makes no pause. */
   readonly holdsPause: boolean;
@@ -85,7 +87,9 @@ export function createSpeakerBarge(): SpeakerBarge {
       const was = verdicts.get(turn);
       keep(verdicts, turn, verdict);
       if (verdict === 'other') {
-        held.delete(turn);
+        // Two real words judged another voice's are gone; a STOP word waits for the turn to move to `me` (a window that scored as the caller).
+        const text = held.get(turn);
+        if (text !== undefined && !hasStopWord(text)) held.delete(turn);
         return was === 'other' ? NONE : { resume: true, release: [] };
       }
       const text = held.get(turn);
@@ -96,7 +100,7 @@ export function createSpeakerBarge(): SpeakerBarge {
     words(turn, text) {
       if (!locked) return 'go';
       const gate = gateWords(verdicts.get(turn), text);
-      if (gate === 'wait') keep(held, turn, text);
+      if (gate === 'wait' || (gate === 'drop' && hasStopWord(text))) keep(held, turn, text);
       else held.delete(turn);
       return gate;
     },

@@ -138,6 +138,40 @@ describe('createSpeakerBarge: the lock states', () => {
   });
 });
 
+describe('createSpeakerBarge: the verdict follows the turn (P1-3)', () => {
+  test('a stop word heard while the verdict is other is held, and released when the SAME turn moves to me', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') });
+    expect(s.words(9, 'the reply goes on Stop.')).toBe('drop');
+    // the verdict being other again changes nothing, and it is no new resume
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') })).toEqual({ resume: false, release: [] });
+    expect(s.holdsPause).toBe(true);
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') })).toEqual({
+      resume: false,
+      release: [{ turn: 9, text: 'the reply goes on Stop.' }],
+    });
+    expect(s.holdsPause).toBe(false);
+    // released once
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') }).release).toEqual([]);
+  });
+
+  test('a turn that stays other releases nothing, and the stop word of an earlier turn is not given to a later one', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') });
+    expect(s.words(9, 'Stop.')).toBe('drop');
+    expect(s.snapshot({ state: 'listening', turn: 9, speaker: locked('other') }).release).toEqual([]);
+    expect(s.snapshot({ state: 'hearing', turn: 10, speaker: locked('me') }).release).toEqual([]);
+  });
+
+  test('two real words judged other are dropped for good (only a stop word is held for a later me)', () => {
+    const s = createSpeakerBarge();
+    s.snapshot({ state: 'hearing', turn: 9, speaker: locked() });
+    expect(s.words(9, 'please change')).toBe('wait');
+    s.snapshot({ state: 'hearing', turn: 9, speaker: locked('other') });
+    expect(s.snapshot({ state: 'hearing', turn: 9, speaker: locked('me') }).release).toEqual([]);
+  });
+});
+
 describe('barge-in while locked', () => {
   test('another voice talks over the reply: it pauses, then resumes at once on the verdict, and never stops', () => {
     const r = rig();
@@ -224,6 +258,44 @@ describe('barge-in while locked', () => {
     r.update(locked('other'));
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('a turn another voice opened: the caller’s "Stop." inside it is held while the verdict is other, and pauses + cuts when it moves to me', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10); // the other voice: no pause at all
+    expect(r.effects).toEqual([]);
+    r.feed(SPEECH, 10); // the caller joins in: still other, still nothing
+    r.wiring.words({ turn: 3, text: 'the reply goes on Stop.' });
+    expect(r.effects).toEqual([]);
+    r.update(locked('me')); // a window scored as the caller
+    expect(r.effects).toEqual(['stop']);
+    r.feed(SPEECH, 10);
+    expect(r.effects).toEqual(['stop']); // already cut: not paused again
+  });
+
+  test('the same turn moving to me while the caller is still talking pauses the reply at once, and the stop word then cuts it', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 10);
+    expect(r.effects).toEqual([]);
+    r.update(locked('me'));
+    r.feed(SPEECH, 10);
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    expect(r.effects).toEqual(['pause', 'stop']);
+  });
+
+  test('a turn that stays other never pauses or cuts, whatever is said in it', () => {
+    const r = rig();
+    r.hearing(locked('other'));
+    r.feed(SPEECH, 30);
+    r.wiring.words({ turn: 3, text: 'the reply goes on Stop.' });
+    r.update(locked('other'));
+    r.feed(SPEECH, 30);
+    r.wiring.words({ turn: 3, text: 'the reply goes on Stop. wait' });
+    r.update(locked('other'), 4);
+    expect(r.effects).toEqual([]);
   });
 
   test('another voice does not interrupt the ferret’s work either', () => {
