@@ -24,7 +24,13 @@ import * as ort from 'onnxruntime-web/wasm';
 import ORT_LOADER_PATH from 'onnxruntime-web/ort-wasm-simd-threaded.mjs' with { type: 'file' };
 // The Emscripten loader of @sherpaw/asr 0.3.0, which its exports map does not name (same file `app/vite-voice.ts` aliases).
 import initSherpaUntyped from './sherpa-glue.js';
-import { type SpeechReply, type SpeechRequest, SPEECH_SAMPLE_RATE } from '../lib/engine/protocol.ts';
+import {
+  type KeywordReply,
+  type KeywordRequest,
+  type SpeechReply,
+  type SpeechRequest,
+  SPEECH_SAMPLE_RATE,
+} from '../lib/engine/protocol.ts';
 import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { heardWords } from '../lib/engine/heard-words.ts';
@@ -76,9 +82,13 @@ const heardOf = (result: { readonly text?: unknown }): Heard => {
 let decode: Decode | undefined;
 let vad: ort.InferenceSession | undefined;
 
+/** The keyword spotter of THIS thread (a thread loads either the speech engine or the spotter, never both) and each stream's handle. */
+let spotting: { readonly addon: NativeAddon; readonly spotter: Handle; readonly keywords: string } | undefined;
+const keywordStreams = new Map<number, { readonly handle: Handle; fed: number }>();
+
 declare const self: {
-  onmessage: ((event: { readonly data: SpeechRequest }) => void) | null;
-  postMessage(reply: SpeechReply): void;
+  onmessage: ((event: { readonly data: SpeechRequest | KeywordRequest }) => void) | null;
+  postMessage(reply: SpeechReply | KeywordReply): void;
 };
 
 let heapBytes = 0;
@@ -180,6 +190,63 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
   return performance.now() - started;
 }
 
+const KWS_FEATURE_DIM = 80;
+/** What the spotter fires on: the library's own thresholds, as measured on the AEC rig (docs/voice/host.md). */
+const KWS_THRESHOLD = 0.25;
+const KWS_SCORE = 1;
+
+function loadKeywords(request: Extract<KeywordRequest, { kind: 'kws-load' }>): number {
+  const started = performance.now();
+  const addon = loadAddon(request.addon);
+  const { paths } = request;
+  const spotter = track(
+    addon.createKeywordSpotter({
+      featConfig: { sampleRate: SPEECH_SAMPLE_RATE, featureDim: KWS_FEATURE_DIM },
+      modelConfig: {
+        transducer: { encoder: paths.encoder, decoder: paths.decoder, joiner: paths.joiner },
+        tokens: paths.tokens,
+        numThreads: 1,
+        provider: 'cpu',
+        debug: 0,
+      },
+      maxActivePaths: 4,
+      numTrailingBlanks: 1,
+      keywordsScore: KWS_SCORE,
+      keywordsThreshold: KWS_THRESHOLD,
+      keywordsFile: paths.keywords,
+    }),
+  );
+  spotting = { addon, spotter, keywords: request.keywords };
+  return performance.now() - started;
+}
+
+/** Hears one stretch of a stream's audio: the keyword it ended on (the stream starts over after it: one keyword is one hit). */
+function hearKeyword(key: number, samples: Float32Array): { keyword: string; agoS: number } | undefined {
+  if (spotting === undefined) throw new Error('the keyword spotter is not loaded');
+  const { addon, spotter, keywords } = spotting;
+  let stream = keywordStreams.get(key);
+  if (stream === undefined) {
+    stream = { handle: addon.createKeywordStream(spotter, keywords), fed: 0 };
+    keywordStreams.set(key, stream);
+  }
+  stream.fed += samples.length;
+  addon.acceptWaveformOnline(stream.handle, { sampleRate: SPEECH_SAMPLE_RATE, samples });
+  while (addon.isKeywordStreamReady(spotter, stream.handle)) {
+    addon.decodeKeywordStream(spotter, stream.handle);
+    const result = JSON.parse(addon.getKeywordResultAsJson(spotter, stream.handle)) as {
+      keyword?: string;
+      start_time?: number;
+      timestamps?: number[];
+    };
+    if (result.keyword !== undefined && result.keyword !== '') {
+      keywordStreams.delete(key);
+      const onsetS = (result.start_time ?? 0) + (result.timestamps?.[0] ?? 0);
+      return { keyword: result.keyword, agoS: Math.max(0, stream.fed / SPEECH_SAMPLE_RATE - onsetS) };
+    }
+  }
+  return undefined;
+}
+
 function transcribe(samples: Float32Array): { text: string; decodeMs: number; words?: readonly HeardWord[] } {
   if (decode === undefined) throw new Error('the speech models are not loaded');
   const started = performance.now();
@@ -209,7 +276,24 @@ async function detect(samples: Float32Array): Promise<readonly { start: number; 
   return spansFromProbabilities(probabilities, samples.length);
 }
 
-async function answer(request: SpeechRequest): Promise<SpeechReply> {
+/** The keyword thread's requests (the program is the same; a thread is loaded with the engine or with the spotter). */
+function answerKeyword(request: Exclude<KeywordRequest, { kind: 'release' }>): KeywordReply {
+  switch (request.kind) {
+    case 'kws-load':
+      return { id: request.id, ok: true, kind: 'kws-load', loadMs: loadKeywords(request) };
+    case 'kws-feed': {
+      const hit = hearKeyword(request.key, request.samples);
+      return { id: request.id, ok: true, kind: 'kws-feed', ...(hit === undefined ? {} : { hit }) };
+    }
+    case 'kws-reset':
+      keywordStreams.delete(request.key);
+      return { id: request.id, ok: true, kind: 'kws-reset' };
+  }
+}
+
+async function answer(request: SpeechRequest | KeywordRequest): Promise<SpeechReply | KeywordReply> {
+  if (request.kind === 'kws-load' || request.kind === 'kws-feed' || request.kind === 'kws-reset')
+    return answerKeyword(request);
   switch (request.kind) {
     case 'load': {
       const loadMs =
@@ -224,6 +308,8 @@ async function answer(request: SpeechRequest): Promise<SpeechReply> {
       return { id: request.id, ok: true, kind: 'probe', version: String(loadAddon(request.addon).version) };
     case 'release':
       decode = undefined;
+      spotting = undefined;
+      keywordStreams.clear();
       await collectNative();
       return { id: request.id, ok: true, kind: 'release' };
     case 'transcribe':
