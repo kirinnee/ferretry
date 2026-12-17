@@ -40,7 +40,8 @@ import {
 import { describeRelocationProblem, relocationProblems } from '../lanes/lane-set-policy.ts';
 import type { RelocationAuthority } from '../lanes/ports.ts';
 import { helperRefusal, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
-import { presenceOf, type FerretLivenessGuard, type FerretRoster } from './activity.ts';
+import type { FerretLivenessGuard, FerretRoster } from './activity.ts';
+import { type AdoptionHold, orphanedOwnerOf } from './orphaned-owner.ts';
 import {
   type BoardCaller,
   type BoardStanding,
@@ -63,7 +64,8 @@ import {
   triggerMove,
   withEvent,
 } from './task-actions.ts';
-import { queueBehindClashes, settleClashes } from './clash-queue.ts';
+import { queueBehindClashes } from './clash-queue.ts';
+import { claimsMoved, settleBoard } from './clash-settler.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { mergeGateOf } from './merge-gate.ts';
@@ -119,9 +121,6 @@ import {
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
-
-/** The most tasks one write settles after it (a bound on a walk that ends by itself). */
-const MAX_SETTLE_ROUNDS = 1000;
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -201,15 +200,6 @@ export interface TaskMoveInput {
 export interface TaskHolders {
   readonly owner: string;
   readonly assignee: string | null;
-}
-
-/**
- * The standing of the sessions an adoption rests on, held still while its task is written: `fresh` is their roster read
- * after the hold was taken, and `held` names them (the task's owner ferret, its assignee and the adopter).
- */
-interface AdoptionHold {
-  readonly fresh: FerretRoster;
-  readonly held: readonly string[];
 }
 
 export interface TaskWriteObserver {
@@ -308,14 +298,17 @@ export class BoardService {
     id: TaskId,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    inSection = false,
   ): Promise<T> {
     let landed: Omit<TaskMoveInput, 'by'> | undefined;
+    let changed = false;
     const result = await this.ports.store.write(
       id,
       async current => {
         const decision = await decide(current);
         const next = decision.task;
         landed = undefined;
+        changed = current !== undefined && next !== null && claimsMoved(current, next);
         if (next === null || current === undefined || next.laneId === current.laneId) return decision;
         const move = { card: id, from: current.laneId, to: next.laneId };
         const by = next.history.at(-1)?.actor ?? { kind: 'daemon' as const };
@@ -333,7 +326,35 @@ export class BoardService {
         this.ports.diagnostics.warn(`board: the move of ${id} could not be announced: ${String(error)}`);
       }
     }
+    // THE one place the clash queue's invariant is triggered: from what this write changed, whichever path made it.
+    if (changed && !inSection) await this.settleAfterWrite();
     return result;
+  }
+
+  /** Settles the whole board's clash queue, one at a time board-wide (a write that moved the claims it judges). */
+  private async settleAfterWrite(): Promise<void> {
+    await this.ports.serial.run(DEPENDENCY_SECTION, async () => await this.settleBoard());
+  }
+
+  /** The clash settler (`clash-settler.ts`) on this service's ports; call it inside the dependency section. */
+  private async settleBoard(): Promise<void> {
+    await settleBoard({
+      store: this.ports.store,
+      machineId: this.requireMachine(),
+      laneSetsOf: async projects => await this.laneSetsOf(projects),
+      now: () => this.ports.clock.now(),
+      write: async (id, settle) =>
+        await this.write<Task | null>(
+          id,
+          async current => {
+            const next = await settle(current);
+            return next === null ? { task: null, result: null } : { task: requireValidTask(next), result: next };
+          },
+          undefined,
+          true,
+        ),
+      written: async task => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
+    });
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -740,7 +761,9 @@ export class BoardService {
     const focus = await this.ports.focus.focusOf(ferret);
     if (focus === null || (focus.machineId !== undefined && focus.machineId !== machineId)) return null;
     const caller: BoardCaller = { kind: 'ferret', ferret };
+    let before: Task | undefined;
     const outcome = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
+      before = current;
       if (current === undefined) return { task: null, result: null };
       const context = await this.context(current, caller);
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
@@ -770,6 +793,8 @@ export class BoardService {
       return { task, result: { task, moved } };
     });
     if (outcome === null) return null;
+    // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
+    if (before !== undefined && claimsMoved(before, outcome.task)) await this.settleAfterWrite();
     await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
   }
@@ -802,7 +827,7 @@ export class BoardService {
         : writeStamp(caller, requestId, { id, request, expect }, () => (replayed = true));
     // The effects of THIS write, delivered before it answers; the rest of the outbox is the sweep tick's.
     let ownEffects = new Set<string>();
-    const write = async (hold?: AdoptionHold) =>
+    const write = async (hold?: AdoptionHold, inSection = false) =>
       await this.write(
         id,
         async current => {
@@ -823,12 +848,15 @@ export class BoardService {
           return { task: next, result: { card: task, outcome }, effects };
         },
         stamp,
+        inSection,
       );
     const written = writesDependencyGraph(request)
       ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
-          const done = await write();
+          const done = await write(undefined, true);
           // The queue's invariant holds for every task the write reaches, inside the same section.
-          if (!replayed && done.outcome.task !== null && writesDependencyGraph(request)) await this.settleBoard();
+          if (!replayed && done.outcome.task !== null && claimsMoved(done.card, done.outcome.task)) {
+            await this.settleBoard();
+          }
           return done;
         })
       : request.action === 'adopt'
@@ -1107,7 +1135,16 @@ export class BoardService {
     if (holderOnly(request) && caller.kind === 'ferret' && caller.ferret !== effectiveAssignee(task)) {
       await this.refuseSubFerret(caller, subFerretDoing(request), async () => await this.claimCommand(caller, task));
     }
-    const adoptedFrom = request.action === 'adopt' ? await this.orphanedOwner(caller, task, hold) : undefined;
+    const adoptedFrom =
+      request.action === 'adopt'
+        ? await orphanedOwnerOf(
+            caller,
+            task,
+            hold,
+            async () => await this.requireLaneSet(task.projectId),
+            async ferret => await this.ports.lanes.projectOf(ferret),
+          )
+        : undefined;
     const context = await this.context(
       task,
       caller,
@@ -1169,64 +1206,6 @@ export class BoardService {
       }
       throw error;
     }
-  }
-
-  /**
-   * The ended owner ferret a live lead may ADOPT this task from, or the refusal: the caller is a lead (the roster read under
-   * the hold says it was started by nobody: a caller it cannot place is refused, never presumed a lead), alive, working on
-   * the task's own board; the task is open work; and its owner ferret AND its assignee are both ended, as that same
-   * roster says (a session the roster cannot read is never taken for ended). The hold names the holders of the task as it
-   * was read before the write; a task that has other holders now is refused. Nothing else about authority changes: the
-   * adopter is then the task's owner ferret and assignee, and judged as one.
-   */
-  private async orphanedOwner(caller: BoardCaller, task: Task, hold: AdoptionHold | undefined): Promise<string> {
-    const ref = formatTaskRef(task);
-    if (caller.kind !== 'ferret')
-      throw new BoardError(
-        'forbidden',
-        `adopt is a ferret's: the owner assigns ${ref} with \`fy task assign ${ref} <ferret>\``,
-      );
-    if (task.dropped !== null) throw new BoardError('invalid', `${ref} is dropped: nothing to adopt`);
-    const category = categoryOf(await this.requireLaneSet(task.projectId), task.laneId);
-    if (category.ok && category.value === 'closed')
-      throw new BoardError('invalid', `${ref} is closed: nothing to adopt`);
-    if (hold === undefined)
-      throw new BoardError(
-        'forbidden',
-        `which ferrets are alive cannot be read here, so ${ref} cannot be shown to be orphaned`,
-      );
-    const roster = hold.fresh;
-    const holders = [...new Set([task.owner, effectiveAssignee(task)])];
-    if (holders.some(holder => !hold.held.includes(holder))) {
-      throw new BoardError('version-conflict', `${ref} changed hands while it was being adopted: try again`);
-    }
-    const alive = holders.filter(holder => presenceOf(roster, holder) !== 'dead');
-    if (alive.length > 0) {
-      throw new BoardError(
-        'forbidden',
-        `${ref} is not orphaned: ${alive.join(', ')} ${alive.length === 1 ? 'has' : 'have'} not ended`,
-      );
-    }
-    if (presenceOf(roster, caller.ferret) !== 'alive')
-      throw new BoardError('forbidden', `only a live ferret may adopt ${ref}`);
-    const session = roster.sessions.get(caller.ferret);
-    if (session?.lead !== undefined)
-      throw new BoardError(
-        'forbidden',
-        `only a lead may adopt ${ref}: ${caller.ferret} was started by ${session.lead}`,
-      );
-    if (session?.configRead !== true)
-      throw new BoardError(
-        'forbidden',
-        `only a lead may adopt ${ref}: who started ${caller.ferret} cannot be read, so it is not shown to be a lead`,
-      );
-    if ((await this.ports.lanes.projectOf(caller.ferret)) !== task.projectId) {
-      throw new BoardError(
-        'forbidden',
-        `${ref} is on another board than the one you work on: only a lead on its board may adopt it`,
-      );
-    }
-    return task.owner;
   }
 
   /**
@@ -1575,36 +1554,6 @@ export class BoardService {
     await this.ports.gates
       ?.written(task.id)
       .catch((error: unknown) => this.warn(`could not bring the gate item of ${formatTaskRef(task)} in line`, error));
-  }
-
-  /**
-   * THE CLASH QUEUE'S INVARIANT for the whole board (see `settleClashes`): one task's write can change which merges wait on which
-   * anywhere on the board (a claim of a helper, a release, a PR link, a move under another parent, a wait taken out that was
-   * closing a loop), so every open task with claims is settled again, each by its own daemon write, the board read again after each
-   * one so a wait written for one is seen by the next, until none changes (the written task too: a neighbour's wait taken out may free it). Runs inside the board-wide dependency section.
-   */
-  private async settleBoard(): Promise<void> {
-    const machineId = this.requireMachine();
-    // Each write settles one task and adds at most its clash waits, so the walk ends; the bound only guards a rule that never would.
-    for (let rounds = 0; rounds < MAX_SETTLE_ROUNDS; rounds += 1) {
-      const index = new BoardIndex((await this.ports.store.read('open')).cards, machineId);
-      const laneSets = await this.laneSetsOf(index.cards.map(card => card.projectId));
-      const now = this.ports.clock.now();
-      const unsettled = index.cards.find(
-        card =>
-          card.dropped === null && card.files.length > 0 && settleClashes(card, { index, laneSets, now }) !== card,
-      );
-      if (unsettled === undefined) return;
-      const id = unsettled.id;
-      const settled = await this.write<Task | null>(id, async current => {
-        const task = this.requireCard(current, id);
-        const fresh = await workingIndex(this.ports.store, machineId, id, [], true);
-        const next = settleClashes(task, { index: fresh, laneSets, now: this.ports.clock.now() });
-        return next === task ? { task: null, result: null } : { task: requireValidTask(next), result: next };
-      });
-      if (settled === null) return;
-      await this.afterWrite({ kind: 'daemon' }, settled, [settled.projectId]);
-    }
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */

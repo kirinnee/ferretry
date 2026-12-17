@@ -53,6 +53,14 @@ export async function openWorking(store: Pick<BoardStore, 'read' | 'many' | 'chi
   return { cards: [...cards.values()], quarantined: snapshot.quarantined };
 }
 
+/** The open board as an index: {@link openWorking}, the ONE read the merge gate, the settle and a write's clash queue all share. */
+export async function openIndex(
+  store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>,
+  machineId: string,
+): Promise<BoardIndex> {
+  return new BoardIndex((await openWorking(store)).cards, machineId);
+}
+
 /**
  * The index a whole-board read derives from. A scan of every task (`all`, a search) lists only UNARCHIVED tasks, so the
  * parent of a listed task may be an archived one that is not in the list; a topic is read through the top task, so the
@@ -89,14 +97,15 @@ export async function listedIndex(
 }
 
 export async function workingIndex(
-  store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many'>,
+  store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many' | 'childrenOf'>,
   machineId: string,
   around: TaskId | undefined,
   named: readonly TaskId[],
   openBoard = true,
 ): Promise<BoardIndex> {
   const cards = new Map<TaskId, Task>();
-  if (openBoard) for (const task of (await store.read('open')).cards) cards.set(task.id, task);
+  // The board the merge gate reads (`openWorking`), never a narrower one: the clash queue, the settle and the gate must agree.
+  if (openBoard) for (const task of (await openWorking(store)).cards) cards.set(task.id, task);
   if (around !== undefined) for (const task of await store.neighbourhood(around)) cards.set(task.id, task);
   // The walk follows the named cards' parents and dependency edges THROUGH cards already loaded (a loop closes through
   // closed tasks the open board never held): a card is read once and its edges are followed once.

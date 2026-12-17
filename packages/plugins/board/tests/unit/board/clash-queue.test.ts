@@ -407,19 +407,15 @@ describe('planClashes and the board service (review round 3)', () => {
   });
 
   it('should see a cycle through two cards that share one PR', async () => {
-    // Arrange — F1 and F2 ship PR 42 together (F2 claimed x.ts long ago); F3 ships PR 43, and PR 42 waits on it (a person's wait).
+    // Arrange — F1 and F2 ship PR 42 together (F2 claimed x.ts long ago); F3 ships PR 43, and PR 42 waits on it (F2's wait, a person's).
     const { ports, service } = serviceWith([
-      boardTask({
-        id: 'F1',
-        laneId: 'implement',
-        dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }],
-        ...linking(prLink(42)),
-      }),
+      boardTask({ id: 'F1', laneId: 'implement', ...linking(prLink(42)) }),
       boardTask({
         id: 'F2',
         laneId: 'implement',
         files: ['x.ts'],
         createdAt: '2026-01-01T00:00:00.000Z',
+        dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }],
         ...linking(prLink(42)),
       }),
       boardTask({ id: 'F3', laneId: 'implement', ...linking(prLink(43)) }),
@@ -429,7 +425,7 @@ describe('planClashes and the board service (review round 3)', () => {
     await service.act('F3', action({ action: 'file', path: 'x.ts' }), lead);
 
     // Assert
-    should(stored(ports, 'F1').dependsOn).eql([{ task: { id: 'F3' }, until: 'shipped' }]);
+    should(stored(ports, 'F2').dependsOn).eql([{ task: { id: 'F3' }, until: 'shipped' }]);
     should(stored(ports, 'F3').dependsOn).eql([]);
     should(stored(ports, 'F3').history.at(-1)).match({ type: 'note' });
     should((stored(ports, 'F3').history.at(-1) as { text: string }).text).containEql(
@@ -637,6 +633,25 @@ describe('the clash queue in the gate order, and settling it (3487 round 5)', ()
   const EARLY = '2026-01-01T00:00:00.000Z';
   const LATE = '2026-12-01T00:00:00.000Z';
   const board = (...tasks: Task[]) => ({ index: new BoardIndex(tasks, MACHINE), laneSets, now: NOW });
+  const linkedPr = (number: number): Task['links'] => ({
+    prs: [
+      {
+        url: `https://github.com/o/r/pull/${String(number)}`,
+        number,
+        repo: 'o/r',
+        state: 'open',
+        draft: false,
+        checks: 'passing',
+        mergedAt: null,
+        mergeSha: null,
+        releasedIn: null,
+        polledAt: NOW,
+      },
+    ],
+    branch: null,
+    commits: [],
+    docs: [],
+  });
   const waitsOf = (task: Task) => task.dependsOn.map(each => [each.task.id, each.until]);
   const notes = (task: Task) => task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
 
@@ -674,7 +689,33 @@ describe('the clash queue in the gate order, and settling it (3487 round 5)', ()
     should(waitsOf(settled)).eql([['F2', 'shipped']]);
     should(settled.dependsOn[0]).not.have.property('freedAt');
     should(settleClashes(holding, board(early, holding))).equal(holding);
-    should(settleClashes(overridden, board(early, overridden))).equal(overridden);
+    // An override of a non-ship wait freed that one dependency only: the claim wait replaces it (the clash still holds)
+    const replaced = settleClashes(overridden, board(early, overridden));
+    should(waitsOf(replaced)).eql([['F2', 'shipped']]);
+    should(replaced.dependsOn[0]).not.have.property('override');
+  });
+
+  it('should keep an overridden SHIP wait as the waiver it is, and write no claim wait over it', () => {
+    const early = boardTask({ id: 'F2', files: ['x.ts'], createdAt: EARLY });
+    const waived = boardTask({
+      id: 'F3',
+      files: ['x.ts'],
+      createdAt: LATE,
+      dependsOn: [{ task: { id: 'F2' }, until: 'shipped', override: { by: 'owner', reason: 'go', at: NOW } }],
+    });
+
+    should(settleClashes(waived, board(early, waived))).equal(waived);
+  });
+
+  it("should queue behind a child unit when the clash is an umbrella lead's claim, never behind the lead's own unit", () => {
+    // F3 is a PR-free umbrella over F1 (PR 41) and claimed dir/ first; the gate holds a later claimant behind F1's PR
+    const umbrella = boardTask({ id: 'F3', files: ['dir/'], createdAt: EARLY });
+    const underneath = boardTask({ id: 'F1', parent: { id: 'F3' }, links: linkedPr(41), createdAt: EARLY });
+    const subject = boardTask({ id: 'F4', links: linkedPr(43), createdAt: LATE });
+
+    const answer = plan(subject, ['dir/'], [umbrella, underneath]);
+
+    should(answer.waits.map(wait => [wait.card.id, wait.via?.id])).eql([['F1', 'F3']]);
   });
 
   it('should say a clash it cannot queue once, however many writes meet it again', () => {

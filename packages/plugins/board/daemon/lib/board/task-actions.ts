@@ -97,7 +97,7 @@ export interface TaskContext {
   readonly handsDown?: boolean;
   /** The lead of the caller's own that holds the task, when the caller may CLAIM it (`claimableFrom`). */
   readonly claimedFrom?: string;
-  /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `BoardService.orphanedOwner`). */
+  /** The ended owner ferret a live lead may ADOPT the task from (the service judged the orphan: `orphanedOwnerOf`). */
   readonly adoptedFrom?: string;
   /** The lanes of the task's own board. */
   readonly laneSet: LaneSet;

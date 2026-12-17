@@ -1588,11 +1588,16 @@ for that feature to be built before merging."_ (&I38; the design is
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
   `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
-- **One invariant, enforced at the end of every write that touches a task's waits or claims** (a block or unblock that names a
-  task, `depend`, `undepend`, a PR `link`, `reparent`, a file claim or release): every wait the merge gate derives from the claims
+- **One invariant, enforced at the end of every write that changed what the queue judges** (derived from what the write changed,
+  never from a list of actions: a claim or release, a dependency, a PR link, a drop or reopen, a reparent, a move into or out of a
+  closed lane, a Work stage; `claimsMoved` in `clash-settler.ts`): every wait the merge gate derives from the claims
   is a stored row, so `blockedBy` shows it and `undepend` — the documented waiver — takes it out. The write runs the clash
   queue again (`settleClashes`, called once by `applyAction`) in the gate's own order (`ClaimOrder`, one rank per unit), then the
-  service settles every other open task the same way, one daemon write each, until none changes. So a wait a person freed
+  settler (`clash-settler.ts`) settles every other task the same way, one daemon write each, until none changes. The scan, the
+  re-judge inside each write, a write's own queue run and the merge gate all read ONE board (`openWorking`: the open tasks plus the
+  closed children of tasks read), so a helper that already closed is seen exactly as the gate sees it. A settle walks the whole
+  board once per round (O(n²) in the tasks that claim: ~0.3 s at 150 claiming tasks, ~0.7 s at 450 on a laptop); it runs inside the
+  board-wide dependency section, so a board of thousands of claiming tasks would want it narrowed to the tasks that clash. So a wait a person freed
   (`decision`, `legal-review`, any non-ship kind) comes back as the claim wait while the claims still clash; a wait the
   claims no longer ask for (a released path, a new order) is taken out by the daemon (a retirement, never a waiver); a row the
   target's own event already freed is replaced by the claim wait while the target has not shipped. The one declared exception
@@ -1612,7 +1617,9 @@ shipped)`) when it does; 2 when it cannot tell — the daemon is down or predate
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
-  override instead (an owner override is a waiver too: the gate honours it). Releasing a claim does not remove a person's dependency. A typed
+  override a SHIP wait instead (that is a waiver too: the gate honours it). An owner override of any other kind (`legal-review`,
+  `decision`, a custom one) frees that one dependency and waives nothing: the claim wait replaces the overridden row while the
+  claims still clash. Releasing a claim does not remove a person's dependency. A typed
   `unblock --on` waives the clash order the same way ONLY when it frees a ship wait (`build-after`, `release-after`, or the older
   `shipped` / `released`) while the clash queue holds the task behind that target at that moment (the claims clash, the target's
   unit claimed first, read from the open board, helpers included); the event records it (`waives`) and the task's released fact

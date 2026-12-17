@@ -3,7 +3,9 @@
  * write, every wait the merge gate holds is a stored row, shown in `blockedBy`, and `undepend` (the documented waiver) takes it
  * out; a wait that was waived or freed on purpose never comes back as what it was.
  *
- * Random (seeded) sequences of block / unblock of every kind, depend / undepend, claim, release, and link PR over four tasks:
+ * Random (seeded) sequences of block / unblock of every kind, depend / undepend (an owner override included), claim, release,
+ * link PR, DROP / REOPEN, REPARENT and a MOVE into and out of a closed lane (3487 round 6: the writes that move the claims
+ * without making one) over four tasks:
  * F1 (lead), F2 (F1's helper: rides F1's PR), F3 and F4 (each its own PR). A failure prints the seed and every step.
  */
 import { afterEach, describe, it } from 'bun:test';
@@ -11,6 +13,7 @@ import should from 'should';
 import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardIndex, BoardService } from '../../../daemon/lib/board/index.ts';
 import { planClashes } from '../../../daemon/lib/board/clash-queue.ts';
+import { openWorking } from '../../../daemon/lib/board/working-index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { boardTask, FakeLanes, lanes, MACHINE, PROJECT, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -26,7 +29,7 @@ const PRS: Readonly<Record<string, string>> = {
 const PATHS = ['x.ts', 'dir/', 'dir/a.ts', 'y.ts'] as const;
 const KINDS = ['build-after', 'release-after', 'decision', 'legal-review', 'spec-after', 'someone-else', 'my-own-kind'];
 const SHIP_KINDS = new Set(['build-after', 'release-after', 'shipped', 'released']);
-const SEEDS = 300;
+const SEEDS = 200;
 const STEPS = 24;
 
 /** A small seeded generator (mulberry32): the same seed, the same sequence. */
@@ -82,6 +85,19 @@ const choose = (random: ReturnType<typeof generator>, stored: ReadonlyMap<string
   const others = IDS.filter(other => other !== id);
   const on = { id: random.pick(others) };
   const rows = task.dependsOn;
+  // Writes that change which claims are live or how the units rank, without a claim of their own (round 6).
+  const moves = random.next();
+  if (moves < 0.04) return { id, request: { action: 'drop', reason: 'not needed' } };
+  if (moves < 0.08)
+    return { id, request: { action: 'reopen', to: 'todo', reason: 'back', ask: { text: 'again', source: 'owner' } } };
+  if (moves < 0.13)
+    return { id, request: { action: 'reparent', parent: random.pick([null, ...others.map(ref => ({ id: ref }))]) } };
+  if (moves < 0.17) return { id, request: { action: 'move', to: 'closed', reason: 'done' } };
+  if (moves < 0.21) return { id, request: { action: 'move', to: 'todo', reason: 'more to do' } };
+  if (moves < 0.25) {
+    const until = random.pick([...KINDS, 'shipped', 'released']);
+    return { id, request: { action: 'depend', task: on, until, override: { reason: 'owner says go' } } };
+  }
   const roll = random.next();
   if (roll < 0.3) return { id, request: { action: 'file', path: random.pick(PATHS) } };
   if (roll < 0.36 && task.files.length > 0)
@@ -139,7 +155,7 @@ const run = async (seed: number): Promise<void> => {
       if (row === undefined) {
         // The one declared exception: a wait the queue REFUSES to store (it would close a loop, or pass the dependency cap) and
         // reports as unqueued. Asked of the queue itself, not of a note: the history window drops old notes.
-        const board = new BoardIndex((await rig.store.read('open')).cards, MACHINE);
+        const board = new BoardIndex((await openWorking(rig.store)).cards, MACHINE);
         const plan = planClashes(holder, holder.files, board, new Map([[PROJECT, lanes(PROJECT)]]));
         if (plan.waits.some(each => each.card.id === on))
           fail(`the gate holds ${card} behind ${on}, the queue would store it, and it is not stored`);

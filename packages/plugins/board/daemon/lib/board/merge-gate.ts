@@ -28,6 +28,7 @@ import {
   prUrlParts,
   type TaskRef,
   endedUnbuilt,
+  isShipWait,
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
@@ -52,14 +53,22 @@ const sameRef = (index: BoardIndex, left: TaskRef, right: TaskRef): boolean =>
 const isClaimTimeWait = (task: Task, on: TaskRef, index: BoardIndex): boolean =>
   factsOf(task).claimWaits.some(wait => sameRef(index, wait, on));
 
-/** Whether a task of the unit waived a wait on this task: it removed that dependency on purpose, or the owner overrode it. */
+/**
+ * Whether a task of the unit waived a wait on this task: it removed that dependency on purpose, or the owner overrode a
+ * SHIP wait on it (`isShipWait`). An override frees the one dependency it names ("the task may advance although the blocker is
+ * not done"); only a ship wait is the order the claims queue, so a sign-off on a `legal-review` or a `decision` never waives
+ * a file clash.
+ */
 const waived = (unit: readonly Task[], target: string, index: BoardIndex): boolean =>
   unit.some(
     task =>
       factsOf(task).released.some(ref => ref.id === target && index.isLocal(ref)) ||
       task.dependsOn.some(
         dependency =>
-          dependency.task.id === target && index.isLocal(dependency.task) && dependency.override !== undefined,
+          dependency.task.id === target &&
+          index.isLocal(dependency.task) &&
+          dependency.override !== undefined &&
+          isShipWait(dependency.until),
       ),
   );
 

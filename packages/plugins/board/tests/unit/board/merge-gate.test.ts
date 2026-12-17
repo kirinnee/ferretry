@@ -232,6 +232,22 @@ describe('mergeGateOf', () => {
       ]);
     });
 
+    it('should hold the clash when the owner overrode a NON-ship wait (a sign-off is not a file-clash waiver)', () => {
+      // Arrange — the same clash, the override sits on a legal-review wait
+      const tasks = [
+        claiming('F2', [['x.ts', 1]], linking(prLink(42))),
+        claiming('F3', [['x.ts', 2]], {
+          ...linking(prLink(43)),
+          dependsOn: [
+            { task: { id: 'F2' }, until: 'legal-review', override: { by: 'owner', reason: 'fine', at: at(3) } },
+          ],
+        }),
+      ];
+
+      // Act / Assert
+      should(gateFor(43, tasks)?.waits).eql([{ card: { id: 'F3' }, on: { id: 'F2' }, until: 'shipped' }]);
+    });
+
     it('should queue siblings that claimed before either had a PR, in claim order', () => {
       // Arrange — F2 and F3 sat under PR-free F1 when they claimed x.ts (F2 first); each opened its own PR later.
       const tasks = [
