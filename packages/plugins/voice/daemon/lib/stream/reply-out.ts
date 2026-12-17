@@ -342,8 +342,8 @@ export class ReplyOut {
         : undefined;
   }
 
-  private enqueue(id: number, text: string): void {
-    this.said.line(id, text);
+  private enqueue(id: number, text: string, counted = true): void {
+    if (counted) this.said.line(id, text);
     this.spokenQueue.push({ id, text });
     void this.drain();
   }
@@ -351,12 +351,14 @@ export class ReplyOut {
   /**
    * A line the machine itself chose to say (the ferret's tail, V-3): it takes the next id and is made like a line the device sent.
    * `undefined` when it cannot be taken (no reply voice, or too many lines wait): nothing was queued and it is left as text.
+   * `counted: false` is for the machine's OWN lines (the speaker lock's question): spoken, but never part of what the person heard of a
+   * reply, so cutting one makes no cut note.
    */
-  say(text: string): number | undefined {
+  say(text: string, counted = true): number | undefined {
     if (this.refusalFor() !== undefined) return undefined;
     const id = this.nextId;
     this.nextId += 1;
-    this.enqueue(id, text);
+    this.enqueue(id, text, counted);
     return id;
   }
 

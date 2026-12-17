@@ -243,7 +243,7 @@ Backchannel and stop lists are English; another language has no entry, so every 
   to its samples, the rest not at all. **Pieces are exact boundaries; inside a piece the word position is an estimate** (the share
   of the piece's sound that played times its words, rounded down; the voice returns no word timings), so the note is right to
   about **a word or two either way**, and `instructions/voice.md` says so to the ferret. A line that was dropped, or that the
-  machine could not speak (the device reads it itself), is not counted. The words live in the stream's memory only: never audio,
+  machine could not speak (the device reads it itself), is not counted. **The machine's own lines (the speaker lock's question and its re-learn sentence) are spoken but never counted**, so they are never quoted in a cut note and cutting one sends nothing. The words live in the stream's memory only: never audio,
   never a log line (the log carries counts), gone when the stream ends. Then the note is
   `[cut after: "<last 6 words heard>"]` (`cut after: nothing` when nothing was; a `…` marks a cut-short quote; a reply heard to its end makes
   no note). **Round 10: the note no longer repeats what was not heard** (the ferret has its own reply), only where the person's ears were — a typical

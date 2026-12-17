@@ -185,7 +185,7 @@ export class VoiceStream implements SocketHandler {
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
     this.announcer = new Announcer(parts.announced);
-    this.speaker = new SpeakerGate(parts, text => void this.replyOut.say(text));
+    this.speaker = new SpeakerGate(parts, text => void this.replyOut.say(text, false));
     this.deliverer = new Deliverer({
       parts,
       announcer: this.announcer,
