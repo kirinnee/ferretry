@@ -9,12 +9,13 @@
  */
 import { appendFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { availableParallelism, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { type Engines, type StreamLog, buildScene, startBridge, startEngines } from '../voice-rig/world.ts';
 import { type Loop, type Tools, startLoop } from './audio-loop.ts';
+import { startLoad } from './load.ts';
 import {
   CELLS,
   type Cell,
@@ -98,6 +99,7 @@ interface Shared {
   /** How long each reply runs (ms), by the reply's lines joined: the standard one and any cell's own. */
   readonly replyMs: ReadonlyMap<string, number>;
   readonly muteReply: boolean;
+  readonly log: (message: string) => void;
 }
 
 const epoch = (): number => performance.timeOrigin + performance.now();
@@ -118,22 +120,6 @@ function writeLog(run: string, entry: Record<string, unknown>): void {
 /** The run the machine's stream is serving now (one page at a time). */
 let currentRun = '';
 const streamLog: StreamLog = (message, fields) => writeLog(currentRun, { machine: message, ...fields });
-
-/** How many busy-loop children a `load` cell runs (`FY_VOICE_AEC_LOAD`; default half the CPUs: one per CPU starves the reply voice itself). */
-const LOAD_CHILDREN = Math.max(
-  1,
-  Number(process.env.FY_VOICE_AEC_LOAD ?? String(Math.ceil(availableParallelism() / 2))),
-);
-
-/** Starts the CPU load of a `load` cell: busy-loop children this rig owns, each stopped by its own handle (never by name). */
-function startLoad(): () => void {
-  const children = Array.from({ length: LOAD_CHILDREN }, () =>
-    Bun.spawn([process.execPath, '-e', 'for (;;) {}'], { stdout: 'ignore', stderr: 'ignore' }),
-  );
-  return () => {
-    for (const child of children) child.kill();
-  };
-}
 
 /**
  * The reply voice serves every piece from memory once it has made it. On this box Kokoro makes sound about 2.7 times slower than
@@ -174,7 +160,7 @@ async function prewarm(engines: Engines, replies: readonly (readonly string[])[]
 
 /** One run: a fresh Chrome profile, voice mode on, the reply spoken, and (when the cell has one) the person's clip at its moment. */
 async function onePage(shared: Shared, cell: Cell, tag: string, withReply: boolean): Promise<RunRecord> {
-  const stopLoad = cell.load === true ? startLoad() : undefined;
+  const stopLoad = cell.load === true ? await startLoad(shared.log) : undefined;
   try {
     return await loadedPage(shared, cell, tag, withReply);
   } finally {
@@ -329,6 +315,7 @@ export async function runRig(options: RigOptions): Promise<RigResult> {
       clips,
       replyMs,
       muteReply: options.muteReply === true,
+      log,
     };
     const wanted = CELLS.filter(cell => options.cells === undefined || options.cells.includes(cell.id));
     const records: RunRecord[] = [];

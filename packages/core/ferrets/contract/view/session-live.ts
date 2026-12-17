@@ -125,3 +125,62 @@ export const SessionTranscriptMovedSchema = z.strictObject({
   /** When the daemon heard the change. */
   at: InstantSchema,
 });
+
+/** The query value (`?draft=1`) that asks a per-session event stream for `draft` frames (`docs/reply-streaming.md`). */
+export const SESSION_DRAFT_STREAM_FLAG = '1';
+
+/**
+ * The most characters (UTF-16 code units, JavaScript `length`) one whole reply draft may hold; past it the daemon ends the
+ * draft and the final message lands as usual.
+ */
+export const SESSION_DRAFT_MAX_CHARS = 65_536;
+
+/**
+ * The most characters (UTF-16 code units) ONE `draft` frame may carry. A session stream sends a text frame as one sealed
+ * record (under 64 KB after JSON-encoding twice: up to ~3 bytes per character for CJK, quotes or newlines) and closes the
+ * whole stream on an oversize one, so a longer piece is split by the daemon into consecutive pieces with increasing `from`.
+ */
+export const SESSION_DRAFT_PIECE_MAX_CHARS = 8_000;
+
+/**
+ * THE REPLY A HARNESS IS WRITING RIGHT NOW, before its transcript holds it (`docs/reply-streaming.md`).
+ *
+ * Sent on a session's own `/v1/events` stream as a `draft` frame, only to a reader that asked (`?draft=1`). Like a `live`
+ * frame it is NOT a journal event: nothing durable is written and nothing replays it. The transcript stays the truth —
+ * a reader shows a draft only until the transcript's own message covers it.
+ *
+ * CHARACTERS ARE UTF-16 CODE UNITS (JavaScript `length` and `slice`) in `from` and every cap.
+ *
+ * DELTAS, NOT RE-READS. `id` is stable for one reply block while it grows. A frame with `text` says "from character
+ * `from` on, the draft is `text`": a reader holds `held.slice(0, from) + text`. The first frame a socket gets for an id
+ * has `from: 0`; a reader that holds less than `from` characters of that id missed a frame and waits for the next
+ * `from: 0`. `end: true` says the draft is over (landed, interrupted or gone) and carries no text. The daemon
+ * sends it once for the id it last sent when the harness has no draft, the id changes or the turn stops working.
+ *
+ * MASK BEFORE YOU CUT. A draft is masked whole by the daemon's redaction, and then any trailing run that could be the
+ * start of a secret value is held back until it is complete (at the end it is never sent: the final message carries it,
+ * masked): a growing draft is a cut at its tail, and
+ * sending the cut first would hand a reader the prefix of a secret before the mask could cover it.
+ */
+export const SessionReplyDraftSchema = z
+  .strictObject({
+    sessionId: z.string().min(1),
+    /** Stable for one reply block while it grows; the next block gets a new id. */
+    id: z.string().min(1).max(200),
+    /** When the daemon read this piece. */
+    at: InstantSchema,
+    /** Where `text` starts in the draft. Present exactly when `text` is. */
+    from: NonNegativeIntegerSchema.optional(),
+    text: z.string().max(SESSION_DRAFT_PIECE_MAX_CHARS).optional(),
+    /** The draft is over; no text rides with it. */
+    end: z.literal(true).optional(),
+  })
+  .refine(d => (d.text === undefined) === (d.from === undefined), { message: 'from and text come together' })
+  .refine(d => (d.end === true) !== (d.text !== undefined), { message: 'a draft frame is either a piece or an end' });
+export type SessionReplyDraft = z.infer<typeof SessionReplyDraftSchema>;
+
+/** Applies one `draft` piece to what a reader holds for that id: the new text, or `undefined` when the piece cannot apply. */
+export const applyDraftPiece = (
+  held: string,
+  piece: { readonly from: number; readonly text: string },
+): string | undefined => (piece.from > held.length ? undefined : held.slice(0, piece.from) + piece.text);

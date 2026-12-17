@@ -30,7 +30,7 @@ Without `FY_VOICE_AEC_RIG=1` only the pure scoring tests run (under a second). W
 | `FY_VOICE_AEC_CELLS`                        | all                                       | Comma list of cell ids (`echo,stop@1s`)                                            |
 | `FY_VOICE_AEC_PERSON_GAIN`                  | `0.5`                                     | The person's level against their clip's own (the echo gate of 3423 uses 0.5)       |
 | `FY_VOICE_AEC_LOG`                          | unset                                     | A file: one JSON line per machine stream log and page `[voice-mode]` line, per run |
-| `FY_VOICE_AEC_LOAD`                         | half the CPUs                             | Busy-loop children a `load-*` cell runs for the whole run                          |
+| `FY_VOICE_AEC_LOAD`                         | `8`                                       | Busy-loop children a `load-*` cell runs, clamped to 1..8 (see CPU load rules)      |
 | `FY_VOICE_AEC_OUT`                          | `<tmp>/voice-aec-rig/<time>`              | Where `results.json`, `results.md` and `raw.json` (every stamp of every run) go    |
 | `FY_VOICE_ENGINE_DIR`, `FY_REPLY_VOICE_DIR` | `/tmp/claude-1000/vc-native-bench/real/…` | Engine files, as the other realworld voice tests                                   |
 
@@ -84,10 +84,25 @@ the runs and served from memory, so the reply plays on as it would from a faster
 it does). The `line-…` and `load-…` cells have no baseline entry yet: they are printed and never fail the gate (see the PR that added
 them for why).
 
-The **load** cells spin busy-loop children (half the CPUs, `FY_VOICE_AEC_LOAD`) for the whole run, each started and stopped by the rig
-through its own handle. On a busy machine the speech engine's interim decodes come late or not at all, so a bare **Stop.** must cut
+The **load** cells spin busy-loop children (at most 8, `FY_VOICE_AEC_LOAD`) for the whole run, under the CPU load rules below. On a busy machine the speech engine's interim decodes come late or not at all, so a bare **Stop.** must cut
 the reply on the turn's FINAL words. Before the stop-during-reply fix the machine dropped a bare stop over the reply without ever
 sending those words, so it was cut only when an interim "Stop" landed in time (the owner's preview: 9 of 10 missed).
+
+**CPU load rules** (`load.ts`; they exist because two rigs once ran 16 loops each, the box reached load 94 on 32 cores, and 14 loops of a
+killed rig ran on for hours after its worktree was deleted):
+
+1. **At most 8 loops**, each under `nice -n 19`. `FY_VOICE_AEC_LOAD` defaults to 8 and is clamped to 1..8 (a bigger number, `0` or text is not an error: it
+   becomes 8, 1 or 8).
+2. **The loops are children of the rig and die with it.** They are never detached. The rig stops them on `exit` (also after an uncaught error), SIGINT, SIGTERM
+   and SIGHUP, and each loop also leaves **by itself**: it works in 200 ms slices and exits when its parent is no longer the rig that started it, so a
+   rig killed with SIGKILL (which runs no handler) leaves nothing running for more than a slice.
+3. **One loaded rig at a time on the box.** Before a `load-*` cell starts its loops the rig takes an exclusive lock file
+   (`fy-voice-aec-load.lock` in `$XDG_RUNTIME_DIR`, else the temp directory; created exclusively, holding the rig's pid) and frees it when the cell's loops stop.
+   A second loaded cell, in any worktree, prints `load: another loaded rig (pid N) holds …; waiting` and waits instead of adding load. A lock whose
+   pid is gone is stale and is taken over. **Quiet cells never touch the lock**, so they are not held up by it (a quiet cell still measures a box that another rig is loading:
+   do not compare it with a run made on a quiet one).
+
+Never start a loaded cell by hand to "test" these rules, and never stop loops by name (`pkill`): a loop is stopped by its handle, or it stops itself.
 
 Every run is a **fresh Chrome profile**; the runs go round the cells (run 1 of every cell, then run 2 …), so a drifting box hits every
 cell alike. A `control` run (a person alone, no reply) is made once to read the rig's own constant.
